@@ -43,8 +43,8 @@ say where content lives in one tree, including which instances read each path. *
 🎯 **Target, per [fact-extractors.md](./fact-extractors.md#the-shape-map-and-reduce): a map and a
 reduce.** Per-file facts are map output (the extractor instances are maps VAT ships; adopter maps are
 planned), and every check, query and resolve step is a reduce over them. The resolve steps below
-become **stored reduces**: their output stored under the digest of every read the computation made,
-re-validated against the tree on a warm run, and recomputed only for the subjects whose reads changed.
+become **stored reduces**: their output stored under the calls the computation made, each recorded with its answer,
+re-validated against the tree on a warm run, and recomputed only for the subjects whose calls changed.
 
 ## 2. What's shipped today, vs. the proposed blob-keyed schema
 
@@ -873,8 +873,8 @@ and the config of both are in
   version).
   🎯 Target, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
   tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
-  their recorded calls (I12); an adopter map's row sets carry its parameter and code digests as key
-  columns.
+  their recorded calls (I12); an adopter map's row sets carry its kind and its parameter, code and
+  declaration digests as key columns.
 
 ## Related
 

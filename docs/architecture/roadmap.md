@@ -69,18 +69,19 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    change. The recorder is a published library, so a project's own per-program and whole-guard
    memos use it. A prototype on an adopter monorepo measured the payoff
    ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)); the lab
-   re-measures it by replaying the project's recent commits.
+   re-measures it by replaying the project's recent commits. It lets a project delete the guards
+   whose only cross-file input is the resolved graph.
 7. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
    entries resolved to files, a stored reduce per package and (conditions, `moduleResolution`)
    pair, computed only when named; a `bin` path into build output is mapped back to its source
    through the output map. And a config list of extra tsconfig files to resolve (a build that runs
    `tsc -p` outside a package script), each routed through `resolveAssetReference`; an entry
    outside git content is refused with a named code. With item 6, they let a project delete the
-   guards whose only cross-file input is the resolved graph, starting with the check that shipping
-   code never imports a devDependency.
+   guards that also need package entry points or a build's own configs, starting with the check
+   that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
-   (one or several), the paths it applies to, its parameters (stated, or from a relation no map
-   produces), and its declared tables. It runs on the one parse per file per kind, cached per map
+   (one or several) and the paths it applies to, which together are its routing, its parameters
+   (stated, or from a relation that needs no parse of the map's own kinds), and its declared tables. It runs on the one parse per file per kind, cached per map
    under the file's identity, its parameters and its code digest, held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
    that any number of consumer maps share, each cached and failing alone; this replaces the
@@ -194,11 +195,17 @@ the kind of rule it unblocks.
   in place of copying each named table into the run database. It would also cut the warm copy
   floor, and with it the per-run cost of copying whole map tables, which scales with the
   repository. What would bring it forward: a lab record where the copy dominates a warm run.
-- **A stage graph.** Its two-level case, a map parameter resolved from a relation no map
-  produces, is part of the map contract (item 8). What remains: maps, then derived relations, then
+- **A stage graph.** Its two-level case, a map parameter resolved from a relation no adopter
+  map produces, is part of the map contract (item 8). What remains: maps, then derived relations, then
   reduces, where a derived relation's input set comes from a map (for example, which configs a build compiles, read off a map over build
   files rather than a config list). What would bring it forward: a second case after the extra
   config list (item 7).
+- **A map parameter from the built-in `ts__*` rows.** In the map contract (item 8), a
+  relation-sourced parameter comes only from a relation that needs no parse of a file of the map's
+  own kinds. A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
+  job a file would be parsed twice, which the one-parse rule forbids, or every tree would be held
+  across the pass at a memory cost no one has bounded. What would bring it forward: a guard whose
+  vocabulary only `ts__*` rows hold, and a measured bound on holding the trees.
 - **Parse levels.** A plain and a verbose parse of one kind, the level in the row-set key, a richer
   level serving a plainer demand, raising it re-parsing each file once. What would bring it forward:
   a built-in fact that is expensive to extract on every parse.
@@ -227,8 +234,8 @@ the kind of rule it unblocks.
 - **A per-tsconfig TypeScript program for facts.** Facts come from per-file syntax so each file's
   rows depend only on that file, and a checker's answer depends on build output that is not git
   content. Reopens if a needed fact cannot be derived without the checker.
-- **Storing raw file text.** No map stores a file's text or lines, so a rule cannot regex a file
-  VAT has not turned into facts; it needs a map, which emits match rows. Reopens only with a
+- **Storing raw file text.** No adopter map stores a file's text or lines, so a rule cannot regex a
+  file VAT has not turned into facts; it needs a map, which emits match rows. Reopens only with a
   kind-specific index (a lockfile, a Dockerfile) that stores derived facts, never the text.
 - **A "committed artifact equals generator output" primitive.** Render-and-compare rules (a
   committed file that a project script derives from other files) stay in the project. Porting the
