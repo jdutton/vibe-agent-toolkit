@@ -50,14 +50,43 @@ additive. The parse capabilities a parser implements and the load-boundary rule 
    relations, with their own coverage owner and byte budget).
 6. **TypeScript and JavaScript facts from per-file syntax.** Import, import-name and export rows
    ship as syntax (the `ts__*` relations and `ts_imports`: type-only versus value, dynamic imports,
-   re-exports, `export *`), as do the tsconfig relations. What remains: resolved targets for the
-   import rows (including `package.json` `exports`/`imports` and tsconfig `paths`); declaration
-   rows with their literal initializer; and reference and call rows for imported symbols. Syntax
-   and module resolution only: no type checker, no language server. Resolution stays out of the
-   per-file cache key.
-7. **Custom parsers.** A project declares a parser for a file kind VAT does not ship, routed by
-   the same router, its rows stored and keyed like the built-in kinds. Gate: a design for the
-   registration contract and how a project parser's version enters the cache namespace.
+   re-exports, `export *`), as do the tsconfig relations and the resolved import graph
+   (`ts_import_targets`, `ts_program_files`, `ts_import_conditions`: targets through
+   `package.json` `exports`/`imports`, tsconfig `paths` and workspace links). Syntax and module
+   resolution only: no type checker, no language server. Resolution stays out of the per-file cache
+   key. VAT's built-in TypeScript fact schema stops growing here: declaration rows with their
+   literal initializer, and reference and call rows for imported symbols, are adopter maps
+   (item 8) until a second project needs the same fact.
+
+### Map and reduce: guards as maps over one parse and reduces over the facts
+
+The shape is in [Fact Extractors: map and reduce](./fact-extractors.md#the-shape-map-and-reduce). A
+project's slow guards that sweep the whole repository decompose into per-file maps on VAT's one parse
+and a reduce over their facts, cached at the grain of the change. Goal: such a guard runs warm at
+about the cost of the files that changed, and a project that declares none of it pays nothing. Each
+item is gated by work counters and by a stored-against-cold differential, and reports cold and warm
+cost, before and after, and the size of one store. In order, the riskiest first:
+
+7. **Stored reduces.** A read-capture host and a stored-reduce tier, proven on the TypeScript resolve
+   step and the tsconfig step: each demanded config's answer stored under the digest of every read
+   its computation made, re-validated warm, recomputed only where a read changed. Today both are
+   recomputed on every run that names them, which scales with every demanded config's program, not
+   with the change. A prototype on an adopter monorepo measured the payoff
+   ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)); the lab
+   re-measures it.
+8. **The adopter map contract.** A project names a map in config: its code, the paths it applies to,
+   and its declared outputs (tables, per-file documents, or both). It runs on VAT's one parse,
+   cached per map under the file's identity and the map's code digest, held to the purity guards,
+   and demanded only by name. Proven on one guard-shaped map. This replaces the custom-parser item:
+   a project parser for a new file kind is a map whose tree is the kind's parse.
+9. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
+   check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
+   copy of the judge left in the project's scripts.
+10. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
+    entries resolved to files, as a relation computed only when named; and a config list of extra
+    tsconfig files to resolve (a build that runs `tsc -p` outside a package script), each routed
+    through `resolveAssetReference`. Together they let a project port the check that shipping code
+    never imports a devDependency, starting from what each package ships.
 
 ### The check language: rules a project can move out of its own scripts
 
@@ -67,7 +96,7 @@ language cannot yet say. Goal: every rule whose inputs are committed JSON, YAML 
 expressible as a check, with no second copy of the rule left in the project. Each item below names
 the kind of rule it unblocks.
 
-8. **Regular-expression extraction.** `regexp(pattern, text[, flags])` and the `REGEXP` operator
+11. **Regular-expression extraction.** `regexp(pattern, text[, flags])` and the `REGEXP` operator
    ship (see [`vat resources query`](../../packages/cli/docs/resources.md)); they say whether a
    pattern matches, not what it matched. What remains is every match with its capture groups, for
    rules that pull names out of free text: script and file names in CI workflow `run:` strings and
@@ -100,7 +129,7 @@ the kind of rule it unblocks.
 
    What would bring it forward: the first rule that reads CI or script text for names the rows do
    not already list.
-9. **Content digests.** `sha256()` ships. Two digests remain:
+12. **Content digests.** `sha256()` ships. Two digests remain:
    - A canonical-content digest per JSON or YAML node or subtree (keys sorted, in the style of
      RFC 8785, ideally with named keys excluded), for rules that pin a schema's shape by digest. A
      recursive CTE cannot rebuild a sorted subtree from pre-order rows, so this cannot be written
@@ -112,20 +141,20 @@ the kind of rule it unblocks.
      of it). `sha256()` hashes a value, not the file it came from.
 
    What would bring it forward: a rule that compares committed digests against content.
-10. **Excusing one empty include glob.** A check already asserts its own input (`examined` over
+13. **Excusing one empty include glob.** A check already asserts its own input (`examined` over
     `data__routes`, failing as `RESOURCE_CHECK_EXAMINED_NOTHING`), and an include glob that routes
     nothing is a `DATA_INCLUDE_GLOB_INERT` warning. What remains is the reach of the excuse: the
     data extractor's `allowEmpty` covers the whole block, and a severity override covers the whole
     code, so a project that lets a fixture tree omit one file also silences a mistyped glob or one
     whose file moved. `allowEmpty` per glob would excuse that one glob alone. What would bring it
     forward: a project that needs a deliberately empty glob beside globs it wants watched.
-11. **Materialized computed relations.** A plain `WITH` term that reads a computed relation
+14. **Materialized computed relations.** A plain `WITH` term that reads a computed relation
     (`data__values`, or the join of realizations to resources) can be evaluated again at each
     reference; the `AS MATERIALIZED` workaround is documented, with its measurement, in
     [`vat resources query`](../../packages/cli/docs/resources.md). What remains is the engine half:
     evaluate each computed relation once per statement, so a check needs no workaround. What would
     bring it forward: a second slow check.
-12. **Reading the base tree.** Shrink-only ratchet rules ask whether a count grew against the
+15. **Reading the base tree.** Shrink-only ratchet rules ask whether a count grew against the
     merge base, so they need a committed file as it stands in the base commit. Today that half of
     such a rule cannot move into a check and stays in the project. What would bring it forward: a
     design for which base a run reads (the merge base of the current branch, or a named ref) and how
@@ -146,7 +175,8 @@ the kind of rule it unblocks.
   - an incremental Claude rules scope;
   - one `git status --porcelain=v2` walk instead of several.
 
-  The long-run direction behind them is to query stored rows in place instead of hydrating them.
+  The long-run direction behind them is to query stored rows in place instead of hydrating them
+  (the no-copy item below).
   What would bring them forward: a lab measurement where one of them dominates a warm run.
 - **A routing edit that re-derives only what it changed.** Editing one `include` line of the data
   extractor config re-derives the whole population on the next run, a cold run where a store hit
@@ -155,13 +185,19 @@ the kind of rule it unblocks.
 - **Evaluating checks in parallel.** Checks run one after another, and stay simple until a
   measurement shows check evaluation, not population, dominates a run. What would bring it forward:
   that measurement.
-- **Storing the tsconfig relations and the resolved import graph.** The `tsconfig_*` relations and
-  the resolved import graph (`ts_import_targets` and its two siblings) are recomputed on every run
-  that names one, a warm run included, rather than stored; the graph's cost scales with every
-  demanded config's program, not with the change. That cuts against warm validation reading only stored
-  facts. Storing them needs a key that moves exactly when a demanded config, its `extends` chain
-  or the git-content listing it matched against changes. What would bring it forward: a lab
-  record where the recomputation dominates a warm run that names them.
+- **SQL over stored rows with no copy.** Views over the attached store, filtered to the tree's keys,
+  in place of copying each named table into the run database. It would also cut the warm copy
+  floor. What would bring it forward: a lab record where the copy dominates a warm run.
+- **A stage graph.** Maps, then derived relations, then reduces, where a derived relation's input
+  set comes from a map (for example, which configs a build compiles, read off a map over build
+  files rather than a config list). What would bring it forward: a second case after the extra
+  config list (item 10).
+- **Parse levels.** A plain and a verbose parse of one kind, the level in the row-set key, a richer
+  level serving a plainer demand, raising it re-parsing each file once. What would bring it forward:
+  a built-in fact that is expensive to extract on every parse.
+- **A process fence for maps.** A map run in a child process under Node's permission model, reads
+  allowed only of its own code. What would bring it forward: VAT loading maps the project did not
+  write.
 - **A profile of a slow statement.** `vat resources check --profile` and `vat resources query
   --profile`: today `EXPLAIN QUERY PLAN` is refused (`USAGE_INVALID`), and no per-CTE time or
   function-call count exists, so a check that is slow cannot be diagnosed from VAT. What would bring
@@ -173,8 +209,8 @@ the kind of rule it unblocks.
   rule that a generated file is current byte for byte (this repository's generated tsconfig
   references: line endings, the final newline, whitespace, strict JSON) cannot become a check,
   and its port stays a TypeScript gate. Either layout moves to a formatter gate and the port
-  compares values over `data__values`, or a layout fact (the file's bytes or a canonical
-  serialization digest) becomes a column. The raw-bytes digest of item 9 is one form such a
+  compares values over `data__values`, or a layout fact (a canonical
+  serialization digest, never the file's bytes, which no relation holds) becomes a column. The raw-bytes digest of item 12 is one form such a
   column could take. The half that asks whether every workspace package is referenced is
   expressible today over `workspace_packages` and `tsconfig_closure`. What would bring it
   forward: a ruling on which of the two, or a second generated-file rule.
@@ -182,13 +218,13 @@ the kind of rule it unblocks.
 ## Declined, with what would reopen it
 
 - **A per-tsconfig TypeScript program for facts.** Facts come from per-file syntax so each file's
-  rows depend only on that file. Reopens if a needed fact cannot be derived without the checker.
+  rows depend only on that file, and a checker's answer depends on build output that is not git
+  content. Reopens if a needed fact cannot be derived without the checker.
+- **Storing raw file text.** No relation holds a file's text or lines, so a rule cannot regex a
+  file VAT has not turned into facts; it needs a map. Reopens only with a kind-specific index (a
+  lockfile, a Dockerfile) that stores derived facts, never the text.
 - **A "committed artifact equals generator output" primitive.** Render-and-compare rules (a
   committed file that a project script derives from other files) stay in the project. Porting the
   generator into SQL is a second implementation of it, and the two drift. Reopens if VAT can run a
   project's own generator as a declared step and compare its output, without restating the
   generator.
-- **A seam for a project-supplied judgement function.** A rule whose judge is a tested library in
-  the project cannot move into a check without copying that judge. VAT does not run project code
-  inside a check. Reopens with a design for how project code is registered, sandboxed and keyed,
-  the same question custom parsers (item 7) must answer first.

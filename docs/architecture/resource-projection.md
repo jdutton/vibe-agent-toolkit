@@ -40,6 +40,12 @@ repository holding those bytes (the `data` and `ts` instances' row sets are buil
 say where content lives in one tree, including which instances read each path. **Per-run relations**
 (resolve outputs and core producers) are computed per run or read from a memo.
 
+🎯 **Target, per [fact-extractors.md](./fact-extractors.md#the-shape-map-and-reduce): a map and a
+reduce.** Per-file facts are map output (the extractor instances are maps VAT ships; adopter maps are
+planned), and every check, query and resolve step is a reduce over them. The resolve steps below
+become **stored reduces**: their output stored under the digest of every read the computation made,
+re-validated against the tree on a warm run, and recomputed only for the subjects whose reads changed.
+
 ## 2. What's shipped today, vs. the proposed blob-keyed schema
 
 **The stage-2 parse cache's actual output shape today (✅ shipped) is not the table set below** — it's
@@ -865,10 +871,13 @@ and the config of both are in
 - **Not built yet.** Row-set keys carry no extractor code identity, contract identity or runtime
   tuple (row sets follow the namespace rule: clear the cache after an extractor change within one
   version).
+  🎯 Target, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
+  tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
+  their recorded read sets (I12); an adopter map's row sets carry its code digest as a key column.
 
 ## Related
 
-- [Fact Extractors](./fact-extractors.md) — the decided target for this store: invariants I0–I11,
+- [Fact Extractors](./fact-extractors.md) — the decided target for this store: its map-and-reduce shape, invariants I0–I13,
   settled decisions and their rejected alternatives; every 🎯 note above defers to it. Its
   [hazard register](./fact-extractors-hazard-register.md) lists what the store enforces or accepts.
 - [Zones](./zones.md) — the lens model these tables are read through: storage vs. viewer zones,

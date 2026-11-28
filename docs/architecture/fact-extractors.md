@@ -21,12 +21,188 @@ is one (content key, instance, variant)'s rows; the **extent** says where conten
 lives in one tree; a **resolve step** derives what SQL cannot; a **core
 producer**, what needs git or a second lane.
 
+## The shape: map and reduce
+
+VAT judges a repository as a map and a reduce. A **map** runs once per file and turns that file into
+facts. A **reduce** judges across files from those facts. Every fact VAT stores is the output of one
+of them, keyed so that a warm run recomputes only what the change touched. The vocabulary above maps
+onto it: an extractor instance is a map, a check or query is a SQL reduce, and a resolve step is a
+reduce whose output is a relation. Each part below is marked **Built** (on main) or **Planned** (the
+direction this record commits to, not yet true of the code). The order the planned parts are built
+in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse-and-reduces-over-the-facts).
+
+### Map: per-file facts from one parse
+
+- **One parse per file.** A file routed to several maps is parsed once, and every map that needs it
+  runs on that one tree. Built for the built-in instances: the parse worker dispatches one job per
+  kind (`parse-worker.ts`), and each instance's rows come from its own job. Planned: one parse shared
+  by every map of a kind, built-in and adopter.
+- **Input.** A map receives the file in memory: its path, its bytes, VAT's parsed tree, and its own
+  parameters from config. Nothing else. It never reads a file, the environment or the clock.
+- **Output.** A map declares its outputs, and the declaration is part of its identity:
+  - **tables**: strict columns, written as rows into the store at map time, once per changed file
+    (Built: the row-set tier, [resource projection](./resource-projection.md#the-row-set-tier-shipped-for-the-data-and-ts-instances));
+  - **documents**: one per-file JSON value, read by code reduces and projected into SQL only for a
+    run whose SQL reduce consumes it (Planned; the blob tier's per-file facts are the built
+    precedent).
+
+  A map may declare both. Its output is derived facts, never a copy of the file (I13).
+- **Key.** A map's output for one file is keyed by the file's content identity (its git object ID,
+  or VAT's content key off git; [Content Keying and Git](./content-keying-and-git.md)), the map's
+  identity and variant, and, for an adopter map, a digest of the map's code and its import closure
+  (I2b). Built-in maps are VAT's code, so the cache namespace (the VAT version) is their code
+  identity. Planned: the code digest as a key column for adopter maps.
+- **Per-map caching.** For each file, the run finds which demanded maps have no stored output for
+  its key, parses once, and runs only those maps on the one tree. Changing one map's code misses
+  only that map's rows; no built-in or other map's rows move. Built per instance (`rowSetCoverage`,
+  `store-hydration.ts`); planned per map.
+- **Built-in and adopter maps.** VAT's extractors (`data`, `ts`, the markdown blob facts) are maps
+  VAT ships. An adopter map is a plugin, loaded only because config names it (I9, I11) and held to
+  the purity guards below. Planned: the adopter map contract.
+- **Purity guards protect the cache, not the machine.** A hidden input (a file read, an environment
+  variable, the clock) makes a stored row wrong for the next tree that shares the key. The guards
+  exist only to keep caching correct; they are not a security sandbox, and adopter code keeps the
+  user's rights (register: plugin trust). Planned, all from the first adopter map:
+  - an import ban, by loader hook, on `node:fs`, `node:child_process`, `node:net`,
+    `node:worker_threads` and their kin, across the map's import closure;
+  - an empty, frozen environment and no working-directory assumption;
+  - a determinism conformance run: the map twice, in a different order and process, compared;
+  - an output size cap relative to the source (I13).
+
+  Later and optional: a process fence (a child process under Node's permission model, reads allowed
+  only of the map's code), needed only if VAT ever loads maps the adopter did not write. The parse
+  pool is worker threads (`parse-pool.ts`), and the permission model is process-wide, so it cannot
+  fence one thread.
+
+### Reduce: judging across files
+
+- **SQL reduce.** A statement over relations: today's checks (`vat resources check`) and queries
+  (`vat resources query`). Built.
+- **Code reduce.** Adopter code that declares named SQL inputs over any relation (map tables, the
+  resolved import graph, `data__*`, `workspace_*`) and returns findings in the check finding format,
+  so a rule whose judge is a worklist or a fixed point SQL says badly is still one reduce. It loads
+  only because config names it, like a map. Caching its findings is optional at first: when built,
+  its key is the reduce's code digest plus the identities of its inputs (the map row keys and stored
+  reduce digests it read), and a match replays its findings. Planned.
+- **Stored reduce.** A derived relation computed from many files and stored under the digest of
+  everything the computation read. The computation runs on an in-memory host (git content, the run's
+  row sets, the workspace link table), and every host call goes through a recorder that notes each
+  path asked, the call (content read, existence probe, directory listing, realpath), and the answer's
+  identity (an object ID, or absence). The output is stored under (reduce identity, subject, digest of
+  that read set); a warm run re-hashes each stored read set against this tree's object IDs, serves the
+  output on a match, and recomputes only the subjects whose reads changed. A read the recorder misses
+  could serve a stale answer, so capture completeness is an invariant (I12). Planned; the first two
+  are the TypeScript resolve step (`ts-resolve-step.ts`, subject: one demanded config) and the
+  tsconfig step (`tsconfig-step.ts`). The tsconfig parse already records every host call to drive
+  its waves (`RecordingHost`, `tsconfig-parse.ts`); the stored tier keys on such a record.
+  - **What the digest covers.** Every path read with its object ID; every existence probe with its
+    answer, kept apart from content so a file only probed does not depend on its bytes; every failed
+    lookup; of a `package.json`, only the fields resolution reads; each output-map lookup; the
+    config's parsed options; and the configs of its reference closure. The vendored TypeScript is
+    covered by the cache namespace.
+  - **What is recomputed every run.** Answers that belong to no subject, such as the root-level
+    TypeScript version-skew condition (`versionSkewRows`), are cheap and are never stored.
+  - **Failure direction.** A changed read is a recompute, never a stale answer, provided I12 holds.
+
+### Demand: nothing runs that no reduce names
+
+Demand flows backward from the reduces a run declares. A SQL reduce demands the relations it names,
+read off its tokens (`relationsNamedBy`, `statement-relations.ts`); a code reduce names the maps and
+relations it consumes. A map runs, and a stored reduce is validated or computed, only when some
+declared reduce names its table or its name. One that nobody names never loads, never runs and
+writes nothing. Built for the built-in instances and resolve steps (`rowSetDemandOf`,
+`data-stage.ts`): an instance no statement demands is neither routed nor extracted, a run that names
+only `data__*` relations loads no TypeScript, and a run that names no row-set relation reads, decodes,
+extracts and writes no row set (the `rowSet.*` work counters stay zero). Planned: the same rule for
+adopter maps, code reduces and stored reduces, each held by work counters.
+
+### The store and the run database
+
+- **The store** is one SQLite file in the cache directory, holding one tier per kind of fact: the
+  blob tier (per-file markdown facts), the harness tier, the row-set tier (per-file map tables), and
+  the extents; the blob and row-set tiers each have their own ledger, budget and eviction. Built. Planned: a stored-reduce tier beside them,
+  immutable per key and evicted by its own ledger like the row-set tier, its shape covered by the
+  store's shape digest.
+- **The run database** is in memory and rebuilt every run with only the relations the run's
+  statements name. Map tables reach it by a copy inside SQLite: the store is attached read-only and
+  each named table is filled by `INSERT ... SELECT` for this tree's keys (`copyStoredRelation`,
+  `run-database.ts`). Built. Derived relations are computed into it every run that names them.
+  Built; planned: served from the stored-reduce tier.
+- **SQL over map output, cheapest first.** A copy (built; on an adopter monorepo 140,164 resolved
+  rows copied in 0.07 s, so the copy is not the bottleneck at that scale); a no-copy mount of views
+  over the attached store filtered to this tree's keys (planned option, worth a probe since it would
+  also cut the warm copy floor); `json_each` over documents, which re-parses every run and so suits
+  only small or rare data.
+- **Costs.** An expensive map pays at map time, once per changed file, never per run. Large outputs
+  cost store size, governed by the ledger and eviction. Per-run cost is what the reduces read.
+
+### Three cache grains, one mechanism
+
+Record what a computation read, and key its result on that read set.
+
+| Grain | Key | Holds |
+|---|---|---|
+| Per-file map | content identity + map identity + map code digest | syntax facts and same-file data flow |
+| Per-subject stored reduce | the recorded read set of one subject (one config, one program) | derived relations: the resolved import graph, the tsconfig relations |
+| Whole-computation memo | the recorded read set of the whole computation (modules loaded plus every read) | computations that run code |
+
+VAT builds the first two (planned for adopter maps and stored reduces). The third is the general form
+of a recorded-read memo; VAT offers no whole-computation memo today.
+
+**Outside every grain: non-file inputs.** The network, the clock, git history (a merge base, a log),
+and the environment are not reads of the tree. A computation that depends on one must declare it as a
+key input, or it is uncacheable and runs every time (I2).
+
+### Evidence: stored resolution on an adopter monorepo
+
+A throwaway prototype stored the TypeScript resolve step's answers per demanded config under the
+digest of its recorded reads, on an adopter monorepo with 386 demanded configs (about 140,000 target
+rows), and replayed the adopter's own commits against it (measured 2026-11-28; a hand-rolled probe,
+so the lab re-measures it when the tier is built):
+
+- **Correctness.** Eight real commits applied: no config whose answer changed was missed. Most
+  over-invalidation came from `package.json` edits to fields resolution never reads.
+- **Warm speed.** A warm check naming the graph: 17.9 s resolving each run, 7.4 s serving stored
+  answers, 5.0 s naming no graph at all. Re-hashing every read set (51,450 recorded reads across 386
+  configs) took about 0.2 s per run.
+- **Edit blast radius**, over the last 50 commits: median 5 of 386 configs re-resolved (1.3 s), p90
+  20 (2.5 s), max 53 (2.9 s), against 10.4 s for a full resolve. Fan-in is the risk: the shared
+  `tsconfig.base.json` is read by 380 of 386 configs, so an edit to it costs nearly a full resolve
+  (none of the 50 commits touched it).
+- **Size.** The prototype's store was 53.6 MB, of which 21.5 MB was read sets stored as crude text.
+- **No-use tax.** Zero, as above.
+
+### What VAT deliberately does not do
+
+- **Store raw file text.** No table or document holds a file's text or lines. A map emits derived
+  facts; a later fact may say where files of a kind are, never copy them (I13).
+- **Type-checker semantics in stored facts.** Facts come from per-file syntax and module resolution
+  over git content. A type checker's answer depends on build output that is gitignored and so is not
+  git content (settled: TypeScript facts come from per-file syntax).
+- **Parse a file twice.** A richer fact later comes from a parse level: the level joins the row-set
+  key, a richer level serves a plainer demand, and raising it re-parses each file once. Planned only
+  when a built-in fact gets expensive.
+
+### Rejected alternatives
+
+- **Demand by parsing WHERE clauses** to run a map over fewer files. Unreliable; demand is by
+  relation or map name only.
+- **A second parse** for a richer fact or for an adopter map. One parse per file; a richer fact is a
+  parse level.
+- **Raw text tables**, so a reduce can regex a file. They bypass the no-raw-text rule and make the
+  store a copy of the repository.
+- **A security sandbox for maps** (`vm`, which is not a boundary; ShadowRealm, not stable;
+  `isolated-vm`, a native dependency; QuickJS or WASM, which would need the tree serialized at a cost
+  above the parse). The threat is an honest hidden input, which the purity guards close.
+- **A native query engine** (DuckDB over JSON or Parquet). Fast for large scans, but a native
+  dependency and a second engine; VAT ships no native binaries.
+
 ## Priorities, ranked for any unanticipated trade-off
 
 - **P1. No wrong answer at exit 0 from any hazard in the [register](./fact-extractors-hazard-register.md)** (I0, I1). Each hazard is *enforced* or *accepted* with its bound; a new one joins the register, never blocking the design. A refusal is always acceptable and names its cause and clearing command; a rising refusal rate is a defect.
 - **P2. The warm loop is the product:** many fast questions at a cost scaling with the change (I10).
 - **P3. Explainable.** Every miss, refusal and answer, from the run's record alone.
-- **P4. Built-ins first, plugin generality second.** The plugin contract grows only when a real second extractor needs it. The query surface is the adopter contract (rejected: aliasing a renamed column); pre-1.0 its breaks are batched, each with a rename map.
+- **P4. Built-ins first, plugin generality second.** The plugin contract grows only when a real second extractor needs it. *Amended 2026-11-28:* that need is here: an adopter's slow guards decompose into per-file maps and a reduce, so the adopter map contract is built next, proven on one guard-shaped map ([map and reduce](#the-shape-map-and-reduce)); built-ins still come first in that each built-in fact VAT ships is a map like any other. The query surface is the adopter contract (rejected: aliasing a renamed column); pre-1.0 its breaks are batched, each with a rename map.
 - **P5. Cold-run speed and store size come last.** They stay bounded.
 
 Methods:
@@ -114,8 +290,12 @@ file not routed as `ts`, so its absence comes from the handle), the vendored Typ
 version), the tsconfig step's parsed configs and the workspace link table built from the workspace step's rows, and the
 run's one git snapshot through the membership function. It reads no disk input: its host is a virtual isolated install
 built from that listing, the link table and the output map.
+*Amended 2026-11-28 (planned):* a stored reduce is pure over its recorded reads, a subset of its declared
+reads: its stored output may be served for any tree on which every recorded read answers the same (I12). An adopter
+map is a pure function of (bytes, parsed tree, its config parameters, its code); its purity guards are in
+[map and reduce](#map-per-file-facts-from-one-parse).
 
-**Per-file purity (owner ruling 2026-11-25).** A file's parse depends only on its contents and the VAT config, which fixes its parser route. Nothing else a run observes may reach a per-file row. The multi-file layer is a pure function of the manifest, the per-file rows and a closed list of per-run observations: stat results, realpath and link resolution, ignore-oracle verdicts, untracked listings, config and schemas. *Enforcer:* in the `vat validate` parent process on a one-file warm miss, no member is read a second time and no path under the project's parent directory is read beyond the members, the config, its schemas and the ignore files, counted per path at the `node:fs` boundary (`work-counters-validate-edit.system.test.ts`, proved red by a seeded read of each link target in `resolveLinkEntry`). *Not enforced:* reads of files outside that directory, environment and clock observations, the skill and audit link resolvers, and reads in child processes.
+**Per-file purity (owner ruling 2026-11-25).** A file's parse depends only on its contents and the VAT config, which fixes its parser route (and, for an adopter map, the map's code, which its key carries; amended 2026-11-28). Nothing else a run observes may reach a per-file row. The multi-file layer is a pure function of the manifest, the per-file rows and a closed list of per-run observations: stat results, realpath and link resolution, ignore-oracle verdicts, untracked listings, config and schemas. *Enforcer:* in the `vat validate` parent process on a one-file warm miss, no member is read a second time and no path under the project's parent directory is read beyond the members, the config, its schemas and the ignore files, counted per path at the `node:fs` boundary (`work-counters-validate-edit.system.test.ts`, proved red by a seeded read of each link target in `resolveLinkEntry`). *Not enforced:* reads of files outside that directory, environment and clock observations, the skill and audit link resolvers, and reads in child processes.
 
 **I6. Only key-determined outcomes persist.** A row set is stored whole or not at all, an outcome only
 if the key preimage plus the recorded limit determine it, so time, heap, stack-depth
@@ -138,6 +318,9 @@ it: in the parse worker for the `tsconfig_*` family's config parse (which a reso
 demands), and on the main thread only for the resolved import graph (`ts_import_targets`, `ts_program_files`,
 `ts_import_conditions`), where it runs resolution and the parse of stand-ins built from a closed template set, never a
 document's bytes (`module-load-budget.integration.test.ts`, `ts-thread-hook.integration.test.ts`).
+*Amended 2026-11-28 (planned):* adopter maps and code reduces load the same way, only because config names
+them, and only when a declared reduce demands them. A stored reduce served whole from the store loads
+no TypeScript; only a subject whose read set changed does.
 
 **I10. The warm path is bounded by the change, plus the rows the statements read.** A warm unchanged run
 extracts only pairs with no stored outcome servable under its limit (each counted and named) and writes only the lease
@@ -147,6 +330,10 @@ cost not scaling with the change, decoding a row outside the answer included, is
 counters, store writes included; for uncounted sites, the lab's N vs 2N relative-time scaling of the
 warm unchanged path against an interleaved control, per phase: time growing with N beyond its own counter's slope is red
 (seed: an uncounted loop inside the extent phase).
+*Amended 2026-11-28 (planned):* the derived relations a statement names (the tsconfig relations and the resolved
+import graph) are recomputed whole on every run today, an accepted, counted register row. As stored reduces they come
+under this invariant: a warm run validates every stored read set and recomputes only the subjects whose reads changed,
+and a run that names none of them validates nothing.
 
 **I11. One contract.** Every parser, built-in or plugin, reaches the store only through the extractor
 contract; the old path is deleted (rejected: a markdown path beside it). *Fails:* a second path the
@@ -166,6 +353,22 @@ The `ts` job's two walks, `ts-import-rows.ts` and `ts-export-rows.ts`, are impor
 extractor (and the export walk reads the import walk); the npm `typescript` is a parser library no VAT
 parse path imports.
 All are held by `dev-tools/test/parser-import-boundary.test.ts`.
+*Amended 2026-11-28 (planned):* the extractor contract is the map contract. A built-in instance and an
+adopter map reach the store through it alike, and a map runs on the one parse VAT made of the file,
+never a parse of its own.
+
+**I12. A stored reduce records every read.** Every input a stored reduce's computation observes goes
+through its host's recorder and enters the read set its output is keyed by: content reads, existence
+probes, directory listings, realpath answers and output-map lookups, each with the answer's identity.
+*Fails:* a read outside the recorder changes, the read set still matches, and a stale answer is
+served at exit 0. *Enforcer (planned):* a capture-completeness mutation test that adds a host read
+bypassing the recorder and must turn red; and a differential of stored against cold answers after
+edits, renames, adds, deletes and changes to `package.json`, tsconfig files and `exports`.
+
+**I13. Map output is derived facts, bounded.** A map's stored output is facts derived from the file,
+never the file's text or lines, and its size is capped relative to the source. *Fails:* the store
+becomes a copy of the repository, and the no-raw-text rule is bypassed through a map. *Enforcer
+(planned):* the output size cap, refused at map time, and the determinism conformance run.
 
 ## Hazard register
 
@@ -181,10 +384,10 @@ every hazard the store enforces or accepts, with its status and its enforcer kin
 - **No opt-in turns a refused pair into an answer;** `accept` admits `defective` only. Rejected: `accept: [refused]` (P1). `resources.validation` `allow` and `severity` govern only how a refused file is REPORTED: they may clear its finding, so a run exits 0 without it, but its pair never becomes facts, and packaging refuses every refused file it reaches, allowed or not.
 - **One file feeds several extractors, and each pair fails alone.** Rejected: one parser per kind.
 - **The manifest is static, checked before code loads, compatible by a digest of the contract's shape plus the contract module's source closure, no runtime tuple.** The contract module's runtime imports stay inside the contract package. Rejected: a version field, a peer range or a deprecation shim.
-- **Cross-file facts come from SQL; resolve is the escape hatch; relations needing git are core producers.** Rejected: everything as resolve.
+- **Cross-file facts come from SQL; resolve is the escape hatch; relations needing git are core producers.** Rejected: everything as resolve. *Amended 2026-11-28:* cross-file judging is a reduce: a SQL reduce first, a code reduce over named SQL inputs where SQL says a rule badly, and a stored reduce (a resolve step whose output is stored under its recorded read set) for a derived relation too costly to recompute each run. Was: the resolve step as the only non-SQL route, always recomputed. Rejected: a code reduce that reads files or the store directly rather than named SQL inputs, which would give it inputs demand cannot see and a cache key cannot cover.
 - **git runs with the operator's config; the extent key is git's answer.** The extent key is git's dirty-corrected tree hash and content keys hash the bytes read, so a config, ignore or attributes change that moves membership misses. Content normalized beneath an unchanged tree hash is an open hole until the stat memo lands ([register](./fact-extractors-hazard-register.md)). Every call through `runGit` scrubs git's redirect env and turns its pathspec env off; the spawns vibe-validate's tree snapshot makes are an accepted register row, requested of vibe-validate. Rejected: pinning git, which drops the operator's config. *Amended 2026-11-19: normalization beneath an unchanged tree hash is outside what VAT supports; see [Amendment 2026-11-19](#amendment-2026-11-19-content-identity-per-source).*
 - **A row set's id, `(contentKey, instance, variant)`, is the one identity of a per-file fact and the unit of eviction:** one `row_set_keys` ledger row per row set, and eviction removes the row set from every table of its instance with its ledger row, in one transaction. Rejected: a per-extent presence summary.
-- **The cache namespace's end state is exactly a shape digest of the core and store-protocol tables plus the store-protocol implementation's code identity.** Rejected: a namespace keyed on all code identity. Row sets follow the namespace rule until I2b: their key carries no code identity yet, so an extractor change within one VAT version is served the old rows until the cache is cleared. Until every stored tier carries code identity, the namespace is the VAT version and nothing else, in a dev checkout as in an installed build: within one version no code, dependency or skill-text declaration change invalidates the cache, and a developer clears it (`vat cache clear`) when they want it cold. Rejected (owner ruling 2026-11-25, cache invalidation kept simple): a dev namespace digesting the checkout path, the parse-facts shape and the skill-text declaration (`skillTextDeclarationDigest`), and a namespace digesting the resolved dependency versions, which separated what a developer can clear and grew the namespace's inputs past the version.
+- **The cache namespace's end state is exactly a shape digest of the core and store-protocol tables plus the store-protocol implementation's code identity.** Rejected: a namespace keyed on all code identity. Row sets follow the namespace rule until I2b: their key carries no code identity yet, so an extractor change within one VAT version is served the old rows until the cache is cleared. Until every stored tier carries code identity, the namespace is the VAT version and nothing else, in a dev checkout as in an installed build: within one version no code, dependency or skill-text declaration change invalidates the cache, and a developer clears it (`vat cache clear`) when they want it cold. Rejected (owner ruling 2026-11-25, cache invalidation kept simple): a dev namespace digesting the checkout path, the parse-facts shape and the skill-text declaration (`skillTextDeclarationDigest`), and a namespace digesting the resolved dependency versions, which separated what a developer can clear and grew the namespace's inputs past the version. *Amended 2026-11-28 (planned):* an adopter map's code changes without a VAT version, so its row sets carry a digest of the map's code and import closure as a key column (I2b realized for that map), and changing one map misses only that map's rows; built-in maps keep the namespace rule. Rejected: folding adopter map code into the namespace, which would let one adopter map's edit invalidate every row of every map.
 - **Each run gets its own database: only the needed relations, rows restricted to the bound tree's extent; an unhydrated relation does not exist there,** so a statement reaching it refuses. With a store open, the row-set tables a statement names are served write then copy: the data stage first writes every row set it extracted, then each named table is copied inside SQLite for every routed `facts` pair, matched on `(blob, variant)` as a pair, with the `row_set_keys` ledger checked in the copy's transaction. With no store, they are hydrated from the run's own rows. One relation never mixes the two in one attempt. Rejected: an empty schema per relation in the answering database (allowed in a planning database that never answers); an authorizer, which cannot gate rows; TEMP views (I7); hydrating a row-set table's rows into JS on a hit, which decodes rows no in-process consumer reads.
 - **Extent derivation is full: every extent row is derived from the current tree's manifest, the per-file facts its content keys name, and the multi-file layer recomputed from those rows.** Per-file facts are reused from the store by content key, so a miss reads and extracts only the files whose key the store does not cover; nothing is copied forward from an extent of another tree. Rejected: copying any extent row forward from a stored extent, and patching a stored extent by a diff against another tree; either needs a design that passes a blind review against submodules, ignored territory, `.gitignore` edits, non-local contributors, collected base trees and diff/read races. Rejected: re-deriving on every miss the per-file facts the store holds, which made a one-file edit cost a whole-tree extraction (was: extent derivation full until the incremental extent lands, any delta rejected before then; reuse by content key is not a delta, since no extent row survives from another tree).
 - **One reader of the store per run, and no stored row decoded twice in a process.** Every population and lens of a run reads and writes the store through the run's one reader (`PopulationRun.stored`, `stored-reads.ts`); no other module reaches the port's `readBlobFacts`, `readExtent`, `readRowSets`, `writeBlobFacts`, `writeExtent` or `writeRowSets` (`local/fact-store-access-boundary`, its exemptions held both ways against the tree). The reader holds what it read of each content key per table (per reference form of `blob_references`; the two harness tables as one unit), and of each row set per table, each from one read: a later request reads only what it does not hold, with the key's ledger presence (`FactStore.readBlobFacts`'s and `FactStore.readRowSets`'s required `present`) in the same transaction, and a key or row set found absent is forgotten whole and answered uncovered. A row-set read always includes its instance's head table, which coverage reads; a later read of another table (the nodes `data__values` is built from) is an extending read. So no caller guesses its widest request up front: the query lane reads the AST forms, and a populating lens after it reads only the lexical ones. A tree is held from one read, and a wider extent request reads it again whole and counts as a repeat, since extent rows are not immutable: the claude-context lane asks first for the whole extent for its import roots. A row decoded again from one store file while a store on it is open counts `store.rows.decoded.repeated` (a ledger in the projection-sqlite store module, one per file, shared by every open connection to it and dropped at the last close), asserted zero in every arm of the `vat validate` system tests, clean and edited, parent and checks child, and in the warm claude-context arms (`vat claude context`, and `vat resources query` running the claude-context lens). The ledger is kept only while something reads the counts (`workCountsObserved`: the counts dump, an in-process read, a test reset), so a production run pays nothing for it. Rejected: memoizing the store's reads beneath a second reader, which hides a second path rather than deleting it. The query lane's copy attaches the store through the port's required `attachedTo` (its target typed by what an attach uses, `StoreAttachTarget`, so the port names no SQLite module): every wrapper of the port forwards it or does not compile, and a test double with no database file refuses it. Rejected: refusing a wrapper at run time (`instanceof` on the backend's class), which compiled a wrapper that dropped the copy and failed only when a hit ran. *Not covered:* the parent and its checks child are separate processes, so the same rows decoded once in each are not a repeat (a tracked cost, `known-defects.md`); the query lane's child decodes no lexical reference and copies them inside SQLite instead.
@@ -289,6 +492,20 @@ amended 2026-11-26). Not built: incremental repopulation, and I2's runtime tuple
 and blob keys (a namespace carries the VAT version only); for row sets, the extractor's code
 identity, the contract module's identity and the runtime tuple, none of them a key column yet (each
 a [register](./fact-extractors-hazard-register.md) row).
+
+## Amendment 2026-11-28: map and reduce
+
+By owner ruling, the fact store is stated as a map and a reduce
+([The shape: map and reduce](#the-shape-map-and-reduce)). The clauses it changes, each amended in
+place: P4 (the adopter map contract is the real second extractor), I5 (a stored reduce is pure over
+its recorded reads; an adopter map's purity), I9 (adopter maps and code reduces load only when named
+and demanded; a stored hit loads no TypeScript), I10 (derived relations come under it as stored
+reduces), I11 (the extractor contract is the map contract, on one parse), the settled decisions on
+cross-file facts and on the cache namespace, and the per-file purity ruling (an adopter map's rows
+also depend on its code, which its key carries). New: I12 (a stored reduce records every read) and
+I13 (map output is derived facts, bounded). The new hazards are rows in the
+[register](./fact-extractors-hazard-register.md). Everything marked planned stays planned until the
+change that builds it proves its enforcer red, per the rule below.
 
 ## How this ADR changes
 
