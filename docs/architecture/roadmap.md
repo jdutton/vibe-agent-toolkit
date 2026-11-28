@@ -56,37 +56,42 @@ additive. The parse capabilities a parser implements and the load-boundary rule 
    resolution only: no type checker, no language server. Resolution stays out of the per-file cache
    key. VAT's built-in TypeScript fact schema stops growing here: declaration rows with their
    literal initializer, and reference and call rows for imported symbols, are adopter maps
-   (item 8) until a second project needs the same fact.
+   (item 9) until a second project needs the same fact.
 
 ### Map and reduce: guards as maps over one parse and reduces over the facts
 
 The shape is in [Fact Extractors: map and reduce](./fact-extractors.md#the-shape-map-and-reduce). A
 project's slow guards that sweep the whole repository decompose into per-file maps on VAT's one parse
 and a reduce over their facts, cached at the grain of the change. Goal: such a guard runs warm at
-about the cost of the files that changed, and a project that declares none of it pays nothing. Each
-item is gated by work counters and by a stored-against-cold differential, and reports cold and warm
-cost, before and after, and the size of one store. In order, the riskiest first:
+about the cost of the files that changed, and a project that declares none of it pays nothing. Ported
+checks run in one VAT invocation per guard run, so VAT's fixed warm cost is paid once; it is measured
+as its own figure. Each item is gated by work counters and by a stored-against-cold differential, and
+reports cold and warm cost, before and after, and the size of one store. In order, proven first; each
+item, or pair, lets a project delete a named class of guards:
 
-7. **Stored reduces.** A read-capture host and a stored-reduce tier, proven on the TypeScript resolve
+7. **Stored reduces.** A read recorder and a stored-reduce tier, proven on the TypeScript resolve
    step and the tsconfig step: each demanded config's answer stored under the digest of every read
    its computation made, re-validated warm, recomputed only where a read changed. Today both are
    recomputed on every run that names them, which scales with every demanded config's program, not
    with the change. A prototype on an adopter monorepo measured the payoff
    ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)); the lab
-   re-measures it.
-8. **The adopter map contract.** A project names a map in config: its code, the paths it applies to,
-   and its declared outputs (tables, per-file documents, or both). It runs on VAT's one parse,
-   cached per map under the file's identity and the map's code digest, held to the purity guards,
-   and demanded only by name. Proven on one guard-shaped map. This replaces the custom-parser item:
-   a project parser for a new file kind is a map whose tree is the kind's parse.
-9. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
-   check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
-   copy of the judge left in the project's scripts.
-10. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
-    entries resolved to files, as a relation computed only when named; and a config list of extra
-    tsconfig files to resolve (a build that runs `tsc -p` outside a package script), each routed
-    through `resolveAssetReference`. Together they let a project port the check that shipping code
-    never imports a devDependency, starting from what each package ships.
+   re-measures it, replaying the project's recent commits.
+8. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
+   entries resolved to files, as a relation computed only when named; and a config list of extra
+   tsconfig files to resolve (a build that runs `tsc -p` outside a package script), each routed
+   through `resolveAssetReference`. With item 7, they let a project replace its resolution-dependent
+   guards, starting with the check that shipping code never imports a devDependency.
+9. **The adopter map contract.** A project names a map in config: its code, its parameters, the
+   paths it applies to, the parse kind it consumes, and its declared tables. It runs on VAT's one
+   parse per file per kind, cached per map under the file's identity, its parameters and its code
+   digest, held to the purity guards, and demanded only by name. A map may declare a kind VAT does
+   not parse and parse the bytes itself, as that kind's only parser; this replaces the custom-parser
+   item. Proven on one guard-shaped map and on one shared map that serves at least two kinds of
+   guard.
+10. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
+    check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
+    copy of the judge left in the project's scripts. Per-file map documents are built here, and only
+    if the proving reduce needs them.
 
 ### The check language: rules a project can move out of its own scripts
 
@@ -191,7 +196,7 @@ the kind of rule it unblocks.
 - **A stage graph.** Maps, then derived relations, then reduces, where a derived relation's input
   set comes from a map (for example, which configs a build compiles, read off a map over build
   files rather than a config list). What would bring it forward: a second case after the extra
-  config list (item 10).
+  config list (item 8).
 - **Parse levels.** A plain and a verbose parse of one kind, the level in the row-set key, a richer
   level serving a plainer demand, raising it re-parsing each file once. What would bring it forward:
   a built-in fact that is expensive to extract on every parse.
