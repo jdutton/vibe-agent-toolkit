@@ -38,60 +38,60 @@ work counters, never by time.
 4. **Modification times in the realizations table.** Breaking. It ships in the release that carries
    the content-key changes: one cold start and one changelog of every breaking change.
 
-### More parsers, and parsers a project adds
+### More built-in rows
 
 Every parser is reached through the one parser-kind router
 ([`projection/router.ts`](../../packages/resources/src/projection/router.ts)), which makes these
 additive. The parse capabilities a parser implements and the load-boundary rule it must keep are in
-[Parsers and Load Boundaries](./parsers-and-load-boundaries.md).
+[Parsers and Load Boundaries](./parsers-and-load-boundaries.md). Kinds a project parses itself are
+adopter maps (item 8).
 
 5. **Structured-data rows.** Workspace packages (`package.json` workspaces) as rows, on typed
    content keys (item 3), beside the JSON, JSONC and YAML rows already built (the `data__*`
    relations, with their own coverage owner and byte budget).
-6. **TypeScript and JavaScript facts from per-file syntax.** Import, import-name and export rows
-   ship as syntax (the `ts__*` relations and `ts_imports`: type-only versus value, dynamic imports,
-   re-exports, `export *`), as do the tsconfig relations and the resolved import graph
-   (`ts_import_targets`, `ts_program_files`, `ts_import_conditions`: targets through
-   `package.json` `exports`/`imports`, tsconfig `paths` and workspace links). Syntax and module
-   resolution only: no type checker, no language server. Resolution stays out of the per-file cache
-   key. VAT's built-in TypeScript fact schema stops growing here: declaration rows with their
-   literal initializer, and reference and call rows for imported symbols, are adopter maps
-   (item 9) until a second project needs the same fact.
 
 ### Map and reduce: guards as maps over one parse and reduces over the facts
 
 The shape is in [Fact Extractors: map and reduce](./fact-extractors.md#the-shape-map-and-reduce). A
 project's slow guards that sweep the whole repository decompose into per-file maps on VAT's one parse
 and a reduce over their facts, cached at the grain of the change. Goal: such a guard runs warm at
-about the cost of the files that changed, and a project that declares none of it pays nothing. Ported
-checks run in one VAT invocation per guard run, so VAT's fixed warm cost is paid once; it is measured
-as its own figure. Each item is gated by work counters and by a stored-against-cold differential, and
-reports cold and warm cost, before and after, and the size of one store. In order, proven first; each
-item, or pair, lets a project delete a named class of guards:
+about the cost of the files that changed, and a project whose statements name no stored reduce or
+adopter map pays nothing for them. Ported checks run in one VAT invocation per guard run, so VAT's
+fixed warm cost is paid once; it is measured as its own figure, in CI. Each item is gated by work
+counters and by a stored-against-cold differential, and reports cold and warm cost, before and
+after, and the size of one store. In order, proven first; each item names the class of guards it
+lets a project delete, and a guard that needs a later item's part waits for it:
 
-7. **Stored reduces.** A read recorder and a stored-reduce tier, proven on the TypeScript resolve
-   step and the tsconfig step: each demanded config's answer stored under the digest of every read
-   its computation made, re-validated warm, recomputed only where a read changed. Today both are
-   recomputed on every run that names them, which scales with every demanded config's program, not
-   with the change. A prototype on an adopter monorepo measured the payoff
+6. **Stored reduces.** A read recorder and a stored-reduce tier, proven on the TypeScript resolve
+   step and the tsconfig step: each demanded config's answer stored under its recorded calls,
+   re-validated warm, recomputed only where a call answers differently. Today both are recomputed
+   on every run that names them, which scales with every demanded config's program, not with the
+   change. The recorder is a published library, so a project's own per-program and whole-guard
+   memos use it. A prototype on an adopter monorepo measured the payoff
    ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)); the lab
-   re-measures it, replaying the project's recent commits.
-8. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
-   entries resolved to files, as a relation computed only when named; and a config list of extra
-   tsconfig files to resolve (a build that runs `tsc -p` outside a package script), each routed
-   through `resolveAssetReference`. With item 7, they let a project replace its resolution-dependent
-   guards, starting with the check that shipping code never imports a devDependency.
-9. **The adopter map contract.** A project names a map in config: its code, its parameters, the
-   paths it applies to, the parse kind it consumes, and its declared tables. It runs on VAT's one
-   parse per file per kind, cached per map under the file's identity, its parameters and its code
-   digest, held to the purity guards, and demanded only by name. A map may declare a kind VAT does
-   not parse and parse the bytes itself, as that kind's only parser; this replaces the custom-parser
-   item. Proven on one guard-shaped map and on one shared map that serves at least two kinds of
-   guard.
-10. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
-    check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
-    copy of the judge left in the project's scripts. Per-file map documents are built here, and only
-    if the proving reduce needs them.
+   re-measures it by replaying the project's recent commits.
+7. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
+   entries resolved to files, a stored reduce per package and (conditions, `moduleResolution`)
+   pair, computed only when named; a `bin` path into build output is mapped back to its source
+   through the output map. And a config list of extra tsconfig files to resolve (a build that runs
+   `tsc -p` outside a package script), each routed through `resolveAssetReference`; an entry
+   outside git content is refused with a named code. With item 6, they let a project delete the
+   guards whose only cross-file input is the resolved graph, starting with the check that shipping
+   code never imports a devDependency.
+8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
+   (one or several), the paths it applies to, its parameters (stated, or from a relation no map
+   produces), and its declared tables. It runs on the one parse per file per kind, cached per map
+   under the file's identity, its parameters and its code digest, held to the purity guards, and
+   demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
+   that any number of consumer maps share, each cached and failing alone; this replaces the
+   custom-parser item. Proven on a string-literal map shared by two literal guards, and on a
+   text-pattern map over several kinds. With it, a project deletes its per-file syntax and
+   text-scan guards, and, with the resolved graph and SQL reachability, its import-boundary guards.
+9. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
+   check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
+   copy of the judge left in the project's scripts. It lets a project delete its data-flow guards
+   whose judge is a worklist. Per-file map documents are built here, and only if the proving reduce
+   needs them.
 
 ### The check language: rules a project can move out of its own scripts
 
@@ -101,7 +101,7 @@ language cannot yet say. Goal: every rule whose inputs are committed JSON, YAML 
 expressible as a check, with no second copy of the rule left in the project. Each item below names
 the kind of rule it unblocks.
 
-11. **Regular-expression extraction.** `regexp(pattern, text[, flags])` and the `REGEXP` operator
+10. **Regular-expression extraction.** `regexp(pattern, text[, flags])` and the `REGEXP` operator
    ship (see [`vat resources query`](../../packages/cli/docs/resources.md)); they say whether a
    pattern matches, not what it matched. What remains is every match with its capture groups, for
    rules that pull names out of free text: script and file names in CI workflow `run:` strings and
@@ -134,7 +134,7 @@ the kind of rule it unblocks.
 
    What would bring it forward: the first rule that reads CI or script text for names the rows do
    not already list.
-12. **Content digests.** `sha256()` ships. Two digests remain:
+11. **Content digests.** `sha256()` ships. Two digests remain:
    - A canonical-content digest per JSON or YAML node or subtree (keys sorted, in the style of
      RFC 8785, ideally with named keys excluded), for rules that pin a schema's shape by digest. A
      recursive CTE cannot rebuild a sorted subtree from pre-order rows, so this cannot be written
@@ -146,20 +146,20 @@ the kind of rule it unblocks.
      of it). `sha256()` hashes a value, not the file it came from.
 
    What would bring it forward: a rule that compares committed digests against content.
-13. **Excusing one empty include glob.** A check already asserts its own input (`examined` over
+12. **Excusing one empty include glob.** A check already asserts its own input (`examined` over
     `data__routes`, failing as `RESOURCE_CHECK_EXAMINED_NOTHING`), and an include glob that routes
     nothing is a `DATA_INCLUDE_GLOB_INERT` warning. What remains is the reach of the excuse: the
     data extractor's `allowEmpty` covers the whole block, and a severity override covers the whole
     code, so a project that lets a fixture tree omit one file also silences a mistyped glob or one
     whose file moved. `allowEmpty` per glob would excuse that one glob alone. What would bring it
     forward: a project that needs a deliberately empty glob beside globs it wants watched.
-14. **Materialized computed relations.** A plain `WITH` term that reads a computed relation
+13. **Materialized computed relations.** A plain `WITH` term that reads a computed relation
     (`data__values`, or the join of realizations to resources) can be evaluated again at each
     reference; the `AS MATERIALIZED` workaround is documented, with its measurement, in
     [`vat resources query`](../../packages/cli/docs/resources.md). What remains is the engine half:
     evaluate each computed relation once per statement, so a check needs no workaround. What would
     bring it forward: a second slow check.
-15. **Reading the base tree.** Shrink-only ratchet rules ask whether a count grew against the
+14. **Reading the base tree.** Shrink-only ratchet rules ask whether a count grew against the
     merge base, so they need a committed file as it stands in the base commit. Today that half of
     such a rule cannot move into a check and stays in the project. What would bring it forward: a
     design for which base a run reads (the merge base of the current branch, or a named ref) and how
@@ -192,11 +192,13 @@ the kind of rule it unblocks.
   that measurement.
 - **SQL over stored rows with no copy.** Views over the attached store, filtered to the tree's keys,
   in place of copying each named table into the run database. It would also cut the warm copy
-  floor. What would bring it forward: a lab record where the copy dominates a warm run.
-- **A stage graph.** Maps, then derived relations, then reduces, where a derived relation's input
-  set comes from a map (for example, which configs a build compiles, read off a map over build
+  floor, and with it the per-run cost of copying whole map tables, which scales with the
+  repository. What would bring it forward: a lab record where the copy dominates a warm run.
+- **A stage graph.** Its two-level case, a map parameter resolved from a relation no map
+  produces, is part of the map contract (item 8). What remains: maps, then derived relations, then
+  reduces, where a derived relation's input set comes from a map (for example, which configs a build compiles, read off a map over build
   files rather than a config list). What would bring it forward: a second case after the extra
-  config list (item 8).
+  config list (item 7).
 - **Parse levels.** A plain and a verbose parse of one kind, the level in the row-set key, a richer
   level serving a plainer demand, raising it re-parsing each file once. What would bring it forward:
   a built-in fact that is expensive to extract on every parse.
@@ -215,8 +217,8 @@ the kind of rule it unblocks.
   references: line endings, the final newline, whitespace, strict JSON) cannot become a check,
   and its port stays a TypeScript gate. Either layout moves to a formatter gate and the port
   compares values over `data__values`, or a layout fact (a canonical
-  serialization digest, never the file's bytes, which no relation holds) becomes a column. The raw-bytes digest of item 12 is one form such a
-  column could take. The half that asks whether every workspace package is referenced is
+  serialization digest, never the file's bytes) becomes a column. The raw-bytes digest of item 11
+  is one form such a column could take. The half that asks whether every workspace package is referenced is
   expressible today over `workspace_packages` and `tsconfig_closure`. What would bring it
   forward: a ruling on which of the two, or a second generated-file rule.
 
@@ -225,9 +227,9 @@ the kind of rule it unblocks.
 - **A per-tsconfig TypeScript program for facts.** Facts come from per-file syntax so each file's
   rows depend only on that file, and a checker's answer depends on build output that is not git
   content. Reopens if a needed fact cannot be derived without the checker.
-- **Storing raw file text.** No relation holds a file's text or lines, so a rule cannot regex a
-  file VAT has not turned into facts; it needs a map. Reopens only with a kind-specific index (a
-  lockfile, a Dockerfile) that stores derived facts, never the text.
+- **Storing raw file text.** No map stores a file's text or lines, so a rule cannot regex a file
+  VAT has not turned into facts; it needs a map, which emits match rows. Reopens only with a
+  kind-specific index (a lockfile, a Dockerfile) that stores derived facts, never the text.
 - **A "committed artifact equals generator output" primitive.** Render-and-compare rules (a
   committed file that a project script derives from other files) stay in the project. Porting the
   generator into SQL is a second implementation of it, and the two drift. Reopens if VAT can run a
