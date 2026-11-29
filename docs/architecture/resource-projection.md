@@ -878,7 +878,7 @@ and the config of both are in
 
 ## Related
 
-- [Fact Extractors](./fact-extractors.md): the decided target for this store, with its map-and-reduce shape, invariants I0 to I13,
+- [Fact Extractors](./fact-extractors.md): the decided target for this store, with its map-and-reduce shape, invariants I0 to I12,
   settled decisions and their rejected alternatives; every 🎯 note above defers to it. Its
   [hazard register](./fact-extractors-hazard-register.md) lists what the store enforces or accepts.
 - [Zones](./zones.md) — the lens model these tables are read through: storage vs. viewer zones,

@@ -50,8 +50,8 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   parser: a consumer of `bytes` receives the file's bytes, so a pattern scan over every text file is
   one map. Planned.
 - **Input.** A map receives the file in memory, never its path: its kind's tree (the parser map's
-  tree for an adopter kind, the bytes for `bytes`), its parameters, VAT's line helper and
-  parent-walk helper as capabilities, and, for a TypeScript kind, a
+  tree for an adopter kind, the bytes for `bytes`), its parameters, VAT's line helper,
+  start-position helper and parent-walk helper as capabilities, and, for a TypeScript kind, a
   [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute). Nothing else. Paths join the rows at copy time through the extent, as the
   built-in row sets do, so identical bytes at two paths share one row set and a rename with
   unchanged bytes moves no row (I2; settled: TypeScript facts come from per-file syntax). A map never
@@ -77,7 +77,8 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   the disk and the environment through its own `sys` and so would fail the import ban below. A map
   takes line and column from the line helper it receives, under VAT's line rule: 1-based,
   the column in UTF-16 code units, CR, LF and CRLF one break each, and U+2028 and U+2029 not
-  breaks.
+  breaks. It takes a node's start without leading trivia from the start-position helper, since
+  `node.getStart(sf)` is a method of the tree and so throws.
 - **Output.** A map declares its outputs, and the declaration is part of its identity. **Tables** are
   the default: strict columns, each text column with a declared length limit, written as rows into
   the store at map time, once per changed file
@@ -88,7 +89,7 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   **per-file document** (one JSON value, read by a code reduce, projected into SQL only for a run
   whose SQL reduce consumes it) is an option built only when a code reduce needs one (Planned; the
   blob tier's per-file facts are the built precedent). Either way the output is derived facts, never
-  a copy of the file (I13).
+  a copy of the file (I12).
 - **Parameters.** A map's parameters are part of its key. A parameter is stated in config, or
   declared **from a relation**: a SQL statement evaluated before the map runs, its result digested
   into the key. Its source is never an adopter map table, and needs no parse of a file of any kind
@@ -152,15 +153,20 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   - for the life of every map-running worker, `process.getBuiltinModule`, `process.binding` and
     `process.dlopen` blocked, so no built-in is reached without an import, `process.report` and
     `process.cwd` blocked, the network globals (`fetch`, `WebSocket`, `EventSource`) removed, and
-    the clock, randomness and time-zone globals replaced;
+    the clock, randomness, time-zone and locale globals replaced (a fixed locale, with `Intl`
+    defaulting to it);
   - the [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute) and a tree whose
     methods throw, so no map reaches `sys` or a default host, or mutates the tree observably;
   - an empty, frozen environment;
-  - a determinism conformance run over the adopter-routed files: each map in an isolated worker
-    against a warmed one that has already run it over other files, in shuffled order, on a fresh
-    copy of the tree, compared output for output, which also catches module-level state carried
-    from one file to the next;
-  - an output size cap relative to the source (I13);
+  - a determinism conformance run per map over its routed files, in one worker: a fresh instance
+    of the map's modules for each file against a warmed instance that has already run over other
+    files, in shuffled order, on a fresh copy of the tree, compared output for output, which also
+    catches module-level state carried from one file to the next; and the same run a second time at
+    a relocated root of a different depth, so output that depends on where the map or the tree
+    sits (its own module location, the process invocation) differs, with no list of such inputs.
+    A pass is recorded in the store outside its evictable tiers, so a restored store carries it; a
+    run that finds none records it first;
+  - an output size cap relative to the source (I12);
   - a seeded backstop that counts `node:fs` calls at the boundary during map jobs and must read
     zero, in the pattern of `work-counters-validate-edit.system.test.ts`.
 
@@ -272,7 +278,9 @@ depth. This changes today's host, whose directory index records every ancestor o
 stored reduce, every recorded call, question and answer alike, depend only on the tree below the
 root, never on where the root sits. A subject whose stored output names a path outside the root
 (`..`, or another drive) is not stored: it recomputes on every run, as today, and is counted. A
-map's rows hold no path at all (its input has none).
+map's rows hold no path: adopter-map determinism conformance runs a second time at a relocated root
+of a different depth ([map](#map-per-file-facts-from-one-parse)), so a row that depends on where the
+map or the tree sits fails it.
 
 **The enforcer is structural**, so that no list of inputs, members or columns has to be complete:
 
@@ -387,10 +395,10 @@ so the lab re-measures it when the tier is built):
 ### What VAT deliberately does not do
 
 - **Store raw file text for a map.** No adopter map stores a file's text or lines, and no built-in
-  adds a text table: a map emits match rows (I13). The built-in maps hold structural facts from which
+  adds a text table: a map emits match rows (I12). The built-in maps hold structural facts from which
   part of a document can be rebuilt (the `data__*` nodes, which the tsconfig step re-serializes with
   `jsonTextOf`; frontmatter source and heading and link text in the blob tier), each bounded by its
-  kind's schema rather than by I13.
+  kind's schema rather than by I12.
 - **Type-checker semantics in stored facts.** Facts come from per-file syntax and module resolution
   over git content. A type checker's answer depends on build output that is gitignored and so is not
   git content (settled: TypeScript facts come from per-file syntax). Per-program checker memos and
@@ -443,8 +451,8 @@ true.
 
 **I0. Cache transparency.** For the same tree, warm, cold, partially evicted and store-off runs give
 identical answers, or one of them refuses, at any analysis root and on any machine sharing the
-store, within the register's accepted bounds (one VAT build: the cache namespace; one runtime: the
-runtime-tuple row). *Fails:* the cache moves the answer, or a stored answer depends on where the
+store, within every bound the [hazard register](./fact-extractors-hazard-register.md) accepts,
+among them one VAT build (the cache namespace) and one runtime (the runtime-tuple row). *Fails:* the cache moves the answer, or a stored answer depends on where the
 root sits. *Enforcer:* a differential run over a corpus, with seeded mutations; for stored answers,
 structural, per [Soundness](#soundness-a-served-answer-equals-a-cold-recompute) (planned).
 
@@ -592,7 +600,7 @@ adopter map reach the store through it alike, and a map runs on the one parse ma
 parse of its own: VAT's parse, or, for a kind VAT does not parse, the one parser map whose tree that kind's consumer
 maps share.
 
-**I13. Adopter map output is derived facts, bounded.** An adopter map's stored output is rows of
+**I12. Adopter map output is derived facts, bounded.** An adopter map's stored output is rows of
 what matched (a parameter entry, a pattern id, a node kind, or a captured literal value bounded by the
 map's declared column limits) and where, never lines or surrounding text, and its size is capped
 relative to the source.
@@ -703,7 +711,9 @@ This ADR changes as follows; each old choice becomes a rejected alternative.
 - **Non-goals.** Was: cross-host or container-shared stores. Now: sharing across machine kinds;
   same-kind restore (CI save and restore keyed per runner OS) is in scope. Content-keyed entries hit
   across machine kinds, and by the first change above that hit is correct; machine kinds are
-  separated by the CI cache's own key and the extent key's root id. I2's runtime tuple is the one
+  separated by the CI cache's own key and the extent key's root id. Stored-reduce and map rows carry
+  no root, so the root never separates them: within one store, they are separated by the cache
+  namespace and the runtime-tuple bound ([register](./fact-extractors-hazard-register.md)). I2's runtime tuple is the one
   input that can change facts for the same bytes. Rejected: a host-bound store, which forbids CI
   cache restore for no soundness gain.
 
@@ -741,7 +751,7 @@ and its identity, on cross-file facts and on the cache namespace, and the per-fi
 adopter map's rows also depend on its code and parameters, which its key carries). I0 is amended to
 hold at any root and on any machine sharing the store, within the register's accepted bounds, with
 [Soundness](#soundness-a-served-answer-equals-a-cold-recompute) as its enforcer for stored answers.
-New: I13 (adopter map output is derived facts, bounded). The new hazards are rows in the
+New: I12 (adopter map output is derived facts, bounded). The new hazards are rows in the
 [register](./fact-extractors-hazard-register.md). Everything marked planned stays planned until the
 change that builds it proves its enforcer red, per the rule below.
 
