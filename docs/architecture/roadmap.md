@@ -84,9 +84,8 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    (stated, or from a relation that needs no parse of a file of any kind the map consumes;
    data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived from them) count
    as parsing every data kind (`json`, `jsonc`, `yaml`, `ini`, `yarnrc`)), and its declared tables.
-   It runs on the one parse per file per kind, cached per map under the file's identity, the kind,
-   its parameters, its code digest, its tables' declaration digest and, for a consumer map, its
-   parser map's identity, held to the purity guards, and
+   It runs on the one parse per file per kind, cached per map under its
+   [row-set identity](./fact-extractors.md#row-set-identity), held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
    that any number of consumer maps share, each cached and failing alone; this replaces the
    custom-parser item. Proven on a string-literal map shared by two literal guards, and on a
@@ -211,6 +210,16 @@ the kind of rule it unblocks.
   job a file would be parsed twice, which the one-parse rule forbids, or every tree would be held
   across the pass at a memory cost no one has bounded. What would bring it forward: a guard whose
   vocabulary only `ts__*` rows hold, and a measured bound on holding the trees.
+- **Keying stored resolution on the `package.json` fields it reads.** A stored reduce records a
+  `package.json` read by the whole text served to TypeScript, so an edit to a field resolution never
+  reads (a script, a version) recomputes every subject that read the file; that was most of the
+  over-invalidation the adopter prototype measured
+  ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)). Keying on a
+  projection of the fields resolution reads cuts it, but the field list must be derived from the
+  vendored TypeScript, never kept by hand, and TypeScript reaches some fields through aliased or
+  computed access. What would bring it forward: a derivation of that list shown red on a field it
+  misses (an aliased and a computed access included), and a lab record where `package.json` edits
+  dominate the recomputed subjects.
 - **Parse levels.** A plain and a verbose parse of one kind, the level in the row-set key, a richer
   level serving a plainer demand, raising it re-parsing each file once. What would bring it forward:
   a built-in fact that is expensive to extract on every parse.
