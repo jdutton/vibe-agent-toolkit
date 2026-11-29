@@ -88,8 +88,8 @@ design survives the worktree it was written in.
 - **[Roadmap](./architecture/roadmap.md)** — what VAT builds next across every package, in
   priority order, and what is placed later or declined.
 
-- **[Fact Extractors](./architecture/fact-extractors.md)** — the accepted, not-yet-built decision
-  record for the fact store and the extractor contract, with its living
+- **[Fact Extractors](./architecture/fact-extractors.md)**: the accepted decision record, part
+  built and part planned, for the fact store and the extractor contract, with its living
   [hazard register](./architecture/fact-extractors-hazard-register.md) and the measured
   [parse limits](./architecture/fact-extractors-limits.md).
 - **[Skill-Test Eval Runner (2026-06-24)](./research/2026-06-24-skill-test-eval-runner-design.md)**

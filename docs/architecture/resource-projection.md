@@ -873,12 +873,12 @@ and the config of both are in
   version).
   🎯 Target, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
   tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
-  their recorded calls (I12); an adopter map's row sets are keyed by their
+  their recorded calls (I0, per its soundness enforcer); an adopter map's row sets are keyed by their
   [row-set identity](./fact-extractors.md#row-set-identity).
 
 ## Related
 
-- [Fact Extractors](./fact-extractors.md) — the decided target for this store: its map-and-reduce shape, invariants I0 to I13,
+- [Fact Extractors](./fact-extractors.md): the decided target for this store, with its map-and-reduce shape, invariants I0 to I13,
   settled decisions and their rejected alternatives; every 🎯 note above defers to it. Its
   [hazard register](./fact-extractors-hazard-register.md) lists what the store enforces or accepts.
 - [Zones](./zones.md) — the lens model these tables are read through: storage vs. viewer zones,
