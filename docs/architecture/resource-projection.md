@@ -873,8 +873,8 @@ and the config of both are in
   version).
   🎯 Target, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
   tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
-  their recorded calls (I12); an adopter map's row sets carry its kind and its parameter, code and
-  declaration digests as key columns.
+  their recorded calls (I12); an adopter map's row sets carry its kind and its parameter and code
+  digests as key columns, in tables whose physical names carry their declaration digest.
 
 ## Related
 

@@ -70,9 +70,16 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   errors (`JSDocParsingMode.ParseForTypeErrors`), and no parent links (`setParentNodes` off). A map
   that needs a node's ancestors uses VAT's parent-walk helper, which never writes to the tree.
 - **The TypeScript facade.** A map of a TypeScript kind receives VAT's TypeScript as a facade, never
-  the module itself. The facade is an allowlist of pure members: `createSourceFile`, `SyntaxKind`,
-  `forEachChild`, the `is*` node guards, and the position and text-range helpers. Every other member
-  throws. A facade that only made `sys` throw would not be enough: `ts.sys` reads files and the
+  the module itself. The facade is an allowlist of pure, read-only members: `createSourceFile`,
+  `SyntaxKind`, `forEachChild`, the `is*` node guards, and the read-only position and text-range
+  helpers, never a `set*` member (`setTextRange`, `setCommentRange`, `setTextRangePos` and its kin
+  write to a node). Every other member throws. The facade and every object it exposes, `SyntaxKind`
+  included, are frozen. A map takes line and column from VAT's line helper (`line-index.ts`), under
+  VAT's line rule: 1-based, the column in UTF-16 code units, CR, LF and CRLF one break each, and
+  U+2028 and U+2029 not breaks. TypeScript's `getLineAndCharacterOfPosition` is not on the facade:
+  it breaks lines at U+2028 and U+2029, and it caches line starts by writing the tree's `lineMap`
+  (`getLineStarts`, `typescript.cjs:11710` in the same build), which throws on a frozen tree. A
+  facade that only made `sys` throw would not be enough: `ts.sys` reads files and the
   environment with no import, and `createProgram`, `createCompilerHost` and
   `createSolutionBuilderHost` default their host to the module's own `sys` and read the disk through
   it (`system = sys` in `createCompilerHostWorker`, and `createProgram` building its host with
@@ -94,9 +101,10 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
 - **Parameters.** A map's parameters are part of its key. A parameter is stated in config, or
   declared **from a relation**: a SQL statement evaluated before the map runs, its result digested
   into the key. Its source is never an adopter map table, and needs no parse of a file of any kind
-  the map consumes on this run, so no file is parsed twice: `data__*` and `workspace_*` (whose JSON,
-  JSONC and YAML parse runs first, so only for a map that consumes none of those kinds), config, and
-  git. A parameter from the built-in `ts__*` rows is Later (roadmap): it needs every TypeScript
+  the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived
+  from them) count as parsing every data kind (`json`, `jsonc`, `yaml`, `ini`, `yarnrc`). So no file
+  is parsed twice: the sources are config, git, and, for a map that consumes no data kind, the
+  data-instance relations, whose parse runs first. A parameter from the built-in `ts__*` rows is Later (roadmap): it needs every TypeScript
   file's built-in rows before a map of a TypeScript kind runs, so within the one per-file job each
   file would be parsed twice, or every tree held across the pass at a memory cost not yet bounded.
   Text-scan guards read their vocabulary from a module or data file in the repository, and a
@@ -121,7 +129,12 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   carries its declaration digest, so no table is ever met with stale DDL under a reused name, and a
   superseded table is dropped whole by eviction. The declaration digest is also part of the row-set
   id and the coverage tuple, so the one `row_set_keys` ledger never reports a row set covered for a
-  declaration it was not written under. VAT's own tiers stay under the store's shape digest.
+  declaration it was not written under. The physical name carries only the declaration digest (the
+  columns' shape): the kind, the parameter digest and the code digest are key columns inside the
+  table, so a parameter or code change writes rows under new key values and never moves the table's
+  name. The copy matches the run's full row-set id as one tuple (blob, kind, variant, parameter
+  digest, code digest), so a row set written under an earlier parameter or code, still in the table
+  beside the current one, is never copied. VAT's own tiers stay under the store's shape digest.
   Planned.
 - **Per-map caching.** For each file, the run finds which demanded maps have no stored output for
   its key, parses once per kind, and runs only those maps on the one tree. Changing one map's code or
@@ -155,8 +168,8 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   - for the life of every map-running worker, `process.getBuiltinModule`, `process.binding` and
     `process.dlopen` blocked, so no built-in is reached without an import, and the network globals (`fetch`,
     `WebSocket`, `EventSource`) removed;
-  - the TypeScript facade, an allowlist of pure members, so no map reaches `ts.sys` or a host that
-    defaults to it;
+  - the TypeScript facade, a frozen allowlist of pure, read-only members, so no map reaches `ts.sys`
+    or a host that defaults to it, or writes to the tree;
   - an empty, frozen environment and no working-directory assumption;
   - a determinism conformance run: the map twice, in a different order and process, on a frozen
     tree, compared;
@@ -181,9 +194,9 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
   it and is admitted like a map, and it runs under the check supervisor
   (`check-supervisor.ts`) and its budget, its findings validated against the check finding schema
   (`CHECK_FINDING_SCHEMA`, `check-schema.ts`). Caching its findings is optional at first: when
-  built, its key is the reduce's code digest plus a digest of the rows its SQL inputs delivered,
-  never the map row keys alone, which a rename leaves unchanged
-  while the delivered paths move. Planned.
+  built, its key is the reduce's code digest, the check entry's stated options, and, for each named
+  input, a digest of its name, its column names and the rows it delivered, never the map row keys
+  alone, which a rename leaves unchanged while the delivered paths move. Planned.
 - **Stored reduce.** A derived relation computed from many files and stored per subject under the
   digest of everything the computation observed. Planned; the first two are the TypeScript resolve
   step (`ts-resolve-step.ts`, subject: one demanded config) and the tsconfig step
@@ -201,7 +214,13 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
     function's signature and closure fails a second parameter or a captured reference. The imports
     it exempts are held by their transitive closure instead: no I/O built-in and no module-level
     mutable state anywhere in it, asserted both ways over an allowlist in the pattern of
-    `parser-import-boundary.test.ts`; a memo shared across subjects is forbidden by name. Each call is recorded with the identity of the answer returned, never of the file
+    `parser-import-boundary.test.ts`; a memo shared across subjects is forbidden by name, so the
+    stand-in cache the resolve step builds once per run today (`TsStandIns`, shared by every config,
+    `ts-resolve-step.ts:240`) is built per subject or served behind the handle. The vendored
+    TypeScript reaches the function as a named capability on the handle, not as an import and not as
+    a recorded call: its identity is covered by the cache namespace (the VAT version), which is the
+    stated reason it is exempt from the closure rule (its module requires `fs` when evaluated). Each
+    call is recorded with the identity of the answer returned, never of the file
     asked about: a boolean, a listing digest, a spelling, an object ID, a digest of the gated text or
     the defect, a row set with its route state.
   - **What enters the key.** The tsconfig subject's output digest (options, `fileNames`,
@@ -211,18 +230,33 @@ in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse
     already loaded. An output-map lookup or existence probe is replayed through the combined map of
     the stored ones and identified by its answer: one source, the ambiguous sources, or absent. So
     a new emitter of an output another config already emits, which a cold run answers
-    `TS_OUTPUT_REDIRECT_AMBIGUOUS` (`ts-resolve-step.ts:685-693`), changes the answer and misses. The
-    case rule is part of the key. A `package.json` is served to TypeScript only as the projection of
-    the fields resolution reads, and that projection is digested; the field list is an accepted
-    bound, not an enforced one (register: the `package.json` projection row). The vendored
+    `TS_OUTPUT_REDIRECT_AMBIGUOUS` (`ts-resolve-step.ts:685-693`), changes the answer and misses. A
+    `package.json` is served to TypeScript only as the projection of
+    the fields resolution reads, and that projection is digested. The field list is derived, never
+    hand-kept: a dev-tools test extracts the fields the vendored `typescript.cjs` reads (each
+    `packageJsonContent.<field>` access and each literal field name its `readPackageJson*Field`
+    readers are passed) and asserts the set equals the projection list, so a TypeScript that reads
+    a new field fails the build (register: the `package.json` projection row). The vendored
     TypeScript is covered by the cache namespace.
+  - **No absolute path is stored.** A stored output holds no absolute path, and the case rule it was
+    computed under is a recorded call. The store is machine-wide (one cache root, `vatCacheRoot()`,
+    for every project on the machine), so two worktrees of one repository share it, and a key spelled at one
+    absolute root would answer a lookup made at the other. Output maps, reference outputs and output
+    places are stored root-relative, relativized as the tsconfig worker relativizes options
+    (`rootRelativeOptions`, `tsconfig-options.ts`), and re-anchored at the analysis root at
+    validation. Today's output map is keyed by absolute output names built from absolute
+    `fileNames` (`outputMapOf`, `ts-output-map.ts:130-147`), which is safe only while it is per
+    run.
   - **Validation.** A warm run replays each stored subject's recorded calls through the same host
     answer functions the computation used, never a second implementation, serves the output where
     every call answers the same, and recomputes only the subjects whose calls changed. Validation
     loads no TypeScript: it combines the stored output maps without it. Each value has one source on
     both paths: the TypeScript version comes from the vendored package's metadata, never by
-    evaluating the module, and the case rule from VAT's probe of the analysis root, on compute and
-    on validation alike. Both change today's compute, which reads `typescript.version`
+    evaluating the module, and the case rule from VAT's probe, run once per analysis root and
+    recorded as a call of each subject under it, on compute and on validation alike. The probe can
+    differ from the real-`tsc` oracle, which probes its own install path (`isFileSystemCaseSensitive`
+    tests its own file name with the case swapped), when the analysis root and the install sit on
+    volumes with different case rules. Both change today's compute, which reads `typescript.version`
     (`ts-resolve-step.ts:180`, `:415`) and `typescript.sys.useCaseSensitiveFileNames`
     (`ts-resolve-step.ts:231`, `tsconfig-parse.ts:233`).
   - **What persists.** Per subject: its rows, and the refusals its recorded calls determine (a
@@ -284,7 +318,7 @@ calls.
 |---|---|---|---|
 | Per-file map | content identity + map identity + parameters + map code digest | syntax facts and same-file data flow | VAT: built for the built-in instances; planned for adopter maps |
 | Per-subject stored reduce | the recorded calls of one subject over git content | derived relations: the resolved import graph, the tsconfig relations, package entry points | VAT: planned |
-| Per-program checker memo | the recorded read set of one type-checked program, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
+| Per-program checker memo | the recorded calls of one type-checked program's host, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
 | Whole-computation memo | the recorded read set of a whole run (modules loaded plus every read) | guards that run code | the adopter, with VAT's recorder as a library |
 
 The last two are outside VAT's stored facts by ruling: TypeScript facts cover git content only, and a
@@ -549,7 +583,7 @@ every hazard the store enforces or accepts, with its status and its enforcer kin
 
 - **Relation naming.** A relation name is the `__` join of instance and table, parts free of `__`; core relations have none. Every relation with a `path` column carries `root`, derived from the schema. Names are lowercase identifiers (columns may be camelCase); the joined name is unique after casefolding; no part has a leading or trailing `_`; reserved names are derived, never hand-kept. Rejected: per-extractor schemes.
 - **One diagnostic vocabulary:** one registered code family, dispatched on. Rejected: per-step code tables.
-- **A row set's key is columns, not a hash: `(contentKey, instance, variant)`** in the `row_set_keys` ledger and in every row-set table (each table belongs to one instance, so its rows carry `blob` and `variant`). Each later preimage input (extractor and contract code identity, options beyond the variant, declared inputs, the runtime tuple) joins as a further key column, which moves the store's shape digest. Routing enters only as I4 says. Rejected: path, root, commit, tree hash and limits; one key hashed over the whole preimage (content, extractor and contract identity, options, declared inputs, schema digest, runtime), which hides what a key covers and gives the ledger nothing to look up by its parts. *Amended 2026-11-28 (planned):* an adopter map's key columns (its kind and its parameter, code and declaration digests) move only its own tables' declaration digest, never the store-wide shape digest ([map and reduce](#map-per-file-facts-from-one-parse)).
+- **A row set's key is columns, not a hash: `(contentKey, instance, variant)`** in the `row_set_keys` ledger and in every row-set table (each table belongs to one instance, so its rows carry `blob` and `variant`). Each later preimage input (extractor and contract code identity, options beyond the variant, declared inputs, the runtime tuple) joins as a further key column, which moves the store's shape digest. Routing enters only as I4 says. Rejected: path, root, commit, tree hash and limits; one key hashed over the whole preimage (content, extractor and contract identity, options, declared inputs, schema digest, runtime), which hides what a key covers and gives the ledger nothing to look up by its parts. *Amended 2026-11-28 (planned):* an adopter map's kind, parameter digest and code digest are key columns inside its own tables, whose physical names carry only their declaration digest (the columns' shape); a parameter or code change writes rows under new key values and moves neither a table's name nor the store-wide shape digest, and the copy matches the full row-set id as one tuple ([map and reduce](#map-per-file-facts-from-one-parse)).
 - **A stored failure is keyed by its row set's key plus its limit, served only under it or a tighter one.** Rejected: keying failures like successes. Not built: only successes are stored (I6).
 - **No opt-in turns a refused pair into an answer;** `accept` admits `defective` only. Rejected: `accept: [refused]` (P1). `resources.validation` `allow` and `severity` govern only how a refused file is REPORTED: they may clear its finding, so a run exits 0 without it, but its pair never becomes facts, and packaging refuses every refused file it reaches, allowed or not.
 - **One file feeds several extractors, and each pair fails alone.** Rejected: one parser per kind. *Amended 2026-11-28 (planned):* one file feeds several maps, each (file, map) fails alone, and the maps of one kind share that kind's one parse, VAT's or a parser map's, so a parse failure fails every map of that kind for that file. Rejected (the earlier choice): each extractor parsing the bytes it is routed on its own, which parses a file once per consumer. Rejected still: one map per kind holding every consumer's facts.

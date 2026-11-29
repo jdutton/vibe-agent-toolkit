@@ -62,7 +62,7 @@ counters and by a stored-against-cold differential, and reports cold and warm co
 after, and the size of one store. In order, proven first; each item names the class of guards it
 lets a project delete, and a guard that needs a later item's part waits for it:
 
-6. **Stored reduces.** A read recorder and a stored-reduce tier, proven on the TypeScript resolve
+6. **Stored reduces.** A call recorder and a stored-reduce tier, proven on the TypeScript resolve
    step and the tsconfig step: each demanded config's answer stored under its recorded calls,
    re-validated warm, recomputed only where a call answers differently. Today both are recomputed
    on every run that names them, which scales with every demanded config's program, not with the
@@ -81,8 +81,12 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
    (one or several) and the paths it applies to, which together are its routing, its parameters
-   (stated, or from a relation that needs no parse of the map's own kinds), and its declared tables. It runs on the one parse per file per kind, cached per map
-   under the file's identity, its parameters and its code digest, held to the purity guards, and
+   (stated, or from a relation that needs no parse of a file of any kind the map consumes;
+   data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived from them) count
+   as parsing every data kind (`json`, `jsonc`, `yaml`, `ini`, `yarnrc`)), and its declared tables.
+   It runs on the one parse per file per kind, cached per map under the file's identity, the kind,
+   its parameters, its code digest, its tables' declaration digest and, for a consumer map, its
+   parser map's identity, held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
    that any number of consumer maps share, each cached and failing alone; this replaces the
    custom-parser item. Proven on a string-literal map shared by two literal guards, and on a
@@ -201,8 +205,9 @@ the kind of rule it unblocks.
   files rather than a config list). What would bring it forward: a second case after the extra
   config list (item 7).
 - **A map parameter from the built-in `ts__*` rows.** In the map contract (item 8), a
-  relation-sourced parameter comes only from a relation that needs no parse of a file of the map's
-  own kinds. A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
+  relation-sourced parameter comes only from a relation that needs no parse of a file of any kind
+  the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived
+  from them) count as parsing every data kind (`json`, `jsonc`, `yaml`, `ini`, `yarnrc`). A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
   job a file would be parsed twice, which the one-parse rule forbids, or every tree would be held
   across the pass at a memory cost no one has bounded. What would bring it forward: a guard whose
   vocabulary only `ts__*` rows hold, and a measured bound on holding the trees.
