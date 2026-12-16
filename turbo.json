@@ -276,14 +276,45 @@
       "outputs": [],
       "cache": true
     },
-    // dev-tools: its unit tests read the real tree beyond the package: the hazard register
-    // (`work-counter-register`), every doc and change fragment (`work-counter-names-in-docs`),
-    // the lockfile (`single-typescript`) and the root lint and VAT config
-    // (`local-eslint-rule-enablement`, `eslint-allowlist-ratchets`). An edit to any of them must
-    // re-run the tests rather than replay a cached pass.
+    // dev-tools: its unit tests are checks of the repository, so they read the real tree: every
+    // package's sources, tests, docs, resources, schemas, manifests and configs, and the root files
+    // (lockfile, lint and VAT config, workflow, docs, change fragments, CHANGELOG, CLAUDE.md and its
+    // rules). The rule: a file a dev-tools test reads is an input, named by a glob of its own like
+    // schema's `src` above, so an edit to it re-runs the tests rather than replays a cached pass.
+    // `$TURBO_DEFAULT$` covers only dev-tools' own directory, and `^build` only the packages it
+    // depends on. A glob here covers a file of any package, whether or not dev-tools depends on it.
+    // `docs/validation-codes.md` is named although `docs/**/*.md` covers it: a package entry replaces
+    // the generic one, and `validate-structure` requires each override to repeat its inputs.
     "@vibe-agent-toolkit/dev-tools#test:unit": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/architecture/fact-extractors-hazard-register.md", "$TURBO_ROOT$/docs/**/*.md", "$TURBO_ROOT$/.changes/**", "$TURBO_ROOT$/bun.lock", "$TURBO_ROOT$/eslint.config.js", "$TURBO_ROOT$/vibe-agent-toolkit.config.yaml", "$TURBO_ROOT$/packages/*/vitest.integration.config.ts", "$TURBO_ROOT$/packages/*/vitest.system.config.ts", "$TURBO_ROOT$/packages/*/package.json"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/validation-codes.md",
+        "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**",
+        "$TURBO_ROOT$/packages/*/test/**",
+        "$TURBO_ROOT$/packages/*/docs/**",
+        "$TURBO_ROOT$/packages/*/resources/**",
+        "$TURBO_ROOT$/packages/*/README.md",
+        "$TURBO_ROOT$/packages/*/schemas/*.json",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/*/tsconfig.json",
+        "$TURBO_ROOT$/packages/*/vitest*.config.ts",
+        "$TURBO_ROOT$/docs/**/*.md",
+        "$TURBO_ROOT$/.changes/**",
+        "$TURBO_ROOT$/.claude/rules/*.md",
+        "$TURBO_ROOT$/.github/workflows/validate.yml",
+        "$TURBO_ROOT$/.gitignore",
+        "$TURBO_ROOT$/CLAUDE.md",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/CHANGELOG.md",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/turbo.json",
+        "$TURBO_ROOT$/bun.lock",
+        "$TURBO_ROOT$/eslint.config.js",
+        "$TURBO_ROOT$/eslint-config-support.js",
+        "$TURBO_ROOT$/vibe-agent-toolkit.config.yaml",
+        "$TURBO_ROOT$/vibe-validate.config.yaml"
+      ],
       "outputs": [],
       "cache": true
     },

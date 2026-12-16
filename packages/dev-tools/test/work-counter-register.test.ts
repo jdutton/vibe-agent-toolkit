@@ -14,12 +14,13 @@ import { describe, expect, it } from 'vitest';
 import {
   COUNTED_COST_ROWS,
   countedRegisterRows,
+  countersNamedInStatus,
   COUNTERS_WITHOUT_A_COUNTED_ROW,
   HAZARD_REGISTER_PATH,
   UNCOUNTED_COST_ROWS,
 } from '../src/work-counter-register.js';
 
-/** The counted rows as of the change that introduced the work counters. */
+/** Every `accepted, counted` row of the register by line number, the ones mapped to counters and the ones mapped to an unbuilt mechanism; a row that moves or is added changes it. */
 const EXPECTED_COUNTED_ROWS = [31, 46, 51, 59, 61, 62, 67, 77, 78, 79, 88, 102, 103, 132, 133, 134, 136, 145, 153];
 
 const register = readFileSync(resolveFromImportMeta(import.meta.url, '..', '..', '..', HAZARD_REGISTER_PATH), 'utf-8');
@@ -37,6 +38,22 @@ describe('the hazard register and the work counters', () => {
   it('maps every counted row to counters or to an unbuilt mechanism, and nothing else', () => {
     const mapped = [...rowsOf(COUNTED_COST_ROWS), ...rowsOf(UNCOUNTED_COST_ROWS)].sort((a, b) => a - b);
     expect(mapped).toEqual(countedRegisterRows(register));
+  });
+
+  // A row whose status cell names counters must be mapped to exactly those, so two rows mapped to
+  // each other's counters fail. A row that names none (`accepted, counted` alone) says nothing to compare.
+  it('maps each row to the counters its own status cell names', () => {
+    const counters: readonly string[] = WORK_COUNTER_NAMES;
+    const named = Object.keys(COUNTED_COST_ROWS).map(Number).filter((row) => countersNamedInStatus(register, row, counters).length > 0);
+    expect(named.length).toBeGreaterThan(0);
+    for (const row of named) {
+      expect(countersNamedInStatus(register, row, counters).toSorted(compareCodeUnits), `row ${row}`).toEqual([...(COUNTED_COST_ROWS[row] ?? [])].sort(compareCodeUnits));
+    }
+  });
+
+  it('reads only the status cell for the counters it names', () => {
+    const rows = ['| h | accepted, counted (`a.b`, `not.a.counter`) | text names `c.d` |'].join('\n');
+    expect(countersNamedInStatus(rows, 1, ['a.b', 'c.d'])).toEqual(['a.b']);
   });
 
   it('never maps one row both ways', () => {

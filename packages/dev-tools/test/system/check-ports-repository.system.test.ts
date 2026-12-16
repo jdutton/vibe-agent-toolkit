@@ -20,8 +20,7 @@
  * otherwise share this fork's memory with the lint.
  */
 
-import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
-import { describe, expect, inject, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { expectRepositoryArm, REPO_ROOT, ruleReports, ruleSides, runChecksOverRepository, type CheckAnswer, type RuleSide } from '../check-port-differential.js';
 import {
@@ -64,13 +63,11 @@ describe('the resources.checks ports over this repository', () => {
     // Every importer glob is in use, and no file outside them imports the backend.
     expect(boundaryAnswer.findings).toStrictEqual([]);
     expectRepositoryArm(boundaryAnswer, sides[BOUNDARY_RULE] as RuleSide);
-    // Measured 11.3 s on an idle machine: a cold `vat resources check` over the repository (8.2 s)
-    // and one ESLint pass over its 3,461 script files (9.5 s, 2.7 ms a file), run together. Both
-    // are the proof's own work and neither repeats: the lint runs once for both rules, its reports
-    // reused for the second resolution. On the CI runner, beside the compiler differential's
-    // programs in `ts-resolve-repository.system.test.ts` (217 s there), the same work took more
-    // than the 120 s tier default, so this test takes the 300 s the tier gives a hook.
-  }, atLeastTierTimeout(inject('tierTestTimeout'), 300_000));
+    // Measured 11.3 s on an idle machine: a cold `vat resources check` over the repository (8.2 s) and
+    // one ESLint pass over its 3,461 script files (9.5 s), run together, neither repeated. 31 to 43 s on
+    // the CI runner with the tier's other
+    // file run after it, not beside it (`vitest.system.config.ts`): within the tier's default timeout.
+  });
 
   it('the boundary check\'s resolved-target arm finds nothing, over a resolved graph that reaches the backend', () => {
     const answer = repository.boundary;

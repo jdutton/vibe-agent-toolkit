@@ -78,6 +78,9 @@ function nativeMemoryChain(turbo: ReturnType<typeof readTurboJson>): Set<string>
 /** turbo's own cross-package concurrency ceiling for the two heavy tiers. */
 const MAX_HEAVY_TIER_CONCURRENCY = 4;
 
+/** The packages whose system tier runs one file at a time, and why: `dev-tools/vitest.system.config.ts`. */
+const SERIAL_SYSTEM_TIERS: ReadonlySet<string> = new Set(['dev-tools']);
+
 describe('turbo test-suite concurrency (cross-package native-memory guard)', () => {
   const rootPkg = JSON.parse(readFileSync(safePath.join(PROJECT_ROOT, 'package.json'), 'utf-8')) as {
     scripts: Record<string, string>;
@@ -134,6 +137,8 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
   // detector; much of the tier's memory sits in spawned `vat` children that detector cannot see.
   // Equality, not "at most": the value is read on whichever OS runs the unit tier, so a
   // platform branch reds there — lowering a package for everyone is a deliberate edit here.
+  // `dev-tools` alone runs one file at a time: its two files are whole-repository proofs that
+  // contend for the same cores when they share a runner.
   // `maxWorkers` is not the only way to serialise, so `fileParallelism` is pinned too, and `isolate`, which the detector's per-file reading needs.
   it('runs every package\'s system tier at the shared worker cap, on this platform too', async () => {
     const scanned: string[] = [];
@@ -148,7 +153,7 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
       if (script === undefined) continue;
       expect(script, `${dir} test:system script`).toBe('vitest run --config vitest.system.config.ts');
       const { test } = await loadPackageTestConfig(configPath);
-      expect(test.maxWorkers, `${dir} system tier`).toBe(maxTestWorkers);
+      expect(test.maxWorkers, `${dir} system tier`).toBe(SERIAL_SYSTEM_TIERS.has(dir) ? 1 : maxTestWorkers);
       expect(test.fileParallelism, `${dir} system tier`).not.toBe(false);
       // The RSS detector reads one file's peak only while every file gets a fresh fork.
       expect(test.isolate, `${dir} system tier`).not.toBe(false);

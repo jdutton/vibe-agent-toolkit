@@ -126,6 +126,19 @@ export function countedRegisterRows(register: string): number[] {
 }
 
 /**
+ * The work counters a register row's status cell names in backticks, in the order named.
+ *
+ * @param register - The register's text
+ * @param row - A register line number
+ * @param counters - Every counter name
+ * @returns The names in that row's status cell that are counters
+ */
+export function countersNamedInStatus(register: string, row: number, counters: readonly string[]): string[] {
+  const status = statusCell(register.split('\n')[row - 1] ?? '');
+  return [...status.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? '').filter((name) => counters.includes(name));
+}
+
+/**
  * A table row's second cell, trimmed — the register's status column.
  *
  * @param line - One table row
