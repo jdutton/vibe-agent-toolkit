@@ -196,7 +196,7 @@ adopter maps.
 - **SQL reduce.** A statement over relations: today's checks (`vat resources check`) and queries
   (`vat resources query`). Built.
 - **Code reduce.** Adopter code that declares named SQL inputs over any relation (map tables, the
-  resolved import graph, `data__*`, `workspace_*`) and returns findings, so a rule whose judge is a
+  resolved import graph, `data__*`, `workspace_*`, `tsconfig_*`) and returns findings, so a rule whose judge is a
   worklist or a fixed point SQL says badly is still one reduce. It receives rows only, never the
   store or a file, and demand is the relations its inputs name. It loads only because config names
   it and is admitted like a map, and it runs under the check supervisor
