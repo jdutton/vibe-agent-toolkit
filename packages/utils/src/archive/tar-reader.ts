@@ -5,7 +5,7 @@
 
 import { constants as zlibConstants, gunzipSync } from 'node:zlib';
 
-import { Parser, type ReadEntry } from 'tar';
+import { type EntryData, Parser } from 'tar';
 
 import { isVatError } from '../errors/vat-error.js';
 
@@ -22,7 +22,7 @@ const DIRECTORY_TYPES: ReadonlySet<string> = new Set(['Directory', 'GNUDumpDir']
  * header, a type byte no tar defines, a metadata record too large to read — is `other`: dropping
  * it silently would install the archive without one of its entries, where `tar xf` writes a file.
  */
-function kindOf(entry: ReadEntry): ArchiveEntryKind {
+function kindOf(entry: EntryData): ArchiveEntryKind {
   if (entry.ignore) return 'other';
   const type: string = entry.type;
   if (FILE_TYPES.has(type)) return 'file';
@@ -114,16 +114,19 @@ class TarListing {
     this.#limits = limits;
   }
 
+  /** The body chunks of the entry the parser is inside, when it is one this reader keeps. */
+  #chunks: Buffer[] | undefined;
+
   /** Take one entry at its header — bounded there, before its body is read. */
-  readonly take = (entry: ReadEntry): void => {
+  readonly take = (entry: EntryData): void => {
     const kind = kindOf(entry);
     const size = kind === 'file' ? entry.size : 0;
     this.#bytes += size;
     if (this.records.length >= this.#limits.maxEntries) throw tooManyEntries(this.#archive, this.#limits);
     if (this.#bytes > this.#limits.maxBytes) throw tooLarge(this.#archive, this.#limits);
-    // The body arrives as slices of the stream this module holds: kept, not copied. A skipped entry's body is the library's to drain.
+    // The body arrives as views into the stream this module holds: kept, not copied. A skipped entry has no body events.
     const chunks: Buffer[] = [];
-    if (!entry.ignore) entry.on('data', (chunk: Buffer) => chunks.push(chunk));
+    this.#chunks = entry.ignore ? undefined : chunks;
     this.records.push({
       name: entryNameOf(entry.path),
       kind,
@@ -131,6 +134,11 @@ class TarListing {
       executable: ((entry.mode ?? 0) & EXECUTE_BITS) !== 0,
       read: () => (chunks.length === 1 && chunks[0] !== undefined ? chunks[0] : Buffer.concat(chunks)),
     });
+  };
+
+  /** Keep one body part of the entry the parser is inside. */
+  readonly body = (data: Uint8Array): void => {
+    this.#chunks?.push(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
   };
 
   readonly warn = (_code: string, message: string): void => {
@@ -151,12 +159,16 @@ class TarListing {
 export function readTar(bytes: Buffer, archive: string, limits: ArchiveLimits): ArchiveRecord[] {
   const listing = new TarListing(archive, limits);
   const { stream, truncated } = tarStream(bytes, archive, limits);
-  // The library is told to inflate nothing: `tarStream` has refused every stream it would sniff as compressed.
-  const parser = new Parser({ onReadEntry: listing.take, onwarn: listing.warn, brotli: false, zstd: false });
-  parser.on('ignoredEntry', listing.take);
+  // The parser inflates nothing, whatever it is handed: `tarStream` has already inflated the one layer VAT reads.
+  const parser = new Parser({ onwarn: listing.warn });
   try {
-    // In memory the parse is synchronous: every entry has been taken, whole, when `end` returns.
-    parser.end(stream);
+    // In memory the parse is synchronous: the whole stream is pushed, and every entry has been taken, whole, when the last event is read.
+    parser.push(stream);
+    parser.end();
+    for (let event = parser.next(); event !== undefined; event = parser.next()) {
+      if (event.type === 'entry') listing.take(event.entry);
+      else if (event.type === 'body') listing.body(event.data);
+    }
   } catch (error: unknown) {
     // A bound `take` raised is the refusal; anything else is the library giving up on the bytes.
     if (isVatError(error, ARCHIVE_REFUSED_CODE)) throw error;

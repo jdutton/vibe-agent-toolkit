@@ -134,13 +134,25 @@ describe('listArchive (tar)', () => {
 
   // The tar library skips an entry of a type it does not model and says nothing; an archive that
   // installs without one of its entries is a different tree than `tar xf` makes of it.
-  it.each([['a sparse file', 'S'], ['a continuation', 'M'], ['a tape volume header', 'V'], ['a type no tar defines', 'Z']])('lists %s as an entry it does not read, never drops it', async (_what, tarType) => {
+  it.each([['a sparse file', 'S'], ['a continuation', 'M'], ['a type no tar defines', 'Z']])('lists %s as an entry it does not read, never drops it', async (_what, tarType) => {
     const entries = await list('tar', tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType, data: 'body' }, { name: 'b.md', data: 'y' }]));
     expect(entries.map(({ name, kind }) => ({ name, kind }))).toEqual([
       { name: 'a.md', kind: 'file' },
       { name: 'odd.bin', kind: 'other' },
       { name: 'b.md', kind: 'file' },
     ]);
+  });
+
+  it('lists a tape volume header with no body as an entry it does not read, and refuses one with a body', async () => {
+    const withoutBody = await list('tar', tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType: 'V', data: '' }, { name: 'b.md', data: 'y' }]));
+    expect(withoutBody.map(({ name, kind }) => ({ name, kind }))).toEqual([
+      { name: 'a.md', kind: 'file' },
+      { name: 'odd.bin', kind: 'other' },
+      { name: 'b.md', kind: 'file' },
+    ]);
+    // The parser refuses what tar programs read two ways: a size the entry type has no body for.
+    const withBody = tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType: 'V', data: 'body' }, { name: 'b.md', data: 'y' }]);
+    expect(await refusalOf(() => list('tar', withBody))).toMatchObject({ reason: 'unreadable', message: expect.stringContaining('TapeVolumeHeader entry with a body') });
   });
 
   it('names an entry by what a PAX header or a GNU long-name record renames it to', async () => {
