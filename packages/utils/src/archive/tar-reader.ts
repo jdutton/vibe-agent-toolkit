@@ -86,9 +86,9 @@ const beginsWith = (bytes: Buffer, magic: readonly number[]): boolean => magic.e
  * what an archive within `limits` can be — so a stream that inflates without end is refused at
  * the bound, never held.
  *
- * ONE layer, and it is this one. The tar library sniffs whatever it is handed for a gzip or a zstd
- * magic of its own and inflates it with no bound of VAT's, so a stream that is still compressed
- * here — a tarball gzipped twice, a zstd stream — is refused, never passed on.
+ * ONE layer, and it is this one: the tar parser does not decompress. A stream that is still
+ * compressed here — a tarball gzipped twice, a zstd stream — is refused by what it is, rather than
+ * passed on to fail as a malformed tar header.
  */
 function tarStream(bytes: Buffer, archive: string, limits: ArchiveLimits): TarStream {
   let read: TarStream = { stream: bytes, truncated: false };
