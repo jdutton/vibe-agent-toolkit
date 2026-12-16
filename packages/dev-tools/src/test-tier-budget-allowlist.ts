@@ -206,4 +206,7 @@ export const TEST_TIER_BUDGET_ALLOWLIST: readonly TestTierBudgetEntry[] = [
   { file: 'packages/cli/test/system/claude-context.system.test.ts', measuredMs: 36487, mechanisms: [MECHANISM.tempTree, MECHANISM.spawn], note: '26 spawned `vat claude context` runs; 15188 ms local serial' },
   // Added from the coverage job's serial run on the floor at 774940506 (job 132332867301).
   { file: 'packages/cli/test/system/resources-query-budget.system.test.ts', measuredMs: 30148, mechanisms: [MECHANISM.tempTree, MECHANISM.spawn], note: 'spawns real vat resources query runs, including ones the --budget supervisor must SIGKILL at the limit' },
+  // The dev-tools system tier runs one file at a time (`packages/dev-tools/vitest.system.config.ts`). Each file's cost is the whole repository's: no part repeats, and the CI runner is about twice a local machine.
+  { file: 'packages/dev-tools/test/system/ts-resolve-repository.system.test.ts', measuredMs: 42000, mechanisms: [MECHANISM.spawn], note: 'a cold built `vat resources query` over the repository, then the compiler oracle builds every demanded config\'s program; 18951 ms local serial' },
+  { file: 'packages/dev-tools/test/system/check-ports-repository.system.test.ts', measuredMs: 30790, mechanisms: [MECHANISM.spawn, MECHANISM.eslint], note: 'one cold `vat resources check` of the repository beside one ESLint pass over its 3,461 scripts; 11458 ms local serial' },
 ];

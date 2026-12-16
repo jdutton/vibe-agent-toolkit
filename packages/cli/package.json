@@ -57,7 +57,7 @@
     "@vibe-agent-toolkit/utils": "workspace:*",
     "commander": "^12.1.0",
     "picomatch": "^4.0.3",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "yaml": "^2.9.0",
     "zod": "^3.25.0"
   },

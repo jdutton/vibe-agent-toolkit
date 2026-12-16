@@ -47,7 +47,11 @@ const ESLINT_MINIMATCH_3 = 'outside GHSA-g3hv-75wg-m249 (introduced 7.0.0); OSV 
 export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
   undici: { reach: 'published', reason: 'GHSA-2m5v-pch6-74hx, GHSA-4qv8-2p9j-2685, GHSA-4w7w-5xrc-9h26, GHSA-55wc-3pg8-jfw6, GHSA-9fm3-97px-rjf6, GHSA-f72v-6w45-q472, GHSA-qrxm-fqhp-jwvm and GHSA-xjj6-f33q-929c, fixed in 7.30.1', outsideRanges: {} },
   'fast-uri': { reach: 'published', reason: 'GHSA-333x-w4r6-6crp, GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr and GHSA-xhq7-xmqj-769h, fixed in 3.1.9', outsideRanges: {} },
-  tar: { reach: 'published', reason: 'GHSA-r292-9mhp-454m (fixed in 7.5.21) and GHSA-23hp-3jrh-7fpw (7.5.19), among others', outsideRanges: {} },
+  tar: { reach: 'published', reason: 'GHSA-r292-9mhp-454m (fixed in 7.5.21), GHSA-23hp-3jrh-7fpw (7.5.19) and the 23 node-tar advisories OSV published from 1 to 7 December 2026, fixed in 8.0.0 (GHSA-7c32-79xj-j3jp in 8.0.2); 7.x has no release past them, so the pin is the 8.x line. utils declares ^8.1.2, the first release tested to give the verdicts the archive reader pins: 8.0.2 and 8.0.3 skip an oversized metadata record without an event and accept a volume header with a body, and 8.0.4 to 8.1.0 list a PAX GNU sparse file as a regular file', outsideRanges: { 'onnxruntime-node ^7.0.1': 'onnxruntime-node 1.19.2 (the copy @huggingface/transformers pins) uses tar only in its install script, to unpack the binary archive it downloads from its own release host, never on adopter-supplied archives; its newest release, 1.31.1, no longer depends on tar' } },
+  'css-what': { reach: 'published', reason: 'GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff, fixed only in 8.1.0; markdown-link-check reaches it through cheerio-select and css-select 5, whose ^6.1.0 ranges exclude it, and neither has a release that admits it (cheerio-select 2.1.0 and css-select 5.2.2 are each the newest on their line; css-select 7 takes css-what ^8 but cheerio-select does not take css-select 7). The parser is handed the fixed selectors markdown-link-check writes, never a selector from adopter input', outsideRanges: {
+      'cheerio-select ^6.1.0': 'cheerio-select 2.1.0 is its newest release and takes css-what ^6.1.0; the advisories concern selectors an attacker supplies, and markdown-link-check hands cheerio only fixed selectors',
+      'css-select ^6.1.0': 'css-select 5.2.2 is the newest on the line cheerio-select takes; the same fixed selectors as for cheerio-select',
+    } },
   'js-yaml': { reach: 'published', reason: 'GHSA-2883-xcg3-v3hh, fixed in 4.3.2', outsideRanges: {} },
   'ip-address': { reach: 'published', reason: 'GHSA-rxp7-6hxx-x8q5, fixed in 10.7.4', outsideRanges: {} },
   'form-data': { reach: 'published', reason: 'GHSA-hmw2-7cc7-3qxx, fixed in 4.0.6', outsideRanges: {} },
@@ -57,16 +61,16 @@ export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
   yaml: { reach: 'published', reason: 'GHSA-48c2-rrv3-qjmp, fixed in 2.8.3; held at 2.9.0, the floor the published workspaces declare', outsideRanges: {} },
   flatted: { reach: 'published', reason: 'GHSA-rf6f-7fwh-wjgh, fixed in 3.4.2', outsideRanges: {} },
   rollup: { reach: 'dev-only', reason: 'GHSA-mw96-cpmx-2vgc, fixed in 4.59.0' },
-  vite: { reach: 'dev-only', reason: 'GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-9jrq-w75r-8gcw, GHSA-r825-w8mm-5pxw and GHSA-rq7h-c2jc-7f22, fixed in 7.3.7' },
+  vite: { reach: 'dev-only', reason: 'GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-9jrq-w75r-8gcw, GHSA-r825-w8mm-5pxw and GHSA-rq7h-c2jc-7f22, fixed in 7.3.7, and GHSA-p4f5-76q4-ffq7, fixed in 7.3.8' },
   vitest: { reach: 'dev-only', reason: 'one vitest across every workspace, the version the root devDependency names' },
   lodash: { reach: 'dev-only', reason: 'GHSA-f23m-r3pf-42rh, fixed in 4.18.1' },
   turbo: { reach: 'dev-only', reason: 'one turbo for the build graph, the version the root devDependency names' },
   ws: { reach: 'dev-only', reason: 'GHSA-96hv-2xvq-fx4p, fixed in 8.21.0' },
   handlebars: { reach: 'published', reason: 'GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f and GHSA-xw65-4hp5-5hc7, fixed in 4.7.10', outsideRanges: {} },
-  glob: { reach: 'published', reason: 'GHSA-3g3m-2fjr-6pw4, fixed only in 14.0.2+', outsideRanges: {} },
+  glob: { reach: 'published', reason: 'GHSA-3g3m-2fjr-6pw4 (fixed in 14.0.2), GHSA-c6wh-w8c3-cv3g and GHSA-qxr8-q827-836c (fixed in 14.0.6); held at 14.0.9, the newest 14.x', outsideRanges: {} },
   minimatch: {
     reach: 'published',
-    reason: 'GHSA-g3hv-75wg-m249, fixed only in 11.0.1+',
+    reason: 'GHSA-g3hv-75wg-m249 (fixed in 11.0.1), GHSA-cf2h-pxjq-68xw (11.0.7), GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 (11.0.8), GHSA-3924-r96c-gp9w (11.0.10); held at 11.0.13, the newest 11.x',
     outsideRanges: {
       'eslint ^3.1.5': ESLINT_MINIMATCH_3,
       '@eslint/eslintrc ^3.1.5': ESLINT_MINIMATCH_3,

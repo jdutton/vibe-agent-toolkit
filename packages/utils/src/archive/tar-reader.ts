@@ -5,7 +5,7 @@
 
 import { constants as zlibConstants, gunzipSync } from 'node:zlib';
 
-import { Parser, type ReadEntry } from 'tar';
+import { type EntryData, Parser } from 'tar';
 
 import { isVatError } from '../errors/vat-error.js';
 
@@ -19,10 +19,10 @@ const DIRECTORY_TYPES: ReadonlySet<string> = new Set(['Directory', 'GNUDumpDir']
 
 /**
  * What an entry is. One the tar library would SKIP — a sparse file, a continuation, a tape volume
- * header, a type byte no tar defines, a metadata record too large to read — is `other`: dropping
+ * header, a type byte no tar defines — is `other`: dropping
  * it silently would install the archive without one of its entries, where `tar xf` writes a file.
  */
-function kindOf(entry: ReadEntry): ArchiveEntryKind {
+function kindOf(entry: EntryData): ArchiveEntryKind {
   if (entry.ignore) return 'other';
   const type: string = entry.type;
   if (FILE_TYPES.has(type)) return 'file';
@@ -86,9 +86,9 @@ const beginsWith = (bytes: Buffer, magic: readonly number[]): boolean => magic.e
  * what an archive within `limits` can be — so a stream that inflates without end is refused at
  * the bound, never held.
  *
- * ONE layer, and it is this one. The tar library sniffs whatever it is handed for a gzip or a zstd
- * magic of its own and inflates it with no bound of VAT's, so a stream that is still compressed
- * here — a tarball gzipped twice, a zstd stream — is refused, never passed on.
+ * ONE layer, and it is this one: the tar parser does not decompress. A stream that is still
+ * compressed here — a tarball gzipped twice, a zstd stream — is refused by what it is, rather than
+ * passed on to fail as a malformed tar header.
  */
 function tarStream(bytes: Buffer, archive: string, limits: ArchiveLimits): TarStream {
   let read: TarStream = { stream: bytes, truncated: false };
@@ -114,16 +114,19 @@ class TarListing {
     this.#limits = limits;
   }
 
+  /** The body chunks of the entry the parser is inside, when it is one this reader keeps. */
+  #chunks: Buffer[] | undefined;
+
   /** Take one entry at its header — bounded there, before its body is read. */
-  readonly take = (entry: ReadEntry): void => {
+  readonly take = (entry: EntryData): void => {
     const kind = kindOf(entry);
     const size = kind === 'file' ? entry.size : 0;
     this.#bytes += size;
     if (this.records.length >= this.#limits.maxEntries) throw tooManyEntries(this.#archive, this.#limits);
     if (this.#bytes > this.#limits.maxBytes) throw tooLarge(this.#archive, this.#limits);
-    // The body arrives as slices of the stream this module holds: kept, not copied. A skipped entry's body is the library's to drain.
+    // The body arrives as views into the stream this module holds: kept, not copied. A skipped entry has no body events.
     const chunks: Buffer[] = [];
-    if (!entry.ignore) entry.on('data', (chunk: Buffer) => chunks.push(chunk));
+    this.#chunks = entry.ignore ? undefined : chunks;
     this.records.push({
       name: entryNameOf(entry.path),
       kind,
@@ -133,9 +136,39 @@ class TarListing {
     });
   };
 
+  /** Keep one body part of the entry the parser is inside. */
+  readonly body = (data: Uint8Array): void => {
+    this.#chunks?.push(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+  };
+
   readonly warn = (_code: string, message: string): void => {
     this.problem ??= message;
   };
+}
+
+const BLOCK = 512;
+
+/**
+ * What follows the point the parser stopped at, when it stopped at an empty block that is not the
+ * first of two. The parser ends the archive at the FIRST empty block and drops everything after
+ * it without a word, and readers disagree on whether a lone one ends an archive: entries (a file,
+ * a symlink) behind it would be missing from what VAT installs at exit 0. A full end marker (two empty blocks, then anything)
+ * and trailing zero padding keep their verdict: only a non-zero byte in the block right after the
+ * lone one is refused.
+ *
+ * `offset` is how many bytes the parser consumed. It stopped on an empty block when a whole block
+ * of input remains unparsed (nothing else leaves one), or when a shorter tail follows a block of
+ * zeros: a header cut short inside its 512 bytes after an entry ending in a zero block would read
+ * the same, and is refused the same way, as unreadable.
+ *
+ * @throws ArchiveRefusedError `unreadable`, naming where the first such byte is
+ */
+function refuseBytesAfterEmptyBlock(stream: Buffer, offset: number, archive: string): void {
+  const rest = stream.subarray(offset);
+  const stoppedOnEmptyBlock = rest.length >= BLOCK || (rest.length > 0 && offset >= BLOCK && stream.subarray(offset - BLOCK, offset).every((byte) => byte === 0));
+  const at = stoppedOnEmptyBlock ? rest.subarray(0, BLOCK).findIndex((byte) => byte !== 0) : -1;
+  if (at === -1) return;
+  throw unreadableArchive(archive, `it has bytes after a lone empty block, where tar readers disagree on whether the archive has ended (a non-zero byte ${offset + at} bytes into the tar stream)`);
 }
 
 /**
@@ -151,12 +184,16 @@ class TarListing {
 export function readTar(bytes: Buffer, archive: string, limits: ArchiveLimits): ArchiveRecord[] {
   const listing = new TarListing(archive, limits);
   const { stream, truncated } = tarStream(bytes, archive, limits);
-  // The library is told to inflate nothing: `tarStream` has refused every stream it would sniff as compressed.
-  const parser = new Parser({ onReadEntry: listing.take, onwarn: listing.warn, brotli: false, zstd: false });
-  parser.on('ignoredEntry', listing.take);
+  // The parser inflates nothing, whatever it is handed: `tarStream` has already inflated the one layer VAT reads.
+  const parser = new Parser({ onwarn: listing.warn });
   try {
-    // In memory the parse is synchronous: every entry has been taken, whole, when `end` returns.
-    parser.end(stream);
+    // In memory the parse is synchronous: the whole stream is pushed, and every entry has been taken, whole, when the last event is read.
+    parser.push(stream);
+    parser.end();
+    for (let event = parser.next(); event !== undefined; event = parser.next()) {
+      if (event.type === 'entry') listing.take(event.entry);
+      else if (event.type === 'body') listing.body(event.data);
+    }
   } catch (error: unknown) {
     // A bound `take` raised is the refusal; anything else is the library giving up on the bytes.
     if (isVatError(error, ARCHIVE_REFUSED_CODE)) throw error;
@@ -169,6 +206,7 @@ export function readTar(bytes: Buffer, archive: string, limits: ArchiveLimits): 
       throw unsupportedEntry(archive, record.name, `declares ${record.size} bytes and is cut short at ${record.read().length}`);
     }
   }
+  refuseBytesAfterEmptyBlock(stream, parser.offset, archive);
   // Cut short in the gzip layer on an entry boundary: every entry parsed whole, and the stream
   // still ended early — the tarball is cut short after its last entry.
   const last = listing.records.at(-1);

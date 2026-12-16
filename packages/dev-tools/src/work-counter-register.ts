@@ -15,19 +15,19 @@ export const COUNTED_STATUS_PREFIX = 'accepted, counted';
 
 /** Register line number to the counters that count that row. */
 export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, ...WorkCounter[]]>> = {
-  46: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
-  48: ['store.reads.extent', 'store.reads.blob'],
-  49: ['store.rows.decoded.persistent'],
-  66: ['extent.derived', 'extent.served', 'blob.storeServed', 'harness.pairsDerived'],
-  75: ['rowSet.rows.decoded'],
-  89: ['resolve.tsconfig.configs', 'resolve.tsconfig.waves', 'resolve.tsconfig.entriesListed'],
-  90: [
+  59: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
+  61: ['store.reads.extent', 'store.reads.blob'],
+  62: ['store.rows.decoded.persistent'],
+  79: ['extent.derived', 'extent.served', 'blob.storeServed', 'harness.pairsDerived'],
+  88: ['rowSet.rows.decoded'],
+  102: ['resolve.tsconfig.configs', 'resolve.tsconfig.waves', 'resolve.tsconfig.entriesListed'],
+  103: [
     'resolve.ts.configs', 'resolve.ts.files', 'resolve.ts.references', 'resolve.ts.hosts',
     'resolve.ts.outputMapBuilds', 'resolve.ts.outputMapEntries', 'resolve.ts.modeStandIns',
   ],
-  119: ['hydration.rows.written', 'hydration.rows.copied'],
-  123: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
-  132: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
+  132: ['hydration.rows.written', 'hydration.rows.copied'],
+  136: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
+  145: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
 };
 
 /** I10's own term for the store's write side, which no counted row restates. */
@@ -55,7 +55,7 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "a served extent read whose recency stamp SQLite refused (contention, a read-only file, a full disk, an I/O error): the read still serves and the tree keeps its previous use, so eviction may age it early; reported only, no cost row",
   'store.writes.persistent': I10_STORE_WRITES,
   'store.rows.written.persistent': I10_STORE_WRITES,
-  'hydration.writes': "one per hydration that wrote a relation; row 118 is counted by its rows, not its writes.",
+  'hydration.writes': "one per hydration that wrote a relation; whole-relation hydration is counted by its rows, not its writes.",
   'statement.explained': 'the schema-introspection row\'s cost, an enforced row, not a counted cost',
   'store.miss.refusedPairs': 'the store-miss row, an enforced row, not a counted cost',
   'parse.refused.load': 'load-dependent, bounded by I8; reported only',
@@ -97,14 +97,15 @@ export interface UncountedCostRow {
 
 /** Register line number to the unbuilt mechanism whose cost that row accepts. */
 export const UNCOUNTED_COST_ROWS: Readonly<Record<number, UncountedCostRow>> = {
-  33: { mechanism: 'start-time probe', status: 'unbuilt' },
-  38: { mechanism: 'code identity', status: 'unbuilt' },
-  54: { mechanism: 'lease claim', status: 'unbuilt' },
-  64: { mechanism: 'leases and pinned bytes', status: 'unbuilt' },
-  65: { mechanism: 'stat memo', status: 'unbuilt' },
-  120: { mechanism: 'lens', status: 'unbuilt' },
-  121: { mechanism: 'racy re-hash', status: 'unbuilt' },
-  140: {
+  31: { mechanism: 'recorded-call validation of stored reduces', status: 'unbuilt' },
+  46: { mechanism: 'start-time probe', status: 'unbuilt' },
+  51: { mechanism: 'code identity', status: 'unbuilt' },
+  67: { mechanism: 'lease claim', status: 'unbuilt' },
+  77: { mechanism: 'leases and pinned bytes', status: 'unbuilt' },
+  78: { mechanism: 'stat memo', status: 'unbuilt' },
+  133: { mechanism: 'lens', status: 'unbuilt' },
+  134: { mechanism: 'racy re-hash', status: 'unbuilt' },
+  153: {
     mechanism: "worker round trip (measured by the lab's parse-facet tier row, not a work counter)",
     status: 'unbuilt',
   },
@@ -122,6 +123,19 @@ export function countedRegisterRows(register: string): number[] {
     .map((line, index) => ({ line, number: index + 1 }))
     .filter(({ line }) => line.startsWith('|') && statusCell(line).startsWith(COUNTED_STATUS_PREFIX))
     .map(({ number }) => number);
+}
+
+/**
+ * The work counters a register row's status cell names in backticks, in the order named.
+ *
+ * @param register - The register's text
+ * @param row - A register line number
+ * @param counters - Every counter name
+ * @returns The names in that row's status cell that are counters
+ */
+export function countersNamedInStatus(register: string, row: number, counters: readonly string[]): string[] {
+  const status = statusCell(register.split('\n')[row - 1] ?? '');
+  return [...status.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? '').filter((name) => counters.includes(name));
 }
 
 /**

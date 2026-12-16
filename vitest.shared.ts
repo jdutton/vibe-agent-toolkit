@@ -417,6 +417,12 @@ export function windowsExcludedCliSystemTests(prefix = ''): string[] {
 
 export interface SystemTestConfigOverrides {
   exclude?: string[];
+  /**
+   * Lower the worker cap below {@link maxTestWorkers}, for a package whose system files each carry
+   * a whole-repository proof: two of them side by side contend for the same cores and each takes
+   * several times its own cost. Only `dev-tools` does; `turbo-test-concurrency.test.ts` pins which.
+   */
+  maxWorkers?: number;
 }
 
 /** Builds the `test` block for a package's own vitest.system.config.ts. */
@@ -464,7 +470,7 @@ export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}
     // the very pressure in question; what fails there is commit charge. That a
     // system file loads no bigger model, and spawns no more than one
     // model-loading `vat` at a time, is an assumption (not enforced).
-    maxWorkers: maxTestWorkers,
+    maxWorkers: overrides.maxWorkers ?? maxTestWorkers,
     // Same V8 old-space cap as `integrationExecArgv` — see its comment.
     // Heaviest measured system-test file: cli/inventory-parity.system.test.ts, ~196MB.
     execArgv: integrationExecArgv,
