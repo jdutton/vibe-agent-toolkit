@@ -19,7 +19,7 @@ const DIRECTORY_TYPES: ReadonlySet<string> = new Set(['Directory', 'GNUDumpDir']
 
 /**
  * What an entry is. One the tar library would SKIP — a sparse file, a continuation, a tape volume
- * header, a type byte no tar defines, a metadata record too large to read — is `other`: dropping
+ * header, a type byte no tar defines — is `other`: dropping
  * it silently would install the archive without one of its entries, where `tar xf` writes a file.
  */
 function kindOf(entry: EntryData): ArchiveEntryKind {
@@ -146,6 +146,31 @@ class TarListing {
   };
 }
 
+const BLOCK = 512;
+
+/**
+ * What follows the point the parser stopped at, when it stopped at an empty block that is not the
+ * first of two. The parser ends the archive at the FIRST empty block and drops everything after
+ * it; `tar xf` reads on past a lone one, so entries (a file, a symlink) behind it would be
+ * installed by one tool and invisible to VAT. A full end marker (two empty blocks, then anything)
+ * and trailing zero padding keep their verdict: only a non-zero byte in the block right after the
+ * lone one is refused.
+ *
+ * `offset` is how many bytes the parser consumed. It stopped on an empty block when a whole block
+ * of input remains unparsed (nothing else leaves one), or when a shorter tail follows a block of
+ * zeros: a header cut short inside its 512 bytes after an entry ending in a zero block would read
+ * the same, and is refused the same way, as unreadable.
+ *
+ * @throws ArchiveRefusedError `unreadable`, naming where the first such byte is
+ */
+function refuseBytesAfterEmptyBlock(stream: Buffer, offset: number, archive: string): void {
+  const rest = stream.subarray(offset);
+  const stoppedOnEmptyBlock = rest.length >= BLOCK || (rest.length > 0 && offset >= BLOCK && stream.subarray(offset - BLOCK, offset).every((byte) => byte === 0));
+  const at = stoppedOnEmptyBlock ? rest.subarray(0, BLOCK).findIndex((byte) => byte !== 0) : -1;
+  if (at === -1) return;
+  throw unreadableArchive(archive, `it has bytes after a lone empty block that the tar parser does not read, and that a tar program would (a non-zero byte ${offset + at} bytes into the tar stream)`);
+}
+
 /**
  * Every entry of the tar archive `bytes`, in archive order, each as the archive spells it ({@link entryNameOf}) — links,
  * devices and unsafe names included: listing judges nothing. Synchronous and in memory.
@@ -181,6 +206,7 @@ export function readTar(bytes: Buffer, archive: string, limits: ArchiveLimits): 
       throw unsupportedEntry(archive, record.name, `declares ${record.size} bytes and is cut short at ${record.read().length}`);
     }
   }
+  refuseBytesAfterEmptyBlock(stream, parser.offset, archive);
   // Cut short in the gzip layer on an entry boundary: every entry parsed whole, and the stream
   // still ended early — the tarball is cut short after its last entry.
   const last = listing.records.at(-1);

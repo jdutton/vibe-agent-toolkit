@@ -109,8 +109,8 @@ describe('listArchive (tar)', () => {
     expect(await refusalOf(() => list('tar', bomb, tight))).toMatchObject({ reason: 'too-large' });
   });
 
-  // One decompression layer, and it is VAT's own, bounded. The tar library sniffs its input for a
-  // compression magic of its own and would inflate a second layer with no bound of VAT's.
+  // One decompression layer, and it is VAT's own, bounded. The tar parser inflates nothing, so a
+  // second layer handed to it would fail as a malformed header: it is refused by what it is instead.
   it('refuses a tarball compressed twice, rather than hand the inner layer to an unbounded inflate', async () => {
     const twice = gzipSync(tarFixture([{ name: 'a.md', data: 'hello' }]));
     expect(await refusalOf(() => list('tar', twice))).toMatchObject({ reason: 'unreadable', message: expect.stringContaining('compressed more than once') });
@@ -132,27 +132,27 @@ describe('listArchive (tar)', () => {
     ]);
   });
 
+  /** What `listArchive` makes of `a.md`, an entry of `tarType` holding `data`, then `b.md`, as name and kind. */
+  const aroundOdd = async (tarType: string, data: string): Promise<Array<{ name: string; kind: string }>> => {
+    const entries = await list('tar', tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType, data }, { name: 'b.md', data: 'y' }]));
+    return entries.map(({ name, kind }) => ({ name, kind }));
+  };
+  const READ_AROUND_ODD = [
+    { name: 'a.md', kind: 'file' },
+    { name: 'odd.bin', kind: 'other' },
+    { name: 'b.md', kind: 'file' },
+  ];
+
   // The tar library skips an entry of a type it does not model and says nothing; an archive that
   // installs without one of its entries is a different tree than `tar xf` makes of it.
   it.each([['a sparse file', 'S'], ['a continuation', 'M'], ['a type no tar defines', 'Z']])('lists %s as an entry it does not read, never drops it', async (_what, tarType) => {
-    const entries = await list('tar', tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType, data: 'body' }, { name: 'b.md', data: 'y' }]));
-    expect(entries.map(({ name, kind }) => ({ name, kind }))).toEqual([
-      { name: 'a.md', kind: 'file' },
-      { name: 'odd.bin', kind: 'other' },
-      { name: 'b.md', kind: 'file' },
-    ]);
+    expect(await aroundOdd(tarType, 'body')).toEqual(READ_AROUND_ODD);
   });
 
   it('lists a tape volume header with no body as an entry it does not read, and refuses one with a body', async () => {
-    const withoutBody = await list('tar', tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType: 'V', data: '' }, { name: 'b.md', data: 'y' }]));
-    expect(withoutBody.map(({ name, kind }) => ({ name, kind }))).toEqual([
-      { name: 'a.md', kind: 'file' },
-      { name: 'odd.bin', kind: 'other' },
-      { name: 'b.md', kind: 'file' },
-    ]);
+    expect(await aroundOdd('V', '')).toEqual(READ_AROUND_ODD);
     // The parser refuses what tar programs read two ways: a size the entry type has no body for.
-    const withBody = tarFixture([{ name: 'a.md', data: 'x' }, { name: 'odd.bin', tarType: 'V', data: 'body' }, { name: 'b.md', data: 'y' }]);
-    expect(await refusalOf(() => list('tar', withBody))).toMatchObject({ reason: 'unreadable', message: expect.stringContaining('TapeVolumeHeader entry with a body') });
+    expect(await refusalOf(() => aroundOdd('V', 'body'))).toMatchObject({ reason: 'unreadable', message: expect.stringContaining('TapeVolumeHeader entry with a body') });
   });
 
   it('names an entry by what a PAX header or a GNU long-name record renames it to', async () => {
@@ -212,6 +212,41 @@ describe('listArchive (tar)', () => {
     const whole = tarFixture([{ name: 'a.md', data: 'hello' }, { name: 'b.md', data: 'world' }], { gzip: false });
     const entries = await list('tar', whole.subarray(0, 512 + 512));
     expect(entries.map((entry) => entry.name)).toEqual(['a.md']);
+  });
+
+  // The parser ends the archive at the FIRST empty block and drops what follows, so what follows a
+  // lone empty block must be looked at here: GNU tar reads on past it and extracts those entries.
+  describe('an empty block in the middle of the archive', () => {
+    const BLOCK = 512;
+    /** The entries' blocks with no end marker. */
+    const entriesOnly = (...entries: ArchiveFixtureEntry[]): Buffer => tarFixture(entries, { gzip: false }).subarray(0, -2 * BLOCK);
+    const emptyBlock = Buffer.alloc(BLOCK);
+    const first: ArchiveFixtureEntry = { name: 'a.md', data: 'x' };
+
+    it.each([
+      ['a later file', entriesOnly({ name: 'b.md', data: 'y' })],
+      ['a later symlink', entriesOnly({ name: 'l', kind: 'link', target: '/etc' })],
+      ['bytes that are no header', Buffer.alloc(BLOCK, 65)],
+      ['a few bytes that are no header', Buffer.from('trailing')],
+    ])('refuses it as unreadable when %s follows a lone empty block', async (_what, after) => {
+      const bytes = Buffer.concat([entriesOnly(first), emptyBlock, after, Buffer.alloc(2 * BLOCK)]);
+      expect(await refusalOf(() => list('tar', bytes))).toMatchObject({ reason: 'unreadable' });
+      expect(await refusalOf(() => list('tar', gzipSync(bytes)))).toMatchObject({ reason: 'unreadable' });
+    });
+
+    it('refuses it too when the lone empty block is the first block of the archive', async () => {
+      const bytes = Buffer.concat([emptyBlock, entriesOnly(first), Buffer.alloc(2 * BLOCK)]);
+      expect(await refusalOf(() => list('tar', bytes))).toMatchObject({ reason: 'unreadable' });
+    });
+
+    it.each([
+      ['a full two-block end marker followed by an entry', Buffer.concat([entriesOnly(first), Buffer.alloc(2 * BLOCK), entriesOnly({ name: 'b.md', data: 'y' })])],
+      ['a lone empty block and nothing after it', Buffer.concat([entriesOnly(first), emptyBlock])],
+      ['a lone empty block and a shorter run of zeros', Buffer.concat([entriesOnly(first), emptyBlock, Buffer.alloc(100)])],
+      ['an end marker and a long run of zero padding', Buffer.concat([entriesOnly(first), Buffer.alloc(20 * BLOCK + 7)])],
+    ])('still reads the entries before it for %s', async (_what, bytes) => {
+      expect((await list('tar', bytes)).map((entry) => entry.name)).toEqual(['a.md']);
+    });
   });
 });
 
