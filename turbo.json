@@ -276,9 +276,14 @@
       "outputs": [],
       "cache": true
     },
+    // dev-tools: its unit tests read the real tree beyond the package: the hazard register
+    // (`work-counter-register`), every doc and change fragment (`work-counter-names-in-docs`),
+    // the lockfile (`single-typescript`) and the root lint and VAT config
+    // (`local-eslint-rule-enablement`, `eslint-allowlist-ratchets`). An edit to any of them must
+    // re-run the tests rather than replay a cached pass.
     "@vibe-agent-toolkit/dev-tools#test:unit": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/packages/*/vitest.integration.config.ts", "$TURBO_ROOT$/packages/*/vitest.system.config.ts", "$TURBO_ROOT$/packages/*/package.json"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/architecture/fact-extractors-hazard-register.md", "$TURBO_ROOT$/docs/**/*.md", "$TURBO_ROOT$/.changes/**", "$TURBO_ROOT$/bun.lock", "$TURBO_ROOT$/eslint.config.js", "$TURBO_ROOT$/vibe-agent-toolkit.config.yaml", "$TURBO_ROOT$/packages/*/vitest.integration.config.ts", "$TURBO_ROOT$/packages/*/vitest.system.config.ts", "$TURBO_ROOT$/packages/*/package.json"],
       "outputs": [],
       "cache": true
     },
