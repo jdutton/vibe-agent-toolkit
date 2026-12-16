@@ -65,8 +65,8 @@ describe('the resources.checks ports over this repository', () => {
     expectRepositoryArm(boundaryAnswer, sides[BOUNDARY_RULE] as RuleSide);
     // Measured 11.3 s on an idle machine: a cold `vat resources check` over the repository (8.2 s) and
     // one ESLint pass over its 3,461 script files (9.5 s), run together, neither repeated. 31 to 43 s on
-    // the CI runner with the tier's other
-    // file run after it, not beside it (`vitest.system.config.ts`): within the tier's default timeout.
+    // the CI runner when the tier's other file does not run beside it (`vitest.system.config.ts`
+    // keeps them apart): within the tier's default timeout.
   });
 
   it('the boundary check\'s resolved-target arm finds nothing, over a resolved graph that reaches the backend', () => {

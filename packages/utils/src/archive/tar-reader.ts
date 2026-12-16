@@ -151,8 +151,8 @@ const BLOCK = 512;
 /**
  * What follows the point the parser stopped at, when it stopped at an empty block that is not the
  * first of two. The parser ends the archive at the FIRST empty block and drops everything after
- * it; `tar xf` reads on past a lone one, so entries (a file, a symlink) behind it would be
- * installed by one tool and invisible to VAT. A full end marker (two empty blocks, then anything)
+ * it without a word, and readers disagree on whether a lone one ends an archive: entries (a file,
+ * a symlink) behind it would be missing from what VAT installs at exit 0. A full end marker (two empty blocks, then anything)
  * and trailing zero padding keep their verdict: only a non-zero byte in the block right after the
  * lone one is refused.
  *
@@ -168,7 +168,7 @@ function refuseBytesAfterEmptyBlock(stream: Buffer, offset: number, archive: str
   const stoppedOnEmptyBlock = rest.length >= BLOCK || (rest.length > 0 && offset >= BLOCK && stream.subarray(offset - BLOCK, offset).every((byte) => byte === 0));
   const at = stoppedOnEmptyBlock ? rest.subarray(0, BLOCK).findIndex((byte) => byte !== 0) : -1;
   if (at === -1) return;
-  throw unreadableArchive(archive, `it has bytes after a lone empty block that the tar parser does not read, and that a tar program would (a non-zero byte ${offset + at} bytes into the tar stream)`);
+  throw unreadableArchive(archive, `it has bytes after a lone empty block, where tar readers disagree on whether the archive has ended (a non-zero byte ${offset + at} bytes into the tar stream)`);
 }
 
 /**
