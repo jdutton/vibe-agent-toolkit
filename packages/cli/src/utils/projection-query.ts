@@ -648,7 +648,7 @@ interface QueryRun {
   readonly populationStart: number;
   /** Which attempt of the query this is, from 1: the lane retries once after an eviction. */
   readonly attempt: number;
-  /** Whether the data stage reads and writes the reduce tier; `off` after a reduce-tier eviction. Defaults to `on`. */
+  /** Whether the data stage reads and writes the reduce tier. Every retry turns it `off`, whatever evicted, so a retried run is a plain compute; the first attempt defaults to `on`. */
   readonly reduceTier?: 'on' | 'off';
 }
 

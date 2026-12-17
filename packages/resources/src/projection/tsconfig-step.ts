@@ -157,8 +157,9 @@ export interface TsconfigRows {
 }
 
 /**
- * The step's answer, with the TypeScript version that answered: the vendored copy's `ts.version`
- * as the job reported it, or null when no job ran (no demanded config, so TypeScript never loaded).
+ * The step's answer, with the TypeScript version that answers: the vendored copy's, whenever any config
+ * was demanded (served from the store or computed alike), or null when none was (and on a refusal
+ * before any config was reached).
  */
 export type TsconfigAnswer =
   | {
@@ -356,9 +357,8 @@ class RootStep {
   readonly #packages = new Map<string, readonly DataNodeRow[] | Absent>();
   /** Who needs a path: the package.json invoking a config, the config referencing or extending one. */
   readonly #requesters = new Map<string, string>();
-  readonly #demanded: string[] = [];
-  /** The configs the manifests invoke, in invocation order: where the canonical order starts. */
-  #invoked: readonly string[] = [];
+  /** The configs the manifests invoke, in invocation order: level 0 of the walk. */
+  readonly #invoked: string[] = [];
   /** The first reference of each config that names a file that is not git content: refused once the closure is final, so what is served never changes which refusal is named. */
   readonly #unlisted = new Map<string, string>();
   /** Subjects a stored answer served, by subject. */
@@ -367,10 +367,8 @@ class RootStep {
   readonly #missed = new Map<string, Exclude<RecomputeReason, 'rootDependent'>>();
   /** How many recorded calls each subject's validation replayed. */
   readonly #validated = new Map<string, number>();
-  /** Subjects already offered to the store. */
-  readonly #offered = new Set<string>();
-  /** The last job's computed subjects. */
-  #computed = new Map<string, TsconfigSubjectAnswer>();
+  /** Every computed subject's answer, by subject: each level's job adds its own. */
+  readonly #computed = new Map<string, TsconfigSubjectAnswer>();
   /** Row-set identity text (or absence code) by path: what the job records as its `text` answer, what a stored `text` call is validated against, and a subject's anchor. */
   readonly #identities = new Map<string, string>();
   #tree: RootTree | undefined;
@@ -393,21 +391,58 @@ class RootStep {
   async resolve(): Promise<ResolvedRoot> {
     const rows = emptyRows();
     await this.#readInvocations(rows);
-    this.#invoked = [...this.#demanded];
-    if (this.#demanded.length === 0) return { rows, answer: emptyAnswer() };
+    if (this.#invoked.length === 0) return { rows, answer: emptyAnswer() };
+    // The vendored copy answers (or would have) whether or not the store served it: the version never depends on the store.
+    this.#version.value ??= vendoredTypeScriptVersion();
     countWork('resolve.tsconfig.entriesListed', this.#listing.length);
-    const final = this.#canonical(await this.#closure());
-    this.#refuseUnlisted(final);
+    const final = await this.#walk();
+    this.#countReached(final);
+    const subjectRows = new Map(final.map((answer) => [answer.subject, configRowsOf(this.#id, answer.document.document)] as const));
+    const outcomes = await this.#settle(final);
+    for (const answer of final) appendConfigRows(rows, subjectRows.get(answer.subject));
+    appendAll(rows.closure, closureRows(this.#id, final));
+    return { rows, answer: this.#answerOf(final, outcomes) };
+  }
+
+  /**
+   * The one walk over the configs: breadth-first, level by level, in canonical order. Level 0 is the
+   * invoked configs in invocation order; each level serves what the store answers, computes the rest
+   * as one job, refuses the canonically first config of the level that cannot answer, then names the
+   * next level from every config's references in written order, each config once. A cold run is this
+   * walk with nothing served, so a warm run reaches the same configs in the same order, reads the
+   * same texts, and names the same refusal. A config the walk never reaches is never declared or read.
+   *
+   * @returns Every reached config's answer, in canonical order
+   * @throws Refused when a level refuses; the answers reached so far are filed first
+   */
+  async #walk(): Promise<TsconfigSubjectAnswer[]> {
+    const final: TsconfigSubjectAnswer[] = [];
+    await this.#walkFrom(this.#invoked, new Set(this.#invoked), final);
+    return final;
+  }
+
+  /** Walk from one level on: answer it, refuse for it, then take the next. */
+  async #walkFrom(level: readonly string[], seen: Set<string>, final: TsconfigSubjectAnswer[]): Promise<void> {
+    if (level.length === 0) return;
+    const answers = await this.#answerLevel(level);
+    appendAll(final, answers);
+    const next = this.#nextLevel(answers, seen);
+    const refusal = this.#refusalOf(answers);
+    if (refusal !== undefined) {
+      // A refusal still files the answers that were computed, as a run that refuses after its parse always has.
+      this.#countReached(final);
+      await this.#settle(final);
+      throw refusal;
+    }
+    return this.#walkFrom(next, seen, final);
+  }
+
+  /** Count the configs the walk reached and what their answers counted, for a run that answers and for one that refuses alike. */
+  #countReached(final: readonly TsconfigSubjectAnswer[]): void {
     countWork('resolve.tsconfig.configs', final.length);
     for (const answer of final) {
       for (const [name, count] of Object.entries(answer.counts)) countWork(name as Parameters<typeof countWork>[0], count);
     }
-    const subjectRows = new Map(final.map((answer) => [answer.subject, configRowsOf(this.#id, answer.document.document)] as const));
-    const outcomes = await this.#settle(final);
-    for (const answer of final) this.#refuseFinal(answer);
-    for (const answer of final) appendConfigRows(rows, subjectRows.get(answer.subject));
-    appendAll(rows.closure, closureRows(this.#id, final));
-    return { rows, answer: this.#answerOf(final, outcomes) };
   }
 
   /** @returns This root's answer to the resolve step: its documents, the combined output map and each subject's outcome */
@@ -443,87 +478,68 @@ class RootStep {
     }
     // An invoked config is its own subject: a refusal about it names it, not the script.
     for (const row of rows.invocations) {
-      if (row.config !== null && !this.#demanded.includes(row.config)) this.#demand(row.config, row.config);
+      if (row.config === null || this.#invoked.includes(row.config)) continue;
+      this.#invoked.push(row.config);
+      this.#requesters.set(row.config, row.config);
     }
   }
 
-  /** Add a demanded config, needed by `requester`. */
-  #demand(config: string, requester: string): void {
-    this.#demanded.push(config);
-    if (!this.#requesters.has(config)) this.#requesters.set(config, requester);
+  /**
+   * One level's answers: the subjects the store still answers are served, the others computed as one
+   * job, in level order.
+   *
+   * @param level - The level's configs, in canonical order
+   * @returns Each config's answer, in level order
+   */
+  async #answerLevel(level: readonly string[]): Promise<TsconfigSubjectAnswer[]> {
+    await this.#serve(level);
+    const missed = level.filter((subject) => this.#missed.has(subject));
+    if (missed.length > 0) await this.#compute(missed);
+    return level.map((subject) => this.#served.get(subject)?.answer ?? this.#computed.get(subject) ?? this.#neverAnswered(subject));
   }
 
   /**
-   * Step 2: serve what the store still answers, then compute the rest. The demanded configs are
-   * validated first; the references of every served document are demanded and validated in turn,
-   * until nothing new is added; then one job runs over the subjects no stored answer served, whose
-   * references may add more, which are served or computed likewise. With every config served the parse
-   * is never called.
+   * The next level: every in-root config the level's configs reference, in canonical order (each
+   * config's references in written order), not yet reached. A reference to a file that is not git
+   * content is noted, never read, and refused with its level.
    *
-   * @returns Every demanded config's answer, in demanded order
+   * @returns The configs of the next level, each now reached
    */
-  async #closure(pending: readonly string[] = [...this.#demanded]): Promise<readonly TsconfigSubjectAnswer[]> {
-    await this.#serveClosure(pending);
-    const missed = this.#demanded.filter((subject) => this.#missed.has(subject));
-    if (missed.length > 0) {
-      if (!missed.every((subject) => this.#computed.has(subject))) await this.#compute(missed);
-      const added = this.#newReferences(missed.flatMap((subject) => this.#computed.get(subject) ?? []));
-      if (added.length > 0) return this.#closure(added);
-    }
-    return this.#demanded.map((subject) => this.#served.get(subject)?.answer ?? this.#computed.get(subject) ?? this.#neverAnswered(subject));
-  }
-
-  /**
-   * The answers in canonical order: the invoked configs in invocation order, then the configs they
-   * reference breadth-first. It depends only on the answers, never on which were served, so a warm
-   * run refuses, counts and hands documents on in the order a cold run does.
-   *
-   * @param answers - Every demanded config's answer
-   * @returns The same answers, in canonical order
-   */
-  #canonical(answers: readonly TsconfigSubjectAnswer[]): TsconfigSubjectAnswer[] {
-    const bySubject = new Map(answers.map((answer) => [answer.subject, answer] as const));
-    const order: TsconfigSubjectAnswer[] = [];
-    const seen = new Set<string>();
-    const queue = [...this.#invoked];
-    for (const subject of queue) {
-      if (seen.has(subject)) continue;
-      seen.add(subject);
-      const answer = bySubject.get(subject) ?? this.#neverAnswered(subject);
-      order.push(answer);
-      for (const reference of answer.document.document.projectReferences) {
+  #nextLevel(answers: readonly TsconfigSubjectAnswer[], seen: Set<string>): string[] {
+    const next: string[] = [];
+    for (const { document: { document: config }, leavingReferences } of answers) {
+      for (const reference of config.projectReferences) {
         const target = referencedConfig(reference.path);
-        // A reference that leaves the root, or names a file that is not git content, demands nothing.
-        if (!answer.leavingReferences.includes(reference.path) && bySubject.has(target)) queue.push(target);
+        if (leavingReferences.includes(reference.path) || seen.has(target)) continue;
+        // A config that is not git content is never read, whatever its routing: it does not exist to the parse.
+        if (!this.#listed.has(target)) {
+          if (!this.#unlisted.has(config.path)) this.#unlisted.set(config.path, target);
+          continue;
+        }
+        seen.add(target);
+        this.#requesters.set(target, this.#requesters.get(target) ?? config.path);
+        next.push(target);
       }
     }
-    if (order.length !== answers.length) throw new Error(`The tsconfig step demanded ${String(answers.length)} configs and reached ${String(order.length)} from the invoked ones.`);
-    return order;
+    return next;
   }
 
-  /**
-   * @param final - Every config's answer, in canonical order
-   * @throws Refused for the first config in that order that references a file that is not git content
-   */
-  #refuseUnlisted(final: readonly TsconfigSubjectAnswer[]): void {
-    for (const { subject } of final) {
+  /** @returns The refusal of the canonically first config of the level that refuses: an unlisted reference first, then each config's own answer */
+  #refusalOf(answers: readonly TsconfigSubjectAnswer[]): Refused | undefined {
+    for (const { subject } of answers) {
       const target = this.#unlisted.get(subject);
-      if (target !== undefined) throw this.#refused('TSCONFIG_PARSE_ERRORS', subject, `'${subject}' references '${target}', which is not git content under the analysis root, so it is not read.`, PARSE_ERRORS_REMEDY);
+      if (target !== undefined) return this.#refused('TSCONFIG_PARSE_ERRORS', subject, `'${subject}' references '${target}', which is not git content under the analysis root, so it is not read.`, PARSE_ERRORS_REMEDY);
     }
+    for (const answer of answers) {
+      const refusal = this.#refusalOfAnswer(answer);
+      if (refusal !== undefined) return refusal;
+    }
+    return undefined;
   }
 
   /** @throws Error: a demanded subject neither served nor computed */
   #neverAnswered(subject: string): never {
     throw new Error(`The tsconfig step demanded '${subject}' and neither served nor computed it.`);
-  }
-
-  /** Offer every subject to the store, then those the served documents reference, until none is new. */
-  async #serveClosure(first: readonly string[]): Promise<void> {
-    const batch = first.filter((subject) => !this.#offered.has(subject));
-    if (batch.length === 0) return;
-    for (const subject of batch) this.#offered.add(subject);
-    await this.#serve(batch);
-    return this.#serveClosure(this.#newReferences(batch.flatMap((subject) => this.#served.get(subject)?.answer ?? [])));
   }
 
   /** Validate a batch of subjects against the store: the served ones are kept, the others noted with why. */
@@ -546,7 +562,6 @@ class RootStep {
       document: TsconfigDocumentSchema,
     });
     for (const [subject, count] of result.validated) this.#validated.set(subject, count);
-    if (result.served.size > 0) this.#version.value ??= vendoredTypeScriptVersion();
     for (const [subject, found] of result.served) {
       // Only the served candidate's own texts are declared: what its calls read is what a cold run reads.
       this.#declare(this.#pairsOf(textsCalledBy(found.calls)));
@@ -554,6 +569,8 @@ class RootStep {
       this.#served.set(subject, { key: found.key, answer: { subject, document: { document: found.document, text: found.text }, calls: found.calls, rootDependent: [], counts: {}, leavingReferences: [] } });
     }
     for (const [subject, reason] of result.missed) if (reason !== 'rootDependent') this.#missed.set(subject, reason);
+    // What a served config's calls read is declared now, whether or not a later read builds another handle: registering it needs no read.
+    if (result.served.size > 0) this.#input.declaredReads([...this.#declared.values()], [...this.#replayed.values()]);
   }
 
   /** @returns The answers a stored subject's calls are validated against: the tree's, the held texts' identities and the job's limits */
@@ -604,14 +621,13 @@ class RootStep {
     const answer = await this.#dispatch(subjects);
     if (answer.outcome === 'defective') throw this.#defect(answer.defect);
     if (answer.outcome === 'requests') return this.#compute(subjects, await this.#unserved(answer.texts));
-    this.#computed = new Map(answer.subjects.map((each) => [each.subject, each]));
+    for (const each of answer.subjects) this.#computed.set(each.subject, each);
   }
 
   /** @returns One job's answer over the given subjects and every text held */
   async #dispatch(subjects: readonly string[]): Promise<TsconfigJobAnswer> {
     const answer = await this.#parsed(subjects);
     countWork('resolve.tsconfig.waves', 1);
-    this.#version.value ??= vendoredTypeScriptVersion();
     return answer;
   }
 
@@ -693,25 +709,6 @@ class RootStep {
     return toRead;
   }
 
-  /** @returns Each in-root config the parsed configs reference that is not yet demanded, now demanded */
-  #newReferences(answers: readonly TsconfigSubjectAnswer[]): string[] {
-    const added: string[] = [];
-    for (const { document: { document: config }, leavingReferences } of answers) {
-      for (const reference of config.projectReferences) {
-        const target = referencedConfig(reference.path);
-        if (leavingReferences.includes(reference.path) || this.#demanded.includes(target)) continue;
-        // A config that is not git content is never read, whatever its routing: it does not exist to the parse.
-        if (!this.#listed.has(target)) {
-          if (!this.#unlisted.has(config.path)) this.#unlisted.set(config.path, target);
-          continue;
-        }
-        this.#demand(target, config.path);
-        added.push(target);
-      }
-    }
-    return added;
-  }
-
   /**
    * One wave's read: declare the paths, build a handle over the declared set, read them at once.
    *
@@ -784,22 +781,23 @@ class RootStep {
   }
 
   /**
-   * Refuse a final config from its recorded paths and its errors, in the order the header gives.
+   * A config's refusal from its recorded paths and its errors, in the order the header gives.
    *
-   * @throws Refused when it refuses
+   * @returns The refusal, or undefined when the config answers
    */
-  #refuseFinal(answer: TsconfigSubjectAnswer): void {
+  #refusalOfAnswer(answer: TsconfigSubjectAnswer): Refused | undefined {
     const config = answer.document.document;
     const chain = config.outsideAsks.find((asked) => asked.phase === 'chain');
-    if (chain !== undefined) throw this.#outside('TSCONFIG_EXTENDS_OUTSIDE_ROOT', config, `its extends chain reaches '${chain.path}'`);
+    if (chain !== undefined) return this.#outside('TSCONFIG_EXTENDS_OUTSIDE_ROOT', config, `its extends chain reaches '${chain.path}'`);
     const inputs = config.outsideAsks.find((asked) => asked.phase === 'inputs');
-    if (inputs !== undefined) throw this.#outside('TSCONFIG_INPUTS_OUTSIDE_ROOT', config, `its inputs reach '${inputs.path}'`);
+    if (inputs !== undefined) return this.#outside('TSCONFIG_INPUTS_OUTSIDE_ROOT', config, `its inputs reach '${inputs.path}'`);
     const reference = config.projectReferences.find((entry) => answer.leavingReferences.includes(entry.path));
-    if (reference !== undefined) throw this.#outside('TSCONFIG_REFERENCE_OUTSIDE_ROOT', config, `it references '${reference.path}'`);
+    if (reference !== undefined) return this.#outside('TSCONFIG_REFERENCE_OUTSIDE_ROOT', config, `it references '${reference.path}'`);
     if (config.errors.length > 0) {
       const codes = [...new Set(config.errors.map((error) => `TS${String(error.code)}`))].join(', ');
-      throw this.#refused('TSCONFIG_PARSE_ERRORS', config.path, `TypeScript parses '${config.path}' with errors (${codes}), reading only git content under the analysis root.`, PARSE_ERRORS_REMEDY);
+      return this.#refused('TSCONFIG_PARSE_ERRORS', config.path, `TypeScript parses '${config.path}' with errors (${codes}), reading only git content under the analysis root.`, PARSE_ERRORS_REMEDY);
     }
+    return undefined;
   }
 
   /** @returns An outside-root refusal of a config */

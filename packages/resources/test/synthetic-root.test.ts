@@ -18,6 +18,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  foldedBy,
   recordedFoldsCase,
   ROOT_RELATIVE_PATH_FIELDS,
   rootEdgeOf,
@@ -117,6 +118,14 @@ describe('SyntheticPaths', () => {
     expect(paths.isSubstituted('./src/*')).toBe(false);
   });
 
+  it('replaces only a leading ${configDir}, as TypeScript does', () => {
+    const paths = helpers();
+    expect(paths.withConfigDirAsHere('${configDir}/src/*')).toBe('.//src/*');
+    expect(paths.withConfigDirAsHere('${configDir}')).toBe('./');
+    expect(paths.withConfigDirAsHere('foo/${configDir}/x')).toBe('foo/${configDir}/x');
+    expect(paths.withConfigDirAsHere('./src/*')).toBe('./src/*');
+  });
+
   it('builds a synthetic path only from a root-relative inside path', () => {
     const paths = helpers();
     expect(paths.synthetic('')).toBe(SYNTHETIC_ROOT);
@@ -150,6 +159,19 @@ describe('SyntheticPaths', () => {
     expect(['', 'x', '..x', 'a/../b'].map((each) => paths.leavesRoot(each))).toEqual([false, false, false, false]);
     expect(['..', '../..', '../node_modules', '../../package.json', '../node_modules/@types', '../../node_modules/@types'].map((each) => paths.isResolutionProbe(each))).toEqual([true, true, true, true, true, true]);
     expect(['../x', '../node_modules/x', '../x/package.json', '../node_modules/@types/node', '../@types'].map((each) => paths.isResolutionProbe(each))).toEqual([false, false, false, false, false]);
+  });
+});
+
+describe('foldedBy', () => {
+  // Red seen: `toLowerCase` folds U+0130 into two characters, which TypeScript's `toFileNameLowerCase` leaves alone.
+  it('is TypeScript\'s own toFileNameLowerCase under a folding root, and the identity otherwise', () => {
+    const vendored = (functions as unknown as { toFileNameLowerCase(text: string): string }).toFileNameLowerCase;
+    const samples = ['src/Index.TS', 'A/B_c-d.e f', `${String.fromCodePoint(0x130)}stanbul/${String.fromCodePoint(0x131)}`, `Stra${String.fromCodePoint(0xdf)}e/STRA${String.fromCodePoint(0xdf)}E`, `${String.fromCodePoint(0x3a3)}${String.fromCodePoint(0x391)}${String.fromCodePoint(0x3a3)}/x`, '', 'ALREADY/lower'.toLowerCase()];
+    for (const sample of samples) {
+      expect(foldedBy(true)(sample)).toBe(vendored(sample));
+      expect(foldedBy(false)(sample)).toBe(sample);
+    }
+    expect(foldedBy(true)(String.fromCodePoint(0x130))).toBe(String.fromCodePoint(0x130));
   });
 });
 

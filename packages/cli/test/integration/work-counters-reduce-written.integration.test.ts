@@ -3,6 +3,7 @@
  * The other reduce groups are seeded beside it, each in its own file, so no file runs past its budget.
  */
 
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { REDUCE_FILE_SEEDS, REDUCE_SEEDS, runSeed, seedCases, seedScope } from './work-counter-seeds.js';
@@ -15,7 +16,6 @@ describe('work counter seeds: stored reduce, written', () => {
 describe('work counter seeds: stored reduce, every counter runs', () => {
   it('the files together seed exactly the reduce counters', () => {
     const run = Object.values(REDUCE_FILE_SEEDS).flatMap((group) => Object.keys(group));
-    const byName = (left: string, right: string): number => left.localeCompare(right);
-    expect(run.toSorted(byName)).toStrictEqual(Object.keys(REDUCE_SEEDS).toSorted(byName));
+    expect(run.toSorted(compareCodeUnits)).toStrictEqual(Object.keys(REDUCE_SEEDS).toSorted(compareCodeUnits));
   });
 });

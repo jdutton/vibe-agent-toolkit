@@ -313,7 +313,8 @@ export const DEFAULT_ROW_SET_TIER_BUDGET_BYTES = 190_000_000;
  * `docs/architecture/fact-extractors.md`: it holds the 50 commits measured there with headroom
  * for more history and for the adopter's growth, and needs only the live set (a small fraction of
  * it) to serve a run. A THIRD budget on top of the other two tiers', global and independent: a
- * large reduce corpus evicts stored answers, never blob facts or row sets, and the reverse.
+ * large reduce corpus evicts stored answers, never blob facts or row sets, and the reverse
+ * (`store.test.ts`, "the three tiers are bounded independently", each way).
  */
 export const DEFAULT_REDUCE_TIER_BUDGET_BYTES = 256_000_000;
 

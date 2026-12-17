@@ -832,7 +832,10 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
       : NO_DATA_STAGE_SEAMS.beforeReducedRead,
     beforeReducedWrite: failReducedWrite
       ? () => {
-        throw new Error(`${TEST_FAIL_REDUCE_WRITE_ENV}: the reduce write was made to fail`);
+        // Shaped as node:sqlite reports a busy database (its own code, not a VAT one, and SQLITE_BUSY), so the run
+        // classifies it as a store fault.
+        const nodeSqliteCode = 'ERR_SQLITE_ERROR';
+        throw Object.assign(new Error(`${TEST_FAIL_REDUCE_WRITE_ENV}: the reduce write was made to fail`), { code: nodeSqliteCode, errcode: 5 });
       }
       : NO_DATA_STAGE_SEAMS.beforeReducedWrite,
   };

@@ -49,9 +49,6 @@ interface ConfigSourceFileInternals {
   };
 }
 
-/** TypeScript's spelling of the template it substitutes with the config's directory. */
-const CONFIG_DIR_TEMPLATE = '${configDir}';
-
 /** @returns Whether a config can write the path option: TypeScript computes `configFilePath` and `pathsBasePath` itself */
 function isWrittenPathOption(name: string): boolean {
   return name !== 'configFilePath' && name !== 'pathsBasePath';
@@ -135,12 +132,12 @@ function spelledOption(input: SpellInput, name: string): string[] | undefined {
   for (const { directory, text } of chain) {
     const written = writtenStrings(text, name);
     if (written === undefined) continue;
-    const against = (raw: string): string => paths.resolve(paths.resolve(SYNTHETIC_ROOT, sourceOf(directory, raw)), raw.replace(CONFIG_DIR_TEMPLATE, './'));
+    const against = (raw: string): string => paths.resolve(paths.resolve(SYNTHETIC_ROOT, sourceOf(directory, raw)), paths.withConfigDirAsHere(raw));
     if (!Array.isArray(resolved) || written.length !== resolved.length || written.some((raw, index) => against(raw) !== resolved[index])) continue;
     return values.map((value: unknown, index) => {
       const raw = written[index] ?? '';
       if (typeof value !== 'string' || !paths.leavesRoot(value)) return value as string;
-      return paths.isRooted(raw) && !paths.isSubstituted(raw) ? paths.resolve(SYNTHETIC_ROOT, raw) : joinedKeepingClimbs(sourceOf(directory, raw), raw.replace(CONFIG_DIR_TEMPLATE, '.'));
+      return paths.isRooted(raw) && !paths.isSubstituted(raw) ? paths.resolve(SYNTHETIC_ROOT, raw) : joinedKeepingClimbs(sourceOf(directory, raw), paths.withConfigDirAsHere(raw));
     });
   }
   return undefined;
@@ -166,7 +163,7 @@ function spelledOutsideRoot(input: SpellInput): TsconfigOptions {
  */
 function substitutedTargets(paths: SyntheticPaths, directory: string, texts: readonly (string | undefined)[]): ReadonlySet<string> {
   const written = texts.flatMap((text) => rawPathsTargets(text));
-  return new Set(written.filter((target) => paths.isSubstituted(target)).map((target) => paths.resolve(directory, target.replace(CONFIG_DIR_TEMPLATE, './'))));
+  return new Set(written.filter((target) => paths.isSubstituted(target)).map((target) => paths.resolve(directory, paths.withConfigDirAsHere(target))));
 }
 
 /** @returns Every string target of the `compilerOptions.paths` a raw config text wrote */

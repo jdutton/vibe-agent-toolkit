@@ -397,6 +397,21 @@ function sweep(helpers: SyntheticPaths, real: ReadonlyMap<string, Observation>):
   return report;
 }
 
+/** The exclusions every sweep must see fire. */
+const EXCLUSION_NAMES = ['real-path-under-synthetic-root', 'real-root-own-name', 'reentry-via-synthetic-root'];
+
+/** Assert a sweep found nothing unexplained, that its oracle is not vacuous, and that the real arm never held the working directory. */
+function expectAgreement(report: Report, realArmResult: ReadonlyMap<string, Observation>): void {
+  expect(report.unexplained).toEqual([]);
+  expect(report.resolveMismatches).toEqual([]);
+  expect(report.rootedMismatches).toEqual([]);
+  expect(report.insideMismatches).toEqual([]);
+  expect(report.sentinelHits).toEqual([]);
+  expect(report.leavesRootMismatches).toEqual([]);
+  expect([...realArmResult.values()].some((observation) => observation.extended.length > 0)).toBe(true);
+  expect(JSON.stringify([...realArmResult.values()])).not.toContain(SENTINEL);
+}
+
 describe('the synthetic-root path sweep', () => {
   let real: ReadonlyMap<string, Observation>;
   let cwd: ReturnType<typeof vi.spyOn>;
@@ -411,20 +426,16 @@ describe('the synthetic-root path sweep', () => {
 
   it('agrees with real tsc at a real root on every shape, outside the three named exclusions, and with TypeScript at the synthetic root', () => {
     const report = sweep(syntheticPathsOf(sweepTs, foldsCase), real);
-    expect(report.unexplained).toEqual([]);
-    expect(report.resolveMismatches).toEqual([]);
-    expect(report.rootedMismatches).toEqual([]);
-    expect(report.insideMismatches).toEqual([]);
-    expect(report.sentinelHits).toEqual([]);
-    expect(report.leavesRootMismatches).toEqual([]);
-    // The oracle is not vacuous: the real arm resolved some `extends`, and it too never read the working directory.
-    expect([...real.values()].some((observation) => observation.extended.length > 0)).toBe(true);
-    expect(JSON.stringify([...real.values()])).not.toContain(SENTINEL);
+    expectAgreement(report, real);
     // Each exclusion is a real difference: one that never fires is a stale line of the Breaking list.
-    expect([...report.excluded.keys()].sort(compareCodeUnits)).toEqual(['real-path-under-synthetic-root', 'real-root-own-name', 'reentry-via-synthetic-root']);
+    expect([...report.excluded.keys()].sort(compareCodeUnits)).toEqual(EXCLUSION_NAMES);
   });
 
-  it('agrees with real tsc at a drive-rooted, case-folding real root too, run here over a virtual tree so every runner checks the Windows oracle', () => {
+  // On a drive-rooted real root a foreign-rooted shape's out-of-root answers are relativized against the "/"-rooted
+  // stand-in (see `realArm`), so those cells are compared with a stand-in, not an independent oracle: they are compared
+  // with a real "/" only where the real root is POSIX (the test above). The in-root answers of every cell, every
+  // relative shape, and the exclusions are checked here against the drive-rooted, case-folding tree.
+  it('agrees with a drive-rooted, case-folding virtual real root on in-root and relative cells (foreign-rooted out-of-root cells are compared only on a POSIX real root), under the same three exclusions', () => {
     const saved = { realRoot, rootName, foldsCase };
     try {
       rootName = 'sweep-root';
@@ -432,13 +443,8 @@ describe('the synthetic-root path sweep', () => {
       foldsCase = true;
       const windowsReal = realArm(syntheticHost(undefined, realRoot));
       const report = sweep(syntheticPathsOf(sweepTs, true), windowsReal);
-      expect(report.unexplained).toEqual([]);
-      expect(report.resolveMismatches).toEqual([]);
-      expect(report.rootedMismatches).toEqual([]);
-      expect(report.insideMismatches).toEqual([]);
-      expect(report.sentinelHits).toEqual([]);
-      expect(report.leavesRootMismatches).toEqual([]);
-      expect([...windowsReal.values()].some((observation) => observation.extended.length > 0)).toBe(true);
+      expectAgreement(report, windowsReal);
+      expect([...report.excluded.keys()].sort(compareCodeUnits)).toEqual(EXCLUSION_NAMES);
     } finally {
       ({ realRoot, rootName, foldsCase } = saved);
     }

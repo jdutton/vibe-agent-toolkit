@@ -745,7 +745,7 @@ and the config of both are in
   its bytes measured by `storedRowBytes`, the measure `blob_keys` uses. The budget is
   `openSqliteFactStore`'s required `rowSetTierBudgetBytes` (the CLI passes
   `DEFAULT_ROW_SET_TIER_BUDGET_BYTES`), independent of the blob tier's: filling either tier evicts
-  nothing from the other. One eviction routine serves both tiers over a declared tier (its ledger,
+  nothing from the other. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
   tables, budget and identity columns); a row set leaves every table of its instance together with
   its ledger row, in one transaction.
 - **Writer.** `FactStore.writeRowSets({ rows, coveredAtRead })`, both required. `rows` carries the

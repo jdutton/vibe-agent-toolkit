@@ -70,7 +70,7 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 
-import { foldsCase } from './case-rule.js';
+import { probeCaseFolding } from './case-rule.js';
 import { compareCodeUnits } from './compare-code-units.js';
 import { isPathAbsentError } from './errors/errno-table.js';
 import type { DirectoryRefusal } from './fs-utils.js';
@@ -349,7 +349,7 @@ function reportedSpellingInAnotherForm(record: GitNameStatusRecord, prefix: Uint
  *
  * @param records - The `--name-status` records, paths from the repository's top
  * @param prefix - The root's path from the repository's top: empty, or ending in `/`
- * @param folds - Whether the root's filesystem folds case ({@link foldsCase}). Where it does
+ * @param folds - Whether the root's filesystem folds case ({@link probeCaseFolding}). Where it does
  *   not, a path in another case is another directory, simply not under the root
  * @returns A refusal naming both spellings, or undefined when every path agrees
  */
@@ -1013,7 +1013,8 @@ export function gitChangedFiles(options: { root: string; base: string }): GitCha
   if (!merged.ok) return merged;
   const cutOff = shallow.value ? shallowHistoryRefusal(root, { base: resolved.commit, mergeBase: merged.commit }) : undefined;
   if (cutOff !== undefined) return cutOff;
-  const folds = foldsCase(root);
+  // An undecided probe folds: it only ever turns on checks that refuse.
+  const folds = probeCaseFolding(root) ?? true;
   const unread = ignoreCaseRefusal(root, folds) ?? hiddenEditsRefusal(root) ?? unlistableDirectoryRefusal(root);
   if (unread !== undefined) return unread;
   const snapshot = snapshotTree(root);

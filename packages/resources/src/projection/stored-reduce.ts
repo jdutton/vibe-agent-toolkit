@@ -11,7 +11,7 @@
  * TypeScript-free: nothing here loads or names the compiler, so a fully served run loads none.
  */
 
-import { countWork, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { countWork, fsFaultOf, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { callsDigest, decodeCalls, firstChangedCall, type CallAnswer, type CallAnswers, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { ROOT_DEPENDENCE_ORDER } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import type { ZodType } from 'zod';
@@ -147,7 +147,9 @@ export async function serveReduce<Kind extends string, Doc>(input: ServeReduceIn
   }
   const found = input.subjects.length === 0 ? new Map<string, readonly ReduceCandidate[]>() : await reads.reduces(input.subjects, REDUCE_CANDIDATE_LIMIT);
   const settled = await mapInOrder(input.subjects, async (id) => {
-    // A candidate whose key is not the key of what it holds was altered since it was filed: it serves nothing.
+    // The key covers the reduce, the subject and the digest of the calls, and nothing else: a candidate whose key is not
+    // the key of its calls was altered since it was filed and serves nothing. The document and the rows are not under the
+    // key; `replayable` validates them by strict decoding.
     const candidates = (found.get(reduceSubjectText(id)) ?? [])
       .filter((candidate) => candidate.key === reduceKeyOf(reduce, id.subject, candidate.calls))
       .flatMap((candidate) => replayable(candidate, kinds, input.document) ?? []);
@@ -337,22 +339,46 @@ export function fileComputed(stage: ReduceStage, scan: WriteScan | undefined, an
 }
 
 /**
+ * SQLite's primary result codes of a store that could not take a write for want of the machine, not
+ * of the caller: `SQLITE_BUSY` (5), `SQLITE_LOCKED` (6), `SQLITE_IOERR` (10) and `SQLITE_FULL` (13).
+ * `node:sqlite` files every failure under one `code`, so the result code in `errcode` says which.
+ */
+const STORE_FAULT_RESULT_CODES: ReadonlySet<number> = new Set([5, 6, 10, 13]);
+
+/**
+ * Whether `error`, or anything on its `cause` chain, is the store failing for want of the machine: a
+ * busy or locked database, an I/O error, a full disk. A `TypeError` or any other bug is not.
+ *
+ * @param error - Anything a store write threw
+ * @returns True for a store fault
+ */
+function isStoreFault(error: unknown): boolean {
+  if (fsFaultOf(error) !== undefined) return true;
+  for (let current = error; current instanceof Error; current = current.cause) {
+    const { code, errcode } = current as Error & { code?: unknown; errcode?: unknown };
+    if (code === 'ERR_SQLITE_ERROR' && typeof errcode === 'number' && STORE_FAULT_RESULT_CODES.has(errcode & 0xff)) return true;
+  }
+  return false;
+}
+
+/**
  * File the run's computed answers in one write, holding every key served or written this run. A run
  * that served every subject writes nothing, and still re-stamps the keys it served, so a live set
  * served every run is never the oldest in the ledger when another run's write evicts past the budget.
  *
  * A write that files nothing, only the re-stamp of the keys a run served, is a courtesy to the ledger:
- * when it fails the run still holds a complete answer, so it is counted
- * (`reduce.restampFailed`) and does not fail the run.
+ * when it fails for want of the machine (a store fault: busy, locked, I/O, disk full) the run still
+ * holds a complete answer, so it is counted (`reduce.restampFailed`) and does not fail the run. Any
+ * other failure is a bug and is rethrown.
  *
- * @throws Whatever the store's write throws when it files an answer
+ * @throws Whatever the store's write throws when it files an answer, or when it is not a store fault
  */
 export async function flushReduces(stage: ReduceStage): Promise<void> {
   if (stage.reads === undefined || (stage.writes.length === 0 && stage.held.size === 0)) return;
   try {
     await stage.reads.writeReduceSubjects(stage.writes, [...stage.held]);
   } catch (error) {
-    if (stage.writes.length > 0) throw error;
+    if (stage.writes.length > 0 || !isStoreFault(error)) throw error;
     countWork('reduce.restampFailed', 1);
   }
 }

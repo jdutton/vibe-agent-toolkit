@@ -36,6 +36,8 @@ import {
   BLOB_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
   contractRowSet,
+  contractReduceSubject,
+  contractReduceWrite,
   contractRowSetId,
   uncoveredBlobWrite,
   uncoveredRowSetWrite,
@@ -1835,35 +1837,66 @@ describe('a scalar value is stored in the class its type and lexeme name', () =>
   });
 });
 
+/** @returns The reduce ledger's keys as the file holds them, sorted */
+function reduceLedgerKeys(at: string = directory): string[] {
+  const database = openStoreFile(at);
+  try {
+    const rows = database.prepare('SELECT "reduceKey" FROM "reduce_keys"').all() as { reduceKey: string }[];
+    return rows.map((row) => row.reduceKey).sort(compareCodeUnits);
+  } finally {
+    database.close();
+  }
+}
+
 /**
- * Two row sets, then two blob keys, each written alone, under the given budgets; for the tiers'
- * independence.
+ * Two row sets, two blob keys and two stored reduces, each written alone, under the given budgets;
+ * for the tiers' independence.
  *
- * @param budgets - Both tiers' budgets
- * @returns Which blob keys and which row sets survived, each sorted
+ * @param budgets - Each tier's budget; the default for one not named
+ * @returns Which blob keys, row sets and reduces survived, each sorted
  */
-async function tierSurvivors(budgets: { blobTierBudgetBytes: number; rowSetTierBudgetBytes: number }): Promise<{ keys: string[]; rowSets: string[] }> {
-  const bounded = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, ...budgets });
+async function tierSurvivors(budgets: { blobTierBudgetBytes?: number; rowSetTierBudgetBytes?: number; reduceTierBudgetBytes?: number }): Promise<{ keys: string[]; rowSets: string[]; reduces: string[] }> {
+  const bounded = openSqliteFactStore({
+    directory,
+    blobTierBudgetBytes: budgets.blobTierBudgetBytes ?? DEFAULT_BLOB_TIER_BUDGET_BYTES,
+    rowSetTierBudgetBytes: budgets.rowSetTierBudgetBytes ?? DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+    reduceTierBudgetBytes: budgets.reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+  });
   try {
     for (const seed of ['tier-a', 'tier-b']) await bounded.writeRowSets(uncoveredRowSetWrite(contractRowSet(contractRowSetId(seed))));
     for (const seed of ['tier-a', 'tier-b']) await bounded.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(contentKey(seed), 10)));
+    for (const seed of ['tier-a', 'tier-b']) await bounded.writeReduces([contractReduceWrite(`reduce-${seed}`, contractReduceSubject(`${seed}/tsconfig.json`))], [`reduce-${seed}`]);
   } finally {
     await bounded.close();
   }
-  return { keys: Object.keys(ledgerBytes()).sort(compareCodeUnits), rowSets: Object.keys(rowSetLedgerBytes()).sort(compareCodeUnits) };
+  return { keys: Object.keys(ledgerBytes()).sort(compareCodeUnits), rowSets: Object.keys(rowSetLedgerBytes()).sort(compareCodeUnits), reduces: reduceLedgerKeys() };
 }
 
-describe('the two tiers are bounded independently', () => {
-  it('a row-set budget of one byte evicts row sets and no blob key', async () => {
-    const { keys, rowSets } = await tierSurvivors({ blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: 1 });
-    expect(keys).toEqual([contentKey('tier-a'), contentKey('tier-b')].sort(orderContentKeys));
+describe('the three tiers are bounded independently', () => {
+  const allBlobKeys = [contentKey('tier-a'), contentKey('tier-b')].sort(orderContentKeys);
+  const allRowSets = [contractRowSetId('tier-a'), contractRowSetId('tier-b')].map((id) => rowSetIdText(id)).sort(compareCodeUnits);
+  const allReduces = ['reduce-tier-a', 'reduce-tier-b'];
+
+  it('a row-set budget of one byte evicts row sets and no blob key or reduce', async () => {
+    const { keys, rowSets, reduces } = await tierSurvivors({ rowSetTierBudgetBytes: 1 });
+    expect(keys).toEqual(allBlobKeys);
     expect(rowSets).toEqual([rowSetIdText(contractRowSetId('tier-b'))]);
+    expect(reduces).toEqual(allReduces);
   });
 
-  it('a blob budget of one byte evicts blob keys and no row set', async () => {
-    const { keys, rowSets } = await tierSurvivors({ blobTierBudgetBytes: 1, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  it('a blob budget of one byte evicts blob keys and no row set or reduce', async () => {
+    const { keys, rowSets, reduces } = await tierSurvivors({ blobTierBudgetBytes: 1 });
     expect(keys).toEqual([contentKey('tier-b')]);
-    expect(rowSets).toEqual([contractRowSetId('tier-a'), contractRowSetId('tier-b')].map((id) => rowSetIdText(id)).sort(compareCodeUnits));
+    expect(rowSets).toEqual(allRowSets);
+    expect(reduces).toEqual(allReduces);
+  });
+
+  // Red seen: the reduce write's `evictPastBudget` run over the blob tier's ledger instead of its own evicted blob keys with the reduces.
+  it('a reduce budget of one byte evicts reduces and no blob key or row set', async () => {
+    const { keys, rowSets, reduces } = await tierSurvivors({ reduceTierBudgetBytes: 1 });
+    expect(keys).toEqual(allBlobKeys);
+    expect(rowSets).toEqual(allRowSets);
+    expect(reduces).toEqual(['reduce-tier-b']);
   });
 });
 

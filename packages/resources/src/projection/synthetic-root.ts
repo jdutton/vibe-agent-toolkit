@@ -23,7 +23,7 @@
  * A stored answer is validated with no TypeScript loaded, so the classifiers over a root-relative
  * string are written here without it: {@link leavesRootWithoutTypeScript},
  * {@link parentDirectoryWithoutTypeScript}, {@link joinedWithoutTypeScript},
- * {@link isBelowWithoutTypeScript}, {@link joinedKeepingClimbs} and the case rule's one spelling,
+ * {@link isBelowWithoutTypeScript}, {@link joinedKeepingClimbs}, {@link normalizedKeepingClimbs} (the one "normalize, keep climbs" rule) and the case rule's one spelling,
  * {@link foldedBy}. They are the only hand-written root-relative path rules of the tsconfig and resolve
  * steps (no module of those two keeps its own parent-directory, join, containment or case-fold; the
  * workspace step spells its root `.` and keeps its own), and the real-tsc sweep holds each to
@@ -84,6 +84,8 @@ export interface SyntheticPaths {
   isResolutionProbe(relative: string): boolean;
   /** Whether a raw `paths` target begins with `${configDir}`, read from the raw text, never inferred from a substituted value. */
   isSubstituted(rawTarget: string): boolean;
+  /** A raw `paths` target with a LEADING `${configDir}` replaced by `./`, as TypeScript's substitution does (an inner one stays); any other target unchanged. */
+  withConfigDirAsHere(rawTarget: string): string;
 }
 
 const PACKAGE_JSON = 'package.json';
@@ -171,8 +173,21 @@ export function joinedWithoutTypeScript(directory: string, rest: string): string
  * @returns The normalized path; `''` for the root itself
  */
 export function joinedKeepingClimbs(directory: string, rest: string): string {
+  return normalizedKeepingClimbs(toForwardSlashAnyPlatform(joinedWithoutTypeScript(directory, rest)).split('/'));
+}
+
+/**
+ * The one "normalize, keep climbs" rule: `.` and empty segments dropped, each `..` cancelling the
+ * segment before it, and one that has nothing to cancel kept, so a climb above the start stays a climb.
+ * {@link joinedKeepingClimbs}, `lexicalTargetOf` (`ts-imports.ts`) and the `-p` reader
+ * (`tsconfig-invocations.ts`) all spell it through here.
+ *
+ * @param segments - Path segments, in order, none holding a separator
+ * @returns The normalized path; `''` for the start itself
+ */
+export function normalizedKeepingClimbs(segments: readonly string[]): string {
   const kept: string[] = [];
-  for (const segment of toForwardSlashAnyPlatform(joinedWithoutTypeScript(directory, rest)).split('/')) {
+  for (const segment of segments) {
     if (segment === '' || segment === '.') continue;
     if (segment === '..' && kept.length > 0 && kept.at(-1) !== '..') kept.pop();
     else kept.push(segment);
@@ -180,15 +195,20 @@ export function joinedKeepingClimbs(directory: string, rest: string): string {
   return kept.join('/');
 }
 
+/** The runs TypeScript's `toFileNameLowerCase` lower-cases: everything but `a-z`, digits, separators, and the three letters it leaves alone (`\u0130`, `\u0131`, `\u00DF`). */
+const FILE_NAME_FOLDED_RUN = /[^\u0130\u0131\u00DFa-z0-9\\/:\-_. ]+/g;
+
 /**
- * The case rule as a function of text: lower case on a root that folds case, the text itself otherwise.
- * The one spelling of it, so every comparison of two names under one rule folds them alike.
+ * The case rule as a function of text: on a root that folds case, TypeScript's own `toFileNameLowerCase`
+ * (ported, so nothing loads TypeScript; a test holds it to the vendored function), the text itself
+ * otherwise. It is not `toLowerCase`: that one would fold `\u0130` into two characters, where TypeScript
+ * keeps it. The one spelling of the rule, so every comparison of two names under one rule folds them alike.
  *
  * @param foldsCase - The recorded case rule of the root
  * @returns The folding function
  */
 export function foldedBy(foldsCase: boolean): (text: string) => string {
-  return foldsCase ? (text) => text.toLowerCase() : (text) => text;
+  return foldsCase ? (text) => text.replaceAll(FILE_NAME_FOLDED_RUN, (run) => run.toLowerCase()) : (text) => text;
 }
 
 /**
@@ -269,6 +289,7 @@ export function syntheticPathsOf(ts: TsPathFunctions, foldsCase: boolean): Synth
       return rest === '' || rest === NODE_MODULES || rest === PACKAGE_JSON || rest === NODE_MODULES_TYPES;
     },
     isSubstituted: (rawTarget) => rawTarget.startsWith(CONFIG_DIR_TEMPLATE),
+    withConfigDirAsHere: (rawTarget) => (rawTarget.startsWith(CONFIG_DIR_TEMPLATE) ? `./${rawTarget.slice(CONFIG_DIR_TEMPLATE.length)}` : rawTarget),
   };
 }
 

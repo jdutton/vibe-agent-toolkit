@@ -132,7 +132,7 @@ describe('pure subpath entries reach no Node builtin', () => {
   // body or a zip entry decode through the same function as bytes from disk. The
   // read-a-file half deliberately lives on `./fs` instead. If this row ever gains
   // a builtin, that split has been undone.
-  it.each(['zod.ts', 'yaml.ts', 'text.ts'])(
+  it.each(['zod.ts', 'yaml.ts', 'text.ts', 'reduce-outcomes.ts'])(
     '%s has an empty node: builtin set',
     (entry) => {
       expect(reachedFromEntry(entry).builtins).toEqual([]);
@@ -163,6 +163,7 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'zod.ts', thirdParty: [] },
     { entry: 'text.ts', thirdParty: [] },
     { entry: 'recorded-calls.ts', thirdParty: [] },
+    { entry: 'reduce-outcomes.ts', thirdParty: [] },
     { entry: 'glob.ts', thirdParty: [] },
     { entry: 'fs.ts', thirdParty: [] },
     { entry: 'testing.ts', thirdParty: [] },

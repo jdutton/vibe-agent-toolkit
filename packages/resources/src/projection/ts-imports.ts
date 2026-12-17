@@ -12,6 +12,7 @@ import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } fro
 
 import { bareSpecifierPackage, SCHEME_PREFIX, SLASH } from './bare-specifier.js';
 import { rowSetIdText, type RowSetIdText } from './row-set-id.js';
+import { normalizedKeepingClimbs } from './synthetic-root.js';
 
 /** 1 when the specifier starts with `node:` or the running Node says it is a built-in module. */
 export function isBuiltinSpecifier(specifier: string): boolean {
@@ -30,22 +31,7 @@ export function lexicalTargetOf(path: string, specifier: string): string | null 
   if (!relative) {
     return null;
   }
-  const folded = path.split(SLASH).slice(0, -1);
-  for (const segment of specifier.split(SLASH)) {
-    if (segment === '' || segment === '.') {
-      continue;
-    }
-    if (segment === '..') {
-      if (folded.length > 0 && folded.at(-1) !== '..') {
-        folded.pop();
-      } else {
-        folded.push('..');
-      }
-    } else {
-      folded.push(segment);
-    }
-  }
-  return folded.length === 0 ? '.' : folded.join('/');
+  return normalizedKeepingClimbs([...path.split(SLASH).slice(0, -1), ...specifier.split(SLASH)]) || '.';
 }
 
 /**

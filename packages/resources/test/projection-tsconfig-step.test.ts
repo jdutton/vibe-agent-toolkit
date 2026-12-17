@@ -264,14 +264,18 @@ describe('the tsconfig_* rows', () => {
     ]);
   });
 
-  it('carries the final documents per root, equal to the last job\'s answer, in demanded order', async () => {
+  it('carries the final documents per root, equal to each level\'s last job answer, in canonical order', async () => {
     const run = await resolve(ROWS_FIXTURE);
     if (run.answer.outcome !== 'rows') throw new Error('expected rows');
-    const last = run.jobs.at(-1);
-    if (last === undefined) throw new Error('expected a job');
-    const final = await inProcessTsconfigParse(typescript)(last);
-    if (final.outcome !== 'parsed') throw new Error(`expected parsed, got ${final.outcome}`);
-    expect([...run.answer.perRoot.get(ROOT_ID)?.documents.values() ?? []]).toStrictEqual(final.subjects.map((subject) => subject.document));
+    // One job per level: its last wave (the one over the same subjects) is the level's answer.
+    const lastOfLevel = new Map(run.jobs.map((job) => [job.subjects.join('\0'), job] as const));
+    const documents: unknown[] = [];
+    for (const job of lastOfLevel.values()) {
+      const final = await inProcessTsconfigParse(typescript)(job);
+      if (final.outcome !== 'parsed') throw new Error(`expected parsed, got ${final.outcome}`);
+      documents.push(...final.subjects.map((subject) => subject.document));
+    }
+    expect([...run.answer.perRoot.get(ROOT_ID)?.documents.values() ?? []]).toStrictEqual(documents);
     expect([...run.answer.perRoot.get(ROOT_ID)?.documents.keys() ?? []]).toStrictEqual([APP, LIB]);
   });
 

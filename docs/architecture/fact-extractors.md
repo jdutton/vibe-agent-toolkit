@@ -235,19 +235,26 @@ adopter maps.
     every call answers the same, and recomputes only the subjects whose calls changed. Validation
     loads no TypeScript: it combines the stored output maps without it. Each value has one source on
     both paths: the TypeScript version comes from the exact version the vendored copy is built from
-    (`resources`' `devDependencies.typescript`), never by evaluating the module, and the case rule from VAT's probe (`foldsCase`, `utils`), run once per analysis root and
+    (`resources`' `devDependencies.typescript`), never by evaluating the module, and the case rule from VAT's probe (`foldsCase`, `utils`: an entry inside the root looked up in the other case, the platform default when it cannot decide), run once per analysis root and
     recorded as a call of each subject under it, on compute and on validation alike. The probe can
     differ from the real-`tsc` oracle, which probes its own install path, when the analysis root and
     the install sit on volumes with different case rules.
   - **Replay declares nothing.** The data stage reports a defect only at a place a step declared it
     reads. A candidate replayed and found stale had its recorded texts identified (their row-set
     identity or absence code is what a `text` call is checked against) and never declared: only the
-    served candidate's texts, and what a computed subject reads, are declared, so a stale candidate
+    served candidate's texts, and what a computed subject reads, are declared (a served config's texts are registered when it is served, so a fully served run reports them though no later read builds a handle), so a stale candidate
     that named a broken file the tree no longer extends adds no defect to a warm run.
-  - **One order.** The configs a run demanded are put in one canonical order before any is refused,
-    counted or handed on: the configs a manifest invokes in invocation order, then the configs they
-    reference, breadth first. It depends only on the answers, so two refusing configs give the same
-    refusal warm and cold; a reference to a file that is not git content is refused in that order too.
+  - **One walk.** A run reaches its configs by one breadth-first walk, level by level: level 0 is the
+    configs a manifest invokes, in invocation order; each level serves what the store answers,
+    computes the rest as one parse job (in the level's order), and names the next level from the
+    references of every config of the level, served or computed, in written order. A cold run is the
+    same walk with nothing served, so warm and cold reach the same configs in the same order and read
+    the same texts. Every refusal (a text that cannot be read or is past a limit, a parse limit, a
+    parse error, a reference to a file that is not git content) is the canonically first failing
+    config of the lowest level, so two failing configs give the same refusal warm and cold. A config
+    the walk never reaches is never declared or read. A refusal still files the answers computed up to it.
+  - **One version.** A run that demanded any config reports the vendored TypeScript version, served
+    from the store or computed alike; a refusal reports it as a success does.
   - **A fully served run still writes.** It takes the store's write lock once to re-stamp the keys it
     served, so a live set is never the oldest in the ledger. A run that files no answer and whose
     re-stamp fails is not failed by it: the failure is counted (`reduce.restampFailed`). A write that
@@ -359,8 +366,11 @@ Fixing the root `/vat/vat-root` buys one answer on every machine and costs these
 - A climb that re-enters through a directory named `vat-root` (`VAT-ROOT` on a case-folding root)
   reads the root's own file where `tsc` reads the outside one.
 - Backslashes are separators everywhere, as for `tsc`.
-- Case folding comes from a probe of the root, which answers "folds" when the OS refuses the stat,
-  when the root path holds no cased segment to probe, or when the file system reports inode 0.
+- Case folding comes from a probe inside the root (an entry with a cased letter, stat'ed in the other
+  case). When it cannot decide (the OS refuses the stat, the root holds no entry with a cased letter,
+  or the file system reports inode 0) the rule is the platform default, as `ts.sys` assumes: Windows and
+  macOS fold, other platforms do not. A folding root is folded as TypeScript's `toFileNameLowerCase`
+  folds it (`\u0130`, `\u0131` and `\u00DF` stay), not as `toLowerCase`.
 
 Questions outside the root are answered by rule in the resolve step, so they never make a resolve
 subject root-dependent; the tsconfig step still refuses an `include`, `files` or `extends` that

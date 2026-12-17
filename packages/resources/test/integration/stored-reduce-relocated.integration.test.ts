@@ -18,7 +18,7 @@
  *   other rows than the same tree elsewhere (TypeScript treats the root as inside a package folder).
  *   Green: TypeScript is shown `/vat/vat-root` whatever the real path is.
  */
-import type { WorkCounter } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
@@ -59,12 +59,12 @@ const OTHER_DRIVE: Files = {
   'packages/rdrive/src/index.ts': 'export const drive = 1;\n',
 };
 
-const ROOTS = ['/work/alpha-root', '/srv/build/agents/beta', '/work/node_modules/gamma'] as const;
+const ROOTS = ['/work/alpha-root', '/srv/build/agents/beta', '/work/node_modules/gamma', 'C:/work/alpha-root', 'D:/srv/beta'] as const;
 const INDEPENDENT = ['packages/runinst/tsconfig.json', 'packages/rreenter/tsconfig.json', 'packages/rconfigdir/tsconfig.json'] as const;
 
 /** @returns The subjects a run reported with `outcome`, by step */
 function withOutcome(run: RunResult, step: 'tsconfig' | 'tsResolve', outcome: string): string[] {
-  return Object.entries(run.outcomes[step]).filter(([, each]) => each === outcome).map(([name]) => name.slice('root-1:'.length)).sort((left, right) => left.localeCompare(right));
+  return Object.entries(run.outcomes[step]).filter(([, each]) => each === outcome).map(([name]) => name.slice('root-1:'.length)).sort(compareCodeUnits);
 }
 
 /** @returns The kinds a config's resolve rows reached, in row order */
@@ -127,6 +127,37 @@ describe.each([
       expect(targetKindsOf(run, 'packages/runinst/tsconfig.json'), rootPath).toStrictEqual(['external']);
       expect(targetKindsOf(run, 'packages/rconfigdir/tsconfig.json'), rootPath).toStrictEqual(['file']);
     }
+  });
+});
+
+/** @returns A config that spells the real root's own location in a `paths` target, which the write scan must refuse to file */
+function spellingRoot(rootPath: string): Files {
+  return {
+    'packages/rscan/package.json': json({ name: '@acme/rscan', private: true }),
+    'packages/rscan/tsconfig.json': json({ compilerOptions: { ...NO_EMIT, paths: { '#r/*': [`${rootPath}/packages/rscan/src/*`] } }, files: ['src/index.ts'] }),
+    'packages/rscan/src/index.ts': 'export const scan = 1;\n',
+  };
+}
+
+describe.each(ROOTS)('the write scan at %s', (rootPath) => {
+  it('refuses to file a subject whose paths spell the real root, and reports it as absoluteInWrite', async () => {
+    const files = workspaceWith(spellingRoot(rootPath), ['packages/rscan/tsconfig.json']);
+    const store = new FilingStore(WIDE_STORE_BUDGETS);
+    const run = await runStage({ files, demand: 'both', store, rootPath });
+    expect(run.outcomes.tsconfig['root-1:packages/rscan/tsconfig.json']).toBe('rootDependent');
+    expect(run.counters['reduce.tsconfig.rootDependent.absoluteInWrite']).toBe(1);
+    expect(JSON.stringify(store.filed)).not.toContain('rscan');
+  });
+});
+
+describe('the published spelling of a path option that leaves the root', () => {
+  it.each(ROOTS)('is `../shared` for `../../../shared` and `D:/out` for `D:/out`, at %s', async (rootPath) => {
+    const files = workspaceWith({ ...OUTSIDE, ...OTHER_DRIVE }, ['packages/rshared/tsconfig.json', 'packages/rdrive/tsconfig.json']);
+    const run = await runStage({ files, demand: 'both', store: undefined, rootPath });
+    const rows = (run.rows.tsconfig as { configs: Array<{ path: string; outDir: string }> }).configs;
+    const outDirOf = (config: string): string | undefined => rows.find((row) => row.path === config)?.outDir;
+    expect(outDirOf('packages/rshared/tsconfig.json')).toBe('../shared');
+    expect(outDirOf('packages/rdrive/tsconfig.json')).toBe('D:/out');
   });
 });
 

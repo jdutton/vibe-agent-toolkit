@@ -11,7 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { expect } from 'vitest';
 
@@ -90,7 +90,7 @@ export async function storedThreeRuns(suite: Suite, files: Readonly<Record<strin
 
 /** @returns The subjects of a step a run did not serve, with how, sorted by name */
 function recomputed(subjects: readonly DumpedSubject[]): string[] {
-  return subjects.filter((each) => each.outcome !== 'served').map((each) => `${each.subject}: ${each.outcome}`).toSorted((left, right) => left.localeCompare(right));
+  return subjects.filter((each) => each.outcome !== 'served').map((each) => `${each.subject}: ${each.outcome}`).toSorted(compareCodeUnits);
 }
 
 /** The assertions both CLI files hold their step to, over one `storedThreeRuns` answer. */

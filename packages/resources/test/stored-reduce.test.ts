@@ -7,7 +7,7 @@
  * Planted reds, each seeded once, seen failing, and reverted. The observable that goes red, and why
  * a correct build stays green, are named at the test:
  *
- * - tsconfig order: parsing before validating (`#closure` computing before `#serveClosure`) calls the
+ * - tsconfig order: parsing before validating (computing before serving in the walk (`#answerLevel`)) calls the
  *   fake parse on a fully served run.
  * - resolve order: reading (loading TypeScript, asking the handle for rows) ahead of validation loads
  *   TypeScript and asks the handle for `ts_imports` rows on a fully served run.
@@ -159,8 +159,10 @@ class HeldRecordingStore extends FakeFactStore {
 /** A store whose writes of the stored reduces fail once told to. */
 class FailingWriteStore extends FakeFactStore {
   failing = false;
+  /** What the failing write throws: a busy database, as node:sqlite reports it. */
+  fault: Error = Object.assign(new Error('the write failed'), { code: 'ERR_SQLITE_ERROR', errcode: 5 });
   override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
-    return this.failing ? Promise.reject(new Error('the write failed')) : super.writeReduces(writes, held);
+    return this.failing ? Promise.reject(this.fault) : super.writeReduces(writes, held);
   }
 }
 
@@ -226,7 +228,7 @@ describe('serving a stored answer', () => {
     expect(warm.jobs).toHaveLength(0);
   });
 
-  // Red (tsconfig order): `#closure` computing before serving calls the parse on a warm run: the
+  // Red (tsconfig order): computing before serving calls the parse on a warm run: the
   // fake parse in the first test throws, here the jobs recorded are not empty.
   it('runs no parse job for a served closure, and one job over only the missed subjects otherwise', async () => {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
@@ -390,6 +392,66 @@ describe('refusals', () => {
     expect(outcomeOf(warm.result, 'tsconfig', 'b/tsconfig.json')).toBe('served');
     expect(outcomeOf(warm.result, 'tsconfig', 'a/tsconfig.json')).toBe('absent');
     expect(cold.result.tsconfig).toMatchObject({ outcome: 'refused', refusal: { path: 'c/tsconfig.json' } });
+    expect(warm.result.tsconfig).toStrictEqual(cold.result.tsconfig);
+  });
+
+  /** Two invoked configs, `a` referencing `c` referencing `e`, and `b` referencing `d`: the order the walk visits them is the order a refusal names them. */
+  const configText = (name: string, reference: string | undefined, options = ''): string => {
+    const references = reference === undefined ? '' : `, "references": [{"path": "../${reference}"}]`;
+    return `{"files": ["${name}.ts"]${references}${options}}\n`;
+  };
+  const chain = (edits: Readonly<Record<string, string>> = {}): Realized[] => {
+    const config = (name: string, reference: string | undefined): Realized => ({
+      path: `${name}/tsconfig.json`,
+      text: edits[name] ?? configText(name, reference),
+    });
+    return [
+      { path: 'package.json', text: '{"name": "root", "scripts": {"build": "tsc -p a/tsconfig.json && tsc -p b/tsconfig.json"}}\n' },
+      config('a', 'c'), config('b', 'd'), config('c', 'e'), config('d', undefined), config('e', undefined),
+      ...['a', 'b', 'c', 'd', 'e'].map((name): Realized => ({ path: `${name}/${name}.ts`, text: `export const ${name} = 1;\n` })),
+    ];
+  };
+
+  // Red seen: a served config's references were walked depth-first ahead of the rest, so warm met `e` (a's
+  // reference's reference) before `d` (b's reference): warm named `e`, cold `d`. Breadth-first, level by
+  // level, both read level 1 (`c`, `d`) before level 2 (`e`).
+  it('names the config of the lowest level that cannot be read, warm and cold', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    await run(chain(), { store, demand: TSCONFIG_ONLY });
+    const edited = chain({ b: '{"files": ["b.ts"], "references": [{"path": "../d"}], "compilerOptions": {"strict": true}}\n', d: '{"files": [', e: '{"files": [' });
+    const warm = await run(edited, { store, demand: TSCONFIG_ONLY });
+    const cold = await run(edited, { demand: TSCONFIG_ONLY });
+    expect(cold.result.tsconfig).toMatchObject({ outcome: 'refused', refusal: { path: 'b/tsconfig.json', message: expect.stringContaining("'d/tsconfig.json'") as string } });
+    expect(warm.result.tsconfig).toStrictEqual(cold.result.tsconfig);
+    expect(outcomeOf(warm.result, 'tsconfig', 'c/tsconfig.json')).toBeUndefined();
+  });
+
+  // Red seen: a run that served one config reported the TypeScript version, and a cold one that refused at read time
+  // before any job reported null. The vendored version is reported whenever a config was demanded.
+  it('reports the vendored TypeScript version on a refusal, warm and cold', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    await run(chain(), { store, demand: TSCONFIG_ONLY });
+    const edited = chain({ b: '{"files": [' });
+    const warm = await run(edited, { store, demand: TSCONFIG_ONLY });
+    const cold = await run(edited, { demand: TSCONFIG_ONLY });
+    expect(cold.result.tsconfig).toMatchObject({ outcome: 'refused', typescript: typescript.version });
+    expect(warm.result.tsconfig).toStrictEqual(cold.result.tsconfig);
+  });
+
+  // Red seen: as above, with the stop a parse limit: the job over `e` and `d` together named `e` first.
+  it('names the config of the lowest level a parse limit stops, warm and cold', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const stopping = (job: TsconfigJobInput): never => {
+      const heavy = job.subjects.find((subject) => (job.texts[subject] ?? '').includes('heavy'));
+      if (heavy === undefined) return inProcessTsconfigParse(typescript)(job) as never;
+      throw Object.assign(new Error(`stopped at ${heavy}`), { code: 'PARSE_LIMIT_EXCEEDED', limit: 'timeMs', bound: '1 ms' });
+    };
+    await run(chain(), { store, demand: TSCONFIG_ONLY, parse: stopping });
+    const heavy = (name: string, reference: string | undefined): string => configText(name, reference, ', "compilerOptions": {"heavy": true}');
+    const edited = chain({ b: '{"files": ["b.ts"], "references": [{"path": "../d"}], "compilerOptions": {"strict": true}}\n', d: heavy('d', undefined), e: heavy('e', undefined) });
+    const warm = await run(edited, { store, demand: TSCONFIG_ONLY, parse: stopping });
+    const cold = await run(edited, { demand: TSCONFIG_ONLY, parse: stopping });
+    expect(cold.result.tsconfig).toMatchObject({ outcome: 'refused', refusal: { message: 'stopped at d/tsconfig.json', retryable: true } });
     expect(warm.result.tsconfig).toStrictEqual(cold.result.tsconfig);
   });
 
@@ -587,6 +649,19 @@ describe('a failed write', () => {
     store.failing = true;
     const warm = await run(two(''), { store, demand: TSCONFIG_ONLY });
     expect(outcomeOf(warm.result, 'tsconfig', 'b/tsconfig.json')).toBe('served');
+    expect(warm.moved['reduce.restampFailed']).toBe(1);
+  });
+
+  // Red seen: every throw of a write that filed nothing was counted and swallowed, a TypeError included.
+  it('rethrows a re-stamp failure that is not a store fault', async () => {
+    const store = new FailingWriteStore(WIDE_STORE_BUDGETS);
+    await run(two(''), { store, demand: TSCONFIG_ONLY });
+    store.failing = true;
+    store.fault = new TypeError('a bug, not the machine');
+    await expect(run(two(''), { store, demand: TSCONFIG_ONLY })).rejects.toThrow(TypeError);
+    // A full disk, as node:fs reports it, is a store fault.
+    store.fault = Object.assign(new Error('no space'), { code: 'ENOSPC', syscall: 'write' });
+    const warm = await run(two(''), { store, demand: TSCONFIG_ONLY });
     expect(warm.moved['reduce.restampFailed']).toBe(1);
   });
 
