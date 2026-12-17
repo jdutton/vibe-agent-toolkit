@@ -47,7 +47,7 @@ import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
 import type { DataRowsAnswer } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
 import type { TsRowsAnswer } from './projection/ts-extractor.js';
-import type { TsconfigJobAnswer, TsconfigJobRequest } from './projection/tsconfig-parse.js';
+import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
 import type { DataVariant } from './schemas/projection-data.js';
 import type { TsVariant } from './schemas/projection-ts.js';
 
@@ -706,15 +706,13 @@ export class ParseDispatcher {
    * stores a parse, and a run that demands a `tsconfig_*` relation builds the pool even when every
    * other read is warm, because TypeScript's JSON reader never runs on this thread.
    *
-   * @param input - The root, the demanded configs, the held texts and the git-content listing
+   * @param input - The root, the demanded configs, the held texts, the git-content listing and the document limits the job holds each text to (the caller's: the same value it validates a stored config against)
    * @returns The configs parsed, the held-text misses to read for the next wave, or the texts past a limit
    * @throws A `ParseLimitError` for a run limit, a `ParseWorkerDiedError`, a parser-unavailable
    *   error when the vendored TypeScript cannot be loaded
    */
-  tsconfig(input: TsconfigJobRequest): Promise<TsconfigJobAnswer> {
-    // The job holds each text to the limits the run resolved, and records them: a different set is a different answer.
-    const { inputBytes, outputRows, outputBytes, outputDepth } = this.#limits;
-    return this.#poolForMiss().tsconfig({ ...input, limits: { inputBytes, outputRows, outputBytes, outputDepth } });
+  tsconfig(input: TsconfigJobInput): Promise<TsconfigJobAnswer> {
+    return this.#poolForMiss().tsconfig(input);
   }
 
   /**

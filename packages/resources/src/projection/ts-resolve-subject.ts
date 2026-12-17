@@ -38,7 +38,7 @@ import type ts from '../vendor/typescript.cjs';
 
 import { bareSpecifierPackage } from './bare-specifier.js';
 import type { ReachedFacts, ResolveHandle, ResolveSubjectResult, SubjectCounts } from './subject-handle.js';
-import { syntheticPathsOf, SYNTHETIC_ROOT, type SyntheticPaths } from './synthetic-root.js';
+import { parentDirectoryWithoutTypeScript, syntheticPathsOf, SYNTHETIC_ROOT, type SyntheticPaths } from './synthetic-root.js';
 import { collected, joinsProgram, pathsMatch, tripleSlashPathTarget, TsStandIns, type StandInFile } from './ts-stand-ins.js';
 import { tsVariantOf } from './ts-variant.js';
 import { absoluteOptions } from './tsconfig-options.js';
@@ -98,12 +98,6 @@ function isModuleReference(kind: TsImportsRow['kind']): boolean {
 /** @returns The `ResolutionMode` TypeScript's resolvers take for a mode name */
 function modeKind(kinds: TsFacade['ModuleKind'], mode: 'import' | 'require'): ts.ResolutionMode {
   return mode === 'import' ? kinds.ESNext : kinds.CommonJS;
-}
-
-/** @returns A path's directory, `''` for a file at the root */
-function dirOf(path: string): string {
-  const slash = path.lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
 }
 
 /** One subject's walk and the rows it builds. */
@@ -323,18 +317,15 @@ class SubjectWalk {
   #unresolvedKind(path: string, row: TsImportsRow, matched: boolean): TsTargetKind {
     if (matched || row.kind === 'referencePath') return 'unresolved';
     const specifier = row.specifier ?? '';
-    if (row.builtin) return 'builtin';
+    if (this.#handle.isBuiltin(row.kind, specifier)) return 'builtin';
     const named = bareSpecifierPackage(specifier);
     if (named === null) return 'unresolved';
     if (this.#handle.memberNamed(named) === undefined) return 'external';
     return this.#linkVisible(path, named) ? 'unresolved' : 'memberUndeclared';
   }
 
-  /** @returns Whether a link `<D>/node_modules/<name>` exists for a directory `D` holding the file or above it */
+  /** @returns Whether a link `<D>/node_modules/<name>` exists for a directory `D` holding the file or above it: one recorded call, whose answer climbs */
   #linkVisible(path: string, name: string): boolean {
-    for (let dir = dirOf(path); ; dir = dirOf(dir)) {
-      if (this.#handle.linkVisible(dir, name)) return true;
-      if (dir === '') return false;
-    }
+    return this.#handle.linkVisible(parentDirectoryWithoutTypeScript(path), name);
   }
 }

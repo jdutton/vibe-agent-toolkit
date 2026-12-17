@@ -43,7 +43,7 @@ import path from 'node:path';
 import { compareCodeUnits, mkdirSyncReal, normalizedTmpdir, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { leavesRootWithoutTypeScript, rootEdgeOf, SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths, type TsPathFunctions } from '../../src/projection/synthetic-root.js';
+import { isBelowWithoutTypeScript, joinedWithoutTypeScript, leavesRootWithoutTypeScript, parentDirectoryWithoutTypeScript, rootEdgeOf, SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths, type TsPathFunctions } from '../../src/projection/synthetic-root.js';
 import type ts from '../../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 
@@ -111,6 +111,7 @@ const OUTSIDE_FILES = ['x.ts', 'base.json'];
 /** The internals the sweep reads beyond `TsPathFunctions`. */
 interface SweepTs extends TsPathFunctions {
   readonly isRootedDiskPath: (path: string) => boolean;
+  readonly getDirectoryPath: (path: string) => string;
   readonly matchFiles: (...args: unknown[]) => string[];
 }
 
@@ -267,12 +268,23 @@ function checkLeavesRoot(helpers: SyntheticPaths, value: string, report: Report)
   if (free !== derived || free !== realTsc) report.leavesRootMismatches.push(`${JSON.stringify(value)}: TypeScript-free ${String(free)}, derived ${String(derived)}, real tsc ${String(realTsc)}`);
 }
 
+/** @returns Whether a shape is rooted outside the synthetic root's own "/" family: POSIX-absolute or drive-spelled */
+function foreignRooted(shape: string): boolean {
+  return /^(?:\/(?!\/)|[A-Za-z]:[/\\])/u.test(shape);
+}
+
 /** The real-root arm, run once: its observation per cell. */
 function realArm(): ReadonlyMap<string, Observation> {
   const result = new Map<string, Observation>();
-  const toRelative = (absolute: string): string => sweepTs.getRelativePathFromDirectory(realRoot, sweepTs.normalizePath(absolute), foldsCase);
   for (const cell of cells()) {
     const text = shaped(cell.shape);
+    // The synthetic root is "/vat/vat-root" on every platform. Where the real root is drive-rooted, a
+    // foreign-rooted shape (POSIX-absolute or drive-spelled) is relativized against a "/"-rooted stand-in
+    // instead, or real tsc would compare roots the synthetic arm never has. So on a drive-rooted real root
+    // the oracle for those cells is computed at the synthetic root, and they are checked against real tsc
+    // at a real root on POSIX runners only.
+    const base = !realRoot.startsWith('/') && foreignRooted(text) ? SYNTHETIC_ROOT : realRoot;
+    const toRelative = (absolute: string): string => sweepTs.getRelativePathFromDirectory(base, sweepTs.normalizePath(absolute), foldsCase);
     const parsed = parseAt(typescript.sys, realRoot, cell.directory, cell.template.text(text));
     const substituted = text.startsWith('${configDir}');
     result.set(cellKey(cell), observe(parsed, toRelative, substituted, (base, absolute) => sweepTs.getRelativePathFromDirectory(base, absolute, foldsCase), realValues));
@@ -394,6 +406,16 @@ describe('the synthetic-root path sweep', () => {
     for (const stays of ['', 'x', 'a/b', '..x', '.../x', 'a/../b', '.']) expect(helpers.leavesRoot(stays)).toBe(false);
     for (const probe of ['..', '../..', '../node_modules', '../../node_modules', '../package.json', '../../package.json', '../node_modules/@types', '../../node_modules/@types']) expect(helpers.isResolutionProbe(probe)).toBe(true);
     for (const named of ['../x', '../node_modules/x/tsconfig.json', '../node_modules/package.json', '../x/package.json', 'node_modules/x', '../node_modules/@types/node', '../@types']) expect(helpers.isResolutionProbe(named)).toBe(false);
+  });
+
+  it('holds the TypeScript-free parent, join and containment helpers to TypeScript\'s own answers', () => {
+    const helpers = syntheticPathsOf(sweepTs, false);
+    const values = ['', 'a', 'a/b', 'a/b/c.ts', 'packages/app/src/index.ts', 'node_modules', 'node_modules/@s/p', 'abc', 'a b/c'];
+    for (const value of values) {
+      expect(parentDirectoryWithoutTypeScript(value), value).toBe(sweepTs.getDirectoryPath(value));
+      for (const rest of ['x', 'x/y.ts', 'node_modules/p']) expect(joinedWithoutTypeScript(value, rest), `${value} + ${rest}`).toBe(sweepTs.combinePaths(value, rest));
+      for (const directory of values) expect(isBelowWithoutTypeScript(value, directory), `${value} below ${directory}`).toBe(helpers.isBelow(value, directory));
+    }
   });
 
   it('plants no real root into the answers it builds from the edge', () => {

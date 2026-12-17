@@ -39,6 +39,10 @@ describe('the resolved import graph agrees with the compiler: this repository', 
     if (subject.comparison === undefined) throw new Error('the suite did not set up');
     return subject.comparison;
   };
+  const warmComparison = (): Comparison => {
+    if (subject.warmComparison === undefined) throw new Error('the suite did not run the warm pass');
+    return subject.warmComparison;
+  };
 
   beforeAll(async () => {
     const typescript = loadOracleTypeScript();
@@ -93,7 +97,7 @@ describe('the resolved import graph agrees with the compiler: this repository', 
   });
 
   it('serves, warm, the relation the cold run computed, and it still agrees with the compiler both ways', () => {
-    const { onlyOracle, onlyRelation, disagree, programOnlyOracle, programOnlyRelation } = subject.warmComparison ?? comparison();
+    const { onlyOracle, onlyRelation, disagree, programOnlyOracle, programOnlyRelation } = warmComparison();
 
     expect(subject.warm).toStrictEqual(subject.cold);
     expect({ onlyOracle, onlyRelation, disagree, programOnlyOracle, programOnlyRelation }).toStrictEqual({
@@ -108,6 +112,7 @@ describe('the resolved import graph agrees with the compiler: this repository', 
     expect(held.tsconfig.length).toBeGreaterThan(0);
     expect(held.tsResolve.length).toBeGreaterThan(0);
     for (const step of ['tsconfig', 'tsResolve'] as const) {
+      expect(held[step].filter((each) => each.outcome === 'served').length, `${step}: some subject is served warm, not only root dependent`).toBeGreaterThan(0);
       expect(held[step].filter((each) => each.outcome !== 'served' && each.outcome !== 'rootDependent').map((each) => `${each.subject}: ${each.outcome}`)).toStrictEqual([]);
     }
     // No count is asserted: which subjects depend on where the root lives is the stored-reduce differential's.

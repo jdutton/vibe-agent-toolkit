@@ -21,29 +21,30 @@
 
 import { appendAll, compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { callsDigest, createCallRecorder, type CallAnswer, type CallAnswers, type CallRecorder, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
+import { ROOT_DEPENDENCE_ORDER } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 
 import type { TsFileRow, TsImportRow, TsImportsRow, TsRouteRow } from '../schemas/projection-ts.js';
+import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import type { TsFacade } from '../ts-facade.js';
 
 import { declaredPairKey, type DeclaredAnswer, type DeclaredPair } from './declared-reads.js';
 import type { RootTree } from './root-answers.js';
 import type { ReduceAnswers } from './stored-reduce.js';
-import type { ReachedFacts, ResolveCall, ResolveHandle, ResolveRun, RootDependence } from './subject-handle.js';
-import { syntheticPathsOf, type SyntheticPaths } from './synthetic-root.js';
-import { tsImportsRows } from './ts-imports.js';
+import type { ReachedFacts, ResolveCall, ResolveHandle, ResolveRun } from './subject-handle.js';
+import { isBelowWithoutTypeScript, joinedWithoutTypeScript, parentDirectoryWithoutTypeScript, syntheticPathsOf } from './synthetic-root.js';
+import { isBuiltinSpecifier, isImportingKind, tsImportsRows } from './ts-imports.js';
 import type { RunOutputMap } from './ts-output-map.js';
 import { resolveSubjectHostOver } from './ts-resolve-host.js';
 import { tsVariantOf } from './ts-variant.js';
 import type { TsconfigOptions } from './tsconfig-parse.js';
 import { jsonTextOf } from './tsconfig-step.js';
-import { inNodeModules, linkedPath, withCaseRule } from './workspace-links.js';
+import { isHeldPackageJson, linkedPath, withCaseRule } from './workspace-links.js';
 
 /** What the `ts` pair's read asks for. */
 const TS_TABLES: { readonly tables: readonly ['tsFiles', 'tsImports'] } = { tables: ['tsFiles', 'tsImports'] };
 /** What the `json` pair's read asks for. */
 const NODES: { readonly tables: readonly ['dataNodes'] } = { tables: ['dataNodes'] };
 
-const PACKAGE_JSON = 'package.json';
 const NODE_MODULES = 'node_modules';
 /** Joins the parts of a two-part question: a NUL, which no path or package name holds. */
 const SEPARATOR = String.fromCodePoint(0);
@@ -64,17 +65,6 @@ function withoutTrailingSlash(path: string): string {
   return path.slice(0, end);
 }
 
-/** @returns The directory holding a root-relative path, `''` for the root */
-function parentOf(path: string): string {
-  const slash = path.lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
-}
-
-/** @returns A root-relative directory joined with a relative path; `''` is the root */
-function joined(directory: string, rest: string): string {
-  return directory === '' ? rest : `${directory}/${rest}`;
-}
-
 /**
  * The resolve step's tree answers: the listing and links, plus every output key of the root's
  * combined output map (`fileExists`) and every directory above one (`directoryExists`). Today's host
@@ -84,17 +74,17 @@ function joined(directory: string, rest: string): string {
  *
  * @param tree - The root's tree
  * @param outputs - The run's combined output map, root-relative
- * @param paths - The synthetic root's path semantics: what leaves the root is decided there, never lexically here
+ * @param leavesRoot - The synthetic root's decision of what leaves the root, never decided lexically here
  * @returns The two tree calls' answers
  */
-export function resolveTreeAnswers(tree: RootTree, outputs: RunOutputMap, paths: SyntheticPaths): CallAnswers<'fileExists' | 'directoryExists'> {
+export function resolveTreeAnswers(tree: RootTree, outputs: RunOutputMap, leavesRoot: (relative: string) => boolean): CallAnswers<'fileExists' | 'directoryExists'> {
   const fold = (path: string): string => (tree.facts.foldsCase ? path.toLowerCase() : path);
   const directories = new Set<string>(['']);
-  for (const key of outputs.outputs().filter((each) => !paths.leavesRoot(each))) {
-    for (let directory = parentOf(key); directory !== ''; directory = parentOf(directory)) directories.add(fold(directory));
+  for (const key of outputs.outputs().filter((each) => !leavesRoot(each))) {
+    for (let directory = parentDirectoryWithoutTypeScript(key); directory !== ''; directory = parentDirectoryWithoutTypeScript(directory)) directories.add(fold(directory));
   }
   // An output key is asked as the path a link maps to, as the tree answers a listed file.
-  const isOutput = (question: string): boolean => !paths.leavesRoot(question) && outputs.has(String(tree.answers.realpath(question)));
+  const isOutput = (question: string): boolean => !leavesRoot(question) && outputs.has(String(tree.answers.realpath(question)));
   return {
     fileExists: (question) => tree.answers.fileExists(question) === true || isOutput(question),
     directoryExists: (question) => tree.answers.directoryExists(question) === true || directories.has(fold(String(tree.answers.realpath(question)))),
@@ -152,10 +142,10 @@ export interface ResolveRunState {
  * The state one run's subjects share.
  *
  * @param run - The root's resolve inputs
- * @param paths - The synthetic root's path semantics, over this run's recorded case rule
+ * @param leavesRoot - The synthetic root's decision of what leaves the root
  * @returns The state, to pass to {@link resolveAnswersOf} and {@link resolveHandleOf} for every subject of the run
  */
-export function resolveRunStateOf(run: ResolveRun, paths: SyntheticPaths): ResolveRunState {
+export function resolveRunStateOf(run: ResolveRun, leavesRoot: (relative: string) => boolean): ResolveRunState {
   const fold = (path: string): string => (run.tree.facts.foldsCase ? path.toLowerCase() : path);
   const members = new Map<string, string>();
   for (const row of [...run.workspace?.packages ?? []].sort((left, right) => compareCodeUnits(left.dir, right.dir))) {
@@ -163,12 +153,12 @@ export function resolveRunStateOf(run: ResolveRun, paths: SyntheticPaths): Resol
   }
   const places = [...run.tsconfig.documents.values()]
     .flatMap((stored) => outputPlacesOf(stored.document.options))
-    .filter((place) => !paths.leavesRoot(place.path))
+    .filter((place) => !leavesRoot(place.path))
     .map((place) => ({ ...place, path: fold(place.path) }));
   const state: ResolveRunState = {
     rootId: run.root,
     routes: new Map(run.tsRoutes.map((route) => [route.path, route])),
-    treeAnswers: resolveTreeAnswers(run.tree, run.tsconfig.outputs, paths),
+    treeAnswers: resolveTreeAnswers(run.tree, run.tsconfig.outputs, leavesRoot),
     places,
     members,
     identities: new Map(),
@@ -193,16 +183,10 @@ function tsPair(state: ResolveRunState, path: string): DeclaredPair | undefined 
   return { root: state.rootId, path, instance: 'ts', variant };
 }
 
-/** @returns Whether a path is a `package.json` outside `node_modules` */
-function isHeldPackage(path: string): boolean {
-  const listedAsPackage = path === PACKAGE_JSON || path.endsWith(`/${PACKAGE_JSON}`);
-  return listedAsPackage && !inNodeModules(path);
-}
-
 /** @returns The pair whose identity a call's answer is, if any */
 function pairOfCall(state: ResolveRunState, call: RecordedCall<ResolveCall>): DeclaredPair | undefined {
   if (call.kind === 'facts') return tsPair(state, call.question);
-  return call.kind === 'packageText' && isHeldPackage(call.question) ? packagePair(state, call.question) : undefined;
+  return call.kind === 'packageText' && isHeldPackageJson(call.question) ? packagePair(state, call.question) : undefined;
 }
 
 /** @returns A pair's recorded identity, from what `prepare` or the handle identified */
@@ -237,7 +221,7 @@ export function resolveAnswersOf(run: ResolveRun, subject: string, state: Resolv
     directoryExists: state.treeAnswers.directoryExists,
     realpath: tree.answers.realpath,
     caseRule: tree.answers.caseRule,
-    packageText: (path) => identityOf(state, isHeldPackage(path) ? packagePair(state, path) : undefined),
+    packageText: (path) => identityOf(state, isHeldPackageJson(path) ? packagePair(state, path) : undefined),
     facts: (path) => identityOf(state, tsPair(state, path)),
     output(path) {
       const found = run.tsconfig.outputs.lookup(path);
@@ -246,13 +230,13 @@ export function resolveAnswersOf(run: ResolveRun, subject: string, state: Resolv
     },
     underOutput(path) {
       const folded = fold(path);
-      return state.places.some((place) => (place.kind === 'file' ? place.path === folded : folded !== '' && (place.path === '' || folded.startsWith(`${place.path}/`))));
+      return state.places.some((place) => (place.kind === 'file' ? place.path === folded : isBelowWithoutTypeScript(folded, place.path)));
     },
     member: (name) => state.members.get(name) ?? null,
     linkVisible(question) {
       const [from = '', name = ''] = question.split(SEPARATOR);
-      for (let directory = from; ; directory = parentOf(directory)) {
-        if (linkedPath(links, joined(directory, `${NODE_MODULES}/${name}`)) !== undefined) return true;
+      for (let directory = from; ; directory = parentDirectoryWithoutTypeScript(directory)) {
+        if (linkedPath(links, joinedWithoutTypeScript(directory, `${NODE_MODULES}/${name}`)) !== undefined) return true;
         if (directory === '') return false;
       }
     },
@@ -261,6 +245,8 @@ export function resolveAnswersOf(run: ResolveRun, subject: string, state: Resolv
       return stored === undefined ? null : callsDigest(stored.text);
     },
     referencedSource: (path) => referenced.has(fold(path)),
+    builtin: (specifier) => isBuiltinSpecifier(specifier),
+    tsVersion: () => run.typescriptVersion,
   };
   return {
     answers,
@@ -279,7 +265,7 @@ export function resolveAnswersOf(run: ResolveRun, subject: string, state: Resolv
 /** Loads every git-content `package.json` of the run together: identities and texts, on first need. */
 function loadPackages(run: ResolveRun, state: ResolveRunState): Promise<void> {
   state.packagesLoaded ??= (async () => {
-    const pairs = run.tree.facts.listing.filter((path) => isHeldPackage(path)).toSorted(compareCodeUnits).map((path) => packagePair(state, path));
+    const pairs = run.tree.facts.listing.filter((path) => isHeldPackageJson(path)).toSorted(compareCodeUnits).map((path) => packagePair(state, path));
     if (pairs.length === 0) return;
     for (const [key, identity] of await run.declaredReads.identify(pairs)) state.identities.set(key, identity);
     for (const answer of await run.declaredReads.read(pairs, NODES)) {
@@ -322,9 +308,6 @@ async function holdFacts(run: ResolveRun, state: ResolveRunState, paths: readonl
   for (const [path, file] of heads) state.facts.set(path, { variant: file.variant, file, imports: byPath.get(path) ?? [] });
 }
 
-/** @returns Reasons in the order they are counted */
-const DEPENDENCE_ORDER: readonly RootDependence[] = ['output', 'outside-question', 'absolute-in-write'];
-
 /**
  * The recording handle of one resolve subject.
  *
@@ -353,6 +336,7 @@ export function resolveHandleOf(
   // Read as a property by TypeScript, which no host call sees: recorded once, with the document it resolves under.
   recorder.ask('caseRule', '');
   recorder.ask('config', subject);
+  recorder.ask('tsVersion', '');
 
   // Answered absent by rule at the fixed synthetic root, whatever the real root is, so a question outside it
   // (TypeScript's own climbs and its peer-dependency lookups among them) never makes the subject root-dependent.
@@ -416,12 +400,14 @@ export function resolveHandleOf(
       return typeof answer === 'string' ? answer : undefined;
     },
     linkVisible: (from, name) => recorder.ask('linkVisible', `${from}${SEPARATOR}${name}`) === true,
+    // A reference directive or an ambient declaration names no module to import, so no built-in is asked.
+    isBuiltin: (kind, specifier) => isImportingKind(kind) && recorder.ask('builtin', specifier) === true,
     isReferencedSource: (path) => recorder.ask('referencedSource', path) === true,
     contentPath: (path) => rooted<string | null>(path, null, (relative) => recorder.ask('contentPath', relative) as string | null),
     missedPackages: () => [...missed],
   };
   return {
     handle,
-    recorded: () => ({ calls: recorder.calls(), rootDependent: DEPENDENCE_ORDER.filter((reason) => dependent.has(reason)), outsideAsked: [...askedOutside] }),
+    recorded: () => ({ calls: recorder.calls(), rootDependent: ROOT_DEPENDENCE_ORDER.filter((reason) => dependent.has(reason)), outsideAsked: [...askedOutside] }),
   };
 }

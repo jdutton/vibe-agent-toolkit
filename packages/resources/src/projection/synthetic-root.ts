@@ -6,10 +6,10 @@
  * ({@link RootEdge}); a stored answer, a recorded question and a document hold root-relative paths,
  * so none holds the root.
  *
- * ## Every rule is TypeScript's own
+ * ## Every rule is TypeScript's own, or held to it
  *
- * Nothing here joins, normalizes or classifies a path by hand. Each helper is one of TypeScript's
- * own path functions (`getRootLength`, `getNormalizedAbsolutePath`, `getRelativePathFromDirectory`,
+ * {@link syntheticPathsOf} and {@link rootEdgeOf} join, normalize and classify nothing by hand: each
+ * helper is one of TypeScript's own path functions (`getRootLength`, `getNormalizedAbsolutePath`, `getRelativePathFromDirectory`,
  * `containsPath`, `combinePaths`, `normalizePath`), so VAT's answer and TypeScript's cannot drift
  * apart, and `C:/x`, `C:\x`, `c:/x`, `//server/share/x` and a file URL are rooted on every platform,
  * as they are for tsc. `node:path` and `safePath` never touch a synthetic path: they read the working
@@ -19,6 +19,13 @@
  * which the vendored build exports on its namespace but not in its public declarations. The module
  * therefore loads in the worker and on the main thread alike, and in a fully served run, where no
  * TypeScript is loaded, nothing here is built.
+ *
+ * A stored answer is validated with no TypeScript loaded, so four classifiers over a root-relative
+ * string are written here without it: {@link leavesRootWithoutTypeScript},
+ * {@link parentDirectoryWithoutTypeScript}, {@link joinedWithoutTypeScript} and
+ * {@link isBelowWithoutTypeScript}. They are the only hand-written path rules in the step modules (no
+ * other module keeps its own parent-directory or containment test), and the real-tsc sweep holds
+ * each to TypeScript's answer (`getRootLength`, `getDirectoryPath`, `combinePaths`, `isBelow`).
  *
  * `SYNTHETIC_ROOT` names a path, not a version: no question, answer, document or row holds it.
  */
@@ -130,6 +137,42 @@ export function leavesRootWithoutTypeScript(relative: string): boolean {
 }
 
 /**
+ * The directory holding a root-relative path, TypeScript-free; `''` for a path in the root and for the root.
+ *
+ * @param path - A root-relative path, forward slashes
+ * @returns Its directory
+ */
+export function parentDirectoryWithoutTypeScript(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash < 0 ? '' : path.slice(0, slash);
+}
+
+/**
+ * A root-relative directory joined with a relative path, TypeScript-free; the root is `''`.
+ *
+ * @param directory - A root-relative directory
+ * @param rest - A relative path
+ * @returns The joined path, not normalized
+ */
+export function joinedWithoutTypeScript(directory: string, rest: string): string {
+  return directory === '' ? rest : `${directory}/${rest}`;
+}
+
+/**
+ * Whether a root-relative path lies strictly below a root-relative directory, TypeScript-free and
+ * lexical: a path is below the root (`''`) unless it is the root, else below `directory/`. Neither
+ * argument is normalized, and the case rule is the caller's (fold both first).
+ *
+ * @param path - A root-relative path
+ * @param directory - A root-relative directory
+ * @returns Whether `path` is inside `directory`, and not it
+ */
+export function isBelowWithoutTypeScript(path: string, directory: string): boolean {
+  if (path === '') return false;
+  return directory === '' || (path.length > directory.length && path.charAt(directory.length) === '/' && path.slice(0, directory.length) === directory);
+}
+
+/**
  * Path semantics at the synthetic root, over TypeScript's own functions.
  *
  * @param ts - TypeScript's path functions (`TsFacade.internals`, or the loaded namespace)
@@ -185,6 +228,10 @@ export function syntheticPathsOf(ts: TsPathFunctions, foldsCase: boolean): Synth
  * The root-relative path fields, the only ones the `output` rule and a rooted-value scan read. A caller
  * names a value `<document or table>.<field>`; every other field is verbatim user text, a message or
  * an identifier, which is scanned for the root as a prefix and never for a rooted value.
+ *
+ * No `tsconfig_*` relation is listed: the tsconfig reduce stores its document alone, and every row it
+ * serves (`outDir`, `rootDir` and `baseUrl` of `tsconfig_configs` among them) is rebuilt from that
+ * document, whose own fields are the ones scanned. A stored resolve answer's rows are listed below.
  */
 export const ROOT_RELATIVE_PATH_FIELDS: ReadonlySet<string> = new Set([
   'document.options',
@@ -193,12 +240,6 @@ export const ROOT_RELATIVE_PATH_FIELDS: ReadonlySet<string> = new Set([
   'document.projectReferences.path',
   'document.outputs',
   'document.referenceOutputs',
-  'tsconfig_configs.path',
-  'tsconfig_references.path',
-  'tsconfig_extends.path',
-  'tsconfig_files.path',
-  'tsconfig_paths.basePath',
-  'tsconfig_conditions.reached',
   'ts_import_targets.target',
   'ts_program_files.path',
 ]);

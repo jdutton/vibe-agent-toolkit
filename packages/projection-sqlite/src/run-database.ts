@@ -36,23 +36,18 @@ import {
   type DerivedTableSpec,
   type FactStore,
   type QueryableRelationSpec,
-  type ReducedPart,
   type RowComparator,
   type RowSetId,
   type RowSetTableEntry,
-  type StoredReduceSpec,
   allDerivedSpecs,
   projectionColumnTypes,
   projectionRowShape,
   quoteIdentifier,
-  REDUCE_KEY_COLUMN,
-  REDUCE_ORDINAL_COLUMN,
   rowSetIdText,
   STORE_BOOKKEEPING_TABLES,
-  storedReduceSpecs,
   StoredRowsEvictedError,
 } from '@vibe-agent-toolkit/resources';
-import { compareCodeUnits, countWork, promised } from '@vibe-agent-toolkit/utils';
+import { countWork, promised } from '@vibe-agent-toolkit/utils';
 
 import { registerScalarFunctions } from './scalar-functions.js';
 import {
@@ -63,8 +58,6 @@ import {
   insertDerivedSql,
   type QueryableRelation,
   queryableSpecs,
-  REDUCE_KEYS_TABLE,
-  REDUCE_LEDGER_KEY_COLUMN,
 } from './schema-sql.js';
 import { type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
 import { failAfter, inTransaction } from './store.js';
@@ -104,13 +97,6 @@ export type StoredRows =
      * pair, never as two independent sets, so a foreign variant of the same bytes is never copied.
      */
     readonly ids: readonly RowSetId[];
-  }
-  | {
-    readonly tier: 'reduce';
-    /** The store the run's stored answers were read from, attached as for the other tiers. */
-    readonly store: FactStore;
-    /** Every key a store part of {@link RunDatabase.writeReduced} names, and no other. */
-    readonly keys: readonly string[];
   };
 
 /**
@@ -318,28 +304,6 @@ export interface RunDatabase {
    * @throws If a row carries a value no column type can store
    */
   writeDerived(rows: DerivedRows): Promise<void>;
-
-  /**
-   * Fill one derived relation part by part, replacing its contents. A store part is copied inside
-   * SQLite from `source` with its part's `root` joined in, in the order the answer stored it; a rows
-   * part is sorted by the relation's key and inserted. Counts the copied rows as
-   * `hydration.rows.copied`.
-   *
-   * 🔑 Parts must be ordered by `(root, subject)`, a null subject first, each pair once, compared by
-   * UTF-16 code units as the computed rows are. The copy never orders by the relation's text key:
-   * SQLite compares text by bytes, which disagrees with code units for a character past U+FFFF. A
-   * relation that interleaves subjects in its key (`tsconfig_conditions`) is merged by the caller
-   * and filled as one rows part.
-   *
-   * All or nothing: a refusal leaves the relation absent, or as it was.
-   *
-   * @param relation - A derived relation some reduce stores
-   * @param parts - The parts, in order
-   * @param source - The store and every store part's key
-   * @throws TypeError When no reduce stores `relation`, the parts are out of order, or a store part's key is not in `source.keys`; nothing is written
-   * @throws {@link StoredRowsEvictedError} Of the reduce tier, when a key left the store's ledger
-   */
-  writeReduced(relation: string, parts: readonly ReducedPart[], source: Extract<StoredRows, { tier: 'reduce' }>): void;
 
   /** Release the connection. Idempotent; every other call refuses afterwards. */
   close(): Promise<void>;
@@ -593,9 +557,6 @@ function copyFilterOf(spec: QueryableRelationSpec, stored: StoredRows): CopyFilt
     if (spec.kind !== 'projection') throw new TypeError(`"${spec.name}" is not a blob-scoped table, so a blob-tier source cannot fill it.`);
     return blobCopyFilter(spec.name, blobKeyColumn(spec), stored.contentKeys);
   }
-  if (stored.tier === 'reduce') {
-    throw new TypeError(`"${spec.name}" is filled from a reduce-tier source by writeReduced, never by hydration.`);
-  }
   if (spec.kind !== 'rowSet') throw new TypeError(`"${spec.name}" is not a row-set table, so a row-set source cannot fill it.`);
   return rowSetCopyFilter(spec, stored.ids);
 }
@@ -704,93 +665,6 @@ function insertRelation(
     insert.run(...leading, ...encodeRow(columns, row));
   }
   return rows.length;
-}
-
-/**
- * Refuse parts that are not strictly ascending by `(root, subject)`, a null subject first.
- *
- * @param relation - The relation, for the message
- * @param parts - The parts
- * @throws TypeError At the first part that does not follow the one before it
- */
-function assertPartsOrdered(relation: string, parts: readonly ReducedPart[]): void {
-  for (let index = 1; index < parts.length; index += 1) {
-    const before = parts[index - 1];
-    const part = parts[index];
-    if (before === undefined || part === undefined) continue;
-    if (comparePartIds(before, part) >= 0) {
-      throw new TypeError(`"${relation}" parts must ascend by (root, subject), a null subject first, each once: part ${String(index)} (${part.root}, ${String(part.subject)}) does not follow (${before.root}, ${String(before.subject)}) in code-unit order.`);
-    }
-  }
-}
-
-/**
- * Compare two parts' `(root, subject)` by code units, a null subject before any other.
- *
- * @param left - A part
- * @param right - Another
- * @returns Negative, zero or positive per the `Array.prototype.sort` contract
- */
-function comparePartIds(left: ReducedPart, right: ReducedPart): number {
-  const roots = compareCodeUnits(left.root, right.root);
-  if (roots !== 0) return roots;
-  if (left.subject === null || right.subject === null) return Number(left.subject !== null) - Number(right.subject !== null);
-  return compareCodeUnits(left.subject, right.subject);
-}
-
-/**
- * The store parts' keys, each once, every one checked against what the source holds.
- *
- * @param relation - The relation, for the message
- * @param parts - The parts
- * @param source - The source
- * @returns The keys
- * @throws TypeError For a key the source does not hold
- */
-function storeKeysOf(relation: string, parts: readonly ReducedPart[], source: Extract<StoredRows, { tier: 'reduce' }>): readonly string[] {
-  const held = new Set(source.keys);
-  const keys = new Set<string>();
-  for (const part of parts) {
-    if (part.from !== 'store') continue;
-    if (!held.has(part.key)) throw new TypeError(`"${relation}" has a store part under key ${part.key}, which the source does not hold.`);
-    keys.add(part.key);
-  }
-  return [...keys];
-}
-
-/**
- * Refuse, inside the copy's read transaction, when a key left the store's reduce ledger.
- *
- * @param database - The run database, the store attached
- * @param relation - The relation, for the eviction
- * @param keys - The keys the copy reads
- * @throws {@link StoredRowsEvictedError} Naming every key the ledger does not hold
- */
-function assertReduceKeysHeld(database: DatabaseSync, relation: string, keys: readonly string[]): void {
-  const column = quoteIdentifier(REDUCE_LEDGER_KEY_COLUMN);
-  const present = database
-    .prepare(`SELECT ${column} AS key FROM ${STORE_SCHEMA}.${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${column} IN (SELECT value FROM json_each(?))`)
-    .all(JSON.stringify(keys)) as { key: string }[];
-  const held = new Set(present.map((row) => row.key));
-  const missing = keys.filter((key) => !held.has(key));
-  if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'reduce', relation, keys: missing });
-}
-
-/**
- * The statement copying one stored answer's rows of a relation into the run's table: the part's
- * root, then the stored columns, in the order the answer stored them.
- *
- * 🔑 `ORDER BY rowOrdinal`, never the relation's text key: SQLite orders text by bytes, a computed
- * run by code units.
- *
- * @param spec - The derived relation
- * @param stored - Its stored table
- * @returns An `INSERT … SELECT` with two placeholders: the root, then the key
- */
-function copyReducedSql(spec: DerivedTableSpec, stored: StoredReduceSpec): string {
-  const columns = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
-  const select = spec.columns.map((column) => (column === 'root' ? '?' : quoteIdentifier(column))).join(', ');
-  return `INSERT INTO ${quoteIdentifier(spec.name)} (${columns}) SELECT ${select} FROM ${STORE_SCHEMA}.${quoteIdentifier(stored.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ? ORDER BY ${quoteIdentifier(REDUCE_ORDINAL_COLUMN)}`;
 }
 
 /**
@@ -1015,67 +889,6 @@ class SqliteRunDatabase implements RunDatabase {
     };
     this.#derivedPlans.set(spec.key, plan);
     return plan;
-  }
-
-  /** @inheritdoc */
-  writeReduced(relation: string, parts: readonly ReducedPart[], source: Extract<StoredRows, { tier: 'reduce' }>): void {
-    this.#assertOpen();
-    const stored = storedReduceSpecs().find((candidate) => candidate.relation === relation);
-    if (stored === undefined) throw new TypeError(`no reduce stores a relation named "${relation}"`);
-    const spec = allDerivedSpecs().find((candidate) => candidate.name === relation);
-    if (spec === undefined) throw new TypeError(`"${relation}" is not a derived relation`);
-    assertPartsOrdered(relation, parts);
-    const keys = storeKeysOf(relation, parts, source);
-    const knownBefore = new Set(this.#derivedPlans.keys());
-    let failed = false;
-    try {
-      const fill = (): number => this.#fillReduced(spec, stored, parts, keys);
-      const copied = keys.length === 0 ? fill() : source.store.attachedTo(this.#database, STORE_SCHEMA, fill);
-      countWork('hydration.rows.copied', copied);
-    } catch (error) {
-      failed = true;
-      // The rollback removed a table this write created; forget its plan, as `writeDerived` does.
-      for (const key of this.#derivedPlans.keys()) {
-        if (!knownBefore.has(key)) this.#derivedPlans.delete(key);
-      }
-      throw error;
-    } finally {
-      refreshRelationPagesAfter(this.#gate, failed);
-    }
-  }
-
-  /**
-   * `writeReduced`'s transaction: a deferred `BEGIN` (never `BEGIN IMMEDIATE`, which would lock the
-   * attached store), the ledger check, then create, clear and fill the relation, so a refusal rolls
-   * the table back with its rows.
-   *
-   * @param spec - The derived relation
-   * @param stored - Its stored table
-   * @param parts - The ordered parts
-   * @param keys - The store parts' keys, each once
-   * @returns How many rows it copied
-   */
-  #fillReduced(spec: DerivedTableSpec, stored: StoredReduceSpec, parts: readonly ReducedPart[], keys: readonly string[]): number {
-    this.#database.exec('BEGIN');
-    try {
-      if (keys.length > 0) assertReduceKeysHeld(this.#database, spec.name, keys);
-      const plan = this.#derivedPlanFor(spec);
-      plan.clear.run();
-      const copy = keys.length === 0 ? undefined : this.#database.prepare(copyReducedSql(spec, stored));
-      let copied = 0;
-      for (const part of parts) {
-        if (part.from === 'store') {
-          copied += Number(copy?.run(part.root, part.key).changes ?? 0);
-          continue;
-        }
-        const rows = part.rows.map((row) => ({ ...row, root: part.root })).toSorted(plan.compare);
-        for (const row of rows) plan.insert.run(...encodeRow(plan.columns, row));
-      }
-      this.#database.exec('COMMIT');
-      return copied;
-    } catch (error) {
-      failAfter(error, () => this.#database.exec('ROLLBACK'));
-    }
   }
 
   /** @inheritdoc */

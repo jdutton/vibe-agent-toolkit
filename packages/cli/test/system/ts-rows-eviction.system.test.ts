@@ -162,10 +162,12 @@ function reduceKeyRows(cacheDir: string): number {
 
 describe('a reduce-tier answer evicted between validation and copy', () => {
   // Reds, seeded once and reverted:
-  // - The retry keeps the tier on (`reduceTier` always `on`). Observed: `reduce.tsResolve.recomputed.storeOff`
-  //   reads 0, where 16 are demanded (the retry misses the evicted key as `absent`, not as `storeOff`), and the
-  //   case listing the retry too is refused as evicted twice. A correct build runs the retry with the tier off,
-  //   so every demanded subject reads `storeOff` and no second eviction exists to refuse.
+  // - The retry keeps the tier on (`reduceTier: 'on'` on attempt 2). Observed: `reduce.tsResolve.recomputed.storeOff`
+  //   reads 0, where 16 are demanded (the retry misses the evicted key as `absent`, not as `storeOff`), the
+  //   case listing the retry too is refused as evicted twice, and the mixed case (a row-set eviction on the
+  //   first attempt, a reduce eviction on the retry) reads `storeOff` 0 as well. A correct build runs every retry with the tier off,
+  //   whichever tier the first eviction was, so every demanded subject reads `storeOff` and no second
+  //   eviction exists to refuse.
   // - The seam evicting nothing (the eviction call replaced by a no-op). Observed: the seeded run reads
   //   `storeOff` 0 and the second case reads it 0 too. A correct build evicts, retries with the tier off, and
   //   reads `storeOff` equal to the control's served count; the control, which sets no seam, can never read it.
@@ -192,6 +194,14 @@ describe('a reduce-tier answer evicted between validation and copy', () => {
     expect(answeredRows(seeded)).toEqual(coldRows);
     expect(seeded.counters['reduce.tsResolve.recomputed.storeOff']).toBe(demanded.tsResolve);
     expect(seeded.counters['reduce.tsconfig.recomputed.storeOff']).toBe(demanded.tsconfig);
+  });
+
+  it('after a row-set eviction on the first attempt, a reduce eviction on the retry still answers at exit 0 with cold rows', async () => {
+    const corpus = graphCorpus();
+    const coldRun = await countedQuery(context, corpus, freshDataArm(context, false), GRAPH_SQL);
+    const seeded = await countedQuery(context, corpus, freshDataArm(context, false), GRAPH_SQL, { [TEST_EVICT_ROW_SET_ENV]: '1', [TEST_EVICT_REDUCE_BEFORE_COPY_ENV]: '2' });
+    expect(answeredRows(seeded)).toEqual(answeredRows(coldRun));
+    expect(seeded.counters['reduce.tsResolve.recomputed.storeOff'], 'the retry ran with the reduce tier off').toBeGreaterThan(0);
   });
 
   it('cannot be evicted twice: listing the retry too still answers at exit 0', async () => {

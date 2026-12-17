@@ -79,7 +79,8 @@ export async function storedThreeRuns(suite: Suite, files: Readonly<Record<strin
   const primeRows = answeredRows(prime);
   writeCorpus(root, edit);
   gitAddAll(root);
-  spawnSync(gitExecutable(), ['-C', root, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'edit'], { stdio: 'ignore' });
+  const commit = spawnSync(gitExecutable(), ['-C', root, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'edit'], { encoding: 'utf-8' });
+  if (commit.status !== 0) throw new Error(`git commit of the edit failed (${String(commit.status)}): ${commit.stderr}`);
   const warmDump = suite.createTempDir();
   const freshDump = suite.createTempDir();
   const warm = await ask(arm, warmDump);

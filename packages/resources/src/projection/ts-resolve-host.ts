@@ -25,8 +25,8 @@ import { VatError } from '@vibe-agent-toolkit/utils';
 
 import type { ResolveSubjectHost } from './subject-handle.js';
 import { SYNTHETIC_ROOT, type SyntheticPaths } from './synthetic-root.js';
+import { isPackageJsonPath } from './workspace-links.js';
 
-const PACKAGE_JSON = 'package.json';
 
 /** Thrown by a host member TypeScript is not expected to call, so a TypeScript that starts calling it fails loudly. */
 export class ResolveHostUnasked extends VatError {
@@ -49,11 +49,6 @@ export interface ResolveHostCalls {
   packageText(listed: string): string | undefined;
   /** Something outside the synthetic root was asked. */
   outside(asked: string): void;
-}
-
-/** @returns Whether a listed path is a `package.json` */
-function isPackageJson(path: string): boolean {
-  return path === PACKAGE_JSON || path.endsWith(`/${PACKAGE_JSON}`);
 }
 
 /**
@@ -80,7 +75,7 @@ export function resolveSubjectHostOver(calls: ResolveHostCalls): ResolveSubjectH
     directoryExists: (asked) => inside(asked, false, (relative) => calls.directoryExists(relative)),
     readFile: (asked) => inside<string | undefined>(asked, undefined, (relative) => {
       const listed = calls.contentPath(relative);
-      return listed === null || !isPackageJson(listed) ? undefined : calls.packageText(listed);
+      return listed === null || !isPackageJsonPath(listed) ? undefined : calls.packageText(listed);
     }),
     realpath: (asked) => inside(asked, asked, (relative) => paths.synthetic(calls.realpath(relative))),
     getDirectories: () => {

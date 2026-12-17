@@ -122,7 +122,7 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * TypeScript a file's module-ness or a reference's resolution mode.
  *
  * `resolve.ts.configsRecomputed` counts the demanded configs whose closure a run walked itself because
- * no stored subject served it (equal to `reduce.tsResolve.recomputed.rootDependent` on a warm run).
+ * no stored subject served it (equal to `reduce.tsResolve.recomputed.rootDependent` on a warm run when nothing changed).
  *
  * `reduce.<step>.*` counts the stored reduce, per step (`tsconfig`, `tsResolve`): `subjectsServed` the
  * demanded subjects answered from the store; `subjectsRecomputed` those computed instead, one reason
@@ -269,6 +269,13 @@ export const WORK_COUNTERS_ENV = 'VAT_WORK_COUNTERS';
  * spawn's details does, so a process with no log holds none.
  */
 export const GIT_SPAWNS_ENV = 'VAT_GIT_SPAWNS';
+
+/**
+ * The variable naming the directory a process writes its stored-reduce outcomes dump to. Named here, beside
+ * {@link WORK_COUNTERS_ENV}, so the CLI's startup check, which must not load the
+ * resources package to read it, and the dump that obeys it spell it once.
+ */
+export const REDUCE_OUTCOMES_ENV = 'VAT_REDUCE_OUTCOMES';
 
 /**
  * One git process a VAT process started, counted as one `git.calls` ({@link countGitSpawn}).

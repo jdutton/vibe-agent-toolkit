@@ -26,6 +26,7 @@ import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 import { callsDigest, type CallAnswers } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
+import { parentDirectoryWithoutTypeScript } from './synthetic-root.js';
 import { inNodeModules, linkDirectoriesUnder, linkedPath, withCaseRule, type WorkspaceLinkTable } from './workspace-links.js';
 
 /** What a tree answers from. Structured-clone safe; holds no real path, so the worker never sees the root. */
@@ -66,24 +67,13 @@ function targetPath(path: string): string {
   return path === '.' ? '' : path;
 }
 
-/** @returns The directory holding a root-relative path, `''` for the root */
-function parentDirectory(path: string): string {
-  const slash = path.lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
-}
-
-/**
- * The tree over a root's facts.
- *
- * @param facts - The listing, links and case rule
- * @returns The tree
- */
+/** The tree over a root's facts. */
 export function rootTreeOf(facts: RootFacts): RootTree {
   const fold = (path: string): string => (facts.foldsCase ? path.toLowerCase() : path);
   const links = withCaseRule(facts.links, facts.foldsCase);
   const files = new Map<string, string>();
   const directories = new Map<string, DirectoryNames>();
-  const linkParents = new Set(Object.values(links.links).map((link) => fold(parentDirectory(link.nodeModules))));
+  const linkParents = new Set(Object.values(links.links).map((link) => fold(parentDirectoryWithoutTypeScript(link.nodeModules))));
 
   const directoryAt = (directory: string): DirectoryNames => {
     const key = fold(directory);

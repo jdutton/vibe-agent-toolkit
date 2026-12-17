@@ -32,7 +32,7 @@ import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import { rowSetDefectIssues, type RowSetDemand } from '../src/projection/data-stage.js';
 import { __resetReduceOutcomesDumpForTest, installReduceOutcomesDump, writeReduceOutcomesDump } from '../src/projection/reduce-outcomes-dump.js';
 import type { ReduceWrite } from '../src/projection/store.js';
-import type { TsconfigJobRequest } from '../src/projection/tsconfig-parse.js';
+import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { ReduceOutcomesDumpSchema } from '../src/schemas/reduce-outcomes.js';
 import type ts from '../src/vendor/typescript.cjs';
@@ -81,7 +81,7 @@ function project(overrides: Record<string, string> = {}): Realized[] {
 interface Run {
   readonly result: ReturnType<typeof staged>;
   /** The parse jobs handed to the fake tsconfig parse. */
-  readonly jobs: TsconfigJobRequest[];
+  readonly jobs: TsconfigJobInput[];
   /** Each counter this run moved, by name. */
   readonly moved: Partial<Record<WorkCounter, number>>;
   /** The relations of every declared read the run made. */
@@ -94,13 +94,13 @@ interface RunOptions {
   store?: FakeFactStore;
   demand?: RowSetDemand;
   reduceTier?: 'on' | 'off';
-  parse?: (job: TsconfigJobRequest) => never;
+  parse?: (job: TsconfigJobInput) => never;
   inputBytes?: number;
 }
 
 /** Stage `files` over `store` (none: store off) with the in-process tsconfig parse. */
 async function run(files: readonly Realized[], options: RunOptions = {}): Promise<Run> {
-  const jobs: TsconfigJobRequest[] = [];
+  const jobs: TsconfigJobInput[] = [];
   const parse = options.parse ?? inProcessTsconfigParse(typescript, jobs);
   const before = readWorkCounters();
   let declaredReads = 0;
@@ -229,6 +229,18 @@ describe('why a subject was computed', () => {
     expect(outcomeOf(source.result, 'tsResolve', 'tsconfig.json')).toBe('changed');
     expect(source.moved['reduce.tsResolve.recomputed.changed']).toBe(1);
     expect(source.moved['resolve.ts.configsRecomputed']).toBe(1);
+  });
+
+  // Red: returning early when nothing was computed leaves the served keys unstamped, so a live set that
+  // is served every run becomes the oldest in the ledger and is the first another run's write evicts.
+  it('re-stamps the keys a fully served run held, in one write that files no answer', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    await run(project(), { store });
+    const filed = store.writeReducesCalls;
+    const warm = await run(project(), { store });
+    expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('served');
+    expect(store.writeReducesCalls - filed).toBe(1);
+    expect(storedCount(store)).toBe(2);
   });
 
   it('names rootDependent for a computed subject that depends on the root, and never writes it', async () => {
@@ -369,6 +381,21 @@ describe('the stored text', () => {
     await run(project(), { store });
     const lower = await run(project(), { store, inputBytes: DEFAULT_PARSE_LIMITS.inputBytes - 1 });
     expect(outcomeOf(lower.result, 'tsconfig', 'tsconfig.json')).toBe('changed');
+  });
+});
+
+describe('the parse limits', () => {
+  // Red: the dispatcher injecting its own limits, not the step's, records the defaults while validation reads the extractor's: a warm run at a non-default cap recomputes.
+  it('hands the job the extractor\'s limits, and a warm run at a non-default cap still serves', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const inputBytes = DEFAULT_PARSE_LIMITS.inputBytes - 1;
+    const cold = await run(project(), { store, inputBytes });
+    expect(cold.jobs.length).toBeGreaterThan(0);
+    expect(cold.jobs.every((job) => job.limits.inputBytes === inputBytes)).toBe(true);
+    const warm = await run(project(), { store, inputBytes });
+    expect(outcomeOf(warm.result, 'tsconfig', 'tsconfig.json')).toBe('served');
+    expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('served');
+    expect(warm.jobs).toStrictEqual([]);
   });
 });
 

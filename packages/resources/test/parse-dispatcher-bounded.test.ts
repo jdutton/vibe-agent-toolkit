@@ -20,7 +20,7 @@ import { ParseLimitError } from '../src/parse-limits.js';
 import type { ParsePool, ParsePoolOptions } from '../src/parse-pool.js';
 import { __readParseTimingSnapshot } from '../src/parse-timing.js';
 import { POPULATION_PARSE_LIMITS } from '../src/projection/content-cache.js';
-import type { TsconfigJobInput, TsconfigJobRequest } from '../src/projection/tsconfig-parse.js';
+import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { NO_WORKSPACE_LINKS } from '../src/projection/workspace-links.js';
 import { skillTextFactsOf } from '../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../src/skill-text/declaration.js';
@@ -375,7 +375,7 @@ describe('a data extraction on the dispatcher', () => {
 });
 
 describe('a tsconfig parse on the dispatcher', () => {
-  it('hands the pool the job with the limits the run resolved, building the pool for it, and files no cache entry', async () => {
+  it('hands the pool the job as the caller made it, limits included, building the pool for it, and files no cache entry', async () => {
     const asked: TsconfigJobInput[] = [];
     const { dispatcher, built, written } = overriddenDispatcher({
       tsconfig: (input) => {
@@ -383,13 +383,13 @@ describe('a tsconfig parse on the dispatcher', () => {
         return Promise.resolve({ outcome: 'requests', texts: ['tsconfig.json'] });
       },
     });
-    const input: TsconfigJobRequest = { facts: { listing: ['tsconfig.json'], links: NO_WORKSPACE_LINKS, foldsCase: false }, subjects: ['tsconfig.json'], texts: {}, textIds: {} };
+    // Not the dispatcher's own limits: the caller's value reaches the pool unchanged.
+    const input: TsconfigJobInput = { facts: { listing: ['tsconfig.json'], links: NO_WORKSPACE_LINKS, foldsCase: false }, subjects: ['tsconfig.json'], texts: {}, textIds: {}, limits: { inputBytes: 7, outputRows: 8, outputBytes: 9, outputDepth: 10 } };
 
     await expect(dispatcher.tsconfig(input)).resolves.toStrictEqual({ outcome: 'requests', texts: ['tsconfig.json'] });
     await dispatcher.shutdown();
 
-    const { inputBytes, outputRows, outputBytes, outputDepth } = dispatcher.limits;
-    expect(asked).toStrictEqual([{ ...input, limits: { inputBytes, outputRows, outputBytes, outputDepth } }]);
+    expect(asked).toStrictEqual([input]);
     expect(built).toHaveLength(1);
     expect(written).toStrictEqual([]);
   });

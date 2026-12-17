@@ -61,17 +61,19 @@
 import { Buffer } from 'node:buffer';
 
 import { createCallRecorder, encodeCalls, type CallAnswers, type CallAnswer, type CallRecorder } from '@vibe-agent-toolkit/utils/recorded-calls';
+import { ROOT_DEPENDENCE_ORDER } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
 import { inputBytesBreach, type OutputLimitName, type ParseLimits } from '../parse-limits.js';
+import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import type { TsconfigDocument } from '../schemas/stored-reduce.js';
 import { tsFacadeOver, type TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../vendored-typescript.js';
+import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../vendored-typescript.js';
 
 import { gateJsonDepth } from './data-extractor.js';
 import { rootTreeOf, type RootFacts, type RootTree } from './root-answers.js';
-import type { RootDependence, StoredDocument, SubjectCounts, TsconfigCall, TsconfigHandle, TsconfigSubjectHost } from './subject-handle.js';
+import type { StoredDocument, SubjectCounts, TsconfigCall, TsconfigHandle, TsconfigSubjectHost } from './subject-handle.js';
 import { SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths } from './synthetic-root.js';
 import { parseTsconfigSubject, tsconfigLimitsText } from './tsconfig-subject.js';
 
@@ -91,12 +93,9 @@ export interface TsconfigJobInput {
   readonly texts: Readonly<Record<string, string>>;
   /** Root-relative path to the identity of that text's rows (its row-set id text): the recorded `text` answer. */
   readonly textIds: Readonly<Record<string, string>>;
-  /** The document limits each text is held to: the recorded `limits` answer. */
+  /** The document limits each text is held to: the recorded `limits` answer. The caller names them (the step passes the run's), so validating a stored config and computing one read one value. */
   readonly limits: TsconfigTextLimits;
 }
-
-/** What a caller of the dispatcher hands over: the dispatcher adds the limits its pool runs under. */
-export type TsconfigJobRequest = Omit<TsconfigJobInput, 'limits'>;
 
 /** Which part of a config's parse asked the host: resolving the config and its bases, or walking its files. */
 type TsconfigPhase = 'chain' | 'inputs';
@@ -168,9 +167,6 @@ export type TsconfigJobAnswer =
 /** The job, with TypeScript loaded. */
 export type TsconfigParse = (input: TsconfigJobInput) => TsconfigJobAnswer;
 
-/** The roots-first order the reasons are reported in. */
-const REASON_ORDER: readonly RootDependence[] = ['output', 'outside-question', 'absolute-in-write'];
-
 /**
  * Load the vendored TypeScript and return the job bound to it. Refuses rather than guesses when an
  * internal the job needs is missing.
@@ -209,6 +205,7 @@ function answersOf(tree: RootTree, input: TsconfigJobInput): CallAnswers<Tsconfi
     ...tree.answers,
     text: (question) => input.textIds[question] ?? null,
     limits: () => tsconfigLimitsText(input.limits),
+    tsVersion: () => vendoredTypeScriptVersion(),
   };
 }
 
@@ -224,7 +221,7 @@ function computeSubject(typescript: TsFacade, tree: RootTree, paths: SyntheticPa
     subject,
     document: stored,
     calls: encodeCalls(recorder.calls()),
-    rootDependent: REASON_ORDER.filter((reason) => reasons.has(reason)),
+    rootDependent: ROOT_DEPENDENCE_ORDER.filter((reason) => reasons.has(reason)),
     counts,
     leavingReferences: document.projectReferences.map((reference) => reference.path).filter((path) => paths.leavesRoot(path)),
   };
@@ -316,6 +313,7 @@ function handleOf(parts: HandleParts): TsconfigHandle {
   // Recorded once when the handle is made: TypeScript reads the case rule as a property, which no call sees.
   const foldsCase = asked(recorder, 'caseRule', '') === true;
   asked(recorder, 'limits', '');
+  asked(recorder, 'tsVersion', '');
   const outside = new Map<string, TsconfigAskedPath>();
   let phase: TsconfigPhase = 'chain';
   const noteOutside = (path: string, call: TsconfigHostCall): void => {

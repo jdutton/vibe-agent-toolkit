@@ -946,7 +946,7 @@ const RESOLVE_ONLY_RECOMPUTED = {
   'rowSet.storeServed': 4,
   'rowSet.rows.decoded': 10,
   'reduce.tsconfig.subjectsServed': 1,
-  'reduce.tsconfig.callsValidated': 8,
+  'reduce.tsconfig.callsValidated': 9,
   'reduce.tsResolve.subjectsRecomputed': 1,
 } as const;
 
@@ -976,9 +976,9 @@ function servedReduceSeed(): Seed {
       'rowSet.rows.decoded': TS_TREE_PAIRS + MANIFEST_NODE_ROWS,
       'reduce.tsconfig.subjectsServed': 1,
       // The questions each stored subject asked, put again to this run's answers (measured).
-      'reduce.tsconfig.callsValidated': 8,
+      'reduce.tsconfig.callsValidated': 9,
       'reduce.tsResolve.subjectsServed': 1,
-      'reduce.tsResolve.callsValidated': 12,
+      'reduce.tsResolve.callsValidated': 13,
     },
   };
 }
@@ -1003,7 +1003,7 @@ function changedTsconfigSeed(): Seed {
       ...RECOMPUTED_AFTER_EDIT,
       'store.rows.decoded.persistent': 5,
       'store.writes.persistent': 3,
-      'store.rows.written.persistent': 25,
+      'store.rows.written.persistent': 22,
       'blob.storeServed': 4,
       'content.gitSized': 4,
       'fs.stat': 4,
@@ -1422,7 +1422,7 @@ function changedResolveSeed(): Seed {
       // The config and its listing did not move: the tsconfig subject is served. What the resolve
       // subject recorded about `b.ts` did: it is recomputed as changed, six of its questions put.
       'reduce.tsconfig.subjectsServed': 1,
-      'reduce.tsconfig.callsValidated': 8,
+      'reduce.tsconfig.callsValidated': 9,
       'reduce.tsResolve.subjectsRecomputed': 1,
       'reduce.tsResolve.recomputed.changed': 1,
       'reduce.tsResolve.callsValidated': 6,
@@ -1488,7 +1488,7 @@ function absentReduceSeed(): Seed {
       ...RECOMPUTED_AFTER_EDIT,
       'store.rows.decoded.persistent': 5,
       'store.writes.persistent': 4,
-      'store.rows.written.persistent': 32,
+      'store.rows.written.persistent': 30,
       'blob.storeServed': 4,
       'content.gitRead': 1,
       'content.gitSized': 5,
@@ -1511,11 +1511,11 @@ function absentReduceSeed(): Seed {
       'reduce.tsconfig.subjectsServed': 1,
       'reduce.tsconfig.subjectsRecomputed': 1,
       'reduce.tsconfig.recomputed.absent': 1,
-      'reduce.tsconfig.callsValidated': 8,
+      'reduce.tsconfig.callsValidated': 9,
       'reduce.tsResolve.subjectsServed': 1,
       'reduce.tsResolve.subjectsRecomputed': 1,
       'reduce.tsResolve.recomputed.absent': 1,
-      'reduce.tsResolve.callsValidated': 12,
+      'reduce.tsResolve.callsValidated': 13,
     },
   };
 }
@@ -1628,12 +1628,11 @@ const ABSOLUTE_IN_WRITE_TSCONFIG_SEED = absoluteInWriteTsconfigSeed();
 const ABSOLUTE_IN_WRITE_RESOLVE_SEED = absoluteInWriteResolveSeed();
 
 /**
- * The stored reduce's counters, in five families by the runs that move them, so that no integration
- * file runs past its budget (each pays one load of TypeScript, and each seed two `vat` runs). A seed
- * filed under several counters runs once. {@link REDUCE_SEEDS} joins them, and the compiler rejects a
- * counter no family seeds.
+ * The stored reduce's counters, in five families by the runs that move them. A seed filed under
+ * several counters runs once. {@link REDUCE_SEEDS} joins them, and the compiler rejects a counter no
+ * family seeds. {@link REDUCE_FILE_SEEDS} packs the families into the integration files that run them.
  */
-export const REDUCE_SERVED_SEEDS = {
+const REDUCE_SERVED_SEEDS = {
   'reduce.tsconfig.subjectsServed': SERVED_REDUCE_SEED,
   'reduce.tsconfig.callsValidated': SERVED_REDUCE_SEED,
   'reduce.tsResolve.subjectsServed': SERVED_REDUCE_SEED,
@@ -1647,13 +1646,13 @@ export const REDUCE_SERVED_SEEDS = {
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** The reduce counters a run moves when an edit between two runs changed what a stored subject recorded. */
-export const REDUCE_CHANGED_SEEDS = {
+const REDUCE_CHANGED_SEEDS = {
   'reduce.tsconfig.recomputed.changed': CHANGED_TSCONFIG_SEED,
   'reduce.tsResolve.recomputed.changed': CHANGED_RESOLVE_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** The reduce counters a run moves for a subject no stored answer exists for: never demanded, or with no store. */
-export const REDUCE_COMPUTED_SEEDS = {
+const REDUCE_COMPUTED_SEEDS = {
   'reduce.tsconfig.recomputed.absent': ABSENT_REDUCE_SEED,
   'reduce.tsResolve.recomputed.absent': ABSENT_REDUCE_SEED,
   'reduce.tsconfig.recomputed.storeOff': STORE_OFF_REDUCE_SEED,
@@ -1661,18 +1660,31 @@ export const REDUCE_COMPUTED_SEEDS = {
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** The reduce counters a run moves for a subject that depends on the root through a question it asked. */
-export const REDUCE_QUESTION_SEEDS = {
+const REDUCE_QUESTION_SEEDS = {
   'reduce.tsconfig.rootDependent.outsideQuestion': OUTSIDE_QUESTION_TSCONFIG_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** The reduce counters a run moves for a subject whose rows would hold the root's own spelling. */
-export const REDUCE_WRITTEN_SEEDS = {
+const REDUCE_WRITTEN_SEEDS = {
   'reduce.tsconfig.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_TSCONFIG_SEED,
   'reduce.tsResolve.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_RESOLVE_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** Every reduce counter's seed: the compiler rejects a counter no family seeds. */
 export const REDUCE_SEEDS: Readonly<Record<ReduceCounter, Seed>> = { ...REDUCE_SERVED_SEEDS, ...REDUCE_CHANGED_SEEDS, ...REDUCE_COMPUTED_SEEDS, ...REDUCE_QUESTION_SEEDS, ...REDUCE_WRITTEN_SEEDS };
+
+/**
+ * The families as the integration files run them: each seed is two `vat` runs, and each file pays one
+ * load of TypeScript, so the families are packed to the fewest files that keep each under its budget
+ * (measured: 2.6 s, 2.5 s, 1.3 s of a 5 s budget). `work-counters-reduce-written` also holds that these
+ * groups together seed exactly the counters of {@link REDUCE_SEEDS}, so a family added to one record and
+ * to no file cannot go unrun.
+ */
+export const REDUCE_FILE_SEEDS = {
+  changedAndQuestion: { ...REDUCE_CHANGED_SEEDS, ...REDUCE_QUESTION_SEEDS },
+  servedAndComputed: { ...REDUCE_SERVED_SEEDS, ...REDUCE_COMPUTED_SEEDS },
+  written: REDUCE_WRITTEN_SEEDS,
+} as const satisfies Record<string, Partial<Record<ReduceCounter, Seed>>>;
 
 /**
  * A run's stored-document question about a file outside its root, asked twice:

@@ -27,7 +27,7 @@ import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../src/schemas
 import type { TsconfigDocument } from '../src/schemas/stored-reduce.js';
 import { tsFacadeOver } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../src/vendored-typescript.js';
 
 let typescript: typeof ts;
 
@@ -78,7 +78,7 @@ function only(input: TsconfigJobInput): TsconfigDocument {
 function asked(input: TsconfigJobInput): ReadonlyArray<{ readonly kind: string; readonly question: string; readonly answer: string | boolean | null }> {
   const [answer] = answers(input).values();
   if (answer === undefined) throw new Error('no config parsed');
-  return decodeCalls(answer.calls, ['contentPath', 'fileExists', 'directoryExists', 'entries', 'realpath', 'caseRule', 'text', 'limits'] as const).calls;
+  return decodeCalls(answer.calls, ['contentPath', 'fileExists', 'directoryExists', 'entries', 'realpath', 'caseRule', 'text', 'limits', 'tsVersion'] as const).calls;
 }
 
 /** The error codes a config's parse gave. */
@@ -425,6 +425,11 @@ describe('the tsconfig subject through its recording handle', () => {
     expect(calls(folding)).not.toBe(calls(input));
     expect(calls(input)).toBe(calls(input));
     expect(asked(input).filter((call) => call.kind === 'caseRule' || call.kind === 'limits')).toHaveLength(2);
+  });
+
+  it('records the vendored TypeScript version, so a dev checkout that changes the vendored copy recomputes', () => {
+    const input = inputOf(['tsconfig.json'], { 'tsconfig.json': { files: ['a.ts'] } }, ['tsconfig.json', 'a.ts']);
+    expect(asked(input).filter((call) => call.kind === 'tsVersion')).toStrictEqual([{ kind: 'tsVersion', question: '', answer: vendoredTypeScriptVersion() }]);
   });
 
   it('reads a ${configDir} files or include entry as a root member, never as one outside git', () => {

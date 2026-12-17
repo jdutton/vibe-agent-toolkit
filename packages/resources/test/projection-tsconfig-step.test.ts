@@ -17,7 +17,7 @@ import { declaredReadsOver, type DeclaredPair, type DeclaredReads } from '../src
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor, type DataRouting } from '../src/projection/router.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
-import type { TsconfigJobAnswer, TsconfigJobRequest } from '../src/projection/tsconfig-parse.js';
+import type { TsconfigJobAnswer, TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { jsonTextOf, resolveTsconfig, type TsconfigAnswer, type TsconfigRefusal, type TsconfigRows } from '../src/projection/tsconfig-step.js';
 import { NO_WORKSPACE_LINKS, workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
@@ -66,12 +66,15 @@ function rootPackage(scripts: Record<string, string>): Realized {
 interface Run {
   readonly answer: TsconfigAnswer;
   /** Every job dispatched, in order. */
-  readonly jobs: TsconfigJobRequest[];
+  readonly jobs: TsconfigJobInput[];
   /** Every declared set the step built a handle over, in order. */
   readonly declaredSets: DeclaredPair[][];
   /** Every read through the handle: the pairs read, in order. */
   readonly reads: DeclaredPair[][];
 }
+
+/** The limits every direct call of the step passes: the defaults, the value a job would be held to. */
+const DEFAULT_LIMITS = { inputBytes: DEFAULT_PARSE_LIMITS.inputBytes, outputRows: DEFAULT_PARSE_LIMITS.outputRows, outputBytes: DEFAULT_PARSE_LIMITS.outputBytes, outputDepth: DEFAULT_PARSE_LIMITS.outputDepth };
 
 /** How one run is set up. */
 interface RunOptions {
@@ -82,7 +85,7 @@ interface RunOptions {
   readonly seams?: DataStageSeams;
   readonly extractor?: ReturnType<typeof extractorOf>;
   /** Replaces the parse job's dispatch. */
-  readonly parse?: (job: TsconfigJobRequest) => Promise<TsconfigJobAnswer>;
+  readonly parse?: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
   /** Each root's link table; none by default. */
   readonly links?: ReadonlyMap<string, WorkspaceLinkTable>;
 }
@@ -96,7 +99,7 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
     ...(options.seams === undefined ? {} : { seams: options.seams }),
     ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
   });
-  const jobs: TsconfigJobRequest[] = [];
+  const jobs: TsconfigJobInput[] = [];
   const declaredSets: DeclaredPair[][] = [];
   const reads: DeclaredPair[][] = [];
   const declaredReads = (declared: readonly DeclaredPair[]): DeclaredReads => {
@@ -114,6 +117,7 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
     foldsCase: new Map([[ROOT_ID, false]]),
     parse: options.parse ?? inProcessTsconfigParse(typescript, jobs),
     links: options.links ?? new Map(),
+    limits: DEFAULT_LIMITS,
   });
   return { answer, jobs, declaredSets, reads };
 }
@@ -195,25 +199,12 @@ describe('jsonTextOf: a config rebuilt from its rows', () => {
   });
 });
 
-describe('the stored-reduce answer: documents, outcomes and parts per subject', () => {
+describe('the stored-reduce answer: documents and outcomes per subject', () => {
   it('names each subject\'s outcome, root dependent only when its document leaves the root', async () => {
     const inside = await resolve(ROWS_FIXTURE);
     expect([...inside.answer.outcome === 'rows' ? inside.answer.perRoot.get(ROOT_ID)?.outcomes ?? [] : []]).toStrictEqual([[`${ROOT_ID}:${APP}`, 'storeOff'], [`${ROOT_ID}:${LIB}`, 'storeOff']]);
     const leaving = await resolve(onePackage({ compilerOptions: { outDir: '../../../shared' }, include: ['src'] }));
     expect([...leaving.answer.outcome === 'rows' ? leaving.answer.perRoot.get(ROOT_ID)?.outcomes ?? [] : []]).toStrictEqual([[`${ROOT_ID}:${APP}`, 'rootDependent']]);
-  });
-
-  it('cuts every relation into parts by (root, subject), rootless, with the invocation conditions under a null subject first', async () => {
-    const run = await resolve(ROWS_FIXTURE);
-    if (run.answer.outcome !== 'rows') throw new Error('expected rows');
-    const { parts } = run.answer;
-    expect(Object.keys(parts).toSorted(compareCodeUnits)).toStrictEqual(['tsconfig_conditions', 'tsconfig_configs', 'tsconfig_extends', 'tsconfig_files', 'tsconfig_paths', 'tsconfig_references']);
-    expect(parts['tsconfig_files']?.map((part) => [part.root, part.subject, part.from])).toStrictEqual([[ROOT_ID, APP, 'rows'], [ROOT_ID, LIB, 'rows']]);
-    const [appFiles] = parts['tsconfig_files'] ?? [];
-    expect(appFiles?.from === 'rows' ? appFiles.rows : []).toStrictEqual([{ config: APP, path: 'packages/app/src/index.ts' }]);
-    const conditions = parts['tsconfig_conditions'] ?? [];
-    expect(conditions[0]?.subject).toBeNull();
-    for (const part of Object.values(parts).flat()) for (const row of part.from === 'rows' ? part.rows : []) expect(row).not.toHaveProperty('root');
   });
 
   it('extends of the real root\'s own name from outside it refuses outside the root: the parse knows the synthetic root only', async () => {
@@ -401,6 +392,7 @@ describe('the waves', () => {
         foldsCase: new Map([[ROOT_ID, false]]),
         parse: inProcessTsconfigParse(typescript),
         links: new Map(),
+        limits: DEFAULT_LIMITS,
       });
       const after = readWorkCounters();
       expect(answer.outcome, arm).toBe('rows');
@@ -669,8 +661,8 @@ function linkedWorkspace(workspaceYaml = 'packages:\n  - packages/*\n'): Realize
 const TSCONFIG_ONLY: RowSetDemand = { ...ROUTES_ONLY, dataRoutes: false, tsconfig: true, tsResolve: false };
 
 /** Stage `files` with only the tsconfig family named: the stage runs the workspace step for the links. */
-async function stagedTsconfig(files: readonly Realized[], demand: RowSetDemand = TSCONFIG_ONLY): Promise<{ answer: TsconfigAnswer | undefined; jobs: TsconfigJobRequest[]; published: boolean; workspace: unknown }> {
-  const jobs: TsconfigJobRequest[] = [];
+async function stagedTsconfig(files: readonly Realized[], demand: RowSetDemand = TSCONFIG_ONLY): Promise<{ answer: TsconfigAnswer | undefined; jobs: TsconfigJobInput[]; published: boolean; workspace: unknown }> {
+  const jobs: TsconfigJobInput[] = [];
   const result = staged(await stage(files, {
     demand,
     tsconfig: { gitContent: files.map((file) => ({ root: ROOT_ID, repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript, jobs) },

@@ -26,6 +26,7 @@
  */
 
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
+import { firstChangedCall } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
@@ -119,13 +120,14 @@ function runOf(reads: Reads, over: { outputs?: RunOutputMap; documents?: Record<
     workspace: { outcome: 'rows', packages: PACKAGES, dependencies: DEPENDENCIES, conditions: [] },
     declaredReads: reads.reads,
     tsRoutes: LISTING.filter((path) => path.endsWith('.ts')).map((path) => ({ root: ROOT_ID, path, variant: 'ts', state: 'facts', blob: `blob:${path}`, code: null })) as unknown as ResolveRun['tsRoutes'],
+    typescriptVersion: '6.0.3',
   };
 }
 
 /** The state one run's subjects share, made as a caller would. */
 const sharedBy = new WeakMap<ResolveRun, ReturnType<typeof resolveRunStateOf>>();
 function stateFor(run: ResolveRun): ReturnType<typeof resolveRunStateOf> {
-  const held = sharedBy.get(run) ?? resolveRunStateOf(run, syntheticPathsOf(ts.internals, run.tree.facts.foldsCase));
+  const held = sharedBy.get(run) ?? resolveRunStateOf(run, syntheticPathsOf(ts.internals, run.tree.facts.foldsCase).leavesRoot);
   sharedBy.set(run, held);
   return held;
 }
@@ -135,7 +137,7 @@ const resolveHandleOf = (run: ResolveRun, subject: string, facade: TsFacade, ans
 describe('resolveTreeAnswers', () => {
   let answers: ReturnType<typeof resolveTreeAnswers>;
   beforeAll(() => {
-    answers = resolveTreeAnswers(runOf(fakeReads(TEXTS)).tree, outputMap({ ...B_OUTPUTS, '../out/x.js': ['packages/a/src/x.ts'] }), syntheticPathsOf(ts.internals, false));
+    answers = resolveTreeAnswers(runOf(fakeReads(TEXTS)).tree, outputMap({ ...B_OUTPUTS, '../out/x.js': ['packages/a/src/x.ts'] }), syntheticPathsOf(ts.internals, false).leavesRoot);
   });
 
   it('holds an in-root output key as a file and every directory above it', () => {
@@ -207,7 +209,7 @@ type CallAnswerLike = string | boolean | null;
 
 const EVERY_CALL: Readonly<Record<ResolveCall, true>> = {
   contentPath: true, fileExists: true, directoryExists: true, realpath: true, caseRule: true, packageText: true, facts: true,
-  output: true, underOutput: true, member: true, linkVisible: true, config: true, referencedSource: true,
+  output: true, underOutput: true, member: true, linkVisible: true, config: true, referencedSource: true, builtin: true, tsVersion: true,
 };
 
 function handleOf(reads = fakeReads(TEXTS)): ReturnType<typeof resolveHandleOf> & { reads: Reads } {
@@ -215,6 +217,33 @@ function handleOf(reads = fakeReads(TEXTS)): ReturnType<typeof resolveHandleOf> 
   const made = resolveHandleOf(run, 'packages/a/tsconfig.json', ts, resolveAnswersOf(run, 'packages/a/tsconfig.json').answers);
   return { ...made, reads };
 }
+
+describe('the built-in and TypeScript-version answers', () => {
+  it('answers a specifier by the running Node, and the version the run was given', () => {
+    const { answers } = resolveAnswersOf(runOf(fakeReads(TEXTS)), 'packages/a/tsconfig.json');
+    expect(answers.builtin('fs')).toBe(true);
+    expect(answers.builtin('node:whatever')).toBe(true);
+    expect(answers.builtin('left-pad')).toBe(false);
+    expect(answers.tsVersion('')).toBe('6.0.3');
+  });
+
+  it('records the built-in answer of an unresolved import and the version, so a stored answer that differs is a changed call', () => {
+    const { answers } = resolveAnswersOf(runOf(fakeReads(TEXTS)), 'packages/a/tsconfig.json');
+    const { handle, recorded } = handleOf();
+    expect(handle.isBuiltin('import', 'fs')).toBe(true);
+    expect(handle.isBuiltin('import', 'left-pad')).toBe(false);
+    // A reference directive imports no module, so no built-in is asked.
+    expect(handle.isBuiltin('referencePath', 'fs')).toBe(false);
+    const calls = recorded().calls;
+    expect(calls.calls.filter((call) => call.kind === 'builtin')).toEqual([{ kind: 'builtin', question: 'fs', answer: true }, { kind: 'builtin', question: 'left-pad', answer: false }]);
+    expect(calls.calls).toContainEqual({ kind: 'tsVersion', question: '', answer: '6.0.3' });
+    expect(firstChangedCall(calls, answers)).toBeUndefined();
+    const stale = { ...calls, calls: calls.calls.map((call) => (call.kind === 'builtin' && call.question === 'fs' ? { ...call, answer: false } : call)) };
+    expect(firstChangedCall(stale, answers)).toEqual({ kind: 'builtin', question: 'fs', answer: false });
+    const older = { ...calls, calls: calls.calls.map((call) => (call.kind === 'tsVersion' ? { ...call, answer: '5.9.0' } : call)) };
+    expect(firstChangedCall(older, answers)?.kind).toBe('tsVersion');
+  });
+});
 
 describe('resolveHandleOf', () => {
   it('records every ResolveCall member from one corpus of questions', async () => {
@@ -231,6 +260,7 @@ describe('resolveHandleOf', () => {
     handle.memberNamed('@acme/b');
     handle.linkVisible('packages/a/src', '@acme/b');
     handle.isReferencedSource('packages/b/src/index.ts');
+    handle.isBuiltin('import', 'node:fs');
     const kinds = new Set(recorded().calls.calls.map((call) => call.kind));
     expect([...kinds].toSorted(compareCodeUnits)).toEqual(Object.keys(EVERY_CALL).toSorted(compareCodeUnits));
     expect(handle.host.useCaseSensitiveFileNames).toBe(true);

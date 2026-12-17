@@ -32,13 +32,14 @@ import {
   comparesAt,
   judgeRuns,
   parseQueryRun,
+  parseRelationListing,
   queryEnvironment,
   recomputedSubjects,
   reducesOf,
   relationQuery,
   reportOf,
 } from '../src/facets/perf/reduce-replay.js';
-import { armDirectoriesAt } from '../src/harness/arm-dirs.js';
+import { ARM_REFUSED_CODE, armDirectoriesAt } from '../src/harness/arm-dirs.js';
 import { type EditSpec, planEdits } from '../src/harness/edit-step.js';
 
 type Counters = Parameters<typeof reducesOf>[0];
@@ -88,6 +89,23 @@ describe('relationQuery', () => {
 
   it('closes the compound select with ORDER BY, which no compound select otherwise promises', () => {
     expect(relationQuery(relations).endsWith(' ORDER BY relation, row_json')).toBe(true);
+  });
+
+  it('refuses a build that names no reduce relation, rather than send a bare ORDER BY', () => {
+    const none = relations.filter((relation) => relation.producer !== 'tsconfig' && relation.producer !== 'tsResolve');
+    expect(() => relationQuery(none)).toThrow(/names no relation produced by tsconfig or tsResolve/u);
+    expect(() => relationQuery([])).toThrow(expect.objectContaining({ code: ARM_REFUSED_CODE }) as Error);
+  });
+});
+
+describe('parseRelationListing', () => {
+  it('reads a listing of relations', () => {
+    expect(parseRelationListing('[{"name":"a","columns":["x"],"producer":null}]')).toStrictEqual([{ name: 'a', columns: ['x'], producer: null }]);
+  });
+
+  it('is null for stdout that is not JSON, or not a listing, so the arm refuses instead of throwing a parse error', () => {
+    expect(parseRelationListing('warning: experimental feature\n')).toBeNull();
+    expect(parseRelationListing('{"name":"a"}')).toBeNull();
   });
 });
 

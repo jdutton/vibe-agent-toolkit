@@ -175,7 +175,7 @@ describe('the reduce writer contract', () => {
 });
 
 describe('the stored relations', () => {
-  it('are nine, none with a root column, each keyed (reduceKey, rowOrdinal)', async () => {
+  it('are three, none with a root column, each keyed (reduceKey, rowOrdinal)', async () => {
     const { store, at } = openTier();
     await store.close();
     const tables = onFile(at, (database) => STORED_TABLES.map((table) => ({
@@ -183,7 +183,7 @@ describe('the stored relations', () => {
       columns: (database.prepare(`PRAGMA table_info("${table}")`).all() as { name: string; pk: number }[]),
     })));
 
-    expect(tables).toHaveLength(9);
+    expect(tables).toHaveLength(3);
     for (const { table, columns } of tables) {
       const names = columns.map((column) => column.name);
       expect(names, table).not.toContain('root');
@@ -212,31 +212,25 @@ describe('a stored answer', () => {
     expect(rowsOfKey(at, 'k-a')).toStrictEqual({
       reduce_keys: 1,
       reduce_documents: 1,
-      stored_tsconfig_configs: 0,
-      stored_tsconfig_references: 1,
-      stored_tsconfig_extends: 0,
-      stored_tsconfig_files: 2,
-      stored_tsconfig_paths: 0,
-      stored_tsconfig_conditions: 0,
-      stored_ts_import_targets: 0,
-      stored_ts_program_files: 0,
+      stored_ts_import_targets: 1,
+      stored_ts_program_files: 2,
       stored_ts_import_conditions: 0,
     });
     evictReduceForTest(store, 'k-a');
     expect(Object.values(rowsOfKey(at, 'k-a')).every((count) => count === 0)).toBe(true);
-    expect(rowsOfKey(at, 'k-b')['stored_tsconfig_files']).toBe(2);
+    expect(rowsOfKey(at, 'k-b')['stored_ts_program_files']).toBe(2);
     await store.close();
   });
 
   it('refuses a relation its reduce does not store, and stores nothing of the write', async () => {
     const { store, at } = openTier();
     const subject = contractReduceSubject('packages/a/tsconfig.json');
-    const bad = { ...contractReduceWrite('k-bad', subject), rows: { ...contractReduceRows('packages/a/tsconfig.json', 'x'), ts_import_targets: [] } };
+    const bad = { ...contractReduceWrite('k-bad', subject), rows: { ...contractReduceRows('packages/a/tsconfig.json', 'x'), tsconfig_files: [] } };
 
-    await expect(store.writeReduces([bad], [])).rejects.toThrow(/stores no relation named "ts_import_targets"/);
+    await expect(store.writeReduces([bad], [])).rejects.toThrow(/stores no relation named "tsconfig_files"/);
 
     expect(ledgerOf(at)).toStrictEqual({});
-    expect(rowsOfKey(at, 'k-bad')['stored_tsconfig_files']).toBe(0);
+    expect(rowsOfKey(at, 'k-bad')['stored_ts_program_files']).toBe(0);
     await store.close();
   });
 
@@ -245,11 +239,11 @@ describe('a stored answer', () => {
     const subject = contractReduceSubject('packages/a/tsconfig.json');
     await store.writeReduces([contractReduceWrite('k-a', subject), contractReduceWrite('k-b', subject)], []);
 
-    const files = await store.readReducedRows(['k-a'], 'tsconfig_files');
+    const files = await store.readReducedRows(['k-a'], 'ts_program_files');
     expect([...files.keys()]).toStrictEqual(['k-a']);
-    expect(files.get('k-a')).toStrictEqual({ tsconfig_files: contractReduceRows('packages/a/tsconfig.json', 'k-a').tsconfig_files });
+    expect(files.get('k-a')).toStrictEqual({ ts_program_files: contractReduceRows('packages/a/tsconfig.json', 'k-a').ts_program_files });
     // Ordinal order is written order: `z` was written before `a`, which key order would reverse.
-    expect(files.get('k-a')?.['tsconfig_files']?.map((row) => row['path'])).toStrictEqual(['z-k-a.ts', 'a-k-a.ts']);
+    expect(files.get('k-a')?.['ts_program_files']?.map((row) => row['path'])).toStrictEqual(['z-k-a.ts', 'a-k-a.ts']);
 
     await expect(store.readReducedRows(['k-a'], 'no_such_relation')).rejects.toThrow(TypeError);
     await store.close();
@@ -257,10 +251,10 @@ describe('a stored answer', () => {
 
   it('throws the reduce tier\'s eviction for a missing key, naming it', async () => {
     const { store } = openTier();
-    const error = await store.readReducedRows(['k-never'], 'tsconfig_files').catch((caught: unknown) => caught);
+    const error = await store.readReducedRows(['k-never'], 'ts_program_files').catch((caught: unknown) => caught);
 
     expect(isStoredRowsEvicted(error)).toBe(true);
-    expect(isStoredRowsEvicted(error) ? error.eviction : undefined).toStrictEqual({ tier: 'reduce', relation: 'tsconfig_files', keys: ['k-never'] });
+    expect(isStoredRowsEvicted(error) ? error.eviction : undefined).toStrictEqual({ tier: 'reduce', relation: 'ts_program_files', keys: ['k-never'] });
     await store.close();
   });
 });

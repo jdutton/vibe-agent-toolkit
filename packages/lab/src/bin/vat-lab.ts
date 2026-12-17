@@ -1774,7 +1774,7 @@ function createPerfStoreSizeCommand(): Command {
  * @returns The configured command
  */
 function createPerfReduceReplayCommand(): Command {
-  return scratchArmCommand('reduce-replay', "Replay a subject's last N first-parent commits in a clone, one query over every relation on the carried store each, compared with the same commit run cold (store on, in an empty cache directory); exits 1 on any unequal or empty commit")
+  return scratchArmCommand('reduce-replay', "Replay a subject's last N first-parent commits in a clone, one query over the relations the tsconfig and resolve steps produce (the only ones free of content keys) on the carried store each, compared with the same commit run cold (store on, in an empty cache directory); exits 1 on any unequal or empty commit")
     .argument('<subject>', 'The subject repository; the commits replay in a `git clone --local` of it under the arms root')
     .option('--commits <n>', 'First-parent commits to replay, ending at HEAD', wholeNumberAtLeast('--commits', 1), DEFAULT_STORE_SIZE_COMMITS)
     .option('--compare-every <n>', 'Run the cold comparison at every n-th commit, counting from the first', wholeNumberAtLeast('--compare-every', 1), DEFAULT_COMPARE_EVERY)

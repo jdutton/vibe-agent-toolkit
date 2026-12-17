@@ -10,7 +10,9 @@
  * Reported, at the site that does it:
  * - a second parameter, none, or a default, rest or destructured one;
  * - a reference to module-level state: a `let` or `var`, a `const` holding anything but a primitive
- *   or a function (an object, a `Map`, a class instance, a regular expression), a class;
+ *   or a function (an object, a `Map`, a class instance, a regular expression), a class with a
+ *   static field or static block (a class without one is a helper: it holds no state until the
+ *   function makes an instance, and its methods are held to the same test);
  * - `globalThis`, `process`, `Date`, `Math.random`;
  * - `import()`, in the function or in a helper it reaches;
  * - a configured name the file does not define, so a rename cannot switch the rule off.
@@ -125,7 +127,10 @@ module.exports = {
       if (definition.type === 'ImportBinding') return { allowed: true };
       const helper = functionOf(definition);
       if (helper !== null) return { helper };
-      if (definition.type === 'ClassName') return { why: 'a module-level class' };
+      if (definition.type === 'ClassName') {
+        const shared = definition.node.body.body.some((member) => (member.type === 'StaticBlock') || (member.static === true && member.type !== 'MethodDefinition'));
+        return shared ? { why: 'a module-level class with static state' } : { helper: definition.node };
+      }
       if (definition.type !== 'Variable') return { why: 'a module-level binding that is not a constant' };
       if (definition.parent?.kind !== 'const') return { why: 'a module-level variable that is reassignable' };
       if (definition.node.id.type === 'Identifier' && isPrimitiveExpression(definition.node.init)) return { allowed: true };

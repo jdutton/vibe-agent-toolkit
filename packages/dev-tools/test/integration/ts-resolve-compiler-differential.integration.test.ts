@@ -21,9 +21,9 @@ import { writeFileSync } from 'node:fs';
 
 import { canonicalPath, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
-import { atLeastTierTimeout, createTempDir, gitExecutable, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
+import { atLeastTierTimeout, gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import type ts from 'typescript';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { TS_RESOLVE_FILES } from '../../../cli/test/helpers/ts-resolve-rows.js';
 import { installLinksOf, resolveSideEdited } from '../../../resources/test/helpers/stored-reduce-corpus.js';
@@ -263,24 +263,24 @@ describe('the resolved import graph agrees with the compiler: the fixture corpus
 /**
  * The stored-reduce corpus (the resolve side of `packages/resources/test/helpers/stored-reduce-corpus.ts`) on a
  * real tree: primed, then every resolve file-edit class applied at once and committed, then run warm against
- * the prime. The warm relation must equal a cold run's over the same tree, and agree with the compiler.
+ * the prime. The warm relation must agree with the compiler. That it equals a cold run's is the
+ * `stored-reduce-cli-*` system files' claim, not repeated here.
  * The edits with no disk form (links, member names, the case rule, limits) and the case-only rename are
  * the in-process files' alone: no compiler can judge them.
  */
 describe('the resolved import graph agrees with the compiler: the stored-reduce corpus, every file edit at once, served', () => {
   const edits = resolveSideEdited();
   const dirs = portTempDirs('vat-ts-oracle-stored-', edits.before, {});
-  const subject: { root: string; before?: RelationAnswer; warm?: RelationAnswer; cold?: RelationAnswer; oracle?: OracleAnswer; coldCache: string } = { root: '', coldCache: '' };
-  const held = (): { before: RelationAnswer; warm: RelationAnswer; cold: RelationAnswer; oracle: OracleAnswer } => {
-    const { before, warm, cold, oracle } = subject;
-    if (before === undefined || warm === undefined || cold === undefined || oracle === undefined) throw new Error('the suite did not set up');
-    return { before, warm, cold, oracle };
+  const subject: { root: string; before?: RelationAnswer; warm?: RelationAnswer; oracle?: OracleAnswer } = { root: '' };
+  const held = (): { before: RelationAnswer; warm: RelationAnswer; oracle: OracleAnswer } => {
+    const { before, warm, oracle } = subject;
+    if (before === undefined || warm === undefined || oracle === undefined) throw new Error('the suite did not set up');
+    return { before, warm, oracle };
   };
 
   beforeAll(async () => {
     writeInstallLinks(dirs.corpus, installLinksOf(edits.before));
     subject.root = canonicalPath(dirs.corpus, dirs.corpus);
-    subject.coldCache = createTempDir('vat-ts-oracle-stored-cold-');
     subject.before = await relationOf(dirs.corpus, dirs.cache);
     for (const [relative, text] of Object.entries(edits.after)) {
       const absolute = safePath.join(dirs.corpus, relative);
@@ -291,21 +291,12 @@ describe('the resolved import graph agrees with the compiler: the stored-reduce 
       expect(spawnSync(gitExecutable(), ['-C', dirs.corpus, ...args], { encoding: 'utf-8' }).status, `git ${args.join(' ')}`).toBe(0);
     }
     subject.warm = await relationOf(dirs.corpus, dirs.cache);
-    subject.cold = await relationOf(dirs.corpus, subject.coldCache);
     subject.oracle = oracleOf(loadOracleTypeScript(), { root: subject.root, inMemoryBuild: true }, subject.warm.configs);
   }, atLeastTierTimeout(inject('tierTestTimeout'), 120_000));
-
-  afterAll(() => {
-    removeTempDir(subject.coldCache);
-  });
 
   it('applied the edits: the relation moved, so serving had something to get wrong', () => {
     expect(edits.applied.length).toBeGreaterThanOrEqual(10);
     expect(held().warm.targets).not.toStrictEqual(held().before.targets);
-  });
-
-  it('serves the relation a cold run computes over the same tree', () => {
-    expect(held().warm).toStrictEqual(held().cold);
   });
 
   it('agrees with the compiler both ways', () => {

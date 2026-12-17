@@ -458,8 +458,11 @@ comparison: it holds every row in memory and refuses a large adopter at the 64 M
 vat-lab perf reduce-replay ../subject --build dist:/path/to/packages/cli/dist --commits 50 --compare-every 1 --out ./replay
 ```
 
-The query reads every column of every relation the build can name (asked of the build's own
-`@vibe-agent-toolkit/resources`; `changed_files` is left out, it needs `--base`), one `json_array` per row,
+The query reads every column of every relation the tsconfig and resolve steps produce (asked of the
+build's own `@vibe-agent-toolkit/resources`, which names each relation's producer). Every other relation is
+left out: most carry a content key (a git object name on a store run, a checksum on a store-off one), so
+they differ between the carried and the cold run without being wrong, and the rest are no reduce step's
+output. A build that names no such relation is refused. One `json_array` per row,
 joined by `UNION ALL` and closed by `ORDER BY relation, row_json`: a compound select has no order without it,
 and a count alone would hide a wrong row. Documents are compared with `durationMs`, `populationSecs`,
 `lensSecs`, `population` and `lensPopulation` removed.

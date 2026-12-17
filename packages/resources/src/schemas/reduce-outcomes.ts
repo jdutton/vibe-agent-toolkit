@@ -5,11 +5,18 @@
  * Strict, and carrying no version label: the schema's own shape is the contract.
  */
 
+import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import { z } from 'zod';
 
-const OutcomeSchema = z.enum(['served', 'absent', 'changed', 'rootDependent', 'storeOff']);
+/** The one declaration of the reasons; the step modules' types and the dump's shape both read it. */
+const RootDependenceSchema = z.enum(ROOT_DEPENDENCE_ORDER);
 
-const RootDependenceSchema = z.enum(['output', 'outside-question', 'absolute-in-write']);
+export type RootDependence = z.infer<typeof RootDependenceSchema>;
+
+/** How one demanded subject was answered: served, or why it was computed. The one declaration; the step modules' types read it. */
+const OutcomeSchema = z.enum(SUBJECT_OUTCOMES);
+
+export type SubjectOutcome = z.infer<typeof OutcomeSchema>;
 
 /** One demanded subject of one root's step. */
 const SubjectSchema = z.object({

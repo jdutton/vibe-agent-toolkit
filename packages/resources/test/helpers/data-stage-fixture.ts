@@ -23,7 +23,7 @@ import type { RowSetId } from '../../src/projection/row-set-id.js';
 import type { FactStore, RowSetWrite } from '../../src/projection/store.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
 import { extractTsRows } from '../../src/projection/ts-extractor.js';
-import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobRequest } from '../../src/projection/tsconfig-parse.js';
+import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput } from '../../src/projection/tsconfig-parse.js';
 import type { ContentState } from '../../src/schemas/projection-resources.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
 import type ts from '../../src/vendor/typescript.cjs';
@@ -221,12 +221,11 @@ export async function countersMovedBy(work: () => Promise<unknown>): Promise<Rec
  * @param jobs - Receives each job, in order
  * @returns The step's `parse`
  */
-export function inProcessTsconfigParse(typescript: typeof ts, jobs: TsconfigJobRequest[] = []): (job: TsconfigJobRequest) => Promise<TsconfigJobAnswer> {
+export function inProcessTsconfigParse(typescript: typeof ts, jobs: TsconfigJobInput[] = []): (job: TsconfigJobInput) => Promise<TsconfigJobAnswer> {
   const facade = tsFacadeOver(typescript);
-  const { inputBytes, outputRows, outputBytes, outputDepth } = DEFAULT_PARSE_LIMITS;
   return (job) => {
     jobs.push(job);
-    return Promise.resolve(parseTsconfigs(facade, { ...job, limits: { inputBytes, outputRows, outputBytes, outputDepth } }));
+    return Promise.resolve(parseTsconfigs(facade, job));
   };
 }
 

@@ -25,6 +25,7 @@
  */
 
 import { readWorkCounters, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import semver from 'semver';
 import { beforeAll, expect, vi } from 'vitest';
 
 import { resolveParseLimits } from '../../src/parse-limits.js';
@@ -35,13 +36,14 @@ import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
 import type { ReduceWrite } from '../../src/projection/store.js';
 import type * as StoredReduce from '../../src/projection/stored-reduce.js';
 import type { ResolveCall, TsconfigCall } from '../../src/projection/subject-handle.js';
-import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobRequest, type TsconfigTextLimits } from '../../src/projection/tsconfig-parse.js';
+import type * as TsImports from '../../src/projection/ts-imports.js';
+import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput, type TsconfigTextLimits } from '../../src/projection/tsconfig-parse.js';
 import * as WorkspaceLinks from '../../src/projection/workspace-links.js';
 import type * as WorkspacePackages from '../../src/projection/workspace-packages.js';
 import type { ProjectConfig } from '../../src/schemas/project-config.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../../src/schemas/projection-tsconfig.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
-import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
+import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 
 import { extractorOf, stageInput, staged } from './data-stage-fixture.js';
@@ -64,6 +66,16 @@ vi.mock('../../src/projection/workspace-packages.js', async (importOriginal) => 
   const { workspaceMutating } = await import('./stored-reduce-seam.js');
   return { ...actual, resolveWorkspace: workspaceMutating(actual.resolveWorkspace) };
 });
+vi.mock('../../src/projection/ts-imports.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof TsImports>();
+  const { builtinMutating } = await import('./stored-reduce-seam.js');
+  return { ...actual, isBuiltinSpecifier: builtinMutating(actual.isBuiltinSpecifier) };
+});
+vi.mock('../../src/vendored-typescript.js', async (importOriginal) => {
+  const actual = await importOriginal<{ vendoredTypeScriptVersion: typeof vendoredTypeScriptVersion }>();
+  const { versionMutating } = await import('./stored-reduce-seam.js');
+  return { ...actual, vendoredTypeScriptVersion: versionMutating(actual.vendoredTypeScriptVersion) };
+});
 
 // ── The workspace ───────────────────────────────────────────────────────────
 
@@ -84,7 +96,7 @@ const emitting = (outDir: string): Record<string, unknown> => ({ ...NODENEXT, ou
 const DEMANDED = [
   'ta', 'ta/tsconfig.test.json', 'tb', 'tc', 'td', 'te', 'tf', 'tg', 'tk',
   'rcase', 'rfile', 'rdir', 'rout-app', 'emitter', 'rreal-app', 'rlink-app', 'rmember-app', 'rtv-app', 'rty-app', 'rex-app',
-  'rfacts-app', 'rcfg-app', 'emit-one', 'emit-two', 'rout-consumer', 'runder-app', 'runder-emit', 'rref-lib', 'rref-app',
+  'rfacts-app', 'rbuiltin-app', 'rcfg-app', 'emit-one', 'emit-two', 'rout-consumer', 'runder-app', 'runder-emit', 'rref-lib', 'rref-app',
 ].map((name) => (name.includes('/') ? `packages/${name}` : `packages/${name}/tsconfig.json`));
 
 /** A member manifest. */
@@ -213,6 +225,12 @@ export const FIXTURE: Files = Object.freeze(Object.fromEntries([
   manifest('rex-app', '@acme/rex-app', depends('@acme/ex')),
   config('rex-app', { compilerOptions: NO_EMIT, files: ['src/index.ts'] }),
   file('rex-app', 'src/index.ts', "import { ex } from '@acme/ex';\nexport const value = ex;\n"),
+  // `tsVersion`: a manifest declaring the major VAT answers with, so a vendored copy of another major makes a skew row.
+  manifest('rts', '@acme/rts', { devDependencies: { typescript: `^${String(semver.major(vendoredTypeScriptVersion()))}.0.0` } }),
+  // `builtin`: an import no file answers, which only the running Node can say is a built-in module.
+  manifest('rbuiltin-app', '@acme/rbuiltin-app'),
+  config('rbuiltin-app', { compilerOptions: NO_EMIT, files: ['src/index.ts'] }),
+  file('rbuiltin-app', 'src/index.ts', "import { readFileSync } from 'fs';\nexport const value = readFileSync;\n"),
   // `facts`: a reached file's imports, and its routing.
   manifest('rfacts-app', '@acme/rfacts-app'),
   config('rfacts-app', { compilerOptions: NO_EMIT, files: ['src/index.ts'] }),
@@ -271,13 +289,21 @@ export type Mutation =
   /** Remove the link at `link`, leaving the member it pointed at. */
   | { readonly kind: 'unlink'; readonly link: string }
   /** Rename a workspace member in the workspace step's answer, keeping its directory and texts. */
-  | { readonly kind: 'rename-member'; readonly from: string; readonly to: string };
+  | { readonly kind: 'rename-member'; readonly from: string; readonly to: string }
+  /** The vendored TypeScript says it is another version, as a dev checkout that changes the vendored copy would. */
+  | { readonly kind: 'tsVersion'; readonly version: string }
+  /** The running Node answers differently whether `specifier` is a built-in module. */
+  | { readonly kind: 'builtin'; readonly specifier: string; readonly answer: boolean };
 
 /** What a mutation may change: the root's facts, the document limits and the workspace step's answer. */
 export interface MutableState {
   readonly facts: RootFacts;
   readonly limits: TsconfigTextLimits;
   readonly workspace: WorkspacePackages.WorkspaceAnswer | undefined;
+  /** The vendored TypeScript version when mutated; none leaves the real one. */
+  readonly tsVersion: string | undefined;
+  /** The built-in answers a mutation overrides, by specifier. */
+  readonly builtins: Readonly<Record<string, boolean>>;
 }
 
 /**
@@ -319,11 +345,13 @@ export function mutate(state: MutableState, mutation: Mutation | undefined): Mut
       const packages = workspace.packages.map((row) => (row.name === mutation.from ? { ...row, name: mutation.to } : row));
       return { ...state, workspace: { ...workspace, packages } };
     }
+    case 'tsVersion': return { ...state, tsVersion: mutation.version };
+    case 'builtin': return { ...state, builtins: { ...state.builtins, [mutation.specifier]: mutation.answer } };
   }
 }
 
 /** The state a run starts from, before a mutation. */
-const BASE_STATE: MutableState = { facts: { listing: [], links: WorkspaceLinks.NO_WORKSPACE_LINKS, foldsCase: BASE_FOLDS_CASE }, limits: BASE_LIMITS, workspace: undefined };
+const BASE_STATE: MutableState = { facts: { listing: [], links: WorkspaceLinks.NO_WORKSPACE_LINKS, foldsCase: BASE_FOLDS_CASE }, limits: BASE_LIMITS, workspace: undefined, tsVersion: undefined, builtins: {} };
 
 // ── The classes ─────────────────────────────────────────────────────────────
 
@@ -416,6 +444,15 @@ const editManifest = (dir: string, change: (value: any) => void) => (files: File
 /** One member's `tsconfig.json`, edited. */
 const editConfig = (dir: string, change: (value: any) => void) => (files: Files): Files => patchJson(files, `packages/${dir}/tsconfig.json`, change);
 
+/** The one `tsVersion` case both steps' classes hold: the mutation moves every subject of both steps. */
+const OTHER_TS_VERSION: EditCase = {
+  name: 'the vendored TypeScript is another version: every config recomputes',
+  demand: 'both',
+  mutation: { kind: 'tsVersion', version: '0.0.0-other' },
+  blank: 'none',
+  changed: { tsconfig: everySubject(['tsVersion']), tsResolve: everySubject(['tsVersion']) },
+};
+
 /**
  * Every call kind of both steps, one class each, so a new kind with no class does not compile.
  *
@@ -472,6 +509,12 @@ export const CLASSES = {
       mutation: { kind: 'inputBytes', bytes: 512 },
       changed: { tsconfig: everySubject(['limits']) },
     }] },
+    // No subject's rows depend on the version in this corpus (the skew row is made per run, outside every
+    // subject), so a stale `tsVersion` is invisible in the rows by construction and the kind cannot be
+    // blanked. The case runs both steps for the skew row, which makes the rows move, and holds that every
+    // subject recomputes on `tsVersion` alone and that served rows equal store-off.
+    // `projection-tsconfig-parse.test.ts` and `ts-resolve-answers.test.ts` hold that the kind is recorded.
+    tsVersion: { kind: 'tsVersion', cases: [OTHER_TS_VERSION] },
     caseRule: { kind: 'caseRule', cases: [{
       name: 'the disk stops folding case',
       demand: 'tsconfig',
@@ -567,6 +610,13 @@ export const CLASSES = {
       edit: editConfig('rref-lib', (value) => { value.include = ['src/a.ts']; }),
       changed: { tsconfig: { 'packages/rref-lib/tsconfig.json': ABSENT_KIND }, tsResolve: { 'packages/rref-lib/tsconfig.json': ABSENT_KIND, 'packages/rref-app/tsconfig.json': ['referencedSource'] } },
     }] },
+    builtin: { kind: 'builtin', cases: [{
+      name: 'the running Node stops calling an unresolved import a built-in module',
+      demand: 'both',
+      mutation: { kind: 'builtin', specifier: 'fs', answer: false },
+      changed: { tsResolve: { 'packages/rbuiltin-app/tsconfig.json': ['builtin'] } },
+    }] },
+    tsVersion: { kind: 'tsVersion', cases: [OTHER_TS_VERSION] },
     config: { kind: 'config', cases: [{
       name: '`paths` changed: the subject\'s own config is its anchor, so it never replays a `config` call',
       demand: 'both',
@@ -733,6 +783,8 @@ export async function runStage(input: RunInput): Promise<RunResult> {
   seamState.blank = input.blank === undefined ? undefined : { reduce: input.blank.step, kinds: input.blank.kinds };
   seamState.moved.clear();
   const countersBefore = readWorkCounters();
+  seamState.version = mutated.tsVersion === undefined ? undefined : () => mutated.tsVersion as string;
+  seamState.builtin = (specifier) => mutated.builtins[specifier];
   seamState.links = (table) => mutate({ ...BASE_STATE, facts: { ...BASE_STATE.facts, links: table } }, input.mutation).facts.links;
   seamState.workspace = (answer) => mutate({ ...BASE_STATE, workspace: answer }, input.mutation).workspace ?? answer;
   try {
@@ -740,7 +792,7 @@ export async function runStage(input: RunInput): Promise<RunResult> {
     const realized = paths.map((path) => ({ path, text: input.files[path] ?? '' }));
     const limits = limitsOf(mutated);
     const config = projectConfigOf(input.files);
-    const parse = (job: TsconfigJobRequest): Promise<TsconfigJobAnswer> => Promise.resolve(parseTsconfigs(facade, { ...job, limits }));
+    const parse = (job: TsconfigJobInput): Promise<TsconfigJobAnswer> => Promise.resolve(parseTsconfigs(facade, { ...job, limits }));
     const built = stageInput(realized, {
       demand: DEMANDS[input.demand],
       ...(input.store === undefined ? {} : { store: input.store }),
@@ -761,6 +813,8 @@ export async function runStage(input: RunInput): Promise<RunResult> {
     seamState.blank = undefined;
     seamState.links = undefined;
     seamState.workspace = undefined;
+    seamState.version = undefined;
+    seamState.builtin = undefined;
   }
 }
 

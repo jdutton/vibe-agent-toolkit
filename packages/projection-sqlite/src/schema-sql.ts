@@ -92,9 +92,6 @@ const SQLITE_TYPES: Readonly<Record<ProjectionColumnKind, string>> = {
  * declaration and checked once at load: a renamed column fails here, naming
  * itself, rather than at the first statement on a user's store.
  *
- * @param table - The declared table
- * @param name - The column the statements here bind
- * @returns `name`
  * @throws TypeError When the declaration has no such column
  */
 function declaredColumn(table: BookkeepingTable, name: string): string {
@@ -193,9 +190,6 @@ export const REDUCE_LEDGER_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.
  * from nothing else: the declaration is what the shape digest hashes, so a
  * column edited there moves the store's directory and changes this DDL together.
  * Every column is `NOT NULL`.
- *
- * @param table - A bookkeeping table's declaration
- * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
  */
 export function createBookkeepingTableSql(table: BookkeepingTable): string {
   const definitions = table.columns.map((column) => `${quoteIdentifier(column.name)} ${column.type} NOT NULL`);
@@ -204,12 +198,7 @@ export function createBookkeepingTableSql(table: BookkeepingTable): string {
 }
 
 
-/**
- * The `CREATE INDEX` statements of one bookkeeping table, from its declaration alone.
- *
- * @param table - A bookkeeping table's declaration
- * @returns One `CREATE INDEX IF NOT EXISTS` per declared index; none for a table declaring none
- */
+/** The `CREATE INDEX` statements of one bookkeeping table, from its declaration alone. */
 export function createBookkeepingIndexSql(table: BookkeepingTable): readonly string[] {
   return (table.indexes ?? []).map((columns) => {
     const name = quoteIdentifier(`${table.name}_${columns.join('_')}`);
@@ -259,21 +248,13 @@ export interface StoredTableSpec extends ProjectionColumnTypeSource {
 /**
  * Every column of a stored table, in order — the extent key first when the
  * table has one.
- *
- * @param spec - A projection table's registry entry
- * @returns The stored column names, in declaration order
  */
 export function storedColumns(spec: StoredTableSpec): readonly string[] {
   const declared = spec.columns;
   return spec.scope === 'extent' ? [...EXTENT_KEY_COLUMNS, ...declared] : declared;
 }
 
-/**
- * The primary key of a stored table — the extent key first when it has one.
- *
- * @param spec - A projection table's registry entry
- * @returns The key column names, in comparison order
- */
+/** The primary key of a stored table — the extent key first when it has one. */
 export function storedPrimaryKey(spec: StoredTableSpec): readonly string[] {
   const declared = spec.primaryKey;
   return spec.scope === 'extent' ? [...EXTENT_KEY_COLUMNS, ...declared] : declared;
@@ -286,8 +267,6 @@ export function storedPrimaryKey(spec: StoredTableSpec): readonly string[] {
  * which turns an encoding bug into an immediate constraint failure rather than
  * a row that reads back with a null where the type promises a value.
  *
- * @param spec - A projection table's registry entry
- * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
  * @throws TypeError When a column's Zod type has no storage representation
  *
  * @example
@@ -312,11 +291,6 @@ export function createTableSql(spec: StoredTableSpec): string {
  * relation's DDL cannot drift from a stored table's — the two differ only in
  * whether an extent key is prepended, and that difference is the caller's.
  *
- * @param name - The table's SQL name
- * @param leading - Column declarations to emit first, already rendered
- * @param source - Where the declared columns and their types come from
- * @param primaryKey - The key columns, in comparison order
- * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
  * @throws TypeError When a column's Zod type has no storage representation
  */
 function createTable(
@@ -353,8 +327,6 @@ function createTable(
  * makes that distinction unstatable rather than merely unstated, and the shared
  * {@link createTable} keeps the column emission single-sourced.
  *
- * @param spec - A derived relation's registry entry
- * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
  * @throws TypeError When a column's Zod type has no storage representation
  *
  * @example
@@ -369,9 +341,6 @@ export function createDerivedTableSql(spec: DerivedTableSpec): string {
  * The `CREATE TABLE` for one row-set table: its declared columns and primary key, no extent key.
  * A row set is a pure function of its bytes and variant, shared by every tree holding the bytes,
  * as a blob fact is; its identity is its own leading key columns (`blob, variant`).
- *
- * @param spec - A row-set table's registry entry
- * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
  */
 export function createRowSetTableSql(spec: RowSetTableEntry): string {
   return createTable(spec.name, [], spec, spec.primaryKey);
@@ -381,9 +350,6 @@ export function createRowSetTableSql(spec: RowSetTableEntry): string {
  * The `CREATE TABLE` for one stored reduce relation: `reduceKey` and `rowOrdinal`, then the derived
  * relation's columns but `root`. Its key is `(reduceKey, rowOrdinal)`: a stored answer's rows in the
  * order the step wrote them.
- *
- * @param spec - A stored reduce relation
- * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
  */
 export function createStoredReduceTableSql(spec: StoredReduceSpec): string {
   return createTable(spec.name, [`${quoteIdentifier(REDUCE_KEY_COLUMN)} TEXT NOT NULL`, `${quoteIdentifier(REDUCE_ORDINAL_COLUMN)} INTEGER NOT NULL`], spec, spec.primaryKey);
@@ -392,63 +358,35 @@ export function createStoredReduceTableSql(spec: StoredReduceSpec): string {
 /**
  * The `INSERT` for one stored reduce relation, one placeholder per column: `reduceKey`, `rowOrdinal`,
  * then the relation's own.
- *
- * @param spec - A stored reduce relation
- * @returns An `INSERT INTO … VALUES (?, …)` statement
  */
 export function insertStoredReduceSql(spec: StoredReduceSpec): string {
   return insertInto(spec.name, [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN, ...spec.columns]);
 }
 
-/**
- * The `SELECT` of one stored answer's rows of one relation, the relation's own columns, in stored order.
- *
- * @param spec - A stored reduce relation
- * @returns A `SELECT … WHERE reduceKey = ? ORDER BY rowOrdinal` statement
- */
+/** The `SELECT` of one stored answer's rows of one relation, the relation's own columns, in stored order. */
 export function selectStoredReduceSql(spec: StoredReduceSpec): string {
   const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
   return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ? ORDER BY ${quoteIdentifier(REDUCE_ORDINAL_COLUMN)}`;
 }
 
-/**
- * The `DELETE` of one stored answer's rows of one relation.
- *
- * @param spec - A stored reduce relation
- * @returns A `DELETE … WHERE reduceKey = ?` statement
- */
+/** The `DELETE` of one stored answer's rows of one relation. */
 export function deleteStoredReduceSql(spec: StoredReduceSpec): string {
   return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ?`;
 }
 
-/**
- * The `INSERT` for one row-set table, one placeholder per declared column.
- *
- * @param spec - A row-set table's registry entry
- * @returns An `INSERT INTO … VALUES (?, …)` statement
- */
+/** The `INSERT` for one row-set table, one placeholder per declared column. */
 export function insertRowSetSql(spec: RowSetTableEntry): string {
   return insertInto(spec.name, spec.columns);
 }
 
-/**
- * The `SELECT` of one row set's rows of one table, every declared column, in primary-key order.
- *
- * @param spec - A row-set table's registry entry
- * @returns A `SELECT … WHERE blob = ? AND variant = ? ORDER BY <key>` statement, bound as `(blob, variant)`
- */
+/** The `SELECT` of one row set's rows of one table, every declared column, in primary-key order. */
 export function selectRowSetSql(spec: RowSetTableEntry): string {
   const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
   const order = spec.primaryKey.map((column) => quoteIdentifier(column)).join(', ');
   return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${rowSetPredicate(spec)} ORDER BY ${order}`;
 }
 
-/**
- * The `DELETE` of one row set's rows of one table: what a replace clears and an eviction reclaims.
- *
- * @param spec - A row-set table's registry entry
- * @returns A `DELETE … WHERE blob = ? AND variant = ?` statement, bound as `(blob, variant)`
- */
+/** The `DELETE` of one row set's rows of one table: what a replace clears and an eviction reclaims. */
 export function deleteRowSetSql(spec: RowSetTableEntry): string {
   return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${rowSetPredicate(spec)}`;
 }
@@ -458,8 +396,6 @@ export function deleteRowSetSql(spec: RowSetTableEntry): string {
  * `variant` (the registry declares every row-set key to start with them; the instance is the
  * table's own). A prefix of the primary key, so each statement over it is a key-range read.
  *
- * @param spec - A row-set table's registry entry
- * @returns The content-key column and the variant column
  * @throws TypeError When the table's key does not start with two columns
  */
 function rowSetIdColumns(spec: RowSetTableEntry): readonly [blob: string, variant: string] {
@@ -470,22 +406,12 @@ function rowSetIdColumns(spec: RowSetTableEntry): readonly [blob: string, varian
   return [blob, variant];
 }
 
-/**
- * `blob = ? AND variant = ?` for one row-set table.
- *
- * @param spec - A row-set table's registry entry
- * @returns The predicate, bound as `(blob, variant)`
- */
+/** `blob = ? AND variant = ?` for one row-set table. */
 function rowSetPredicate(spec: RowSetTableEntry): string {
   return rowSetIdColumns(spec).map((column) => `${quoteIdentifier(column)} = ?`).join(' AND ');
 }
 
-/**
- * The `INSERT` for one relation a lens produces.
- *
- * @param spec - A derived relation's registry entry
- * @returns An `INSERT INTO … VALUES (?, …)` statement
- */
+/** The `INSERT` for one relation a lens produces. */
 export function insertDerivedSql(spec: DerivedTableSpec): string {
   return insertInto(spec.name, spec.columns);
 }
@@ -497,8 +423,6 @@ export function insertDerivedSql(spec: DerivedTableSpec): string {
  * registry's, and binding an array in that same order means the two orders
  * cannot drift the way a name-to-value map lets them.
  *
- * @param spec - A projection table's registry entry
- * @returns An `INSERT INTO … VALUES (?, …)` statement
  *
  * @example
  * insertSql(PROJECTION_TABLES.roots);
@@ -508,13 +432,7 @@ export function insertSql(spec: StoredTableSpec): string {
   return insertInto(spec.name, storedColumns(spec));
 }
 
-/**
- * The `INSERT` for a named table over a named column list.
- *
- * @param name - The table's SQL name
- * @param columns - Its columns, in binding order
- * @returns An `INSERT INTO … VALUES (?, …)` statement
- */
+/** The `INSERT` for a named table over a named column list. */
 function insertInto(name: string, columns: readonly string[]): string {
   const placeholders = columns.map(() => '?').join(', ');
   const names = columns.map((column) => quoteIdentifier(column)).join(', ');
@@ -527,9 +445,6 @@ function insertInto(name: string, columns: readonly string[]): string {
  * The column list is the registry's declared columns only — the extent key is
  * in the `WHERE`, so re-selecting it would hand every row two columns the row
  * schema does not declare.
- *
- * @param spec - An extent-scoped table's registry entry
- * @returns A `SELECT … WHERE rootId = ? AND treeHash = ?` statement
  */
 export function selectExtentSql(spec: StoredTableSpec): string {
   const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
@@ -545,8 +460,6 @@ export function selectExtentSql(spec: StoredTableSpec): string {
  * filesystem extent would delete the skill extents `vat inventory` wrote against
  * the same tree. Bound as `(rootId, treeHash, contextId)`.
  *
- * @param spec - An extent-scoped table's registry entry, with a context column
- * @returns A `DELETE … WHERE rootId = ? AND treeHash = ? AND <context> = ?` statement
  * @throws TypeError When the table has no context column to partition on
  */
 export function deleteExtentContextSql(spec: StoredTableSpec): string {
@@ -574,9 +487,6 @@ export function deleteExtentContextSql(spec: StoredTableSpec): string {
  * Bound as `(rootId, treeHash)`, which is a prefix of the table's own primary
  * key, so this is a key range rather than a scan — the same index
  * {@link selectExtentSql} reads through.
- *
- * @param spec - An extent-scoped table's registry entry
- * @returns A `DELETE … WHERE rootId = ? AND treeHash = ?` statement
  */
 export function deleteExtentSql(spec: StoredTableSpec): string {
   return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${extentKeyPredicate()}`;
@@ -597,9 +507,6 @@ export function deleteExtentSql(spec: StoredTableSpec): string {
  * for exactly the rows a conflict clause also cannot dedup (see this module's
  * header) — and the row would insert a second time, silently, on every write.
  * `IS` is SQLite's null-safe comparison and behaves as `=` elsewhere.
- *
- * @param spec - An extent-scoped table's registry entry
- * @returns A `DELETE … WHERE rootId IS ? AND treeHash IS ? AND <key…> IS ?` statement
  */
 export function deleteRowByKeySql(spec: StoredTableSpec): string {
   const predicate = storedPrimaryKey(spec)
@@ -611,9 +518,6 @@ export function deleteRowByKeySql(spec: StoredTableSpec): string {
 /**
  * The `SELECT` that reads one blob-scoped table back for a set of content keys.
  *
- * @param spec - A blob-scoped table's registry entry
- * @param keyCount - How many content keys the statement should accept
- * @returns A `SELECT … WHERE <key column> IN (?, …)` statement
  * @throws RangeError When `keyCount` is not a positive integer — an `IN ()` with
  *   no members is a SQLite syntax error, so an empty batch must be skipped by
  *   the caller rather than compiled into a statement that cannot parse
@@ -628,11 +532,6 @@ export function selectBlobFactsSql(spec: StoredTableSpec, keyCount: number): str
  * keeping only the rows whose `column` holds one of `valueCount` bound values
  * (bound after the keys).
  *
- * @param spec - A blob-scoped table's registry entry
- * @param keyCount - How many content keys the statement should accept
- * @param column - The column the values filter on
- * @param valueCount - How many values the statement should accept
- * @returns A `SELECT … WHERE <key column> IN (?, …) AND <column> IN (?, …)` statement
  * @throws RangeError When `keyCount` or `valueCount` is not a positive integer
  */
 export function selectBlobFactsWhereSql(spec: StoredTableSpec, keyCount: number, column: string, valueCount: number): string {
@@ -646,9 +545,6 @@ export function selectBlobFactsWhereSql(spec: StoredTableSpec, keyCount: number,
 /**
  * The `DELETE` that removes one blob-scoped table's rows for a set of content keys.
  *
- * @param spec - A blob-scoped table's registry entry
- * @param keyCount - How many content keys the statement should accept
- * @returns A `DELETE … WHERE <key column> IN (?, …)` statement
  * @throws RangeError When `keyCount` is not a positive integer
  */
 export function deleteBlobFactsSql(spec: StoredTableSpec, keyCount: number): string {
@@ -660,8 +556,6 @@ export function deleteBlobFactsSql(spec: StoredTableSpec, keyCount: number): str
  * `(blob, partition)` pair — what a write clears in a table whose rows are
  * derived per pair, so a run that did not derive a pair leaves it alone.
  *
- * @param spec - A blob-scoped table's registry entry, declaring `partitionColumn`
- * @returns A `DELETE … WHERE <key column> = ? AND <partition column> = ?` statement
  * @throws TypeError When the table declares no partition column
  */
 export function deleteBlobPartitionSql(spec: StoredTableSpec): string {
@@ -674,8 +568,6 @@ export function deleteBlobPartitionSql(spec: StoredTableSpec): string {
  * before {@link deleteBlobPartitionSql} clears the pair, so the key's recorded
  * bytes lose exactly what the delete takes. A prefix of the table's primary key.
  *
- * @param spec - A blob-scoped table's registry entry, declaring `partitionColumn`
- * @returns A `SELECT … WHERE <key column> = ? AND <partition column> = ?` statement
  * @throws TypeError When the table declares no partition column
  */
 export function selectBlobPartitionSql(spec: StoredTableSpec): string {
@@ -686,8 +578,6 @@ export function selectBlobPartitionSql(spec: StoredTableSpec): string {
 /**
  * `<key column> = ? AND <partition column> = ?` for a partitioned blob table.
  *
- * @param spec - A blob-scoped table's registry entry
- * @returns The predicate, bound as `(blob, partition)`
  * @throws TypeError When the table declares no partition column
  */
 function blobPartitionPredicate(spec: StoredTableSpec): string {
@@ -704,8 +594,6 @@ function blobPartitionPredicate(spec: StoredTableSpec): string {
  * itself and `blob` on the three that hang off it — so it is read from the
  * registry rather than named here, and a renamed column moves this with it.
  *
- * @param spec - A blob-scoped table's registry entry
- * @returns The content-key column's name
  * @throws TypeError When the table declares no primary key at all
  */
 export function blobKeyColumn(spec: StoredTableSpec): string {
@@ -726,7 +614,6 @@ export function blobKeyColumn(spec: StoredTableSpec): string {
  * {@link EXTENT_KEY_COLUMNS}). A new table taking one of these names
  * should fail here, saying so.
  *
- * @param spec - An extent-scoped table's registry entry
  * @throws TypeError When a declared column collides with an extent key column
  */
 function assertNoKeyColumnClash(spec: StoredTableSpec): void {
@@ -746,9 +633,6 @@ function extentKeyPredicate(): string {
 /**
  * `<key column> IN (?, …)` for a blob-scoped table.
  *
- * @param spec - A blob-scoped table's registry entry
- * @param keyCount - How many placeholders to emit
- * @returns The predicate
  * @throws RangeError When `keyCount` is not a positive integer
  */
 function blobKeyPredicate(spec: StoredTableSpec, keyCount: number): string {
@@ -758,9 +642,6 @@ function blobKeyPredicate(spec: StoredTableSpec, keyCount: number): string {
 /**
  * `<column> IN (?, …)` over content keys.
  *
- * @param column - The column holding a content key
- * @param keyCount - How many placeholders to emit
- * @returns The predicate
  * @throws RangeError When `keyCount` is not a positive integer
  */
 function contentKeyInPredicate(column: string, keyCount: number): string {
@@ -775,8 +656,6 @@ function contentKeyInPredicate(column: string, keyCount: number): string {
  * The `SELECT` of which of a set of content keys the blob ledger
  * ({@link BLOB_KEYS_TABLE}) tracks: a read's presence, never a decoded row.
  *
- * @param keyCount - How many content keys the statement should accept
- * @returns A `SELECT <key> FROM blob_keys WHERE <key> IN (?, …)` statement
  * @throws RangeError When `keyCount` is not a positive integer
  */
 export function selectBlobKeysPresentSql(keyCount: number): string {
@@ -799,9 +678,6 @@ export function selectBlobKeysPresentSql(keyCount: number): string {
  * write's own. The running sum only grows, so the kept members are exactly a newest prefix: one
  * cut, never a knapsack. One pass over the ledger, never over the stored rows.
  *
- * @param ledger - The tier's ledger declaration
- * @param identity - The ledger columns naming one member, in the order each held tuple lists them
- * @returns The statement; each result row carries the identity columns
  * @throws TypeError When the ledger declares no such identity column
  */
 export function tierPastBudgetSql(ledger: BookkeepingTable, identity: readonly string[]): string {
@@ -854,8 +730,6 @@ export interface QueryableRelation {
  * what hydration can create, and a statement naming anything else (`SELECT * FROM extents`)
  * refuses at preflight rather than after a population. Each spec's `kind` decides its DDL, as the
  * planner reads it too.
- *
- * @returns The relations, stored tables first, each registry in declaration order
  */
 export function queryableSpecs(): readonly QueryableRelation[] {
   return queryableRelationSpecs().map((spec): QueryableRelation => {

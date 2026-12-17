@@ -13,16 +13,17 @@
 
 import { countWork, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { callsDigest, decodeCalls, firstChangedCall, type CallAnswer, type CallAnswers, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
+import { ROOT_DEPENDENCE_ORDER } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import type { ZodType } from 'zod';
 
-import type { RootlessRow, RootlessRows } from '../schemas/stored-reduce.js';
+import type { RootDependence, SubjectOutcome } from '../schemas/reduce-outcomes.js';
+import type { RootlessRows } from '../schemas/stored-reduce.js';
 
 import { reduceSubjectText, type ReduceCandidate, type ReduceName, type ReduceSubjectId, type ReduceWrite } from './store.js';
 import type { StoreReads } from './stored-reads.js';
-import type { RootDependence } from './subject-handle.js';
 
 /** Why a subject was computed: it had no stored answer, a call changed, it depends on the root, or the store is off. */
-export type RecomputeReason = 'absent' | 'changed' | 'rootDependent' | 'storeOff';
+export type RecomputeReason = Exclude<SubjectOutcome, 'served'>;
 
 /** The answers a reduce is validated against, for one root. */
 export interface ReduceAnswers<Kind extends string> {
@@ -56,16 +57,7 @@ interface ServedReduce<Doc> {
  */
 export type SubjectOutcomes = ReadonlyMap<string, 'served' | RecomputeReason>;
 
-/**
- * One relation part of a run's derived rows: a stored subject's rows copied inside SQLite, or rows
- * in hand. Parts are ordered by (root, subject) with a null subject first; a null subject is the
- * skew rows.
- */
-export type ReducedPart =
-  | { readonly root: string; readonly subject: string; readonly from: 'store'; readonly key: string }
-  | { readonly root: string; readonly subject: string | null; readonly from: 'rows'; readonly rows: readonly RootlessRow[] };
-
-/** The most candidates one subject keeps and one lookup reads: the newest eight. */
+/** The most candidates one lookup reads: the newest eight of a subject. The writer never prunes; only the tier's budget evicts. */
 const REDUCE_CANDIDATE_LIMIT = 8;
 
 /** What {@link serveReduce} reads. */
@@ -94,11 +86,6 @@ interface Replayable<Kind extends string, Doc> {
 /**
  * The key a computed answer is stored under: 128-bit base64url sha256 over `[reduce, subject,
  * callsDigest]`. Equal keys are the same answer, so a second writer inserts nothing and re-stamps.
- *
- * @param reduce - The reduce
- * @param subject - The subject
- * @param calls - The subject's recorded calls, encoded
- * @returns The key
  */
 function reduceKeyOf(reduce: ReduceName, subject: string, calls: string): string {
   return callsDigest(JSON.stringify([reduce, subject, callsDigest(calls)]));
@@ -147,8 +134,6 @@ function countingAnswers<Kind extends string>(kinds: readonly Kind[], answers: C
 /**
  * Serve what a stored answer still answers, for one root.
  *
- * @param input - The step, its subjects, the root's answers, and the reader
- * @returns Served subjects and the reason each other one was missed
  * @throws A `StoreTierReadError` when the store's lookup rejects
  */
 export async function serveReduce<Kind extends string, Doc>(input: ServeReduceInput<Kind, Doc>): Promise<ServedReduce<Doc>> {
@@ -197,9 +182,6 @@ export type WriteScanFactory = (root: { readonly id: string; readonly path: stri
 /** How many of a subject's distinct outside paths the report names. */
 const OUTSIDE_ASKED_SHOWN = 20;
 
-/** One subject's outcome, as the dump and `reduces` report it. */
-export type SubjectOutcome = 'served' | RecomputeReason;
-
 /** One reported subject of one root's step. */
 interface SubjectReport {
   readonly subject: string;
@@ -236,14 +218,7 @@ export interface ReduceStage {
   readonly held: Set<string>;
 }
 
-/**
- * A run's reduce tier.
- *
- * @param options - The reader (omit it for store off) and how a root's write scan is made
- * @param options.reads - The run's reads of its store
- * @param options.scanFor - How a root's write scan is made
- * @returns The stage, empty
- */
+/** A run's reduce tier. */
 export function reduceStageOf(options: { readonly reads?: StoreReads | undefined; readonly scanFor?: WriteScanFactory | undefined } = {}): ReduceStage {
   return {
     reads: options.reads,
@@ -262,9 +237,6 @@ const DEPENDENCE_COUNTER = {
   'absolute-in-write': 'absoluteInWrite',
 } as const satisfies Readonly<Record<RootDependence, string>>;
 
-/** The order reasons are reported in: the first one is the one counted. */
-const DEPENDENCE_ORDER: readonly RootDependence[] = ['output', 'outside-question', 'absolute-in-write'];
-
 /** What a step knows of one demanded subject once it is served or computed. */
 export interface SettledSubject {
   readonly subject: string;
@@ -282,19 +254,13 @@ export interface SettledSubject {
 /**
  * Report one root's subjects: each one's outcome by `<root>:<subject>` on the stage, the report the
  * dump reads, and the step's counters.
- *
- * @param stage - The run's tier
- * @param reduce - The step
- * @param root - The root id
- * @param subjects - Every demanded subject of the root, settled
- * @returns The root's outcomes, for the step's own answer
  */
 export function reportSubjects(stage: ReduceStage, reduce: ReduceName, root: string, subjects: readonly SettledSubject[]): Map<string, SubjectOutcome> {
   const outcomes = new Map<string, SubjectOutcome>();
   const reports: SubjectReport[] = [];
   const tally = { served: 0, recomputed: 0, reasons: new Map<string, number>(), dependence: new Map<string, number>() };
   for (const settled of subjects) {
-    const first = DEPENDENCE_ORDER.find((reason) => settled.rootDependent.includes(reason)) ?? null;
+    const first = ROOT_DEPENDENCE_ORDER.find((reason) => settled.rootDependent.includes(reason)) ?? null;
     const outcome = outcomeOfSettled(settled, first);
     outcomes.set(`${root}:${settled.subject}`, outcome);
     stage.outcomes[reduce].set(`${root}:${settled.subject}`, outcome);
@@ -355,11 +321,6 @@ interface ComputedAnswer {
 /**
  * Decide whether a computed answer is filed: with the store on, scan it for the root's own location
  * (a hit makes it root-dependent, `absolute-in-write`), and queue its write when nothing makes it so.
- *
- * @param stage - The run's tier
- * @param scan - The root's scan, undefined with the store off
- * @param answer - The computed answer
- * @returns Every reason the answer depends on the root, the scan's included
  */
 export function fileComputed(stage: ReduceStage, scan: WriteScan | undefined, answer: ComputedAnswer): readonly RootDependence[] {
   if (stage.reads === undefined) return answer.rootDependent;
@@ -373,13 +334,14 @@ export function fileComputed(stage: ReduceStage, scan: WriteScan | undefined, an
 }
 
 /**
- * File the run's computed answers in one write, holding every key served or written this run.
+ * File the run's computed answers in one write, holding every key served or written this run. A run
+ * that served every subject writes nothing, and still re-stamps the keys it served, so a live set
+ * served every run is never the oldest in the ledger when another run's write evicts past the budget.
  *
- * @param stage - The run's tier
  * @throws Whatever the store's write throws
  */
 export async function flushReduces(stage: ReduceStage): Promise<void> {
-  if (stage.reads === undefined || stage.writes.length === 0) return;
+  if (stage.reads === undefined || (stage.writes.length === 0 && stage.held.size === 0)) return;
   await stage.reads.writeReduceSubjects(stage.writes, [...stage.held]);
 }
 
@@ -388,10 +350,6 @@ export async function flushReduces(stage: ReduceStage): Promise<void> {
  * {@link ROOT_RELATIVE_PATH_FIELDS} names the root-relative ones. A path option goes under
  * `document.options`, so a rooted value there is a hit; every other option, and every verbatim
  * user-text field, is only read as a prefix of the root's own location.
- *
- * @param item - The answer
- * @param pathOptions - The names of the options TypeScript declares as paths
- * @returns The fields, lazily
  */
 export function* scanFieldsOf(item: WriteScanItem, pathOptions: ReadonlySet<string>): Generator<{ readonly field: string; readonly value: unknown }> {
   const document = item.document as Readonly<Record<string, unknown>>;

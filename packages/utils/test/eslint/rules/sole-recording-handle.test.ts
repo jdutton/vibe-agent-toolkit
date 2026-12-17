@@ -6,8 +6,9 @@
  * - `secondParameter`: a second parameter (a side channel the recording cannot see);
  * - `noHandle`: no parameter at all, so nothing is on the record;
  * - `plainParameter`: a default, rest or destructured parameter (the handle is one plain name);
- * - `stateReference`: a module-level `let`, `const` object, `Map` or class instance, reached
- *   directly or through a helper in the module;
+ * - `stateReference`: a module-level `let`, `const` object, `Map` or class instance, a class with a
+ *   static member, reached directly or through a helper in the module (a class without static
+ *   members is a helper: its methods are examined like any function's);
  * - `bannedGlobal`: `globalThis`, `process`, `Date`, `Math.random`;
  * - `dynamicImport`: `import()` inside the function or a helper it calls;
  * - `missingFunction`: a configured name the file does not define, so a rename cannot switch the
@@ -43,6 +44,8 @@ const CASES: RuleCases = {
     { code: 'class Holder { value = 1 }\nexport function subject(handle: Holder): number { return 1; }', filename: FILE, options },
     // A module-level mutable thing the function never reaches is not its state.
     { code: 'let counter = 0;\nexport function bump() { counter++; }\nexport function subject(handle) { return handle.subject; }', filename: FILE, options },
+    // A module-level class with no static state, made and used inside the subject, is a helper: its methods hold to the same test.
+    { code: 'class Walk { #handle; constructor(handle) { this.#handle = handle; } run() { return this.#handle.subject; } }\nexport function subject(handle) { return new Walk(handle).run(); }', filename: FILE, options },
     // A file the option names no function for holds nothing to check.
     { code: 'export function anything(a, b = 1, ...rest) { return process.env; }', filename: FILE, options: [{ functions: [] }] },
   ],
@@ -60,6 +63,12 @@ const CASES: RuleCases = {
     { code: 'class Holder {}\nconst held = new Holder();\nexport function subject(handle) { return held; }', filename: FILE, options, errors: reports('stateReference') },
     { code: 'class Holder { static value = 1 }\nexport function subject(handle) { return Holder.value; }', filename: FILE, options, errors: reports('stateReference') },
     { code: 'const re = /a/g;\nexport function subject(handle) { return re.test(handle.subject); }', filename: FILE, options, errors: reports('stateReference') },
+    // A class the subject makes is examined: a method that reaches module state is reported where it does.
+    { code: 'const memo = new Map();\nclass Walk { run() { return memo.size; } }\nexport function subject(handle) { return new Walk().run(); }', filename: FILE, options, errors: reports('stateReference') },
+    { code: 'class Walk { run() { return process.env; } }\nexport function subject(handle) { return new Walk().run(); }', filename: FILE, options, errors: reports('bannedGlobal') },
+    // A static field or block is state shared by every subject.
+    { code: 'class Walk { static seen = 0; run() { return 1; } }\nexport function subject(handle) { return new Walk().run(); }', filename: FILE, options, errors: reports('stateReference') },
+    { code: 'class Walk { static { globalThis.x = 1; } run() { return 1; } }\nexport function subject(handle) { return new Walk().run(); }', filename: FILE, options, errors: reports('stateReference') },
     // A nested function inside the subject reaches the same state.
     { code: 'let seen = 0;\nexport function subject(handle) { return () => seen; }', filename: FILE, options, errors: reports('stateReference') },
     { code: 'export function subject(handle) { return globalThis.thing; }', filename: FILE, options, errors: reports('bannedGlobal') },

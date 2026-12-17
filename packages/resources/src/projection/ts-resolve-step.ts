@@ -15,8 +15,8 @@
  * The subjects are the tsconfig step's documents for one root, in demanded order. Each one is
  * computed by `resolveConfigSubject` (`ts-resolve-subject.ts`) over a recording handle; this step
  * builds each root's inputs, loops the subjects in root and config order, counts what each counted,
- * and turns the first one that could not finish into the step's refusal. A subject's rows are kept
- * as a part (`ReducedPart`) of each relation, and published sorted by the relation's key.
+ * and turns the first one that could not finish into the step's refusal. The rows are published sorted
+ * by each relation's key.
  *
  * ## What it reads
  *
@@ -47,6 +47,7 @@ import type { GitContentRow } from '../schemas/projection-git-content.js';
 import type { TsImportConditionRow, TsImportTargetRow, TsProgramFileRow } from '../schemas/projection-ts-resolve.js';
 import type { TsRouteRow } from '../schemas/projection-ts.js';
 import type { TsconfigClosureRow } from '../schemas/projection-tsconfig.js';
+import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import { ResolveDocumentSchema, type ResolveDocument, type ResolveOutcome, type RootlessRows } from '../schemas/stored-reduce.js';
 import { tsFacadeOver, type TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
@@ -64,14 +65,13 @@ import {
   scanFieldsOf,
   serveReduce,
   type RecomputeReason,
-  type ReducedPart,
   type ReduceAnswers,
   type ReduceStage,
   type SettledSubject,
   type WriteScanFactory,
 } from './stored-reduce.js';
-import type { ResolveCall, ResolveRun, RootDependence, WorkspaceRows } from './subject-handle.js';
-import { leavesRootWithoutTypeScript, rootEdgeOf, type SyntheticPaths } from './synthetic-root.js';
+import type { ResolveCall, ResolveRun, WorkspaceRows } from './subject-handle.js';
+import { leavesRootWithoutTypeScript, rootEdgeOf } from './synthetic-root.js';
 import { resolveAnswersOf, resolveHandleOf, resolveRunStateOf, type ResolveRunState } from './ts-resolve-answers.js';
 import { resolveConfigSubject } from './ts-resolve-subject.js';
 import { missingResolveInternal } from './ts-stand-ins.js';
@@ -79,13 +79,12 @@ import { tsVariantOf } from './ts-variant.js';
 import { versionSkewRows } from './ts-version-skew.js';
 import { pathOptionNames } from './tsconfig-options.js';
 import type { TsconfigAnswer, TsconfigRefusal } from './tsconfig-step.js';
-import { inNodeModules, NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
+import { inNodeModules, isHeldPackageJson, isPackageJsonPath, NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
 import type { WorkspaceAnswer } from './workspace-packages.js';
 
 /** How a refusal of a missing internal names this step. */
 const CALLER = 'the TypeScript resolve step';
 
-const PACKAGE_JSON = 'package.json';
 
 /** Joins a key's parts: a NUL, which no path or config name holds. */
 const KEY_SEPARATOR = String.fromCodePoint(0);
@@ -116,8 +115,6 @@ export type TsResolveAnswer =
     readonly outcome: 'rows';
     readonly typescript: string;
     readonly rows: TsResolveRows;
-    /** The three relations' rows as parts, by relation name: each subject's rows, and the skew rows under a null subject. */
-    readonly parts: Readonly<Record<string, readonly ReducedPart[]>>;
   }
   | { readonly outcome: 'refused'; readonly typescript: string | null; readonly refusal: TsconfigRefusal };
 
@@ -158,15 +155,14 @@ class Refused extends VatError {
 /** An absent answer of the handle. */
 type Absent = Extract<DeclaredAnswer<never>, { state: 'absent' }>;
 
-/** One root's subjects' rows, rooted and sorted, and the parts they make. */
+/** One root's subjects' rows, rooted and sorted. */
 interface RootRows {
   readonly targets: TsImportTargetRow[];
   readonly programFiles: TsProgramFileRow[];
   readonly conditions: TsImportConditionRow[];
-  readonly parts: Record<string, ReducedPart[]>;
 }
 
-/** The relation names a part is kept under. */
+/** The relation names a stored answer files its rows under. */
 const TARGETS = 'ts_import_targets';
 const PROGRAM_FILES = 'ts_program_files';
 const CONDITIONS = 'ts_import_conditions';
@@ -207,9 +203,9 @@ export async function resolveTsImports(input: TsResolveInput): Promise<TsResolve
   }
 }
 
-/** @returns Every root's rows and parts, each relation sorted by its key */
+/** @returns Every root's rows, each relation sorted by its key */
 async function resolveRoots(input: TsResolveInput, tsconfig: Extract<TsconfigAnswer, { outcome: 'rows' }>, facadeOf: () => Promise<TsFacade>): Promise<TsResolveAnswer> {
-  const all: RootRows = { targets: [], programFiles: [], conditions: [], parts: { [TARGETS]: [], [PROGRAM_FILES]: [], [CONDITIONS]: [] } };
+  const all: RootRows = { targets: [], programFiles: [], conditions: [] };
   const closure = tsconfig.rows.closure;
   const workspace = input.workspace?.outcome === 'rows' ? input.workspace : undefined;
   const stage = input.reduce ?? reduceStageOf();
@@ -219,7 +215,6 @@ async function resolveRoots(input: TsResolveInput, tsconfig: Extract<TsconfigAns
     appendAll(all.targets, rows.targets);
     appendAll(all.programFiles, rows.programFiles);
     appendAll(all.conditions, rows.conditions);
-    for (const name of Object.keys(all.parts)) appendAll(all.parts[name] ?? [], rows.parts[name] ?? []);
   }
   return {
     outcome: 'rows',
@@ -229,7 +224,6 @@ async function resolveRoots(input: TsResolveInput, tsconfig: Extract<TsconfigAns
       programFiles: all.programFiles.toSorted(compareRows(DERIVED_TABLES.tsProgramFiles)),
       conditions: all.conditions.toSorted(compareRows(DERIVED_TABLES.tsImportConditions)),
     },
-    parts: all.parts,
   };
 }
 
@@ -266,32 +260,11 @@ const RESOLVE_RELATIONS = [TARGETS, PROGRAM_FILES, CONDITIONS] as const;
 /** The calls a resolve subject records, by kind: a kind added without an entry here does not compile. */
 const RESOLVE_KINDS_RECORD = {
   contentPath: true, fileExists: true, directoryExists: true, realpath: true, caseRule: true,
-  packageText: true, facts: true, output: true, underOutput: true, member: true, linkVisible: true, config: true, referencedSource: true,
+  packageText: true, facts: true, output: true, underOutput: true, member: true, linkVisible: true, config: true, referencedSource: true, builtin: true, tsVersion: true,
 } as const satisfies Readonly<Record<ResolveCall, true>>;
 
 /** @returns The kinds a stored resolve subject's calls may hold */
 const RESOLVE_KINDS = Object.keys(RESOLVE_KINDS_RECORD) as readonly ResolveCall[];
-
-/** The one member of `SyntheticPaths` the run state reads; any other is a defect of the caller. */
-const STATE_PATHS = new Proxy({ leavesRoot: leavesRootWithoutTypeScript }, {
-  get(target, member) {
-    if (member === 'leavesRoot') return target.leavesRoot;
-    throw new Error(`The resolve run state read '${String(member)}' of the path rules, which it answers without TypeScript.`);
-  },
-}) as unknown as SyntheticPaths;
-
-/** @returns A row without its `root` column */
-function withoutRoot(row: { readonly root: string }): Readonly<Record<string, unknown>> {
-  const rest: Record<string, unknown> = { ...row };
-  delete rest['root'];
-  return rest;
-}
-
-/** @returns The order parts are filed in: the skew rows (no subject) first, then each subject by code units */
-function comparePartSubjects(left: ReducedPart, right: ReducedPart): number {
-  if (left.subject === null || right.subject === null) return Number(left.subject !== null) - Number(right.subject !== null);
-  return compareCodeUnits(left.subject, right.subject);
-}
 
 /** One computed subject: what it came to, and what that took. */
 interface Computed {
@@ -327,6 +300,8 @@ class RootResolution {
   readonly #input: TsResolveInput;
   readonly #shared: Shared;
   readonly #declared = new Map<string, DeclaredPair>();
+  /** Each subject's anchor: the digest of its tsconfig document's stored text, made once. */
+  readonly #anchors = new Map<string, string>();
   /** The handle over the declared set, rebuilt when the set grows. */
   #reads: { readonly size: number; readonly handle: DeclaredReads } | undefined;
 
@@ -338,18 +313,18 @@ class RootResolution {
   }
 
   /**
-   * @returns The root's rows and parts
+   * @returns The root's rows
    * @throws Refused when a subject reaches a file or a `package.json` with no rows
    */
   async resolve(): Promise<RootRows> {
-    const rows: RootRows = { targets: [], programFiles: [], conditions: [], parts: { [TARGETS]: [], [PROGRAM_FILES]: [], [CONDITIONS]: [] } };
+    const rows: RootRows = { targets: [], programFiles: [], conditions: [] };
     const { workspace, stage } = this.#shared;
     if (workspace !== undefined) this.#addSkew(rows, versionSkewRows(this.#id, workspace.dependencies, vendoredTypeScriptVersion()));
     const answer = this.#shared.tsconfig.perRoot.get(this.#id);
     const subjects = [...answer?.documents.keys() ?? []];
     if (subjects.length === 0) return rows;
     const run = this.#run();
-    const state = resolveRunStateOf(run, STATE_PATHS);
+    const state = resolveRunStateOf(run, leavesRootWithoutTypeScript);
     const served = await this.#serve(run, state, subjects);
     const computed = await this.#computeMissed(run, state, subjects.filter((subject) => !served.served.has(subject)));
     const refusals = await this.#refusalsOf(computed);
@@ -361,15 +336,14 @@ class RootResolution {
       const found = served.served.get(subject);
       if (found !== undefined) {
         if (found.document.outcome !== 'resolved') throw await this.#refusal(subject, found.document);
-        this.#addSubject(rows, subject, storedRows.get(found.key) ?? { [TARGETS]: [], [PROGRAM_FILES]: [], [CONDITIONS]: [] }, found.key);
+        this.#addSubject(rows, storedRows.get(found.key) ?? { [TARGETS]: [], [PROGRAM_FILES]: [], [CONDITIONS]: [] });
         return;
       }
       const result = computed.get(subject)?.result.outcome;
       if (result === undefined) throw new Error(`The resolve step demanded '${subject}' and neither served nor computed it.`);
       if (result.outcome !== 'resolved') throw refusals.get(subject) ?? await this.#refusal(subject, result);
-      this.#addSubject(rows, subject, result.rows);
+      this.#addSubject(rows, result.rows);
     });
-    for (const name of Object.keys(rows.parts)) rows.parts[name]?.sort(comparePartSubjects);
     return rows;
   }
 
@@ -391,6 +365,7 @@ class RootResolution {
       // Grows with the declared set: a stored call may name a path the run no longer lists.
       declaredReads: { read: (pairs, request) => this.#declaredReads().read(pairs, request), identify: (pairs) => this.#declaredReads().identify(pairs) },
       tsRoutes: routes,
+      typescriptVersion: vendoredTypeScriptVersion(),
     };
   }
 
@@ -408,7 +383,7 @@ class RootResolution {
     for (const path of listing.filter((each) => !inNodeModules(each)).toSorted(compareCodeUnits)) {
       const variant = tsVariantOf(path);
       if (variant !== undefined) this.#add({ root: this.#id, path, instance: 'ts', variant });
-      if (path === PACKAGE_JSON || path.endsWith(`/${PACKAGE_JSON}`)) this.#add({ root: this.#id, path, instance: 'data', variant: 'json' });
+      if (isPackageJsonPath(path)) this.#add({ root: this.#id, path, instance: 'data', variant: 'json' });
     }
   }
 
@@ -423,7 +398,7 @@ class RootResolution {
       if (call.kind === 'facts') {
         const variant = routes.get(call.question)?.variant ?? tsVariantOf(call.question);
         if (variant !== undefined) this.#add({ root: this.#id, path: call.question, instance: 'ts', variant });
-      } else if (call.kind === 'packageText' && (call.question === PACKAGE_JSON || call.question.endsWith(`/${PACKAGE_JSON}`)) && !inNodeModules(call.question)) {
+      } else if (call.kind === 'packageText' && isHeldPackageJson(call.question)) {
         this.#add({ root: this.#id, path: call.question, instance: 'data', variant: 'json' });
       }
     }
@@ -439,12 +414,22 @@ class RootResolution {
       reduce: 'tsResolve',
       kinds: RESOLVE_KINDS,
       reads: stage.reads,
-      subjects: lookups.map((subject) => ({ reduce: 'tsResolve', subject, anchor: callsDigest(run.tsconfig.documents.get(subject)?.text ?? '') })),
+      subjects: lookups.map((subject) => ({ reduce: 'tsResolve', subject, anchor: this.#anchorOf(subject) })),
       answers: (subject) => this.#replayAnswers(run, state, subject),
       document: ResolveDocumentSchema,
     });
     for (const each of found.served.values()) stage.held.add(each.key);
     return { served: found.served, missed: new Map([...found.missed, ...dependent.map((subject) => [subject, 'absent' as const] as const)]), validated: found.validated };
+  }
+
+  /** @returns A subject's anchor, its document's text digested the first time it is asked */
+  #anchorOf(subject: string): string {
+    let anchor = this.#anchors.get(subject);
+    if (anchor === undefined) {
+      anchor = callsDigest(this.#shared.tsconfig.perRoot.get(this.#id)?.documents.get(subject)?.text ?? '');
+      this.#anchors.set(subject, anchor);
+    }
+    return anchor;
   }
 
   /** @returns The subject's answers, declaring what its stored calls name before they are identified */
@@ -516,7 +501,7 @@ class RootResolution {
       const rootDependent = retryable ? each.rootDependent : fileComputed(stage, scan, {
         reduce: 'tsResolve',
         subject,
-        anchor: callsDigest(documents.get(subject)?.text ?? ''),
+        anchor: this.#anchorOf(subject),
         calls: each.calls,
         documentText: JSON.stringify(documentOf(each.result.outcome)),
         document: documentOf(each.result.outcome),
@@ -543,8 +528,8 @@ class RootResolution {
     return rows as Map<string, RootlessRows<string>>;
   }
 
-  /** Keep a subject's rows: rooted and sorted for the relations, rootless for the parts (a served subject's part is a copy from the store). */
-  #addSubject(rows: RootRows, subject: string, resolved: RootlessRows<string>, key?: string): void {
+  /** Keep a subject's rows, rooted and sorted. */
+  #addSubject(rows: RootRows, resolved: RootlessRows<string>): void {
     const rooted = <Row extends { readonly root: string }>(name: (typeof RESOLVE_RELATIONS)[number], table: Parameters<typeof compareRows>[0]): Row[] =>
       (resolved[name] ?? []).map((row) => ({ root: this.#id, ...row }) as unknown as Row).toSorted(compareRows(table));
     const targets = rooted<TsImportTargetRow>(TARGETS, DERIVED_TABLES.tsImportTargets);
@@ -553,18 +538,11 @@ class RootResolution {
     appendAll(rows.targets, targets);
     appendAll(rows.programFiles, programFiles);
     appendAll(rows.conditions, conditions);
-    const part = (held: readonly { readonly root: string }[]): ReducedPart => (key === undefined
-      ? { root: this.#id, subject, from: 'rows', rows: held.map(withoutRoot) }
-      : { root: this.#id, subject, from: 'store', key });
-    rows.parts[TARGETS]?.push(part(targets));
-    rows.parts[PROGRAM_FILES]?.push(part(programFiles));
-    rows.parts[CONDITIONS]?.push(part(conditions));
   }
 
-  /** The workspace's version-skew rows: one part with a null subject, ahead of every subject's. */
+  /** The workspace's version-skew rows. */
   #addSkew(rows: RootRows, skew: readonly TsImportConditionRow[]): void {
     appendAll(rows.conditions, skew);
-    rows.parts[CONDITIONS]?.push({ root: this.#id, subject: null, from: 'rows', rows: skew.map(withoutRoot) });
   }
 
   /**

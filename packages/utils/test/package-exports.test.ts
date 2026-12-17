@@ -87,6 +87,7 @@ describe('utils package manifest', () => {
     ['./crawl', 'crawl'],
     ['./project', 'project'],
     ['./recorded-calls', 'recorded-calls'],
+    ['./reduce-outcomes', 'reduce-outcomes'],
   ])('exports %s from the %s entry module', (key, base) => {
     const entry = manifest.exports[key];
     expect(entry).toBeDefined();
@@ -194,6 +195,7 @@ describe('utils package manifest', () => {
       './process',
       './project',
       './recorded-calls',
+      './reduce-outcomes',
       './skill-test',
       './testing',
       './text',

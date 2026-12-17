@@ -232,9 +232,6 @@ export class TsStandIns {
    * on the reference's stand-in, or, for a `referenceTypes` directive, its own `resolution-mode`, else
    * `getDefaultResolutionModeForFileWorker` (what `getModeForTypeReferenceDirectiveInFile` calls).
    *
-   * @param file - The file and the compilation
-   * @param row - The reference's shape
-   * @returns The mode, or null when TypeScript answers none (and for a kind resolved without one)
    * @throws {RangeError} If the row's shape has no template (a row the extractor cannot produce)
    */
   modeOf(file: StandInFile, row: ModeColumns): ResolutionModeName | null {
@@ -257,9 +254,6 @@ export class TsStandIns {
    * Whether TypeScript reads the file as a module (`isExternalModule`), from the stand-in of its two
    * syntax facts under its real name and the compilation's `setExternalModuleIndicator`.
    *
-   * @param file - The file and the compilation
-   * @param facts - Its `ts__files` facts and variant
-   * @returns True when the file is a module
    * @throws {RangeError} If the facts have no template (`hasJsx` in a variant that cannot parse JSX)
    */
   isModuleFile(file: StandInFile, facts: ModuleFacts): boolean {
@@ -359,11 +353,6 @@ interface CollectionFile {
  * Every `ambient` row counts as a `declare`d module declaration: `ts__imports` records every
  * string-named module declaration and carries no modifier column, and a quoted module name without
  * `declare` outside a `.d.*` file is TS1035 at check time.
- *
- * @param typescript - The loaded TypeScript
- * @param row - The reference
- * @param file - The file's variant and module-ness
- * @returns True when the reference has a `ts_import_targets` row
  */
 export function collected(typescript: TsFacade, row: CollectionColumns, file: CollectionFile): boolean {
   const nonEmptyString = row.specifierForm === 'string' && row.specifier !== '';
@@ -420,13 +409,6 @@ function augmentation(typescript: TsFacade, row: CollectionColumns, file: Collec
  * `.json` under `resolveJsonModule`) and the file exists; a path without one tries the first
  * extension group of that list in order (`.ts`, `.tsx`, `.d.ts`, and `.js`, `.jsx` under `allowJs`).
  * The internal `allowNonTsExtensions` option, which no tsconfig sets, is not modelled.
- *
- * @param typescript - The loaded TypeScript
- * @param specifier - The directive's `path`
- * @param containingFile - The referencing file, absolute
- * @param options - The config's options, absolutized
- * @param fileExists - The resolution host's `fileExists`
- * @returns The target, absolute, or undefined when the reference is unresolved
  */
 export function tripleSlashPathTarget(
   typescript: TsFacade,
@@ -449,11 +431,6 @@ export function tripleSlashPathTarget(
 /**
  * Whether a `paths` key of the config matches the specifier, by TypeScript's own matcher
  * (`tryParsePatterns`, `matchPatternOrExact`): an exact key, or the best `*` pattern.
- *
- * @param typescript - The loaded TypeScript
- * @param options - The config's options
- * @param specifier - The specifier
- * @returns True when a key matches; false when the config has no `paths`
  */
 export function pathsMatch(typescript: TsFacade, options: ts.CompilerOptions, specifier: string): boolean {
   if (options.paths === undefined) return false;
@@ -465,10 +442,6 @@ export function pathsMatch(typescript: TsFacade, options: ts.CompilerOptions, sp
  * Whether a referenced project's root file has a declaration output tsc reads in its place
  * (`parseProjectReferenceConfigFile`): any file but a declaration file or a `.json` file, by
  * TypeScript's own rules (`isDeclarationFileName`, `fileExtensionIs`).
- *
- * @param typescript - The loaded TypeScript
- * @param fileName - The file
- * @returns True when tsc substitutes the file's output
  */
 export function hasReferenceOutput(typescript: TsFacade, fileName: string): boolean {
   const { internals } = typescript;
@@ -494,11 +467,6 @@ interface ModuleResolutionFacts {
  * reference in a file that is not JavaScript. `noResolve` and a `node_modules` JavaScript depth are
  * the caller's: under `noResolve` nothing is followed, and every `node_modules` entry is a member
  * link, which is a leaf.
- *
- * @param typescript - The loaded TypeScript
- * @param options - The config's options
- * @param reference - The reference's kind, its resolution's extension and the containing file's variant
- * @returns True when tsc adds the resolved file to the program
  */
 export function joinsProgram(typescript: TsFacade, options: ts.CompilerOptions, reference: ModuleResolutionFacts): boolean {
   const { internals } = typescript;

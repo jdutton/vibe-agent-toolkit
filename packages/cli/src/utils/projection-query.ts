@@ -575,11 +575,11 @@ export async function withQueriedProjection<T>(
       if (!isStoredRowsEvicted(error)) throw error;
       const unrepeated: Logger = { ...logger, warn: (message) => { if (!warned.has(message)) logger.warn(message); } };
       const references = referencesAfterEviction(error, cache, populationRun);
-      // A reduce-tier eviction retries with the tier off, so a second eviction of that tier cannot happen:
-      // every config is computed, and the answer is the store-off run's.
-      const reduceTier = error.eviction.tier === 'reduce' ? 'off' : 'on';
+      // Every retry runs with the reduce tier off, whichever tier the first eviction was: a row-set or blob
+      // eviction followed by a reduce eviction would otherwise refuse a run the store-off path answers.
+      // With the tier off every config is computed, and the answer is the store-off run's.
       try {
-        return await populateThenAsk({ ...run, logger: unrepeated, references, attempt: 2, reduceTier }, work);
+        return await populateThenAsk({ ...run, logger: unrepeated, references, attempt: 2, reduceTier: 'off' }, work);
       } catch (error_) {
         throw isStoredRowsEvicted(error_) ? evictedTwice(error_) : error_;
       }
@@ -593,8 +593,8 @@ export async function withQueriedProjection<T>(
  * miss, handing its own rows (`'rows'`), so it reads no copy and cannot fail where a store-off run
  * succeeds. A row set: the run's reader forgets the evicted ids, so the data stage misses on exactly
  * them, extracts and writes them again, and the copies run as before (`'copy'`).
- * A reduce key: the retry runs with the reduce tier off (`reduceTier`), so it reads no reduce answer and
- * there is nothing to forget (the run's reader never holds one); the row sets copy as before (`'copy'`).
+ * Whatever the tier, the retry runs with the reduce tier off, so it reads no reduce answer; a reduce key leaves
+ * nothing to forget (the run's reader never holds one) and the row sets copy as before (`'copy'`).
  *
  * @param error - The first attempt's eviction
  * @param cache - The run's store; a row-set eviction happens only with one

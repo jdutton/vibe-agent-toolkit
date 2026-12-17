@@ -90,7 +90,7 @@ interface Built {
 function hostOf(overrides: { outputs?: RunOutputMap; links?: WorkspaceLinkTable; listing?: readonly string[]; foldsCase?: boolean; withoutOutputDirectories?: boolean } = {}): Built {
   const foldsCase = overrides.foldsCase ?? false;
   const tree = rootTreeOf({ listing: overrides.listing ?? Object.keys(FILES), links: overrides.links ?? links, foldsCase });
-  const treeAnswers = resolveTreeAnswers(tree, overrides.outputs ?? outputs, syntheticPathsOf(facade.internals, foldsCase));
+  const treeAnswers = resolveTreeAnswers(tree, overrides.outputs ?? outputs, syntheticPathsOf(facade.internals, foldsCase).leavesRoot);
   const outside: string[] = [];
   const host = resolveSubjectHostOver({
     paths: syntheticPathsOf(facade.internals, foldsCase),

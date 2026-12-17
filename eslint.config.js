@@ -1344,8 +1344,7 @@ export default [
     },
   },
   // A subject function's only input is its recording handle. Each module is held to its one
-  // function by name; the names are commented while the modules are unwritten, and the wave that
-  // writes each one switches its name on (a configured name the file lacks is itself a report).
+  // function by name (a configured name the file lacks is itself a report).
   {
     files: ['packages/resources/src/projection/tsconfig-subject.ts'],
     plugins: { local: localRules },
@@ -1357,7 +1356,7 @@ export default [
     files: ['packages/resources/src/projection/ts-resolve-subject.ts'],
     plugins: { local: localRules },
     rules: {
-      'local/sole-recording-handle': ['error', { functions: [/* 'resolveConfigSubject' */] }],
+      'local/sole-recording-handle': ['error', { functions: ['resolveConfigSubject'] }],
     },
   },
   // A ContentKey's text has one owner (see CONTENT_KEY_OPAQUE_ALLOW). Type-aware, so exactly the

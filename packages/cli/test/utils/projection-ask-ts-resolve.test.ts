@@ -38,7 +38,7 @@ describe('planHydration: the resolve step\'s relations', () => {
 
 describe('tsResolveRelations', () => {
   it('writes the three relations\' rows and refuses nothing when the step answered', () => {
-    const { rows, refusals } = tsResolveRelations({ outcome: 'rows', typescript: '6.0.3', rows: { targets: [], programFiles: [], conditions: [] }, parts: {} });
+    const { rows, refusals } = tsResolveRelations({ outcome: 'rows', typescript: '6.0.3', rows: { targets: [], programFiles: [], conditions: [] } });
     expect(refusals.size).toBe(0);
     expect(rows).toStrictEqual({ tsImportTargets: [], tsProgramFiles: [], tsImportConditions: [] });
   });

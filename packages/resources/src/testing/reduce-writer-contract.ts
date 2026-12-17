@@ -57,34 +57,36 @@ export interface ReduceWriterContractCase {
 const WIDE_BUDGET = 1_000_000_000;
 
 /** The relation every case reads. */
-const FILES = 'tsconfig_files';
+const FILES = 'ts_program_files';
 
 /**
- * A subject the contract writes: a `tsconfig` subject of `config`, anchored at `anchor`.
+ * A subject the contract writes: a `tsResolve` subject of `config`, anchored at `anchor`.
  *
  * @param config - The config path
  * @param anchor - Its anchor
  * @returns The subject
  */
 export function contractReduceSubject(config: string, anchor = 'anchor-a'): ReduceSubjectId {
-  return { reduce: 'tsconfig', subject: config, anchor };
+  return { reduce: 'tsResolve', subject: config, anchor };
 }
 
 /**
- * Rows for one contract answer: two `tsconfig_files` rows in an order the key order would reverse
- * (`z` before `a`), and one `tsconfig_references` row.
+ * Rows for one contract answer: two `ts_program_files` rows in an order the key order would reverse
+ * (`z` before `a`), and one `ts_import_targets` row.
  *
  * @param config - The config path
  * @param tag - Distinguishes one answer's rows from another's
  * @returns The rows, without `root`
  */
-export function contractReduceRows(config: string, tag: string): RootlessRows<'tsconfig_files' | 'tsconfig_references'> {
+export function contractReduceRows(config: string, tag: string): RootlessRows<'ts_program_files' | 'ts_import_targets'> {
   return {
-    tsconfig_files: [
-      { config, path: `z-${tag}.ts` },
-      { config, path: `a-${tag}.ts` },
+    ts_program_files: [
+      { config, path: `z-${tag}.ts`, distance: 0, reachedOnly: false },
+      { config, path: `a-${tag}.ts`, distance: 0, reachedOnly: false },
     ],
-    tsconfig_references: [{ config, ordinal: 0, spec: `./ref-${tag}`, path: `ref-${tag}/tsconfig.json` }],
+    ts_import_targets: [{
+      config, path: `z-${tag}.ts`, ordinal: 0, kind: 'import', specifier: `./ref-${tag}`, mode: null, targetKind: 'file', target: `ref-${tag}.ts`, package: null, pathsMatched: false, redirected: false,
+    }],
   };
 }
 

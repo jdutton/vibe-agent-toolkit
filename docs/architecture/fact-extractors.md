@@ -362,13 +362,16 @@ adopter maps and code reduces.
   row-set tier (per-file map tables), and the extents; the blob and row-set tiers each have their own
   ledger, budget and eviction. Built, with a stored-reduce tier beside them (`reduce_keys`), immutable per key
   and evicted by its own ledger and budget (`DEFAULT_REDUCE_TIER_BUDGET_BYTES`, `projection-sqlite`), its shape covered by the store's shape digest;
-  a run that finds its reduce rows evicted before the copy retries once with the tier off, never refused.
+  a run that finds rows evicted, of any tier, before the copy retries once with the reduce tier off, never refused.
   Planned: adopter map tables, keyed by their own declaration digests instead (the map section above).
 - **The run database** is in memory and rebuilt every run with only the relations the run's
   statements name. Map tables reach it by a copy inside SQLite: the store is attached read-only and
   each named table is filled by `INSERT ... SELECT` for this tree's keys (`copyStoredRelation`,
   `run-database.ts`). Built. Derived relations are computed into it every run that names them.
-  Built, and the tsconfig and resolve relations are served from the stored-reduce tier.
+  Built, and the tsconfig and resolve relations are served from the stored-reduce tier: a served
+  tsconfig row is rebuilt from the stored document, and a served resolve row is decoded from its
+  `stored_*` table. Copying those rows inside SQLite is not built; it is a possible later optimisation, sized by
+  the [Evidence](#evidence-stored-resolution-on-an-adopter-monorepo) section's copy measurement.
 - **SQL over map output, cheapest first.** A copy (built for the row-set tables,
   `copyStoredRelation`; the prototype's copy of stored resolved rows is in the
   [evidence](#evidence-stored-resolution-on-an-adopter-monorepo)); a no-copy mount of views
@@ -426,8 +429,8 @@ so the lab re-measures it when the tier is built):
 The built tier was measured on a large pnpm/turbo adopter monorepo with 401 demanded configs, warm,
 five interleaved rounds (stop point of the stored-reduce build). Every config was served in both
 steps and every row equalled a cold run's. A warm `ts_import_targets` count query ran 2.46 s over
-the floor (the same run naming no graph), against 12.52 s over it before the tier. Edit cost and store size are
-measured separately; this record holds the stop-point figure only.
+the floor (the same run naming no graph), against 12.52 s over it before the tier. Edit cost is measured
+separately; this record holds the stop-point figure and, below, the tier's size.
 
 The reduce tier's size was measured by replaying 50 consecutive adopter commits against one carried
 store: the tier held 1,220 stored answers totalling 189 MB (logical bytes) and nothing was evicted,
@@ -478,7 +481,7 @@ replay: it keeps the 50 commits with headroom, and a run needs the live set only
 - **P1. No wrong answer at exit 0 from any hazard in the [register](./fact-extractors-hazard-register.md)** (I0, I1). Each hazard is *enforced* or *accepted* with its bound; a new one joins the register, never blocking the design. A refusal is always acceptable and names its cause and clearing command; a rising refusal rate is a defect.
 - **P2. The warm loop is the product:** many fast questions at a cost scaling with the change (I10).
 - **P3. Explainable.** Every miss, refusal and answer, from the run's record alone.
-- **P4. Built-ins first, plugin generality second.** The plugin contract grows only when a real second extractor needs it. *Amended 2026-11-28:* that need is here: an adopter's slow guards decompose into per-file maps and a reduce, so the adopter map contract is built, after the stored reduces that come first in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse-and-reduces-over-the-facts) order, and proven on real guards ([map and reduce](#the-shape-map-and-reduce)); built-ins still come first in that each built-in fact VAT ships is a map like any other. The query surface is the adopter contract (rejected: aliasing a renamed column); pre-1.0 its breaks are batched, each with a rename map.
+- **P4. Built-ins first, plugin generality second.** The plugin contract grows only when a real second extractor needs it. *Amended 2026-11-28:* that need is here: an adopter's slow guards decompose into per-file maps and a reduce, so the adopter map contract is built, after the stored reduces (built), in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse-and-reduces-over-the-facts) order, and proven on real guards ([map and reduce](#the-shape-map-and-reduce)); built-ins still come first in that each built-in fact VAT ships is a map like any other. The query surface is the adopter contract (rejected: aliasing a renamed column); pre-1.0 its breaks are batched, each with a rename map.
 - **P5. Cold-run speed and store size come last.** They stay bounded.
 
 Methods:
@@ -600,7 +603,8 @@ unnamed extractor is never imported. The vendored TypeScript loads only when a s
 it: in the parse worker for the `tsconfig_*` family's config parse (which a resolved import graph relation also
 demands), and on the main thread only for the resolved import graph (`ts_import_targets`, `ts_program_files`,
 `ts_import_conditions`), where it runs resolution and the parse of stand-ins built from a closed template set, never a
-document's bytes (`module-load-budget.integration.test.ts`, `ts-thread-hook.integration.test.ts`).
+document's bytes, and for the write scan of a cold store-on run (it loads the path functions to scan the computed answers
+for the root's own location) (`module-load-budget.integration.test.ts`, `ts-thread-hook.integration.test.ts`).
 *Amended 2026-11-28:* a stored reduce served whole from the store loads no TypeScript, validation
 included; only a subject whose recorded calls changed does (built, `module-load-budget.integration.test.ts`).
 Planned: adopter maps and code reduces load the same way, only because config names

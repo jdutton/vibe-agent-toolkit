@@ -34,12 +34,16 @@ export interface SeamState {
   links: ((table: WorkspaceLinkTable) => WorkspaceLinkTable) | undefined;
   /** Applied to the workspace step's answer, which is where the resolve step's members come from. */
   workspace: ((answer: WorkspaceAnswer) => WorkspaceAnswer) | undefined;
+  /** Answers `vendoredTypeScriptVersion()` for every caller while set. */
+  version: (() => string) | undefined;
+  /** Answers the resolve step's `builtin` call (`isBuiltinSpecifier`) while set. */
+  builtin: ((specifier: string) => boolean | undefined) | undefined;
   /** `<reduce>:<subject>` to the kinds whose answer moved, as observed. */
   readonly moved: Map<string, readonly string[]>;
 }
 
 /** The one state: a test file is one module graph, so one set of seams. */
-export const seamState: SeamState = { observe: false, blank: undefined, links: undefined, workspace: undefined, moved: new Map() };
+export const seamState: SeamState = { observe: false, blank: undefined, links: undefined, workspace: undefined, version: undefined, builtin: undefined, moved: new Map() };
 
 /** `serveReduce` as the real module exports it. */
 type ServeReduce = typeof serveReduce;
@@ -140,4 +144,24 @@ export function workspaceMutating<Args extends unknown[]>(resolve: (...args: Arg
     const answer = await resolve(...args);
     return seamState.workspace === undefined ? answer : seamState.workspace(answer);
   };
+}
+
+/**
+ * `vendoredTypeScriptVersion` with the version mutation in front of it.
+ *
+ * @param version - The real `vendoredTypeScriptVersion`
+ * @returns The wrapped one
+ */
+export function versionMutating(version: () => string): () => string {
+  return () => seamState.version?.() ?? version();
+}
+
+/**
+ * `isBuiltinSpecifier` with the built-in mutation in front of it.
+ *
+ * @param isBuiltin - The real `isBuiltinSpecifier`
+ * @returns The wrapped one
+ */
+export function builtinMutating(isBuiltin: (specifier: string) => boolean): (specifier: string) => boolean {
+  return (specifier) => seamState.builtin?.(specifier) ?? isBuiltin(specifier);
 }

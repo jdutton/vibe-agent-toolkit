@@ -71,7 +71,7 @@ function rowsByKey(): Map<string, Map<string, number>> {
 }
 
 /** The shape of a contract answer: one ledger row, one document, two files, one reference. */
-const WHOLE: Readonly<Record<string, number>> = { reduce_keys: 1, reduce_documents: 1, stored_tsconfig_files: 2, stored_tsconfig_references: 1 };
+const WHOLE: Readonly<Record<string, number>> = { reduce_keys: 1, reduce_documents: 1, stored_ts_program_files: 2, stored_ts_import_targets: 1 };
 
 describe('two reduce writers overlapping on keys', () => {
   it('leave every key in the ledger whole, and every stored row under a ledger key', async () => {
@@ -95,7 +95,14 @@ describe('two reduce writers overlapping on keys', () => {
 describe('a reduce writer killed between a key\'s rows and its ledger row', () => {
   it('leaves nothing of that key and the earlier key whole', async () => {
     const result = await runChild(['K', 'reduces-killed']);
-    expect(result.signal, `the writer was not killed: ${result.stderr}`).toBe('SIGKILL');
+    // POSIX reports the signal. Windows has none: SIGKILL is TerminateProcess, so the child ends with
+    // exit code 1 and signal null. An uncaught throw also exits 1 but writes stderr, so require it empty.
+    if (process.platform === 'win32') {
+      expect(result.code, `the writer was not killed: ${result.stderr}`).toBe(1);
+      expect(result.stderr).toBe('');
+    } else {
+      expect(result.signal, `the writer was not killed: ${result.stderr}`).toBe('SIGKILL');
+    }
 
     const rows = rowsByKey();
     for (const [table, count] of Object.entries(WHOLE)) {

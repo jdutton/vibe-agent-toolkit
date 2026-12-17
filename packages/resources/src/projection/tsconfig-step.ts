@@ -66,7 +66,6 @@
  */
 
 import { appendAll, compareCodeUnits, countWork, mapInOrder, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import picomatch from 'picomatch';
 
 import { isParseLimitError, isParseWorkerDiedError } from '../parse-limits.js';
 import type { DataNodeRow, DataVariant } from '../schemas/projection-data.js';
@@ -81,7 +80,8 @@ import type {
   TsconfigPathRow,
   TsconfigReferenceRow,
 } from '../schemas/projection-tsconfig.js';
-import { TsconfigDocumentSchema, type RootlessRow, type RootlessRows, type TsconfigDocument } from '../schemas/stored-reduce.js';
+import type { SubjectOutcome } from '../schemas/reduce-outcomes.js';
+import { TsconfigDocumentSchema, type TsconfigDocument } from '../schemas/stored-reduce.js';
 import { vendoredTypeScriptVersion } from '../vendored-typescript.js';
 
 import type { ExtractedDataNode } from './data-extractor.js';
@@ -95,25 +95,23 @@ import {
   reportSubjects,
   serveReduce,
   type RecomputeReason,
-  type ReducedPart,
   type ReduceAnswers,
   type ReduceStage,
   type SettledSubject,
-  type SubjectOutcome,
 } from './stored-reduce.js';
 import type { TsconfigCall, TsconfigStepAnswer } from './subject-handle.js';
+import { parentDirectoryWithoutTypeScript } from './synthetic-root.js';
 import { combineOutputMaps } from './ts-output-map.js';
 import { invocationsOf } from './tsconfig-invocations.js';
-import type { TsconfigJobAnswer, TsconfigJobRequest, TsconfigOptions, TsconfigSubjectAnswer, TsconfigTextDefect, TsconfigTextLimits } from './tsconfig-parse.js';
+import type { TsconfigJobAnswer, TsconfigJobInput, TsconfigOptions, TsconfigSubjectAnswer, TsconfigTextDefect, TsconfigTextLimits } from './tsconfig-parse.js';
 import { tsconfigLimitsText } from './tsconfig-subject.js';
-import { NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
+import { isHeldPackageJson, isPackageJsonPath, NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
 
 
 const PACKAGE_JSON = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 
 /** A path under `node_modules`: never declared, never git content. */
-const NODE_MODULES = picomatch('**/node_modules/**');
 
 /** The tables the step reads of a pair. */
 const NODES: { readonly tables: readonly ['dataNodes'] } = { tables: ['dataNodes'] };
@@ -173,11 +171,6 @@ export type TsconfigAnswer =
      * config holds empty documents.
      */
     readonly perRoot: ReadonlyMap<string, TsconfigStepAnswer>;
-    /**
-     * Each stored-reduce relation's rows as parts, by relation name, ordered by (root, subject) with a
-     * null subject first. Every part is rows in hand until the serving task copies stored ones.
-     */
-    readonly parts: Readonly<Record<string, readonly ReducedPart[]>>;
     /** Each root's recorded case rule, by root id: the one rule both steps read. */
     readonly foldsCase: ReadonlyMap<string, boolean>;
   }
@@ -196,15 +189,15 @@ interface TsconfigStepInput {
   /** The compiler basenames a script segment is read as invoking. */
   readonly compilers: readonly string[];
   /** Dispatch one parse job: the parse dispatcher's `tsconfig` (which adds the limits), or the job in-process in a test. */
-  readonly parse: (job: TsconfigJobRequest) => Promise<TsconfigJobAnswer>;
+  readonly parse: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
   /** Each root's recorded case rule (`foldsCase` of its disk), by root id: the data stage probes once per root. */
   readonly foldsCase: ReadonlyMap<string, boolean>;
   /** Each root's workspace link table, by root id; a root absent here has no links. */
   readonly links: ReadonlyMap<string, WorkspaceLinkTable>;
   /** The run's reduce tier: the reader and the write scan. Absent: the store is off, and every demanded config is computed. */
   readonly reduce?: ReduceStage;
-  /** The document limits the parse job holds each text to: the recorded `limits` answer a stored config is validated against. Required with a store. */
-  readonly limits?: TsconfigTextLimits;
+  /** The document limits the parse job holds each text to, passed into every job and the recorded `limits` answer a stored config is validated against: one value for both. */
+  readonly limits: TsconfigTextLimits;
 }
 
 /** Thrown inside the step to refuse the family; caught once, never past the step. */
@@ -230,26 +223,25 @@ const PARSE_ERRORS_REMEDY = 'fix the config so TypeScript parses it without erro
 export async function resolveTsconfig(input: TsconfigStepInput): Promise<TsconfigAnswer> {
   const version: { value: string | null } = { value: null };
   const stage = input.reduce ?? reduceStageOf();
-  let parts: ResolvedRoot[];
+  let resolved: ResolvedRoot[];
   try {
     // One root at a time: the first refusal refuses the family, so no later root's job runs.
-    parts = await mapInOrder(input.roots, (root) => new RootStep(root, input, { version, stage }).resolve());
+    resolved = await mapInOrder(input.roots, (root) => new RootStep(root, input, { version, stage }).resolve());
   } catch (error) {
     if (error instanceof Refused) return { outcome: 'refused', typescript: version.value, refusal: error.refusal };
     throw error;
   }
-  const rows = mergedRows(parts.map((part) => part.rows));
+  const rows = mergedRows(resolved.map((part) => part.rows));
   const reaches = rows.conditions.filter((row) => row.code === 'TSCONFIG_REACHES_OUTSIDE_GIT').length;
   if (reaches > 0) countWork('resolve.tsconfig.reachesOutsideGit', reaches);
-  const perRoot = new Map(input.roots.map((root, index) => [root.id, parts[index]?.answer ?? emptyAnswer()] as const));
-  return { outcome: 'rows', typescript: version.value, rows, perRoot, parts: reducedPartsOf(parts), foldsCase: input.foldsCase };
+  const perRoot = new Map(input.roots.map((root, index) => [root.id, resolved[index]?.answer ?? emptyAnswer()] as const));
+  return { outcome: 'rows', typescript: version.value, rows, perRoot, foldsCase: input.foldsCase };
 }
 
-/** One root's rows, its answer to the resolve step, and the relation parts of its subjects. */
+/** One root's rows and its answer to the resolve step. */
 interface ResolvedRoot {
   readonly rows: RootRows;
   readonly answer: TsconfigStepAnswer;
-  readonly parts: Readonly<Record<string, readonly ReducedPart[]>>;
 }
 
 /** @returns The answer of a root that demanded no config */
@@ -257,59 +249,13 @@ function emptyAnswer(): TsconfigStepAnswer {
   return { documents: new Map(), outputs: combineOutputMaps([], false), outcomes: new Map() };
 }
 
-/** The stored relations of the tsconfig family, each with the rows of one config that fill it. */
-const SUBJECT_RELATIONS: ReadonlyArray<readonly [name: string, rows: keyof ConfigRows]> = [
-  ['tsconfig_configs', 'configs'],
-  ['tsconfig_references', 'references'],
-  ['tsconfig_extends', 'extends'],
-  ['tsconfig_files', 'files'],
-  ['tsconfig_paths', 'paths'],
-  ['tsconfig_conditions', 'conditions'],
-];
-
 /** The calls a tsconfig subject records, by kind: a kind added without an entry here does not compile. */
 const TSCONFIG_KINDS_RECORD = {
-  contentPath: true, fileExists: true, directoryExists: true, entries: true, realpath: true, caseRule: true, text: true, limits: true,
+  contentPath: true, fileExists: true, directoryExists: true, entries: true, realpath: true, caseRule: true, text: true, limits: true, tsVersion: true,
 } as const satisfies Readonly<Record<TsconfigCall, true>>;
 
 /** @returns The kinds a stored tsconfig subject's calls may hold */
 const TSCONFIG_KINDS = Object.keys(TSCONFIG_KINDS_RECORD) as readonly TsconfigCall[];
-
-/** @returns The registry key of a stored relation's table */
-function tableOf(name: string): 'tsconfigConfigs' | 'tsconfigReferences' | 'tsconfigExtends' | 'tsconfigFiles' | 'tsconfigPaths' | 'tsconfigConditions' {
-  switch (name) {
-    case 'tsconfig_configs': return 'tsconfigConfigs';
-    case 'tsconfig_references': return 'tsconfigReferences';
-    case 'tsconfig_extends': return 'tsconfigExtends';
-    case 'tsconfig_files': return 'tsconfigFiles';
-    case 'tsconfig_paths': return 'tsconfigPaths';
-    default: return 'tsconfigConditions';
-  }
-}
-
-/** @returns The row without its `root` column: the tier stores none */
-function withoutRoot(row: object): RootlessRow {
-  return Object.fromEntries(Object.entries(row).filter(([name]) => name !== 'root')) as RootlessRow;
-}
-
-/**
- * Each stored relation's rows as parts: per root, the rows no config owns (an invocation condition)
- * first under a null subject, then each config's rows, in code-unit order of the subject.
- *
- * @param roots - Every root's resolved parts
- * @returns The parts by relation name
- */
-function reducedPartsOf(roots: readonly ResolvedRoot[]): Record<string, readonly ReducedPart[]> {
-  const merged: Record<string, ReducedPart[]> = {};
-  for (const root of roots) {
-    for (const [name, parts] of Object.entries(root.parts)) {
-      const held = merged[name] ?? [];
-      appendAll(held, parts);
-      merged[name] = held;
-    }
-  }
-  return merged;
-}
 
 /** One config's rows, rooted: what its document gives, whether it was parsed or served. */
 interface ConfigRows {
@@ -367,11 +313,6 @@ function pairKey(path: string, variant: DataVariant): string {
   return `${path}\0${variant}`;
 }
 
-/** @returns Whether a path is a `package.json` */
-function isPackageJson(path: string): boolean {
-  return path === PACKAGE_JSON || path.endsWith(`/${PACKAGE_JSON}`);
-}
-
 /**
  * Whether a path at a root is the tsconfig step's root input: the root `package.json`, whose having
  * no rows refuses the family rather than marking a file. The data stage reads it so it never tells
@@ -382,12 +323,6 @@ function isPackageJson(path: string): boolean {
  */
 export function isTsconfigRootInput(path: string): boolean {
   return path === PACKAGE_JSON;
-}
-
-/** @returns A path's directory, `''` for the root */
-function dirOf(path: string): string {
-  const slash = path.lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
 }
 
 /** @returns A root-relative path column: `.` for the root itself */
@@ -408,8 +343,6 @@ class RootStep {
   readonly #declared = new Map<string, DataPair>();
   /** Root-relative path to the JSON text rebuilt from its rows: what the job reads. */
   readonly #texts: Record<string, string> = {};
-  /** Root-relative path to the identity of the rows that text was rebuilt from: the job's recorded `text` answer. */
-  readonly #textIds: Record<string, string> = {};
   /** Each `package.json` read in step 1: its rows, or the handle's absence. */
   readonly #packages = new Map<string, readonly DataNodeRow[] | Absent>();
   /** Who needs a path: the package.json invoking a config, the config referencing or extending one. */
@@ -425,7 +358,7 @@ class RootStep {
   readonly #offered = new Set<string>();
   /** The last job's computed subjects. */
   #computed = new Map<string, TsconfigSubjectAnswer>();
-  /** Row-set identity text (or absence code) by path: what a stored `text` call is validated against. */
+  /** Row-set identity text (or absence code) by path: what the job records as its `text` answer, what a stored `text` call is validated against, and a subject's anchor. */
   readonly #identities = new Map<string, string>();
   #tree: RootTree | undefined;
 
@@ -447,7 +380,7 @@ class RootStep {
   async resolve(): Promise<ResolvedRoot> {
     const rows = emptyRows();
     await this.#readInvocations(rows);
-    if (this.#demanded.length === 0) return { rows, answer: emptyAnswer(), parts: {} };
+    if (this.#demanded.length === 0) return { rows, answer: emptyAnswer() };
     countWork('resolve.tsconfig.entriesListed', this.#listing.length);
     const final = await this.#closure();
     countWork('resolve.tsconfig.configs', final.length);
@@ -455,12 +388,11 @@ class RootStep {
       for (const [name, count] of Object.entries(answer.counts)) countWork(name as Parameters<typeof countWork>[0], count);
     }
     const subjectRows = new Map(final.map((answer) => [answer.subject, configRowsOf(this.#id, answer.document.document)] as const));
-    const outcomes = await this.#settle(final, subjectRows);
+    const outcomes = await this.#settle(final);
     for (const answer of final) this.#refuseFinal(answer);
-    const invocationConditions = [...rows.conditions];
     for (const answer of final) appendConfigRows(rows, subjectRows.get(answer.subject));
     appendAll(rows.closure, closureRows(this.#id, final));
-    return { rows, answer: this.#answerOf(final, outcomes), parts: this.#partsOf(final, subjectRows, invocationConditions) };
+    return { rows, answer: this.#answerOf(final, outcomes) };
   }
 
   /** @returns This root's answer to the resolve step: its documents, the combined output map and each subject's outcome */
@@ -472,37 +404,11 @@ class RootStep {
     };
   }
 
-  /**
-   * Each stored relation's rows as parts: per root, each config's rows in code-unit order of the
-   * subject, a served subject's as a copy from the store. `tsconfig_conditions` interleaves subjects
-   * in its key, so it is one rows part of every condition of the root (the invocation conditions
-   * included), merged in key order.
-   */
-  #partsOf(final: readonly TsconfigSubjectAnswer[], subjectRows: ReadonlyMap<string, ConfigRows>, invocationConditions: readonly TsconfigConditionRow[]): Record<string, readonly ReducedPart[]> {
-    const root = this.#id;
-    const subjects = final.map((answer) => answer.subject).toSorted(compareCodeUnits);
-    const parts: Record<string, readonly ReducedPart[]> = {};
-    for (const [name, relation] of SUBJECT_RELATIONS) {
-      const compare = compareRows(DERIVED_TABLES[tableOf(name)]);
-      if (name === 'tsconfig_conditions') {
-        const every = [...invocationConditions, ...subjects.flatMap((subject) => subjectRows.get(subject)?.conditions ?? [])] as readonly object[] as readonly Record<string, unknown>[];
-        parts[name] = [{ root, subject: null, from: 'rows', rows: every.toSorted(compare).map((row) => withoutRoot(row)) }];
-        continue;
-      }
-      parts[name] = subjects.map((subject): ReducedPart => {
-        const served = this.#served.get(subject);
-        if (served !== undefined) return { root, subject, from: 'store', key: served.key };
-        return { root, subject, from: 'rows', rows: ((subjectRows.get(subject)?.[relation] ?? []) as readonly Record<string, unknown>[]).toSorted(compare).map((row) => withoutRoot(row)) };
-      });
-    }
-    return parts;
-  }
-
   /** Step 1: every held package.json, its invocations, the demanded configs. */
   async #readInvocations(rows: RootRows): Promise<void> {
     const listed = this.#listed;
     const paths = [...this.#input.files.get(this.#id) ?? []]
-      .filter((path) => isPackageJson(path) && !NODE_MODULES(path))
+      .filter((path) => isHeldPackageJson(path))
       .toSorted(compareCodeUnits);
     if (paths.length === 0) return;
     const answers = await this.#read(paths.map((path) => ({ root: this.#id, path, instance: 'data' as const, variant: 'json' as const })));
@@ -574,7 +480,6 @@ class RootStep {
       return;
     }
     const { limits } = this.#input;
-    if (limits === undefined) throw new Error('The tsconfig step was handed a store without the document limits its stored configs are validated against.');
     await this.#identifyForServing(batch);
     const result = await serveReduce<TsconfigCall, TsconfigDocument>({
       reduce: 'tsconfig',
@@ -606,6 +511,7 @@ class RootStep {
           return identity;
         },
         limits: () => text,
+        tsVersion: () => vendoredTypeScriptVersion(),
       },
       prepare: async (calls) => {
         await this.#identifyForServing([...calls].filter((call) => call.kind === 'text').map((call) => call.question));
@@ -618,14 +524,9 @@ class RootStep {
     return { listing: this.#listing, links: this.#input.links.get(this.#id) ?? NO_WORKSPACE_LINKS, foldsCase: this.#foldsCase };
   }
 
-  /** Declare the paths and record their row-set identities (or absence codes), in one batch: what a stored `text` call is validated against. */
+  /** Declare the paths and record their row-set identities (or absence codes), in one batch. */
   async #identifyForServing(paths: readonly string[]): Promise<void> {
-    const fresh = [...new Set(paths)].filter((path) => !this.#identities.has(path));
-    if (fresh.length === 0) return;
-    const pairs = fresh.map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJson(path) ? 'json' : 'jsonc' }));
-    for (const pair of pairs) this.#declared.set(pairKey(pair.path, pair.variant), pair);
-    const identities = await this.#input.declaredReads([...this.#declared.values()]).identify(pairs);
-    for (const pair of pairs) this.#identities.set(pair.path, identities.get(declaredPairKey(pair)) ?? '');
+    await this.#identify([...new Set(paths)].map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJsonPath(path) ? 'json' : 'jsonc' })));
   }
 
   /**
@@ -664,7 +565,8 @@ class RootStep {
         facts: this.#facts(),
         subjects: [...subjects],
         texts: { ...this.#texts },
-        textIds: { ...this.#textIds },
+        limits: this.#input.limits,
+        textIds: Object.fromEntries(Object.keys(this.#texts).map((path) => [path, this.#identities.get(path) ?? ''])),
       });
     } catch (error) {
       if (!isParseLimitError(error) && !isParseWorkerDiedError(error)) throw error;
@@ -678,7 +580,7 @@ class RootStep {
    *
    * @returns The root's outcomes by `<root>:<subject>`
    */
-  async #settle(final: readonly TsconfigSubjectAnswer[], subjectRows: ReadonlyMap<string, ConfigRows>): Promise<Map<string, SubjectOutcome>> {
+  async #settle(final: readonly TsconfigSubjectAnswer[]): Promise<Map<string, SubjectOutcome>> {
     const stage = this.#stage;
     const computed = final.filter((answer) => !this.#served.has(answer.subject));
     const scan = stage.reads !== undefined && stage.scanFor !== undefined && computed.some((answer) => answer.rootDependent.length === 0)
@@ -687,15 +589,14 @@ class RootStep {
     const settled: SettledSubject[] = final.map((answer): SettledSubject => {
       const callsValidated = this.#validated.get(answer.subject) ?? 0;
       if (this.#served.has(answer.subject)) return { subject: answer.subject, served: true, rootDependent: [], callsValidated };
-      const rows = rootlessRowsOf(subjectRows.get(answer.subject));
       const rootDependent = fileComputed(stage, scan, {
         reduce: 'tsconfig',
         subject: answer.subject,
-        anchor: this.#textIds[answer.subject] ?? '',
+        anchor: this.#identities.get(answer.subject) ?? '',
         calls: answer.calls,
         documentText: answer.document.text,
         document: answer.document.document,
-        rows,
+        rows: {},
         rootDependent: answer.rootDependent,
       });
       return { subject: answer.subject, served: false, missed: this.#missed.get(answer.subject) ?? 'storeOff', rootDependent, callsValidated };
@@ -716,7 +617,7 @@ class RootStep {
     for (const path of requests) {
       if (path in this.#texts) throw new Error(`The tsconfig job requested '${path}', which it was handed: the waves would not end.`);
       this.#requesters.set(path, this.#requesters.get(path) ?? this.#extenderOf(path) ?? path);
-      const held = isPackageJson(path) ? this.#packages.get(path) : undefined;
+      const held = isPackageJsonPath(path) ? this.#packages.get(path) : undefined;
       if (held === undefined) toRead.push(path);
       else if (Array.isArray(held)) {
         this.#texts[path] = jsonTextOf(held);
@@ -749,7 +650,7 @@ class RootStep {
    * @throws Refused when one is absent
    */
   async #readWave(paths: readonly string[]): Promise<void> {
-    const pairs = paths.filter((path) => !(path in this.#texts)).map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJson(path) ? 'json' : 'jsonc' }));
+    const pairs = paths.filter((path) => !(path in this.#texts)).map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJsonPath(path) ? 'json' : 'jsonc' }));
     if (pairs.length === 0) return;
     for (const answer of await this.#read(pairs)) {
       if (answer.state !== 'present') throw this.#absent(answer);
@@ -758,11 +659,13 @@ class RootStep {
     await this.#identify(pairs);
   }
 
-  /** Record the identity of each pair's rows: what the job's recorded `text` answer is. */
+  /** Record the identity of each pair's rows not yet recorded: declared first, identified in one batch. */
   async #identify(pairs: readonly DataPair[]): Promise<void> {
-    if (pairs.length === 0) return;
-    const identities = await this.#input.declaredReads([...this.#declared.values()]).identify(pairs);
-    for (const pair of pairs) this.#textIds[pair.path] = identities.get(declaredPairKey(pair)) ?? '';
+    const fresh = pairs.filter((pair) => !this.#identities.has(pair.path));
+    if (fresh.length === 0) return;
+    for (const pair of fresh) this.#declared.set(pairKey(pair.path, pair.variant), pair);
+    const identities = await this.#input.declaredReads([...this.#declared.values()]).identify(fresh);
+    for (const pair of fresh) this.#identities.set(pair.path, identities.get(declaredPairKey(pair)) ?? '');
   }
 
   /** @returns The handle's answers for `pairs`, read through a handle over the grown declared set */
@@ -777,9 +680,9 @@ class RootStep {
    */
   #extenderOf(target: string): string | undefined {
     for (const [path, text] of Object.entries(this.#texts)) {
-      if (isPackageJson(path)) continue;
+      if (isPackageJsonPath(path)) continue;
       const specs = extendsSpecs(text).filter((spec) => spec.startsWith('.'));
-      const named = specs.map((spec) => safePath.join(dirOf(path), spec));
+      const named = specs.map((spec) => safePath.join(parentDirectoryWithoutTypeScript(path), spec));
       if (named.some((candidate) => candidate === target || `${candidate}.json` === target)) return path;
     }
     return undefined;
@@ -862,7 +765,7 @@ function configRowsOf(root: string, config: TsconfigDocument): ConfigRows {
   for (const [ordinal, path] of config.extends.entries()) rows.extends.push({ root, config: config.path, ordinal, path });
   for (const path of config.fileNames) rows.files.push({ root, config: config.path, path });
   // TypeScript's `getPathsBasePath`: `baseUrl` when set, else the directory of the config that set `paths`.
-  const basePath = pathOption(options, 'baseUrl') ?? pathOption(options, 'pathsBasePath') ?? dotted(dirOf(config.path));
+  const basePath = pathOption(options, 'baseUrl') ?? pathOption(options, 'pathsBasePath') ?? dotted(parentDirectoryWithoutTypeScript(config.path));
   for (const [pattern, targets] of pathsOption(options)) {
     for (const [ordinal, target] of targets.entries()) rows.paths.push({ root, config: config.path, pattern, ordinal, target, basePath });
   }
@@ -889,16 +792,6 @@ function appendConfigRows(rows: RootRows, config: ConfigRows | undefined): void 
   appendAll(rows.files, config.files);
   appendAll(rows.paths, config.paths);
   appendAll(rows.conditions, config.conditions);
-}
-
-/** @returns One config's rows as the tier stores them: each relation without `root`, in key order */
-function rootlessRowsOf(config: ConfigRows | undefined): RootlessRows<string> {
-  const stored: Record<string, readonly RootlessRow[]> = {};
-  for (const [name, relation] of SUBJECT_RELATIONS) {
-    const compare = compareRows(DERIVED_TABLES[tableOf(name)]);
-    stored[name] = ((config?.[relation] ?? []) as readonly Record<string, unknown>[]).toSorted(compare).map((row) => withoutRoot(row));
-  }
-  return stored;
 }
 
 /** @returns A path option as a column: root-relative (the job made it so), `.` for the root, null when unset */

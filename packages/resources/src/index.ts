@@ -477,7 +477,6 @@ export {
   storedReduceSpecs,
 } from './projection/store.js';
 export type { RootlessRow, RootlessRows } from './schemas/stored-reduce.js';
-export type { ReducedPart } from './projection/stored-reduce.js';
 export { installReduceOutcomesDump } from './projection/reduce-outcomes-dump.js';
 export { ReduceOutcomesDumpSchema, type ReduceOutcomesDump } from './schemas/reduce-outcomes.js';
 

@@ -12,6 +12,7 @@ import type { WorkCounter } from '@vibe-agent-toolkit/utils';
 
 import type { TsFileRow, TsImportsRow, TsRouteRow, TsVariant } from '../schemas/projection-ts.js';
 import type { TsconfigClosureRow } from '../schemas/projection-tsconfig.js';
+import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import type { ResolveOutcome, TsconfigDocument } from '../schemas/stored-reduce.js';
 import type { TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
@@ -22,9 +23,6 @@ import type { SubjectOutcomes } from './stored-reduce.js';
 import type { RunOutputMap } from './ts-output-map.js';
 import type { TsconfigAskedPath } from './tsconfig-parse.js';
 import type { WorkspaceAnswer } from './workspace-packages.js';
-
-/** Why a subject depends on the real root's location: the first of these, in this order, is the one counted. */
-export type RootDependence = 'output' | 'outside-question' | 'absolute-in-write';
 
 /** What one subject's computation counted; the caller counts it (a worker may not, and a subject module imports no counter state). */
 export type SubjectCounts = Readonly<Partial<Record<WorkCounter, number>>>;
@@ -43,9 +41,10 @@ interface SubjectHandle<_Kind extends string> {
 
 /**
  * The tsconfig subject's recorded calls: the tree's, plus the row-set id text of a config text (or
- * its absence code) and the job's four document limits as text (`HeldTexts` gates on them).
+ * its absence code), the job's four document limits as text (`HeldTexts` gates on them) and the
+ * vendored TypeScript's version (a dev checkout that changes the vendored copy recomputes).
  */
-export type TsconfigCall = TreeCall | 'text' | 'limits';
+export type TsconfigCall = TreeCall | 'text' | 'limits' | 'tsVersion';
 
 /** TypeScript's config-parse host over recorded calls. Questions are synthetic paths. */
 export interface TsconfigSubjectHost extends ts.ParseConfigHost {
@@ -126,6 +125,8 @@ export interface ResolveRun {
   readonly workspace: WorkspaceRows | undefined;
   readonly declaredReads: DeclaredReads;
   readonly tsRoutes: readonly TsRouteRow[];
+  /** The vendored TypeScript's version, recorded by every subject. */
+  readonly typescriptVersion: string;
 }
 
 /**
@@ -140,7 +141,9 @@ export type ResolveCall = Exclude<TreeCall, 'entries'>
   /** A workspace member's name; a link's visibility. */
   | 'member' | 'linkVisible'
   /** A digest of the subject's `TsconfigDocument`; tsc takes the source from a reference's output. */
-  | 'config' | 'referencedSource';
+  | 'config' | 'referencedSource'
+  /** Whether a specifier is a Node built-in per the running Node; the vendored TypeScript's version. */
+  | 'builtin' | 'tsVersion';
 
 /** The resolve subject's handle. */
 export interface ResolveHandle extends SubjectHandle<ResolveCall> {
@@ -157,6 +160,8 @@ export interface ResolveHandle extends SubjectHandle<ResolveCall> {
   memberNamed(name: string): string | undefined;
   /** @param from - A directory @param name - A package name @returns Whether the link is visible from there, recorded */
   linkVisible(from: string, name: string): boolean;
+  /** @param kind - The reference's kind @param specifier - Its specifier @returns Whether it imports a module the running Node says is a built-in; asked (recorded) only for a kind that imports by name */
+  isBuiltin(kind: TsImportsRow['kind'], specifier: string): boolean;
   /** @param path - A path @returns Whether tsc takes it as a referenced project's source, recorded */
   isReferencedSource(path: string): boolean;
   /** @param path - A SYNTHETIC path as TypeScript spelled it @returns Its root-relative listed spelling when it is git content; null for an output key, an absent path or one outside the root. Recorded */

@@ -55,6 +55,11 @@ export function lexicalTargetOf(path: string, specifier: string): string | null 
  */
 const NON_IMPORTING_KINDS: ReadonlySet<TsImportRow['kind']> = new Set(['referencePath', 'referenceTypes', 'referenceLib', 'ambient']);
 
+/** @returns Whether a row of this kind imports a module by name: a `/// <reference>` and an ambient `declare module` do not */
+export function isImportingKind(kind: TsImportRow['kind']): boolean {
+  return !NON_IMPORTING_KINDS.has(kind);
+}
+
 /**
  * The lexical target of a row's specifier: a `referencePath` names a file relative to the directive's
  * own file whether or not it starts with `./` (only an absolute path or a scheme names none), and TypeScript
@@ -94,8 +99,8 @@ export function tsImportsRows(routes: readonly TsRouteRow[], imports: readonly T
       root: route.root,
       path: route.path,
       ...row,
-      package: row.specifier === null || NON_IMPORTING_KINDS.has(row.kind) ? null : bareSpecifierPackage(row.specifier),
-      builtin: row.specifier !== null && !NON_IMPORTING_KINDS.has(row.kind) && isBuiltinSpecifier(row.specifier),
+      package: row.specifier === null || !isImportingKind(row.kind) ? null : bareSpecifierPackage(row.specifier),
+      builtin: row.specifier !== null && isImportingKind(row.kind) && isBuiltinSpecifier(row.specifier),
       lexicalTarget: row.specifier === null ? null : lexicalTargetOfRow(row.kind, route.path, row.specifier),
     }));
   });

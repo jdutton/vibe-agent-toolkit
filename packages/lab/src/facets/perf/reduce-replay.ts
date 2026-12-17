@@ -30,7 +30,8 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { mapInOrder, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { mapInOrder, mkdirSyncReal, REDUCE_OUTCOMES_ENV, safePath, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils';
+import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import { z } from 'zod';
 
 import { type ArmDirectories, armRefusal, armStepEnvironment, resetColdArm } from '../../harness/arm-dirs.js';
@@ -193,9 +194,11 @@ interface RelationColumns {
  * @returns One statement reading every row of every relation a reduce step produces, in a total order
  */
 export function relationQuery(relations: readonly RelationColumns[]): string {
-  const selects = relations
-    .filter((relation) => relation.producer !== null && COMPARED_PRODUCERS.has(relation.producer))
-    .map((relation) => {
+  const compared = relations.filter((relation) => relation.producer !== null && COMPARED_PRODUCERS.has(relation.producer));
+  if (compared.length === 0) {
+    throw armRefusal(`the build names no relation produced by ${[...COMPARED_PRODUCERS].join(' or ')}, so there is nothing to compare (it names: ${relations.map((relation) => relation.name).join(', ') || 'none'})`);
+  }
+  const selects = compared.map((relation) => {
       const columns = relation.columns.map((column) => `"${column}"`).join(', ');
       return `SELECT '${relation.name}' AS relation, json_array(${columns}) AS row_json FROM ${relation.name}`;
     });
@@ -321,12 +324,12 @@ export function reducesOf(counters: readonly WorkCounterReading[], commit: strin
   return { tsconfig: read('tsconfig'), tsResolve: read('tsResolve') };
 }
 
-/** The outcome dump, as the build writes it (the lab does not import the build's schema). */
+/** The outcome dump, as the build writes it (the lab does not import the build's schema, but shares its two enumerations from utils). */
 const COUNT = z.number().int().nonnegative();
 const SubjectSchema = z.object({
   subject: z.string(),
-  outcome: z.enum(['served', 'absent', 'changed', 'rootDependent', 'storeOff']),
-  rootDependence: z.enum(['output', 'outside-question', 'absolute-in-write']).nullable(),
+  outcome: z.enum(SUBJECT_OUTCOMES),
+  rootDependence: z.enum(ROOT_DEPENDENCE_ORDER).nullable(),
   callsValidated: COUNT,
   walkedFiles: COUNT.nullable(),
   outsideAsked: z.object({ first: z.array(z.string()), total: COUNT }).strict().nullable(),
@@ -438,7 +441,7 @@ interface RawRun {
  * @returns The environment
  */
 export function queryEnvironment(dirs: ArmDirectories, workDir: string, outcomesDir: string): ArmEnvironment {
-  return armStepEnvironment(dirs, { set: { VAT_WORK_COUNTERS: workDir, VAT_REDUCE_OUTCOMES: outcomesDir }, unset: [] }).env;
+  return armStepEnvironment(dirs, { set: { [WORK_COUNTERS_ENV]: workDir, [REDUCE_OUTCOMES_ENV]: outcomesDir }, unset: [] }).env;
 }
 
 /**
@@ -469,6 +472,22 @@ function runQuery(arm: ScratchArm, clone: string, sql: string, label: string): R
 }
 
 /**
+ * @param stdout - What the build's relation listing printed
+ * @returns The relations it names, or `null` when it is not the listing
+ */
+export function parseRelationListing(stdout: string): RelationColumns[] | null {
+  let document: unknown;
+  try {
+    document = JSON.parse(stdout);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+  const parsed = z.array(z.object({ name: z.string(), columns: z.array(z.string()), producer: z.string().nullable() }).strict()).safeParse(document);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
  * Ask the build under test which relations a statement can name.
  *
  * @param arm - The arm whose environment the build is asked under
@@ -484,9 +503,9 @@ function askRelations(arm: ScratchArm): RelationColumns[] {
     env: armStepEnvironment(arm.dirs, { set: {}, unset: [] }).env,
     timeoutMs: ASK_TIMEOUT_MS,
   });
-  const parsed = z.array(z.object({ name: z.string(), columns: z.array(z.string()), producer: z.string().nullable() }).strict()).safeParse(ran.exitCode === 0 ? JSON.parse(ran.stdout) : null);
-  if (!parsed.success) throw armRefusal(`asking the build for its queryable relations failed (${String(ran.spawnError ?? ran.exitCode)}): ${ran.stderr.slice(0, STDERR_EXCERPT_CHARS)}`);
-  return parsed.data;
+  const parsed = ran.exitCode === 0 ? parseRelationListing(ran.stdout) : null;
+  if (parsed === null) throw armRefusal(`asking the build for its queryable relations failed (${String(ran.spawnError ?? ran.exitCode)}): ${ran.stderr.slice(0, STDERR_EXCERPT_CHARS)}`);
+  return parsed;
 }
 
 /** Everything the per-commit capture holds. */

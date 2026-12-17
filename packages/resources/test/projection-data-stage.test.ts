@@ -17,7 +17,7 @@ import { collectRealization } from '../src/projection/realizations.js';
 import { dataRoutingFor } from '../src/projection/router.js';
 import type { RowSetId } from '../src/projection/row-set-id.js';
 import type { RowSetWrite } from '../src/projection/store.js';
-import type { TsconfigJobRequest } from '../src/projection/tsconfig-parse.js';
+import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
@@ -452,7 +452,7 @@ describe('runDataStage: the tsconfig step', () => {
 
   it('runs over the stage when the family is demanded, on the parse it is handed, with the git content it is handed', async () => {
     const typescript = await loadVendoredTypeScript();
-    const jobs: TsconfigJobRequest[] = [];
+    const jobs: TsconfigJobInput[] = [];
     const result = staged(await stage(files, {
       demand: { tables: [], dataRoutes: false, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: true, tsResolve: false },
       tsconfig: {

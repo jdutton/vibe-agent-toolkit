@@ -6,6 +6,7 @@
   - An output of one root that lies inside another root is absent in the other (output maps are per root).
   - An output file outside the root is absent, so an import `tsc` redirects through it to its source (an `outDir` of `../dist`) is `unresolved`.
   - A real path spelled `/vat/vat-root/...` is read as inside the root.
+  - A backslash in a config path is a separator on every OS, so a file whose name contains `\` on Linux or macOS is read as a nested path. Rename the file.
   - A climb that re-enters through a directory named `vat-root` (any case on a case-folding root) reads the root's own file.
   - Case folding comes from a probe of the root. It answers "folds" when the OS refuses the stat, when the root path has no cased segment, or when the file system reports inode 0, so on such a Linux root resolution now folds case where it did not before.
 - **`tsconfig_paths.target` is relative to its base path** where `${configDir}` used to make it absolute.
