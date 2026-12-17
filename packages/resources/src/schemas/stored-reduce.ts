@@ -6,9 +6,12 @@
  * {@link ResolveDocumentSchema} outcome: its rows go to the tier's row tables, so a resolved
  * outcome's stored document names no rows.
  *
- * Every schema is strict: a stored document is read back through its schema, so a field this build
- * does not know is refused rather than ignored, and the schema's own shape is what moves with a
- * change to it. There is no version field anywhere in them.
+ * Every schema is strict but one: a stored document is read back through its schema, so a field this
+ * build does not know is refused rather than ignored, and the schema's own shape is what moves with a
+ * change to it. The exception is the compiler options record, which is open because TypeScript's option
+ * set is its own (a schema that listed it would load TypeScript to serve a stored answer); what it holds
+ * is kept honest by the recorded `tsVersion` call, which no answer of another version passes. There is no
+ * version field anywhere in them.
  */
 
 import { z } from 'zod';

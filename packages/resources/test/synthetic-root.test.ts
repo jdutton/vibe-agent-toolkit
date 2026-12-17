@@ -18,6 +18,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  recordedFoldsCase,
   ROOT_RELATIVE_PATH_FIELDS,
   rootEdgeOf,
   SYNTHETIC_ROOT,
@@ -152,15 +153,16 @@ describe('SyntheticPaths', () => {
   });
 });
 
+describe('recordedFoldsCase', () => {
+  it('answers the recorded rule of a root, and refuses a root with none rather than guess one', () => {
+    const rules = new Map([['a', true], ['b', false]]);
+    expect([recordedFoldsCase(rules, 'a'), recordedFoldsCase(rules, 'b')]).toEqual([true, false]);
+    expect(() => recordedFoldsCase(rules, 'c')).toThrow(/No case rule was recorded for root 'c'/u);
+  });
+});
+
 describe('RootEdge', () => {
   const edge = (root = '/home/dev/app', foldsCase = false): RootEdge => rootEdgeOf(functions, root, foldsCase);
-
-  it('converts an inside synthetic path to the real one, and refuses an outside one', () => {
-    expect(edge().toReal(`${SYNTHETIC_ROOT}/a/x.ts`)).toBe('/home/dev/app/a/x.ts');
-    expect(edge().toReal(SYNTHETIC_ROOT)).toBe('/home/dev/app');
-    expect(edge('C:\\Repo\\app\\').toReal(`${SYNTHETIC_ROOT}/a`)).toBe('C:/Repo/app/a');
-    expect(() => edge().toReal('/etc/passwd')).toThrow(/outside \/vat\/vat-root/u);
-  });
 
   describe('rootPlaceIn', () => {
     it('hits any rooted value in a root-relative path field, in every rooted spelling', () => {

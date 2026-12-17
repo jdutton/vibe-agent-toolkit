@@ -391,7 +391,7 @@ export interface EditCase {
 /** A step's call kind and its edits. */
 export interface EditClass<Kind extends string> {
   readonly kind: Kind;
-  readonly cases: readonly EditCase[];
+  readonly cases: readonly [EditCase, ...EditCase[]];
 }
 
 /** @returns The files with `path` set to `text` */
@@ -943,12 +943,19 @@ export function casesOf(step: StepName, kinds: readonly string[]): Array<{ reado
 export function usePrime(step: StepName): (edit: EditCase) => Promise<void> {
   let primed: Primed | undefined;
   beforeAll(async () => {
-    primed = await prime();
+    primed = await sharedPrime();
   });
   return async (edit) => {
     if (primed === undefined) throw new Error('the prime did not run');
     await checkCase(primed, step, edit);
   };
+}
+
+/** The one both-steps prime of this test file's module instance, built on first use and shared by every step. */
+let sharedPrimed: Promise<Primed> | undefined;
+function sharedPrime(): Promise<Primed> {
+  sharedPrimed ??= prime();
+  return sharedPrimed;
 }
 
 /**

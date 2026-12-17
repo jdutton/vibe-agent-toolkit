@@ -1,6 +1,8 @@
 /**
- * The two enumerations of the stored-reduce outcomes dump, in a module of their own so the parse worker's
- * closure and the lab read them without loading the rest of the utils package.
+ * The two enumerations of the stored-reduce outcomes dump, in a module of their own that imports nothing,
+ * so the dump's schema in `resources` and the lab's reader of the dump read one declaration. The lab cannot
+ * read the schema itself: `resources` is only a development dependency of the lab, so an installed lab has
+ * no `resources` to load; it restates the dump's shape beside these two enumerations.
  */
 
 /**

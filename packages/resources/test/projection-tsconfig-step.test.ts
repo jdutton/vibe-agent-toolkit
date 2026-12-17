@@ -102,9 +102,9 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
   const jobs: TsconfigJobInput[] = [];
   const declaredSets: DeclaredPair[][] = [];
   const reads: DeclaredPair[][] = [];
-  const declaredReads = (declared: readonly DeclaredPair[]): DeclaredReads => {
+  const declaredReads = (declared: readonly DeclaredPair[], replayOnly: readonly DeclaredPair[] = []): DeclaredReads => {
     declaredSets.push([...declared]);
-    const handle = stageReads(declared);
+    const handle = stageReads(declared, replayOnly);
     return recordingReads(handle, reads);
   };
   const ignored = new Set(options.ignored ?? []);

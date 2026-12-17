@@ -53,7 +53,7 @@ import { tsFacadeOver, type TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
 import { loadVendoredTypeScript, vendoredTypeScriptLacks, vendoredTypeScriptVersion } from '../vendored-typescript.js';
 
-import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from './declared-reads.js';
+import type { DeclaredAnswer, DeclaredPair, DeclaredReads, DeclaredReadsFor } from './declared-reads.js';
 import { DERIVED_TABLES } from './derived-table-registry.js';
 import { compareRows } from './export.js';
 import { openIoWindow } from './io-window.js';
@@ -71,7 +71,7 @@ import {
   type WriteScanFactory,
 } from './stored-reduce.js';
 import type { ResolveCall, ResolveRun, WorkspaceRows } from './subject-handle.js';
-import { leavesRootWithoutTypeScript, rootEdgeOf } from './synthetic-root.js';
+import { leavesRootWithoutTypeScript, recordedFoldsCase, rootEdgeOf } from './synthetic-root.js';
 import { resolveAnswersOf, resolveHandleOf, resolveRunStateOf, type ResolveRunState } from './ts-resolve-answers.js';
 import { resolveConfigSubject } from './ts-resolve-subject.js';
 import { missingResolveInternal } from './ts-stand-ins.js';
@@ -124,7 +124,7 @@ export type TsResolveAnswer =
  */
 interface TsResolveInput {
   /** Every root of the run, in order. TypeScript sees the synthetic root; a root's path is only the write scan's, and is read by nothing else. */
-  readonly roots: ReadonlyArray<{ readonly id: string; readonly path?: string }>;
+  readonly roots: ReadonlyArray<{ readonly id: string; readonly path: string }>;
   /** The tsconfig step's answer: its per-root documents, or the refusal that refuses this step too. */
   readonly tsconfig: TsconfigAnswer;
   /** The workspace step's answer: the member names and the skew rows read its rows; a refused or absent answer gives none. */
@@ -138,7 +138,7 @@ interface TsResolveInput {
   /** The run's `ts__routes` rows, every root: the routed TS/JS files whose pairs the step reads. */
   readonly tsRoutes: readonly TsRouteRow[];
   /** The handle over a declared set: the step builds one per root, and one more to read a refusal's absence. */
-  readonly declaredReads: (declared: readonly DeclaredPair[]) => DeclaredReads;
+  readonly declaredReads: DeclaredReadsFor;
   /** The TypeScript to resolve with; the vendored loader's module when absent. A test passes a wrapped module here. */
   readonly typescript?: typeof ts;
   /** The run's reduce tier: the reader and the write scan. Absent: the store is off, and every demanded config is walked. */
@@ -300,14 +300,16 @@ class RootResolution {
   readonly #input: TsResolveInput;
   readonly #shared: Shared;
   readonly #declared = new Map<string, DeclaredPair>();
+  /** Pairs only a stored candidate's calls named: identified to replay them, never declared. */
+  readonly #replayed = new Map<string, DeclaredPair>();
   /** Each subject's anchor: the digest of its tsconfig document's stored text, made once. */
   readonly #anchors = new Map<string, string>();
   /** The handle over the declared set, rebuilt when the set grows. */
   #reads: { readonly size: number; readonly handle: DeclaredReads } | undefined;
 
-  constructor(root: { readonly id: string; readonly path?: string }, input: TsResolveInput, shared: Shared) {
+  constructor(root: { readonly id: string; readonly path: string }, input: TsResolveInput, shared: Shared) {
     this.#id = root.id;
-    this.#path = root.path ?? '';
+    this.#path = root.path;
     this.#input = input;
     this.#shared = shared;
   }
@@ -351,7 +353,7 @@ class RootResolution {
   #run(): ResolveRun {
     const input = this.#input;
     const listing = input.gitContent.filter((row) => row.root === this.#id).map((row) => row.path);
-    const facts: RootFacts = { listing, links: input.links.get(this.#id) ?? NO_WORKSPACE_LINKS, foldsCase: input.foldsCase.get(this.#id) ?? false };
+    const facts: RootFacts = { listing, links: input.links.get(this.#id) ?? NO_WORKSPACE_LINKS, foldsCase: recordedFoldsCase(input.foldsCase, this.#id) };
     const routes = input.tsRoutes.filter((route) => route.root === this.#id);
     this.#declare(listing, routes);
     const tsconfig = this.#shared.tsconfig.perRoot.get(this.#id);
@@ -371,9 +373,10 @@ class RootResolution {
 
   /** @returns The handle over every pair declared so far */
   #declaredReads(): DeclaredReads {
-    if (this.#reads !== undefined && this.#reads.size === this.#declared.size) return this.#reads.handle;
-    const handle = this.#input.declaredReads([...this.#declared.values()]);
-    this.#reads = { size: this.#declared.size, handle };
+    const size = this.#declared.size + this.#replayed.size;
+    if (this.#reads !== undefined && this.#reads.size === size) return this.#reads.handle;
+    const handle = this.#input.declaredReads([...this.#declared.values()], [...this.#replayed.values()]);
+    this.#reads = { size, handle };
     return handle;
   }
 
@@ -392,14 +395,23 @@ class RootResolution {
     if (!this.#declared.has(key)) this.#declared.set(key, pair);
   }
 
-  /** Declare the pairs a stored call names that the run does not list: its identity is then the handle's absence code, never a refusal to ask. */
+  #replay(pair: DeclaredPair): void {
+    const key = [pair.path, pair.instance].join(KEY_SEPARATOR);
+    if (!this.#declared.has(key)) this.#replayed.set(key, pair);
+  }
+
+  /**
+   * Let the handle identify the pairs a stored call names that the run does not declare, so a path
+   * the run no longer lists has the handle's absence code for an identity, never a refusal to ask.
+   * They are never declared: a stale candidate's calls add no place to what the run reports.
+   */
   #declareCalled(calls: readonly RecordedCall<ResolveCall>[], routes: ReadonlyMap<string, TsRouteRow>): void {
     for (const call of calls) {
       if (call.kind === 'facts') {
         const variant = routes.get(call.question)?.variant ?? tsVariantOf(call.question);
-        if (variant !== undefined) this.#add({ root: this.#id, path: call.question, instance: 'ts', variant });
+        if (variant !== undefined) this.#replay({ root: this.#id, path: call.question, instance: 'ts', variant });
       } else if (call.kind === 'packageText' && isHeldPackageJson(call.question)) {
-        this.#add({ root: this.#id, path: call.question, instance: 'data', variant: 'json' });
+        this.#replay({ root: this.#id, path: call.question, instance: 'data', variant: 'json' });
       }
     }
   }
@@ -487,7 +499,7 @@ class RootResolution {
     const { stage, tsconfig } = this.#shared;
     const documents: ReadonlyMap<string, { readonly text: string }> = tsconfig.perRoot.get(this.#id)?.documents ?? new Map();
     const fileable = [...computed].filter(([subject, each]) => each.rootDependent.length === 0 && refusals.get(subject)?.refusal.retryable !== true);
-    const scan = stage.reads !== undefined && stage.scanFor !== undefined && fileable.length > 0 ? await stage.scanFor({ id: this.#id, path: this.#path }, this.#input.foldsCase.get(this.#id) ?? false) : undefined;
+    const scan = stage.reads !== undefined && stage.scanFor !== undefined && fileable.length > 0 ? await stage.scanFor({ id: this.#id, path: this.#path }, recordedFoldsCase(this.#input.foldsCase, this.#id)) : undefined;
     const settled: SettledSubject[] = [];
     for (const subject of documents.keys()) {
       const callsValidated = served.validated.get(subject) ?? 0;

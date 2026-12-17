@@ -26,7 +26,7 @@ import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 import { callsDigest, type CallAnswers } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
-import { parentDirectoryWithoutTypeScript } from './synthetic-root.js';
+import { foldedBy, joinedWithoutTypeScript, parentDirectoryWithoutTypeScript } from './synthetic-root.js';
 import { inNodeModules, linkDirectoriesUnder, linkedPath, withCaseRule, type WorkspaceLinkTable } from './workspace-links.js';
 
 /** What a tree answers from. Structured-clone safe; holds no real path, so the worker never sees the root. */
@@ -55,10 +55,9 @@ interface DirectoryNames {
 
 /** @returns Whether a root-relative directory is one a link can sit directly beneath: a `node_modules`, or an `@scope` directory in one */
 function holdsLinks(relative: string): boolean {
-  const slash = relative.lastIndexOf('/');
-  const last = relative.slice(slash + 1);
+  const parent = parentDirectoryWithoutTypeScript(relative);
+  const last = relative.slice(parent === '' ? 0 : parent.length + 1);
   if (last === NODE_MODULES) return true;
-  const parent = slash < 0 ? '' : relative.slice(0, slash);
   return last.startsWith('@') && (parent === NODE_MODULES || parent.endsWith(`/${NODE_MODULES}`));
 }
 
@@ -69,7 +68,7 @@ function targetPath(path: string): string {
 
 /** The tree over a root's facts. */
 export function rootTreeOf(facts: RootFacts): RootTree {
-  const fold = (path: string): string => (facts.foldsCase ? path.toLowerCase() : path);
+  const fold = foldedBy(facts.foldsCase);
   const links = withCaseRule(facts.links, facts.foldsCase);
   const files = new Map<string, string>();
   const directories = new Map<string, DirectoryNames>();
@@ -96,7 +95,7 @@ export function rootTreeOf(facts: RootFacts): RootTree {
         break;
       }
       names.directories.add(name);
-      directory = directory === '' ? name : `${directory}/${name}`;
+      directory = joinedWithoutTypeScript(directory, name);
     }
   }
 

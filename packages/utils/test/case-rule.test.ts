@@ -15,7 +15,27 @@ import { tempDirTracker } from '../src/testing/temp-dir.js';
 const scratch = tempDirTracker('case-rule-');
 afterAll(() => scratch.cleanupAll());
 
+/** @returns Whether the disk under `base` folds case, by an independent probe: make `aB`, stat `Ab` */
+function probedFolding(base: string): boolean {
+  mkdirSyncReal(safePath.join(base, 'aB'));
+  try {
+    statSync(safePath.join(base, 'Ab'));
+    return true;
+  } catch (error) {
+    if (!isPathAbsentError(error)) throw error;
+    return false;
+  }
+}
+
 describe('foldsCase', () => {
+  // Red seen on a folding disk: a root named `ı` (dotless i) was probed as `I`, which folds to `i`, a name nothing holds, so it answered false.
+  it('probes another segment when the last one has no spelling in the other case that is the same name', () => {
+    const base = scratch.create();
+    const made = safePath.join(base, '\u0131');
+    mkdirSyncReal(made);
+    expect(foldsCase(made)).toBe(probedFolding(base));
+  });
+
   it('agrees with a probe made in a temp directory', () => {
     const base = scratch.create();
     const made = safePath.join(base, 'aB');

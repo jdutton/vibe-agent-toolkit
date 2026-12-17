@@ -41,6 +41,7 @@ import type { TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
 
 import type { SubjectCounts } from './subject-handle.js';
+import { foldedBy } from './synthetic-root.js';
 
 /** What the map reads of a parsed config: its options (absolute, with `configFilePath`) and inputs. */
 export type OutputMapConfig = Pick<ts.ParsedCommandLine, 'options' | 'fileNames'>;
@@ -137,7 +138,7 @@ class CombinedOutputMap implements RunOutputMap {
   readonly ambiguities: readonly AmbiguousOutput[];
 
   constructor(maps: readonly (OutputMapEntries | undefined)[], ignoreCase: boolean) {
-    this.#fold = ignoreCase ? (path) => path.toLowerCase() : (path) => path;
+    this.#fold = foldedBy(ignoreCase);
     for (const map of maps) {
       for (const [output, inputs] of map?.entries ?? []) {
         const key = this.#fold(output);

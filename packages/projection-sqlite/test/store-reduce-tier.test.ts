@@ -46,6 +46,7 @@ import { openProjectionCompileProbe } from '../src/run-database.js';
 import { REDUCE_KEYS_TABLE } from '../src/schema-sql.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
+  DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   evictReduceForTest,
@@ -75,7 +76,7 @@ function openTier(reduceTierBudgetBytes?: number): { readonly store: FactStore; 
     directory: at,
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
-    ...(reduceTierBudgetBytes === undefined ? {} : { reduceTierBudgetBytes }),
+    reduceTierBudgetBytes: reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   });
   return { store, at };
 }

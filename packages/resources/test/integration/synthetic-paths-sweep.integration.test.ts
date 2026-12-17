@@ -10,8 +10,9 @@
  * 2. Real tsc at a real temporary root (a directory whose name is not the synthetic root's, read through `ts.sys`):
  *    every shape parsed there under nine config templates, its `fileNames`, option path values and
  *    error codes relativized against the real root, and compared with the helpers' answers at the
- *    synthetic root. Where a path leaves the root the two roots differ in depth, so an outside path is
- *    compared by what follows its `..` climbs.
+ *    synthetic root. A shape that is not rooted is compared climb for climb up to the shallower
+ *    root's depth (a climb names the same level at both); past it, and for a rooted shape, the two roots
+ *    differ in depth, so an outside path is compared by what follows its `..` climbs.
  *
  * With `process.cwd` spied to a sentinel, no result of either arm contains it.
  *
@@ -31,6 +32,8 @@
  *   gives TypeScript's own answers, which this file compares with TypeScript's parse.
  * - `isRootedDiskPath` for `isRooted`. Observable: `isRooted('file:///C:/x.ts')` is false where the
  *   parse does not join it. A correct build uses `getRootLength`, which agrees with the parse.
+ * - `relative` drops a climb of two (`../../x.ts` as `../x.ts`). Observable: the climb counts differ from real tsc's. A
+ *   comparison that counts climbs out cannot see it; one that compares them as counted does.
  * - `relative` keeps `/` absolute. Observable: `relative('/node_modules')` is `/node_modules` where real
  *   tsc gives a `..` climb to `node_modules`. A correct build spells it as TypeScript does.
  * The mutants stay green on a correct build: they assert the sweep SEES the difference.
@@ -43,7 +46,7 @@ import path from 'node:path';
 import { compareCodeUnits, mkdirSyncReal, normalizedTmpdir, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { isBelowWithoutTypeScript, joinedWithoutTypeScript, leavesRootWithoutTypeScript, parentDirectoryWithoutTypeScript, rootEdgeOf, SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths, type TsPathFunctions } from '../../src/projection/synthetic-root.js';
+import { isBelowWithoutTypeScript, joinedKeepingClimbs, joinedWithoutTypeScript, leavesRootWithoutTypeScript, parentDirectoryWithoutTypeScript, rootEdgeOf, SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths, type TsPathFunctions } from '../../src/projection/synthetic-root.js';
 import type ts from '../../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 
@@ -169,13 +172,13 @@ function shaped(shape: string): string {
   return shape.replaceAll('{rootName}', rootName).replaceAll('{rootAbs}', realRoot);
 }
 
-/** @returns The virtual tree's directories and files at the synthetic root */
-function syntheticHost(record?: (call: string, path: string) => void): ts.ParseConfigHost {
+/** @returns The virtual tree's directories and files at `root` (the synthetic root unless told otherwise) */
+function syntheticHost(record?: (call: string, path: string) => void, root: string = SYNTHETIC_ROOT): ts.ParseConfigHost {
   const files = new Map<string, string>([
-    ...FIXTURE_FILES.map((file) => [`${SYNTHETIC_ROOT}/${file}`, file.endsWith('.json') ? '{}' : ''] as [string, string]),
-    ...OUTSIDE_FILES.map((file) => [`${path.posix.dirname(SYNTHETIC_ROOT)}/${file}`, '{}'] as [string, string]),
+    ...FIXTURE_FILES.map((file) => [`${root}/${file}`, file.endsWith('.json') ? '{}' : ''] as [string, string]),
+    ...OUTSIDE_FILES.map((file) => [`${path.posix.dirname(root)}/${file}`, '{}'] as [string, string]),
   ]);
-  const directories = new Set<string>([SYNTHETIC_ROOT]);
+  const directories = new Set<string>([root]);
   for (const file of files.keys()) for (let dir = path.posix.dirname(file); dir.length > 1; dir = path.posix.dirname(dir)) directories.add(dir);
   const entriesOf = (directory: string): { files: string[]; directories: string[] } => ({
     files: [...files.keys()].filter((file) => path.posix.dirname(file) === directory).map((file) => path.posix.basename(file)),
@@ -188,7 +191,7 @@ function syntheticHost(record?: (call: string, path: string) => void): ts.ParseC
     directoryExists: (directory) => (record?.('directoryExists', directory), directories.has(directory)),
     readFile: (file) => (record?.('readFile', file), files.get(file)),
     readDirectory: (directory, extensions, excludes, includes, depth) => sweepTs.matchFiles(
-      directory, extensions, excludes, includes, caseSensitive, SYNTHETIC_ROOT, depth, entriesOf, (each: string) => each,
+      directory, extensions, excludes, includes, caseSensitive, root, depth, entriesOf, (each: string) => each,
     ),
   };
 }
@@ -204,9 +207,26 @@ function parseAt(host: ts.ParseConfigHost, root: string, directory: Directory, t
 const CLIMB = /^\.\.(?:\/|$)/u;
 const climbs = (relative: string): boolean => CLIMB.test(relative);
 
-/** @returns A relativized path with its `..` climbs counted out: two roots differ in depth, so an outside path is its remainder */
-function canonical(relative: string): string {
-  if (!climbs(relative)) return relative;
+/** @returns The levels a climb can rise before it reaches a root's `/`: the shallower of the two roots' depths */
+function sharedDepth(): number {
+  const real = toForwardSlashAnyPlatform(realRoot).split('/').filter((segment) => segment !== '' && !segment.endsWith(':')).length;
+  return Math.min(toForwardSlashAnyPlatform(SYNTHETIC_ROOT).split('/').filter(Boolean).length, real);
+}
+
+/** @returns How many `..` a relativized path climbs */
+function climbCount(relative: string): number {
+  let count = 0;
+  for (let rest = relative; climbs(rest); rest = rest.slice(rest === '..' ? 2 : 3)) count++;
+  return count;
+}
+
+/**
+ * @param relative - A relativized path
+ * @param exact - Whether the climbs are compared as counted: a shape that is not rooted, so its climbs mean the same at both roots until they pass the shallower root's `/`
+ * @returns The path as it is, or with its `..` climbs counted out: two roots differ in depth, so an outside path is then its remainder
+ */
+function canonical(relative: string, exact: boolean): string {
+  if (!climbs(relative) || (exact && climbCount(relative) <= sharedDepth())) return relative;
   let rest = relative;
   while (climbs(rest)) rest = rest.slice(rest === '..' ? 2 : 3);
   return `OUT:${rest}`;
@@ -216,7 +236,7 @@ function canonical(relative: string): string {
 const PATH_OPTIONS = ['outDir', 'rootDirs', 'typeRoots', 'baseUrl', 'rootDir', 'tsBuildInfoFile', 'pathsBasePath'] as const;
 
 /** @returns What `parsed` says, every absolute path through `relative` */
-function observe(parsed: ts.ParsedCommandLine, relative: (absolute: string) => string, substituted: boolean, relativeToBase: (base: string, absolute: string) => string, seen?: string[]): Observation {
+function observe(parsed: ts.ParsedCommandLine, relative: (absolute: string) => string, substituted: boolean, relativeToBase: (base: string, absolute: string) => string, exact: boolean, seen?: string[]): Observation {
   const rel = (absolute: string): string => {
     const value = relative(absolute);
     seen?.push(value);
@@ -226,22 +246,27 @@ function observe(parsed: ts.ParsedCommandLine, relative: (absolute: string) => s
   const raw = parsed.options as Record<string, unknown>;
   for (const name of PATH_OPTIONS) {
     const value = raw[name];
-    if (typeof value === 'string') options[name] = canonical(rel(value));
-    else if (Array.isArray(value)) options[name] = value.map((each: string) => canonical(rel(each)));
+    if (typeof value === 'string') options[name] = canonical(rel(value), exact);
+    else if (Array.isArray(value)) options[name] = value.map((each: string) => canonical(rel(each), exact));
   }
   const paths = raw['paths'] as Record<string, string[]> | undefined;
   const target = paths?.['@/*']?.[0];
   if (target !== undefined && typeof raw['pathsBasePath'] === 'string') {
     // A substituted target is stored against its base path; every other stays verbatim.
-    options['pathsTarget'] = substituted ? canonical(relativeToBase(raw['pathsBasePath'], target)) : target;
+    options['pathsTarget'] = substituted ? canonical(relativeToBase(raw['pathsBasePath'], target), exact) : target;
   }
   return {
-    fileNames: parsed.fileNames.map((name) => canonical(rel(name))),
+    fileNames: parsed.fileNames.map((name) => canonical(rel(name), exact)),
     errors: parsed.errors.map((error) => error.code).sort((a, b) => a - b),
-    references: (parsed.projectReferences ?? []).map((reference) => canonical(rel(reference.path))),
-    extended: ((raw['configFile'] as ts.TsConfigSourceFile | undefined)?.extendedSourceFiles ?? []).map((name) => canonical(rel(name))),
+    references: (parsed.projectReferences ?? []).map((reference) => canonical(rel(reference.path), exact)),
+    extended: ((raw['configFile'] as ts.TsConfigSourceFile | undefined)?.extendedSourceFiles ?? []).map((name) => canonical(rel(name), exact)),
     options,
   };
+}
+
+/** @returns Whether a shape's climbs are compared as counted: it is not rooted, so a climb names the same level at both roots */
+function isExact(shape: string): boolean {
+  return sweepTs.getRootLength(shape) === 0;
 }
 
 /** One (template, directory, shape) cell. */
@@ -273,21 +298,33 @@ function foreignRooted(shape: string): boolean {
   return /^(?:\/(?!\/)|[A-Za-z]:[/\\])/u.test(shape);
 }
 
-/** The real-root arm, run once: its observation per cell. */
-function realArm(): ReadonlyMap<string, Observation> {
+/**
+ * The real-root arm: its observation per cell, from `host` parsing at the global `realRoot`.
+ *
+ * The synthetic root is "/vat/vat-root" on every platform. Where the real root is drive-rooted ("C:/..."),
+ * a path real tsc gives from a foreign-rooted shape (POSIX-absolute or drive-spelled) that lands outside the
+ * real root is relativized against that "/"-rooted stand-in: across two roots `getRelativePathFromDirectory`
+ * hands the target back unchanged, so the real root would only compare roots the synthetic arm never has.
+ * Every other path, including the in-root `fileNames` of those same cells, is relativized against the real
+ * root. So on a drive-rooted real root a foreign-rooted shape's out-of-root answers are compared with the
+ * stand-in's, not with a real "/"; only a POSIX real root compares them with a real "/". The drive-rooted
+ * arm also runs on every platform, over a virtual drive-rooted tree (see the test of that name).
+ */
+function realArm(host: ts.ParseConfigHost = typescript.sys): ReadonlyMap<string, Observation> {
   const result = new Map<string, Observation>();
+  const driveRooted = !realRoot.startsWith('/');
   for (const cell of cells()) {
     const text = shaped(cell.shape);
-    // The synthetic root is "/vat/vat-root" on every platform. Where the real root is drive-rooted, a
-    // foreign-rooted shape (POSIX-absolute or drive-spelled) is relativized against a "/"-rooted stand-in
-    // instead, or real tsc would compare roots the synthetic arm never has. So on a drive-rooted real root
-    // the oracle for those cells is computed at the synthetic root, and they are checked against real tsc
-    // at a real root on POSIX runners only.
-    const base = !realRoot.startsWith('/') && foreignRooted(text) ? SYNTHETIC_ROOT : realRoot;
-    const toRelative = (absolute: string): string => sweepTs.getRelativePathFromDirectory(base, sweepTs.normalizePath(absolute), foldsCase);
-    const parsed = parseAt(typescript.sys, realRoot, cell.directory, cell.template.text(text));
+    const foreign = driveRooted && foreignRooted(text);
+    const toRelative = (absolute: string): string => {
+      const normalized = sweepTs.normalizePath(absolute);
+      const own = sweepTs.getRelativePathFromDirectory(realRoot, normalized, foldsCase);
+      const inRoot = !climbs(own) && sweepTs.getRootLength(own) === 0;
+      return foreign && !inRoot ? sweepTs.getRelativePathFromDirectory(SYNTHETIC_ROOT, normalized, foldsCase) : own;
+    };
+    const parsed = parseAt(host, realRoot, cell.directory, cell.template.text(text));
     const substituted = text.startsWith('${configDir}');
-    result.set(cellKey(cell), observe(parsed, toRelative, substituted, (base, absolute) => sweepTs.getRelativePathFromDirectory(base, absolute, foldsCase), realValues));
+    result.set(cellKey(cell), observe(parsed, toRelative, substituted, (base, absolute) => sweepTs.getRelativePathFromDirectory(base, absolute, foldsCase), isExact(text), realValues));
   }
   return result;
 }
@@ -316,7 +353,7 @@ function compareCells(helpers: SyntheticPaths, real: ReadonlyMap<string, Observa
     const text = shaped(cell.shape);
     const parsed = parseAt(host, SYNTHETIC_ROOT, cell.directory, cell.template.text(text));
     const seen: string[] = [];
-    const synthetic = observe(parsed, (absolute) => helpers.relative(absolute), text.startsWith('${configDir}'), (base, absolute) => helpers.relativeToBase(base, absolute), seen);
+    const synthetic = observe(parsed, (absolute) => helpers.relative(absolute), text.startsWith('${configDir}'), (base, absolute) => helpers.relativeToBase(base, absolute), isExact(text), seen);
     for (const value of seen) checkLeavesRoot(helpers, value, report);
     if (JSON.stringify(synthetic).includes(SENTINEL)) report.sentinelHits.push(`${cell.template.name} ${cell.directory} ${text}`);
     const expected = real.get(cellKey(cell));
@@ -387,6 +424,26 @@ describe('the synthetic-root path sweep', () => {
     expect([...report.excluded.keys()].sort(compareCodeUnits)).toEqual(['real-path-under-synthetic-root', 'real-root-own-name', 'reentry-via-synthetic-root']);
   });
 
+  it('agrees with real tsc at a drive-rooted, case-folding real root too, run here over a virtual tree so every runner checks the Windows oracle', () => {
+    const saved = { realRoot, rootName, foldsCase };
+    try {
+      rootName = 'sweep-root';
+      realRoot = `C:/Users/runneradmin/AppData/Local/Temp/vat-sweep-virtual/${rootName}`;
+      foldsCase = true;
+      const windowsReal = realArm(syntheticHost(undefined, realRoot));
+      const report = sweep(syntheticPathsOf(sweepTs, true), windowsReal);
+      expect(report.unexplained).toEqual([]);
+      expect(report.resolveMismatches).toEqual([]);
+      expect(report.rootedMismatches).toEqual([]);
+      expect(report.insideMismatches).toEqual([]);
+      expect(report.sentinelHits).toEqual([]);
+      expect(report.leavesRootMismatches).toEqual([]);
+      expect([...windowsReal.values()].some((observation) => observation.extended.length > 0)).toBe(true);
+    } finally {
+      ({ realRoot, rootName, foldsCase } = saved);
+    }
+  });
+
   it('spells the ancestor probes of a package-name extends as TypeScript does, so each refuses as a parse error and not as an outside reach', () => {
     const helpers = syntheticPathsOf(sweepTs, foldsCase);
     const asked: string[] = [];
@@ -418,10 +475,21 @@ describe('the synthetic-root path sweep', () => {
     }
   });
 
+  it('joins and normalizes as TypeScript does, keeping every climb TypeScript would clamp', () => {
+    const helpers = syntheticPathsOf(sweepTs, false);
+    for (const [directory, rest] of [['', 'x'], ['a', '../x'], ['a/b', '../../x'], ['a', './sub/../y'], ['', '..'], ['', '../../x'], ['a', '../..']] as const) {
+      expect(joinedKeepingClimbs(directory, rest), `${directory} + ${rest}`).toBe(helpers.joinRelative(directory, rest));
+    }
+    // Past the synthetic root's `/` TypeScript stops, and the join does not.
+    expect(helpers.joinRelative('', '../../../x')).toBe('../../x');
+    expect(joinedKeepingClimbs('', '../../../x')).toBe('../../../x');
+    expect(joinedKeepingClimbs('a', '../../../../x')).toBe('../../../x');
+    expect(joinedKeepingClimbs('a/..', 'b/./c')).toBe('b/c');
+  });
+
   it('plants no real root into the answers it builds from the edge', () => {
     const edge = rootEdgeOf(sweepTs, realRoot, foldsCase);
     expect(edge.relative(`${SYNTHETIC_ROOT}/a/x.ts`)).toBe('a/x.ts');
-    expect(edge.toReal(`${SYNTHETIC_ROOT}/a/x.ts`)).toBe(`${realRoot}/a/x.ts`);
     expect(JSON.stringify([edge.relative('C:/out'), edge.relative('/')])).not.toContain(SENTINEL);
   });
 
@@ -446,6 +514,15 @@ describe('the synthetic-root path sweep', () => {
       expect(mutant.isRooted('file:///C:/x.ts')).toBe(false);
       expect(syntheticPathsOf(sweepTs, foldsCase).isRooted('file:///C:/x.ts')).toBe(true);
       expect(sweep(mutant, real).rootedMismatches.join()).toContain('file:///C:/x.ts');
+    });
+
+    it('relative drops a climb of two: a relative shape that climbs to the filesystem root names another place', () => {
+      const correct = syntheticPathsOf(sweepTs, foldsCase);
+      const mutant: SyntheticPaths = { ...correct, relative: (each) => correct.relative(each).replace(/^\.\.\/\.\.\//u, '../') };
+      expect(correct.relative('/x.ts')).toBe('../../x.ts');
+      expect(mutant.relative('/x.ts')).toBe('../x.ts');
+      // Counting the climbs out cannot see it; comparing them as counted does.
+      expect(sweep(mutant, real).unexplained.join('\n')).toContain('"../x.ts"');
     });
 
     it('relative keeps / absolute: the ancestor probe is not a climb', () => {

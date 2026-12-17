@@ -35,6 +35,7 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
     'reduce.tsResolve.rootDependent.output',
     'reduce.tsResolve.rootDependent.absoluteInWrite',
     'reduce.tsResolve.callsValidated',
+    'reduce.restampFailed',
   ],
   59: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
   61: ['store.reads.extent', 'store.reads.blob'],

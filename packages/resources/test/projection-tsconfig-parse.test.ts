@@ -473,6 +473,24 @@ describe('the tsconfig subject through its recording handle', () => {
     expect(inside?.rootDependent).toEqual([]);
   });
 
+  // Red seen: `outDir: "/tmp/build"` was published `../../tmp/build` and `../../../../x` `../../x`
+  // (TypeScript clamps at the synthetic root's `/`, two levels up), naming other places at a real root.
+  it('spells a path option that leaves the root as the user wrote it, not as the synthetic root clamped it', () => {
+    const config = (options: Record<string, unknown>, listing = ['a/tsconfig.json']): TsconfigDocument => only(inputOf(['a/tsconfig.json'], { 'a/tsconfig.json': { compilerOptions: options, files: [] } }, listing));
+    expect(config({ outDir: '/tmp/build', declarationDir: String.raw`D:\out` }).options).toMatchObject({ outDir: '/tmp/build', declarationDir: 'D:/out' });
+    // From `a`: three climbs reach the root's grandparent's parent, which the synthetic root cannot name.
+    expect(config({ outDir: '../../../x' }).options).toMatchObject({ outDir: '../../x' });
+    expect(config({ outDir: '../../../../x' }).options).toMatchObject({ outDir: '../../../x' });
+    expect(config({ typeRoots: ['/opt/types', '../../../../t', 'types'], rootDirs: ['src', '/srv/gen'] }).options).toMatchObject({ typeRoots: ['/opt/types', '../../../t', 'a/types'], rootDirs: ['a/src', '/srv/gen'] });
+    // `${configDir}` is the extending config's directory, and a base's own relative paths are its own.
+    expect(config({ outDir: '${configDir}/../../../../x' }).options).toMatchObject({ outDir: '../../../x' });
+    const inherited = only(inputOf(['a/tsconfig.json'], {
+      'a/tsconfig.json': { extends: '../base/tsconfig.json', files: [] },
+      'base/tsconfig.json': { compilerOptions: { outDir: '../../../../x' } },
+    }, ['a/tsconfig.json', 'base/tsconfig.json']));
+    expect(inherited.options).toMatchObject({ outDir: '../../../x' });
+  });
+
   it('lists an include outside the root without throwing, and asks outside only', () => {
     const answer = answers(inputOf(['tsconfig.json'], { 'tsconfig.json': { include: ['../shared/**/*'] } }, ['tsconfig.json'])).get('tsconfig.json');
     expect(answer?.document.document.outsideAsks).toContainEqual({ path: '../shared', call: 'getFileSystemEntries', phase: 'inputs' });

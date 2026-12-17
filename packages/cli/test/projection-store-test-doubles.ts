@@ -114,6 +114,9 @@ export const FAKE_BLOB_TIER_BUDGET_BYTES = 4242;
  */
 export const FAKE_ROW_SET_TIER_BUDGET_BYTES = 2424;
 
+/** The fake backend's `DEFAULT_REDUCE_TIER_BUDGET_BYTES`: a value no real default has. */
+export const FAKE_REDUCE_TIER_BUDGET_BYTES = 4224;
+
 /** The fake's stand-in for the backend's `StoreUnopenableError`. */
 export class FakeUnopenableError extends Error {
   constructor(readonly databasePath: string) {
@@ -150,6 +153,7 @@ export const backend = {
   moduleExports: (): Record<string, unknown> => ({
     DEFAULT_BLOB_TIER_BUDGET_BYTES: FAKE_BLOB_TIER_BUDGET_BYTES,
     DEFAULT_ROW_SET_TIER_BUDGET_BYTES: FAKE_ROW_SET_TIER_BUDGET_BYTES,
+    DEFAULT_REDUCE_TIER_BUDGET_BYTES: FAKE_REDUCE_TIER_BUDGET_BYTES,
     openSqliteFactStore: (...args: unknown[]) => {
       openCalls.count += 1;
       openCalls.options.push(args[0]);

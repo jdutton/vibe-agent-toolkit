@@ -29,9 +29,11 @@ import { callsDigest } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
-import { rowSetDefectIssues, type RowSetDemand } from '../src/projection/data-stage.js';
+import { NO_DATA_STAGE_SEAMS, rowSetDefectIssues, type DataStageSeams, type RowSetDemand } from '../src/projection/data-stage.js';
+import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { __resetReduceOutcomesDumpForTest, installReduceOutcomesDump, writeReduceOutcomesDump } from '../src/projection/reduce-outcomes-dump.js';
-import type { ReduceWrite } from '../src/projection/store.js';
+import { dataRoutingFor } from '../src/projection/router.js';
+import type { ReduceCandidate, ReduceSubjectId, ReduceWrite } from '../src/projection/store.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { ReduceOutcomesDumpSchema } from '../src/schemas/reduce-outcomes.js';
@@ -96,6 +98,8 @@ interface RunOptions {
   reduceTier?: 'on' | 'off';
   parse?: (job: TsconfigJobInput) => never;
   inputBytes?: number;
+  routing?: ReturnType<typeof dataRoutingFor>;
+  seams?: DataStageSeams;
 }
 
 /** Stage `files` over `store` (none: store off) with the in-process tsconfig parse. */
@@ -109,7 +113,8 @@ async function run(files: readonly Realized[], options: RunOptions = {}): Promis
   const result = staged(await stage(files, {
     demand: options.demand ?? BOTH,
     extractor,
-    seams: { afterWrite: () => undefined, beforeValues: () => undefined, beforeDeclaredRead: () => { declaredReads += 1; }, beforeReducedRead: () => undefined },
+    seams: options.seams ?? { afterWrite: () => undefined, beforeValues: () => undefined, beforeDeclaredRead: () => { declaredReads += 1; }, beforeReducedRead: () => undefined, beforeReducedWrite: () => undefined },
+    ...(options.routing === undefined ? {} : { routing: options.routing }),
     ...(options.store === undefined ? {} : { store: options.store }),
     ...(options.reduceTier === undefined ? {} : { reduceTier: options.reduceTier }),
     tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse },
@@ -151,14 +156,34 @@ class HeldRecordingStore extends FakeFactStore {
   }
 }
 
+/** A store whose writes of the stored reduces fail once told to. */
+class FailingWriteStore extends FakeFactStore {
+  failing = false;
+  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+    return this.failing ? Promise.reject(new Error('the write failed')) : super.writeReduces(writes, held);
+  }
+}
+
+/** A store whose reads, once told to, hand back every candidate under a key that is not the digest of its calls. */
+class KeyAlteringStore extends FakeFactStore {
+  altering = false;
+  override readReduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>> {
+    return super.readReduces(subjects, limit).then((found) => (this.altering
+      ? new Map([...found].map(([subject, candidates]) => [subject, candidates.map((candidate) => ({ ...candidate, key: `${candidate.key}x` }))] as const))
+      : found));
+  }
+}
+
 /** A store that rewrites each filed tsconfig document's keys in reverse order, and each resolve answer's anchor to match. */
 class ReorderingStore extends FakeFactStore {
   override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
     const reordered = (text: string): string => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text) as Record<string, unknown>).reverse()));
     const anchors = new Map(writes.filter((write) => write.reduce === 'tsconfig').map((write) => [callsDigest(write.document), callsDigest(reordered(write.document))] as const));
+    // The resolve answers are filed as if made over the reordered documents, so each carries the key of its own calls.
+    const rekeyed = (write: ReduceWrite): ReduceWrite => ({ ...write, key: callsDigest(JSON.stringify([write.reduce, write.subject, callsDigest(write.calls)])) });
     return super.writeReduces(writes.map((write) => (write.reduce === 'tsconfig'
       ? { ...write, document: reordered(write.document) }
-      : { ...write, anchor: anchors.get(write.anchor) ?? write.anchor, calls: [...anchors].reduce((calls, [from, to]) => calls.replaceAll(from, to), write.calls) })), held);
+      : rekeyed({ ...write, anchor: anchors.get(write.anchor) ?? write.anchor, calls: [...anchors].reduce((calls, [from, to]) => calls.replaceAll(from, to), write.calls) }))), held);
   }
 }
 
@@ -345,6 +370,29 @@ describe('refusals', () => {
     expect(warm.result.tsconfig).toStrictEqual(coldTwo.result.tsconfig);
   });
 
+  // Red seen: the served documents' references were demanded before the misses computed, so the
+  // served `b` put its refusing reference `d` ahead of the computed `a`'s `c`: warm named `d`, cold `c`.
+  it('names the same refusal warm and cold when two referenced configs refuse', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const tree = (a: string): Realized[] => [
+      { path: 'package.json', text: '{"name": "root", "scripts": {"build": "tsc -p a/tsconfig.json && tsc -p b/tsconfig.json"}}\n' },
+      { path: 'a/tsconfig.json', text: `{"files": ["a.ts"], "references": [{"path": "../c"}]${a}}\n` },
+      { path: 'a/a.ts', text: 'export const a = 1;\n' },
+      { path: 'b/tsconfig.json', text: '{"files": ["b.ts"], "references": [{"path": "../d"}]}\n' },
+      { path: 'b/b.ts', text: 'export const b = 1;\n' },
+      { path: 'c/tsconfig.json', text: REFUSING_CONFIG },
+      { path: 'd/tsconfig.json', text: REFUSING_CONFIG },
+    ];
+    await run(tree(''), { store, demand: TSCONFIG_ONLY });
+    const edited = tree(', "compilerOptions": {"strict": true}');
+    const warm = await run(edited, { store, demand: TSCONFIG_ONLY });
+    const cold = await run(edited, { demand: TSCONFIG_ONLY });
+    expect(outcomeOf(warm.result, 'tsconfig', 'b/tsconfig.json')).toBe('served');
+    expect(outcomeOf(warm.result, 'tsconfig', 'a/tsconfig.json')).toBe('absent');
+    expect(cold.result.tsconfig).toMatchObject({ outcome: 'refused', refusal: { path: 'c/tsconfig.json' } });
+    expect(warm.result.tsconfig).toStrictEqual(cold.result.tsconfig);
+  });
+
   it('refuses from a stored stuck document with the message a cold run gives, and never writes a retryable absence', async () => {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     const stuck = project({ 'src/b.ts': "import { from 'x';\n" });
@@ -399,6 +447,20 @@ describe('the parse limits', () => {
   });
 });
 
+describe('a stored candidate', () => {
+  // Red seen: a candidate re-filed under another key (its rows no longer the answer its key names) was served.
+  it('is not served when its key is not the key of what it holds', async () => {
+    const store = new KeyAlteringStore(WIDE_STORE_BUDGETS);
+    await run(project(), { store });
+    store.altering = true;
+    const warm = await run(project(), { store });
+    expect(outcomeOf(warm.result, 'tsconfig', 'tsconfig.json')).toBe('changed');
+    expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('changed');
+    const cold = await run(project());
+    expect(rowsOf(warm.result)).toStrictEqual(rowsOf(cold.result));
+  });
+});
+
 describe('declared places', () => {
   // The plan's red (skipping `identify` for served subjects) cannot be seen failing on its own: a
   // served subject's identities are asked of the handle, so skipping them fails every served answer
@@ -412,6 +474,23 @@ describe('declared places', () => {
     expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('served');
     expect(cold.result.defects.map((defect) => defect.path)).toStrictEqual(['src/package.json']);
     expect(rowSetDefectIssues(warm.result.defects)).toStrictEqual(rowSetDefectIssues(cold.result.defects));
+  });
+
+  // Red seen: replaying a stale candidate declared the `base.json` it recorded, so the warm run
+  // reported its defect and the cold run did not (warm defects `['base.json']`, cold `[]`).
+  it('does not report a defect at a place only a stale candidate recorded: warm equals cold', async () => {
+    const routing = dataRoutingFor({ resources: { extractors: { data: { jsonc: ['base', 'base.json'] } } } } as never);
+    const extending = project({ 'tsconfig.json': '{"extends": "./base", "include": ["src"]}\n', 'base.json': '{"compilerOptions": {}}\n' });
+    // `./base` now names a file, which TypeScript tries before `./base.json`, and the old base is broken.
+    const edited = [...extending.filter((file) => file.path !== 'base.json'), { path: 'base', text: '{"compilerOptions": {}}\n' }, { path: 'base.json', text: '{bad' }];
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    await run(extending, { store, routing, demand: TSCONFIG_ONLY });
+    const warm = await run(edited, { store, routing, demand: TSCONFIG_ONLY });
+    const cold = await run(edited, { routing, demand: TSCONFIG_ONLY });
+    expect(outcomeOf(warm.result, 'tsconfig', 'tsconfig.json')).toBe('changed');
+    expect(cold.result.defects.map((defect) => defect.path)).toStrictEqual([]);
+    expect(rowSetDefectIssues(warm.result.defects)).toStrictEqual(rowSetDefectIssues(cold.result.defects));
+    expect(rowsOf(warm.result)).toStrictEqual(rowsOf(cold.result));
   });
 });
 
@@ -478,6 +557,43 @@ describe('held keys', () => {
     expect(store.held[1]?.every((key) => ledger.includes(key))).toBe(true);
     expect(store.held[1]).toContain(second?.[0]?.key);
     expect(store.held[1]).toHaveLength(2);
+  });
+});
+
+describe('a failed write', () => {
+  const two = (b: string): Realized[] => [
+    { path: 'package.json', text: '{"name": "root", "scripts": {"build": "tsc -p a/tsconfig.json && tsc -p b/tsconfig.json"}}\n' },
+    { path: 'a/tsconfig.json', text: '{"files": ["a.ts"]}\n' },
+    { path: 'a/a.ts', text: 'export const a = 1;\n' },
+    { path: 'b/tsconfig.json', text: `{"files": ["b.ts"]${b}}\n` },
+    { path: 'b/b.ts', text: 'export const b = 1;\n' },
+  ];
+
+  // Red seen: the flush ran in a `finally`, so its error replaced the eviction and the query was not retried.
+  it('does not hide the eviction that stopped a step', async () => {
+    const store = new FailingWriteStore(WIDE_STORE_BUDGETS);
+    await run(two(''), { store });
+    store.failing = true;
+    // `b` changed, so the tsconfig step computes it and queues its answer; the resolve step then finds a `ts` row set gone,
+    // and the write that would file `b` fails too.
+    const evictTs: DataStageSeams = { ...NO_DATA_STAGE_SEAMS, beforeDeclaredRead: (ids) => { for (const id of ids) if (id.instance === 'ts') store.forgetRowSet(id); } };
+    const stopped = run(two(', "compilerOptions": {"strict": true}'), { store, seams: evictTs });
+    await expect(stopped).rejects.toSatisfy(isStoredRowsEvicted);
+  });
+
+  it('does not fail a run that served everything and could only not re-stamp, and counts it', async () => {
+    const store = new FailingWriteStore(WIDE_STORE_BUDGETS);
+    await run(two(''), { store, demand: TSCONFIG_ONLY });
+    store.failing = true;
+    const warm = await run(two(''), { store, demand: TSCONFIG_ONLY });
+    expect(outcomeOf(warm.result, 'tsconfig', 'b/tsconfig.json')).toBe('served');
+    expect(warm.moved['reduce.restampFailed']).toBe(1);
+  });
+
+  it('fails a run whose write files a computed answer', async () => {
+    const store = new FailingWriteStore(WIDE_STORE_BUDGETS);
+    store.failing = true;
+    await expect(run(two(''), { store, demand: TSCONFIG_ONLY })).rejects.toThrow('the write failed');
   });
 });
 

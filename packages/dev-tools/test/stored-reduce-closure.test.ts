@@ -19,8 +19,8 @@
  * The closure is also listed, both ways: a module in it that is not allowed fails, and an allowed
  * module no longer in it fails, so a dependency cannot arrive or leave unseen.
  *
- * The subject modules are written in wave 2, so their cases are named and pending (`it.runIf` on the
- * file existing) while the check runs over planted modules. Each red below seeds one plant and names the observable that moves:
+ * The subject modules are held by name: each must exist (a rename fails loudly) and be checked.
+ * The check also runs over planted modules. Each red below seeds one plant and names the observable that moves:
  * the check's failure list names the planted module. A correct closure stays green on the same
  * list because it reaches only `./text`, `./recorded-calls`, the synthetic-root module and
  * TypeScript-free projection modules.
@@ -60,11 +60,8 @@ const SYNTHETIC_PATH_MODULES = [
   'packages/resources/src/projection/synthetic-root.ts',
 ] as const;
 
-/**
- * Each subject module's closure, listed: filled by the wave that writes the module, from the
- * closure the module really has. Absent until then, which keeps the listing case pending.
- */
-const ALLOWED_CLOSURE: Readonly<Record<string, readonly string[] | undefined>> = {
+/** Each subject module's closure, listed from the closure the module really has. */
+const ALLOWED_CLOSURE: Readonly<Record<(typeof SUBJECT_MODULES)[number], readonly string[]>> = {
   'packages/resources/src/projection/tsconfig-subject.ts': [
     'packages/resources/src/projection/synthetic-root.ts',
     'packages/resources/src/projection/ts-output-map.ts',
@@ -400,20 +397,23 @@ describe('the closure check, over the real utils subpaths a subject may import',
   });
 });
 
-describe('the closure check, over the subject modules (pending until each file exists)', () => {
+describe('the closure check, over the subject modules', () => {
   const real: ClosureInputs = { sources: shippingCodeSources(), exportsOf: realWorkspaceExports };
+  for (const file of SYNTHETIC_PATH_MODULES) {
+    it(`${file}: exists as a shipping source`, () => {
+      expect(real.sources.has(file), `${file} is not a shipping source: renamed or moved?`).toBe(true);
+    });
+  }
   for (const file of SUBJECT_MODULES) {
-    const present = real.sources.has(file);
-    it.runIf(present)(`${file}: its value closure holds no I/O built-in, no module-level mutable state, no root barrel import, and no safePath call or node:path import`, () => {
+    it(`${file}: its value closure holds no I/O built-in, no module-level mutable state, no root barrel import, and no safePath call or node:path import`, () => {
       expect(closureViolations([file], real)).toEqual([]);
     });
-    // The listing needs the closure's real modules, known once the subject is written: `ALLOWED_CLOSURE` names them.
-    it.runIf(present && ALLOWED_CLOSURE[file] !== undefined)(`${file}: its value closure is exactly the listed modules, both ways`, () => {
-      expect(closureAgainst(file, real, ALLOWED_CLOSURE[file] ?? [])).toEqual({ unlisted: [], stale: [] });
+    it(`${file}: its value closure is exactly the listed modules, both ways`, () => {
+      expect(closureAgainst(file, real, ALLOWED_CLOSURE[file])).toEqual({ unlisted: [], stale: [] });
     });
   }
   for (const file of SYNTHETIC_PATH_MODULES.filter((module) => !(SUBJECT_MODULES as readonly string[]).includes(module))) {
-    it.runIf(real.sources.has(file))(`${file}: no module in its closure under packages/resources calls a safePath member or imports node:path`, () => {
+    it(`${file}: no module in its closure under packages/resources calls a safePath member or imports node:path`, () => {
       expect(pathApiViolations([file], real)).toEqual([]);
     });
   }

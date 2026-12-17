@@ -132,6 +132,8 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * `rootDependent.absoluteInWrite` split `recomputed.rootDependent` by its first reason and sum to it (the resolve step has no
  * `outsideQuestion`: its outside questions are answered by rule and decide nothing);
  * `callsValidated` the recorded calls re-checked against the tree before a stored subject served.
+ * `reduce.restampFailed` counts a run that served every subject and whose write to re-stamp the served
+ * keys failed: the run still answers, and the failure does not fail it.
  *
  * `checks.gate.rows.read` counts the tier rows the admission request reads for the checks overlap
  * gate, summed per member (resource-scanning-and-caching.md 3.7b).
@@ -220,6 +222,7 @@ export const WORK_COUNTER_NAMES = [
   'reduce.tsResolve.rootDependent.output',
   'reduce.tsResolve.rootDependent.absoluteInWrite',
   'reduce.tsResolve.callsValidated',
+  'reduce.restampFailed',
   'resolve.ts.configsRecomputed',
   'checks.gate.rows.read',
   'collection.matchers.compiled',

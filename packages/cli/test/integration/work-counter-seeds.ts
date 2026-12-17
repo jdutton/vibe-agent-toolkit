@@ -21,6 +21,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readSkillDocument, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
+  DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   hydrateRunDatabase,
   openSqliteFactStore,
@@ -62,7 +63,7 @@ import { createChecksOverlapGate } from '../../src/commands/checks-overlap-gate.
 import { checkGitInstalled } from '../../src/commands/doctor.js';
 import type { Logger } from '../../src/utils/logger.js';
 import { RelationRefusedError, withQueriedProjection } from '../../src/utils/projection-query.js';
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF, TEST_FAIL_REDUCE_WRITE_ENV } from '../../src/utils/projection-store.js';
 import { gitAtLeast } from '../helpers/installed-git.js';
 import { HOME_KEY, hit, keyed as keyedRealization, ROOT } from '../helpers/overlap-gate-fixtures.js';
 import { commitTestFixture } from '../test-helpers.js';
@@ -175,7 +176,7 @@ const EXTENT_KEY = { rootId: 'seed-root', treeHash: 'seed-tree' };
  * @returns The open store
  */
 function storeOf(scope: SeedScope): ReturnType<typeof openSqliteFactStore> {
-  const store = openSqliteFactStore({ directory: scope.dir(), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: scope.dir(), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   scope.defer(() => store.close());
   return store;
 }
@@ -265,7 +266,7 @@ function stampLostSeed(): Seed {
   return {
     prepare: async (scope) => {
       const directory = scope.dir();
-      const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+      const store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
       scope.defer(() => store.close());
       await store.writeExtent(EXTENT_KEY, EMPTY_EXTENT);
       refuseUseStamps(directory);
@@ -952,19 +953,24 @@ const RESOLVE_ONLY_RECOMPUTED = {
 
 /**
  * The same query over a root-independent tree (`outDir: "dist"`), asked a second time unchanged:
- * every subject of both steps is served from the stored reduce, and nothing is walked.
+ * every subject of both steps is served from the stored reduce, and nothing is walked. With `failRestamp`,
+ * the second run's write of the held keys' re-stamp is made to fail: the run still succeeds, and counts it.
  *
+ * @param failRestamp - Whether the second run's re-stamp write fails
  * @returns The seed
  */
-function servedReduceSeed(): Seed {
+function servedReduceSeed(failRestamp = false): Seed {
   return {
     prepare: async (scope) => {
       const query = queriedTree(scope, tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
       await query();
+      // The second run serves everything and files nothing, so its only write is the re-stamp.
+      if (failRestamp) vi.stubEnv(TEST_FAIL_REDUCE_WRITE_ENV, '1');
       return query;
     },
     delta: {
       ...SERVED_RUN,
+      ...(failRestamp ? { 'reduce.restampFailed': 1 } : {}),
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       'fs.lstat': 3 * GIT_MARKER_LSTATS,
       // Both steps ask for what they demand and walk nothing: the config is read as a demanded config.
@@ -1619,6 +1625,7 @@ function absoluteInWriteTsconfigSeed(): Seed {
 }
 
 const SERVED_REDUCE_SEED = servedReduceSeed();
+const RESTAMP_FAILED_REDUCE_SEED = servedReduceSeed(true);
 const CHANGED_TSCONFIG_SEED = changedTsconfigSeed();
 const CHANGED_RESOLVE_SEED = changedResolveSeed();
 const STORE_OFF_REDUCE_SEED = storeOffReduceSeed();
@@ -1664,10 +1671,11 @@ const REDUCE_QUESTION_SEEDS = {
   'reduce.tsconfig.rootDependent.outsideQuestion': OUTSIDE_QUESTION_TSCONFIG_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
-/** The reduce counters a run moves for a subject whose rows would hold the root's own spelling. */
+/** The reduce counters a run moves for a subject whose rows would hold the root's own spelling, or whose write failed. */
 const REDUCE_WRITTEN_SEEDS = {
   'reduce.tsconfig.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_TSCONFIG_SEED,
   'reduce.tsResolve.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_RESOLVE_SEED,
+  'reduce.restampFailed': RESTAMP_FAILED_REDUCE_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** Every reduce counter's seed: the compiler rejects a counter no family seeds. */

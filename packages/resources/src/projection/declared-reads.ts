@@ -118,6 +118,9 @@ export interface DeclaredReads {
   identify(pairs: readonly DeclaredPair[]): Promise<ReadonlyMap<string, string>>;
 }
 
+/** Builds a handle over a declared set; the second argument names pairs it may only identify and read, never declaring them. */
+export type DeclaredReadsFor = (declared: readonly DeclaredPair[], replayOnly?: readonly DeclaredPair[]) => DeclaredReads;
+
 /**
  * The data stage's one read of its `facts` row sets: the requested tables, in primary-key order,
  * through the run's reader or over the rows in hand.
@@ -158,15 +161,16 @@ export function declaredPairKey(pair: DeclaredPair): string {
  *
  * @param declared - The pairs the step's own inputs name
  * @param basis - The run's routing, routes and read
+ * @param replayOnly - Pairs the handle may identify and read that the step does not declare: a stale stored answer's calls, replayed to find it changed. They add no place to what the run reports.
  * @returns The handle
  * @throws Error naming the first `ts` pair declared when the run did not stage the `ts` instance
  */
-export function declaredReadsOver(declared: readonly DeclaredPair[], basis: DeclaredReadsBasis): DeclaredReads {
-  const unstaged = basis.tsRoutes === undefined ? declared.find((pair) => pair.instance === 'ts') : undefined;
+export function declaredReadsOver(declared: readonly DeclaredPair[], basis: DeclaredReadsBasis, replayOnly: readonly DeclaredPair[] = []): DeclaredReads {
+  const unstaged = basis.tsRoutes === undefined ? [...declared, ...replayOnly].find((pair) => pair.instance === 'ts') : undefined;
   if (unstaged !== undefined) {
     throw new Error(`The pair '${unstaged.path}' as ${unstaged.variant} under root ${unstaged.root} is declared for the ts instance, and the ts instance is not staged in this run: the step's demand must stage it.`);
   }
-  const declaredSet = new Set(declared.map((pair) => declaredPairKey(pair)));
+  const declaredSet = new Set([...declared, ...replayOnly].map((pair) => declaredPairKey(pair)));
   const routeAt: ReadonlyMap<RowSetInstanceId, ReadonlyMap<string, RouteRow>> = new Map([
     ['data', routesByPlace(basis.routes)],
     ['ts', routesByPlace(basis.tsRoutes ?? [])],

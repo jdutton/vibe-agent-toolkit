@@ -36,7 +36,6 @@ import {
 } from './test-helpers/checks-overlap.js';
 import { RUN_INTEGRITY, RUNAWAY_SQL } from './test-helpers/checks-phase.js';
 
-
 // ⛔ Disposal paths: every `vat` process (and its checks child) inherits the scratch TMPDIR.
 useScratchTmpdir('vat-scratch-validate-checks-kill-');
 

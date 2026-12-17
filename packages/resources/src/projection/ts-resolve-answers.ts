@@ -31,7 +31,7 @@ import { declaredPairKey, type DeclaredAnswer, type DeclaredPair } from './decla
 import type { RootTree } from './root-answers.js';
 import type { ReduceAnswers } from './stored-reduce.js';
 import type { ReachedFacts, ResolveCall, ResolveHandle, ResolveRun } from './subject-handle.js';
-import { isBelowWithoutTypeScript, joinedWithoutTypeScript, parentDirectoryWithoutTypeScript, syntheticPathsOf } from './synthetic-root.js';
+import { foldedBy, isBelowWithoutTypeScript, joinedWithoutTypeScript, parentDirectoryWithoutTypeScript, syntheticPathsOf } from './synthetic-root.js';
 import { isBuiltinSpecifier, isImportingKind, tsImportsRows } from './ts-imports.js';
 import type { RunOutputMap } from './ts-output-map.js';
 import { resolveSubjectHostOver } from './ts-resolve-host.js';
@@ -58,6 +58,15 @@ export interface OutputPlace {
   readonly path: string;
 }
 
+/** The extensions TypeScript's `removeFileExtension` strips, in its order: a longer one before the shorter it ends with. */
+const REMOVED_EXTENSIONS = ['.d.ts', '.d.mts', '.d.cts', '.mjs', '.mts', '.cjs', '.cts', '.ts', '.js', '.tsx', '.jsx', '.json'] as const;
+
+/** @returns `path` without its extension when TypeScript's `removeFileExtension` would strip it: `app.bundle` has none, so its declaration is `app.bundle.d.ts` */
+function withoutKnownExtension(path: string): string {
+  const extension = REMOVED_EXTENSIONS.find((each) => path.endsWith(each));
+  return extension === undefined ? path : path.slice(0, path.length - extension.length);
+}
+
 /** @returns `path` without trailing slashes */
 function withoutTrailingSlash(path: string): string {
   let end = path.length;
@@ -78,7 +87,7 @@ function withoutTrailingSlash(path: string): string {
  * @returns The two tree calls' answers
  */
 export function resolveTreeAnswers(tree: RootTree, outputs: RunOutputMap, leavesRoot: (relative: string) => boolean): CallAnswers<'fileExists' | 'directoryExists'> {
-  const fold = (path: string): string => (tree.facts.foldsCase ? path.toLowerCase() : path);
+  const fold = foldedBy(tree.facts.foldsCase);
   const directories = new Set<string>(['']);
   for (const key of outputs.outputs().filter((each) => !leavesRoot(each))) {
     for (let directory = parentDirectoryWithoutTypeScript(key); directory !== ''; directory = parentDirectoryWithoutTypeScript(directory)) directories.add(fold(directory));
@@ -107,8 +116,7 @@ export function outputPlacesOf(options: TsconfigOptions): readonly OutputPlace[]
   }
   const outFile = options['outFile'];
   if (typeof outFile === 'string' && outFile !== '') {
-    const dot = outFile.lastIndexOf('.');
-    places.push({ kind: 'file', path: outFile }, { kind: 'file', path: `${dot > outFile.lastIndexOf('/') ? outFile.slice(0, dot) : outFile}.d.ts` });
+    places.push({ kind: 'file', path: outFile }, { kind: 'file', path: `${withoutKnownExtension(outFile)}.d.ts` });
   }
   return places;
 }
@@ -146,7 +154,7 @@ export interface ResolveRunState {
  * @returns The state, to pass to {@link resolveAnswersOf} and {@link resolveHandleOf} for every subject of the run
  */
 export function resolveRunStateOf(run: ResolveRun, leavesRoot: (relative: string) => boolean): ResolveRunState {
-  const fold = (path: string): string => (run.tree.facts.foldsCase ? path.toLowerCase() : path);
+  const fold = foldedBy(run.tree.facts.foldsCase);
   const members = new Map<string, string>();
   for (const row of [...run.workspace?.packages ?? []].sort((left, right) => compareCodeUnits(left.dir, right.dir))) {
     if (row.name !== null && !members.has(row.name)) members.set(row.name, row.dir);
@@ -208,7 +216,7 @@ function identityOf(state: ResolveRunState, pair: DeclaredPair | undefined): Cal
 export function resolveAnswersOf(run: ResolveRun, subject: string, state: ResolveRunState): ReduceAnswers<ResolveCall> {
   const { tree } = run;
   const foldsCase = tree.facts.foldsCase;
-  const fold = (path: string): string => (foldsCase ? path.toLowerCase() : path);
+  const fold = foldedBy(foldsCase);
   const links = withCaseRule(tree.facts.links, foldsCase);
   const referenced = new Set<string>();
   const closureMembers = new Set(run.closure.filter((row) => row.config === subject && row.member !== subject).map((row) => row.member));

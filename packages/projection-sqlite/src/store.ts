@@ -387,10 +387,11 @@ export interface SqliteStoreOptions {
   /**
    * The reduce tier's budget, in the same logical bytes, over its own ledger (`reduce_keys`): a
    * write keeps the newest stored answers that fit and evicts the rest, never one the write holds.
-   * Defaults to {@link DEFAULT_REDUCE_TIER_BUDGET_BYTES}; a budget that is not a positive finite
-   * number is refused with {@link PROJECTION_STORE_BUDGET_INVALID_CODE}.
+   * Required, with no default here: the CLI passes {@link DEFAULT_REDUCE_TIER_BUDGET_BYTES}. A
+   * budget that is not a positive finite number is refused with
+   * {@link PROJECTION_STORE_BUDGET_INVALID_CODE}. Global, and independent of the other two tiers'.
    */
-  readonly reduceTierBudgetBytes?: number;
+  readonly reduceTierBudgetBytes: number;
 }
 
 /**
@@ -485,7 +486,7 @@ interface TablePlan {
 export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
   requireBudget('blob tier', options.blobTierBudgetBytes);
   requireBudget('row-set tier', options.rowSetTierBudgetBytes);
-  if (options.reduceTierBudgetBytes !== undefined) requireBudget('reduce tier', options.reduceTierBudgetBytes);
+  requireBudget('reduce tier', options.reduceTierBudgetBytes);
   // The default directory is under the persistable cache root: tag that root
   // (once per process) so `vat cache clear`/`prune` can recognise it as VAT's.
   if (options.directory === undefined) markVatCacheRoot();
@@ -543,7 +544,7 @@ function openStoreAt(databasePath: string, options: SqliteStoreOptions): FactSto
       roots: Math.max(1, Math.trunc(options.retainedRoots ?? DEFAULT_RETAINED_ROOTS)),
       blobTierBudgetBytes: options.blobTierBudgetBytes,
       rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
-      reduceTierBudgetBytes: options.reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+      reduceTierBudgetBytes: options.reduceTierBudgetBytes,
     });
     const busyTimeoutMs = options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
     return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs });

@@ -156,6 +156,10 @@ describe('outputPlacesOf', () => {
   it('names outDir, declarationDir and an outFile bundle with its declaration; noEmit has none', () => {
     expect(outputPlacesOf({ outDir: 'dist/', declarationDir: 'types' })).toEqual([{ kind: 'directory', path: 'dist' }, { kind: 'directory', path: 'types' }]);
     expect(outputPlacesOf({ outFile: 'out/all.js' })).toEqual([{ kind: 'file', path: 'out/all.js' }, { kind: 'file', path: 'out/all.d.ts' }]);
+    // Only an extension TypeScript removes is removed: `app.bundle` has none, so its declaration is `app.bundle.d.ts`.
+    expect(outputPlacesOf({ outFile: 'app.bundle' })).toEqual([{ kind: 'file', path: 'app.bundle' }, { kind: 'file', path: 'app.bundle.d.ts' }]);
+    expect(outputPlacesOf({ outFile: 'out.v2/all' }).at(1)).toEqual({ kind: 'file', path: 'out.v2/all.d.ts' });
+    expect(outputPlacesOf({ outFile: 'a.mjs' }).at(1)).toEqual({ kind: 'file', path: 'a.d.ts' });
     expect(outputPlacesOf({ outDir: 'dist', noEmit: true })).toEqual([]);
   });
 });

@@ -147,7 +147,10 @@ export async function serveReduce<Kind extends string, Doc>(input: ServeReduceIn
   }
   const found = input.subjects.length === 0 ? new Map<string, readonly ReduceCandidate[]>() : await reads.reduces(input.subjects, REDUCE_CANDIDATE_LIMIT);
   const settled = await mapInOrder(input.subjects, async (id) => {
-    const candidates = (found.get(reduceSubjectText(id)) ?? []).flatMap((candidate) => replayable(candidate, kinds, input.document) ?? []);
+    // A candidate whose key is not the key of what it holds was altered since it was filed: it serves nothing.
+    const candidates = (found.get(reduceSubjectText(id)) ?? [])
+      .filter((candidate) => candidate.key === reduceKeyOf(reduce, id.subject, candidate.calls))
+      .flatMap((candidate) => replayable(candidate, kinds, input.document) ?? []);
     const answers = typeof input.answers === 'function' ? input.answers(id.subject) : input.answers;
     await answers.prepare(candidates.flatMap((each) => each.calls.calls));
     const tally = { calls: 0 };
@@ -287,8 +290,8 @@ function outcomeOfSettled(settled: SettledSubject, firstReason: RootDependence |
 
 /** Count one root's outcomes against the step's counters. */
 function countOutcomes(reduce: ReduceName, tally: { served: number; recomputed: number; reasons: ReadonlyMap<string, number>; dependence: ReadonlyMap<string, number> }): void {
-  const count = (name: WorkCounter, n: number): void => {
-    if (n > 0 && name !== 'git.calls') countWork(name, n);
+  const count = (name: Exclude<WorkCounter, 'git.calls'>, n: number): void => {
+    if (n > 0) countWork(name, n);
   };
   count(`reduce.${reduce}.subjectsServed`, tally.served);
   count(`reduce.${reduce}.subjectsRecomputed`, tally.recomputed);
@@ -338,11 +341,20 @@ export function fileComputed(stage: ReduceStage, scan: WriteScan | undefined, an
  * that served every subject writes nothing, and still re-stamps the keys it served, so a live set
  * served every run is never the oldest in the ledger when another run's write evicts past the budget.
  *
- * @throws Whatever the store's write throws
+ * A write that files nothing, only the re-stamp of the keys a run served, is a courtesy to the ledger:
+ * when it fails the run still holds a complete answer, so it is counted
+ * (`reduce.restampFailed`) and does not fail the run.
+ *
+ * @throws Whatever the store's write throws when it files an answer
  */
 export async function flushReduces(stage: ReduceStage): Promise<void> {
   if (stage.reads === undefined || (stage.writes.length === 0 && stage.held.size === 0)) return;
-  await stage.reads.writeReduceSubjects(stage.writes, [...stage.held]);
+  try {
+    await stage.reads.writeReduceSubjects(stage.writes, [...stage.held]);
+  } catch (error) {
+    if (stage.writes.length > 0) throw error;
+    countWork('reduce.restampFailed', 1);
+  }
 }
 
 /**

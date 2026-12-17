@@ -81,15 +81,15 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
   });
   if (result.tsconfig === undefined) throw new Error('the stage ran no tsconfig step');
   const reads: DeclaredPair[][] = [];
-  const declaredReads = (declared: readonly DeclaredPair[]): DeclaredReads => {
-    const handle = stageReads(declared);
+  const declaredReads = (declared: readonly DeclaredPair[], replayOnly: readonly DeclaredPair[] = []): DeclaredReads => {
+    const handle = stageReads(declared, replayOnly);
     return recordingReads(handle, reads);
   };
   const { workspace } = result;
   const links = options.links ?? new Map(workspace?.outcome === 'rows' ? [[ROOT_ID, workspaceLinks(workspace.packages, workspace.dependencies, false)]] : []);
   const before = readWorkCounters();
   const answer = await resolveTsImports({
-    roots: [{ id: ROOT_ID }],
+    roots: [{ id: ROOT_ID, path: '/repo' }],
     tsconfig: result.tsconfig,
     workspace,
     links,

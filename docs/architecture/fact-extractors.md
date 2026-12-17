@@ -239,6 +239,20 @@ adopter maps.
     recorded as a call of each subject under it, on compute and on validation alike. The probe can
     differ from the real-`tsc` oracle, which probes its own install path, when the analysis root and
     the install sit on volumes with different case rules.
+  - **Replay declares nothing.** The data stage reports a defect only at a place a step declared it
+    reads. A candidate replayed and found stale had its recorded texts identified (their row-set
+    identity or absence code is what a `text` call is checked against) and never declared: only the
+    served candidate's texts, and what a computed subject reads, are declared, so a stale candidate
+    that named a broken file the tree no longer extends adds no defect to a warm run.
+  - **One order.** The configs a run demanded are put in one canonical order before any is refused,
+    counted or handed on: the configs a manifest invokes in invocation order, then the configs they
+    reference, breadth first. It depends only on the answers, so two refusing configs give the same
+    refusal warm and cold; a reference to a file that is not git content is refused in that order too.
+  - **A fully served run still writes.** It takes the store's write lock once to re-stamp the keys it
+    served, so a live set is never the oldest in the ledger. A run that files no answer and whose
+    re-stamp fails is not failed by it: the failure is counted (`reduce.restampFailed`). A write that
+    files an answer fails the run, except behind an error that already stopped a step (a
+    `StoredRowsEvictedError` is the one the caller retries on), which stays the error the caller sees.
   - **A fixed synthetic root.** TypeScript sees one root, `/vat/vat-root`, on every machine; the real
     root is a prefix the host strips at its edge, so no real path reaches a subject, its calls or its
     rows. A path inside the real root is spelled under the synthetic one; every document and row is
@@ -328,6 +342,16 @@ Fixing the root `/vat/vat-root` buys one answer on every machine and costs these
   unresolved where `tsc` resolves it (`../<the root's directory name>/src/x.js`, or an absolute path
   into the root): VAT sees a path outside the root and answers it absent.
 - A root inside a `node_modules` directory is no longer treated as external library code.
+- A path option that leaves the root (`outDir`, `rootDir`, `baseUrl`, `tsBuildInfoFile`, `typeRoots`,
+  `rootDirs` and the rest of the path options) is published as the config wrote it: an absolute value
+  as written, in forward slashes with its dot segments removed; a relative one joined to the directory
+  of the config that wrote it, every `..` kept. The synthetic root is two levels deep, so TypeScript's
+  own relativization of such a value clamps at its `/` (`outDir: "/tmp/build"` would read
+  `../../tmp/build`, a place at the real root `/home/u/repo` that is `/home/tmp/build`), and the config
+  is root dependent, never stored. A value whose option name is spelled in another case than
+  TypeScript's, or whose written spelling does not resolve to the value TypeScript used, keeps the
+  clamped spelling.
+- A file whose name contains a backslash on Linux or macOS is read as a nested path.
 - An output of one root that lies inside another root is absent in the other.
 - An output file outside the root is absent, so an import `tsc` redirects through it to its source
   (an `outDir` of `../dist`) is `unresolved` in VAT.
@@ -495,7 +519,8 @@ Every enforcer is proved red on a seeded violation and lands with the step makin
 true.
 
 **I0. Cache transparency.** For the same tree, warm, cold, partially evicted and store-off runs give
-identical answers, or one of them refuses, at any analysis root and on any machine sharing the
+identical answers, or one of them refuses (naming the same refusal, and reporting defects at the same
+places), at any analysis root and on any machine sharing the
 store, within every bound the [hazard register](./fact-extractors-hazard-register.md) accepts,
 among them one VAT build (the cache namespace) and one runtime (the runtime-tuple row). *Fails:* the cache moves the answer, or a stored answer depends on where the
 root sits. *Enforcer:* a differential run over a corpus, with seeded mutations; for stored answers,

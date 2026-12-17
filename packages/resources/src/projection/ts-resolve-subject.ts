@@ -38,7 +38,7 @@ import type ts from '../vendor/typescript.cjs';
 
 import { bareSpecifierPackage } from './bare-specifier.js';
 import type { ReachedFacts, ResolveHandle, ResolveSubjectResult, SubjectCounts } from './subject-handle.js';
-import { parentDirectoryWithoutTypeScript, syntheticPathsOf, SYNTHETIC_ROOT, type SyntheticPaths } from './synthetic-root.js';
+import { foldedBy, parentDirectoryWithoutTypeScript, syntheticPathsOf, SYNTHETIC_ROOT, type SyntheticPaths } from './synthetic-root.js';
 import { collected, joinsProgram, pathsMatch, tripleSlashPathTarget, TsStandIns, type StandInFile } from './ts-stand-ins.js';
 import { tsVariantOf } from './ts-variant.js';
 import { absoluteOptions } from './tsconfig-options.js';
@@ -119,7 +119,7 @@ class SubjectWalk {
     this.#handle = handle;
     const foldsCase = !handle.host.useCaseSensitiveFileNames;
     this.#paths = syntheticPathsOf(handle.ts.internals, foldsCase);
-    this.#fold = foldsCase ? (name) => name.toLowerCase() : (name) => name;
+    this.#fold = foldedBy(foldsCase);
     this.#options = absoluteOptions(handle.ts, handle.config.options, (relative) => this.#paths.resolve(SYNTHETIC_ROOT, relative)) as ts.CompilerOptions;
     this.#standIns = new TsStandIns(handle.ts);
   }

@@ -20,12 +20,14 @@
  * therefore loads in the worker and on the main thread alike, and in a fully served run, where no
  * TypeScript is loaded, nothing here is built.
  *
- * A stored answer is validated with no TypeScript loaded, so four classifiers over a root-relative
+ * A stored answer is validated with no TypeScript loaded, so the classifiers over a root-relative
  * string are written here without it: {@link leavesRootWithoutTypeScript},
- * {@link parentDirectoryWithoutTypeScript}, {@link joinedWithoutTypeScript} and
- * {@link isBelowWithoutTypeScript}. They are the only hand-written path rules in the step modules (no
- * other module keeps its own parent-directory or containment test), and the real-tsc sweep holds
- * each to TypeScript's answer (`getRootLength`, `getDirectoryPath`, `combinePaths`, `isBelow`).
+ * {@link parentDirectoryWithoutTypeScript}, {@link joinedWithoutTypeScript},
+ * {@link isBelowWithoutTypeScript}, {@link joinedKeepingClimbs} and the case rule's one spelling,
+ * {@link foldedBy}. They are the only hand-written root-relative path rules of the tsconfig and resolve
+ * steps (no module of those two keeps its own parent-directory, join, containment or case-fold; the
+ * workspace step spells its root `.` and keeps its own), and the real-tsc sweep holds each to
+ * TypeScript's answer (`getRootLength`, `getDirectoryPath`, `combinePaths`, `isBelow`, `joinRelative`).
  *
  * `SYNTHETIC_ROOT` names a path, not a version: no question, answer, document or row holds it.
  */
@@ -159,6 +161,52 @@ export function joinedWithoutTypeScript(directory: string, rest: string): string
 }
 
 /**
+ * A root-relative directory joined with a relative path and normalized, every `..` kept: a climb above
+ * the root stays a climb, where TypeScript at the synthetic root stops at its `/` two levels up. It is how
+ * a path option that leaves the root is spelled (the real root has its own depth, which the synthetic
+ * one has not), so no answer that is stored holds it: such a config is root dependent and never stored.
+ *
+ * @param directory - A root-relative directory
+ * @param rest - A relative path, forward slashes
+ * @returns The normalized path; `''` for the root itself
+ */
+export function joinedKeepingClimbs(directory: string, rest: string): string {
+  const kept: string[] = [];
+  for (const segment of toForwardSlashAnyPlatform(joinedWithoutTypeScript(directory, rest)).split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..' && kept.length > 0 && kept.at(-1) !== '..') kept.pop();
+    else kept.push(segment);
+  }
+  return kept.join('/');
+}
+
+/**
+ * The case rule as a function of text: lower case on a root that folds case, the text itself otherwise.
+ * The one spelling of it, so every comparison of two names under one rule folds them alike.
+ *
+ * @param foldsCase - The recorded case rule of the root
+ * @returns The folding function
+ */
+export function foldedBy(foldsCase: boolean): (text: string) => string {
+  return foldsCase ? (text) => text.toLowerCase() : (text) => text;
+}
+
+/**
+ * A root's recorded case rule. The data stage probes every root once, before either step runs, so a root
+ * with no recorded rule is a bug in the caller: a guessed rule would serve one root's answers under another's.
+ *
+ * @param rules - The recorded rules, by root id
+ * @param root - The root's id
+ * @returns The root's rule
+ * @throws Error naming the root when no rule was recorded for it
+ */
+export function recordedFoldsCase(rules: ReadonlyMap<string, boolean>, root: string): boolean {
+  const recorded = rules.get(root);
+  if (recorded === undefined) throw new Error(`No case rule was recorded for root '${root}': the data stage probes every root before a step runs.`);
+  return recorded;
+}
+
+/**
  * Whether a root-relative path lies strictly below a root-relative directory, TypeScript-free and
  * lexical: a path is below the root (`''`) unless it is the root, else below `directory/`. Neither
  * argument is normalized, and the case rule is the caller's (fold both first).
@@ -246,8 +294,6 @@ export const ROOT_RELATIVE_PATH_FIELDS: ReadonlySet<string> = new Set([
 
 /** The main thread's edge to the real root, built on the same functions. Never given to the worker. */
 export interface RootEdge extends SyntheticPaths {
-  /** An inside synthetic path to the real one, for messages. An outside path is refused: a message shows it as the user wrote it. */
-  toReal(synthetic: string): string;
   /**
    * The first root place in a document or a row, described as `<field>: <value>`; undefined when none.
    * In a root-relative path field ({@link ROOT_RELATIVE_PATH_FIELDS}): any rooted value. In any string field:
@@ -306,16 +352,10 @@ function withoutTrailingSeparators(path: string): string {
 export function rootEdgeOf(ts: TsPathFunctions, root: string, foldsCase: boolean): RootEdge {
   const paths = syntheticPathsOf(ts, foldsCase);
   const real = withoutTrailingSeparators(toForwardSlashAnyPlatform(root));
-  const fold = (text: string): string => (foldsCase ? text.toLowerCase() : text);
+  const fold = foldedBy(foldsCase);
   const prefixes = [real, `//?/${real}`, SYNTHETIC_ROOT].map((each) => fold(each));
   return {
     ...paths,
-    toReal(synthetic) {
-      const relative = paths.inside(synthetic);
-      if (relative === undefined) throw new Error(`toReal: '${synthetic}' is outside ${SYNTHETIC_ROOT}; a message shows an outside path as the user wrote it.`);
-      if (relative !== '') return `${real}/${relative}`;
-      return real === '' ? '/' : real;
-    },
     rootPlaceIn(values) {
       for (const { field, value } of values) {
         for (const text of stringsIn(value)) {

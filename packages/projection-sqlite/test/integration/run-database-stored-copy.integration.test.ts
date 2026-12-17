@@ -76,8 +76,8 @@ let store: FactStore;
 beforeEach(async () => {
   __resetWorkCountersForTest();
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-stored-copy-'));
-  const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
-  store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
+  store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   await store.writeBlobFacts(uncoveredBlobWrite(bundleOf([SECOND_BLOB, FIRST_BLOB, THIRD_BLOB])));
 });
 
@@ -245,10 +245,10 @@ const BACKSLASHED_NAME = String.raw`cache\dir`;
 describe('SqliteFactStore.attachedTo', () => {
   // On POSIX a backslash is a filename character, so it must reach SQLite as one.
   it.skipIf(process.platform === 'win32')('attaches a store whose directory name holds a backslash', async () => {
-    const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
+    const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
     // Not safePath.join: it would turn the backslash into a separator.
     const backslashed = `${directory}/${BACKSLASHED_NAME}`;
-    const opened = openSqliteFactStore({ directory: backslashed, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: backslashed, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     if (!(opened instanceof SqliteFactStore)) throw new TypeError('openSqliteFactStore opens a SqliteFactStore');
     const database = new DatabaseSync(':memory:');
     try {

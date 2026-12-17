@@ -69,7 +69,7 @@ import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_UNREADABLE } from './blob-con
 import { isSizeRefusal, readKeyedContent, type RunContentCache } from './content-cache.js';
 import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js';
 import { dataValueRows } from './data-values.js';
-import { declaredReadsOver, type DeclaredPair, type DeclaredReads } from './declared-reads.js';
+import { declaredReadsOver, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor } from './declared-reads.js';
 import { allDerivedSpecs, DERIVED_TABLES, emptyRowSetRows, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
 import { contentRoute } from './document-facts.js';
 import { compareRows } from './export.js';
@@ -347,7 +347,7 @@ export type DataStageResult =
 interface StagedWithReads {
   readonly result: DataStageResult;
   /** The handle over a declared set, when the stage staged. */
-  readonly declaredReads: ((declared: readonly DeclaredPair[]) => DeclaredReads) | undefined;
+  readonly declaredReads: DeclaredReadsFor | undefined;
 }
 
 /** How the stage reads bytes: only through the run's one content reader. */
@@ -380,6 +380,8 @@ export interface DataStageSeams {
   beforeDeclaredRead(ids: readonly RowSetId[]): void;
   /** Before a resolve step reads a stored answer's rows, with the reduce keys it reads. */
   beforeReducedRead(keys: readonly string[]): void;
+  /** Before the run's one write of reduce answers and the re-stamp of the keys it holds; a throw fails that write. */
+  beforeReducedWrite(): void;
 }
 
 /** No seam acts. */
@@ -388,6 +390,7 @@ export const NO_DATA_STAGE_SEAMS: DataStageSeams = Object.freeze({
   beforeValues: () => undefined,
   beforeDeclaredRead: () => undefined,
   beforeReducedRead: () => undefined,
+  beforeReducedWrite: () => undefined,
 });
 
 /** The reads a reduce step takes: the run's, with the seam in front of the stored-row read. */
@@ -398,6 +401,10 @@ function reduceReadsOf(reads: StoreReads | undefined, seams: DataStageSeams): St
     reducedRows: (keys, relation) => {
       seams.beforeReducedRead(keys);
       return reads.reducedRows(keys, relation);
+    },
+    writeReduceSubjects: (writes, held) => {
+      seams.beforeReducedWrite();
+      return reads.writeReduceSubjects(writes, held);
     },
   };
 }
@@ -575,6 +582,29 @@ export async function runDataStage(input: DataStageInput): Promise<DataStageResu
 }
 
 /**
+ * Run the steps, then file what they computed and record the run's outcomes. What was computed is filed
+ * even when a later step stops: a refusal is an answer worth keeping. The error that stopped the step
+ * stays the one the caller sees (a `StoredRowsEvictedError` is retried), whatever the write does.
+ *
+ * @param reduce - The run's reduce tier
+ * @param steps - Both steps, in order
+ * @returns What the steps answered
+ */
+async function filingReduces<Answer>(reduce: ReduceStage, steps: () => Promise<Answer>): Promise<Answer> {
+  let answer: Answer;
+  try {
+    answer = await steps();
+  } catch (error) {
+    await flushReduces(reduce).catch(() => undefined);
+    recordReduceOutcomes(reduce);
+    throw error;
+  }
+  await flushReduces(reduce);
+  recordReduceOutcomes(reduce);
+  return answer;
+}
+
+/**
  * {@link runDataStage}, with the declared-reads handle a resolve step reads through. Module-only: the
  * handle is the stage's to hand its steps, never a caller's.
  *
@@ -606,7 +636,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
       && ((workspaceRuns && isWorkspaceRootInput(row.path)) || (tsconfigRuns && isTsconfigRootInput(row.path)));
     return noRowsRemedy(failure, rootInput, rowSetInstance(instance).noRows.routeAway);
   };
-  const declaredReads = (declared: readonly DeclaredPair[]): DeclaredReads => {
+  const declaredReads = (declared: readonly DeclaredPair[], replayOnly: readonly DeclaredPair[] = []): DeclaredReads => {
     for (const pair of declared) if (pair.instance === DATA_INSTANCE) declaredPlaces.add(placeOf(pair));
     return declaredReadsOver(declared, {
       routing: input.routing,
@@ -618,7 +648,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
         if (failure === undefined) throw new Error(`The routed pair '${route.path}' is ${route.state} with no failure.`);
         return remedyOf({ instance, row: route, failure }, failure);
       },
-    });
+    }, replayOnly);
   };
   const workspace = workspaceRuns
     ? await resolveWorkspace({ roots: input.projection.roots.map((root) => root.id), files: heldFiles(input.projection), belowRepositoryTop: rootsBelowRepositoryTop(input), declaredReads })
@@ -630,21 +660,16 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
     reads: input.reduceTier === 'off' ? undefined : reduceReadsOf(input.store?.reads, input.seams),
     scanFor: writeScanFactory(),
   });
-  let tsconfig: TsconfigAnswer | undefined;
-  let tsResolve: TsResolveAnswer | undefined;
-  try {
-    tsconfig = tsconfigRuns
+  const { tsconfig, tsResolve } = await filingReduces(reduce, async () => {
+    const parsed = tsconfigRuns
       ? await resolveTsconfig({ ...tsconfigInputOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
       : undefined;
     // After the tsconfig step, over its parsed configs; TypeScript loads on this thread only for what the store cannot serve.
-    tsResolve = tsconfig !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
-      ? await resolveTsImports({ roots: input.projection.roots.map((root) => ({ id: root.id, path: root.path })), tsconfig, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
+    const resolved = parsed !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
+      ? await resolveTsImports({ roots: input.projection.roots.map((root) => ({ id: root.id, path: root.path })), tsconfig: parsed, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
       : undefined;
-  } finally {
-    // What was computed is filed even when a later step refuses: a refusal is an answer worth keeping.
-    await flushReduces(reduce);
-    recordReduceOutcomes(reduce);
-  }
+    return { tsconfig: parsed, tsResolve: resolved };
+  });
   // A run whose statements name only workspace_* or tsconfig_* relations of the data instance reads only what those steps declared, so it reports only those.
   const dataStepsOnly = !input.demand.tables.some((table) => ROW_SET_TABLES[table].instance === DATA_INSTANCE) && !input.demand.dataRoutes && !input.demand.dataValues;
   const reported = ({ instance, row }: RouteState): boolean => instance !== DATA_INSTANCE || !dataStepsOnly || declaredPlaces.has(placeOf(row));

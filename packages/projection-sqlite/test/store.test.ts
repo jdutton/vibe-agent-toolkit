@@ -51,6 +51,7 @@ import { hydrateRunDatabase } from '../src/run-database.js';
 import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
+  DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   evictRowSetForTest,
@@ -78,7 +79,7 @@ let store: FactStore;
 
 beforeEach(() => {
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-'));
-  store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 });
 
 afterEach(async () => {
@@ -633,7 +634,7 @@ describe('lifetime', () => {
     await store.writeExtent(KEY, sampleExtentRows(KEY.rootId));
     await store.close();
 
-    store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     expect((await store.readExtent(KEY, ALL_EXTENT_REQUEST))?.resources).toHaveLength(1);
   });
 
@@ -741,7 +742,7 @@ describe('a row this process already decoded from the file is counted as repeate
   it('a second connection on the same file shares the ledger, and the last close drops it', async () => {
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
     const rows = readWorkCounters()['store.rows.decoded.persistent'];
-    const second = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const second = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     try {
       await second.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
       expect(readWorkCounters()['store.rows.decoded.repeated']).toBe(rows);
@@ -749,7 +750,7 @@ describe('a row this process already decoded from the file is counted as repeate
       await second.close();
     }
     await store.close();
-    store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
 
@@ -967,7 +968,7 @@ function countExtentRows(database: DatabaseSync, table: string, key: ExtentKey):
  * convincing.
  */
 function openWithRetention(retainedExtentsPerRoot: number): FactStore {
-  return openSqliteFactStore({ directory, retainedExtentsPerRoot, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 }
 
 /** Total rows a tree occupies across every extent-scoped table. */
@@ -986,7 +987,7 @@ describe('eviction', () => {
     // job directory, a subdirectory a command ran from — kept its trees forever.
     // Six copies of one repository measured six roots and six stored trees, none
     // ever reclaimed, in a store that is on by default.
-    const evicting = openSqliteFactStore({ directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const first = treeKey('tree-1', 'root-first');
     await evicting.writeExtent(first, extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-1', 'root-second'), extentBundle(BROAD));
@@ -1005,7 +1006,7 @@ describe('eviction', () => {
   it('counts a root as recent when ANY of its trees was written recently', async () => {
     // A busy root rewriting its newest tree must not be aged out behind a quiet
     // one, which is the reason retention was per root in the first place.
-    const evicting = openSqliteFactStore({ directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     await evicting.writeExtent(treeKey('tree-1', 'root-busy'), extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-1', 'root-quiet'), extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-2', 'root-busy'), extentBundle(BROAD));
@@ -1036,7 +1037,7 @@ describe('eviction', () => {
   });
 
   it('counts a root as recent when ANY of its trees was served recently', async () => {
-    const evicting = openSqliteFactStore({ directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const served = treeKey('tree-1', 'root-served');
     await evicting.writeExtent(served, extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-1', 'root-idle'), extentBundle(BROAD));
@@ -1055,7 +1056,7 @@ describe('eviction', () => {
     const patientMs = 10_000;
     const written = treeKey('tree-1');
     await store.writeExtent(written, extentBundle(BROAD));
-    const patient = openSqliteFactStore({ directory, busyTimeoutMs: patientMs, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const patient = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, busyTimeoutMs: patientMs, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const holder = new DatabaseSync(safePath.join(directory, 'projection.db'));
     try {
       holder.exec('BEGIN IMMEDIATE');
@@ -1233,7 +1234,7 @@ describe('eviction', () => {
  * @returns An open store on this case's directory
  */
 function openWithBlobBudget(blobTierBudgetBytes: number): FactStore {
-  return openSqliteFactStore({ directory, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 }
 
 /** A harness pair's partition value, as the row type declares it. */
@@ -1457,7 +1458,7 @@ describe('the blob tier is bounded', () => {
       const absent = safePath.join(directory, 'never-created');
       let thrown: unknown;
       try {
-        openSqliteFactStore({ directory: absent, blobTierBudgetBytes: budget as number, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+        openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: absent, blobTierBudgetBytes: budget as number, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
       } catch (error) {
         thrown = error;
       }
@@ -1472,7 +1473,7 @@ describe('the blob tier is bounded', () => {
       const absent = safePath.join(directory, 'never-created');
       let thrown: unknown;
       try {
-        openSqliteFactStore({ directory: absent, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: budget as number });
+        openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: absent, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: budget as number });
       } catch (error) {
         thrown = error;
       }
@@ -1603,7 +1604,7 @@ describe('the blob tier is kept within a byte budget', () => {
     // A window of three keys would keep C; the byte budget keeps D and E alone.
     const sizes = { a: 400, b: 100, c: 200, d: 100, e: 300 } as const;
     const budget = conditionRowBytes(sizes.b) + conditionRowBytes(sizes.c) + conditionRowBytes(sizes.d);
-    const evicting = openSqliteFactStore({ directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     for (const [seed, length] of Object.entries(sizes)) {
       await evicting.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(contentKey(seed), length)));
     }
@@ -1627,7 +1628,7 @@ describe('the blob tier is kept within a byte budget', () => {
       ...emptyBlobRows(),
       blobConditions: keys.flatMap((key, index) => sizedConditionRows(key, 100 + 50 * index).blobConditions),
     });
-    const evicting = openSqliteFactStore({ directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     await evicting.writeBlobFacts(write(first));
     const afterFirst = first.map((key) => blobRowTotal(key));
     await evicting.writeBlobFacts(write(second));
@@ -1647,7 +1648,7 @@ describe('the blob tier is kept within a byte budget', () => {
     const budget = 2 * conditionRowBytes(100) + 50;
     const ahead = contentKey('ahead');
     const held = [contentKey('h1'), contentKey('h2')];
-    const evicting = openSqliteFactStore({ directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     await evicting.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(ahead, 100)));
     const database = new DatabaseSync(safePath.join(directory, 'projection.db'));
     try {
@@ -1674,7 +1675,7 @@ const openForContract: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => 
   // A fresh directory per open: a case opens a probe store before its own.
   const at = mkdtempSync(safePath.join(directory, 'contract-'));
   return Promise.resolve({
-    store: openSqliteFactStore({ directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }),
+    store: openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }),
     evict: (key) => evictByHand(at, key),
     ledgerBytes: () => Promise.resolve(ledgerBytes(at)),
     storedBytes: () => Promise.resolve(storedBytes(at)),
@@ -1720,7 +1721,7 @@ describe('the blob writer contract', () => {
  */
 const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes }) => {
   const at = mkdtempSync(safePath.join(directory, 'row-set-contract-'));
-  const opened = openSqliteFactStore({ directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
   return Promise.resolve({
     store: opened,
     evict: (id) => {
@@ -1842,7 +1843,7 @@ describe('a scalar value is stored in the class its type and lexeme name', () =>
  * @returns Which blob keys and which row sets survived, each sorted
  */
 async function tierSurvivors(budgets: { blobTierBudgetBytes: number; rowSetTierBudgetBytes: number }): Promise<{ keys: string[]; rowSets: string[] }> {
-  const bounded = openSqliteFactStore({ directory, ...budgets });
+  const bounded = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, ...budgets });
   try {
     for (const seed of ['tier-a', 'tier-b']) await bounded.writeRowSets(uncoveredRowSetWrite(contractRowSet(contractRowSetId(seed))));
     for (const seed of ['tier-a', 'tier-b']) await bounded.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(contentKey(seed), 10)));
@@ -1925,7 +1926,7 @@ describe('an open that fails after the connection opened releases it', () => {
       writeFileSync(safePath.join(corrupt, 'projection.db'), Buffer.alloc(4096, 0x5a));
       const closes = vi.spyOn(DatabaseSync.prototype, 'close');
 
-      expect(() => openSqliteFactStore({ directory: corrupt, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/not a database/u);
+      expect(() => openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: corrupt, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/not a database/u);
       expect(closes).toHaveBeenCalledTimes(1);
     } finally {
       rmSync(corrupt, { recursive: true, force: true });
