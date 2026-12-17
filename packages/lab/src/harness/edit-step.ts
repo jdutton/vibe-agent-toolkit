@@ -13,7 +13,8 @@
  *   frontmatter could carry a schema an appended line breaks, and a run that
  *   moved a finding would time a different run.
  * - **Every round's tree is one the store has not seen.** `modify` appends
- *   `\n<!-- lab edit round <r> -->\n`; `create` writes `lab-edit-<r>-<i>.md`
+ *   `\n<!-- lab edit round <r> -->\n` (to a `.json` file r+1 spaces and a newline, which still parse;
+ *   to a `.ts` file a `//` comment line); `create` writes `lab-edit-<r>-<i>.md`
  *   beside the i-th file; `delete` removes a rotating window — round r deletes
  *   the N candidates from offset `r*N` (modulo the list) — so no two rounds
  *   delete the same files, and an arm whose rounds need more candidates than
@@ -94,7 +95,7 @@ export function planEdits(tracked: readonly string[], spec: EditSpec, round: num
   const offset = spec.kind === 'delete' ? (round * spec.count) % candidates.length : 0;
   const window = [...candidates, ...candidates].slice(offset, offset + spec.count);
   return window.map((path, index): EditAction => {
-    if (spec.kind === 'modify') return { kind: 'modify', path, append: `\n<!-- lab edit round ${String(round)} -->\n` };
+    if (spec.kind === 'modify') return { kind: 'modify', path, append: appendFor(path, round) };
     if (spec.kind === 'delete') return { kind: 'delete', path };
     const directory = path.slice(0, path.lastIndexOf('/') + 1);
     return {
@@ -103,6 +104,21 @@ export function planEdits(tracked: readonly string[], spec: EditSpec, round: num
       content: `# Lab edit ${String(round)} ${String(index)}\n`,
     };
   });
+}
+
+/**
+ * What a modify appends to a file, by what the file is: bytes that differ every round and keep the
+ * file valid. JSON takes trailing whitespace (a comment would not parse), a `.ts` file a `//` comment,
+ * anything else the Markdown comment.
+ *
+ * @param path - The file
+ * @param round - The measured round, 0-based
+ * @returns The text to append
+ */
+function appendFor(path: string, round: number): string {
+  if (path.endsWith('.json')) return `${' '.repeat(round + 1)}\n`;
+  if (path.endsWith('.ts')) return `\n// lab edit round ${String(round)}\n`;
+  return `\n<!-- lab edit round ${String(round)} -->\n`;
 }
 
 /**

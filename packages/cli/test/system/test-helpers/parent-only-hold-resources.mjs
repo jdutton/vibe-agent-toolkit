@@ -13,7 +13,7 @@
  *
  * The hold ends at {@link MAX_HOLD_MS}, a ceiling below the system tier's per-test timeout, and the
  * stat then goes ahead. With `VAT_TEST_PARENT_HOLD_UNTIL=child-exit` it ends earlier, as soon as
- * the OVERLAPPED checks child (one spawned with a file descriptor for its stderr) has exited, so an
+ * the OVERLAPPED checks child (one spawned with a file descriptor for its stderr) has exited or failed to start, so an
  * ending of the child (the watchdog's kill included, which no `exit` handler of the child's own
  * sees) lands before the checks turn. A parent that sees fewer than two cores is sequential and
  * spawns no child during the resources phase: there it does not hold at all. `syncBuiltinESMExports()`
@@ -53,10 +53,15 @@ if (!process.argv.includes('--supervised-by')) {
   let childExited = false;
   let releaseHold = () => undefined;
   if (until === CHILD_EXIT) {
-    onOverlappedSpawn((child) => child.once('exit', () => {
+    const ended = () => {
       childExited = true;
       releaseHold();
-    }));
+    };
+    // A child that failed to start (`error`, never `exit`) has ended too.
+    onOverlappedSpawn((child) => {
+      child.once('exit', ended);
+      child.once('error', ended);
+    });
   }
   const hold = () => {
     if (until !== CHILD_EXIT) return delay(MAX_HOLD_MS);

@@ -2,14 +2,14 @@
  * Resolution touches no disk , seen by an instrument that sees stats.
  *
  * The lab's `io` counter (`packages/lab/src/facets/io/counter.cts`) wraps every `fs` method of both
- * APIs and records each call's site. It is injected into a warm run naming `ts_import_targets`
+ * APIs and records each call's site. It is injected into a run over an empty store (so the step computes) naming `ts_import_targets`
  * over the resolved-import corpus, with `VAT_LAB_IO_WINDOW` set so it buckets only between the step's window
  * open (after its loader returned TypeScript) and close (when the step returns). Loading
  * `typescript.cjs` may itself stat the disk (its `sys` probes case sensitivity with a `fileExists`,
  * except on Windows, where `isFileSystemCaseSensitive` returns before touching the disk), which is
  * not resolution, so the window opens after the load.
  *
- * The assertion: exactly one window, and no bucket inside it at all, whatever its site: no module
+ * The assertion: exactly two windows (the step opens one at its start, closes it to load TypeScript, and opens the second after), and no bucket inside it at all, whatever its site: no module
  * list to keep (the step's modules are derived from its import graph by the static proof,
  * `packages/dev-tools/test/parser-import-boundary.test.ts`), so a module the step starts to call
  * that reads the disk is seen without being named. Sites are matched as forward-slash paths
@@ -115,14 +115,18 @@ interface Suite {
   readonly createTempDir: () => string;
 }
 
-/** A warm run (the same cache, a second time) with the counter, windowed, and the extra preloads. */
-async function windowedWarmRun(
+/**
+ * One run over an empty store, with the counter, windowed, and the extra preloads. The store is empty
+ * on purpose: a run whose stored answers still hold is served without loading TypeScript or building a
+ * host, so neither the window nor a planted control would be reached. The run is asserted to have
+ * recomputed its subjects, so a measurement that did not compute fails loudly instead of passing empty.
+ */
+async function windowedComputingRun(
   context: Suite,
   where: { readonly corpus: string; readonly preloads: string },
   extra: readonly string[],
 ): Promise<{ buckets: Bucket[]; windows: number; rows: number }> {
   const arm: DataArm = freshDataArm(context, false);
-  await countedQuery(context, where.corpus, arm, SQL);
   const log = context.createTempDir();
   const requires = [COUNTER, ...extra.map((name) => toForwardSlash(safePath.join(where.preloads, name)))];
   const env = {
@@ -131,6 +135,8 @@ async function windowedWarmRun(
     VAT_LAB_IO_WINDOW: '1',
   };
   const run = await countedQuery(context, where.corpus, arm, SQL, env);
+  expect(run.counters['reduce.tsResolve.subjectsRecomputed'], 'the run computed the step').toBeGreaterThan(0);
+  expect(run.counters['reduce.tsResolve.subjectsServed'], 'the run served nothing').toBe(0);
   const rows = answeredRows(run).length;
   const dumps = readdirSync(log)
     .filter((name) => name.endsWith('.json'))
@@ -141,6 +147,13 @@ async function windowedWarmRun(
     rows,
   };
 }
+
+/**
+ * The windows of a computing run with no early-window preload: the step opens one at its start and
+ * closes it when its first subject computes and loads TypeScript, then opens the second after the load.
+ * A served run loads nothing and so opens one, which is why a run must be shown to have computed.
+ */
+const COMPUTING_WINDOWS = 2;
 
 describe('resolution touches no disk (system test)', () => {
   const context = createSuiteContext('vat-ts-resolve-no-disk-', import.meta.url);
@@ -161,31 +174,31 @@ describe('resolution touches no disk (system test)', () => {
   /** The buckets sited in the vendored TypeScript. */
   const inVendored = (buckets: readonly Bucket[]): Bucket[] => buckets.filter((bucket) => VENDORED_SITE.test(toForwardSlash(bucket.site)));
 
-  it('a warm run answers with exactly one window and no bucket inside it, of any site', async () => {
-    const run = await windowedWarmRun(context, { corpus, preloads }, []);
+  it('a computing run answers with exactly two windows (before and after the load) and no bucket inside it, of any site', async () => {
+    const run = await windowedComputingRun(context, { corpus, preloads }, []);
     expect(run.rows).toBeGreaterThan(0);
-    expect(run.windows).toBe(1);
+    expect(run.windows).toBe(COMPUTING_WINDOWS);
     expect(run.buckets).toEqual([]);
   });
 
   it('control: a host that falls back to ts.sys.fileExists is seen (a stat sited in the vendored file)', async () => {
-    const run = await windowedWarmRun(context, { corpus, preloads }, ['sys-fallback.cjs']);
-    expect(run.windows).toBe(1);
+    const run = await windowedComputingRun(context, { corpus, preloads }, ['sys-fallback.cjs']);
+    expect(run.windows).toBe(COMPUTING_WINDOWS);
     const seen = inVendored(run.buckets).filter((bucket) => /stat|exists/i.test(bucket.method));
     expect(seen.length, JSON.stringify(run.buckets.slice(0, 5))).toBeGreaterThan(0);
   });
 
   it('control: a window opened before the load is seen (the planted load stat appears)', async () => {
-    const run = await windowedWarmRun(context, { corpus, preloads }, ['load-stat.cjs', 'early-window.cjs']);
-    expect(run.windows).toBe(2);
+    const run = await windowedComputingRun(context, { corpus, preloads }, ['load-stat.cjs', 'early-window.cjs']);
+    expect(run.windows).toBe(COMPUTING_WINDOWS + 1);
     const seen = inVendored(run.buckets).filter((bucket) => /stat/i.test(bucket.method));
     expect(seen.length, JSON.stringify(run.buckets.filter((bucket) => bucket.cls === 'user'))).toBeGreaterThan(0);
   });
 
   it('the step\'s window opens after the load: the planted load stat is outside it', async () => {
-    const run = await windowedWarmRun(context, { corpus, preloads }, ['load-stat.cjs']);
+    const run = await windowedComputingRun(context, { corpus, preloads }, ['load-stat.cjs']);
     expect(run.rows).toBeGreaterThan(0);
-    expect(run.windows).toBe(1);
+    expect(run.windows).toBe(COMPUTING_WINDOWS);
     expect(run.buckets).toEqual([]);
   });
 });

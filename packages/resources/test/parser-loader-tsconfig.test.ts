@@ -19,7 +19,7 @@ vi.mock('../src/projection/tsconfig-parse.js', () => ({
   get loadTsconfigParse() {
     loader.attempts += 1;
     if (loader.failure) throw loader.failure;
-    return () => Promise.resolve(() => ({ outcome: 'requests', typescript: 'stub', requests: [] }));
+    return () => Promise.resolve(() => ({ outcome: 'requests', texts: [] }));
   },
 }));
 
@@ -36,7 +36,7 @@ describe('loading the tsconfig parse in the worker', () => {
     const before = loader.attempts;
     const parse = await loadTsconfigParser();
     expect(loader.attempts - before).toBe(1);
-    expect(parse({ root: '/r', configs: [], texts: {}, listing: [], links: NO_WORKSPACE_LINKS }, { inputBytes: 1, outputDepth: 1, outputRows: 1, outputBytes: 1 }))
-      .toEqual({ outcome: 'requests', typescript: 'stub', requests: [] });
+    expect(parse({ facts: { listing: [], links: NO_WORKSPACE_LINKS, foldsCase: false }, subjects: [], texts: {}, textIds: {}, limits: { inputBytes: 1, outputDepth: 1, outputRows: 1, outputBytes: 1 } }))
+      .toEqual({ outcome: 'requests', texts: [] });
   });
 });

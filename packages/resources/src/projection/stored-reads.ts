@@ -57,9 +57,11 @@ import { appendAll, compareCodeUnits, VatError } from '@vibe-agent-toolkit/utils
 
 import { parseContentKey, type ContentKey } from '../content-key.js';
 import { ReferenceSyntacticFormSchema, type ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
+import type { RootlessRows } from '../schemas/stored-reduce.js';
 
 import { isProjectionTable, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
 import { compareRows, type RowComparator } from './export.js';
+import { isStoredRowsEvicted } from './query-projection.js';
 import { rowSetIdOf, rowSetIdText, type RowSetId } from './row-set-id.js';
 import { ROW_SET_TABLES, type RowSetRows, type RowSetTableName } from './row-set-table-registry.js';
 import {
@@ -81,6 +83,9 @@ import {
   type ExtentScopedRows,
   type ExtentScopedTableName,
   type FactStore,
+  type ReduceCandidate,
+  type ReduceSubjectId,
+  type ReduceWrite,
   type RowSetRequest,
   type RowSetWrite,
 } from './store.js';
@@ -92,10 +97,14 @@ export const PROJECTION_STORE_READ_FAILED_CODE = 'PROJECTION_STORE_READ_FAILED';
 /** A stored tier the reader holds per unit: content-keyed blob facts, or row sets. */
 type HeldTierName = 'blob' | 'rowSet';
 
+/** Every stored tier a read can fail in: the held ones and the reduce tier, which holds nothing. */
+type ReadTierName = HeldTierName | 'reduce';
+
 /** What each held tier holds, and what it identifies its rows by, in a message. */
-const TIER_NOUNS: Readonly<Record<HeldTierName, { readonly facts: string; readonly ids: string }>> = {
+const TIER_NOUNS: Readonly<Record<ReadTierName, { readonly facts: string; readonly ids: string }>> = {
   blob: { facts: 'blob facts', ids: 'keys' },
   rowSet: { facts: 'row sets', ids: 'row sets' },
+  reduce: { facts: 'stored reduce answers', ids: 'keys' },
 };
 
 /**
@@ -108,7 +117,7 @@ class StoreTierReadError extends VatError {
    * @param tier - The tier whose read failed
    * @param cause - What the store's read rejected with
    */
-  constructor(tier: HeldTierName, cause: unknown) {
+  constructor(tier: ReadTierName, cause: unknown) {
     super(
       PROJECTION_STORE_READ_FAILED_CODE,
       `The projection store's ${TIER_NOUNS[tier].facts} could not be read: ${cause instanceof Error ? cause.message : String(cause)}. `
@@ -248,6 +257,33 @@ export interface StoreReads {
   forgetRowSets(ids: readonly RowSetId[]): void;
   /** {@link FactStore.writeExtent} through the reader, forgetting the tree. @param key - The tree @param rows - Its rows */
   writeTree(key: ExtentKey, rows: ExtentScopedRows): Promise<void>;
+  /**
+   * {@link FactStore.readReduces} through the reader. Never held: a lookup is answered by the store
+   * each time, since validation replays every candidate's calls against the current tree anyway.
+   *
+   * @param subjects - The subjects
+   * @param limit - The most candidates per subject
+   * @returns The candidates, by {@link reduceSubjectText}
+   * @throws A {@link StoreTierReadError} when the store's read rejects
+   */
+  reduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>>;
+  /**
+   * {@link FactStore.writeReduces} through the reader. Not named `writeReduces`: the access
+   * boundary matches port members by spelling, and this is the reader's member, not the port's.
+   *
+   * @param writes - The answers to file
+   * @param held - The keys the run copied from the store
+   */
+  writeReduceSubjects(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void>;
+  /**
+   * {@link FactStore.readReducedRows} through the reader.
+   *
+   * @param keys - The stored answers' keys
+   * @param relation - The derived relation
+   * @returns Each key's rows of the relation
+   * @throws A `StoredRowsEvictedError` of the reduce tier when a key left the store
+   */
+  reducedRows(keys: readonly string[], relation: string): Promise<ReadonlyMap<string, RootlessRows<string>>>;
 }
 
 /** A run's store reads, one {@link StoreReads} per store it reads. */
@@ -440,6 +476,23 @@ const ROW_SET_TIER: HeldTier<RowSetId, RowSetRequest<RowSetTableName>> = {
   // Each table of a row set is one unit, so it comes from one read.
   heldOrder: () => undefined,
 };
+
+/**
+ * One reduce-tier read, a failed one rejecting as the store's ({@link StoreTierReadError}). An
+ * eviction the store reports (`StoredRowsEvictedError`) passes through unchanged: it is the answer
+ * a caller retries on, not a refusal.
+ *
+ * @param read - The store's read
+ * @returns What it answers
+ * @throws {StoredRowsEvictedError} When the store reports a stored answer evicted
+ * @throws {StoreTierReadError} For any other failure
+ */
+function reduceRead<T>(read: () => Promise<T>): Promise<T> {
+  return read().catch((error: unknown) => {
+    if (isStoredRowsEvicted(error)) throw error;
+    throw new StoreTierReadError('reduce', error);
+  });
+}
 
 /**
  * Read a tier for `ids`, a failed read rejecting as the store's ({@link StoreTierReadError}), and
@@ -802,6 +855,9 @@ function storeReads(store: FactStore): StoreReads {
       await store.writeExtent(key, rows);
       extents.delete(extentId(key));
     },
+    reduces: (subjects, limit) => reduceRead(() => store.readReduces(subjects, limit)),
+    writeReduceSubjects: (writes, held) => store.writeReduces(writes, held),
+    reducedRows: (keys, relation) => reduceRead(() => store.readReducedRows(keys, relation)),
   };
 }
 

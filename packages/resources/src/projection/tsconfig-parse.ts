@@ -11,6 +11,14 @@
  * main thread's resolve step are the others), and `parser-loader.ts` is the one importer of this module (`parser-import-boundary.test.ts`, both ways). The main-thread step
  * (`tsconfig-step.ts`) imports its types only.
  *
+ * ## The handle
+ *
+ * Each demanded config is a subject (`tsconfig-subject.ts`). The job makes one recording handle per
+ * subject over the root's tree (`root-answers.ts`) and runs the subject through it: every question the
+ * subject asks, and the answer it was told, is recorded (`@vibe-agent-toolkit/utils/recorded-calls`), so
+ * the same record serves a computed answer and validates a stored one. TypeScript sees the synthetic root
+ * (`synthetic-root.ts`), never the real one: the job holds no real path.
+ *
  * ## The host
  *
  * It answers from the root's git-content listing and its workspace link table alone: a file exists
@@ -32,11 +40,11 @@
  * Every path it answers is canonical: a path through a link is answered, and recorded as asked, as
  * the member's git-content path, never a `node_modules` spelling.
  *
- * Per config: `options` (`configFile` reduced to `{ fileName }`, every path option root-relative),
+ * Per config, a `TsconfigDocument`: `options` (`configFile` reduced to `{ fileName }`, every path option root-relative),
  * root-relative `fileNames` (git content only), `projectReferences`, the `extends` chain in
- * TypeScript's order, the error codes and categories, every path the host was asked about with its
- * call and phase (`chain` while the config and its bases resolve, `inputs` while its files are
- * walked), and the literal `files`/`include` entries that name a path outside git content. It never
+ * TypeScript's order, the error codes and categories, every path outside the root the host was asked
+ * about with its call and phase (`chain` while the config and its bases resolve, `inputs` while its files are
+ * walked), the literal `files`/`include` entries that name a path outside git content, and the output map. It never
  * answers a diagnostic's message text: nothing reads it, and an outside-root path is classified from
  * the recorded paths alone (a root-relative form that begins with a `..` segment).
  *
@@ -47,35 +55,48 @@
  * answers the job `defective` with the data instance's code. The output is NOT held to the fixed
  * `outputRows`/`outputBytes` caps: every config's `fileNames` is a subset of the listing, so the
  * job's output is bounded by the listing's size times the config count, by construction: the
- * `fileNames` filter in `parseOne` keeps only entries the listing holds.
+ * `fileNames` filter in the subject keeps only entries the listing holds.
  */
 
-import { compareCodeUnits, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { Buffer } from 'node:buffer';
 
-import type { ParserUnavailableError } from '../parse-cache.js';
+import { createCallRecorder, encodeCalls, type CallAnswers, type CallAnswer, type CallRecorder } from '@vibe-agent-toolkit/utils/recorded-calls';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
+
 import { inputBytesBreach, type OutputLimitName, type ParseLimits } from '../parse-limits.js';
+import type { TsconfigDocument } from '../schemas/stored-reduce.js';
+import { tsFacadeOver, type TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
-import { loadVendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
+import { loadVendoredTypeScript } from '../vendored-typescript.js';
 
 import { gateJsonDepth } from './data-extractor.js';
-import { rootRelativeOptions } from './tsconfig-options.js';
-import { inNodeModules, linkDirectoriesUnder, linkedPath, withCaseRule, type WorkspaceLinkTable } from './workspace-links.js';
+import { rootTreeOf, type RootFacts, type RootTree } from './root-answers.js';
+import type { RootDependence, StoredDocument, SubjectCounts, TsconfigCall, TsconfigHandle, TsconfigSubjectHost } from './subject-handle.js';
+import { SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths } from './synthetic-root.js';
+import { parseTsconfigSubject, tsconfigLimitsText } from './tsconfig-subject.js';
 
-/** One tsconfig job: one analysis root's demanded configs, the config texts held, and its listing. */
+/** The limits a job holds each text to. */
+export type TsconfigTextLimits = Pick<ParseLimits, 'inputBytes' | OutputLimitName>;
+
+/**
+ * One tsconfig job: one analysis root's demanded configs and what the root's tree answers from. It holds
+ * no real path: the worker never sees the root.
+ */
 export interface TsconfigJobInput {
-  /** The analysis root, absolute. A prefix only: the job reads nothing from disk. */
-  readonly root: string;
+  /** The root's tree: git content, workspace links and the recorded case rule. */
+  readonly facts: RootFacts;
   /** Root-relative paths of the demanded configs, answered in this order. */
-  readonly configs: readonly string[];
-  /** Root-relative path to the JSON text rebuilt from that path's `jsonc` rows (shadowed nodes included: TypeScript reads every occurrence of a repeated key). */
+  readonly subjects: readonly string[];
+  /** Root-relative path (listed spelling) to the JSON text rebuilt from that path's `jsonc` rows (shadowed nodes included: TypeScript reads every occurrence of a repeated key). */
   readonly texts: Readonly<Record<string, string>>;
-  /** The root's git content (`git_content`), root-relative. */
-  readonly listing: readonly string[];
-  /** The root's workspace links (`workspace-links.ts`): empty when the root declares no workspace, or its workspace step refused. */
-  readonly links: WorkspaceLinkTable;
-  /** Whether paths compare case-sensitively; TypeScript's own platform rule (`ts.sys`) when absent. */
-  readonly useCaseSensitiveFileNames?: boolean;
+  /** Root-relative path to the identity of that text's rows (its row-set id text): the recorded `text` answer. */
+  readonly textIds: Readonly<Record<string, string>>;
+  /** The document limits each text is held to: the recorded `limits` answer. */
+  readonly limits: TsconfigTextLimits;
 }
+
+/** What a caller of the dispatcher hands over: the dispatcher adds the limits its pool runs under. */
+export type TsconfigJobRequest = Omit<TsconfigJobInput, 'limits'>;
 
 /** Which part of a config's parse asked the host: resolving the config and its bases, or walking its files. */
 type TsconfigPhase = 'chain' | 'inputs';
@@ -83,7 +104,7 @@ type TsconfigPhase = 'chain' | 'inputs';
 /** The host call that asked about a path; `files` is a literal `files` entry, which TypeScript never asks about. */
 type TsconfigHostCall = 'fileExists' | 'directoryExists' | 'getFileSystemEntries' | 'readFile' | 'realpath' | 'files';
 
-/** A path the host was asked about, root-relative (`..`-prefixed outside the root). */
+/** A path outside the root the host was asked about, root-relative (`..`-prefixed, or rooted for another root). */
 export interface TsconfigAskedPath {
   readonly path: string;
   readonly call: TsconfigHostCall;
@@ -99,7 +120,7 @@ export interface TsconfigDiagnostic {
 /** A literal entry naming a path outside git content, filtered from the members. */
 export interface TsconfigReachOutsideGit {
   readonly kind: 'files-entry' | 'include-entry';
-  /** The entry as validated (after `${configDir}` substitution). */
+  /** The entry as written (before `${configDir}` substitution). */
   readonly entry: string;
   /** The path it names, root-relative. */
   readonly path: string;
@@ -115,19 +136,6 @@ export interface TsconfigProjectReference {
 /** The compiler options of one parsed config: path options root-relative, `configFile` reduced. */
 export type TsconfigOptions = Omit<ts.CompilerOptions, 'configFile'> & { readonly configFile?: { readonly fileName: string } };
 
-/** One demanded config as TypeScript parsed it. */
-export interface ParsedTsconfig {
-  readonly path: string;
-  readonly options: TsconfigOptions;
-  readonly fileNames: readonly string[];
-  readonly projectReferences: readonly TsconfigProjectReference[];
-  /** The `extends` chain in TypeScript's order (each base, then its own bases), root-relative. */
-  readonly extends: readonly string[];
-  readonly errors: readonly TsconfigDiagnostic[];
-  readonly asked: readonly TsconfigAskedPath[];
-  readonly reachesOutsideGit: readonly TsconfigReachOutsideGit[];
-}
-
 /** A held text past a document limit: defective with the data instance's code. */
 export interface TsconfigTextDefect {
   readonly path: string;
@@ -136,266 +144,156 @@ export interface TsconfigTextDefect {
   readonly found?: number;
 }
 
+/** One subject, computed: its document and the record that validates it, with what it counted. */
+export interface TsconfigSubjectAnswer {
+  readonly subject: string;
+  readonly document: StoredDocument<TsconfigDocument>;
+  /** The subject's recorded calls, encoded (`encodeCalls`). */
+  readonly calls: string;
+  readonly rootDependent: readonly RootDependence[];
+  readonly counts: SubjectCounts;
+  /** The `references` paths of the document that leave the root, decided here by TypeScript's own rule so the main thread needs none. */
+  readonly leavingReferences: readonly string[];
+}
+
 /**
- * What one job answers, with the TypeScript version that answered: a text past a limit (final),
- * else the held-text misses to read for the next wave, else every demanded config parsed.
+ * What one job answers: a text past a limit (final), else the held-text misses to read for the next wave,
+ * else every demanded config computed. It carries no TypeScript version: `vendoredTypeScriptVersion()` is the one source.
  */
 export type TsconfigJobAnswer =
-  | { readonly outcome: 'defective'; readonly typescript: string; readonly defects: readonly TsconfigTextDefect[] }
-  | { readonly outcome: 'requests'; readonly typescript: string; readonly requests: readonly string[] }
-  | { readonly outcome: 'parsed'; readonly typescript: string; readonly configs: readonly ParsedTsconfig[] };
-
-/** The limits a job holds each text to. */
-export type TsconfigTextLimits = Pick<ParseLimits, 'inputBytes' | OutputLimitName>;
+  | { readonly outcome: 'defective'; readonly defect: TsconfigTextDefect }
+  | { readonly outcome: 'requests'; readonly texts: readonly string[] }
+  | { readonly outcome: 'parsed'; readonly subjects: readonly TsconfigSubjectAnswer[] };
 
 /** The job, with TypeScript loaded. */
-export type TsconfigParse = (input: TsconfigJobInput, limits: TsconfigTextLimits) => TsconfigJobAnswer;
+export type TsconfigParse = (input: TsconfigJobInput) => TsconfigJobAnswer;
 
-/** A directory's entries as `matchFiles` reads them: names, not paths. */
-interface FileSystemEntries {
-  readonly files: readonly string[];
-  readonly directories: readonly string[];
-}
-
-/** `ts.matchFiles`' arguments, in its order. */
-type MatchFilesArguments = [
-  path: string,
-  extensions: readonly string[] | undefined,
-  excludes: readonly string[] | undefined,
-  includes: readonly string[] | undefined,
-  useCaseSensitiveFileNames: boolean,
-  currentDirectory: string,
-  depth: number | undefined,
-  getFileSystemEntries: (path: string) => FileSystemEntries,
-  realpath: (path: string) => string,
-];
-
-/** The internals of TypeScript the job calls beyond its public API. */
-interface TypeScriptInternals {
-  readonly matchFiles: (...args: MatchFilesArguments) => string[];
-  readonly optionDeclarations: ReadonlyArray<{ readonly name: string; readonly type: unknown; readonly isFilePath?: boolean; readonly element?: { readonly isFilePath?: boolean } }>;
-}
-
-/** What TypeScript leaves on a parsed config's source file (internal members). */
-interface ConfigSourceFileInternals {
-  readonly parseDiagnostics?: readonly ts.Diagnostic[];
-  readonly extendedSourceFiles?: readonly string[];
-  readonly configFileSpecs?: { readonly validatedFilesSpec?: readonly string[]; readonly validatedIncludeSpecs?: readonly string[] };
-}
-
-/** The directory an install links packages into. */
-const NODE_MODULES = 'node_modules';
-
-/** Joins an asked path's key parts: NUL, which no path holds. */
-const KEY_SEPARATOR = String.fromCodePoint(0);
+/** The roots-first order the reasons are reported in. */
+const REASON_ORDER: readonly RootDependence[] = ['output', 'outside-question', 'absolute-in-write'];
 
 /**
  * Load the vendored TypeScript and return the job bound to it. Refuses rather than guesses when an
  * internal the job needs is missing.
  *
  * @returns The job
- * @throws {ParserUnavailableError} If TypeScript cannot be loaded, or lacks `matchFiles` or `optionDeclarations`
+ * @throws {ParserUnavailableError} If TypeScript cannot be loaded, or lacks an admitted member
  */
 export async function loadTsconfigParse(): Promise<TsconfigParse> {
   const typescript = await loadVendoredTypeScript();
-  internalsOf(typescript);
-  return (input, limits) => parseTsconfigs(typescript, input, limits);
+  const facade = tsFacadeOver(typescript);
+  return (input) => parseTsconfigs(facade, input);
 }
 
 /**
- * @param typescript - The loaded TypeScript
- * @returns Its internals the job calls
- * @throws {ParserUnavailableError} If one is missing
- */
-function internalsOf(typescript: typeof ts): TypeScriptInternals {
-  const internals = typescript as unknown as Partial<TypeScriptInternals>;
-  if (typeof internals.matchFiles !== 'function') throw missingInternal('matchFiles');
-  if (!Array.isArray(internals.optionDeclarations)) throw missingInternal('optionDeclarations');
-  return internals as TypeScriptInternals;
-}
-
-/** @returns The refusal for a TypeScript lacking `name` */
-function missingInternal(name: string): ParserUnavailableError {
-  return vendoredTypeScriptLacks(name, 'the tsconfig parse');
-}
-
-/**
- * Parse one root's demanded configs: the job, in-process. The worker calls it through
- * {@link loadTsconfigParse}; a unit test calls it directly with the loaded TypeScript.
+ * Compute one root's demanded configs: the job, in-process. The worker calls it through
+ * {@link loadTsconfigParse}; a unit test calls it directly with the facade over the loaded TypeScript.
  *
- * @param typescript - The loaded TypeScript
- * @param input - The root, the demanded configs, the held texts and the listing
- * @param limits - The document limits each text is held to
+ * @param typescript - The facade
+ * @param input - The root's tree, the demanded configs, the held texts and their identities, the limits
  * @returns The answer
  */
-export function parseTsconfigs(typescript: typeof ts, input: TsconfigJobInput, limits: TsconfigTextLimits): TsconfigJobAnswer {
-  const internals = internalsOf(typescript);
-  const caseSensitive = input.useCaseSensitiveFileNames ?? typescript.sys.useCaseSensitiveFileNames;
-  const listing = new ListingIndex(input.root, input.listing, caseSensitive, input.links);
-  const texts = new HeldTexts(input, listing, limits);
-  const configs = input.configs.map((path) => parseOne(typescript, internals, listing, texts, path));
-  const version = typescript.version;
-  if (texts.defects.length > 0) return { outcome: 'defective', typescript: version, defects: texts.defects };
-  if (texts.requests.size > 0) return { outcome: 'requests', typescript: version, requests: [...texts.requests].sort(compareCodeUnits) };
-  return { outcome: 'parsed', typescript: version, configs: configs.filter((config) => config !== undefined) };
+export function parseTsconfigs(typescript: TsFacade, input: TsconfigJobInput): TsconfigJobAnswer {
+  const tree = rootTreeOf(input.facts);
+  const paths = syntheticPathsOf(typescript.internals, input.facts.foldsCase);
+  const texts = new HeldTexts(input);
+  const answers = input.subjects.map((subject) => computeSubject(typescript, tree, paths, texts, input, subject));
+  const [defect] = texts.defects;
+  if (defect !== undefined) return { outcome: 'defective', defect };
+  if (texts.requests.size > 0) return { outcome: 'requests', texts: [...texts.requests].sort(compareCodeUnits) };
+  return { outcome: 'parsed', subjects: answers.filter((answer) => answer !== undefined) };
 }
 
-/**
- * The root's listing as the host reads it: listed files, each listed directory's entries, and the
- * workspace links, a path through one answered as the member's path.
- */
-class ListingIndex {
-  readonly root: string;
-  readonly caseSensitive: boolean;
-  /** Canonical absolute path of each listed file, to its listed root-relative spelling. */
-  readonly #files = new Map<string, string>();
-  /** Canonical absolute path of each directory holding a listed file, to its entries' names. */
-  readonly #directories = new Map<string, { readonly files: Set<string>; readonly directories: Set<string> }>();
-  readonly #links: WorkspaceLinkTable;
-  /** Canonical absolute path of each directory whose `node_modules` holds a link. */
-  readonly #linkParents = new Set<string>();
-
-  constructor(root: string, listing: readonly string[], caseSensitive: boolean, links: WorkspaceLinkTable) {
-    this.root = safePath.resolve(root);
-    this.caseSensitive = caseSensitive;
-    this.#links = withCaseRule(links, !caseSensitive);
-    // Git content under a `node_modules` is no file here, as in the resolution host: only links are.
-    for (const path of listing.filter((each) => !inNodeModules(each))) this.#add(path);
-    for (const link of Object.values(this.#links.links)) this.#linkParents.add(this.canonical(safePath.resolve(this.root, link.nodeModules, '..')));
-  }
-
-  #add(path: string): void {
-    const segments = toForwardSlash(path).split('/');
-    this.#files.set(this.canonical(safePath.join(this.root, path)), path);
-    let directory = this.root;
-    for (const [index, name] of segments.entries()) {
-      const entries = this.#entriesAt(directory);
-      if (index === segments.length - 1) {
-        entries.files.add(name);
-        return;
-      }
-      entries.directories.add(name);
-      directory = safePath.join(directory, name);
-    }
-  }
-
-  #entriesAt(directory: string): { readonly files: Set<string>; readonly directories: Set<string> } {
-    const key = this.canonical(directory);
-    let entries = this.#directories.get(key);
-    if (entries === undefined) {
-      entries = { files: new Set(), directories: new Set() };
-      this.#directories.set(key, entries);
-    }
-    return entries;
-  }
-
-  /** @returns `path` absolute under the root, normalized, forward-slashed */
-  absolute(path: string): string {
-    return safePath.resolve(this.root, path);
-  }
-
-  /**
-   * @returns `path` absolute, through a link to the member's path (TypeScript's `realpath`); the
-   *   absolute path itself when it is not through a link
-   */
-  real(path: string): string {
-    const absolute = this.absolute(path);
-    const relative = safePath.relative(this.root, absolute);
-    // Only a path naming `node_modules` can be through a link.
-    if (!relative.includes(NODE_MODULES)) return absolute;
-    const linked = linkedPath(this.#links, relative);
-    return linked === undefined ? absolute : safePath.resolve(this.root, linked);
-  }
-
-  /** @returns `path` relative to the root, through a link, forward-slashed (`..`-prefixed outside it) */
-  relative(path: string): string {
-    return safePath.relative(this.root, this.real(path));
-  }
-
-  /** @returns `path` as compared under the case rule */
-  canonical(path: string): string {
-    return this.caseSensitive ? path : path.toLowerCase();
-  }
-
-  /** @returns The listed root-relative spelling of a file (through a link, the member's), or undefined when it is not git content */
-  file(path: string): string | undefined {
-    return this.#files.get(this.canonical(this.real(path)));
-  }
-
-  /** @returns Whether a listed file lies beneath `path` (through a link, beneath the member's path), or it is a link's directory */
-  hasDirectory(path: string): boolean {
-    const real = this.real(path);
-    return this.#directories.has(this.canonical(real)) || this.#linkDirectories(real).length > 0;
-  }
-
-  /**
-   * @returns A directory's listed files and the directories holding listed files (through a link,
-   *   the member's), with the links' directories beneath it; empty when there are none
-   */
-  entries(path: string): FileSystemEntries {
-    const real = this.real(path);
-    const key = this.canonical(real);
-    const entries = this.#directories.get(key);
-    const directories = new Set(entries?.directories);
-    if (this.#linkParents.has(key)) directories.add(NODE_MODULES);
-    for (const name of this.#linkDirectories(real)) directories.add(name);
-    return { files: [...entries?.files ?? []], directories: [...directories] };
-  }
-
-  /**
-   * @param absolute - A path not through a link
-   * @returns The link directories directly beneath a `<D>/node_modules` or `<D>/node_modules/@scope`, else none
-   */
-  #linkDirectories(absolute: string): string[] {
-    const relative = safePath.relative(this.root, absolute);
-    return holdsLinks(relative) ? linkDirectoriesUnder(this.#links, relative) : [];
-  }
+/** What the recorder is told, beside the tree's own answers. */
+function answersOf(tree: RootTree, input: TsconfigJobInput): CallAnswers<TsconfigCall> {
+  return {
+    ...tree.answers,
+    text: (question) => input.textIds[question] ?? null,
+    limits: () => tsconfigLimitsText(input.limits),
+  };
 }
 
-/** The job's held texts: each gated once, the misses and the defects collected across every config. */
+/** One subject, through its own handle. */
+function computeSubject(typescript: TsFacade, tree: RootTree, paths: SyntheticPaths, texts: HeldTexts, input: TsconfigJobInput, subject: string): TsconfigSubjectAnswer | undefined {
+  const recorder = createCallRecorder<TsconfigCall>(answersOf(tree, input));
+  const reasons = new Set<RootDependence>();
+  const handle = handleOf({ typescript, tree, paths, texts, recorder, subject, dependsOn: (reason) => reasons.add(reason) });
+  const { document, counts } = parseTsconfigSubject(handle);
+  if (texts.unavailable(subject)) return undefined;
+  const stored = { document, text: JSON.stringify(document) };
+  return {
+    subject,
+    document: stored,
+    calls: encodeCalls(recorder.calls()),
+    rootDependent: REASON_ORDER.filter((reason) => reasons.has(reason)),
+    counts,
+    leavingReferences: document.projectReferences.map((reference) => reference.path).filter((path) => paths.leavesRoot(path)),
+  };
+}
+
+/** What a handle is made of. */
+interface HandleParts {
+  readonly typescript: TsFacade;
+  readonly tree: RootTree;
+  readonly paths: SyntheticPaths;
+  readonly texts: HeldTexts;
+  readonly recorder: CallRecorder<TsconfigCall>;
+  readonly subject: string;
+  readonly dependsOn: (reason: RootDependence) => void;
+}
+
+/** @returns The text the recorder was told, as a string or null */
+function asked(recorder: CallRecorder<TsconfigCall>, kind: TsconfigCall, question: string): string | boolean | null {
+  const answer: CallAnswer = recorder.ask(kind, question);
+  return answer;
+}
+
+/** The job's held texts: each gated once, the misses and the defects collected across every subject. */
 class HeldTexts {
   readonly requests = new Set<string>();
   readonly defects: TsconfigTextDefect[] = [];
-  readonly #texts = new Map<string, string>();
+  readonly #input: TsconfigJobInput;
   readonly #gated = new Map<string, string | undefined>();
-  readonly #listing: ListingIndex;
-  readonly #limits: TsconfigTextLimits;
+  readonly #unavailable = new Set<string>();
 
-  constructor(input: TsconfigJobInput, listing: ListingIndex, limits: TsconfigTextLimits) {
-    this.#listing = listing;
-    this.#limits = limits;
-    for (const [path, text] of Object.entries(input.texts)) this.#texts.set(listing.canonical(listing.real(path)), text);
+  constructor(input: TsconfigJobInput) {
+    this.#input = input;
+  }
+
+  /** @returns Whether a subject's own text was a miss or a defect: the job answers requests or the defect instead of its document */
+  unavailable(subject: string): boolean {
+    return this.#unavailable.has(subject);
   }
 
   /**
-   * A held text, gated; a listed path not held is requested. `undefined` for a miss, a defect, or a
-   * path that is not git content.
+   * A held text, gated; a listed path not held is requested.
    *
-   * @param path - Absolute, or root-relative
-   * @param demanded - Whether the path is a demanded config, requested even when not listed
-   * @returns The text TypeScript reads, or undefined
+   * @param key - The root-relative listed spelling
+   * @param identity - The text's recorded identity, or null when it is not held
+   * @param subject - The subject asking, marked unavailable when it is its own text
+   * @returns The text TypeScript reads, or undefined for a miss or a defect
    */
-  read(path: string, demanded = false): string | undefined {
-    const key = this.#listing.canonical(this.#listing.real(path));
+  read(key: string, identity: string | boolean | null, subject: string): string | undefined {
     if (this.#gated.has(key)) return this.#gated.get(key);
-    const text = this.#texts.get(key);
+    const text = identity === null ? undefined : this.#input.texts[key];
     if (text === undefined) {
-      const listed = this.#listing.file(path);
-      if (listed !== undefined || demanded) this.requests.add(listed ?? this.#listing.relative(path));
+      this.requests.add(key);
+      if (key === subject) this.#unavailable.add(subject);
       return undefined;
     }
-    const gated = this.#gate(this.#listing.relative(path), text);
+    const gated = this.#gate(key, text);
+    if (gated === undefined && key === subject) this.#unavailable.add(subject);
     this.#gated.set(key, gated);
     return gated;
   }
 
   #gate(path: string, text: string): string | undefined {
+    const limits = this.#input.limits;
     const bytes = Buffer.byteLength(text, 'utf8');
-    if (inputBytesBreach(bytes, this.#limits.inputBytes) !== undefined) {
+    if (inputBytesBreach(bytes, limits.inputBytes) !== undefined) {
       this.defects.push({ path, code: 'PARSE_LIMIT_EXCEEDED', limit: 'inputBytes', found: bytes });
       return undefined;
     }
-    const gate = gateJsonDepth(text, this.#limits);
+    const gate = gateJsonDepth(text, limits);
     if (gate.outcome === 'depth') return text;
     this.defects.push(gate.outcome === 'breach'
       ? { path, code: 'PARSE_LIMIT_EXCEEDED', limit: gate.limit, found: gate.found }
@@ -404,144 +302,109 @@ class HeldTexts {
   }
 }
 
-/** @returns Whether a root-relative directory is one a link can sit directly beneath: a `node_modules`, or an `@scope` directory in one */
-function holdsLinks(relative: string): boolean {
-  const slash = relative.lastIndexOf('/');
-  const last = relative.slice(slash + 1);
-  if (last === NODE_MODULES) return true;
-  const parent = slash < 0 ? '' : relative.slice(0, slash);
-  return last.startsWith('@') && (parent === NODE_MODULES || parent.endsWith(`/${NODE_MODULES}`));
-}
-
-/** The host for one config's parse, recording what it was asked. */
-class RecordingHost implements ts.ParseConfigHost {
-  readonly useCaseSensitiveFileNames: boolean;
-  readonly asked = new Map<string, TsconfigAskedPath>();
-  phase: TsconfigPhase = 'chain';
-  readonly #listing: ListingIndex;
-  readonly #texts: HeldTexts;
-  readonly #internals: TypeScriptInternals;
-
-  constructor(listing: ListingIndex, texts: HeldTexts, internals: TypeScriptInternals) {
-    this.useCaseSensitiveFileNames = listing.caseSensitive;
-    this.#listing = listing;
-    this.#texts = texts;
-    this.#internals = internals;
-  }
-
-  record(path: string, call: TsconfigHostCall, phase: TsconfigPhase = this.phase): void {
-    const relative = this.#listing.relative(path);
-    const key = [phase, call, relative].join(KEY_SEPARATOR);
-    if (!this.asked.has(key)) this.asked.set(key, { path: relative, call, phase });
-  }
-
-  fileExists(path: string): boolean {
-    this.record(path, 'fileExists');
-    return this.#listing.file(path) !== undefined;
-  }
-
-  directoryExists(path: string): boolean {
-    this.record(path, 'directoryExists');
-    return this.#listing.hasDirectory(path);
-  }
-
-  readFile(path: string): string | undefined {
-    this.record(path, 'readFile');
-    return this.#texts.read(path);
-  }
-
-  realpath(path: string): string {
-    this.record(path, 'realpath');
-    return this.#listing.real(path);
-  }
-
-  readDirectory(rootDir: string, extensions: readonly string[], excludes: readonly string[] | undefined, includes: readonly string[], depth?: number): string[] {
-    this.phase = 'inputs';
-    try {
-      return this.#internals.matchFiles(
-        rootDir, extensions, excludes, includes, this.useCaseSensitiveFileNames, this.#listing.root, depth,
-        (path) => {
-          this.record(path, 'getFileSystemEntries');
-          return this.#listing.entries(path);
-        },
-        (path) => this.realpath(path),
-      );
-    } finally {
-      this.phase = 'chain';
-    }
-  }
-}
+/** Joins an asked path's key parts: NUL, which no path holds. */
+const KEY_SEPARATOR = String.fromCodePoint(0);
 
 /**
- * Parse one demanded config, or undefined when its own text is a miss or a defect.
+ * The recording handle of one subject.
  *
- * @returns The parsed config
+ * @param parts - The tree, the path rules, the texts, the recorder and the subject
+ * @returns The handle
  */
-function parseOne(
-  typescript: typeof ts,
-  internals: TypeScriptInternals,
-  listing: ListingIndex,
-  texts: HeldTexts,
-  path: string,
-): ParsedTsconfig | undefined {
-  const text = texts.read(path, true);
-  if (text === undefined) return undefined;
-  const fileName = listing.absolute(path);
-  const directory = safePath.resolve(fileName, '..');
-  const host = new RecordingHost(listing, texts, internals);
-  const sourceFile = typescript.parseJsonText(fileName, text);
-  const parsed = typescript.parseJsonSourceFileConfigFileContent(sourceFile, host, directory, undefined, fileName);
-  const own = sourceFile as unknown as ConfigSourceFileInternals;
-  if (own.configFileSpecs === undefined) throw missingInternal('configFileSpecs on a parsed config');
-  const outside = literalsOutsideGit(listing, directory, own.configFileSpecs, host);
-  const filtered = new Set(outside.filter((entry) => entry.kind === 'files-entry').map((entry) => listing.canonical(listing.absolute(entry.path))));
-  // Each named by its listed spelling, so a member reached through a link and by its own path, or a
-  // file named in another case on a case-insensitive host, is one file name, and every relation
-  // keyed by path (`tsconfig_files`, the resolve walk, `git_content`, `ts__imports`) spells it alike.
-  const fileNames = new Set(parsed.fileNames.filter((name) => !filtered.has(listing.canonical(listing.real(name)))).map((name) => listing.file(name) ?? listing.relative(name)));
+function handleOf(parts: HandleParts): TsconfigHandle {
+  const { typescript, tree, paths, texts, recorder, subject } = parts;
+  // Recorded once when the handle is made: TypeScript reads the case rule as a property, which no call sees.
+  const foldsCase = asked(recorder, 'caseRule', '') === true;
+  asked(recorder, 'limits', '');
+  const outside = new Map<string, TsconfigAskedPath>();
+  let phase: TsconfigPhase = 'chain';
+  const noteOutside = (path: string, call: TsconfigHostCall): void => {
+    recorder.outside();
+    const relative = paths.isRooted(path) ? paths.relative(path) : path;
+    const key = [phase, call, relative].join(KEY_SEPARATOR);
+    if (!outside.has(key)) outside.set(key, { path: relative, call, phase });
+  };
+  const realpath = (path: string): string => {
+    const inside = paths.inside(path);
+    if (inside === undefined) {
+      noteOutside(path, 'realpath');
+      return path;
+    }
+    return paths.synthetic(String(asked(recorder, 'realpath', inside)));
+  };
+  const contentPath = (relative: string): string | undefined => {
+    if (paths.leavesRoot(relative)) {
+      recorder.outside();
+      return undefined;
+    }
+    const listed = asked(recorder, 'contentPath', relative);
+    return typeof listed === 'string' ? listed : undefined;
+  };
+  const configText = (path: string): string | undefined => {
+    const listed = contentPath(path);
+    if (listed === undefined && path !== subject) return undefined;
+    const key = listed ?? path;
+    return texts.read(key, asked(recorder, 'text', key), subject);
+  };
+  const host: TsconfigSubjectHost = {
+    useCaseSensitiveFileNames: !foldsCase,
+    fileExists(path) {
+      const inside = paths.inside(path);
+      if (inside === undefined) return noteOutsideAnswer(noteOutside, path, 'fileExists', false);
+      return asked(recorder, 'fileExists', inside) === true;
+    },
+    directoryExists(path) {
+      const inside = paths.inside(path);
+      if (inside === undefined) return noteOutsideAnswer(noteOutside, path, 'directoryExists', false);
+      return asked(recorder, 'directoryExists', inside) === true;
+    },
+    readFile(path) {
+      const inside = paths.inside(path);
+      if (inside === undefined) {
+        noteOutside(path, 'readFile');
+        return undefined;
+      }
+      return configText(inside);
+    },
+    realpath,
+    readDirectory(rootDir, extensions, excludes, includes, depth) {
+      phase = 'inputs';
+      try {
+        return typescript.internals.matchFiles(
+          rootDir, extensions, excludes, includes, !foldsCase, SYNTHETIC_ROOT, depth,
+          (path) => {
+            const inside = paths.inside(path);
+            if (inside === undefined) {
+              noteOutside(path, 'getFileSystemEntries');
+              return { files: [], directories: [] };
+            }
+            asked(recorder, 'entries', inside);
+            return tree.entriesOf(inside);
+          },
+          realpath,
+        );
+      } finally {
+        phase = 'chain';
+      }
+    },
+  };
   return {
-    path,
-    options: rootRelativeOptions(typescript, (path) => listing.relative(path), parsed.options),
-    fileNames: [...fileNames],
-    projectReferences: (parsed.projectReferences ?? []).map((reference) => ({
-      path: listing.relative(reference.path),
-      originalPath: reference.originalPath ?? reference.path,
-      circular: reference.circular === true,
-    })),
-    extends: (own.extendedSourceFiles ?? []).map((base) => listing.relative(base)),
-    errors: [...(own.parseDiagnostics ?? []), ...parsed.errors].map((error) => ({ code: error.code, category: error.category })),
-    asked: [...host.asked.values()],
-    reachesOutsideGit: outside,
+    subject,
+    ts: typescript,
+    dependsOnRoot: parts.dependsOn,
+    host,
+    configText,
+    listed: (path) => {
+      if (contentPath(path) !== undefined) return true;
+      return !paths.leavesRoot(path) && asked(recorder, 'directoryExists', path) === true;
+    },
+    contentPath,
+    askedOutside: () => [...outside.values()],
   };
 }
 
-/** Whether a spec has no wildcard: a literal path. */
-function isLiteralSpec(spec: string): boolean {
-  return !spec.includes('*') && !spec.includes('?');
-}
-
-/**
- * The literal `files` and `include` entries that name a path outside git content. Every literal
- * `files` entry is recorded as asked about in the inputs phase: TypeScript takes it without asking
- * the host, and an outside-root one must still classify the config.
- *
- * @returns One entry per literal naming neither a listed file nor a listed directory
- */
-function literalsOutsideGit(
-  listing: ListingIndex,
-  configDirectory: string,
-  specs: NonNullable<ConfigSourceFileInternals['configFileSpecs']>,
-  host: RecordingHost,
-): TsconfigReachOutsideGit[] {
-  const outside: TsconfigReachOutsideGit[] = [];
-  for (const entry of specs.validatedFilesSpec ?? []) {
-    const path = safePath.resolve(configDirectory, entry);
-    host.record(path, 'files', 'inputs');
-    if (listing.file(path) === undefined) outside.push({ kind: 'files-entry', entry, path: listing.relative(path) });
-  }
-  for (const entry of (specs.validatedIncludeSpecs ?? []).filter((spec) => isLiteralSpec(spec))) {
-    const path = safePath.resolve(configDirectory, entry);
-    if (listing.file(path) === undefined && !listing.hasDirectory(path)) outside.push({ kind: 'include-entry', entry, path: listing.relative(path) });
-  }
-  return outside;
+/** Record an outside ask and answer it. */
+function noteOutsideAnswer(note: (path: string, call: TsconfigHostCall) => void, path: string, call: TsconfigHostCall, answer: boolean): boolean {
+  note(path, call);
+  return answer;
 }

@@ -117,6 +117,15 @@ function reachedFromEntry(entryFile: string): { builtins: string[]; thirdParty: 
   return { builtins: sorted(reached.builtins), thirdParty: sorted(reached.thirdParty) };
 }
 
+describe('the recorded-calls entry reaches no filesystem and no os', () => {
+  // `node:crypto` is the digest and does no I/O. `contentAnswer` reads the disk and lives on `./fs`:
+  // re-exporting it from `recorded-calls.ts` puts `node:fs` here and this goes red (observable:
+  // the reached builtin list; a correct build reaches `node:crypto` alone).
+  it('reaches node:crypto and nothing else', () => {
+    expect(reachedFromEntry('recorded-calls.ts').builtins).toEqual(['node:crypto']);
+  });
+});
+
 describe('pure subpath entries reach no Node builtin', () => {
   // `text.ts` is here BY DESIGN, not by accident: `decodeTextContent` decides
   // what bytes say and never fetches them, so bytes from a git blob, an HTTP
@@ -153,6 +162,7 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'path.ts', thirdParty: [] },
     { entry: 'zod.ts', thirdParty: [] },
     { entry: 'text.ts', thirdParty: [] },
+    { entry: 'recorded-calls.ts', thirdParty: [] },
     { entry: 'glob.ts', thirdParty: [] },
     { entry: 'fs.ts', thirdParty: [] },
     { entry: 'testing.ts', thirdParty: [] },

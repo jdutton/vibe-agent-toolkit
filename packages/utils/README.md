@@ -25,10 +25,11 @@ The last two columns are the ones that matter when choosing. **"Resolves with ze
 | Subpath | Contents | Node builtins reached | Third-party | Resolves with zero deps installed? |
 |---|---|---|---|---|
 | `./path` | `safePath`, `toForwardSlash`, `toForwardSlashAnyPlatform`, `toNfc`, `isAbsolutePath`, `isAbsoluteAnyPlatform`, `hasParentTraversalSegment`, `relativeEscapesRoot`, `isSingleFsSegment`, `toAbsolutePath`, `getRelativePath`, `issueLocation` | `path` only | — | **yes** |
-| `./text` | `decodeTextContent` — the one bytes-to-text seam for content (a name's exact decode, `decodeUtf8Exactly`, is on the barrel only): BOM-announced UTF-8/UTF-16LE/UTF-16BE/UTF-32LE/UTF-32BE, BOM stripped, UTF-8 assumed otherwise; reports the encoding, whether it was a BOM fact or an assumption, and how many U+FFFD the decode substituted. `TextTooLargeError` (`TEXT_TOO_LARGE`) when the engine refuses a string that long | **none** | — | **yes** |
+| `./recorded-calls` | `createCallRecorder`, `encodeCalls`, `decodeCalls`, `callsDigest`, `firstChangedCall` — record what one computation asked and what it was told, so a stored result is kept while every recorded answer still holds (see [Memoising a computation over its recorded calls](#memoising-a-computation-over-its-recorded-calls)) | `crypto` (the digest; no I/O) | — | **yes** |
+| `./text` | `compareCodeUnits` (machine-independent string order, also on the barrel), `decodeTextContent` — the one bytes-to-text seam for content (a name's exact decode, `decodeUtf8Exactly`, is on the barrel only): BOM-announced UTF-8/UTF-16LE/UTF-16BE/UTF-32LE/UTF-32BE, BOM stripped, UTF-8 assumed otherwise; reports the encoding, whether it was a BOM fact or an assumption, and how many U+FFFD the decode substituted. `TextTooLargeError` (`TEXT_TOO_LARGE`) when the engine refuses a string that long | **none** | — | **yes** |
 | `./zod` | `ZodTypeNames`, `getZodTypeName`, `isZodType`, `unwrapZodType`, `isZodOptional`, `isZodNullable` | **none** | — | **yes** |
 | `./glob` | `isGlob`, static base extraction, magic remainder | `path` only | — | **yes** |
-| `./fs` | `normalizePath`, `normalizedTmpdir`, `mkdirSyncReal`, `resolveFromImportMeta`, `dynamicImportPath`, `fillPathSpellings`, `pathSpellingFrom`, `DirectorySpellingIndex`, `spellingWalkRoot`, `fillRealpaths`, `realpathRowFrom`, `FsLookupCache`, `readTextContent`, `readTextContentSync`, `readDecodableBytes` (refuses a file past its caller's required size refusal, then past `MAX_DECODABLE_BYTES`, by `fstat`, before reading it), `exceedsDecodableLength`, `MAX_DECODABLE_BYTES`, `TextTooLargeError` | `buffer`, `fs`, `fs/promises`, `os`, `path`, `url`, `util` | — | **yes** |
+| `./fs` | `normalizePath`, `normalizedTmpdir`, `mkdirSyncReal`, `resolveFromImportMeta`, `dynamicImportPath`, `fillPathSpellings`, `pathSpellingFrom`, `DirectorySpellingIndex`, `spellingWalkRoot`, `fillRealpaths`, `realpathRowFrom`, `FsLookupCache`, `readTextContent`, `readTextContentSync`, `foldsCase` (the one case probe), `contentAnswer` (sha256 of a file's bytes, null when absent, for a recorded call over an input outside git content), `readDecodableBytes` (refuses a file past its caller's required size refusal, then past `MAX_DECODABLE_BYTES`, by `fstat`, before reading it), `exceedsDecodableLength`, `MAX_DECODABLE_BYTES`, `TextTooLargeError` | `buffer`, `fs`, `fs/promises`, `os`, `path`, `url`, `util` | — | **yes** |
 | `./testing` | `getTestOutputDir`, `getTestOutputBase`, `setupAsyncTempDirSuite`, `setupSyncTempDirSuite`, `removeScratchDir`, `createTempDir`, `removeTempDir`, `underTemp`, `tempDirTracker`, `scratchTmpdirEnv`, `registerScratchTmpdir`, `CANNOT_DENY_READS`, `tmpdirFoldsCase`, `buildHostileTree`, `HOSTILE_NAMES`, `overOutputRowsMarkdown`, `installFaultFs`, `injectedErrnoError`, `faultRuleOf`, `faultFsSpecOf`, `snapshotTree`, `diffSnapshots`, `subtree`, `symlinkCapability`, `createSymlink`, `createSymlinkAsync`, `atLeastTierTimeout` | `crypto`, `fs`, `fs/promises`, `module`, `os`, `path`, `url` | — | **yes** |
 | `./asset` | `resolveAssetReference` — paths and npm bare specifiers | `fs`, `module`, `os`, `path`, `url` | — | **yes** |
 | `./yaml` | `updateYamlIn`, `verifyConfinedYamlEdit` — byte-surgical YAML edits | **none** | `yaml` | no — needs `yaml` |
@@ -40,6 +41,31 @@ The last two columns are the ones that matter when choosing. **"Resolves with ze
 | `./eslint` | the 22 ESLint rules that enforce everything above — see [ESLint rules](#eslint-rules--vibe-agent-toolkitutilseslint) | **none** | — | **yes** |
 | `.` | the dependency-free entries above — path, text, fs, asset, project, testing, zod, glob, plus the crawl-timing seam | `async_hooks`, `crypto`, `fs`, `fs/promises`, `module`, `os`, `path`, `url`, `util` | — | **yes** |
 | `./package.json` | the manifest itself, for version reporting and resolution assertions | — | — | **yes** |
+
+### Memoising a computation over its recorded calls
+
+A computation that reads inputs git does not track (a gitignored file, a `node_modules` file) can be kept while none of those inputs moved. Ask through a recorder, answer file inputs with `contentAnswer` (the bytes, never an mtime or a size), and replay the recorded calls with `firstChangedCall` before reusing the stored result:
+
+```ts
+import { contentAnswer } from '@vibe-agent-toolkit/utils/fs';
+import {
+  callsDigest, createCallRecorder, encodeCalls, firstChangedCall, type CallAnswers, type RecordedCalls,
+} from '@vibe-agent-toolkit/utils/recorded-calls';
+
+const answers: CallAnswers<'input'> = { input: (path) => contentAnswer(path) };
+let stored: { calls: RecordedCalls<'input'>; key: string; result: string } | undefined;
+
+export function resultFor(paths: readonly string[]): string {
+  if (stored !== undefined && firstChangedCall(stored.calls, answers) === undefined) return stored.result;
+  const recorder = createCallRecorder(answers);
+  const result = paths.map((path) => recorder.ask('input', path) ?? 'absent').join('|');
+  const calls = recorder.calls();
+  stored = { calls, key: callsDigest(encodeCalls(calls)), result }; // `key` is what to store it under
+  return result;
+}
+```
+
+`outside()` records that something outside the root was asked, as one class whatever the spelling or count. Questions are the caller's spelling; the recorder does not interpret them.
 
 Note `./zod` reaches nothing at all: it detects Zod types by duck-typing `_def.typeName` rather than importing Zod, which is exactly why it works across Zod v3 and v4.
 
@@ -71,7 +97,7 @@ This package targets **Node >= 22** and is not published for browsers. Most entr
 A guard test in `test/subpath-purity.test.ts` walks each entry's transitive source graph and enforces **both** of the table's last two columns:
 
 - **Third-party reach** — the "Resolves with zero deps installed?" column. Every entry's expected third-party set is asserted exactly, so every **yes** row above is a tested claim rather than a documented intention, and adding a dependency to any entry is a deliberate, reviewed edit. The `.` row asserts `[]`, which is the load-bearing one: a dependency arriving on the barrel — through any module it exports, at any depth — reddens that assertion, and the fix is a new subpath rather than a longer expected list.
-- **Builtin reach** — five entries are held to a stricter contract still: `./zod`, `./yaml`, `./text` reach **no Node builtin at all**, and `./path`, `./glob` reach **`node:path` and nothing else** — the one builtin every bundler shims.
+- **Builtin reach** — five entries are held to a stricter contract still (`./recorded-calls` reaches `node:crypto` for its digest and nothing else, so no `node:fs` and no `node:os`): `./zod`, `./yaml`, `./text` reach **no Node builtin at all**, and `./path`, `./glob` reach **`node:path` and nothing else** — the one builtin every bundler shims.
 
 That is an enforced invariant, not a browser-support commitment: there are no browser export conditions and no browser test lane. The guard exists so the property can't regress silently — it fails loudly if it cannot resolve a module, so it can't pass vacuously; `test/fixtures/dangling-import/` exercises that failure so the guarantee is demonstrated, not just claimed. If you add a new entry, add it to that test or nothing protects it.
 

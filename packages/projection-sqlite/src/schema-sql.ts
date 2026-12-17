@@ -54,6 +54,9 @@ import {
   type ProjectionTableScope,
   type QueryableRelationSpec,
   type RowSetTableEntry,
+  type StoredReduceSpec,
+  REDUCE_KEY_COLUMN,
+  REDUCE_ORDINAL_COLUMN,
   projectionColumnTypes,
   quoteIdentifier,
 } from '@vibe-agent-toolkit/resources';
@@ -121,16 +124,19 @@ export const EXTENTS_TABLE = STORE_BOOKKEEPING_TABLES.extents.name;
 /** Column of every bookkeeping table holding when the row was last written. */
 export const WRITTEN_AT_COLUMN = declaredColumn(
   STORE_BOOKKEEPING_TABLES.extents,
-  declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, 'writtenAt')),
+  declaredColumn(
+    STORE_BOOKKEEPING_TABLES.blobKeys,
+    declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, 'writtenAt')),
+  ),
 );
 
 /** Column of {@link EXTENTS_TABLE} holding when the extent was last written or served: its eviction order. */
 export const USED_AT_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.extents, 'usedAt');
 
-/** Column of both tier ledgers holding a member's stored rows' logical bytes (`storedRowBytes`). */
+/** Column of every tier ledger holding a member's stored rows' logical bytes (`storedRowBytes`). */
 export const TIER_BYTES_COLUMN = declaredColumn(
   STORE_BOOKKEEPING_TABLES.blobKeys,
-  declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, 'bytes'),
+  declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, 'bytes')),
 );
 
 /**
@@ -168,6 +174,21 @@ export const ROW_SET_KEY_COLUMNS = STORE_BOOKKEEPING_TABLES.rowSetKeys.primaryKe
   .map((column) => declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, column));
 
 /**
+ * The reduce tier's ledger: per stored answer (`reduceKey`), the reduce, subject and anchor a
+ * lookup narrows by, when a write last held it and its stored bytes (rows, calls and document).
+ */
+export const REDUCE_KEYS_TABLE = STORE_BOOKKEEPING_TABLES.reduceKeys.name;
+
+/** The reduce ledger's columns a lookup narrows by, in the order its index lists them. */
+export const REDUCE_LOOKUP_COLUMNS = ['reduce', 'subject', 'anchor'].map((column) => declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, column));
+
+/** The reduce tier's documents, apart from the ledger so an eviction scan never reads them. */
+export const REDUCE_DOCUMENTS_TABLE = STORE_BOOKKEEPING_TABLES.reduceDocuments.name;
+
+/** The column the reduce ledger and its documents are keyed by. */
+export const REDUCE_LEDGER_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.reduceDocuments, REDUCE_KEY_COLUMN));
+
+/**
  * The `CREATE TABLE` for one bookkeeping table, built from its declaration and
  * from nothing else: the declaration is what the shape digest hashes, so a
  * column edited there moves the store's directory and changes this DDL together.
@@ -182,6 +203,20 @@ export function createBookkeepingTableSql(table: BookkeepingTable): string {
   return `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(table.name)} (${definitions.join(', ')}, PRIMARY KEY (${key}))`;
 }
 
+
+/**
+ * The `CREATE INDEX` statements of one bookkeeping table, from its declaration alone.
+ *
+ * @param table - A bookkeeping table's declaration
+ * @returns One `CREATE INDEX IF NOT EXISTS` per declared index; none for a table declaring none
+ */
+export function createBookkeepingIndexSql(table: BookkeepingTable): readonly string[] {
+  return (table.indexes ?? []).map((columns) => {
+    const name = quoteIdentifier(`${table.name}_${columns.join('_')}`);
+    const list = columns.map((column) => quoteIdentifier(declaredColumn(table, column))).join(', ');
+    return `CREATE INDEX IF NOT EXISTS ${name} ON ${quoteIdentifier(table.name)} (${list})`;
+  });
+}
 
 /**
  * A projection table, as this module needs to see it.
@@ -340,6 +375,50 @@ export function createDerivedTableSql(spec: DerivedTableSpec): string {
  */
 export function createRowSetTableSql(spec: RowSetTableEntry): string {
   return createTable(spec.name, [], spec, spec.primaryKey);
+}
+
+/**
+ * The `CREATE TABLE` for one stored reduce relation: `reduceKey` and `rowOrdinal`, then the derived
+ * relation's columns but `root`. Its key is `(reduceKey, rowOrdinal)`: a stored answer's rows in the
+ * order the step wrote them.
+ *
+ * @param spec - A stored reduce relation
+ * @returns A complete `CREATE TABLE IF NOT EXISTS` statement
+ */
+export function createStoredReduceTableSql(spec: StoredReduceSpec): string {
+  return createTable(spec.name, [`${quoteIdentifier(REDUCE_KEY_COLUMN)} TEXT NOT NULL`, `${quoteIdentifier(REDUCE_ORDINAL_COLUMN)} INTEGER NOT NULL`], spec, spec.primaryKey);
+}
+
+/**
+ * The `INSERT` for one stored reduce relation, one placeholder per column: `reduceKey`, `rowOrdinal`,
+ * then the relation's own.
+ *
+ * @param spec - A stored reduce relation
+ * @returns An `INSERT INTO … VALUES (?, …)` statement
+ */
+export function insertStoredReduceSql(spec: StoredReduceSpec): string {
+  return insertInto(spec.name, [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN, ...spec.columns]);
+}
+
+/**
+ * The `SELECT` of one stored answer's rows of one relation, the relation's own columns, in stored order.
+ *
+ * @param spec - A stored reduce relation
+ * @returns A `SELECT … WHERE reduceKey = ? ORDER BY rowOrdinal` statement
+ */
+export function selectStoredReduceSql(spec: StoredReduceSpec): string {
+  const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
+  return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ? ORDER BY ${quoteIdentifier(REDUCE_ORDINAL_COLUMN)}`;
+}
+
+/**
+ * The `DELETE` of one stored answer's rows of one relation.
+ *
+ * @param spec - A stored reduce relation
+ * @returns A `DELETE … WHERE reduceKey = ?` statement
+ */
+export function deleteStoredReduceSql(spec: StoredReduceSpec): string {
+  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ?`;
 }
 
 /**

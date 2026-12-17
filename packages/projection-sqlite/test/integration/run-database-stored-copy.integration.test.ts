@@ -120,14 +120,9 @@ describe('hydrating a stored relation by copying it inside SQLite', () => {
   });
 
   it('copies through a wrapper of the port, which forwards the attach, and refuses a closed store', async () => {
+    // Every other member is the store's own; the attach is the member under test, so the wrapper forwards it by hand.
     const wrapped: FactStore = {
-      readBlobFacts: (keys, request) => store.readBlobFacts(keys, request),
-      readRowSets: (ids, request) => store.readRowSets(ids, request),
-      writeRowSets: (write) => store.writeRowSets(write),
-      readExtent: (key, request) => store.readExtent(key, request),
-      writeBlobFacts: (write) => store.writeBlobFacts(write),
-      writeExtent: (key, rows) => store.writeExtent(key, rows),
-      close: () => store.close(),
+      ...store,
       attachedTo: (target, schema, work) => store.attachedTo(target, schema, work),
     };
     expect(await answersOf({ stored: { tier: 'blob', store: wrapped, contentKeys: [FIRST_BLOB] } })).toHaveLength(FORMS.length);

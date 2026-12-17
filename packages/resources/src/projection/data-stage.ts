@@ -55,10 +55,12 @@
 
 import { anchoredAt, fsFaultRefusal, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, countWork, fsFaultOf, isVatError, realpathNativeSync, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { foldsCase as diskFoldsCase } from '@vibe-agent-toolkit/utils/fs';
 import { gitFindRoot, GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
 
 import type { ContentKey, KeyedContent, ParserKind } from '../content-key.js';
-import { DATA_OUTPUT_CAPS, isParseLimitError, isParseWorkerDiedError, type ParseLimitName } from '../parse-limits.js';
+import type { ParseDispatcher } from '../parse-dispatcher.js';
+import { DATA_OUTPUT_CAPS, isParseLimitError, isParseWorkerDiedError, resolveParseLimits, type ParseLimitName } from '../parse-limits.js';
 import { DATA_INSTANCE, type DataNodeRow, type DataRouteRow, type DataValueRow } from '../schemas/projection-data.js';
 import type { GitContentRow } from '../schemas/projection-git-content.js';
 import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
@@ -72,6 +74,7 @@ import { allDerivedSpecs, DERIVED_TABLES, emptyRowSetRows, isRowSetTable, stored
 import { contentRoute } from './document-facts.js';
 import { compareRows } from './export.js';
 import { StoredRowsEvictedError, type QueryProjection } from './query-projection.js';
+import { recordReduceOutcomes } from './reduce-outcomes-dump.js';
 import { dataCredentialFileFindings, parserKindForMime, routingEmptiness } from './router.js';
 import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdText, type RowSetInstanceId } from './row-set-id.js';
 import {
@@ -89,9 +92,10 @@ import { runContentSource } from './run-population.js';
 import { rowSetCoverage } from './store-hydration.js';
 import type { FactStore, RowSetRequest } from './store.js';
 import type { StoreReads } from './stored-reads.js';
+import { flushReduces, reduceStageOf, type ReduceStage, type SubjectOutcomes } from './stored-reduce.js';
 import { tsImportsRows } from './ts-imports.js';
-import { resolveTsImports, type TsResolveAnswer } from './ts-resolve-step.js';
-import type { TsconfigJobAnswer, TsconfigJobInput } from './tsconfig-parse.js';
+import { resolveTsImports, writeScanFactory, type TsResolveAnswer } from './ts-resolve-step.js';
+import type { TsconfigJobAnswer, TsconfigJobRequest, TsconfigTextLimits } from './tsconfig-parse.js';
 import { isTsconfigRootInput, resolveTsconfig, type TsconfigAnswer } from './tsconfig-step.js';
 import { workspaceLinks, type WorkspaceLinkTable } from './workspace-links.js';
 import { isWorkspaceRootInput, resolveWorkspace, type WorkspaceAnswer } from './workspace-packages.js';
@@ -349,6 +353,14 @@ export type DataStageResult =
      * instance is git's no-answer, which refuses the listing these relations are defined over).
      */
     readonly tsResolve?: TsResolveAnswer;
+    /**
+     * Each reduce step's outcome for every subject it was demanded, by `<root id>:<subject>`: `served`
+     * from the store, or why it was computed. Present on every staged run, store on or off; empty for
+     * a step the demand did not run.
+     */
+    readonly reduces: { readonly tsconfig: SubjectOutcomes; readonly tsResolve: SubjectOutcomes };
+    /** The run's reduce tier, for the dump of its outcomes. */
+    readonly reduceStage: ReduceStage;
   };
 
 /** A staged answer with the handle a resolve step reads through: the seam a test of the handle reaches. */
@@ -391,6 +403,8 @@ export interface DataStageSeams {
   beforeValues(facts: readonly RowSetId[]): void;
   /** Before a declared read ({@link DeclaredReads}) reads the store, with the row sets it reads. */
   beforeDeclaredRead(ids: readonly RowSetId[]): void;
+  /** Before a resolve step reads a stored answer's rows, with the reduce keys it reads. */
+  beforeReducedRead(keys: readonly string[]): void;
 }
 
 /** No seam acts. */
@@ -398,7 +412,26 @@ export const NO_DATA_STAGE_SEAMS: DataStageSeams = Object.freeze({
   afterWrite: () => undefined,
   beforeValues: () => undefined,
   beforeDeclaredRead: () => undefined,
+  beforeReducedRead: () => undefined,
 });
+
+/**
+ * The reads a reduce step takes: the run's, with the seam in front of the stored-row read.
+ *
+ * @param reads - The run's reads of the store, or undefined with the store off
+ * @param seams - The run's seams
+ * @returns The reads the steps take
+ */
+function reduceReadsOf(reads: StoreReads | undefined, seams: DataStageSeams): StoreReads | undefined {
+  if (reads === undefined || seams === NO_DATA_STAGE_SEAMS) return reads;
+  return {
+    ...reads,
+    reducedRows: (keys, relation) => {
+      seams.beforeReducedRead(keys);
+      return reads.reducedRows(keys, relation);
+    },
+  };
+}
 
 /** The projection tables the stage routes from. */
 type DataStageProjection = Pick<QueryProjection, 'roots' | 'resolutionContexts' | 'resourceRealizations'>;
@@ -411,7 +444,12 @@ interface DataStageInput {
   readonly routing: RowSetRoutings;
   readonly content: DataStageContent;
   /** The run's parse dispatcher: extraction runs on its pool, under its limits. */
-  readonly extractor: RowSetExtractor;
+  readonly extractor: RowSetExtractor & Partial<Pick<ParseDispatcher, 'limits'>>;
+  /**
+   * Whether the reduce tier is read and written: `off` computes every config and touches no
+   * `reduce_*` table. Defaults to `on`, which still computes every config when there is no store.
+   */
+  readonly reduceTier?: 'on' | 'off';
   /** The run's store and its one reader of it, or `undefined` with the store off. */
   readonly store: { readonly store: FactStore; readonly reads: StoreReads } | undefined;
   readonly seams: DataStageSeams;
@@ -448,7 +486,9 @@ interface TsconfigStageInput {
   /** The compiler basenames a script segment is read as invoking (`compilersFromConfig`). */
   readonly compilers: readonly string[];
   /** One parse job: the run's parse dispatcher's `tsconfig`. */
-  readonly parse: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
+  readonly parse: (job: TsconfigJobRequest) => Promise<TsconfigJobAnswer>;
+  /** Whether the disk holding a root folds case; the one probe (`foldsCase` of utils) when absent. A test passes a fixed rule. */
+  readonly foldsCase?: (rootPath: string) => boolean;
 }
 
 /**
@@ -631,13 +671,27 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
     ? await resolveWorkspace({ roots: input.projection.roots.map((root) => root.id), files: heldFiles(input.projection), belowRepositoryTop: rootsBelowRepositoryTop(input), declaredReads })
     : undefined;
   const links = linksOf(workspace);
-  const tsconfig = tsconfigRuns
-    ? await resolveTsconfig({ ...tsconfigInputOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links })
-    : undefined;
-  // After the tsconfig step, over its parsed configs; TypeScript loads on this thread only here.
-  const tsResolve = tsconfig !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
-    ? await resolveTsImports({ roots: input.projection.roots, tsconfig, workspace, links, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads })
-    : undefined;
+  // The recorded case rule, probed once per root: both steps read it, so an undecided probe can cost a recompute, never a wrong answer.
+  const caseRule = tsconfigRuns ? caseRuleOf(input) : new Map<string, boolean>();
+  const reduce = reduceStageOf({
+    reads: input.reduceTier === 'off' ? undefined : reduceReadsOf(input.store?.reads, input.seams),
+    scanFor: writeScanFactory(),
+  });
+  let tsconfig: TsconfigAnswer | undefined;
+  let tsResolve: TsResolveAnswer | undefined;
+  try {
+    tsconfig = tsconfigRuns
+      ? await resolveTsconfig({ ...tsconfigInputOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
+      : undefined;
+    // After the tsconfig step, over its parsed configs; TypeScript loads on this thread only for what the store cannot serve.
+    tsResolve = tsconfig !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
+      ? await resolveTsImports({ roots: input.projection.roots.map((root) => ({ id: root.id, path: root.path })), tsconfig, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
+      : undefined;
+  } finally {
+    // What was computed is filed even when a later step refuses: a refusal is an answer worth keeping.
+    await flushReduces(reduce);
+    recordReduceOutcomes(reduce);
+  }
   // A run whose statements name only workspace_* or tsconfig_* relations of the data instance reads only what those steps declared, so it reports only those.
   const dataStepsOnly = !input.demand.tables.some((table) => ROW_SET_TABLES[table].instance === DATA_INSTANCE) && !input.demand.dataRoutes && !input.demand.dataValues;
   const reported = ({ instance, row }: RouteState): boolean => instance !== DATA_INSTANCE || !dataStepsOnly || declaredPlaces.has(placeOf(row));
@@ -655,6 +709,8 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
     ...(workspace === undefined || !input.demand.workspace ? {} : { workspace }),
     ...(tsconfig === undefined || !input.demand.tsconfig ? {} : { tsconfig }),
     ...(tsResolve === undefined ? {} : { tsResolve }),
+    reduces: { tsconfig: reduce.outcomes.tsconfig, tsResolve: reduce.outcomes.tsResolve },
+    reduceStage: reduce,
   };
   return { result, declaredReads };
 }
@@ -679,6 +735,17 @@ function linksOf(workspace: WorkspaceAnswer | undefined): Map<string, WorkspaceL
   return tables;
 }
 
+/**
+ * Each root's case rule, probed once.
+ *
+ * @param input - The stage's input
+ * @returns Whether the disk folds case, by root id
+ */
+function caseRuleOf(input: DataStageInput): Map<string, boolean> {
+  const probe = tsconfigInputOf(input).foldsCase ?? diskFoldsCase;
+  return new Map(input.projection.roots.map((root) => [root.id, probe(root.path)]));
+}
+
 /** @returns A text key for a route's failure: its instance and place */
 function failureKey(instance: RowSetInstanceId, at: Pick<RouteRow, 'root' | 'path'>): string {
   return `${instance}\0${placeOf(at)}`;
@@ -687,6 +754,12 @@ function failureKey(instance: RowSetInstanceId, at: Pick<RouteRow, 'root' | 'pat
 /** @returns A text key for a path under a root */
 function placeOf(at: Pick<RouteRow, 'root' | 'path'>): string {
   return `${at.root}\0${at.path}`;
+}
+
+/** @returns The limits a tsconfig job holds each text to: the run's dispatcher's, else the defaults */
+function tsconfigLimitsOf(input: DataStageInput): TsconfigTextLimits {
+  const { inputBytes, outputRows, outputBytes, outputDepth } = input.extractor.limits ?? resolveParseLimits(undefined);
+  return { inputBytes, outputRows, outputBytes, outputDepth };
 }
 
 /**

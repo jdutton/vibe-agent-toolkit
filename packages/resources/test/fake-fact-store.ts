@@ -32,6 +32,7 @@ import { crawlSourceFor } from '../src/projection/crawl-source.js';
 import { isProjectionTable, isRowSetTable, storedRelationSpecs } from '../src/projection/derived-table-registry.js';
 import { populate } from '../src/projection/merge.js';
 import type { Projection } from '../src/projection/projection.js';
+import { StoredRowsEvictedError } from '../src/projection/query-projection.js';
 import { compareRowSetIds, rowSetIdOf as idOfRowSet, rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projection/row-set-id.js';
 import type { RowSetRows, RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import { storedRowBytes, type EncodedStoreValue } from '../src/projection/store-bookkeeping.js';
@@ -46,11 +47,16 @@ import type {
   ExtentScopedRows,
   ExtentScopedTableName,
   FactStore,
+  ReduceCandidate,
+  ReduceSubjectId,
+  ReduceWrite,
   RowSetRead,
   RowSetRequest,
   RowSetWrite,
 } from '../src/projection/store.js';
+import { reduceSubjectText, storedReduceSpecs } from '../src/projection/store.js';
 import type { ReferenceSyntacticForm } from '../src/schemas/projection-blobs.js';
+import type { RootlessRows } from '../src/schemas/stored-reduce.js';
 
 import { inOwnRun } from './helpers/population-run.js';
 
@@ -352,12 +358,46 @@ function rowSetEntry(text: RowSetIdText): string {
   return `rowSet\0${text}`;
 }
 
-/** Both tiers' budgets, as the real store's options name them. */
+/** The tiers' budgets, as the real store's options name them. */
 export interface StoreBudgets {
   /** The blob tier's budget, in `storedRowBytes`. */
   readonly blobTierBudgetBytes: number;
   /** The row-set tier's budget, in `storedRowBytes`. */
   readonly rowSetTierBudgetBytes: number;
+  /** The reduce tier's budget, in `storedRowBytes`; wide when a test names none, as the real store defaults it. */
+  readonly reduceTierBudgetBytes?: number;
+}
+
+/** The reduce tier's budget when a test names none. */
+const WIDE_REDUCE_BUDGET = 1_000_000_000;
+
+/** One stored reduce answer the double holds. */
+interface HeldReduce {
+  readonly id: ReduceSubjectId;
+  readonly calls: string;
+  readonly document: string;
+  readonly rows: RootlessRows<string>;
+}
+
+/** Each stored reduce relation's columns and kinds, by derived relation name. */
+const REDUCE_COLUMN_TYPES: ReadonlyMap<string, ReturnType<typeof projectionColumnTypes>> = new Map(
+  storedReduceSpecs().map((spec) => [spec.relation, projectionColumnTypes(spec)] as const),
+);
+
+/**
+ * The bytes one stored reduce answer records: its rows by the encoded measure, then its calls and
+ * its document.
+ *
+ * @param held - The answer
+ * @returns Its `storedRowBytes`, summed
+ */
+function reduceBytes(held: HeldReduce): number {
+  let bytes = storedRowBytes([held.calls, held.document]);
+  for (const [relation, rows] of Object.entries(held.rows)) {
+    const columns = REDUCE_COLUMN_TYPES.get(relation) ?? [];
+    for (const row of rows) bytes += storedRowBytes(columns.map(([column, { kind }]) => encodedForMeasure(kind, row[column])));
+  }
+  return bytes;
 }
 
 /**
@@ -432,8 +472,20 @@ export class FakeFactStore implements FactStore {
    */
   readonly #decoded = new Map<string, Set<string>>();
 
-  /** Both tiers' budgets, in `storedRowBytes`. */
+  /** The tiers' budgets, in `storedRowBytes`. */
   readonly #budgets: StoreBudgets;
+
+  /** How many times {@link readReduces} was asked. */
+  readReducesCalls = 0;
+
+  /** How many times {@link writeReduces} was asked. */
+  writeReducesCalls = 0;
+
+  /** One entry per stored reduce answer, by key. */
+  readonly #reduces = new Map<string, HeldReduce>();
+
+  /** The reduce ledger: each key and its recorded bytes, oldest stamp first, as {@link #ledger}. */
+  readonly #reduceLedger = new Map<string, number>();
 
   /**
    * @param budgets - Both tiers' budgets, as the real store's options; each refused unless a
@@ -442,6 +494,7 @@ export class FakeFactStore implements FactStore {
   constructor(budgets: StoreBudgets) {
     requireBudget('blob', budgets.blobTierBudgetBytes);
     requireBudget('row-set', budgets.rowSetTierBudgetBytes);
+    if (budgets.reduceTierBudgetBytes !== undefined) requireBudget('reduce', budgets.reduceTierBudgetBytes);
     this.#budgets = { ...budgets };
   }
 
@@ -472,6 +525,8 @@ export class FakeFactStore implements FactStore {
     for (const [key, bytes] of this.#ledger) copy.#ledger.set(key, bytes);
     for (const [text, set] of this.#rowSets) copy.#rowSets.set(text, set);
     for (const [text, bytes] of this.#rowSetLedger) copy.#rowSetLedger.set(text, bytes);
+    for (const [key, held] of this.#reduces) copy.#reduces.set(key, held);
+    for (const [key, bytes] of this.#reduceLedger) copy.#reduceLedger.set(key, bytes);
     return copy;
   }
 
@@ -566,6 +621,97 @@ export class FakeFactStore implements FactStore {
       this.#decoded.set(entry, held);
     }
     return repeated;
+  }
+
+  /** The reduce ledger as it stands: each tracked key and its recorded bytes. */
+  reduceLedgerBytes(): Readonly<Record<string, number>> {
+    return Object.fromEntries(this.#reduceLedger);
+  }
+
+  /** The bytes of each held reduce answer, measured from what it holds. */
+  reduceStoredBytes(): Readonly<Record<string, number>> {
+    return Object.fromEntries([...this.#reduces].map(([key, held]) => [key, reduceBytes(held)]));
+  }
+
+  /**
+   * Drop one stored reduce answer and its ledger entry: the double's `evictReduceForTest`.
+   *
+   * @param key - The answer's key
+   */
+  forgetReduce(key: string): void {
+    this.#reduces.delete(key);
+    this.#reduceLedger.delete(key);
+  }
+
+  /**
+   * Candidates by the port's rule: those of the subject's own reduce, subject and anchor, newest
+   * first, to the limit; a subject with none is absent.
+   *
+   * @param subjects - The subjects
+   * @param limit - The most candidates per subject
+   * @returns The candidates, by {@link reduceSubjectText}
+   */
+  readReduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>> {
+    this.readReducesCalls++;
+    const answer = new Map<string, readonly ReduceCandidate[]>();
+    const newestFirst = [...this.#reduceLedger.keys()].reverse();
+    for (const id of subjects) {
+      const text = reduceSubjectText(id);
+      const own = newestFirst
+        .map((key) => [key, this.#reduces.get(key)] as const)
+        .filter(([, held]) => held !== undefined && reduceSubjectText(held.id) === text)
+        .slice(0, limit)
+        .map(([key, held]): ReduceCandidate => ({ key, calls: held?.calls ?? '', document: held?.document ?? '' }));
+      if (own.length > 0) answer.set(text, own);
+    }
+    return Promise.resolve(answer);
+  }
+
+  /**
+   * Record stored reduce answers by the port's rule: a key not in the ledger is filed whole, one
+   * already there inserts nothing; every key the write carries or holds still in the ledger is
+   * re-stamped; then the tier is evicted past its budget, never one of those.
+   *
+   * @param writes - The answers
+   * @param held - Keys the run copied from the store
+   */
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+    this.writeReducesCalls++;
+    return promised(() => {
+      // In write order: a key already in the ledger is re-stamped where it stands in the list, a new
+      // one is filed there, so the stamp order is the one the real store's rowids give.
+      for (const write of writes) {
+        const recorded = this.#reduceLedger.get(write.key);
+        if (recorded !== undefined) {
+          stamp(this.#reduceLedger, write.key, recorded);
+          continue;
+        }
+        const { reduce, subject, anchor, calls, document, rows } = write;
+        const entry: HeldReduce = { id: { reduce, subject, anchor }, calls, document, rows };
+        this.#reduces.set(write.key, entry);
+        this.#reduceLedger.set(write.key, reduceBytes(entry));
+      }
+      const holding = new Set([...writes.map((write) => write.key), ...held]);
+      for (const key of held) {
+        const bytes = this.#reduceLedger.get(key);
+        if (bytes !== undefined) stamp(this.#reduceLedger, key, bytes);
+      }
+      for (const key of pastBudget(this.#reduceLedger, holding, this.#budgets.reduceTierBudgetBytes ?? WIDE_REDUCE_BUDGET)) this.forgetReduce(key);
+    });
+  }
+
+  /**
+   * One relation's stored rows of some keys, in the order written.
+   *
+   * @param keys - The answers' keys
+   * @param relation - The derived relation
+   * @returns Each key's rows of the relation, by key
+   * @throws StoredRowsEvictedError of the reduce tier naming the keys the ledger does not hold
+   */
+  readReducedRows(keys: readonly string[], relation: string): Promise<ReadonlyMap<string, RootlessRows<string>>> {
+    const missing = keys.filter((key) => !this.#reduceLedger.has(key));
+    if (missing.length > 0) return Promise.reject(new StoredRowsEvictedError({ tier: 'reduce', relation, keys: missing }));
+    return Promise.resolve(new Map(keys.map((key) => [key, { [relation]: this.#reduces.get(key)?.rows[relation] ?? [] }] as const)));
   }
 
   /**

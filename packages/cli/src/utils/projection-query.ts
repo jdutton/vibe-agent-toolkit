@@ -575,8 +575,11 @@ export async function withQueriedProjection<T>(
       if (!isStoredRowsEvicted(error)) throw error;
       const unrepeated: Logger = { ...logger, warn: (message) => { if (!warned.has(message)) logger.warn(message); } };
       const references = referencesAfterEviction(error, cache, populationRun);
+      // A reduce-tier eviction retries with the tier off, so a second eviction of that tier cannot happen:
+      // every config is computed, and the answer is the store-off run's.
+      const reduceTier = error.eviction.tier === 'reduce' ? 'off' : 'on';
       try {
-        return await populateThenAsk({ ...run, logger: unrepeated, references, attempt: 2 }, work);
+        return await populateThenAsk({ ...run, logger: unrepeated, references, attempt: 2, reduceTier }, work);
       } catch (error_) {
         throw isStoredRowsEvicted(error_) ? evictedTwice(error_) : error_;
       }
@@ -590,6 +593,8 @@ export async function withQueriedProjection<T>(
  * miss, handing its own rows (`'rows'`), so it reads no copy and cannot fail where a store-off run
  * succeeds. A row set: the run's reader forgets the evicted ids, so the data stage misses on exactly
  * them, extracts and writes them again, and the copies run as before (`'copy'`).
+ * A reduce key: the retry runs with the reduce tier off (`reduceTier`), so it reads no reduce answer and
+ * there is nothing to forget (the run's reader never holds one); the row sets copy as before (`'copy'`).
  *
  * @param error - The first attempt's eviction
  * @param cache - The run's store; a row-set eviction happens only with one
@@ -599,8 +604,9 @@ export async function withQueriedProjection<T>(
 function referencesAfterEviction(error: StoredRowsEvictedError, cache: PopulationCache | undefined, populationRun: PopulationRun): QueryReferences {
   const { eviction } = error;
   if (eviction.tier === 'blob') return 'rows';
-  if (cache === undefined) throw new Error('A row-set eviction reached a run with no store: the store-off data stage reads no stored row set.', { cause: error });
-  populationRun.stored.of(cache.store).forgetRowSets(eviction.ids);
+  if (cache === undefined) throw new Error(`A ${eviction.tier === 'rowSet' ? 'row-set' : 'reduce-tier'} eviction reached a run with no store: the store-off data stage reads no stored rows.`, { cause: error });
+  // A reduce-tier eviction forgets nothing: the reader never holds a reduce answer, and the retry reads none.
+  if (eviction.tier === 'rowSet') populationRun.stored.of(cache.store).forgetRowSets(eviction.ids);
   return 'copy';
 }
 
@@ -642,6 +648,8 @@ interface QueryRun {
   readonly populationStart: number;
   /** Which attempt of the query this is, from 1: the lane retries once after an eviction. */
   readonly attempt: number;
+  /** Whether the data stage reads and writes the reduce tier; `off` after a reduce-tier eviction. Defaults to `on`. */
+  readonly reduceTier?: 'on' | 'off';
 }
 
 /**
@@ -932,7 +940,7 @@ const NOTHING_STAGED: StagedData = { sources: new Map(), derived: {}, findings: 
  *   not allow that, before any statement runs
  */
 async function stageData(
-  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt'> & { readonly projection: QueryProjection },
+  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt' | 'reduceTier'> & { readonly projection: QueryProjection },
   demand: RowSetDemand | undefined,
   gitContent: QueryGitContent,
 ): Promise<StagedData> {
@@ -946,6 +954,7 @@ async function stageData(
     content: dataStageContentOf(populationRun.content),
     extractor: populationRun.dispatcher,
     store: cache === undefined ? undefined : { store: cache.store, reads: populationRun.stored.of(cache.store) },
+    ...(run.reduceTier === undefined ? {} : { reduceTier: run.reduceTier }),
     seams: await dataStageSeamsFor(cache?.store, run.attempt),
     // The tsconfig step's parse runs on the run's dispatcher, in a parse worker: never this thread.
     tsconfig: { gitContent, compilers: compilersFromConfig(config), parse: (job) => populationRun.dispatcher.tsconfig(job) },

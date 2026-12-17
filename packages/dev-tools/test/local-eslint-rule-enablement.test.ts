@@ -91,6 +91,8 @@ const PROBE_FILES: Readonly<Record<string, string>> = {
   'no-test-scoped-functions': REPO_WIDE_PROBE,
   // Scoped to everything outside the store's one reader, so a module that is not it.
   'fact-store-access-boundary': 'packages/resources/src/projection/merge.ts',
+  // Scoped to the subject modules; the first of the two it names (`tsconfig-subject.ts`) is the probe.
+  'sole-recording-handle': 'packages/resources/src/projection/tsconfig-subject.ts',
   // Deliberately scoped to the skill-test staging code, so it needs its own.
   'no-unsafe-root-join': 'packages/utils/src/skill-test/spawn-claude.ts',
   'require-justified-skip': REPO_WIDE_PROBE,

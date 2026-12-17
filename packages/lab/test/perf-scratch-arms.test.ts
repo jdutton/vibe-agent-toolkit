@@ -6,8 +6,8 @@
 import { isVatError } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
+import { commitsToReplay } from '../src/facets/perf/commit-replay.js';
 import { filterCommand, parseFilterLog, refuseUnlessStoreHit, snapshotReading, touchSeconds } from '../src/facets/perf/lfs-touch.js';
-import { commitsToReplay } from '../src/facets/perf/store-size.js';
 import { ARM_REFUSED_CODE } from '../src/harness/arm-dirs.js';
 
 /**

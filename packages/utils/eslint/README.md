@@ -73,7 +73,7 @@ The table is **generated** from each rule's `meta.docs` by `bun run generate:cla
 **The auto-fix writes the import to the subpath in that column**, not to the barrel — `--fix` on a raw `path.join()` inserts `import { safePath } from '@vibe-agent-toolkit/utils/path'`. A file that already reaches the helper through the barrel keeps its existing import and only has the call rewritten: adding a second binding of the same name is a `SyntaxError`, not a redundant import.
 
 <!-- gen:eslint-rules -->
-48 rules; 4 auto-fix. `configs.recommended` enables 17 of them (15 at `error`, 2 at `warn`); `—` in the last column means the rule ships but must be enabled by name.
+49 rules; 4 auto-fix. `configs.recommended` enables 17 of them (15 at `error`, 2 at `warn`); `—` in the last column means the rule ships but must be enabled by name.
 
 #### Path handling
 
@@ -177,6 +177,7 @@ The table is **generated** from each rule's `meta.docs` by `bun run generate:cla
 | `no-version-literal` | Disallow z.literal(<number>) on a version-named field and <X>_VERSION = <number> constants — a hand-bumped integer deciding data validity is the shape CLAUDE.md bans | — | — |  | — |
 | `projection-sqlite-import-boundary` | Disallow importing @vibe-agent-toolkit/projection-sqlite outside the files the config names — the storage backend is chosen and injected at one edge | — | — |  | — |
 | `skill-text-core-purity` | Disallow regexes, non-trivial literals and runtime imports in a module that must compute from its declaration alone, so the declaration's digest covers everything its output depends on | — | — |  | — |
+| `sole-recording-handle` | Require the named subject functions to take one plain recording-handle parameter and to reach no module-level state, ambient global or dynamic import, directly or through a helper in the module | — | — |  | — |
 <!-- /gen:eslint-rules -->
 
 ### Pointing the fix at your own re-export seam — `safeModule`

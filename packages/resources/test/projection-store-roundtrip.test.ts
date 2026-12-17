@@ -65,6 +65,8 @@ import type {
   ExtentScopedRows,
   ExtentScopedTableName,
   FactStore,
+  ReduceSubjectId,
+  ReduceWrite,
   RowSetRead,
   RowSetRequest,
   RowSetWrite,
@@ -182,6 +184,21 @@ class BrokenFactStore implements FactStore {
   }
 
   /** @returns Never */
+  async readReduces(): Promise<never> {
+    throw new Error(STORE_FAILURE);
+  }
+
+  /** @returns Never */
+  async writeReduces(): Promise<void> {
+    throw new Error(STORE_FAILURE);
+  }
+
+  /** @returns Never */
+  async readReducedRows(): Promise<never> {
+    throw new Error(STORE_FAILURE);
+  }
+
+  /** @returns Never */
   async writeExtent(): Promise<void> {
     throw new Error(STORE_FAILURE);
   }
@@ -247,6 +264,32 @@ class HarnesslessFactStore implements FactStore {
    */
   readRowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
     return this.inner.readRowSets(ids, request);
+  }
+
+  /**
+   * @param subjects - Passed through
+   * @param limit - Passed through
+   * @returns The inner store's candidates
+   */
+  readReduces(subjects: readonly ReduceSubjectId[], limit: number): ReturnType<FactStore['readReduces']> {
+    return this.inner.readReduces(subjects, limit);
+  }
+
+  /**
+   * @param writes - Passed through
+   * @param held - Passed through
+   */
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+    return this.inner.writeReduces(writes, held);
+  }
+
+  /**
+   * @param keys - Passed through
+   * @param relation - Passed through
+   * @returns The inner store's rows
+   */
+  readReducedRows(keys: readonly string[], relation: string): ReturnType<FactStore['readReducedRows']> {
+    return this.inner.readReducedRows(keys, relation);
   }
 
   /**

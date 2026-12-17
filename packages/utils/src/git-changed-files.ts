@@ -70,15 +70,16 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 
+import { foldsCase } from './case-rule.js';
 import { compareCodeUnits } from './compare-code-units.js';
-import { fsFaultOf, isPathAbsentError } from './errors/errno-table.js';
+import { isPathAbsentError } from './errors/errno-table.js';
 import type { DirectoryRefusal } from './fs-utils.js';
 import { type GitAttempt, type GitNoAnswer, type GitNoAnswerCode, gitRunFailureOf, gitSnapshotFailureOf, SPARSE_CHECKOUT_KEY } from './git-no-answer.js';
 import { type GitBytesRunResult, runGit, runGitBytes } from './git-run.js';
 import { type GitHiddenEntry, type GitTreeKeyFailure, gitTreeSnapshot } from './git-snapshot.js';
 import { gitLsOthers } from './git-utils.js';
 import { refusedListingMessage } from './listing-refusal.js';
-import { isAbsoluteAnyPlatform, toForwardSlash } from './path-core.js';
+import { isAbsoluteAnyPlatform } from './path-core.js';
 import { normalizePath, safePath } from './path-utils.js';
 import { shownName } from './shown-text.js';
 import { decodeUtf8Exactly } from './text-content.js';
@@ -348,7 +349,7 @@ function reportedSpellingInAnotherForm(record: GitNameStatusRecord, prefix: Uint
  *
  * @param records - The `--name-status` records, paths from the repository's top
  * @param prefix - The root's path from the repository's top: empty, or ending in `/`
- * @param folds - Whether the root's filesystem folds case ({@link rootFoldsCase}). Where it does
+ * @param folds - Whether the root's filesystem folds case ({@link foldsCase}). Where it does
  *   not, a path in another case is another directory, simply not under the root
  * @returns A refusal naming both spellings, or undefined when every path agrees
  */
@@ -363,46 +364,6 @@ export function caseSpellingRefusal(records: readonly GitNameStatusRecord[], pre
       + ` ${shownName(other)} (another case or Unicode normalisation), so its change cannot be matched to the root.`
       + ' Point VAT at the directory in the spelling git lists, or make the case agree in the repository.',
   };
-}
-
-/** The identity of what `path` names, or undefined when it names nothing; a stat the OS refuses throws. */
-function entryIdentity(path: string): { dev: bigint; ino: bigint } | undefined {
-  try {
-    const { dev, ino } = lstatSync(path, { bigint: true });
-    return { dev, ino };
-  } catch (error) {
-    if (isPathAbsentError(error)) return undefined;
-    throw error;
-  }
-}
-
-/**
- * Whether the filesystem holding `root` folds case — PROBED, never assumed from the platform or
- * from `core.ignorecase`: the root's path with its last cased segment spelled in the other case is
- * looked up, and it folds when that names the same entry (`dev` and `ino`). A probe that cannot
- * decide — no cased segment, an `ino` of 0, a stat the OS refuses — answers true, which only ever
- * turns on checks that refuse.
- *
- * @param root - The absolute root
- * @returns Whether two spellings differing only in case name one entry there
- */
-function rootFoldsCase(root: string): boolean {
-  const segments = toForwardSlash(root).split('/');
-  const at = segments.findLastIndex((segment) => segment.toUpperCase() !== segment.toLowerCase());
-  const segment = segments[at];
-  if (segment === undefined) return true;
-  const flipped = segment === segment.toUpperCase() ? segment.toLowerCase() : segment.toUpperCase();
-  try {
-    const own = entryIdentity(root);
-    const other = entryIdentity([...segments.slice(0, at), flipped, ...segments.slice(at + 1)].join('/'));
-    if (other === undefined) return false;
-    if (own === undefined || own.ino === 0n) return true;
-    return own.dev === other.dev && own.ino === other.ino;
-  } catch (error) {
-    // A stat the OS refused cannot decide; anything else is a bug and propagates.
-    if (fsFaultOf(error) !== undefined) return true;
-    throw error;
-  }
 }
 
 /**
@@ -1052,7 +1013,7 @@ export function gitChangedFiles(options: { root: string; base: string }): GitCha
   if (!merged.ok) return merged;
   const cutOff = shallow.value ? shallowHistoryRefusal(root, { base: resolved.commit, mergeBase: merged.commit }) : undefined;
   if (cutOff !== undefined) return cutOff;
-  const folds = rootFoldsCase(root);
+  const folds = foldsCase(root);
   const unread = ignoreCaseRefusal(root, folds) ?? hiddenEditsRefusal(root) ?? unlistableDirectoryRefusal(root);
   if (unread !== undefined) return unread;
   const snapshot = snapshotTree(root);

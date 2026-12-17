@@ -15,7 +15,7 @@
  * whole name set, both ways.
  */
 
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { readSkillDocument, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
@@ -61,7 +61,8 @@ import { afterEach, expect, vi } from 'vitest';
 import { createChecksOverlapGate } from '../../src/commands/checks-overlap-gate.js';
 import { checkGitInstalled } from '../../src/commands/doctor.js';
 import type { Logger } from '../../src/utils/logger.js';
-import { withQueriedProjection } from '../../src/utils/projection-query.js';
+import { RelationRefusedError, withQueriedProjection } from '../../src/utils/projection-query.js';
+import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { gitAtLeast } from '../helpers/installed-git.js';
 import { HOME_KEY, hit, keyed as keyedRealization, ROOT } from '../helpers/overlap-gate-fixtures.js';
 import { commitTestFixture } from '../test-helpers.js';
@@ -69,11 +70,14 @@ import { commitTestFixture } from '../test-helpers.js';
 /** The fact store's counters. */
 type StoreLaneCounter = Extract<WorkCounter, `store.${'rows' | 'reads' | 'writes'}.${string}`>;
 
+/** The stored reduce's counters: what each step serves from the store and what it computes. */
+type ReduceCounter = Extract<WorkCounter, `reduce.${string}`>;
+
 /** The parse route's and the content key's counters. */
 type ParseCounter = Extract<WorkCounter, `parse.${string}` | `content.${string}`>;
 
 /** Everything a population or a git spawn moves: the rest of the name set. */
-type PopulationCounter = Exclude<WorkCounter, StoreLaneCounter | ParseCounter>;
+type PopulationCounter = Exclude<WorkCounter, StoreLaneCounter | ReduceCounter | ParseCounter>;
 
 /** What a seed's act did, for a seed whose count is also reported in words. */
 type ActResult = string | undefined;
@@ -610,12 +614,12 @@ function queriedTree(scope: SeedScope, files: Readonly<Record<string, string>>, 
  * {@link queriedTree}, with the committed tree's root: for a seed that edits the tree between runs.
  *
  * @param scope - The seed's scope
- * @param files - The tree, written and committed
+ * @param files - The tree, written and committed; a function of the root for a tree that names its own place
  * @returns The root, and the query act
  */
 function queriedTreeAt(
   scope: SeedScope,
-  files: Readonly<Record<string, string>>,
+  files: Readonly<Record<string, string>> | ((root: string) => Readonly<Record<string, string>>),
   statement = 'SELECT 1 AS x',
 ): { root: string; query: () => Promise<ActResult> } {
   // First, so the parse cache (under the temp directory) and every directory
@@ -625,7 +629,7 @@ function queriedTreeAt(
   tmp.enter();
   scope.defer(() => tmp.leave());
   const root = scope.dir();
-  for (const [name, content] of Object.entries(files)) writeFileSync(safePath.join(root, name), content, 'utf8');
+  for (const [name, content] of Object.entries(typeof files === 'function' ? files(root) : files)) writeFileSync(safePath.join(root, name), content, 'utf8');
   commitTestFixture(root);
   vi.stubEnv(VAT_CACHE_DIR_ENV, scope.dir());
   // Tag the cache root here, unmeasured: its once-per-process guard walks the
@@ -737,10 +741,12 @@ function dataQuery(label: string, statement: string, primed: boolean, manifest =
 
 /**
  * A served query naming `tsconfig_files` over a package whose one build script compiles one config,
- * whose `files` name a git file and an absent one: the tsconfig step reads the package.json and
- * the config (one declared read each), parses in one job (a wave) over the three-file listing,
- * answers one config, and records the absent literal entry as one reach outside git. The warm
- * demand checks the tree is listable (`git.listings`). Every `resolve.tsconfig.*` seed is this one.
+ * whose `files` name a git file and an absent one and whose `outDir` leaves the root: the tsconfig
+ * step reads the package.json and the config (one declared read each), parses in one job (a wave)
+ * over the three-file listing, answers one config, and records the absent literal entry as one reach
+ * outside git. The `outDir` makes the subject depend on the root's place, so it is not served from
+ * the store but computed on the warm run (the wave), reason `rootDependent`. The warm demand checks
+ * the tree is listable (`git.listings`). Every `resolve.tsconfig.*` seed is this one.
  *
  * @returns The seed
  */
@@ -749,7 +755,7 @@ function tsconfigQuerySeed(): Seed {
     prepare: async (scope) => {
       const query = queriedTree(scope, {
         'package.json': '{"name": "tsconfig-seed", "scripts": {"build": "tsc -p tsconfig.json"}}\n',
-        'tsconfig.json': '{"files": ["a.ts", "gen.ts"]}\n',
+        'tsconfig.json': '{"compilerOptions": {"outDir": "../out"}, "files": ["a.ts", "gen.ts"]}\n',
         'a.ts': 'export const tsconfigSeed = 1;\n',
       }, 'SELECT COUNT(*) AS n FROM tsconfig_files');
       await query();
@@ -760,6 +766,13 @@ function tsconfigQuerySeed(): Seed {
       'resolve.tsconfig.waves': 1,
       'resolve.tsconfig.entriesListed': 3,
       'resolve.tsconfig.reachesOutsideGit': 1,
+      // The output map the parse job builds over the config's one root file, which it reads as a ts
+      // pair: two rows more than a served run decodes (measured).
+      'resolve.ts.outputMapBuilds': 1,
+      'resolve.ts.outputMapEntries': 1,
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.rootDependent': 1,
+      'reduce.tsconfig.rootDependent.output': 1,
       // The served extent, as every served seed: one extent read, one blob-tier read.
       'store.rows.decoded.persistent': 19,
       'store.reads.extent': 1,
@@ -769,7 +782,7 @@ function tsconfigQuerySeed(): Seed {
       // The two declared reads (package.json and tsconfig.json), each served from the row-set tier:
       // a head row each, and the config's and manifest's node rows (eight between them).
       'rowSet.storeServed': 2,
-      'rowSet.rows.decoded': 2 + 8,
+      'rowSet.rows.decoded': 2 + 8 + 2,
       // The served run's three git calls and one snapshot, plus the listability check's listing.
       'git.calls': 3 + 1,
       'git.listings': 1,
@@ -780,66 +793,238 @@ function tsconfigQuerySeed(): Seed {
   };
 }
 
+/** The tree every `ts_import_targets` seed starts from: one emitting config over a root file importing a second. */
+function tsResolveTree(outDir: string): Record<string, string> {
+  return {
+    'package.json': '{"name": "ts-resolve-seed", "scripts": {"build": "tsc -p tsconfig.json"}}\n',
+    'tsconfig.json': `{"compilerOptions": {"outDir": "${outDir}"}, "files": ["a.ts"]}\n`,
+    'a.ts': "import { b } from './b';\nexport const a = b;\n",
+    'b.ts': 'export const b = 1;\n',
+  };
+}
+
+/**
+ * A query whose relation the run refuses, as an act that reports the refusal's code: a refusal is an
+ * answer, and the run files what it computed for it.
+ *
+ * @param query - The run of one query
+ * @returns The same run, its refusal returned rather than thrown
+ */
+function refusedQuery(query: () => Promise<ActResult>): () => Promise<ActResult> {
+  return async () => {
+    try {
+      await query();
+    } catch (error) {
+      if (error instanceof RelationRefusedError) return error.message;
+      throw error;
+    }
+    throw new Error('The query was expected to be refused.');
+  };
+}
+
+/** The statement every `ts_import_targets` seed asks. */
+const TS_RESOLVE_STATEMENT = 'SELECT COUNT(*) AS n FROM ts_import_targets';
+
+/** The pairs of {@link tsResolveTree}: each is routed, so each has a head row read once when the run is served. */
+const TS_TREE_PAIRS = Object.keys(tsResolveTree('dist')).length;
+
+/** The node rows of the tree's one manifest that the workspace step decodes in every run, served or not. */
+const MANIFEST_NODE_ROWS = 4;
+
+/**
+ * What every run served whole from the store moves, whatever its statement: one extent read and one
+ * blob-tier read, the rows that decode (measured: the same for every tree here), and the run's one
+ * snapshot, its three git calls and the listability check's listing.
+ */
+const SERVED_RUN = {
+  'store.rows.decoded.persistent': 23,
+  'store.reads.extent': 1,
+  'store.reads.blob': 1,
+  'extent.served': 1,
+  'git.calls': 3 + 1,
+  'git.listings': 1,
+  'git.snapshots': 1,
+} as const;
+
+/**
+ * The walk of a resolve subject computed over {@link tsResolveTree}: one config, the two files it
+ * reaches under one owning manifest (one host), the one collected reference, the output map over the
+ * config's one root file, and the two parse stand-ins (see {@link tsResolveQuerySeed}).
+ */
+const TREE_WALK = {
+  'resolve.ts.configs': 1,
+  'resolve.ts.files': 2,
+  'resolve.ts.references': 1,
+  'resolve.ts.hosts': 1,
+  'resolve.ts.outputMapBuilds': 1,
+  'resolve.ts.outputMapEntries': 1,
+  'resolve.ts.modeStandIns': 2,
+  'resolve.ts.configsRecomputed': 1,
+} as const;
+
 /**
  * A served query naming `ts_import_targets` over a package whose one build script compiles one
- * emitting config (`outDir`), whose one root file imports a second file: the workspace step, the
- * tsconfig step (as {@link tsconfigQuerySeed}, with no reach outside git) and the resolve step run.
- * The step resolves one config, walks two files (the root file and the one it reaches) under one
- * owning manifest (one host), resolves the one collected reference, builds the run's one output map
- * over the config's one root file (one entry: `b.ts` is reached, not a root file), and parses two
- * stand-ins: the import's mode stand-in and the module-indicator stand-in both files share (one
- * package scope, one extension, one text). Every `resolve.ts.*` seed is this one.
+ * emitting config whose `outDir` leaves the root (`../out`), whose one root file imports a second
+ * file: the workspace step, the tsconfig step (as {@link tsconfigQuerySeed}, with no reach outside
+ * git) and the resolve step run. The output location depends on the root's place, so neither step's
+ * subject can be stored: both are recomputed on the second run, reason `rootDependent`, `output`.
+ * The resolve step then resolves one config, walks two files (the root file and the one it reaches)
+ * under one owning manifest (one host), resolves the one collected reference, builds the run's one
+ * output map over the config's one root file (one entry: `b.ts` is reached, not a root file), and
+ * parses two stand-ins: the import's mode stand-in and the module-indicator stand-in both files
+ * share (one package scope, one extension, one text). Every `resolve.ts.*` seed is this one.
  *
  * @returns The seed
  */
 function tsResolveQuerySeed(): Seed {
   return {
     prepare: async (scope) => {
-      const query = queriedTree(scope, {
-        'package.json': '{"name": "ts-resolve-seed", "scripts": {"build": "tsc -p tsconfig.json"}}\n',
-        'tsconfig.json': '{"compilerOptions": {"outDir": "dist"}, "files": ["a.ts"]}\n',
-        'a.ts': "import { b } from './b';\nexport const a = b;\n",
-        'b.ts': 'export const b = 1;\n',
-      }, 'SELECT COUNT(*) AS n FROM ts_import_targets');
+      const query = queriedTree(scope, tsResolveTree('../out'), TS_RESOLVE_STATEMENT);
       await query();
       return query;
     },
     delta: {
-      'resolve.ts.configs': 1,
-      'resolve.ts.files': 2,
-      'resolve.ts.references': 1,
-      'resolve.ts.hosts': 1,
-      'resolve.ts.outputMapBuilds': 1,
-      'resolve.ts.outputMapEntries': 1,
-      'resolve.ts.modeStandIns': 2,
+      ...SERVED_RUN,
+      ...TREE_WALK,
       // The tsconfig step, as the tsconfig seed: one config, one wave over the four-file listing.
       'resolve.tsconfig.configs': 1,
       'resolve.tsconfig.waves': 1,
       'resolve.tsconfig.entriesListed': 4,
-      // The served extent, as every served seed: one extent read, one blob-tier read.
-      'store.rows.decoded.persistent': 23,
-      'store.reads.extent': 1,
-      'store.reads.blob': 1,
-      'extent.served': 1,
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       // Four pairs served from the row-set tier (package.json, tsconfig.json, a.ts, b.ts): a head row
       // each, and the rows the steps decode (the manifest's and config's nodes, the two ts pairs' files
       // and imports).
       'rowSet.storeServed': 4,
       'rowSet.rows.decoded': 14,
-      // The served run's three git calls and one snapshot, plus the listability check's listing.
-      'git.calls': 3 + 1,
-      'git.listings': 1,
-      'git.snapshots': 1,
       // The git marker's chain three times: the run's crawl-source choice, the listability check's,
       // and the ts instance's git-content routing (`gitExtentSelected`).
       'fs.lstat': 3 * GIT_MARKER_LSTATS,
+      // Neither subject can be stored: both depend on the root's place through the config's `outDir`.
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.rootDependent': 1,
+      'reduce.tsconfig.rootDependent.output': 1,
+      'reduce.tsResolve.subjectsRecomputed': 1,
+      'reduce.tsResolve.recomputed.rootDependent': 1,
+      'reduce.tsResolve.rootDependent.output': 1,
     },
   };
 }
 
-/** The resolve step's one seed, filed under each of its seven counters. */
+/** The resolve step's one seed, filed under each of its walk counters and the rootDependent output ones. */
 const TS_RESOLVE_SEED = tsResolveQuerySeed();
+
+/**
+ * What a run moves when an edit between the runs made the extent miss (re-derived, written, its
+ * snapshot taken twice) beside the steps' own counters: the same for every edit seed.
+ */
+const RECOMPUTED_AFTER_EDIT = {
+  'store.reads.extent': 1,
+  'store.reads.blob': 1,
+  'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+  'extent.derived': 1,
+  'git.calls': POPULATION_GIT_CALLS,
+  'git.snapshots': 2,
+  'fs.lstat': 2 * GIT_MARKER_LSTATS,
+} as const;
+
+/**
+ * What a run moves whose resolve subject alone is recomputed because of an import (the tsconfig
+ * subject is served): the extent served, the subject's walk over the two files and their two
+ * references, and the tsconfig subject's served questions.
+ */
+const RESOLVE_ONLY_RECOMPUTED = {
+  'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+  'fs.lstat': 3 * GIT_MARKER_LSTATS,
+  'resolve.tsconfig.configs': 1,
+  'resolve.tsconfig.entriesListed': 4,
+  'resolve.ts.configs': 1,
+  'resolve.ts.configsRecomputed': 1,
+  'resolve.ts.files': 2,
+  'resolve.ts.references': 2,
+  'resolve.ts.hosts': 1,
+  'resolve.ts.modeStandIns': 2,
+  'rowSet.storeServed': 4,
+  'rowSet.rows.decoded': 10,
+  'reduce.tsconfig.subjectsServed': 1,
+  'reduce.tsconfig.callsValidated': 8,
+  'reduce.tsResolve.subjectsRecomputed': 1,
+} as const;
+
+/**
+ * The same query over a root-independent tree (`outDir: "dist"`), asked a second time unchanged:
+ * every subject of both steps is served from the stored reduce, and nothing is walked.
+ *
+ * @returns The seed
+ */
+function servedReduceSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const query = queriedTree(scope, tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
+      await query();
+      return query;
+    },
+    delta: {
+      ...SERVED_RUN,
+      'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+      'fs.lstat': 3 * GIT_MARKER_LSTATS,
+      // Both steps ask for what they demand and walk nothing: the config is read as a demanded config.
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      'resolve.ts.configs': 1,
+      // Each pair's head row, and the manifest's nodes: no row of a config or of a ts file's imports.
+      'rowSet.storeServed': TS_TREE_PAIRS,
+      'rowSet.rows.decoded': TS_TREE_PAIRS + MANIFEST_NODE_ROWS,
+      'reduce.tsconfig.subjectsServed': 1,
+      // The questions each stored subject asked, put again to this run's answers (measured).
+      'reduce.tsconfig.callsValidated': 8,
+      'reduce.tsResolve.subjectsServed': 1,
+      'reduce.tsResolve.callsValidated': 12,
+    },
+  };
+}
+
+/**
+ * The served seed over a config that includes by pattern (`*.ts`), with one matched file removed
+ * between the runs: the directory listing both steps recorded about the config moved, so each
+ * recomputes the config's subject, reason `changed` (the config's own text, and so its subject, is the
+ * same). Nothing imports the removed file.
+ *
+ * @returns The seed
+ */
+function changedTsconfigSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const { root, query } = queriedTreeAt(scope, { ...tsResolveTree('dist'), 'tsconfig.json': '{"compilerOptions": {"outDir": "dist"}, "include": ["*.ts"]}\n', 'c.ts': 'export const c = 3;\n' }, TS_RESOLVE_STATEMENT);
+      await query();
+      rmSync(safePath.join(root, 'c.ts'));
+      return query;
+    },
+    delta: {
+      ...RECOMPUTED_AFTER_EDIT,
+      'store.rows.decoded.persistent': 5,
+      'store.writes.persistent': 3,
+      'store.rows.written.persistent': 25,
+      'blob.storeServed': 4,
+      'content.gitSized': 4,
+      'fs.stat': 4,
+      ...TREE_WALK,
+      'resolve.ts.outputMapEntries': 2,
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.waves': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      'rowSet.storeServed': 4,
+      'rowSet.rows.decoded': 14,
+      // The config's recorded listing no longer holds: its subject is recomputed as changed. Three
+      // of its questions were put before one moved. The resolve subject over it is a new subject:
+      // its key names the config's document, which moved.
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.changed': 1,
+      'reduce.tsconfig.callsValidated': 3,
+      'reduce.tsResolve.subjectsRecomputed': 1,
+      'reduce.tsResolve.recomputed.absent': 1,
+    },
+  };
+}
 
 export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // A cold population: the one document, a git member, read once from git and
@@ -1158,6 +1343,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   'resolve.ts.outputMapBuilds': TS_RESOLVE_SEED,
   'resolve.ts.outputMapEntries': TS_RESOLVE_SEED,
   'resolve.ts.modeStandIns': TS_RESOLVE_SEED,
+  // Every config the resolve step computed itself, whichever the reason: the same seed's one root-dependent subject.
+  'resolve.ts.configsRecomputed': TS_RESOLVE_SEED,
   'skillText.storeMiss': skillTextScanSeed(true),
   'skillText.noStore': skillTextScanSeed(false),
   'skillText.storeUnopened': skillTextStoreUnopenedSeed(),
@@ -1195,6 +1382,297 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     delta: { 'collection.matchers.compiled': 2 },
   },
 };
+
+/**
+ * The served seed with `b.ts`, the file the root file imports, edited between the runs: what the
+ * resolve subject recorded about the file moved, so it is recomputed, reason `changed`. The config's
+ * text and listing did not move, so the tsconfig subject is served. The edited file is a new pair,
+ * extracted.
+ *
+ * @returns The seed
+ */
+function changedResolveSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const { root, query } = queriedTreeAt(scope, tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
+      await query();
+      writeFileSync(safePath.join(root, 'b.ts'), "import { c } from './c';\nexport const b = c;\n", 'utf8');
+      return query;
+    },
+    delta: {
+      ...RECOMPUTED_AFTER_EDIT,
+      'store.rows.decoded.persistent': 4,
+      'store.writes.persistent': 4,
+      'store.rows.written.persistent': 29,
+      'blob.storeServed': 3,
+      'content.gitRead': 1,
+      'content.gitSized': 4,
+      'fs.stat': 4,
+      'rowSet.extracted': 1,
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      'resolve.ts.configs': 1,
+      'resolve.ts.configsRecomputed': 1,
+      'resolve.ts.files': 2,
+      'resolve.ts.references': 2,
+      'resolve.ts.hosts': 1,
+      'resolve.ts.modeStandIns': 2,
+      'rowSet.storeServed': 3,
+      'rowSet.rows.decoded': 10,
+      // The config and its listing did not move: the tsconfig subject is served. What the resolve
+      // subject recorded about `b.ts` did: it is recomputed as changed, six of its questions put.
+      'reduce.tsconfig.subjectsServed': 1,
+      'reduce.tsconfig.callsValidated': 8,
+      'reduce.tsResolve.subjectsRecomputed': 1,
+      'reduce.tsResolve.recomputed.changed': 1,
+      'reduce.tsResolve.callsValidated': 6,
+    },
+  };
+}
+
+/**
+ * The same query with a store-off environment on its one run: no reader, so every subject of both
+ * steps is computed, reason `storeOff`.
+ *
+ * @returns The seed
+ */
+function storeOffReduceSeed(): Seed {
+  return {
+    prepare: (scope) => {
+      const query = queriedTree(scope, tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
+      vi.stubEnv(PROJECTION_STORE_ENV, PROJECTION_STORE_OFF);
+      return query;
+    },
+    delta: {
+      // The run's one population, from nothing: the extent derived, every file read and hashed off
+      // the disk (no store to hold its key), and every pair extracted in memory.
+      'extent.derived': 1,
+      'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+      'content.read': TS_TREE_PAIRS,
+      'content.hashed': TS_TREE_PAIRS,
+      'content.hashedBytes': Object.values(tsResolveTree('dist')).reduce((total, text) => total + Buffer.byteLength(text), 0),
+      'rowSet.extracted': TS_TREE_PAIRS,
+      // A population that writes nothing: four git calls fewer than one that writes (measured).
+      'git.calls': POPULATION_GIT_CALLS - 4,
+      'git.snapshots': 1,
+      'fs.lstat': 2 * GIT_MARKER_LSTATS + FIRST_POPULATION_LSTATS,
+      ...TREE_WALK,
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.waves': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      // No reader: nothing could be served, and nothing was asked of a store.
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.storeOff': 1,
+      'reduce.tsResolve.subjectsRecomputed': 1,
+      'reduce.tsResolve.recomputed.storeOff': 1,
+    },
+  };
+}
+
+/**
+ * The served seed's tree with a second config, listed from the start but demanded only by an edit
+ * to the manifest's build script between the runs: the second config's subjects were never stored,
+ * so both steps compute them, reason `absent`, while the first config's subjects are served.
+ *
+ * @returns The seed
+ */
+function absentReduceSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const { root, query } = queriedTreeAt(scope, { ...tsResolveTree('dist'), 'tsconfig.extra.json': '{"compilerOptions": {"outDir": "dist-extra"}, "files": ["b.ts"]}\n' }, TS_RESOLVE_STATEMENT);
+      await query();
+      writeFileSync(safePath.join(root, 'package.json'), '{"name": "ts-resolve-seed", "scripts": {"build": "tsc -p tsconfig.json && tsc -p tsconfig.extra.json"}}\n', 'utf8');
+      return query;
+    },
+    delta: {
+      ...RECOMPUTED_AFTER_EDIT,
+      'store.rows.decoded.persistent': 5,
+      'store.writes.persistent': 4,
+      'store.rows.written.persistent': 32,
+      'blob.storeServed': 4,
+      'content.gitRead': 1,
+      'content.gitSized': 5,
+      'fs.stat': 5,
+      'rowSet.extracted': 1,
+      'resolve.tsconfig.configs': 2,
+      'resolve.tsconfig.waves': 1,
+      'resolve.tsconfig.entriesListed': 5,
+      'resolve.ts.configs': 2,
+      'resolve.ts.configsRecomputed': 1,
+      'resolve.ts.files': 1,
+      'resolve.ts.hosts': 1,
+      'resolve.ts.outputMapBuilds': 1,
+      'resolve.ts.outputMapEntries': 1,
+      'resolve.ts.modeStandIns': 1,
+      'rowSet.storeServed': 4,
+      'rowSet.rows.decoded': 14,
+      // The first config's subjects are served; the second config's, which no run demanded before,
+      // are computed and stored.
+      'reduce.tsconfig.subjectsServed': 1,
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.absent': 1,
+      'reduce.tsconfig.callsValidated': 8,
+      'reduce.tsResolve.subjectsServed': 1,
+      'reduce.tsResolve.subjectsRecomputed': 1,
+      'reduce.tsResolve.recomputed.absent': 1,
+      'reduce.tsResolve.callsValidated': 12,
+    },
+  };
+}
+
+/**
+ * A tsconfig-only query over a config whose `include` leaves the root: the inputs phase lists a
+ * directory outside it, so the config's subject depends on the root's place, reason
+ * `outside-question`. The relation is refused (`TSCONFIG_INPUTS_OUTSIDE_ROOT`) on both runs, and the
+ * run files that answer anyway; `ts_import_targets` would refuse the same way, so the resolve step
+ * does not run.
+ *
+ * @returns The seed
+ */
+function outsideQuestionTsconfigSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const query = refusedQuery(queriedTree(scope, { ...tsResolveTree('dist'), 'tsconfig.json': '{"compilerOptions": {"outDir": "dist"}, "include": ["../shared/*.ts"]}\n' }, 'SELECT COUNT(*) AS n FROM tsconfig_files'));
+      await query();
+      return query;
+    },
+    delta: {
+      ...SERVED_RUN,
+      // The refused relation is still explained once, with no gated call to run.
+      'statement.explained': explained({ handles: 1, gatedCalls: 0 }),
+      'fs.lstat': 2 * GIT_MARKER_LSTATS,
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.waves': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      // The parse job builds the config's output map, though its answer is a refusal.
+      'resolve.ts.outputMapBuilds': 1,
+      'rowSet.storeServed': 2,
+      'rowSet.rows.decoded': 11,
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.rootDependent': 1,
+      'reduce.tsconfig.rootDependent.outsideQuestion': 1,
+    },
+  };
+}
+
+/**
+ * The served seed with an import whose specifier ends in the real root's own spelling after a space
+ * (`./gone <root>`): the module is not found inside the root, so the host is asked nothing outside
+ * it, but the write scan finds the root's place in the resolve subject's rows (the specifier column)
+ * and refuses to store them, reason `absolute-in-write`. The tsconfig subject is served.
+ *
+ * @returns The seed
+ */
+function absoluteInWriteResolveSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const query = queriedTreeAt(scope, (root) => ({ ...tsResolveTree('dist'), 'a.ts': `import { b } from './b';\nimport { g } from './gone ${toForwardSlash(root)}';\nexport const a = b + g;\n` }), TS_RESOLVE_STATEMENT).query;
+      await query();
+      return query;
+    },
+    delta: {
+      ...SERVED_RUN,
+      ...RESOLVE_ONLY_RECOMPUTED,
+      'reduce.tsResolve.recomputed.rootDependent': 1,
+      'reduce.tsResolve.rootDependent.absoluteInWrite': 1,
+    },
+  };
+}
+
+/**
+ * The served seed over a config whose `paths` names a file under the real root by its absolute
+ * spelling: the write scan finds the root's place in the config's document and refuses to store it,
+ * reason `absolute-in-write`. The resolve subject over it is root-dependent too, as `output`: a
+ * document that depends on the root makes every resolve subject over it so.
+ *
+ * @returns The seed
+ */
+function absoluteInWriteTsconfigSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const query = queriedTreeAt(scope, (root) => ({
+        ...tsResolveTree('dist'),
+        'tsconfig.json': `{"compilerOptions": {"outDir": "dist", "baseUrl": ".", "paths": {"@b": ["${toForwardSlash(root)}/b.ts"]}}, "files": ["a.ts"]}\n`,
+      }), TS_RESOLVE_STATEMENT).query;
+      await query();
+      return query;
+    },
+    delta: {
+      ...SERVED_RUN,
+      ...TREE_WALK,
+      'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+      'fs.lstat': 3 * GIT_MARKER_LSTATS,
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.waves': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      'rowSet.storeServed': 4,
+      'rowSet.rows.decoded': 18,
+      'reduce.tsconfig.subjectsRecomputed': 1,
+      'reduce.tsconfig.recomputed.rootDependent': 1,
+      'reduce.tsconfig.rootDependent.absoluteInWrite': 1,
+      // The resolve subject over a document that depends on the root depends on it too, as output.
+      'reduce.tsResolve.subjectsRecomputed': 1,
+      'reduce.tsResolve.recomputed.rootDependent': 1,
+      'reduce.tsResolve.rootDependent.output': 1,
+    },
+  };
+}
+
+const SERVED_REDUCE_SEED = servedReduceSeed();
+const CHANGED_TSCONFIG_SEED = changedTsconfigSeed();
+const CHANGED_RESOLVE_SEED = changedResolveSeed();
+const STORE_OFF_REDUCE_SEED = storeOffReduceSeed();
+const ABSENT_REDUCE_SEED = absentReduceSeed();
+const OUTSIDE_QUESTION_TSCONFIG_SEED = outsideQuestionTsconfigSeed();
+const ABSOLUTE_IN_WRITE_TSCONFIG_SEED = absoluteInWriteTsconfigSeed();
+const ABSOLUTE_IN_WRITE_RESOLVE_SEED = absoluteInWriteResolveSeed();
+
+/**
+ * The stored reduce's counters, in five families by the runs that move them, so that no integration
+ * file runs past its budget (each pays one load of TypeScript, and each seed two `vat` runs). A seed
+ * filed under several counters runs once. {@link REDUCE_SEEDS} joins them, and the compiler rejects a
+ * counter no family seeds.
+ */
+export const REDUCE_SERVED_SEEDS = {
+  'reduce.tsconfig.subjectsServed': SERVED_REDUCE_SEED,
+  'reduce.tsconfig.callsValidated': SERVED_REDUCE_SEED,
+  'reduce.tsResolve.subjectsServed': SERVED_REDUCE_SEED,
+  'reduce.tsResolve.callsValidated': SERVED_REDUCE_SEED,
+  'reduce.tsconfig.subjectsRecomputed': TS_RESOLVE_SEED,
+  'reduce.tsconfig.recomputed.rootDependent': TS_RESOLVE_SEED,
+  'reduce.tsconfig.rootDependent.output': TS_RESOLVE_SEED,
+  'reduce.tsResolve.subjectsRecomputed': TS_RESOLVE_SEED,
+  'reduce.tsResolve.recomputed.rootDependent': TS_RESOLVE_SEED,
+  'reduce.tsResolve.rootDependent.output': TS_RESOLVE_SEED,
+} as const satisfies Partial<Record<ReduceCounter, Seed>>;
+
+/** The reduce counters a run moves when an edit between two runs changed what a stored subject recorded. */
+export const REDUCE_CHANGED_SEEDS = {
+  'reduce.tsconfig.recomputed.changed': CHANGED_TSCONFIG_SEED,
+  'reduce.tsResolve.recomputed.changed': CHANGED_RESOLVE_SEED,
+} as const satisfies Partial<Record<ReduceCounter, Seed>>;
+
+/** The reduce counters a run moves for a subject no stored answer exists for: never demanded, or with no store. */
+export const REDUCE_COMPUTED_SEEDS = {
+  'reduce.tsconfig.recomputed.absent': ABSENT_REDUCE_SEED,
+  'reduce.tsResolve.recomputed.absent': ABSENT_REDUCE_SEED,
+  'reduce.tsconfig.recomputed.storeOff': STORE_OFF_REDUCE_SEED,
+  'reduce.tsResolve.recomputed.storeOff': STORE_OFF_REDUCE_SEED,
+} as const satisfies Partial<Record<ReduceCounter, Seed>>;
+
+/** The reduce counters a run moves for a subject that depends on the root through a question it asked. */
+export const REDUCE_QUESTION_SEEDS = {
+  'reduce.tsconfig.rootDependent.outsideQuestion': OUTSIDE_QUESTION_TSCONFIG_SEED,
+} as const satisfies Partial<Record<ReduceCounter, Seed>>;
+
+/** The reduce counters a run moves for a subject whose rows would hold the root's own spelling. */
+export const REDUCE_WRITTEN_SEEDS = {
+  'reduce.tsconfig.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_TSCONFIG_SEED,
+  'reduce.tsResolve.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_RESOLVE_SEED,
+} as const satisfies Partial<Record<ReduceCounter, Seed>>;
+
+/** Every reduce counter's seed: the compiler rejects a counter no family seeds. */
+export const REDUCE_SEEDS: Readonly<Record<ReduceCounter, Seed>> = { ...REDUCE_SERVED_SEEDS, ...REDUCE_CHANGED_SEEDS, ...REDUCE_COMPUTED_SEEDS, ...REDUCE_QUESTION_SEEDS, ...REDUCE_WRITTEN_SEEDS };
 
 /**
  * A run's stored-document question about a file outside its root, asked twice:

@@ -27,16 +27,18 @@
  *
  * ## Deferred
  *
- * Importing this module loads no TypeScript (it imports only `parse-cache.js`, `memoized-load.js` and `node:url`): the `import()` is inside {@link loadVendoredTypeScript}, so a
- * run that needs no TypeScript never pays its load. Its importers are three: the worker's job modules, the
+ * Importing this module loads no TypeScript (it imports only `parse-cache.js`, `memoized-load.js`, `node:fs` and `node:url`): the `import()` is inside {@link loadVendoredTypeScript}, so a
+ * run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
  * tsconfig parse (`projection/tsconfig-parse.ts`) and the `ts` extractor (`projection/ts-extractor.ts`),
  * which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
  * (`projection/ts-resolve-step.ts`), which loads it only when a statement names a resolved-graph
- * relation. `parser-import-boundary.test.ts` holds that list, both ways.
+ * relation; and the TypeScript facade (`ts-facade.ts`), which takes its refusal for a missing member from here.
+ * `parser-import-boundary.test.ts` holds that list, both ways.
  */
 
 import { fileURLToPath } from 'node:url';
 
+import { ownManifest } from './cache-namespace.js';
 import { memoizedLoad } from './memoized-load.js';
 import { ParserUnavailableError } from './parse-cache.js';
 import type ts from './vendor/typescript.cjs';
@@ -66,6 +68,26 @@ function vendoredTypeScriptUnavailable(loaderError: unknown): ParserUnavailableE
  */
 export function vendoredTypeScriptLacks(name: string, caller: string): ParserUnavailableError {
   return vendoredTypeScriptUnavailable(new Error(`the vendored TypeScript has no ${name}, which ${caller} calls`));
+}
+
+/** The declared version, read once: the manifest does not change mid-process. */
+let declaredVersion: string | undefined;
+
+/**
+ * The TypeScript version VAT answers with, read from this package's own manifest and loading no module.
+ * `build`'s vendor step refuses unless `devDependencies.typescript` is one exact version and the
+ * installed copy is it, so the declaration is the loaded module's `version`. It is the one source of
+ * `typescriptVersion` on served and computed runs alike, and of the skew rows.
+ *
+ * @returns The exact version `devDependencies.typescript` declares
+ * @throws {Error} If the manifest declares no exact `typescript` devDependency
+ */
+export function vendoredTypeScriptVersion(): string {
+  if (declaredVersion !== undefined) return declaredVersion;
+  const declared = (ownManifest() as { devDependencies?: Record<string, unknown> } | undefined)?.devDependencies?.['typescript'];
+  if (typeof declared !== 'string') throw new Error('resources declares no typescript devDependency');
+  declaredVersion = declared;
+  return declared;
 }
 
 /** This thread's in-flight or settled load, on `memoizedLoad`'s terms (one entry: the one kind). */

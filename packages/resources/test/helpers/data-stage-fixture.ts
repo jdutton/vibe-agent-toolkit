@@ -23,8 +23,9 @@ import type { RowSetId } from '../../src/projection/row-set-id.js';
 import type { FactStore, RowSetWrite } from '../../src/projection/store.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
 import { extractTsRows } from '../../src/projection/ts-extractor.js';
-import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput } from '../../src/projection/tsconfig-parse.js';
+import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobRequest } from '../../src/projection/tsconfig-parse.js';
 import type { ContentState } from '../../src/schemas/projection-resources.js';
+import { tsFacadeOver } from '../../src/ts-facade.js';
 import type ts from '../../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS, type StoreBudgets } from '../fake-fact-store.js';
@@ -161,6 +162,8 @@ export interface StageOptions {
   readonly rowBytesHeld?: number;
   /** The tsconfig step's inputs, for a demand that names the family. */
   readonly tsconfig?: DataStageInput['tsconfig'];
+  /** Whether the stored-reduce tier is used; the stage's default (on) unless given. */
+  readonly reduceTier?: DataStageInput['reduceTier'];
 }
 
 /** The stage's inputs over `files`. */
@@ -177,6 +180,7 @@ export function stageInput(files: readonly Realized[], options: StageOptions): D
     seams: options.seams ?? NO_DATA_STAGE_SEAMS,
     repositoryTop: options.repositoryTop ?? (() => null),
     ...(options.tsconfig === undefined ? {} : { tsconfig: options.tsconfig }),
+    ...(options.reduceTier === undefined ? {} : { reduceTier: options.reduceTier }),
     ...(options.rowBytesHeld === undefined ? {} : { rowBytesHeld: options.rowBytesHeld }),
   };
 }
@@ -210,15 +214,19 @@ export async function countersMovedBy(work: () => Promise<unknown>): Promise<Rec
 /**
  * The tsconfig parse job run in-process, as a worker would run it, recording each job it is handed.
  *
+ * The case rule is the job's own (`job.facts.foldsCase`, which the step takes from the data stage's
+ * per-root probe): a test that needs the other rule passes the stage a `tsconfig.foldsCase` seam.
+ *
  * @param typescript - The vendored TypeScript, already loaded
  * @param jobs - Receives each job, in order
- * @param useCaseSensitiveFileNames - The host's case rule (default case-sensitive, whatever the platform)
  * @returns The step's `parse`
  */
-export function inProcessTsconfigParse(typescript: typeof ts, jobs: TsconfigJobInput[] = [], useCaseSensitiveFileNames = true): (job: TsconfigJobInput) => Promise<TsconfigJobAnswer> {
+export function inProcessTsconfigParse(typescript: typeof ts, jobs: TsconfigJobRequest[] = []): (job: TsconfigJobRequest) => Promise<TsconfigJobAnswer> {
+  const facade = tsFacadeOver(typescript);
+  const { inputBytes, outputRows, outputBytes, outputDepth } = DEFAULT_PARSE_LIMITS;
   return (job) => {
     jobs.push(job);
-    return Promise.resolve(parseTsconfigs(typescript, { ...job, useCaseSensitiveFileNames }, DEFAULT_PARSE_LIMITS));
+    return Promise.resolve(parseTsconfigs(facade, { ...job, limits: { inputBytes, outputRows, outputBytes, outputDepth } }));
   };
 }
 

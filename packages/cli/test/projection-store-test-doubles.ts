@@ -84,6 +84,10 @@ function makeStore(): unknown {
     writeRowSets: guarded(undefined),
     // Holds nothing, as the blob tier: every row set is absent.
     readRowSets: guarded({ rows: {}, present: new Set() }),
+    // Holds nothing, as the other tiers: every subject is a miss.
+    readReduces: guarded(new Map()),
+    writeReduces: guarded(undefined),
+    readReducedRows: guarded(new Map()),
     close: () => {
       record.closeCount += 1;
       record.closed = true;

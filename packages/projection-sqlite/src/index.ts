@@ -79,6 +79,7 @@ export {
 // Its eviction test seam is on `./testing`, deliberately outside the port and this barrel.
 export {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
+  DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   type SqliteStoreOptions,

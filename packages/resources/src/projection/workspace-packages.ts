@@ -582,6 +582,7 @@ function jsoncNoting(reads: DeclaredReads, conditionOf: ConditionWriter): Declar
       }
       return answers;
     },
+    identify: (pairs) => reads.identify(pairs),
   };
 }
 

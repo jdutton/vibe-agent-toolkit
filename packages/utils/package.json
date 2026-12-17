@@ -38,6 +38,10 @@
       "types": "./dist/text.d.ts",
       "import": "./dist/text.js"
     },
+    "./recorded-calls": {
+      "types": "./dist/recorded-calls.d.ts",
+      "import": "./dist/recorded-calls.js"
+    },
     "./process": {
       "types": "./dist/process.d.ts",
       "import": "./dist/process.js"

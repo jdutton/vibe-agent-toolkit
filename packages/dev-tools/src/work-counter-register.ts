@@ -15,6 +15,27 @@ export const COUNTED_STATUS_PREFIX = 'accepted, counted';
 
 /** Register line number to the counters that count that row. */
 export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, ...WorkCounter[]]>> = {
+  31: [
+    'reduce.tsconfig.subjectsServed',
+    'reduce.tsconfig.subjectsRecomputed',
+    'reduce.tsconfig.recomputed.absent',
+    'reduce.tsconfig.recomputed.changed',
+    'reduce.tsconfig.recomputed.rootDependent',
+    'reduce.tsconfig.recomputed.storeOff',
+    'reduce.tsconfig.rootDependent.output',
+    'reduce.tsconfig.rootDependent.outsideQuestion',
+    'reduce.tsconfig.rootDependent.absoluteInWrite',
+    'reduce.tsconfig.callsValidated',
+    'reduce.tsResolve.subjectsServed',
+    'reduce.tsResolve.subjectsRecomputed',
+    'reduce.tsResolve.recomputed.absent',
+    'reduce.tsResolve.recomputed.changed',
+    'reduce.tsResolve.recomputed.rootDependent',
+    'reduce.tsResolve.recomputed.storeOff',
+    'reduce.tsResolve.rootDependent.output',
+    'reduce.tsResolve.rootDependent.absoluteInWrite',
+    'reduce.tsResolve.callsValidated',
+  ],
   59: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
   61: ['store.reads.extent', 'store.reads.blob'],
   62: ['store.rows.decoded.persistent'],
@@ -24,6 +45,7 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
   103: [
     'resolve.ts.configs', 'resolve.ts.files', 'resolve.ts.references', 'resolve.ts.hosts',
     'resolve.ts.outputMapBuilds', 'resolve.ts.outputMapEntries', 'resolve.ts.modeStandIns',
+    'resolve.ts.configsRecomputed',
   ],
   132: ['hydration.rows.written', 'hydration.rows.copied'],
   136: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
@@ -97,7 +119,6 @@ export interface UncountedCostRow {
 
 /** Register line number to the unbuilt mechanism whose cost that row accepts. */
 export const UNCOUNTED_COST_ROWS: Readonly<Record<number, UncountedCostRow>> = {
-  31: { mechanism: 'recorded-call validation of stored reduces', status: 'unbuilt' },
   46: { mechanism: 'start-time probe', status: 'unbuilt' },
   51: { mechanism: 'code identity', status: 'unbuilt' },
   67: { mechanism: 'lease claim', status: 'unbuilt' },

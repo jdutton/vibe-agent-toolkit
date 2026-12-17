@@ -172,7 +172,7 @@ function onPool(): { extractor: RowSetExtractor; parse: NonNullable<Parameters<t
       dataRows: (variant, input) => pool.dataRows(variant, input.content, input.byteLength, input.decoding.encodingSource === 'bom'),
       tsRows: (variant, input) => pool.tsRows(variant, input.content, input.byteLength),
     },
-    parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: (job) => pool.tsconfig(job) },
+    parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: (job) => pool.tsconfig({ ...job, limits: DEFAULT_PARSE_LIMITS }) },
   };
 }
 
@@ -279,13 +279,15 @@ const [dist, shape, start, ceiling] = process.argv.slice(1);
 const { pathToFileURL } = await import('node:url');
 const at = (file) => import(pathToFileURL(dist + '/' + file).href);
 const ts = await (await at('vendored-typescript.js')).loadVendoredTypeScript();
-const { resolveHost } = await at('projection/ts-resolve-host.js');
-const { OutputMaps } = await at('projection/ts-output-map.js');
+const { resolveSubjectHostOver } = await at('projection/ts-resolve-host.js');
+const { rootTreeOf } = await at('projection/root-answers.js');
+const { syntheticPathsOf, SYNTHETIC_ROOT } = await at('projection/synthetic-root.js');
+const { tsFacadeOver } = await at('ts-facade.js');
 const { workspaceLinks } = await at('projection/workspace-links.js');
 const pkg = (dir, name) => ({ root: 'r', path: dir === '.' ? 'package.json' : dir + '/package.json', dir, name, version: null, private: null, workspaceRoot: dir === '.' });
 const links = workspaceLinks([pkg('.', 'root'), pkg('packages/app', '@acme/app'), pkg('packages/deep', '@acme/deep')],
   [{ root: 'r', path: 'packages/app/package.json', field: 'dependencies', name: '@acme/deep', range: 'workspace:*', targetPath: 'packages/deep/package.json', protocol: 'workspace' }], false);
-const outputs = new OutputMaps(ts, false, (name) => new Error(name)).combined([]);
+const paths = syntheticPathsOf(tsFacadeOver(ts).internals, false);
 const options = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext };
 const nested = (depth) => shape === 'arrays'
   ? '['.repeat(depth) + '"./index.js"' + ']'.repeat(depth)
@@ -296,11 +298,12 @@ const attempt = (depth) => {
     'packages/app/package.json': '{"name":"@acme/app","type":"module","dependencies":{"@acme/deep":"workspace:*"}}',
     'packages/deep/package.json': '{"name":"@acme/deep","type":"module","exports":{".":' + nested(depth) + '}}',
   };
-  const host = resolveHost({ root: '/r', listing: [...Object.keys(texts), 'packages/app/src/a.ts', 'packages/deep/index.d.ts'], links, outputs,
-    packageJsonText: (path) => texts[path], useCaseSensitiveFileNames: true });
+  const tree = rootTreeOf({ listing: [...Object.keys(texts), 'packages/app/src/a.ts', 'packages/deep/index.d.ts'], links, foldsCase: false });
+  const host = resolveSubjectHostOver({ paths, foldsCase: false, fileExists: (path) => Boolean(tree.answers.fileExists(path)), directoryExists: (path) => Boolean(tree.answers.directoryExists(path)),
+    realpath: (path) => String(tree.answers.realpath(path)), contentPath: (path) => tree.answers.contentPath(path), packageText: (path) => texts[path], outside: () => undefined });
   try {
-    const resolved = ts.resolveModuleName('@acme/deep', '/r/packages/app/src/a.ts', options, host).resolvedModule;
-    return resolved?.resolvedFileName === '/r/packages/deep/index.d.ts' ? 'resolved' : 'unresolved';
+    const resolved = ts.resolveModuleName('@acme/deep', SYNTHETIC_ROOT + '/packages/app/src/a.ts', options, host).resolvedModule;
+    return resolved?.resolvedFileName === SYNTHETIC_ROOT + '/packages/deep/index.d.ts' ? 'resolved' : 'unresolved';
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return 'overflow';

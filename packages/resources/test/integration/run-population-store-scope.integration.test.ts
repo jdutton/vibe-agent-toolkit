@@ -30,7 +30,7 @@ import { IGNORE_HOME_SETTLEMENT, type RunPopulation, withRunPopulation } from '.
 import { ResourceRegistry } from '../../src/resource-registry.js';
 import { noDatabaseFile } from '../fake-fact-store.js';
 import { git, nestedRepository } from '../helpers/git-fixture.js';
-import { readNoRowSets, writeNoRowSets } from '../helpers/no-row-sets.js';
+import { NO_ROW_SETS_OR_REDUCES } from '../helpers/no-reduces.js';
 
 const scratch = tempDirTracker('vat-run-population-scope-');
 afterAll(() => scratch.cleanupAll());
@@ -65,8 +65,7 @@ function recordingStore(): FactStore & { touchedRootIds: string[] } {
     touchedRootIds,
     writeBlobFacts: () => Promise.resolve(),
     readBlobFacts: (): Promise<BlobFactsRead<BlobScopedTableName>> => Promise.resolve({ rows: emptyBlobRows(), present: new Set() }),
-    readRowSets: readNoRowSets,
-    writeRowSets: writeNoRowSets,
+    ...NO_ROW_SETS_OR_REDUCES,
     writeExtent: (key: ExtentKey) => {
       touchedRootIds.push(key.rootId);
       return Promise.resolve();

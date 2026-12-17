@@ -42,9 +42,10 @@ say where content lives in one tree, including which instances read each path. *
 
 🎯 **Target, per [fact-extractors.md](./fact-extractors.md#the-shape-map-and-reduce): a map and a
 reduce.** Per-file facts are map output (the extractor instances are maps VAT ships; adopter maps are
-planned), and every check, query and resolve step is a reduce over them. The resolve steps below
-become **stored reduces**: their output stored under the calls the computation made, each recorded with its answer,
-re-validated against the tree on a warm run, and recomputed only for the subjects whose calls changed.
+planned), and every check, query and resolve step is a reduce over them. The tsconfig and TypeScript
+resolve steps below are **stored reduces**: their output stored per demanded config under the calls the computation made,
+each recorded with its answer, re-validated against the tree on a warm run, and recomputed only for the subjects whose calls changed
+(measured in the [evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)).
 
 ## 2. What's shipped today, vs. the proposed blob-keyed schema
 
@@ -862,7 +863,7 @@ and the config of both are in
   table and `git_content`. TypeScript's resolution is synchronous, so the step reads every pair it
   can need through the handle first (the `ts` pair of every routed TypeScript or JavaScript file, the
   `json` pair of every `package.json`), then resolves on the main thread with TypeScript's own
-  functions: one resolution cache pair per config and owning manifest, the mode and module-ness of a
+  functions: one resolution cache pair per walked config, the mode and module-ness of a
   reference asked of a stand-in source file built from the row's columns, and an output map from
   TypeScript's `getOutputFileNames` that turns a member's built output path back into its source.
   Its host is a virtual isolated install with no disk behind it. It is the one main-thread importer
@@ -871,9 +872,9 @@ and the config of both are in
 - **Not built yet.** Row-set keys carry no extractor code identity, contract identity or runtime
   tuple (row sets follow the namespace rule: clear the cache after an extractor change within one
   version).
-  🎯 Target, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
+  Built, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
   tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
-  their recorded calls (I0, per its soundness enforcer); an adopter map's row sets are keyed by their
+  their recorded calls (I0, per its soundness enforcer). 🎯 Target: an adopter map's row sets keyed by their
   [row-set identity](./fact-extractors.md#row-set-identity).
 
 ## Related

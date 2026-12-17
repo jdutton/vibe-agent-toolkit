@@ -17,7 +17,7 @@
  * thread's resolution host read one table.
  */
 
-import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
 import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../schemas/projection-workspace.js';
 

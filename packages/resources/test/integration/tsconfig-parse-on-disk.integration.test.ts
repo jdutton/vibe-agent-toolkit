@@ -19,8 +19,10 @@ import { createSymlink, mkdirSyncReal, normalizedTmpdir, safePath, symlinkCapabi
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
-import { parseTsconfigs, type ParsedTsconfig } from '../../src/projection/tsconfig-parse.js';
+import { parseTsconfigs } from '../../src/projection/tsconfig-parse.js';
 import { NO_WORKSPACE_LINKS, type WorkspaceLink, type WorkspaceLinkTable } from '../../src/projection/workspace-links.js';
+import type { TsconfigDocument } from '../../src/schemas/stored-reduce.js';
+import { tsFacadeOver } from '../../src/ts-facade.js';
 import type ts from '../../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 
@@ -137,16 +139,19 @@ function parsedOnDisk(root: string, config: string): ts.ParsedCommandLine & { re
   return Object.assign(parsed, { extended });
 }
 
-/** The job's one config over the fixture, every JSON file held. */
-function parsedByJob(root: string, files: Readonly<Record<string, string>>, config: string, links: WorkspaceLinkTable): ParsedTsconfig | undefined {
+/** The job's one config over the fixture, every JSON file held, under the case rule of the disk the oracle ran on. */
+function parsedByJob(files: Readonly<Record<string, string>>, config: string, links: WorkspaceLinkTable): TsconfigDocument | undefined {
   const texts = Object.fromEntries(Object.entries(files).filter(([path]) => path.endsWith('.json')));
-  const answer = parseTsconfigs(
-    typescript,
-    { root, configs: [config], texts, listing: Object.keys(files), links, useCaseSensitiveFileNames: typescript.sys.useCaseSensitiveFileNames },
-    DEFAULT_PARSE_LIMITS,
-  );
+  const { inputBytes, outputRows, outputBytes, outputDepth } = DEFAULT_PARSE_LIMITS;
+  const answer = parseTsconfigs(tsFacadeOver(typescript), {
+    facts: { listing: Object.keys(files), links, foldsCase: !typescript.sys.useCaseSensitiveFileNames },
+    subjects: [config],
+    texts,
+    textIds: Object.fromEntries(Object.keys(texts).map((path) => [path, `rows:${path}`])),
+    limits: { inputBytes, outputRows, outputBytes, outputDepth },
+  });
   expect(answer.outcome).toBe('parsed');
-  return answer.outcome === 'parsed' ? answer.configs[0] : undefined;
+  return answer.outcome === 'parsed' ? answer.subjects[0]?.document.document : undefined;
 }
 
 /** A disk path as the job answers it: root-relative through `realpath`. */
@@ -164,7 +169,7 @@ describe('the tsconfig parse job against TypeScript on disk', () => {
     const root = safePath.join(base, `fixture-${String(_index)}`);
     writeTree(root, fixture.files);
     const onDisk = parsedOnDisk(root, fixture.config);
-    const config = parsedByJob(root, fixture.files, fixture.config, NO_WORKSPACE_LINKS);
+    const config = parsedByJob(fixture.files, fixture.config, NO_WORKSPACE_LINKS);
     const outsideGit = new Set(config?.reachesOutsideGit.map((entry) => entry.path));
     expect(config?.fileNames).toEqual(onDisk.fileNames.map((name) => safePath.relative(root, name)).filter((name) => !outsideGit.has(name)));
     expect(config?.errors.map((error) => error.code)).toEqual(onDisk.errors.map((error) => error.code));
@@ -185,12 +190,12 @@ describe('the tsconfig parse job against TypeScript on disk', () => {
     }
     const onDisk = parsedOnDisk(root, fixture.config);
     expect(onDisk.errors.map((error) => error.code), `premise: ${fixture.name} resolves on disk`).toEqual([]);
-    const config = parsedByJob(root, fixture.files, fixture.config, handTable(fixture.links));
+    const config = parsedByJob(fixture.files, fixture.config, handTable(fixture.links));
     expect(config?.fileNames, fixture.name).toEqual(onDisk.fileNames.map((name) => canonicalOnDisk(root, name)));
     expect(config?.extends, fixture.name).toEqual(onDisk.extended.map((name) => canonicalOnDisk(root, name)));
     expect(config?.errors.map((error) => error.code), fixture.name).toEqual([]);
     // Without the links the job is a host with no links: it cannot see what the disk resolves.
-    const unlinked = parsedByJob(root, fixture.files, fixture.config, NO_WORKSPACE_LINKS);
+    const unlinked = parsedByJob(fixture.files, fixture.config, NO_WORKSPACE_LINKS);
     expect(unlinked?.errors.length === 0 && unlinked.fileNames.length === config?.fileNames.length, `${fixture.name}: the links decide the answer`).toBe(false);
   });
 });

@@ -17,8 +17,8 @@ import { declaredReadsOver, type DeclaredPair, type DeclaredReads } from '../src
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor, type DataRouting } from '../src/projection/router.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
-import type { TsconfigJobAnswer, TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
-import { jsonTextOf, leavesRoot, resolveTsconfig, type TsconfigAnswer, type TsconfigRefusal, type TsconfigRows } from '../src/projection/tsconfig-step.js';
+import type { TsconfigJobAnswer, TsconfigJobRequest } from '../src/projection/tsconfig-parse.js';
+import { jsonTextOf, resolveTsconfig, type TsconfigAnswer, type TsconfigRefusal, type TsconfigRows } from '../src/projection/tsconfig-step.js';
 import { NO_WORKSPACE_LINKS, workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import type ts from '../src/vendor/typescript.cjs';
@@ -26,6 +26,7 @@ import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { evictingFirstDeclaredRead, extractorOf, inProcessTsconfigParse, stage, staged, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
+import { recordingReads } from './helpers/recording-reads.js';
 
 const ROOT_ID = 'root-1';
 const ROOT_PATH = '/repo';
@@ -65,7 +66,7 @@ function rootPackage(scripts: Record<string, string>): Realized {
 interface Run {
   readonly answer: TsconfigAnswer;
   /** Every job dispatched, in order. */
-  readonly jobs: TsconfigJobInput[];
+  readonly jobs: TsconfigJobRequest[];
   /** Every declared set the step built a handle over, in order. */
   readonly declaredSets: DeclaredPair[][];
   /** Every read through the handle: the pairs read, in order. */
@@ -81,7 +82,7 @@ interface RunOptions {
   readonly seams?: DataStageSeams;
   readonly extractor?: ReturnType<typeof extractorOf>;
   /** Replaces the parse job's dispatch. */
-  readonly parse?: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
+  readonly parse?: (job: TsconfigJobRequest) => Promise<TsconfigJobAnswer>;
   /** Each root's link table; none by default. */
   readonly links?: ReadonlyMap<string, WorkspaceLinkTable>;
 }
@@ -95,18 +96,13 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
     ...(options.seams === undefined ? {} : { seams: options.seams }),
     ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
   });
-  const jobs: TsconfigJobInput[] = [];
+  const jobs: TsconfigJobRequest[] = [];
   const declaredSets: DeclaredPair[][] = [];
   const reads: DeclaredPair[][] = [];
   const declaredReads = (declared: readonly DeclaredPair[]): DeclaredReads => {
     declaredSets.push([...declared]);
     const handle = stageReads(declared);
-    return {
-      read: (pairs, request) => {
-        reads.push([...pairs]);
-        return handle.read(pairs, request);
-      },
-    };
+    return recordingReads(handle, reads);
   };
   const ignored = new Set(options.ignored ?? []);
   const answer = await resolveTsconfig({
@@ -115,6 +111,7 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
     declaredReads,
     gitContent: files.filter((file) => !ignored.has(file.path)).map((file) => ({ root: ROOT_ID, repository: '', path: file.path })),
     compilers: DEFAULT_TSCONFIG_COMPILERS,
+    foldsCase: new Map([[ROOT_ID, false]]),
     parse: options.parse ?? inProcessTsconfigParse(typescript, jobs),
     links: options.links ?? new Map(),
   });
@@ -198,10 +195,45 @@ describe('jsonTextOf: a config rebuilt from its rows', () => {
   });
 });
 
-describe('leavesRoot: a recorded path outside the analysis root', () => {
-  it('is a `..` first segment, or an absolute path (another drive on Windows)', () => {
-    expect(['..', '../x', '../../a/b.json', '/etc/x.json', 'C:/other/tsconfig.json', 'd:/x'].map((path) => leavesRoot(path))).toStrictEqual([true, true, true, true, true, true]);
-    expect(['', 'a', '..a/b', 'a/../b', 'packages/x.json'].map((path) => leavesRoot(path))).toStrictEqual([false, false, false, false, false]);
+describe('the stored-reduce answer: documents, outcomes and parts per subject', () => {
+  it('names each subject\'s outcome, root dependent only when its document leaves the root', async () => {
+    const inside = await resolve(ROWS_FIXTURE);
+    expect([...inside.answer.outcome === 'rows' ? inside.answer.perRoot.get(ROOT_ID)?.outcomes ?? [] : []]).toStrictEqual([[`${ROOT_ID}:${APP}`, 'storeOff'], [`${ROOT_ID}:${LIB}`, 'storeOff']]);
+    const leaving = await resolve(onePackage({ compilerOptions: { outDir: '../../../shared' }, include: ['src'] }));
+    expect([...leaving.answer.outcome === 'rows' ? leaving.answer.perRoot.get(ROOT_ID)?.outcomes ?? [] : []]).toStrictEqual([[`${ROOT_ID}:${APP}`, 'rootDependent']]);
+  });
+
+  it('cuts every relation into parts by (root, subject), rootless, with the invocation conditions under a null subject first', async () => {
+    const run = await resolve(ROWS_FIXTURE);
+    if (run.answer.outcome !== 'rows') throw new Error('expected rows');
+    const { parts } = run.answer;
+    expect(Object.keys(parts).toSorted(compareCodeUnits)).toStrictEqual(['tsconfig_conditions', 'tsconfig_configs', 'tsconfig_extends', 'tsconfig_files', 'tsconfig_paths', 'tsconfig_references']);
+    expect(parts['tsconfig_files']?.map((part) => [part.root, part.subject, part.from])).toStrictEqual([[ROOT_ID, APP, 'rows'], [ROOT_ID, LIB, 'rows']]);
+    const [appFiles] = parts['tsconfig_files'] ?? [];
+    expect(appFiles?.from === 'rows' ? appFiles.rows : []).toStrictEqual([{ config: APP, path: 'packages/app/src/index.ts' }]);
+    const conditions = parts['tsconfig_conditions'] ?? [];
+    expect(conditions[0]?.subject).toBeNull();
+    for (const part of Object.values(parts).flat()) for (const row of part.from === 'rows' ? part.rows : []) expect(row).not.toHaveProperty('root');
+  });
+
+  it('extends of the real root\'s own name from outside it refuses outside the root: the parse knows the synthetic root only', async () => {
+    const refusal = await refused(onePackage({ extends: '../../../repo/base.json' }, [json('base.json', {})]));
+    expect(refusal).toMatchObject({ code: 'TSCONFIG_EXTENDS_OUTSIDE_ROOT', path: APP });
+    expect(refusal.message).not.toContain('vat-root');
+  });
+
+  it('hands the job its root\'s recorded case rule, and the answer carries the rule it used', async () => {
+    const run = await resolve(ROWS_FIXTURE);
+    expect(run.jobs.every((job) => job.facts.foldsCase === false)).toBe(true);
+    expect(run.answer.outcome === 'rows' ? [...run.answer.foldsCase] : []).toStrictEqual([[ROOT_ID, false]]);
+  });
+
+  it('keeps every row free of the synthetic root, naming a ${configDir} entry as the config wrote it and storing a path relative to its base', async () => {
+    const run = await resolve(onePackage({ compilerOptions: { paths: { '#x/*': ['${configDir}/../../../shared/*'] } }, include: ['src'], files: ['${configDir}/missing.ts'] }));
+    const rows = rowsOf(run);
+    expect(JSON.stringify(rows)).not.toContain('vat-root');
+    expect(rows.conditions.map((row) => row.message)).toStrictEqual(["the files entry '${configDir}/missing.ts' names 'packages/app/missing.ts', which is not git content; it is not a member"]);
+    expect(rows.paths.map((row) => [row.target, row.basePath])).toStrictEqual([['../../../shared/*', 'packages/app']]);
   });
 });
 
@@ -241,21 +273,21 @@ describe('the tsconfig_* rows', () => {
     ]);
   });
 
-  it('carries the final parsed configs per root, equal to the last job\'s answer, in demanded order', async () => {
+  it('carries the final documents per root, equal to the last job\'s answer, in demanded order', async () => {
     const run = await resolve(ROWS_FIXTURE);
     if (run.answer.outcome !== 'rows') throw new Error('expected rows');
     const last = run.jobs.at(-1);
     if (last === undefined) throw new Error('expected a job');
     const final = await inProcessTsconfigParse(typescript)(last);
     if (final.outcome !== 'parsed') throw new Error(`expected parsed, got ${final.outcome}`);
-    expect(run.answer.parsed.get(ROOT_ID)).toStrictEqual(final.configs);
-    expect(run.answer.parsed.get(ROOT_ID)?.map((config) => config.path)).toStrictEqual([APP, LIB]);
+    expect([...run.answer.perRoot.get(ROOT_ID)?.documents.values() ?? []]).toStrictEqual(final.subjects.map((subject) => subject.document));
+    expect([...run.answer.perRoot.get(ROOT_ID)?.documents.keys() ?? []]).toStrictEqual([APP, LIB]);
   });
 
-  it('holds an empty list for a root that demanded no config', async () => {
+  it('holds no documents for a root that demanded no config', async () => {
     const run = await resolve([rootPackage({ test: 'vitest' })]);
     if (run.answer.outcome !== 'rows') throw new Error('expected rows');
-    expect(run.answer.parsed.get(ROOT_ID)).toStrictEqual([]);
+    expect([...run.answer.perRoot.get(ROOT_ID)?.documents ?? []]).toStrictEqual([]);
   });
 
   it('counts configs, waves, entries listed and reaches outside git', async () => {
@@ -366,6 +398,7 @@ describe('the waves', () => {
         declaredReads,
         gitContent: SHARED_BASE.map((file) => ({ root: ROOT_ID, repository: '', path: file.path })),
         compilers: DEFAULT_TSCONFIG_COMPILERS,
+        foldsCase: new Map([[ROOT_ID, false]]),
         parse: inProcessTsconfigParse(typescript),
         links: new Map(),
       });
@@ -636,8 +669,8 @@ function linkedWorkspace(workspaceYaml = 'packages:\n  - packages/*\n'): Realize
 const TSCONFIG_ONLY: RowSetDemand = { ...ROUTES_ONLY, dataRoutes: false, tsconfig: true, tsResolve: false };
 
 /** Stage `files` with only the tsconfig family named: the stage runs the workspace step for the links. */
-async function stagedTsconfig(files: readonly Realized[], demand: RowSetDemand = TSCONFIG_ONLY): Promise<{ answer: TsconfigAnswer | undefined; jobs: TsconfigJobInput[]; published: boolean; workspace: unknown }> {
-  const jobs: TsconfigJobInput[] = [];
+async function stagedTsconfig(files: readonly Realized[], demand: RowSetDemand = TSCONFIG_ONLY): Promise<{ answer: TsconfigAnswer | undefined; jobs: TsconfigJobRequest[]; published: boolean; workspace: unknown }> {
+  const jobs: TsconfigJobRequest[] = [];
   const result = staged(await stage(files, {
     demand,
     tsconfig: { gitContent: files.map((file) => ({ root: ROOT_ID, repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript, jobs) },
@@ -654,9 +687,9 @@ describe('workspace links', () => {
     );
     const linked = await resolve(linkedWorkspace(), { links: new Map([[ROOT_ID, table]]) });
     expect(rowsOf(linked).extends).toStrictEqual([{ root: ROOT_ID, config: APP, ordinal: 0, path: 'packages/base/tsconfig.json' }]);
-    expect(linked.jobs.map((job) => job.links)).toStrictEqual(linked.jobs.map(() => table));
+    expect(linked.jobs.map((job) => job.facts.links)).toStrictEqual(linked.jobs.map(() => table));
     const none = await resolve(onePackage({ include: ['src'] }));
-    expect(none.jobs.map((job) => job.links)).toStrictEqual([NO_WORKSPACE_LINKS]);
+    expect(none.jobs.map((job) => job.facts.links)).toStrictEqual([NO_WORKSPACE_LINKS]);
   });
 
   it('a tsconfig-only stage runs the workspace step for the links, canonical answers, and publishes no workspace rows', async () => {
@@ -673,7 +706,7 @@ describe('workspace links', () => {
     const duplicated = linkedWorkspace('packages:\n  - packages/*\npackages:\n  - packages/*\n');
     const { answer, jobs } = await stagedTsconfig(duplicated);
     expect((await stagedTsconfig(duplicated, { ...TSCONFIG_ONLY, workspace: true })).workspace).toMatchObject({ outcome: 'refused', refusal: { code: 'WORKSPACE_DUPLICATE_KEY' } });
-    expect(jobs.map((job) => job.links)).toStrictEqual(jobs.map(() => NO_WORKSPACE_LINKS));
+    expect(jobs.map((job) => job.facts.links)).toStrictEqual(jobs.map(() => NO_WORKSPACE_LINKS));
     expect(answer).toMatchObject({ outcome: 'refused', refusal: { code: PARSE_ERRORS, path: APP } });
     expect(answer?.outcome === 'refused' ? answer.refusal.message : '').toMatch(/TS6053/u);
   });

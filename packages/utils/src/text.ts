@@ -13,6 +13,7 @@
  * `readFile`.
  */
 
+export { compareCodeUnits } from './compare-code-units.js';
 export {
   decodeTextContent,
   type DecodedText,

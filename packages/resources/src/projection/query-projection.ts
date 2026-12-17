@@ -71,7 +71,8 @@ export const PROJECTION_STORE_ROWS_EVICTED_CODE = 'PROJECTION_STORE_ROWS_EVICTED
 /**
  * Which stored rows left the store before the run used them, by tier: for the blob tier, how many
  * admitted content keys the ledger no longer holds; for the row-set tier, exactly which row sets, so
- * the retry forgets those and re-reads nothing else.
+ * the retry forgets those and re-reads nothing else; for the reduce tier, exactly which stored
+ * answers.
  */
 export type StoredRowsEviction =
   | {
@@ -87,7 +88,34 @@ export type StoredRowsEviction =
     readonly relation: string;
     /** The row sets the ledger no longer holds. */
     readonly ids: readonly RowSetId[];
+  }
+  | {
+    readonly tier: 'reduce';
+    /** The derived relation being copied or read. */
+    readonly relation: string;
+    /** The stored answers' keys the ledger no longer holds. */
+    readonly keys: readonly string[];
   };
+
+/**
+ * How many of what an eviction names.
+ *
+ * @param eviction - The eviction
+ * @returns The count and the unit it counts
+ */
+function evictionSize(eviction: StoredRowsEviction): readonly [count: number, unit: string] {
+  switch (eviction.tier) {
+    case 'blob': {
+      return [eviction.missing, 'content key(s)'];
+    }
+    case 'rowSet': {
+      return [eviction.ids.length, 'row set(s)'];
+    }
+    case 'reduce': {
+      return [eviction.keys.length, 'stored answer(s)'];
+    }
+  }
+}
 
 /**
  * A row the run was served left the store before it was used: an eviction landed between the run's
@@ -104,8 +132,7 @@ export class StoredRowsEvictedError extends VatError {
    * @param eviction - What was evicted, by tier
    */
   constructor(eviction: StoredRowsEviction) {
-    const count = eviction.tier === 'blob' ? eviction.missing : eviction.ids.length;
-    const unit = eviction.tier === 'blob' ? 'content key(s)' : 'row set(s)';
+    const [count, unit] = evictionSize(eviction);
     super(
       PROJECTION_STORE_ROWS_EVICTED_CODE,
       `${String(count)} ${unit} this run was served were evicted from the projection store before "${eviction.relation}" could be read from it.`,
@@ -125,7 +152,7 @@ export class StoredRowsEvictedError extends VatError {
 export function isStoredRowsEvicted(error: unknown): error is StoredRowsEvictedError {
   if (!isVatError(error, PROJECTION_STORE_ROWS_EVICTED_CODE)) return false;
   const { eviction } = error as { eviction?: { tier?: unknown } };
-  return eviction?.tier === 'blob' || eviction?.tier === 'rowSet';
+  return eviction?.tier === 'blob' || eviction?.tier === 'rowSet' || eviction?.tier === 'reduce';
 }
 
 /** What the query lane's population hands back. */

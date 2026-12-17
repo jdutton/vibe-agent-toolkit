@@ -17,7 +17,7 @@ import { collectRealization } from '../src/projection/realizations.js';
 import { dataRoutingFor } from '../src/projection/router.js';
 import type { RowSetId } from '../src/projection/row-set-id.js';
 import type { RowSetWrite } from '../src/projection/store.js';
-import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
+import type { TsconfigJobRequest } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
@@ -452,7 +452,7 @@ describe('runDataStage: the tsconfig step', () => {
 
   it('runs over the stage when the family is demanded, on the parse it is handed, with the git content it is handed', async () => {
     const typescript = await loadVendoredTypeScript();
-    const jobs: TsconfigJobInput[] = [];
+    const jobs: TsconfigJobRequest[] = [];
     const result = staged(await stage(files, {
       demand: { tables: [], dataRoutes: false, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: true, tsResolve: false },
       tsconfig: {
@@ -461,7 +461,7 @@ describe('runDataStage: the tsconfig step', () => {
         parse: inProcessTsconfigParse(typescript, jobs),
       },
     }));
-    expect(jobs.map((job) => job.listing)).toStrictEqual([['package.json', 'tsconfig.json', 'src/a.ts']]);
+    expect(jobs.map((job) => job.facts.listing)).toStrictEqual([['package.json', 'tsconfig.json', 'src/a.ts']]);
     expect(result.tsconfig).toMatchObject({ outcome: 'rows', typescript: typescript.version, rows: { files: [{ root: 'root-1', config: 'tsconfig.json', path: 'src/a.ts' }] } });
   });
 
@@ -523,6 +523,14 @@ describe('runDataStage: the TypeScript resolve step', () => {
     const result = staged(await stage(broken, { demand: { ...RESOLVE_ONLY, tsconfig: true }, tsconfig: await tsconfigInput(broken) }));
     expect(result.tsconfig?.outcome).toBe('refused');
     expect(result.tsResolve).toStrictEqual({ outcome: 'refused', typescript: result.tsconfig?.typescript, refusal: result.tsconfig?.outcome === 'refused' ? result.tsconfig.refusal : undefined });
+  });
+
+  it('reports every demanded config on `reduces`: storeOff with no store, and empty maps when no step ran', async () => {
+    const off = staged(await stage(files, { demand: RESOLVE_ONLY, tsconfig: await tsconfigInput(files) }));
+    expect([...off.reduces.tsconfig]).toStrictEqual([['root-1:tsconfig.json', 'storeOff']]);
+    expect([...off.reduces.tsResolve]).toStrictEqual([['root-1:tsconfig.json', 'storeOff']]);
+    const none = staged(await stage(files));
+    expect([none.reduces.tsconfig.size, none.reduces.tsResolve.size]).toStrictEqual([0, 0]);
   });
 
   it('does not run when none of its relations is named', async () => {

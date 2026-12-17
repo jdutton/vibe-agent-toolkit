@@ -121,6 +121,18 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * `outputMapEntries` their entries; `modeStandIns` the stand-in source files created to ask
  * TypeScript a file's module-ness or a reference's resolution mode.
  *
+ * `resolve.ts.configsRecomputed` counts the demanded configs whose closure a run walked itself because
+ * no stored subject served it (equal to `reduce.tsResolve.recomputed.rootDependent` on a warm run).
+ *
+ * `reduce.<step>.*` counts the stored reduce, per step (`tsconfig`, `tsResolve`): `subjectsServed` the
+ * demanded subjects answered from the store; `subjectsRecomputed` those computed instead, one reason
+ * each: `recomputed.absent` (nothing stored), `recomputed.changed` (stored, inputs differ),
+ * `recomputed.rootDependent` (the answer depends on the root) or `recomputed.storeOff`; the four sum
+ * to `subjectsRecomputed`. `rootDependent.output`, `rootDependent.outsideQuestion` and
+ * `rootDependent.absoluteInWrite` split `recomputed.rootDependent` by its first reason and sum to it (the resolve step has no
+ * `outsideQuestion`: its outside questions are answered by rule and decide nothing);
+ * `callsValidated` the recorded calls re-checked against the tree before a stored subject served.
+ *
  * `checks.gate.rows.read` counts the tier rows the admission request reads for the checks overlap
  * gate, summed per member (resource-scanning-and-caching.md 3.7b).
  *
@@ -189,6 +201,26 @@ export const WORK_COUNTER_NAMES = [
   'resolve.ts.outputMapBuilds',
   'resolve.ts.outputMapEntries',
   'resolve.ts.modeStandIns',
+  'reduce.tsconfig.subjectsServed',
+  'reduce.tsconfig.subjectsRecomputed',
+  'reduce.tsconfig.recomputed.absent',
+  'reduce.tsconfig.recomputed.changed',
+  'reduce.tsconfig.recomputed.rootDependent',
+  'reduce.tsconfig.recomputed.storeOff',
+  'reduce.tsconfig.rootDependent.output',
+  'reduce.tsconfig.rootDependent.outsideQuestion',
+  'reduce.tsconfig.rootDependent.absoluteInWrite',
+  'reduce.tsconfig.callsValidated',
+  'reduce.tsResolve.subjectsServed',
+  'reduce.tsResolve.subjectsRecomputed',
+  'reduce.tsResolve.recomputed.absent',
+  'reduce.tsResolve.recomputed.changed',
+  'reduce.tsResolve.recomputed.rootDependent',
+  'reduce.tsResolve.recomputed.storeOff',
+  'reduce.tsResolve.rootDependent.output',
+  'reduce.tsResolve.rootDependent.absoluteInWrite',
+  'reduce.tsResolve.callsValidated',
+  'resolve.ts.configsRecomputed',
   'checks.gate.rows.read',
   'collection.matchers.compiled',
   'rowSet.extracted',

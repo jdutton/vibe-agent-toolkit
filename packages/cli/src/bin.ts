@@ -31,6 +31,11 @@ installLastResortExit();
 // The CLI is where the work happens, so its dump is the one the lab's `work`
 // facet requires; written at exit only while `VAT_WORK_COUNTERS` names a directory.
 installWorkCounterDump('cli');
+// The stored-reduce outcomes of every staged run, written at exit while `VAT_REDUCE_OUTCOMES` names a directory.
+// Loaded only then: the resources package is not on the startup path of `--version` or `--help`.
+if (process.env['VAT_REDUCE_OUTCOMES']) {
+  (await import('@vibe-agent-toolkit/resources')).installReduceOutcomesDump();
+}
 
 // Reported by hand rather than through the parsed `--debug` option because this
 // has to run before Commander parses anything — the same reason the verbose-help

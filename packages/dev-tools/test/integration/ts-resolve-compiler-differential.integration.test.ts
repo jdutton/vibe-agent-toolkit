@@ -16,12 +16,17 @@
  * Integration tier: it runs the built `vat` and the vendored compiler.
  */
 
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+
 import { canonicalPath, safePath } from '@vibe-agent-toolkit/utils';
-import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { atLeastTierTimeout, createTempDir, gitExecutable, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import type ts from 'typescript';
-import { beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 import { TS_RESOLVE_FILES } from '../../../cli/test/helpers/ts-resolve-rows.js';
+import { installLinksOf, resolveSideEdited } from '../../../resources/test/helpers/stored-reduce-corpus.js';
 import { TS_RESOLVE_LINKS } from '../../../resources/test/helpers/ts-resolve-corpus.js';
 import { portTempDirs } from '../check-port-differential.js';
 import {
@@ -254,3 +259,60 @@ describe('the resolved import graph agrees with the compiler: the fixture corpus
   });
 });
 
+
+/**
+ * The stored-reduce corpus (the resolve side of `packages/resources/test/helpers/stored-reduce-corpus.ts`) on a
+ * real tree: primed, then every resolve file-edit class applied at once and committed, then run warm against
+ * the prime. The warm relation must equal a cold run's over the same tree, and agree with the compiler.
+ * The edits with no disk form (links, member names, the case rule, limits) and the case-only rename are
+ * the in-process files' alone: no compiler can judge them.
+ */
+describe('the resolved import graph agrees with the compiler: the stored-reduce corpus, every file edit at once, served', () => {
+  const edits = resolveSideEdited();
+  const dirs = portTempDirs('vat-ts-oracle-stored-', edits.before, {});
+  const subject: { root: string; before?: RelationAnswer; warm?: RelationAnswer; cold?: RelationAnswer; oracle?: OracleAnswer; coldCache: string } = { root: '', coldCache: '' };
+  const held = (): { before: RelationAnswer; warm: RelationAnswer; cold: RelationAnswer; oracle: OracleAnswer } => {
+    const { before, warm, cold, oracle } = subject;
+    if (before === undefined || warm === undefined || cold === undefined || oracle === undefined) throw new Error('the suite did not set up');
+    return { before, warm, cold, oracle };
+  };
+
+  beforeAll(async () => {
+    writeInstallLinks(dirs.corpus, installLinksOf(edits.before));
+    subject.root = canonicalPath(dirs.corpus, dirs.corpus);
+    subject.coldCache = createTempDir('vat-ts-oracle-stored-cold-');
+    subject.before = await relationOf(dirs.corpus, dirs.cache);
+    for (const [relative, text] of Object.entries(edits.after)) {
+      const absolute = safePath.join(dirs.corpus, relative);
+      mkdirSyncReal(safePath.join(absolute, '..'), { recursive: true });
+      writeFileSync(absolute, text);
+    }
+    for (const args of [['add', '-A'], ['-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'edits']]) {
+      expect(spawnSync(gitExecutable(), ['-C', dirs.corpus, ...args], { encoding: 'utf-8' }).status, `git ${args.join(' ')}`).toBe(0);
+    }
+    subject.warm = await relationOf(dirs.corpus, dirs.cache);
+    subject.cold = await relationOf(dirs.corpus, subject.coldCache);
+    subject.oracle = oracleOf(loadOracleTypeScript(), { root: subject.root, inMemoryBuild: true }, subject.warm.configs);
+  }, atLeastTierTimeout(inject('tierTestTimeout'), 120_000));
+
+  afterAll(() => {
+    removeTempDir(subject.coldCache);
+  });
+
+  it('applied the edits: the relation moved, so serving had something to get wrong', () => {
+    expect(edits.applied.length).toBeGreaterThanOrEqual(10);
+    expect(held().warm.targets).not.toStrictEqual(held().before.targets);
+  });
+
+  it('serves the relation a cold run computes over the same tree', () => {
+    expect(held().warm).toStrictEqual(held().cold);
+  });
+
+  it('agrees with the compiler both ways', () => {
+    const { warm, oracle } = held();
+    const comparison = compareWithOracle(oracle, warm, subject.root);
+
+    expect(differences(comparison)).toStrictEqual(AGREEING);
+    expect(comparison.compared).toBeGreaterThan(0);
+  });
+});

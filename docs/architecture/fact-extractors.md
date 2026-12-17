@@ -30,6 +30,7 @@ onto it: an extractor instance is a map, a check or query is a SQL reduce, and a
 reduce whose output is a relation. Each part below is marked **Built** (on main) or **Planned** (the
 direction this record commits to, not yet true of the code). The order the planned parts are built
 in is in the [roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse-and-reduces-over-the-facts).
+A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduce-overview.md).
 
 ### Map: per-file facts from one parse
 
@@ -206,9 +207,9 @@ adopter maps.
   input, a digest of its name, its column names and the rows it delivered, never the map row keys
   alone, which a rename leaves unchanged while the delivered paths move. Planned.
 - **Stored reduce.** A derived relation computed from many files and stored per subject under the
-  digest of everything the computation observed. Planned; the first two are the TypeScript resolve
+  digest of everything the computation observed. Built for the TypeScript resolve
   step (`ts-resolve-step.ts`, subject: one demanded config) and the tsconfig step
-  (`tsconfig-step.ts`), and the third the package entry points: subject, one workspace package
+  (`tsconfig-step.ts`); planned for the package entry points: subject, one workspace package
   under one (conditions, `moduleResolution`) pair a demanded config uses, its `exports` and `bin`
   entries resolved to files; a `bin` value is a path into gitignored build output, mapped back to
   its source through the output map, with that lookup recorded.
@@ -234,12 +235,17 @@ adopter maps.
     every call answers the same, and recomputes only the subjects whose calls changed. Validation
     loads no TypeScript: it combines the stored output maps without it. Each value has one source on
     both paths: the TypeScript version comes from the exact version the vendored copy is built from
-    (`resources`' `devDependencies.typescript`), never by evaluating the module, and the case rule from VAT's probe, run once per analysis root and
+    (`resources`' `devDependencies.typescript`), never by evaluating the module, and the case rule from VAT's probe (`foldsCase`, `utils`), run once per analysis root and
     recorded as a call of each subject under it, on compute and on validation alike. The probe can
     differ from the real-`tsc` oracle, which probes its own install path, when the analysis root and
-    the install sit on volumes with different case rules. Both change today's compute, which reads
-    `typescript.version` and `typescript.sys.useCaseSensitiveFileNames` (`ts-resolve-step.ts`,
-    `tsconfig-parse.ts`).
+    the install sit on volumes with different case rules.
+  - **A fixed synthetic root.** TypeScript sees one root, `/vat/vat-root`, on every machine; the real
+    root is a prefix the host strips at its edge, so no real path reaches a subject, its calls or its
+    rows. A path inside the real root is spelled under the synthetic one; every document and row is
+    scanned for a root-dependent place before it is written, and a subject that fails the scan is
+    recomputed each run and counted, never stored. Output maps are per root: an output of one root
+    is absent in another. Where the synthetic root differs from the real one is listed under
+    [limits](#limits-of-the-synthetic-root).
   - **What persists.** Per subject: its rows, with no `root` column (like a map's rows, the copy
     joins the run's root id in; today every derived row carries it, a digest of the absolute real
     root, `rootIdFor` in `identity.ts`), and the refusals its recorded calls determine (a
@@ -312,6 +318,30 @@ rather than recomputed, the unresolved import's subject included, and the subjec
 the outside path recomputes. For maps the same differential runs over edits to map inputs,
 parameters, code and parser maps. The red cases each build must fail on are named in its build spec.
 
+### Limits of the synthetic root
+
+Fixing the root `/vat/vat-root` buys one answer on every machine and costs these differences from
+`tsc` at the real root, each a named exclusion in the path sweep
+(`synthetic-paths-sweep.integration.test.ts`) that compares every helper against real `tsc`:
+
+- An import, `extends`, reference or option that spells the real root's own location stays
+  unresolved where `tsc` resolves it (`../<the root's directory name>/src/x.js`, or an absolute path
+  into the root): VAT sees a path outside the root and answers it absent.
+- A root inside a `node_modules` directory is no longer treated as external library code.
+- An output of one root that lies inside another root is absent in the other.
+- An output file outside the root is absent, so an import `tsc` redirects through it to its source
+  (an `outDir` of `../dist`) is `unresolved` in VAT.
+- A real absolute path spelled `/vat/vat-root/...` is read as inside the root.
+- A climb that re-enters through a directory named `vat-root` (`VAT-ROOT` on a case-folding root)
+  reads the root's own file where `tsc` reads the outside one.
+- Backslashes are separators everywhere, as for `tsc`.
+- Case folding comes from a probe of the root, which answers "folds" when the OS refuses the stat,
+  when the root path holds no cased segment to probe, or when the file system reports inode 0.
+
+Questions outside the root are answered by rule in the resolve step, so they never make a resolve
+subject root-dependent; the tsconfig step still refuses an `include`, `files` or `extends` that
+leaves the root.
+
 ### Demand: nothing runs that no reduce names
 
 Demand flows backward from the reduces a run declares. A SQL reduce demands the relations it names,
@@ -322,22 +352,23 @@ relation, and a consumer map demands its parser map. One that nobody names never
 and writes nothing. Built for the built-in instances and resolve steps (`rowSetDemandOf`,
 `data-stage.ts`): an instance no statement demands is neither routed nor extracted, a run that names
 only `data__*` relations loads no TypeScript, and a run that names no row-set relation reads, decodes,
-extracts and writes no row set (the `rowSet.*` work counters stay zero). Planned: the same rule for
-adopter maps, code reduces and stored reduces, each held by work counters.
+extracts and writes no row set (the `rowSet.*` work counters stay zero). Built for stored reduces, held by the `reduce.*` work counters; planned: the same rule for
+adopter maps and code reduces.
 
 ### The store and the run database
 
 - **The store** is one SQLite file in the cache directory, holding one tier per kind of fact: the
   blob tier (per-file markdown facts, the harness tables among them as partitioned tables), the
   row-set tier (per-file map tables), and the extents; the blob and row-set tiers each have their own
-  ledger, budget and eviction. Built. Planned: a stored-reduce tier beside them, immutable per key
-  and evicted by its own ledger like the row-set tier, its shape covered by the store's shape digest;
-  adopter map tables are keyed by their own declaration digests instead (the map section above).
+  ledger, budget and eviction. Built, with a stored-reduce tier beside them (`reduce_keys`), immutable per key
+  and evicted by its own ledger and budget (`DEFAULT_REDUCE_TIER_BUDGET_BYTES`, `projection-sqlite`), its shape covered by the store's shape digest;
+  a run that finds its reduce rows evicted before the copy retries once with the tier off, never refused.
+  Planned: adopter map tables, keyed by their own declaration digests instead (the map section above).
 - **The run database** is in memory and rebuilt every run with only the relations the run's
   statements name. Map tables reach it by a copy inside SQLite: the store is attached read-only and
   each named table is filled by `INSERT ... SELECT` for this tree's keys (`copyStoredRelation`,
   `run-database.ts`). Built. Derived relations are computed into it every run that names them.
-  Built; planned: served from the stored-reduce tier.
+  Built, and the tsconfig and resolve relations are served from the stored-reduce tier.
 - **SQL over map output, cheapest first.** A copy (built for the row-set tables,
   `copyStoredRelation`; the prototype's copy of stored resolved rows is in the
   [evidence](#evidence-stored-resolution-on-an-adopter-monorepo)); a no-copy mount of views
@@ -357,7 +388,7 @@ calls.
 | Grain | Key | Holds | Who builds it |
 |---|---|---|---|
 | Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built for the built-in instances; planned for adopter maps |
-| Per-subject stored reduce | the recorded calls of one subject over git content | derived relations: the resolved import graph, the tsconfig relations, package entry points | VAT: planned |
+| Per-subject stored reduce | the recorded calls of one subject over git content | derived relations: the resolved import graph, the tsconfig relations, package entry points | VAT: built for the import graph and the tsconfig relations; planned for package entry points |
 | Per-program checker memo | the recorded calls of one type-checked program's host, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
 | Whole-computation memo | the recorded read set of a whole run (modules loaded plus every read) | guards that run code | the adopter, with VAT's recorder as a library |
 
@@ -391,6 +422,17 @@ so the lab re-measures it when the tier is built):
   row-set tables are.
 - **Size.** The prototype's store was 53.6 MB, of which 21.5 MB was read sets stored as crude text.
 - **No-use tax.** With no statement naming the graph, no resolve counter ran and nothing was written.
+
+The built tier was measured on a large pnpm/turbo adopter monorepo with 401 demanded configs, warm,
+five interleaved rounds (stop point of the stored-reduce build). Every config was served in both
+steps and every row equalled a cold run's. A warm `ts_import_targets` count query ran 2.46 s over
+the floor (the same run naming no graph), against 12.52 s over it before the tier. Edit cost and store size are
+measured separately; this record holds the stop-point figure only.
+
+The reduce tier's size was measured by replaying 50 consecutive adopter commits against one carried
+store: the tier held 1,220 stored answers totalling 189 MB (logical bytes) and nothing was evicted,
+while one commit's live set was about 50 MB. The tier's default budget of 256 MB is set from that
+replay: it keeps the 50 commits with headroom, and a run needs the live set only.
 
 ### What VAT deliberately does not do
 
@@ -454,7 +496,7 @@ identical answers, or one of them refuses, at any analysis root and on any machi
 store, within every bound the [hazard register](./fact-extractors-hazard-register.md) accepts,
 among them one VAT build (the cache namespace) and one runtime (the runtime-tuple row). *Fails:* the cache moves the answer, or a stored answer depends on where the
 root sits. *Enforcer:* a differential run over a corpus, with seeded mutations; for stored answers,
-structural, per [Soundness](#soundness-a-served-answer-equals-a-cold-recompute) (planned).
+structural, per [Soundness](#soundness-a-served-answer-equals-a-cold-recompute) (built for the tsconfig and resolve subjects).
 
 **I1. Honest answers.** A query or check answers only from facts current for the tree it names, never
 another tree or root, or refuses with a code. Absent facts are never read as zero or empty, except
@@ -527,7 +569,7 @@ file not routed as `ts`, so its absence comes from the handle), the vendored Typ
 version), the tsconfig step's parsed configs and the workspace link table built from the workspace step's rows, and the
 run's one git snapshot through the membership function. It reads no disk input: its host is a virtual isolated install
 built from that listing, the link table and the output map.
-*Amended 2026-11-28 (planned):* a stored reduce is pure over its recorded calls: its stored output may be served
+*Amended 2026-11-28 (built for the tsconfig and resolve subjects):* a stored reduce is pure over its recorded calls: its stored output may be served
 for any tree on which every recorded call answers the same, under
 [soundness](#soundness-a-served-answer-equals-a-cold-recompute) (I0). An adopter map is a pure function of (its kind's
 tree, or the bytes for `bytes`; its parameters, stated or resolved from a relation; its code; and, for a consumer
@@ -542,9 +584,8 @@ and recursion outcomes, and a parse worker's death, stay per run. A success repl
 served under a limit tighter than its own. *Fails:* a timeout on a loaded box
 becomes a permanent blank. *Enforcer:* a kill mid-write leaves no partial row set; a seeded per-run
 timeout leaves no stored outcome; a seeded success replaces a stored failure.
-*Amended 2026-11-28 (planned):* a stored reduce persists, per subject, its rows and the refusals its recorded calls
-determine, never a per-run refusal; today one refusal refuses the whole relation (`ts-resolve-step.ts:241`), and a
-served stored refusal still does.
+*Amended 2026-11-28 (built for the tsconfig and resolve subjects):* a stored reduce persists, per subject, its rows and the refusals its recorded calls
+determine, never a per-run refusal; one stored refusal refuses the whole relation, as a computed one does.
 
 **I7. One consistent view per answer.** No concurrency hazard makes a run read stored facts as absent or
 mixed; each is a [register](./fact-extractors-hazard-register.md) row. *Fails:* parallel checks answer from half of two states.
@@ -560,9 +601,10 @@ it: in the parse worker for the `tsconfig_*` family's config parse (which a reso
 demands), and on the main thread only for the resolved import graph (`ts_import_targets`, `ts_program_files`,
 `ts_import_conditions`), where it runs resolution and the parse of stand-ins built from a closed template set, never a
 document's bytes (`module-load-budget.integration.test.ts`, `ts-thread-hook.integration.test.ts`).
-*Amended 2026-11-28 (planned):* adopter maps and code reduces load the same way, only because config names
-them, and only when a declared reduce demands them. A stored reduce served whole from the store loads
-no TypeScript, validation included; only a subject whose recorded calls changed does.
+*Amended 2026-11-28:* a stored reduce served whole from the store loads no TypeScript, validation
+included; only a subject whose recorded calls changed does (built, `module-load-budget.integration.test.ts`).
+Planned: adopter maps and code reduces load the same way, only because config names
+them, and only when a declared reduce demands them.
 
 **I10. The warm path is bounded by the change, plus the rows the statements read.** A warm unchanged run
 extracts only pairs with no stored outcome servable under its limit (each counted and named) and writes only the lease
@@ -572,10 +614,9 @@ cost not scaling with the change, decoding a row outside the answer included, is
 counters, store writes included; for uncounted sites, the lab's N vs 2N relative-time scaling of the
 warm unchanged path against an interleaved control, per phase: time growing with N beyond its own counter's slope is red
 (seed: an uncounted loop inside the extent phase).
-*Amended 2026-11-28 (planned):* the derived relations a statement names (the tsconfig relations and the resolved
-import graph) are recomputed whole on every run today, an accepted, counted register row. As stored reduces they come
+*Amended 2026-11-28 (built for the tsconfig relations and the resolved import graph):* as stored reduces they come
 under this invariant: a warm run validates every stored subject's recorded calls and recomputes only the subjects whose calls changed,
-and a run that names none of them validates nothing.
+and a run that names none of them validates nothing. The cost is the [register](./fact-extractors-hazard-register.md) row on validating recorded calls.
 
 **I11. One contract.** Every parser, built-in or plugin, reaches the store only through the extractor
 contract; the old path is deleted (rejected: a markdown path beside it). *Fails:* a second path the

@@ -49,6 +49,7 @@ import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { CollectionConfig } from '../src/schemas/project-config.js';
 
 import { noDatabaseFile } from './fake-fact-store.js';
+import { NO_REDUCES } from './helpers/no-reduces.js';
 import { inOwnRun } from './helpers/population-run.js';
 import { setupTempCorpus } from './helpers/temp-corpus.js';
 
@@ -131,6 +132,10 @@ class KeyRecordingStore implements FactStore {
   writeRowSets(): never {
     throw new Error('no arm writes the row-set tier');
   }
+
+  readonly readReduces = NO_REDUCES.readReduces;
+  readonly writeReduces = NO_REDUCES.writeReduces;
+  readonly readReducedRows = NO_REDUCES.readReducedRows;
 
   async readBlobFacts(_contentKeys: readonly string[]): Promise<BlobFactsRead<BlobScopedTableName>> {
     if (!this.servesBlobTier) {

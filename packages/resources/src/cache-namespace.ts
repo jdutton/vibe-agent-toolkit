@@ -67,13 +67,26 @@ import { vatCacheRoot } from './cache-root.js';
 /** Resolved once: the version does not change mid-process. */
 let cached: string | undefined;
 
+/** Read once: `null` when no candidate manifest exists. */
+let manifest: Readonly<Record<string, unknown>> | null | undefined;
+
 /**
- * Read this package's version from its own manifest.
+ * This package's own manifest: the first candidate beside `src/` or `dist/` that carries a version.
+ * The one place VAT reads its own `package.json`, for the cache namespace and the vendored
+ * TypeScript version alike.
  *
- * Read at runtime rather than compiled in: a constant would have to be
- * maintained by hand, and the version is already written down.
+ * Read at runtime rather than compiled in: a constant would have to be maintained by hand, and the
+ * manifest is already written down.
+ *
+ * @returns The parsed manifest, or `undefined` when neither candidate exists
+ * @throws {Error} If a candidate exists but cannot be read or is not JSON: our own install is broken
  */
-function readVersion(moduleDir: string): string {
+export function ownManifest(): Readonly<Record<string, unknown>> | undefined {
+  manifest ??= readOwnManifest(safePath.join(resolveFromImportMeta(import.meta.url), '..'));
+  return manifest ?? undefined;
+}
+
+function readOwnManifest(moduleDir: string): Readonly<Record<string, unknown>> | null {
   for (const relative of ['../package.json', '../../package.json']) {
     try {
       const manifestPath = safePath.join(moduleDir, relative);
@@ -83,7 +96,7 @@ function readVersion(moduleDir: string): string {
       const parsed: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'));
       if (typeof parsed === 'object' && parsed !== null) {
         const version = (parsed as { version?: unknown }).version;
-        if (typeof version === 'string' && version !== '') return version;
+        if (typeof version === 'string' && version !== '') return parsed as Record<string, unknown>;
       }
     } catch (error) {
       // No manifest at this candidate: try the next. A package with no
@@ -94,7 +107,12 @@ function readVersion(moduleDir: string): string {
       if (!isPathAbsentError(error)) throw error;
     }
   }
-  return 'unknown';
+  return null;
+}
+
+function readVersion(): string {
+  const version = ownManifest()?.['version'];
+  return typeof version === 'string' ? version : 'unknown';
 }
 
 /**
@@ -108,7 +126,7 @@ function readVersion(moduleDir: string): string {
  * ```
  */
 export function vatCacheNamespace(): string {
-  cached ??= readVersion(safePath.join(resolveFromImportMeta(import.meta.url), '..'));
+  cached ??= readVersion();
   return cached;
 }
 

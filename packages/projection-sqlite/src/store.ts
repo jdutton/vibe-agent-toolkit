@@ -130,13 +130,21 @@ import {
   type RowSetRows,
   type RowSetTableEntry,
   type RowSetTableName,
+  type ReduceCandidate,
+  type ReduceSubjectId,
+  type ReduceWrite,
+  type RootlessRows,
   type RowSetWrite,
+  type StoredReduceSpec,
   type StoreAttachTarget,
   STORE_BOOKKEEPING_TABLES,
+  StoredRowsEvictedError,
   compareRowSetIds,
   parseContentKey,
   rowSetIdOf,
+  reduceSubjectText,
   rowSetIdText,
+  storedReduceSpecs,
   storedRowBytes,
   projectionColumnTypes,
   projectionStoreDirectoryName,
@@ -151,6 +159,10 @@ import {
   BLOB_KEYS_TABLE,
   BLOB_KEY_COLUMN,
   EXTENTS_TABLE,
+  REDUCE_DOCUMENTS_TABLE,
+  REDUCE_KEYS_TABLE,
+  REDUCE_LEDGER_KEY_COLUMN,
+  REDUCE_LOOKUP_COLUMNS,
   ROW_SET_KEYS_TABLE,
   ROW_SET_KEY_COLUMNS,
   TIER_BYTES_COLUMN,
@@ -159,8 +171,10 @@ import {
   type StoredTableSpec,
   allSpecs,
   blobKeyColumn,
+  createBookkeepingIndexSql,
   createBookkeepingTableSql,
   createRowSetTableSql,
+  createStoredReduceTableSql,
   createTableSql,
   deleteBlobFactsSql,
   deleteBlobPartitionSql,
@@ -168,7 +182,9 @@ import {
   deleteExtentSql,
   deleteRowByKeySql,
   deleteRowSetSql,
+  deleteStoredReduceSql,
   insertRowSetSql,
+  insertStoredReduceSql,
   insertSql,
   rowSetSpecs,
   selectBlobFactsSql,
@@ -177,6 +193,7 @@ import {
   selectBlobPartitionSql,
   selectExtentSql,
   selectRowSetSql,
+  selectStoredReduceSql,
   tierPastBudgetSql,
 } from './schema-sql.js';
 import { readOnlyDatabaseUri } from './sqlite-uri.js';
@@ -289,6 +306,17 @@ export const DEFAULT_BLOB_TIER_BUDGET_BYTES = 190_000_000;
  */
 export const DEFAULT_ROW_SET_TIER_BUDGET_BYTES = 190_000_000;
 
+/**
+ * The reduce tier's budget in logical bytes (`storedRowBytes` over a stored answer's rows, calls
+ * and document, recorded in `reduce_keys.bytes`), as the CLI opens the store. The figure is sized
+ * from the replay in the "Evidence: stored resolution on an adopter monorepo" section of
+ * `docs/architecture/fact-extractors.md`: it holds the 50 commits measured there with headroom
+ * for more history and for the adopter's growth, and needs only the live set (a small fraction of
+ * it) to serve a run. A THIRD budget on top of the other two tiers', global and independent: a
+ * large reduce corpus evicts stored answers, never blob facts or row sets, and the reverse.
+ */
+export const DEFAULT_REDUCE_TIER_BUDGET_BYTES = 256_000_000;
+
 /** The code of the error {@link openSqliteFactStore} throws for a budget that is not a positive finite number. */
 export const PROJECTION_STORE_BUDGET_INVALID_CODE = 'PROJECTION_STORE_BUDGET_INVALID';
 
@@ -356,6 +384,13 @@ export interface SqliteStoreOptions {
    * Global, and independent of {@link SqliteStoreOptions.blobTierBudgetBytes}.
    */
   readonly rowSetTierBudgetBytes: number;
+  /**
+   * The reduce tier's budget, in the same logical bytes, over its own ledger (`reduce_keys`): a
+   * write keeps the newest stored answers that fit and evicts the rest, never one the write holds.
+   * Defaults to {@link DEFAULT_REDUCE_TIER_BUDGET_BYTES}; a budget that is not a positive finite
+   * number is refused with {@link PROJECTION_STORE_BUDGET_INVALID_CODE}.
+   */
+  readonly reduceTierBudgetBytes?: number;
 }
 
 /**
@@ -450,6 +485,7 @@ interface TablePlan {
 export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
   requireBudget('blob tier', options.blobTierBudgetBytes);
   requireBudget('row-set tier', options.rowSetTierBudgetBytes);
+  if (options.reduceTierBudgetBytes !== undefined) requireBudget('reduce tier', options.reduceTierBudgetBytes);
   // The default directory is under the persistable cache root: tag that root
   // (once per process) so `vat cache clear`/`prune` can recognise it as VAT's.
   if (options.directory === undefined) markVatCacheRoot();
@@ -507,6 +543,7 @@ function openStoreAt(databasePath: string, options: SqliteStoreOptions): FactSto
       roots: Math.max(1, Math.trunc(options.retainedRoots ?? DEFAULT_RETAINED_ROOTS)),
       blobTierBudgetBytes: options.blobTierBudgetBytes,
       rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
+      reduceTierBudgetBytes: options.reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
     });
     const busyTimeoutMs = options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
     return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs });
@@ -976,12 +1013,16 @@ function createSchema(database: DatabaseSync): void {
   // never meets a table of another shape.
   for (const table of Object.values(STORE_BOOKKEEPING_TABLES)) {
     database.exec(createBookkeepingTableSql(table));
+    for (const statement of createBookkeepingIndexSql(table)) database.exec(statement);
   }
   for (const spec of allSpecs()) {
     database.exec(createTableSql(spec));
   }
   for (const spec of rowSetSpecs()) {
     database.exec(createRowSetTableSql(spec));
+  }
+  for (const spec of storedReduceSpecs()) {
+    database.exec(createStoredReduceTableSql(spec));
   }
 }
 
@@ -994,6 +1035,7 @@ interface Retention {
   readonly roots: number;
   readonly blobTierBudgetBytes: number;
   readonly rowSetTierBudgetBytes: number;
+  readonly reduceTierBudgetBytes: number;
 }
 
 /**
@@ -1014,6 +1056,19 @@ interface StoreTier {
 interface RowSetPlan {
   readonly spec: RowSetTableEntry;
   /** Each declared column paired with what it holds, in registry order. */
+  readonly columns: RowColumns;
+  readonly insert: StatementSync;
+  readonly select: StatementSync;
+  readonly remove: StatementSync;
+}
+
+/**
+ * One stored reduce relation's prepared statements, each binding one stored answer by its
+ * `reduceKey`.
+ */
+interface ReducePlan {
+  readonly spec: StoredReduceSpec;
+  /** `reduceKey` and `rowOrdinal` are not here: the columns of the relation's own rows, in order. */
   readonly columns: RowColumns;
   readonly insert: StatementSync;
   readonly select: StatementSync;
@@ -1062,6 +1117,20 @@ interface StoreTables {
   readonly rowSetPresent: StatementSync;
   readonly forgetRowSet: StatementSync;
   readonly rowSetTier: StoreTier;
+  /** The stored reduce relations' statements, in {@link STORED_REDUCE_RELATIONS} order. */
+  readonly reducePlans: readonly ReducePlan[];
+  /**
+   * The reduce tier's statements: the ledger row by key, its re-stamp (every column kept, a new
+   * stamp, a new `rowid`), the document insert, the candidates of one subject and the forgets.
+   */
+  readonly recordReduceKey: StatementSync;
+  readonly restampReduceKey: StatementSync;
+  readonly reduceKeyPresent: StatementSync;
+  readonly insertReduceDocument: StatementSync;
+  readonly reduceCandidates: StatementSync;
+  readonly forgetReduceKey: StatementSync;
+  readonly forgetReduceDocument: StatementSync;
+  readonly reduceTier: StoreTier;
   /** Blob-fact statements memoized by table and placeholder count — see {@link TablePlan}. */
   readonly blobStatements: Map<string, StatementSync>;
   readonly retention: Retention;
@@ -1171,9 +1240,57 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
       identity: ROW_SET_KEY_COLUMNS,
       budgetBytes: retention.rowSetTierBudgetBytes,
     },
+    reducePlans: storedReduceSpecs().map((spec) => ({
+      spec,
+      columns: projectionColumnTypes(spec),
+      insert: database.prepare(insertStoredReduceSql(spec)),
+      select: database.prepare(selectStoredReduceSql(spec)),
+      remove: database.prepare(deleteStoredReduceSql(spec)),
+    })),
+    recordReduceKey: database.prepare(`${RECORD_REDUCE_KEY_SQL} VALUES (?, ?, ?, ?, ?, ?)`),
+    // The select reads the row the `REPLACE` is about to delete, as `restampBlobKey`'s sub-select does.
+    restampReduceKey: database.prepare(
+      `${RECORD_REDUCE_KEY_SQL} SELECT ${REDUCE_KEY_LIST}, ${REDUCE_LOOKUP_LIST}, ?, ${quoteIdentifier(TIER_BYTES_COLUMN)}`
+      + ` FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`,
+    ),
+    reduceKeyPresent: database.prepare(`SELECT 1 FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
+    insertReduceDocument: database.prepare(
+      `INSERT INTO ${quoteIdentifier(REDUCE_DOCUMENTS_TABLE)} (${REDUCE_KEY_LIST}, "calls", "document") VALUES (?, ?, ?)`,
+    ),
+    // Newest first by `writtenAt`, then `rowid` (the stamp has millisecond resolution, so two writes
+    // inside one millisecond are ordinary), as the other ledgers order.
+    reduceCandidates: database.prepare(
+      `SELECT k.${REDUCE_KEY_LIST} AS "key", d."calls" AS "calls", d."document" AS "document"`
+      + ` FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} AS k JOIN ${quoteIdentifier(REDUCE_DOCUMENTS_TABLE)} AS d ON d.${REDUCE_KEY_LIST} = k.${REDUCE_KEY_LIST}`
+      + ` WHERE ${REDUCE_LOOKUP_PREDICATE}`
+      + ` ORDER BY k.${quoteIdentifier(WRITTEN_AT_COLUMN)} DESC, k."rowid" DESC LIMIT ?`,
+    ),
+    forgetReduceKey: database.prepare(`DELETE FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
+    forgetReduceDocument: database.prepare(`DELETE FROM ${quoteIdentifier(REDUCE_DOCUMENTS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
+    reduceTier: {
+      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.reduceKeys, [REDUCE_LEDGER_KEY_COLUMN])),
+      identity: [REDUCE_LEDGER_KEY_COLUMN],
+      budgetBytes: retention.reduceTierBudgetBytes,
+    },
     blobStatements: new Map<string, StatementSync>(),
   };
 }
+
+/** The reduce ledger's key column, quoted. */
+const REDUCE_KEY_LIST = quoteIdentifier(REDUCE_LEDGER_KEY_COLUMN);
+
+/** The candidate lookup's predicate: each lookup column of the ledger row `k` equals a parameter. */
+const REDUCE_LOOKUP_PREDICATE = REDUCE_LOOKUP_COLUMNS.map((column) => 'k.' + quoteIdentifier(column) + ' = ?').join(' AND ');
+
+/** The reduce ledger's three lookup columns, quoted, in ledger order. */
+const REDUCE_LOOKUP_LIST = REDUCE_LOOKUP_COLUMNS.map((column) => quoteIdentifier(column)).join(', ');
+
+/** One stored answer's ledger or document row by key. */
+const REDUCE_KEY_PREDICATE = `${REDUCE_KEY_LIST} = ?`;
+
+/** The ledger insert both reduce statements share: every column, in declaration order. */
+const RECORD_REDUCE_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(REDUCE_KEYS_TABLE)}`
+  + ` (${[REDUCE_LEDGER_KEY_COLUMN, ...REDUCE_LOOKUP_COLUMNS, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => quoteIdentifier(column)).join(', ')})`;
 
 /** The ledger insert both blob-key statements share; the caller appends the `VALUES`. */
 const RECORD_BLOB_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(BLOB_KEYS_TABLE)}`
@@ -1548,6 +1665,173 @@ function readRowSetRows<Table extends RowSetTableName>(
     }
   });
   return { rows: result as unknown as Pick<RowSetRows, Table>, present, decoded, slots };
+}
+
+/**
+ * What a test may hang on {@link writeReducesIn}: `afterRows` runs inside the write transaction,
+ * after one answer's `stored_*` inserts and before its ledger row. Only `testing.ts` passes any.
+ */
+interface ReduceWriteHooks {
+  readonly afterRows?: () => void;
+}
+
+/**
+ * The reduce plans of one reduce, by relation name.
+ *
+ * @param tables - The connection's statements
+ * @param reduce - The reduce
+ * @returns Its relations' plans
+ */
+function reducePlansOf(tables: StoreTables, reduce: ReduceSubjectId['reduce']): ReadonlyMap<string, ReducePlan> {
+  return new Map(tables.reducePlans.filter((plan) => plan.spec.reduce === reduce).map((plan) => [plan.spec.relation, plan] as const));
+}
+
+/**
+ * File one answer's rows, measuring each as it is bound.
+ *
+ * @param tables - The connection's statements
+ * @param write - The answer
+ * @returns How many rows it inserted, and their `storedRowBytes`
+ * @throws TypeError When the write names a relation its reduce does not store
+ */
+function insertReduceRows(tables: StoreTables, write: ReduceWrite): { rows: number; bytes: number } {
+  const plans = reducePlansOf(tables, write.reduce);
+  for (const relation of Object.keys(write.rows)) {
+    if (!plans.has(relation)) throw new TypeError(`the ${write.reduce} reduce stores no relation named "${relation}"`);
+  }
+  let rows = 0;
+  let bytes = 0;
+  for (const [relation, plan] of plans) {
+    for (const [ordinal, row] of (write.rows[relation] ?? []).entries()) {
+      const values = encodeRow(plan.columns, row);
+      plan.insert.run(write.key, ordinal, ...values);
+      bytes += storedRowBytes(values);
+      rows += 1;
+    }
+  }
+  return { rows, bytes };
+}
+
+/**
+ * Delete some stored answers: their rows in every relation, their documents and their ledger rows.
+ * What an eviction reclaims and {@link evictReduceForTest} removes.
+ *
+ * @param tables - The connection's statements
+ * @param keys - The answers' keys
+ */
+function forgetReduces(tables: StoreTables, keys: readonly string[]): void {
+  for (const key of keys) {
+    for (const plan of tables.reducePlans) plan.remove.run(key);
+    tables.forgetReduceDocument.run(key);
+    tables.forgetReduceKey.run(key);
+  }
+}
+
+/**
+ * Write reduce answers: the writer behind `FactStore.writeReduces`. Inside one `BEGIN IMMEDIATE`
+ * transaction, in write order:
+ *
+ * 1. an answer whose key the ledger holds is the same answer: it inserts nothing and is re-stamped;
+ * 2. any other has its rows inserted into every relation it carries (`rowOrdinal` the row's index),
+ *    then, in the same transaction, its document and its ledger row, with the `storedRowBytes` of
+ *    its rows, calls and document;
+ * 3. every key in `held` still in the ledger is re-stamped, after the inserts;
+ * 4. the tier is evicted past its budget, never a key the write carries or holds.
+ *
+ * Rows, document and ledger row commit together or not at all, so a killed writer leaves no
+ * partial answer for a reader to find.
+ *
+ * @param tables - The connection's statements
+ * @param writes - The answers
+ * @param held - Keys the run holds
+ * @param hooks - Test hooks; the port passes none
+ * @returns How many rows it inserted
+ */
+function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], held: readonly string[], hooks: ReduceWriteHooks = {}): number {
+  if (writes.length === 0 && held.length === 0) return 0;
+  let written = 0;
+  let evicted = 0;
+  inTransaction(tables.database, () => {
+    const writtenAt = new Date().toISOString();
+    for (const write of writes) {
+      if (tables.reduceKeyPresent.get(write.key) !== undefined) {
+        tables.restampReduceKey.run(writtenAt, write.key);
+        continue;
+      }
+      const inserted = insertReduceRows(tables, write);
+      hooks.afterRows?.();
+      tables.insertReduceDocument.run(write.key, write.calls, write.document);
+      const bytes = inserted.bytes + storedRowBytes([write.calls, write.document]);
+      tables.recordReduceKey.run(write.key, write.reduce, write.subject, write.anchor, writtenAt, bytes);
+      written += inserted.rows;
+    }
+    for (const key of held) {
+      if (tables.reduceKeyPresent.get(key) !== undefined) tables.restampReduceKey.run(writtenAt, key);
+    }
+    const holding = [...new Set([...writes.map((write) => write.key), ...held])];
+    evicted = evictPastBudget(tables.reduceTier, holding.map((key) => [key]), (victims) => {
+      forgetReduces(tables, victims.map(([key]) => String(key)));
+    });
+  });
+  if (written > 0) countWrite(written);
+  if (evicted > 0) tables.database.exec(INCREMENTAL_VACUUM_SQL);
+  return written;
+}
+
+/**
+ * The candidates of some subjects: the reader behind `FactStore.readReduces`. One read transaction,
+ * so a candidate's calls and document are of the ledger row beside them.
+ *
+ * @param tables - The connection's statements
+ * @param subjects - The subjects
+ * @param limit - The most candidates per subject
+ * @returns The candidates, by {@link reduceSubjectText}; a subject with none is absent
+ */
+function readReduceCandidates(tables: StoreTables, subjects: readonly ReduceSubjectId[], limit: number): Map<string, readonly ReduceCandidate[]> {
+  const answer = new Map<string, readonly ReduceCandidate[]>();
+  inReadTransaction(tables.database, () => {
+    for (const subject of subjects) {
+      const text = reduceSubjectText(subject);
+      if (answer.has(text)) continue;
+      const raw = tables.reduceCandidates.all(subject.reduce, subject.subject, subject.anchor, limit);
+      if (raw.length === 0) continue;
+      answer.set(text, raw.map((row): ReduceCandidate => ({ key: String(row['key']), calls: String(row['calls']), document: String(row['document']) })));
+    }
+  });
+  return answer;
+}
+
+/**
+ * One relation's stored rows of some answers: the reader behind `FactStore.readReducedRows`. One
+ * read transaction, each key's presence its ledger row, so no key is read once evicted.
+ *
+ * @param tables - The connection's statements
+ * @param keys - The answers' keys
+ * @param relation - The derived relation
+ * @returns Each key's rows of the relation, in stored order
+ * @throws TypeError When no reduce stores `relation`
+ * @throws StoredRowsEvictedError Of the reduce tier, naming every key the ledger does not hold
+ */
+function readReduceRows(tables: StoreTables, keys: readonly string[], relation: string): Map<string, RootlessRows<string>> {
+  const plan = tables.reducePlans.find((candidate) => candidate.spec.relation === relation);
+  if (plan === undefined) throw new TypeError(`no reduce stores a relation named "${relation}"`);
+  const answer = new Map<string, RootlessRows<string>>();
+  const missing: string[] = [];
+  inReadTransaction(tables.database, () => {
+    for (const key of new Set(keys)) {
+      if (tables.reduceKeyPresent.get(key) === undefined) {
+        missing.push(key);
+        continue;
+      }
+      const raw = plan.select.all(key);
+      // One at a time, never spread: a spread of a large read overflows the stack.
+      const rows: Record<string, unknown>[] = [];
+      for (const row of decodeRows(plan, raw)) rows.push(row);
+      answer.set(key, { [relation]: rows });
+    }
+  });
+  if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'reduce', relation, keys: missing });
+  return answer;
 }
 
 /**
@@ -2182,6 +2466,39 @@ export function evictRowSetForTest(store: FactStore, id: RowSetId): void {
 }
 
 /**
+ * Evict one stored reduce answer from a SQLite fact store, as the reduce budget would: its rows in
+ * every relation, its document and its ledger row, in one transaction. A test seam, deliberately
+ * not a {@link FactStore} member.
+ *
+ * @param store - A store {@link openSqliteFactStore} opened
+ * @param key - The answer's key
+ * @throws TypeError When `store` is not a SQLite fact store
+ * @throws Error When the store has been closed
+ */
+export function evictReduceForTest(store: FactStore, key: string): void {
+  if (!(store instanceof SqliteFactStore)) throw new TypeError('evictReduceForTest evicts from a SQLite fact store only');
+  const tables = tablesOfStore(store);
+  inTransaction(tables.database, () => {
+    forgetReduces(tables, [key]);
+  });
+}
+
+/**
+ * {@link FactStore.writeReduces} with a hook inside the write transaction, holding no key: how a
+ * test lands a kill after one answer's rows and before its ledger row. A test seam.
+ *
+ * @param store - A store {@link openSqliteFactStore} opened
+ * @param writes - The answers
+ * @param hooks - What to run inside the transaction
+ * @throws TypeError When `store` is not a SQLite fact store
+ * @throws Error When the store has been closed
+ */
+export function writeReducesForTest(store: FactStore, writes: readonly ReduceWrite[], hooks: ReduceWriteHooks): void {
+  if (!(store instanceof SqliteFactStore)) throw new TypeError('writeReducesForTest writes to a SQLite fact store only');
+  writeReducesIn(tablesOfStore(store), writes, [], hooks);
+}
+
+/**
  * The {@link FactStore} port over one file-backed SQLite connection.
  *
  * It holds the port's operations and nothing else: no SQL and no derived
@@ -2249,6 +2566,30 @@ export class SqliteFactStore implements FactStore {
       countWork('rowSet.rows.decoded', decoded);
       countWork('store.rows.decoded.repeated', observed ? recordDecoded(this.#ledger, slots) : 0);
       return { rows, present };
+    });
+  }
+
+  /** @inheritdoc */
+  readReduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>> {
+    return promised(() => {
+      this.#assertOpen();
+      return readReduceCandidates(this.#tables, subjects, limit);
+    });
+  }
+
+  /** @inheritdoc */
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+    return promised(() => {
+      this.#assertOpen();
+      writeReducesIn(this.#tables, writes, held);
+    });
+  }
+
+  /** @inheritdoc */
+  readReducedRows(keys: readonly string[], relation: string): Promise<ReadonlyMap<string, RootlessRows<string>>> {
+    return promised(() => {
+      this.#assertOpen();
+      return readReduceRows(this.#tables, keys, relation);
     });
   }
 

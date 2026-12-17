@@ -47,7 +47,7 @@ import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
 import type { DataRowsAnswer } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
 import type { TsRowsAnswer } from './projection/ts-extractor.js';
-import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
+import type { TsconfigJobAnswer, TsconfigJobRequest } from './projection/tsconfig-parse.js';
 import type { DataVariant } from './schemas/projection-data.js';
 import type { TsVariant } from './schemas/projection-ts.js';
 
@@ -711,8 +711,10 @@ export class ParseDispatcher {
    * @throws A `ParseLimitError` for a run limit, a `ParseWorkerDiedError`, a parser-unavailable
    *   error when the vendored TypeScript cannot be loaded
    */
-  tsconfig(input: TsconfigJobInput): Promise<TsconfigJobAnswer> {
-    return this.#poolForMiss().tsconfig(input);
+  tsconfig(input: TsconfigJobRequest): Promise<TsconfigJobAnswer> {
+    // The job holds each text to the limits the run resolved, and records them: a different set is a different answer.
+    const { inputBytes, outputRows, outputBytes, outputDepth } = this.#limits;
+    return this.#poolForMiss().tsconfig({ ...input, limits: { inputBytes, outputRows, outputBytes, outputDepth } });
   }
 
   /**

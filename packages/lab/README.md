@@ -332,7 +332,7 @@ and never reads an arm no bar names; an arm that failed still fails each bar ove
 decided the numbers — `--env`, `--unset`, `--expect-exit`, `--prerequisite`, `--timeout-ms` — as
 `arms-report.json` records them.
 
-## Edit arms, gap bars, store size and touched LFS files
+## Edit arms, gap bars, store size, commit replay and touched LFS files
 
 A clean `warm` arm answers "does an unchanged tree hit the store". The questions a developer feels
 are "what does one edit cost" and "what does fifty cost". Those are arms of their own, judged
@@ -360,7 +360,8 @@ The count and the kind live only in the arm name; there is no flag for either.
 - Without `--edit`, each edit arm picks from every tracked `*.md` file with no frontmatter, in
   code-unit order. A count above the candidates is refused before anything runs, naming the count.
 - Every round's tree is one the store has not seen. `modify` appends `\n<!-- lab edit round <r> -->\n`
-  to the first `<N>` candidates. `create` writes `lab-edit-<r>-<i>.md` beside the i-th of them.
+  to the first `<N>` candidates; to a `.json` path it appends `r+1` spaces and a newline instead (still
+  valid JSON), and to a `.ts` path a `//` comment line. `create` writes `lab-edit-<r>-<i>.md` beside the i-th of them.
   `delete` removes a rotating window: round r deletes the `<N>` candidates from offset `r*N`, so no
   two rounds delete the same files; a delete arm whose rounds need more files than there are
   (`rounds * N` above the candidates) is refused before anything runs, naming both numbers.
@@ -444,6 +445,38 @@ prepared at the oldest of them; row 1 is that commit's validate into an empty ar
 row carries the same store forward one commit. A commit whose `validate` exits other than 0 or 1 stops
 the arm. The report is `<out>/store-size-report.json`. `--arms-dir`, `--keep-arms` and `--timeout-ms`
 work as for `perf arms`.
+
+### Commit replay against a cold run
+
+`runReduceReplayArm` replays a subject's last N first-parent commits in the clone, oldest first. At each
+commit one `resources query` runs on the carried store; at every `--compare-every`th commit (default 1,
+counting from the first) the same commit runs again in a second arm whose cache directory is emptied before
+the run and deleted after: a cold run with the store ON, in a fresh `VAT_CACHE_DIR`. Store off is not the
+comparison: it holds every row in memory and refuses a large adopter at the 64 MiB row cap.
+
+```bash
+vat-lab perf reduce-replay ../subject --build dist:/path/to/packages/cli/dist --commits 50 --compare-every 1 --out ./replay
+```
+
+The query reads every column of every relation the build can name (asked of the build's own
+`@vibe-agent-toolkit/resources`; `changed_files` is left out, it needs `--base`), one `json_array` per row,
+joined by `UNION ALL` and closed by `ORDER BY relation, row_json`: a compound select has no order without it,
+and a count alone would hide a wrong row. Documents are compared with `durationMs`, `populationSecs`,
+`lensSecs`, `population` and `lensPopulation` removed.
+
+Each row of `reduce-replay-report.json` carries the commit, the carried query's wall time and exit, the
+store's bytes, each step's `served`, `recomputed`, `rootDependent` and `callsValidated`, `equalsCold`
+(`true`, `false` or `not-compared`) and the cold run's wall time. `recomputing` lists every commit that
+recomputed anything with the subjects' names, from the build's reduce-outcomes dump. The arm exits 1, after
+writing the report, naming each failing commit: an unequal pair (with the first differing row), or a
+commit where either run exits non-zero, returns no rows, or demands zero subjects (two refusals would
+otherwise compare equal). A build whose work dumps carry no `reduce.*` counter is refused, never reported as
+zero. `--arms-dir`, `--keep-arms` and `--timeout-ms` work as for `perf arms`.
+
+The commands the arm shares with `perf run`: `--command resources-query-ts-graph` (every row of
+`ts_import_targets`, including the cost of writing them) and the sequences `graph-count` and `floor-count`
+(one-row counts over the graph and over `resource_realizations`; their warm difference is the served
+graph's cost).
 
 ### Touched LFS files
 

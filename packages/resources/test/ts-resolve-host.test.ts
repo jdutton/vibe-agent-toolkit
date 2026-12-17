@@ -9,18 +9,21 @@ import { readFileSync } from 'node:fs';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { OutputMaps, type RunOutputMap } from '../src/projection/ts-output-map.js';
-import { resolveHost, type ResolveHost } from '../src/projection/ts-resolve-host.js';
+import { rootTreeOf } from '../src/projection/root-answers.js';
+import type { ResolveSubjectHost } from '../src/projection/subject-handle.js';
+import { syntheticPathsOf } from '../src/projection/synthetic-root.js';
+import { combineOutputMaps, type RunOutputMap } from '../src/projection/ts-output-map.js';
+import { resolveTreeAnswers } from '../src/projection/ts-resolve-answers.js';
+import { resolveSubjectHostOver, ResolveHostUnasked } from '../src/projection/ts-resolve-host.js';
 import { workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../src/schemas/projection-workspace.js';
+import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
-import { parseInMemoryTsconfig } from './helpers/in-memory-tsconfig.js';
-
 let typescript: typeof ts;
 
-const ROOT = '/r';
+const ROOT = '/vat/vat-root';
 const EXPORT_SOURCE = 'export const x = 1;\n';
 
 /**
@@ -47,8 +50,6 @@ const FILES: Readonly<Record<string, string>> = {
   'packages/d/src/index.ts': EXPORT_SOURCE,
 };
 
-const ABSOLUTE_FILES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(FILES).map(([path, text]) => [`${ROOT}/${path}`, text]));
-
 function pkg(dir: string, name: string | null): WorkspacePackageRow {
   return { root: 'r', path: dir === '.' ? 'package.json' : `${dir}/package.json`, dir, name, version: null, private: null, workspaceRoot: dir === '.' };
 }
@@ -62,102 +63,113 @@ const DEPENDENCIES = [dep('packages/a', '@acme/b', 'packages/b'), dep('packages/
 
 let links: WorkspaceLinkTable;
 let outputs: RunOutputMap;
+let facade: TsFacade;
 let optionsA: ts.CompilerOptions;
+
+function outputMapOf(entries: Readonly<Record<string, readonly string[]>>): RunOutputMap {
+  return combineOutputMaps([{ config: 'packages/b/tsconfig.json', entries: new Map(Object.entries(entries).map(([output, sources]) => [output, [...sources]])) }], false);
+}
+
+const BUILT = { 'packages/b/dist/index.d.ts': ['packages/b/src/index.ts'], 'packages/d/dist/index.d.ts': ['packages/d/src/index.ts'] };
 
 beforeAll(async () => {
   typescript = await loadVendoredTypeScript();
+  facade = tsFacadeOver(typescript);
   links = workspaceLinks(PACKAGES, DEPENDENCIES, false);
-  const built = ['b', 'd'].map((member) => parseInMemoryTsconfig(typescript, ABSOLUTE_FILES, `${ROOT}/packages/${member}/tsconfig.json`));
-  outputs = new OutputMaps(typescript, false, (name) => new Error(`lacks ${name}`)).combined(built);
-  optionsA = parseInMemoryTsconfig(typescript, ABSOLUTE_FILES, `${ROOT}/packages/a/tsconfig.json`).options;
+  outputs = outputMapOf(BUILT);
+  optionsA = { module: typescript.ModuleKind.ESNext, moduleResolution: typescript.ModuleResolutionKind.Bundler };
 });
 
-/** The host over the fixture, with `overrides` replacing its inputs. */
-function hostOf(overrides: { outputs?: RunOutputMap; links?: WorkspaceLinkTable } = {}): ResolveHost {
-  return resolveHost({
-    root: ROOT,
-    listing: Object.keys(FILES),
-    links: overrides.links ?? links,
-    outputs: overrides.outputs ?? outputs,
-    packageJsonText: (path) => (path.endsWith('package.json') ? FILES[path] : undefined),
-    useCaseSensitiveFileNames: true,
+interface Built {
+  readonly host: ResolveSubjectHost;
+  /** Every question the host reported as outside the root. */
+  readonly outside: string[];
+}
+
+/** The host over the fixture, with `overrides` replacing its inputs: the one `resolveTreeAnswers` and the root's tree answer it. */
+function hostOf(overrides: { outputs?: RunOutputMap; links?: WorkspaceLinkTable; listing?: readonly string[]; foldsCase?: boolean; withoutOutputDirectories?: boolean } = {}): Built {
+  const foldsCase = overrides.foldsCase ?? false;
+  const tree = rootTreeOf({ listing: overrides.listing ?? Object.keys(FILES), links: overrides.links ?? links, foldsCase });
+  const treeAnswers = resolveTreeAnswers(tree, overrides.outputs ?? outputs, syntheticPathsOf(facade.internals, foldsCase));
+  const outside: string[] = [];
+  const host = resolveSubjectHostOver({
+    paths: syntheticPathsOf(facade.internals, foldsCase),
+    foldsCase,
+    fileExists: (relative) => treeAnswers.fileExists(relative) === true,
+    directoryExists: (relative) => (overrides.withoutOutputDirectories === true ? tree.answers.directoryExists(relative) : treeAnswers.directoryExists(relative)) === true,
+    realpath: (relative) => String(tree.answers.realpath(relative)),
+    contentPath: (relative) => tree.answers.contentPath(relative) as string | null,
+    packageText: (listed) => FILES[listed],
+    outside: (asked) => {
+      outside.push(asked);
+    },
   });
+  return { host, outside };
 }
 
 function resolve(specifier: string, containing: string, host: ts.ModuleResolutionHost, options: ts.CompilerOptions = optionsA): ts.ResolvedModuleFull | undefined {
   return typescript.resolveModuleName(specifier, `${ROOT}/${containing}`, options, host).resolvedModule;
 }
 
-describe('resolveHost through resolveModuleName', () => {
+describe('resolveSubjectHostOver through resolveModuleName', () => {
   it('resolves a declared member through exports naming dist to the output-map key, by its real path', () => {
-    const resolved = resolve('@acme/b', 'packages/a/src/x.ts', hostOf());
+    const resolved = resolve('@acme/b', 'packages/a/src/x.ts', hostOf().host);
     expect(resolved?.resolvedFileName).toBe(`${ROOT}/packages/b/dist/index.d.ts`);
     // originalPath is set by TypeScript's resolver but absent from the public typings
     expect((resolved as { originalPath?: string } | undefined)?.originalPath).toBe(`${ROOT}/packages/a/node_modules/@acme/b/dist/index.d.ts`);
-    expect(outputs.lookup(`${ROOT}/packages/b/dist/index.d.ts`)).toEqual({ kind: 'source', source: `${ROOT}/packages/b/src/index.ts` });
+    expect(outputs.lookup('packages/b/dist/index.d.ts')).toEqual({ kind: 'source', source: 'packages/b/src/index.ts' });
   });
 
   it('does not resolve a member the containing manifest does not declare', () => {
-    expect(resolve('@acme/c', 'packages/a/src/x.ts', hostOf())).toBeUndefined();
+    expect(resolve('@acme/c', 'packages/a/src/x.ts', hostOf().host)).toBeUndefined();
   });
 
   it('keeps the linked spelling under preserveSymlinks (the step maps it afterwards)', () => {
-    const resolved = resolve('@acme/b', 'packages/a/src/x.ts', hostOf(), { ...optionsA, preserveSymlinks: true });
+    const { host } = hostOf();
+    const resolved = resolve('@acme/b', 'packages/a/src/x.ts', host, { ...optionsA, preserveSymlinks: true });
     expect(resolved?.resolvedFileName).toBe(`${ROOT}/packages/a/node_modules/@acme/b/dist/index.d.ts`);
-    expect(hostOf().realpath(resolved?.resolvedFileName ?? '')).toBe(`${ROOT}/packages/b/dist/index.d.ts`);
+    expect(host.realpath(resolved?.resolvedFileName ?? '')).toBe(`${ROOT}/packages/b/dist/index.d.ts`);
   });
 
-  it('resolves a member whose types field names built output, and the red seed: without the output-map directory clause directoryProbablyExists fails first and fileExists is never asked', () => {
-    const full = hostOf();
-    expect(resolve('@acme/d', 'packages/a/src/x.ts', full)?.resolvedFileName).toBe(`${ROOT}/packages/d/dist/index.d.ts`);
-    const noOutputDirs = hostOf({ outputs: new OutputMaps(typescript, false, (name) => new Error(name)).combined([]) });
+  it('resolves a member whose types field names built output, and the red seed: without the output directory clause directoryProbablyExists fails first and fileExists is never asked', () => {
+    expect(resolve('@acme/d', 'packages/a/src/x.ts', hostOf().host)?.resolvedFileName).toBe(`${ROOT}/packages/d/dist/index.d.ts`);
+    const { host: seeded } = hostOf({ withoutOutputDirectories: true });
     const asked: string[] = [];
-    const seeded: ts.ModuleResolutionHost = {
-      ...full,
-      directoryExists: noOutputDirs.directoryExists,
-      fileExists: (path) => {
-        asked.push(path);
-        return full.fileExists(path);
-      },
-    };
-    expect(resolve('@acme/d', 'packages/a/src/x.ts', seeded)).toBeUndefined();
+    const watching: ts.ModuleResolutionHost = { ...seeded, fileExists: (path) => (asked.push(path), seeded.fileExists(path)) };
+    expect(resolve('@acme/d', 'packages/a/src/x.ts', watching)).toBeUndefined();
     expect(asked.filter((path) => path.includes('/dist/'))).toEqual([]);
   });
 
-  it('a file of b reached from a\'s program resolves by b\'s declarations, and the reverse', () => {
-    const host = hostOf();
-    // b declares @acme/c, a does not
+  it('resolves a file of b by b\'s declarations, and the reverse', () => {
+    const { host } = hostOf();
     expect(resolve('@acme/c', 'packages/b/src/index.ts', host)?.resolvedFileName).toBe(`${ROOT}/packages/c/src/index.ts`);
     expect(resolve('@acme/c', 'packages/a/src/x.ts', host)).toBeUndefined();
-    // a declares @acme/d, b does not
     expect(resolve('@acme/d', 'packages/a/src/x.ts', host)?.resolvedFileName).toBe(`${ROOT}/packages/d/dist/index.d.ts`);
     expect(resolve('@acme/d', 'packages/b/src/index.ts', host)).toBeUndefined();
   });
 
   it('resolves nothing third-party: an undeclared package under any node_modules does not exist', () => {
-    expect(resolve('react', 'packages/a/src/x.ts', hostOf())).toBeUndefined();
+    expect(resolve('react', 'packages/a/src/x.ts', hostOf().host)).toBeUndefined();
   });
 });
 
-describe('resolveHost members', () => {
+describe('resolveSubjectHostOver members', () => {
   it('has <D>/node_modules only with a link beneath it', () => {
-    const host = hostOf();
+    const { host } = hostOf();
     expect(host.directoryExists(`${ROOT}/packages/a/node_modules`)).toBe(true);
     expect(host.directoryExists(`${ROOT}/packages/c/node_modules`)).toBe(false);
     expect(host.directoryExists(`${ROOT}/node_modules`)).toBe(false);
-    expect(hostOf({ links: workspaceLinks(PACKAGES, [], false) }).directoryExists(`${ROOT}/packages/a/node_modules`)).toBe(false);
+    expect(hostOf({ links: workspaceLinks(PACKAGES, [], false) }).host.directoryExists(`${ROOT}/packages/a/node_modules`)).toBe(false);
   });
 
   it('has the @scope directory only for a scope with a link', () => {
-    const host = hostOf();
+    const { host } = hostOf();
     expect(host.directoryExists(`${ROOT}/packages/a/node_modules/@acme`)).toBe(true);
     expect(host.directoryExists(`${ROOT}/packages/a/node_modules/@other`)).toBe(false);
-    expect(host.getDirectories(`${ROOT}/packages/a/node_modules`)).toEqual(['@acme']);
-    expect(host.getDirectories(`${ROOT}/packages/a/node_modules/@acme`)).toEqual(['b', 'd']);
   });
 
   it('answers through a link as at its target, and a nested node_modules below a link as absent', () => {
-    const host = hostOf();
+    const { host } = hostOf();
     expect(host.fileExists(`${ROOT}/packages/a/node_modules/@acme/b/src/index.ts`)).toBe(true);
     expect(host.directoryExists(`${ROOT}/packages/a/node_modules/@acme/b/dist`)).toBe(true);
     expect(host.directoryExists(`${ROOT}/packages/a/node_modules/@acme/b/node_modules`)).toBe(false);
@@ -166,66 +178,64 @@ describe('resolveHost members', () => {
     expect(host.realpath(`${ROOT}/packages/a/src/x.ts`)).toBe(`${ROOT}/packages/a/src/x.ts`);
   });
 
-  it('holds output-map keys as files and their directories, nothing else of the build', () => {
-    const host = hostOf();
+  it('holds in-root output keys as files and every directory above one, nothing else of the build', () => {
+    const { host } = hostOf();
     expect(host.fileExists(`${ROOT}/packages/b/dist/index.d.ts`)).toBe(true);
     expect(host.fileExists(`${ROOT}/packages/b/dist/other.d.ts`)).toBe(false);
     expect(host.directoryExists(`${ROOT}/packages/b/dist`)).toBe(true);
     expect(host.directoryExists(`${ROOT}/packages/a/dist`)).toBe(false);
   });
 
+  it('answers an output key outside the root absent', () => {
+    const { host, outside } = hostOf({ outputs: outputMapOf({ '../shared/dist/index.d.ts': ['packages/b/src/index.ts'] }) });
+    expect(host.fileExists('/shared/dist/index.d.ts')).toBe(false);
+    expect(host.directoryExists('/shared/dist')).toBe(false);
+    expect(outside).toEqual(['/shared/dist/index.d.ts', '/shared/dist']);
+  });
+
   it('serves only package.json texts, through a link, from the served texts', () => {
-    const host = hostOf();
+    const { host } = hostOf();
     expect(host.readFile(`${ROOT}/packages/a/node_modules/@acme/b/package.json`)).toBe(FILES['packages/b/package.json']);
     expect(host.readFile(`${ROOT}/packages/b/package.json`)).toBe(FILES['packages/b/package.json']);
     expect(host.readFile(`${ROOT}/packages/b/src/index.ts`)).toBeUndefined();
     expect(host.readFile(`${ROOT}/packages/z/package.json`)).toBeUndefined();
   });
 
-  it('lists directories of the virtual tree: git content, output dirs and node_modules where links are', () => {
-    const host = hostOf();
-    expect(host.getDirectories(`${ROOT}/packages/a`)).toEqual(['node_modules', 'src']);
-    expect(host.getDirectories(`${ROOT}/packages/b`)).toEqual(['dist', 'node_modules', 'src']);
-    expect(host.getDirectories(`${ROOT}/packages/a/node_modules/@acme/b`)).toEqual(['dist', 'src']);
-    expect(host.getDirectories(`${ROOT}/packages/zz`)).toEqual([]);
-  });
-
-  it('holds git content under a node_modules that is no link as absent, as the tsconfig host does', () => {
-    const host = resolveHost({ root: ROOT, listing: [...Object.keys(FILES), 'packages/c/node_modules/left-pad/index.ts'], links, outputs, packageJsonText: () => undefined, useCaseSensitiveFileNames: true });
+  it('holds git content under a node_modules that is no link as absent', () => {
+    const { host } = hostOf({ listing: [...Object.keys(FILES), 'packages/c/node_modules/left-pad/index.ts'] });
     expect(host.fileExists(`${ROOT}/packages/c/node_modules/left-pad/index.ts`)).toBe(false);
     expect(host.directoryExists(`${ROOT}/packages/c/node_modules`)).toBe(false);
-    expect(host.getDirectories(`${ROOT}/packages/c`)).toEqual(['src']);
-    expect(host.contentPath(`${ROOT}/packages/c/node_modules/left-pad/index.ts`)).toBeUndefined();
   });
 
-  it('answers nothing outside the root, and reports its root and case rule', () => {
-    const host = hostOf();
-    expect(host.fileExists('/elsewhere/package.json')).toBe(false);
-    expect(host.directoryExists('/elsewhere')).toBe(false);
+  it('reports its root and case rule, and folds case when the file system ignores it', () => {
+    const { host } = hostOf({ listing: ['packages/B/Src/Index.ts'], links: workspaceLinks([], [], true), outputs: outputMapOf({}), foldsCase: true });
     expect(host.getCurrentDirectory()).toBe(ROOT);
-    expect(host.useCaseSensitiveFileNames).toBe(true);
-    expect(host.contentPath(`${ROOT}/packages/a/node_modules/@acme/b/src/index.ts`)).toBe('packages/b/src/index.ts');
-    expect(host.contentPath(`${ROOT}/packages/b/dist/index.d.ts`)).toBeUndefined();
-  });
-
-  it('folds case when the file system ignores it, answering in the listed spelling', () => {
-    const host = resolveHost({
-      root: ROOT,
-      listing: ['packages/B/Src/Index.ts'],
-      links: workspaceLinks([], [], true),
-      outputs: new OutputMaps(typescript, true, (name) => new Error(name)).combined([]),
-      packageJsonText: () => undefined,
-      useCaseSensitiveFileNames: false,
-    });
+    expect(host.useCaseSensitiveFileNames).toBe(false);
     expect(host.fileExists(`${ROOT}/packages/b/src/index.ts`)).toBe(true);
     expect(host.directoryExists(`${ROOT}/PACKAGES/b`)).toBe(true);
-    expect(host.contentPath(`${ROOT}/packages/b/src/index.ts`)).toBe('packages/B/Src/Index.ts');
   });
 
-  it('is disk-free: the module imports nothing from node:fs and takes TypeScript only as a type', () => {
+  it('answers an ancestor, a sibling and another drive absent, returns realpath as asked and records each as outside', () => {
+    const { host, outside } = hostOf();
+    for (const asked of ['/', '/node_modules', '/vat/vat-root-sibling/x', '/elsewhere', 'D:/x']) {
+      expect(host.directoryExists(asked)).toBe(false);
+      expect(host.realpath(asked)).toBe(asked);
+    }
+    expect(host.fileExists('/elsewhere/package.json')).toBe(false);
+    expect(host.readFile('/elsewhere/package.json')).toBeUndefined();
+    expect(outside).toHaveLength(12);
+  });
+
+  it('throws ResolveHostUnasked from getDirectories, naming itself', () => {
+    const { host } = hostOf();
+    expect(() => host.getDirectories(`${ROOT}/packages`)).toThrow(ResolveHostUnasked);
+    expect(() => host.getDirectories(`${ROOT}/packages`)).toThrow(/getDirectories/u);
+  });
+
+  it('is disk-free: the module imports nothing from node:fs and loads no TypeScript', () => {
     const source = readFileSync(new URL('../src/projection/ts-resolve-host.ts', import.meta.url), 'utf8');
     expect(source).not.toMatch(/from\s+'(?:node:)?fs(?:\/promises)?'/);
     expect(source).not.toMatch(/vendored-typescript/);
-    expect(source).toMatch(/import type ts from '\.\.\/vendor\/typescript\.cjs'/);
+    expect(source).not.toMatch(/vendor\/typescript/);
   });
 });

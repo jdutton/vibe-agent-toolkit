@@ -461,11 +461,25 @@ export {
   type RowSetRead,
   type RowSetRequest,
   type RowSetWrite,
+  type ReduceCandidate,
+  type ReduceName,
+  type ReduceSubjectId,
+  type ReduceWrite,
+  type StoredReduceSpec,
   isProjectionStoreDirectoryName,
   projectionShapeDigest,
   projectionStoreDirectoryName,
+  REDUCE_KEY_COLUMN,
+  REDUCE_ORDINAL_COLUMN,
+  reduceSubjectText,
   splitProjectionByScope,
+  STORED_REDUCE_RELATIONS,
+  storedReduceSpecs,
 } from './projection/store.js';
+export type { RootlessRow, RootlessRows } from './schemas/stored-reduce.js';
+export type { ReducedPart } from './projection/stored-reduce.js';
+export { installReduceOutcomesDump } from './projection/reduce-outcomes-dump.js';
+export { ReduceOutcomesDumpSchema, type ReduceOutcomesDump } from './schemas/reduce-outcomes.js';
 
 // The store's bookkeeping tables as data (a backend builds their DDL from it;
 // the shape digest hashes it), and the measure the blob tier's byte budget is

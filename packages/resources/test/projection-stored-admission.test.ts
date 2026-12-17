@@ -32,7 +32,7 @@ import type { ResourceRealizationRow } from '../src/schemas/projection-resources
 import { testContentKey } from '../src/testing.js';
 
 import { noDatabaseFile } from './fake-fact-store.js';
-import { readNoRowSets, writeNoRowSets } from './helpers/no-row-sets.js';
+import { NO_ROW_SETS_OR_REDUCES } from './helpers/no-reduces.js';
 
 const MARKDOWN_KEY = testContentKey('markdown', 'a');
 const NONE_KEY = testContentKey('none', 'b');
@@ -185,8 +185,7 @@ function countingStore(fails?: Error): { store: FactStore; reads: (readonly stri
       return fails === undefined ? Promise.resolve({ rows: emptyBlobRows(), present: new Set() }) : Promise.reject(fails);
     },
     writeBlobFacts: () => Promise.resolve(),
-    readRowSets: readNoRowSets,
-    writeRowSets: writeNoRowSets,
+    ...NO_ROW_SETS_OR_REDUCES,
     readExtent: () => Promise.resolve(undefined),
     writeExtent: () => Promise.resolve(),
     close: () => Promise.resolve(),

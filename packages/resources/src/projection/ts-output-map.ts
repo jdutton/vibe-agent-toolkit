@@ -31,27 +31,32 @@
  *
  * ## Loading
  *
- * TypeScript arrives as a parameter (type-only import): the resolve step is the one main-thread
- * importer of the loader. A missing internal is refused through the caller's `lacks` factory (the
- * step passes `vendoredTypeScriptLacks`), so this module never imports the loader as a value.
+ * TypeScript arrives as a parameter, the facade (type-only import): this module never imports the loader
+ * and counts nothing itself, so it is in a subject's closure.
  */
 
-import { compareCodeUnits, countWork } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
+import type { TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
+
+import type { SubjectCounts } from './subject-handle.js';
 
 /** What the map reads of a parsed config: its options (absolute, with `configFilePath`) and inputs. */
 export type OutputMapConfig = Pick<ts.ParsedCommandLine, 'options' | 'fileNames'>;
 
-/** Builds the refusal for a vendored TypeScript lacking the named internal. */
-type LacksInternal = (name: string) => Error;
-
-/** One emitting config's map. */
-interface ConfigOutputMap {
+/** What {@link combineOutputMaps} reads of one emitting config's map. */
+interface OutputMapEntries {
   /** The config's `configFilePath`, as TypeScript holds it. */
   readonly config: string;
   /** Each output path TypeScript names, to its distinct inputs (sorted; two or more is ambiguous). */
   readonly entries: ReadonlyMap<string, readonly string[]>;
+}
+
+/** One emitting config's map, as {@link outputMapOf} builds it. */
+interface ConfigOutputMap extends OutputMapEntries {
+  /** What building it counted (`resolve.ts.outputMapBuilds`, `.outputMapEntries`): the caller counts it. */
+  readonly counts: SubjectCounts;
 }
 
 /** What a path is in the run's combined map. */
@@ -79,23 +84,6 @@ export interface RunOutputMap {
   readonly ambiguities: readonly AmbiguousOutput[];
 }
 
-/** The internal this module calls, absent from the public typings. */
-interface OutputMapInternals {
-  getCommonSourceDirectoryOfConfig(config: OutputMapConfig, ignoreCase: boolean): string;
-}
-
-/**
- * @param typescript - The loaded TypeScript
- * @param lacks - The refusal factory
- * @returns Its internals the map calls
- * @throws {Error} The factory's refusal, if one is missing
- */
-function internalsOf(typescript: typeof ts, lacks: LacksInternal): OutputMapInternals {
-  const internals = typescript as unknown as Partial<OutputMapInternals>;
-  if (typeof internals.getCommonSourceDirectoryOfConfig !== 'function') throw lacks('getCommonSourceDirectoryOfConfig');
-  return internals as OutputMapInternals;
-}
-
 /**
  * @param config - A parsed config
  * @returns Whether it emits per-file outputs (no `noEmit`, no `outFile`)
@@ -118,19 +106,17 @@ function configPathOf(config: OutputMapConfig): string {
 
 /**
  * Build one config's map: `getCommonSourceDirectoryOfConfig` once, then `getOutputFileNames` per
- * input on the shadow command line. Counted `resolve.ts.outputMapBuilds` and `.outputMapEntries`.
+ * input on the shadow command line. Counts `resolve.ts.outputMapBuilds` and `.outputMapEntries` in the
+ * map it returns.
  *
- * @param typescript - The loaded TypeScript
- * @param config - The parsed config, options absolute
- * @param ignoreCase - Whether the file system ignores case (TypeScript's own argument)
- * @param lacks - The refusal factory for a missing internal
+ * @param typescript - The facade
+ * @param config - The parsed config, options absolute (synthetic)
+ * @param ignoreCase - Whether the file system ignores case (TypeScript's own argument; the recorded case rule)
  * @returns The map, or `undefined` for a config that does not emit
- * @throws {Error} The factory's refusal, if the internal is missing
  */
-export function outputMapOf(typescript: typeof ts, config: OutputMapConfig, ignoreCase: boolean, lacks: LacksInternal): ConfigOutputMap | undefined {
-  const internals = internalsOf(typescript, lacks);
+export function outputMapOf(typescript: TsFacade, config: OutputMapConfig, ignoreCase: boolean): ConfigOutputMap | undefined {
   if (!isEmittingConfig(config)) return undefined;
-  const rootDir = internals.getCommonSourceDirectoryOfConfig(config, ignoreCase);
+  const rootDir = typescript.internals.getCommonSourceDirectoryOfConfig(config, ignoreCase);
   const options: ts.CompilerOptions = { ...config.options, rootDir };
   const sources = new Map<string, Set<string>>();
   for (const input of config.fileNames) {
@@ -141,9 +127,7 @@ export function outputMapOf(typescript: typeof ts, config: OutputMapConfig, igno
     }
   }
   const entries = new Map([...sources].map(([output, inputs]) => [output, [...inputs].sort(compareCodeUnits)] as const));
-  countWork('resolve.ts.outputMapBuilds', 1);
-  countWork('resolve.ts.outputMapEntries', entries.size);
-  return { config: configPathOf(config), entries };
+  return { config: configPathOf(config), entries, counts: { 'resolve.ts.outputMapBuilds': 1, 'resolve.ts.outputMapEntries': entries.size } };
 }
 
 /** The combined map: keys folded by case when the run ignores it, each to its spelling and sources. */
@@ -152,7 +136,7 @@ class CombinedOutputMap implements RunOutputMap {
   readonly #keys = new Map<string, { readonly output: string; readonly sources: Set<string> }>();
   readonly ambiguities: readonly AmbiguousOutput[];
 
-  constructor(maps: readonly (ConfigOutputMap | undefined)[], ignoreCase: boolean) {
+  constructor(maps: readonly (OutputMapEntries | undefined)[], ignoreCase: boolean) {
     this.#fold = ignoreCase ? (path) => path.toLowerCase() : (path) => path;
     for (const map of maps) {
       for (const [output, inputs] of map?.entries ?? []) {
@@ -196,46 +180,6 @@ class CombinedOutputMap implements RunOutputMap {
  * @param ignoreCase - Whether keys match regardless of case
  * @returns The run's map
  */
-export function combineOutputMaps(maps: readonly (ConfigOutputMap | undefined)[], ignoreCase: boolean): RunOutputMap {
+export function combineOutputMaps(maps: readonly (OutputMapEntries | undefined)[], ignoreCase: boolean): RunOutputMap {
   return new CombinedOutputMap(maps, ignoreCase);
-}
-
-/** The run's output maps, memoized per config (by `configFilePath`), so each config builds once. */
-export class OutputMaps {
-  readonly #typescript: typeof ts;
-  readonly #ignoreCase: boolean;
-  readonly #lacks: LacksInternal;
-  readonly #built = new Map<string, ConfigOutputMap | undefined>();
-
-  /**
-   * @param typescript - The loaded TypeScript
-   * @param ignoreCase - Whether the file system ignores case
-   * @param lacks - The refusal factory for a missing internal
-   * @throws {Error} The factory's refusal, at construction, if the internal is missing
-   */
-  constructor(typescript: typeof ts, ignoreCase: boolean, lacks: LacksInternal) {
-    internalsOf(typescript, lacks);
-    this.#typescript = typescript;
-    this.#ignoreCase = ignoreCase;
-    this.#lacks = lacks;
-  }
-
-  /**
-   * @param config - A parsed config
-   * @returns Its map, built on first ask; `undefined` when it does not emit
-   */
-  of(config: OutputMapConfig): ConfigOutputMap | undefined {
-    const path = configPathOf(config);
-    const key = this.#ignoreCase ? path.toLowerCase() : path;
-    if (!this.#built.has(key)) this.#built.set(key, outputMapOf(this.#typescript, config, this.#ignoreCase, this.#lacks));
-    return this.#built.get(key);
-  }
-
-  /**
-   * @param configs - The run's demanded configs
-   * @returns Their combined map, ambiguity across them included
-   */
-  combined(configs: readonly OutputMapConfig[]): RunOutputMap {
-    return combineOutputMaps(configs.map((config) => this.of(config)), this.#ignoreCase);
-  }
 }

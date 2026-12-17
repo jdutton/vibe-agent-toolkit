@@ -6,8 +6,8 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { keyContent } from '../src/content-key.js';
+import { bareSpecifierPackage } from '../src/projection/bare-specifier.js';
 import {
-  bareSpecifierPackage,
   isBuiltinSpecifier,
   lexicalTargetOf,
   tsImportsRows,

@@ -288,6 +288,13 @@ nothing; it sets that variable per repeat, as `crawl` sets its own.
 - It reports. There is no ceiling, threshold or gate in the facet. `ab` compares
   `store.rows.decoded.persistent`; a row without that counter, or whose repeats give no warrant, is
   lost, never zero.
+- `perf reduce-replay` reads these dumps beside a second one, the stored reduce's outcome dump
+  (`VAT_REDUCE_OUTCOMES`), to name which subjects a commit recomputed. It takes its `reduce.*` counters
+  from the work reading and refuses a build that emits none: an absent counter is never zero, or two
+  runs of a build with no stored reduce would read as "nothing recomputed". Its dump schema is the
+  lab's own strict copy, as the parse dump's is. Its comparison arm is a cold, store-on run in an emptied
+  `VAT_CACHE_DIR` (deleted after), not a store-off run: store off cannot hold a large adopter, which hits the
+  64 MiB in-memory row cap and refuses. See the README's commit-replay section.
 
 ## The verdict facet
 

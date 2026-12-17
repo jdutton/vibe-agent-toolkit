@@ -10,28 +10,8 @@ import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
 import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
 
+import { bareSpecifierPackage, SCHEME_PREFIX, SLASH } from './bare-specifier.js';
 import { rowSetIdText, type RowSetIdText } from './row-set-id.js';
-
-/** A posix separator. Specifiers are authored module text, never host paths: a backslash is not one, except in a `referencePath`, which {@link lexicalTargetOfRow} reads as TypeScript does. */
-const SLASH = /\//;
-
-/** `scheme:` prefix (RFC 3986 scheme). A drive letter reads as a scheme, so `C:/x` is not bare. */
-const SCHEME_PREFIX = /^[A-Za-z][\d+.A-Za-z-]*:/;
-
-/**
- * The npm package a bare specifier names: its first segment, or its first two when it starts with `@`.
- * A specifier is bare when it starts with none of `.`, `/`, `#` or a `scheme:`; NULL otherwise, `node:`
- * specifiers included. A drive letter (`C:/x`) reads as a scheme, so its package is NULL: no npm name
- * contains `:`, so the result still equals the dependency name for every string that can be one.
- */
-export function bareSpecifierPackage(specifier: string): string | null {
-  if (specifier === '' || '.#/'.includes(specifier.charAt(0)) || SCHEME_PREFIX.test(specifier)) {
-    return null;
-  }
-  const segments = specifier.split(SLASH);
-  const count = specifier.startsWith('@') ? 2 : 1;
-  return segments.slice(0, count).join('/');
-}
 
 /** 1 when the specifier starts with `node:` or the running Node says it is a built-in module. */
 export function isBuiltinSpecifier(specifier: string): boolean {

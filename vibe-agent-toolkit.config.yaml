@@ -954,8 +954,10 @@ resources:
       #
       # The resolved-target arm goes past that usage: the rule reads the specifier only, so a
       # `paths` alias reaching the backend escapes it, and the specifier arms with it. The arm reads
-      # `ts_import_targets`, so every run of this check runs the tsconfig worker and the
-      # main-thread resolution of every config a script invokes. It sees only files in some
+      # `ts_import_targets`, so the first run on a store runs the tsconfig worker and the
+      # main-thread resolution of every config a script invokes; a later run serves each
+      # config's answer from the store and recomputes one only when something it read changed.
+      # It sees only files in some
       # demanded config's program: a workspace member is a leaf of the program that imports it,
       # so a member no script-invoked config compiles (a source-only internal package) is in no
       # program, and an alias import into the backend from its sources is not examined here.

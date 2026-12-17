@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { versionSkewRows } from '../src/projection/ts-version-skew.js';
 import type { WorkspaceDependencyRow, WorkspaceProtocol } from '../src/schemas/projection-workspace.js';
+import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../src/vendored-typescript.js';
+
+import { declaredTypeScriptVersion } from './helpers/declared-typescript-version.js';
 
 const PREFIX_PROTOCOLS: ReadonlyArray<readonly [string, WorkspaceProtocol]> = [
   ['workspace:', 'workspace'], ['catalog:', 'catalog'], ['link:', 'link'], ['file:', 'file'],
@@ -79,5 +82,46 @@ describe('versionSkewRows', () => {
 
   it('never throws on an unparsable pinned version and reports nothing', () => {
     expect(versionSkewRows('.', [dep('package.json', '^5.0.0')], 'garbage')).toEqual([]);
+  });
+});
+
+/**
+ * `vendoredTypeScriptVersion` is the one source of `typescriptVersion` on served and computed runs,
+ * so it must be the loaded module's `version` and must not need the module.
+ *
+ * Reds (seeded once, seen failing, reverted):
+ * - the function returning a constant other than the declared version: the equality with the loaded
+ *   `version` fails. A correct build reads the manifest, which `build` holds equal to the copy.
+ * - the function loading the module to read `version`: the stubbed module's load count is 1 where a
+ *   correct build leaves it 0. The same count is 1 after an explicit load, so the counter can move.
+ */
+const evaluations = vi.hoisted(() => ({ count: 0 }));
+
+describe('vendoredTypeScriptVersion', () => {
+  afterEach(() => {
+    vi.doUnmock('../src/vendor/typescript.cjs');
+    vi.resetModules();
+  });
+
+  it('equals the loaded module\'s version and the declared one', async () => {
+    const loaded = await loadVendoredTypeScript();
+    expect(vendoredTypeScriptVersion()).toBe(loaded.version);
+    expect(vendoredTypeScriptVersion()).toBe(declaredTypeScriptVersion());
+  });
+
+  it('loads no module when called alone', async () => {
+    evaluations.count = 0;
+    vi.resetModules();
+    vi.doMock('../src/vendor/typescript.cjs', () => ({
+      get default() {
+        evaluations.count += 1;
+        return { version: 'stub', createSourceFile: () => undefined };
+      },
+    }));
+    const fresh = await import('../src/vendored-typescript.js');
+    expect(fresh.vendoredTypeScriptVersion()).toBe(declaredTypeScriptVersion());
+    expect(evaluations.count).toBe(0);
+    expect((await fresh.loadVendoredTypeScript()).version).toBe('stub');
+    expect(evaluations.count).toBe(1);
   });
 });

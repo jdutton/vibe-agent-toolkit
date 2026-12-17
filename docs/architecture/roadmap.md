@@ -62,11 +62,11 @@ counters and by a stored-against-cold differential, and reports cold and warm co
 after, and the size of one store. In order, proven first; each item names the class of guards it
 lets a project delete, and a guard that needs a later item's part waits for it:
 
-6. **Stored reduces.** A call recorder and a stored-reduce tier, proven on the TypeScript resolve
+6. **Stored reduces.** Built: a call recorder and a stored-reduce tier, proven on the TypeScript resolve
    step and the tsconfig step: each demanded config's answer stored under its recorded calls,
    re-validated warm, recomputed only where a call answers differently. Today both are recomputed
-   on every run that names them, which scales with every demanded config's program, not with the
-   change. The recorder is a published library, so a project's own per-program and whole-guard
+   on every run that names them, which scaled with every demanded config's program, not with the
+   change; now a warm run serves a config unless one of its recorded calls changed. The recorder is a published library, so a project's own per-program and whole-guard
    memos use it. A prototype on an adopter monorepo measured the payoff
    ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)); the lab
    re-measures it by replaying the project's recent commits. It lets a project delete the guards

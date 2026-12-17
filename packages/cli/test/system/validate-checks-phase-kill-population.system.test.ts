@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir, fs, safePath } from './test-common.js';
+import { heldUntilChildEnds } from './test-helpers/checks-overlap-hold.js';
 import { boundedPhase, errorsOf, expectKilledInBothModes } from './test-helpers/checks-overlap-kill.js';
 import {
   createOverlapFixture,
@@ -33,9 +34,6 @@ useScratchTmpdir('vat-scratch-validate-checks-kill-population-');
 
 /** The fixture's one committed check, a clean pass: the child never reaches it. */
 const CHECKS = [['quick', TXT_ROWS]] as const;
-
-/** The member whose stat the overlapped resources phase is held at: after the home population settled. */
-const HOLD_AT = 'docs/b.md';
 
 /** The arm's population stall. */
 const STALL = 'child-only-stall-in-population.mjs';
@@ -67,17 +65,9 @@ describe('vat validate — the checks phase, its child killed during population,
   });
 
   it('the same kill before the turn: recorded during the resources phase, published at the turn, the same bytes', async () => {
-    const { arm, withinMs } = boundedPhase(fixture, CHECKS, STALL, 'parent-only-hold-resources.mjs');
+    const { arm, withinMs } = boundedPhase(fixture, CHECKS, STALL);
 
-    const both = await runBothModes(fixture, [], {
-      ...arm,
-      env: (files) => ({
-        ...arm.env?.(files),
-        VAT_TEST_PARENT_HOLD_STAT: HOLD_AT,
-        VAT_TEST_PARENT_HELD_FILE: files.path('held'),
-        VAT_TEST_PARENT_HOLD_UNTIL: 'child-exit',
-      }),
-    });
+    const both = await runBothModes(fixture, [], heldUntilChildEnds(arm));
 
     // The overlapped run was held, and the hold ended at the child's exit (its 60 s ceiling is far
     // past the bound each run beats), so the kill came before the turn.
