@@ -6,8 +6,11 @@
  * other case. A parent directory can fold while the root does not (a case-sensitive volume mounted
  * in a case-folding folder, Windows per-directory case sensitivity), and the reverse.
  *
- * Limits: a root holding no entry with a flippable cased letter, an entry whose `ino` is 0, or a
- * stat the OS refuses is undecided. {@link probeCaseFolding} says so (`undefined`); {@link foldsCase}
+ * An entry on another device than the root (a volume mounted over `node_modules` in a dev container)
+ * says nothing about the root's disk, since its inode is another disk's: it is skipped.
+ *
+ * Limits: a root holding no entry with a flippable cased letter on its own device, an entry whose
+ * `ino` is 0, or a stat the OS refuses is undecided. {@link probeCaseFolding} says so (`undefined`); {@link foldsCase}
  * then answers the platform default (`win32` and `darwin` fold, others do not), which is what
  * TypeScript's `ts.sys` assumes; a caller that must refuse when unsure chooses its own answer.
  */
@@ -64,7 +67,7 @@ function flippedCase(name: string): string | undefined {
 
 /**
  * Whether the filesystem holding `root` folds case, PROBED inside the root, never assumed from the
- * platform or from `core.ignorecase`: the first entry of the root with a flippable cased letter is
+ * platform or from `core.ignorecase`: the first entry of the root, on the root's own device, with a flippable cased letter is
  * looked up in the other case, and the disk folds when that names the same entry (`dev` and `ino`).
  *
  * @param root - The absolute root
@@ -74,8 +77,9 @@ function flippedCase(name: string): string | undefined {
 export function probeCaseFolding(root: string, disk: CaseProbeDisk = REAL_DISK): boolean | undefined {
   const base = root.endsWith('/') || root.endsWith('\\') ? root : `${root}/`;
   try {
+    const rootDevice = disk.identity(root)?.dev;
     for (const name of disk.entries(root)) {
-      const decided = foldsAt(base, name, disk);
+      const decided = foldsAt(base, name, rootDevice, disk);
       if (decided !== 'skip') return decided;
     }
     return undefined;
@@ -87,12 +91,12 @@ export function probeCaseFolding(root: string, disk: CaseProbeDisk = REAL_DISK):
   }
 }
 
-/** @returns What one entry of the root says: true or false when it decides, undefined when it cannot ever (inode 0), 'skip' when it cannot be flipped or has vanished */
-function foldsAt(base: string, name: string, disk: CaseProbeDisk): boolean | undefined | 'skip' {
+/** @returns What one entry of the root says: true or false when it decides, undefined when it cannot ever (inode 0), 'skip' when it cannot be flipped, has vanished or is on another device than the root */
+function foldsAt(base: string, name: string, rootDevice: bigint | undefined, disk: CaseProbeDisk): boolean | undefined | 'skip' {
   const flipped = flippedCase(name);
   if (flipped === undefined) return 'skip';
   const own = disk.identity(`${base}${name}`);
-  if (own === undefined) return 'skip';
+  if (own === undefined || (rootDevice !== undefined && own.dev !== rootDevice)) return 'skip';
   if (own.ino === 0n) return undefined;
   const other = disk.identity(`${base}${flipped}`);
   return other === undefined ? false : own.dev === other.dev && own.ino === other.ino;

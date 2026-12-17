@@ -365,10 +365,10 @@ Fixing the root `/vat/vat-root` buys one answer on every machine and costs these
 - A real absolute path spelled `/vat/vat-root/...` is read as inside the root.
 - A climb that re-enters through a directory named `vat-root` (`VAT-ROOT` on a case-folding root)
   reads the root's own file where `tsc` reads the outside one.
-- Backslashes are separators everywhere, as for `tsc`.
 - Case folding comes from a probe inside the root (an entry with a cased letter, stat'ed in the other
-  case). When it cannot decide (the OS refuses the stat, the root holds no entry with a cased letter,
-  or the file system reports inode 0) the rule is the platform default, as `ts.sys` assumes: Windows and
+  case). An entry on another device than the root (a volume mounted over `node_modules`) is skipped,
+  since its inode is another disk's. When it cannot decide (the OS refuses the stat, the root holds no
+  entry with a cased letter on its own device, or the file system reports inode 0) the rule is the platform default, as `ts.sys` assumes: Windows and
   macOS fold, other platforms do not. A folding root is folded as TypeScript's `toFileNameLowerCase`
   folds it (`\u0130`, `\u0131` and `\u00DF` stay), not as `toLowerCase`.
 

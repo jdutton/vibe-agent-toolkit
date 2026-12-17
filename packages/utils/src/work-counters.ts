@@ -110,23 +110,21 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * warm run that demands it counts one per root (and again on the lane's one eviction retry).
  *
  * `resolve.tsconfig.*` counts the tsconfig resolve step's work, per run: `configs` the demanded
- * configs of each root's final parse; `waves` the parse jobs dispatched (one per root per wave, the
- * final one included); `entriesListed` the git-content entries handed to the parse, once per root
- * that dispatches a job; `reachesOutsideGit` the `TSCONFIG_REACHES_OUTSIDE_GIT` rows answered.
+ * configs of each root's final answer, served from the store or computed (a served run counts them too);
+ * `waves` the parse jobs dispatched (one per root per wave, the final one included; zero when the store
+ * served every subject); `entriesListed` the git-content entries the step listed, once per root with
+ * invocations, whether or not a job is dispatched (a fully served run still counts the listing); `reachesOutsideGit` the `TSCONFIG_REACHES_OUTSIDE_GIT` rows answered.
  *
- * `resolve.ts.*` counts the resolved import graph's step, per run: `configs` the demanded configs
- * whose closure it walks; `files` the config-file pairs walked (one per file per config); `references`
+ * `resolve.ts.*` counts the resolved import graph's step, per run: `configs` every demanded
+ * config, served from the store or walked; `files` the config-file pairs walked (one per file per config); `references`
  * the module references resolved; `hosts` the module and type-reference resolution-cache pairs
- * created (one per config and owning manifest; the step builds one resolution host per root); `outputMapBuilds` the output maps built (one per emitting demanded config) and
+ * created (one per config it walked, so a served config adds none; the step builds one resolution host per root); `outputMapBuilds` the output maps built (one per emitting demanded config) and
  * `outputMapEntries` their entries; `modeStandIns` the stand-in source files created to ask
  * TypeScript a file's module-ness or a reference's resolution mode.
  *
- * `resolve.ts.configsRecomputed` counts the demanded configs whose closure a run walked itself because
- * no stored subject served it (equal to `reduce.tsResolve.recomputed.rootDependent` on a warm run when nothing changed).
- *
  * `reduce.<step>.*` counts the stored reduce, per step (`tsconfig`, `tsResolve`): `subjectsServed` the
  * demanded subjects answered from the store; `subjectsRecomputed` those computed instead, one reason
- * each: `recomputed.absent` (nothing stored), `recomputed.changed` (stored, inputs differ),
+ * each: `recomputed.absent` (no stored candidate for this exact config text, so an edit is `absent`), `recomputed.changed` (a candidate existed and none held, a corrupt or tampered one included),
  * `recomputed.rootDependent` (the answer depends on the root) or `recomputed.storeOff`; the four sum
  * to `subjectsRecomputed`. `rootDependent.output`, `rootDependent.outsideQuestion` and
  * `rootDependent.absoluteInWrite` split `recomputed.rootDependent` by its first reason and sum to it (the resolve step has no
@@ -223,7 +221,6 @@ export const WORK_COUNTER_NAMES = [
   'reduce.tsResolve.rootDependent.absoluteInWrite',
   'reduce.tsResolve.callsValidated',
   'reduce.restampFailed',
-  'resolve.ts.configsRecomputed',
   'checks.gate.rows.read',
   'collection.matchers.compiled',
   'rowSet.extracted',

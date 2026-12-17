@@ -231,7 +231,9 @@ export const REDUCE_WRITER_CONTRACT: readonly ReduceWriterContractCase[] = [
       const subject = contractReduceSubject(CONFIG_A, 'same');
       const elsewhere = contractReduceSubject(CONFIG_A, 'other');
       const keys = Array.from({ length: 9 }, (_, index) => `n${String(index)}`);
-      await forEachInOrder(keys, (key) => store.writeReduces([contractReduceWrite(key, subject)], []));
+      await forEachInOrder(keys, async (key) => {
+        await store.writeReduces([contractReduceWrite(key, subject)], []);
+      });
       await store.writeReduces([contractReduceWrite('foreign', elsewhere)], []);
 
       deepStrictEqual(await candidateKeys(store, subject), keys.slice(1).reverse(), 'not the newest eight of the subject, newest first');
@@ -255,7 +257,9 @@ export const REDUCE_WRITER_CONTRACT: readonly ReduceWriterContractCase[] = [
       const size = await measuredSize(open);
       await withStore(open, 2 * size, async ({ store, ledgerBytes }) => {
         const [oldest, middle, newest] = [sizedAnswer(1), sizedAnswer(2), sizedAnswer(3)];
-        await forEachInOrder([oldest, middle, newest], (answer) => store.writeReduces([answer.write], []));
+        await forEachInOrder([oldest, middle, newest], async (answer) => {
+        await store.writeReduces([answer.write], []);
+      });
 
         deepStrictEqual(tracked(await ledgerBytes()), [middle.key, newest.key], 'the oldest subject was not the one evicted');
         deepStrictEqual(await candidateKeys(store, oldest.subject), [], 'an evicted subject was still a candidate');

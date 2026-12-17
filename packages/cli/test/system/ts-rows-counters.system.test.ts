@@ -13,7 +13,7 @@
  *   each once, cold and warm: `store.rows.decoded.repeated` zero.
  * - **Variants:** the same bytes at `x.ts` and `x.d.ts` are two row sets; at `x.ts` and `y.mts`, one.
  * - **No stored reduce:** none of these runs demands a tsconfig or a resolve subject, so every `reduce.*`
- *   counter and `resolve.ts.configsRecomputed` is 0, cold and warm.
+ *   counter is 0, cold and warm.
  * - **One instance named:** over a tree holding both instances' files, a run naming only `data__*`
  *   extracts exactly the data pairs and no `ts` pair (the module it never loads: Task 12's
  *   `module-load-budget` integration test).
@@ -49,7 +49,7 @@ beforeAll(() => context.setup());
 afterAll(() => context.cleanup());
 
 /** The stored reduce's counters: a run that names no tsconfig or resolve relation moves none. */
-const REDUCE_COUNTERS = WORK_COUNTER_NAMES.filter((name) => name.startsWith('reduce.') || name === 'resolve.ts.configsRecomputed');
+const REDUCE_COUNTERS = WORK_COUNTER_NAMES.filter((name) => name.startsWith('reduce.'));
 const NO_REDUCE = Object.fromEntries(REDUCE_COUNTERS.map((name) => [name, 0]));
 
 /** The clean `ts` corpus, committed, at a fresh root. */

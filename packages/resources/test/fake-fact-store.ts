@@ -675,7 +675,7 @@ export class FakeFactStore implements FactStore {
    * @param writes - The answers
    * @param held - Keys the run copied from the store
    */
-  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     this.writeReducesCalls++;
     return promised(() => {
       // In write order: a key already in the ledger is re-stamped where it stands in the list, a new
@@ -697,6 +697,7 @@ export class FakeFactStore implements FactStore {
         if (bytes !== undefined) stamp(this.#reduceLedger, key, bytes);
       }
       for (const key of pastBudget(this.#reduceLedger, holding, this.#budgets.reduceTierBudgetBytes ?? WIDE_REDUCE_BUDGET)) this.forgetReduce(key);
+      return true;
     });
   }
 

@@ -686,7 +686,7 @@ export class FilingStore extends FakeFactStore {
   /** Every answer filed, in order. */
   readonly filed: ReduceWrite[] = [];
 
-  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     this.filed.push(...writes);
     return super.writeReduces(writes, held);
   }

@@ -341,3 +341,23 @@ describe('the reduce budget', () => {
     expect(isVatError(thrown, PROJECTION_STORE_BUDGET_INVALID_CODE)).toBe(true);
   });
 });
+
+describe('a re-stamp alone on a store that cannot take it', () => {
+  it('reports that it did not land and throws nothing, while a write that files an answer fails loudly', async () => {
+    // Another connection holds the write lock; the store has a zero busy wait for a re-stamp. Any SQLite failure
+    // (read-only, full, I/O) takes the same path: `openSqliteFactStore` cannot open a read-only file to test that one.
+    const { store, at } = openTier();
+    const subject = contractReduceSubject('packages/a/tsconfig.json');
+    const write = contractReduceWrite('key-contended', subject);
+    await store.writeReduces([write], []);
+    const holder = new DatabaseSync(safePath.join(at, 'projection.db'));
+    holder.exec('BEGIN IMMEDIATE');
+    try {
+      await expect(store.writeReduces([], [write.key])).resolves.toBe(false);
+    } finally {
+      holder.exec('ROLLBACK');
+      holder.close();
+    }
+    await expect(store.writeReduces([], [write.key])).resolves.toBe(true);
+  });
+});

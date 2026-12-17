@@ -149,7 +149,7 @@ function storedCount(store: FakeFactStore): number {
 class HeldRecordingStore extends FakeFactStore {
   readonly held: string[][] = [];
   readonly writes: ReduceWrite[][] = [];
-  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     this.writes.push([...writes]);
     this.held.push([...held]);
     return super.writeReduces(writes, held);
@@ -159,10 +159,12 @@ class HeldRecordingStore extends FakeFactStore {
 /** A store whose writes of the stored reduces fail once told to. */
 class FailingWriteStore extends FakeFactStore {
   failing = false;
-  /** What the failing write throws: a busy database, as node:sqlite reports it. */
+  /** What a write that files an answer throws while failing. */
   fault: Error = Object.assign(new Error('the write failed'), { code: 'ERR_SQLITE_ERROR', errcode: 5 });
-  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
-    return this.failing ? Promise.reject(this.fault) : super.writeReduces(writes, held);
+  /** A re-stamp alone is best-effort: while failing, it reports that it did not land, as a backend does. */
+  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
+    if (!this.failing) return super.writeReduces(writes, held);
+    return writes.length === 0 ? Promise.resolve(false) : Promise.reject(this.fault);
   }
 }
 
@@ -178,7 +180,7 @@ class KeyAlteringStore extends FakeFactStore {
 
 /** A store that rewrites each filed tsconfig document's keys in reverse order, and each resolve answer's anchor to match. */
 class ReorderingStore extends FakeFactStore {
-  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     const reordered = (text: string): string => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text) as Record<string, unknown>).reverse()));
     const anchors = new Map(writes.filter((write) => write.reduce === 'tsconfig').map((write) => [callsDigest(write.document), callsDigest(reordered(write.document))] as const));
     // The resolve answers are filed as if made over the reordered documents, so each carries the key of its own calls.
@@ -202,7 +204,7 @@ describe('serving a stored answer', () => {
     expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('served');
     expect(warm.moved['reduce.tsconfig.subjectsServed']).toBe(1);
     expect(warm.moved['reduce.tsResolve.subjectsServed']).toBe(1);
-    expect(warm.moved['resolve.ts.configsRecomputed']).toBeUndefined();
+    expect(warm.moved['reduce.tsResolve.subjectsRecomputed']).toBeUndefined();
     expect(warm.moved['resolve.ts.configs']).toBe(1);
   });
 
@@ -255,7 +257,7 @@ describe('why a subject was computed', () => {
     expect(outcomeOf(source.result, 'tsconfig', 'tsconfig.json')).toBe('served');
     expect(outcomeOf(source.result, 'tsResolve', 'tsconfig.json')).toBe('changed');
     expect(source.moved['reduce.tsResolve.recomputed.changed']).toBe(1);
-    expect(source.moved['resolve.ts.configsRecomputed']).toBe(1);
+    expect(source.moved['reduce.tsResolve.subjectsRecomputed']).toBe(1);
   });
 
   // Red: returning early when nothing was computed leaves the served keys unstamped, so a live set that
@@ -299,7 +301,7 @@ describe('why a subject was computed', () => {
     const second = await run(files, { store });
     expect(outcomeOf(second.result, 'tsResolve', 'tsconfig.json')).toBe('served');
     expect(second.moved['reduce.tsResolve.recomputed.rootDependent']).toBeUndefined();
-    expect(second.moved['resolve.ts.configsRecomputed']).toBeUndefined();
+    expect(second.moved['reduce.tsResolve.subjectsRecomputed']).toBeUndefined();
     expect(rowsOf(second.result)).toStrictEqual(rowsOf(first.result));
   });
 
@@ -649,19 +651,6 @@ describe('a failed write', () => {
     store.failing = true;
     const warm = await run(two(''), { store, demand: TSCONFIG_ONLY });
     expect(outcomeOf(warm.result, 'tsconfig', 'b/tsconfig.json')).toBe('served');
-    expect(warm.moved['reduce.restampFailed']).toBe(1);
-  });
-
-  // Red seen: every throw of a write that filed nothing was counted and swallowed, a TypeError included.
-  it('rethrows a re-stamp failure that is not a store fault', async () => {
-    const store = new FailingWriteStore(WIDE_STORE_BUDGETS);
-    await run(two(''), { store, demand: TSCONFIG_ONLY });
-    store.failing = true;
-    store.fault = new TypeError('a bug, not the machine');
-    await expect(run(two(''), { store, demand: TSCONFIG_ONLY })).rejects.toThrow(TypeError);
-    // A full disk, as node:fs reports it, is a store fault.
-    store.fault = Object.assign(new Error('no space'), { code: 'ENOSPC', syscall: 'write' });
-    const warm = await run(two(''), { store, demand: TSCONFIG_ONLY });
     expect(warm.moved['reduce.restampFailed']).toBe(1);
   });
 

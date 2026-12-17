@@ -252,7 +252,7 @@ export interface StoreReads {
    * {@link FactStore.writeReduces} through the reader. Not named `writeReduces`: the access
    * boundary matches port members by spelling, and this is the reader's member, not the port's.
    */
-  writeReduceSubjects(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void>;
+  writeReduceSubjects(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean>;
   /**
    * {@link FactStore.readReducedRows} through the reader.
    *

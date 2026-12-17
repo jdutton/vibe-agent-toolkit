@@ -30,7 +30,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { mapInOrder, mkdirSyncReal, REDUCE_OUTCOMES_ENV, safePath, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils';
+import { mapInOrder, mkdirSyncReal, REDUCE_OUTCOMES_ENV, safePath, WORK_COUNTERS_ENV, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import { z } from 'zod';
 
@@ -294,7 +294,7 @@ function show(row: QueryRow): string {
 }
 
 /** The counter names a step's {@link StepReduces} reads. */
-function counterNames(step: ReduceStep): Record<keyof StepReduces, string> {
+function counterNames(step: ReduceStep): Record<keyof StepReduces, WorkCounter> {
   return {
     served: `reduce.${step}.subjectsServed`,
     recomputed: `reduce.${step}.subjectsRecomputed`,
@@ -313,7 +313,7 @@ export function reducesOf(counters: readonly WorkCounterReading[], commit: strin
   const read = (step: ReduceStep): StepReduces => {
     const names = counterNames(step);
     const value = (field: keyof StepReduces): number => {
-      const found = countOf({ counters }, names[field] as WorkCounterReading['name']);
+      const found = countOf({ counters }, names[field]);
       if (found === undefined) {
         throw armRefusal(`commit ${commit}: the measured vat emitted no '${names[field]}' counter, so it has no stored reduce to measure; a missing counter is never reported as zero`);
       }

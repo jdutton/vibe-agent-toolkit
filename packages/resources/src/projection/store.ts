@@ -554,8 +554,13 @@ export interface FactStore {
    * of them. A key already in the ledger is the same answer, so it inserts nothing and is
    * re-stamped. Every key in `held` is re-stamped too and never evicted by this write; the tier is
    * then evicted past its budget, oldest first. Only successes are stored.
+   *
+   * With no `writes` it files nothing and only re-stamps `held`: a courtesy to the ledger, so the
+   * backend makes it best-effort and resolves `false` when the re-stamp did not land (a busy,
+   * read-only or full store), never rejecting. A write that files answers resolves `true` and
+   * rejects on any failure.
    */
-  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void>;
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean>;
 
   /**
    * One relation's stored rows of the given keys, in stored row order per key. The only

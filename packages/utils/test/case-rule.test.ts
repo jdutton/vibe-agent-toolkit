@@ -59,6 +59,25 @@ describe('foldsCase', () => {
     expect(probeCaseFolding('/r', disk)).toBe(true);
   });
 
+  // A volume mounted over `node_modules` is another disk: its entry's inode says nothing about the root's.
+  it('skips an entry on another device than the root, and answers from the next', () => {
+    const device = new Map<string, bigint>([['/r', 1n], ['/r/Mounted', 9n], ['/r/MOUNTED', 4n], ['/r/Src', 1n], ['/r/SRC', 1n]]);
+    const inode = new Map<string, bigint>([['/r', 2n], ['/r/Mounted', 5n], ['/r/MOUNTED', 6n], ['/r/Src', 7n], ['/r/SRC', 7n]]);
+    const disk: CaseProbeDisk = {
+      entries: () => ['Mounted', 'Src'],
+      identity: (path) => (device.has(path) ? { dev: device.get(path) as bigint, ino: inode.get(path) as bigint } : undefined),
+    };
+    expect(probeCaseFolding('/r', disk)).toBe(true);
+  });
+
+  it('is undecided when every flippable entry is on another device', () => {
+    const disk: CaseProbeDisk = {
+      entries: () => ['Mounted'],
+      identity: (path) => (path === '/r' ? { dev: 1n, ino: 2n } : { dev: 9n, ino: 5n }),
+    };
+    expect(probeCaseFolding('/r', disk)).toBeUndefined();
+  });
+
   it('is undecided with no flippable entry, an inode of 0, or a refused stat, and answers the platform default', () => {
     const empty = fakeDisk(['123', '.'], {});
     expect(probeCaseFolding('/r', empty)).toBeUndefined();

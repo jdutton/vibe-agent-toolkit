@@ -860,7 +860,6 @@ const TREE_WALK = {
   'resolve.ts.outputMapBuilds': 1,
   'resolve.ts.outputMapEntries': 1,
   'resolve.ts.modeStandIns': 2,
-  'resolve.ts.configsRecomputed': 1,
 } as const;
 
 /**
@@ -939,7 +938,6 @@ const RESOLVE_ONLY_RECOMPUTED = {
   'resolve.tsconfig.configs': 1,
   'resolve.tsconfig.entriesListed': 4,
   'resolve.ts.configs': 1,
-  'resolve.ts.configsRecomputed': 1,
   'resolve.ts.files': 2,
   'resolve.ts.references': 2,
   'resolve.ts.hosts': 1,
@@ -1349,8 +1347,6 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   'resolve.ts.outputMapBuilds': TS_RESOLVE_SEED,
   'resolve.ts.outputMapEntries': TS_RESOLVE_SEED,
   'resolve.ts.modeStandIns': TS_RESOLVE_SEED,
-  // Every config the resolve step computed itself, whichever the reason: the same seed's one root-dependent subject.
-  'resolve.ts.configsRecomputed': TS_RESOLVE_SEED,
   'skillText.storeMiss': skillTextScanSeed(true),
   'skillText.noStore': skillTextScanSeed(false),
   'skillText.storeUnopened': skillTextStoreUnopenedSeed(),
@@ -1418,7 +1414,6 @@ function changedResolveSeed(): Seed {
       'resolve.tsconfig.configs': 1,
       'resolve.tsconfig.entriesListed': 4,
       'resolve.ts.configs': 1,
-      'resolve.ts.configsRecomputed': 1,
       'resolve.ts.files': 2,
       'resolve.ts.references': 2,
       'resolve.ts.hosts': 1,
@@ -1504,7 +1499,6 @@ function absentReduceSeed(): Seed {
       'resolve.tsconfig.waves': 1,
       'resolve.tsconfig.entriesListed': 5,
       'resolve.ts.configs': 2,
-      'resolve.ts.configsRecomputed': 1,
       'resolve.ts.files': 1,
       'resolve.ts.hosts': 1,
       'resolve.ts.outputMapBuilds': 1,

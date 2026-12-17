@@ -10,7 +10,7 @@ import { readNoRowSets, writeNoRowSets } from './no-row-sets.js';
 /** The three reduce members of a store that holds no reduce: every read misses and a write files nothing. */
 export const NO_REDUCES: Pick<FactStore, 'readReduces' | 'writeReduces' | 'readReducedRows'> = {
   readReduces: () => Promise.resolve(new Map()),
-  writeReduces: () => Promise.resolve(),
+  writeReduces: () => Promise.resolve(true),
   readReducedRows: () => Promise.resolve(new Map()),
 };
 

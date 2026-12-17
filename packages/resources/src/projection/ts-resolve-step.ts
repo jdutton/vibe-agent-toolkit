@@ -475,7 +475,6 @@ class RootResolution {
     // A document that depends on the root's location makes every resolve subject over it root-dependent.
     if (run.tsconfig.outcomes.get(`${this.#id}:${subject}`) === 'rootDependent') handle.dependsOnRoot('output');
     const result = await resolveConfigSubject(handle);
-    countWork('resolve.ts.configsRecomputed', 1);
     for (const name of Object.keys(result.counts) as Array<Exclude<WorkCounter, 'git.calls'>>) {
       const count = result.counts[name] ?? 0;
       if (count > 0) countWork(name, count);

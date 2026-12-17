@@ -76,7 +76,7 @@ describe('git_content and the tsconfig_* family spend no snapshot of their own (
 });
 
 /** The tsconfig step's reduce counters, and the resolve step's, which a run naming no `ts_*` relation never moves. */
-const RESOLVE_REDUCE_COUNTERS = WORK_COUNTER_NAMES.filter((name) => name.startsWith('reduce.tsResolve.') || name === 'resolve.ts.configsRecomputed');
+const RESOLVE_REDUCE_COUNTERS = WORK_COUNTER_NAMES.filter((name) => name.startsWith('reduce.tsResolve.'));
 
 /** One arm's tsconfig subjects, by how they were settled. */
 function settlement(counters: Readonly<Record<WorkCounter, number>>): Record<string, number> {

@@ -380,7 +380,7 @@ export interface DataStageSeams {
   beforeDeclaredRead(ids: readonly RowSetId[]): void;
   /** Before a resolve step reads a stored answer's rows, with the reduce keys it reads. */
   beforeReducedRead(keys: readonly string[]): void;
-  /** Before the run's one write of reduce answers and the re-stamp of the keys it holds; a throw fails that write. */
+  /** Before the run's one write of reduce answers and the re-stamp of the keys it holds; a throw fails a write that files answers and, on a re-stamp alone, reports it as not landed. */
   beforeReducedWrite(): void;
 }
 
@@ -403,7 +403,12 @@ function reduceReadsOf(reads: StoreReads | undefined, seams: DataStageSeams): St
       return reads.reducedRows(keys, relation);
     },
     writeReduceSubjects: (writes, held) => {
-      seams.beforeReducedWrite();
+      try {
+        seams.beforeReducedWrite();
+      } catch (error) {
+        // A re-stamp alone is best-effort in the backend and reports a failure instead of throwing; the seam does the same.
+        return writes.length === 0 ? Promise.resolve(false) : Promise.reject(error);
+      }
       return reads.writeReduceSubjects(writes, held);
     },
   };

@@ -11,9 +11,9 @@
  * TypeScript-free: nothing here loads or names the compiler, so a fully served run loads none.
  */
 
-import { countWork, fsFaultOf, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { countWork, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { callsDigest, decodeCalls, firstChangedCall, type CallAnswer, type CallAnswers, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
-import { ROOT_DEPENDENCE_ORDER } from '@vibe-agent-toolkit/utils/reduce-outcomes';
+import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import type { ZodType } from 'zod';
 
 import type { RootDependence, SubjectOutcome } from '../schemas/reduce-outcomes.js';
@@ -22,8 +22,16 @@ import type { RootlessRows } from '../schemas/stored-reduce.js';
 import { reduceSubjectText, type ReduceCandidate, type ReduceName, type ReduceSubjectId, type ReduceWrite } from './store.js';
 import type { StoreReads } from './stored-reads.js';
 
-/** Why a subject was computed: it had no stored answer, a call changed, it depends on the root, or the store is off. */
+/**
+ * Why a subject was computed. `absent`: the store holds no candidate for this exact config text, so an
+ * edit to the config is `absent`. `changed`: a candidate existed and none held, a recorded call
+ * answered differently or the candidate was corrupt or tampered with. `rootDependent`: the answer
+ * depends on the root's location. `storeOff`: the store is off.
+ */
 export type RecomputeReason = Exclude<SubjectOutcome, 'served'>;
+
+/** Every {@link RecomputeReason}, in the dump's order. */
+const RECOMPUTE_REASONS: readonly RecomputeReason[] = SUBJECT_OUTCOMES.filter((outcome): outcome is RecomputeReason => outcome !== 'served');
 
 /** The answers a reduce is validated against, for one root. */
 export interface ReduceAnswers<Kind extends string> {
@@ -164,6 +172,7 @@ export async function serveReduce<Kind extends string, Doc>(input: ServeReduceIn
   for (const { id, holding, calls, stored } of settled) {
     total += calls;
     validated.set(id.subject, calls);
+    // `absent`: no candidate stored for this exact config text; `changed`: some existed and none held, a corrupt or tampered one included.
     if (holding === undefined) missed.set(id.subject, stored === 0 ? 'absent' : 'changed');
     else served.set(id.subject, { key: holding.candidate.key, document: holding.document, text: holding.candidate.document, calls: holding.candidate.calls });
   }
@@ -263,7 +272,7 @@ export interface SettledSubject {
 export function reportSubjects(stage: ReduceStage, reduce: ReduceName, root: string, subjects: readonly SettledSubject[]): Map<string, SubjectOutcome> {
   const outcomes = new Map<string, SubjectOutcome>();
   const reports: SubjectReport[] = [];
-  const tally = { served: 0, recomputed: 0, reasons: new Map<string, number>(), dependence: new Map<string, number>() };
+  const tally = { served: 0, recomputed: 0, reasons: Object.fromEntries(RECOMPUTE_REASONS.map((reason) => [reason, 0])) as Record<RecomputeReason, number>, dependence: new Map<string, number>() };
   for (const settled of subjects) {
     const first = ROOT_DEPENDENCE_ORDER.find((reason) => settled.rootDependent.includes(reason)) ?? null;
     const outcome = outcomeOfSettled(settled, first);
@@ -275,7 +284,7 @@ export function reportSubjects(stage: ReduceStage, reduce: ReduceName, root: str
       continue;
     }
     tally.recomputed += 1;
-    tally.reasons.set(outcome, (tally.reasons.get(outcome) ?? 0) + 1);
+    tally.reasons[outcome as RecomputeReason] += 1;
     if (first !== null) tally.dependence.set(DEPENDENCE_COUNTER[first], (tally.dependence.get(DEPENDENCE_COUNTER[first]) ?? 0) + 1);
   }
   stage.reports[reduce].push({ root, subjects: reports });
@@ -291,16 +300,13 @@ function outcomeOfSettled(settled: SettledSubject, firstReason: RootDependence |
 }
 
 /** Count one root's outcomes against the step's counters. */
-function countOutcomes(reduce: ReduceName, tally: { served: number; recomputed: number; reasons: ReadonlyMap<string, number>; dependence: ReadonlyMap<string, number> }): void {
+function countOutcomes(reduce: ReduceName, tally: { served: number; recomputed: number; reasons: Readonly<Record<RecomputeReason, number>>; dependence: ReadonlyMap<string, number> }): void {
   const count = (name: Exclude<WorkCounter, 'git.calls'>, n: number): void => {
     if (n > 0) countWork(name, n);
   };
   count(`reduce.${reduce}.subjectsServed`, tally.served);
   count(`reduce.${reduce}.subjectsRecomputed`, tally.recomputed);
-  count(`reduce.${reduce}.recomputed.absent`, tally.reasons.get('absent') ?? 0);
-  count(`reduce.${reduce}.recomputed.changed`, tally.reasons.get('changed') ?? 0);
-  count(`reduce.${reduce}.recomputed.rootDependent`, tally.reasons.get('rootDependent') ?? 0);
-  count(`reduce.${reduce}.recomputed.storeOff`, tally.reasons.get('storeOff') ?? 0);
+  for (const reason of RECOMPUTE_REASONS) count(`reduce.${reduce}.recomputed.${reason}`, tally.reasons[reason]);
   count(`reduce.${reduce}.rootDependent.output`, tally.dependence.get('output') ?? 0);
   // Only the tsconfig step asks a question that decides its answer; the resolve step answers every outside question by rule.
   if (reduce === 'tsconfig') count('reduce.tsconfig.rootDependent.outsideQuestion', tally.dependence.get('outsideQuestion') ?? 0);
@@ -339,48 +345,21 @@ export function fileComputed(stage: ReduceStage, scan: WriteScan | undefined, an
 }
 
 /**
- * SQLite's primary result codes of a store that could not take a write for want of the machine, not
- * of the caller: `SQLITE_BUSY` (5), `SQLITE_LOCKED` (6), `SQLITE_IOERR` (10) and `SQLITE_FULL` (13).
- * `node:sqlite` files every failure under one `code`, so the result code in `errcode` says which.
- */
-const STORE_FAULT_RESULT_CODES: ReadonlySet<number> = new Set([5, 6, 10, 13]);
-
-/**
- * Whether `error`, or anything on its `cause` chain, is the store failing for want of the machine: a
- * busy or locked database, an I/O error, a full disk. A `TypeError` or any other bug is not.
- *
- * @param error - Anything a store write threw
- * @returns True for a store fault
- */
-function isStoreFault(error: unknown): boolean {
-  if (fsFaultOf(error) !== undefined) return true;
-  for (let current = error; current instanceof Error; current = current.cause) {
-    const { code, errcode } = current as Error & { code?: unknown; errcode?: unknown };
-    if (code === 'ERR_SQLITE_ERROR' && typeof errcode === 'number' && STORE_FAULT_RESULT_CODES.has(errcode & 0xff)) return true;
-  }
-  return false;
-}
-
-/**
  * File the run's computed answers in one write, holding every key served or written this run. A run
  * that served every subject writes nothing, and still re-stamps the keys it served, so a live set
  * served every run is never the oldest in the ledger when another run's write evicts past the budget.
  *
- * A write that files nothing, only the re-stamp of the keys a run served, is a courtesy to the ledger:
- * when it fails for want of the machine (a store fault: busy, locked, I/O, disk full) the run still
- * holds a complete answer, so it is counted (`reduce.restampFailed`) and does not fail the run. Any
- * other failure is a bug and is rethrown.
+ * A write that files nothing, only the re-stamp of the keys a run served, is a courtesy to the ledger
+ * and the backend makes it best-effort: when it reports that the re-stamp did not land the run still
+ * holds a complete answer, so it is counted (`reduce.restampFailed`) and does not fail the run. A
+ * write that files answers fails loudly.
  *
- * @throws Whatever the store's write throws when it files an answer, or when it is not a store fault
+ * @throws Whatever the store's write throws when it files an answer
  */
 export async function flushReduces(stage: ReduceStage): Promise<void> {
   if (stage.reads === undefined || (stage.writes.length === 0 && stage.held.size === 0)) return;
-  try {
-    await stage.reads.writeReduceSubjects(stage.writes, [...stage.held]);
-  } catch (error) {
-    if (stage.writes.length > 0 || !isStoreFault(error)) throw error;
-    countWork('reduce.restampFailed', 1);
-  }
+  const landed = await stage.reads.writeReduceSubjects(stage.writes, [...stage.held]);
+  if (!landed) countWork('reduce.restampFailed', 1);
 }
 
 /**

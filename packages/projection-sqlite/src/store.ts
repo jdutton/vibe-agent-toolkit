@@ -1781,6 +1781,33 @@ function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], hel
 }
 
 /**
+ * Re-stamp the keys a run served, filing nothing: the write behind `FactStore.writeReduces` when it
+ * is handed no answer. A courtesy to the ledger, as {@link recordExtentUseBestEffort} is to an
+ * extent: it runs with the busy timeout dropped to zero, and ANY SQLite failure (contention,
+ * `SQLITE_READONLY` on a read-only store, `SQLITE_FULL`, `SQLITE_IOERR`) costs the stamp and is
+ * reported back, never thrown, since the run already holds a complete answer. A failure that is
+ * not SQLite's is a defect, and surfaces.
+ *
+ * @param tables - The connection's statements
+ * @param held - Keys the run served
+ * @param busyTimeoutMs - The connection's own busy timeout, restored afterwards
+ * @returns False when the re-stamp did not land
+ */
+function restampReducesBestEffort(tables: StoreTables, held: readonly string[], busyTimeoutMs: number): boolean {
+  if (held.length === 0) return true;
+  tables.database.exec(NO_BUSY_WAIT_SQL);
+  try {
+    writeReducesIn(tables, [], held);
+    return true;
+  } catch (error) {
+    if (sqlitePrimaryResultCode(error) === undefined) throw error;
+    return false;
+  } finally {
+    tables.database.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+  }
+}
+
+/**
  * The candidates of some subjects: the reader behind `FactStore.readReduces`. One read transaction,
  * so a candidate's calls and document are of the ledger row beside them.
  *
@@ -2580,10 +2607,14 @@ export class SqliteFactStore implements FactStore {
   }
 
   /** @inheritdoc */
-  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     return promised(() => {
       this.#assertOpen();
-      writeReducesIn(this.#tables, writes, held);
+      if (writes.length > 0) {
+        writeReducesIn(this.#tables, writes, held);
+        return true;
+      }
+      return restampReducesBestEffort(this.#tables, held, this.#file.busyTimeoutMs);
     });
   }
 

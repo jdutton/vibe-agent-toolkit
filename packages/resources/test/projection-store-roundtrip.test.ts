@@ -189,7 +189,7 @@ class BrokenFactStore implements FactStore {
   }
 
   /** @returns Never */
-  async writeReduces(): Promise<void> {
+  async writeReduces(): Promise<boolean> {
     throw new Error(STORE_FAILURE);
   }
 
@@ -279,7 +279,7 @@ class HarnesslessFactStore implements FactStore {
    * @param writes - Passed through
    * @param held - Passed through
    */
-  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<void> {
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     return this.inner.writeReduces(writes, held);
   }
 

@@ -19,7 +19,7 @@
  * ## The exclusions
  *
  * A closed, named list: a shape that differs from real tsc and is on none of these fails. Each is a
- * line under "Limits this plan introduces" and in the changelog's Breaking section.
+ * line under "Limits of the synthetic root" in docs/architecture/fact-extractors.md.
  * - `reentry-via-synthetic-root`: a climb that re-enters through the synthetic root's own directory name (`../vat-root/x.ts`; `../VAT-ROOT/x.ts` when the root
  *   folds case) reads the root's own file at the synthetic root and the outside one at a real root.
  * - `real-root-own-name`: a path spelling the real root's own location is outside at the synthetic root.

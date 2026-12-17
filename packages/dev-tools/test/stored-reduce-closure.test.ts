@@ -47,7 +47,7 @@ import { describe, expect, it } from 'vitest';
 import { shippingCodeSources } from './package-sources.js';
 import { nodesOf, sourceOf, valueSpecifiers } from './typescript-ast.js';
 
-/** The subject modules, written in wave 2. */
+/** The subject modules: the per-config computations the stored reduces record and replay. */
 const SUBJECT_MODULES = [
   'packages/resources/src/projection/tsconfig-subject.ts',
   'packages/resources/src/projection/ts-resolve-subject.ts',

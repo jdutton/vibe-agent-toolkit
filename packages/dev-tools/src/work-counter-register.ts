@@ -46,7 +46,6 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
   103: [
     'resolve.ts.configs', 'resolve.ts.files', 'resolve.ts.references', 'resolve.ts.hosts',
     'resolve.ts.outputMapBuilds', 'resolve.ts.outputMapEntries', 'resolve.ts.modeStandIns',
-    'resolve.ts.configsRecomputed',
   ],
   132: ['hydration.rows.written', 'hydration.rows.copied'],
   136: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
