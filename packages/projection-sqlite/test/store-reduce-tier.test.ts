@@ -363,6 +363,8 @@ describe('a re-stamp alone on a store that cannot take it', () => {
       holder.close();
     }
     await expect(store.writeReduces([], [write.key])).resolves.toBe(true);
+    // Windows cannot remove a directory holding an open database.
+    await store.close();
   });
 });
 
