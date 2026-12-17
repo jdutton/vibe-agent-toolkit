@@ -31,6 +31,7 @@ import type {
 import { ResourceRegistry, type RegistryCrawl } from '../src/resource-registry.js';
 
 import { extentKeyOf, FakeFactStore, noDatabaseFile, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
+import { NO_REDUCES } from './helpers/no-reduces.js';
 import { readNoRowSets, writeNoRowSets } from './helpers/no-row-sets.js';
 import { inOwnRun, noStoredDocument } from './helpers/population-run.js';
 import { setupSubdirTestSuite } from './test-helpers.js';
@@ -300,6 +301,11 @@ class CapturingStore implements FactStore {
 
   /** The row-set tier: this store keeps none. */
   readonly writeRowSets = writeNoRowSets;
+
+  /** The reduce tier: this store holds none. */
+  readonly readReduces = NO_REDUCES.readReduces;
+  readonly writeReduces = NO_REDUCES.writeReduces;
+  readonly readReducedRows = NO_REDUCES.readReducedRows;
 
   async close(): Promise<void> {
     // Nothing is held open.

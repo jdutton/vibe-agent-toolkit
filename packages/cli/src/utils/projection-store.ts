@@ -434,6 +434,9 @@ function codingFailures(store: FactStore, coded: (error: unknown) => unknown): F
     readExtent: (key, request) => store.readExtent(key, request).catch(rethrowCoded),
     writeRowSets: (write) => store.writeRowSets(write).catch(rethrowCoded),
     readRowSets: (ids, request) => store.readRowSets(ids, request).catch(rethrowCoded),
+    readReduces: (subjects, limit) => store.readReduces(subjects, limit).catch(rethrowCoded),
+    writeReduces: (writes, held) => store.writeReduces(writes, held).catch(rethrowCoded),
+    readReducedRows: (keys, relation) => store.readReducedRows(keys, relation).catch(rethrowCoded),
     close: () => store.close(),
     // Uncoded: an eviction `work` throws keeps its own code, which the query lane retries on.
     attachedTo: (target, schema, work) => store.attachedTo(target, schema, work),
@@ -638,7 +641,7 @@ async function loadStore(patience: StorePatience | undefined): Promise<FactStore
 /**
  * Open the backend's store under the CLI's byte budgets, one per stored tier.
  *
- * The one place the CLI states the bounds: the backend requires both, and both
+ * The one place the CLI states the bounds: the backend requires all three, and all
  * the first open and the replacement of a damaged file open under the same ones.
  *
  * @param backend - The loaded backend
@@ -650,6 +653,7 @@ function openBudgetedStore(backend: typeof ProjectionSqlite, patience: StorePati
     ...patience,
     blobTierBudgetBytes: backend.DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: backend.DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+    reduceTierBudgetBytes: backend.DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   });
 }
 
@@ -782,9 +786,21 @@ export const TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFO
 export const TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ';
 
 /**
+ * The test seam for a reduce-tier eviction between validation and copy: on each listed attempt, the first
+ * stored answer a step is about to read the rows of is evicted from the store first, as the reduce budget would.
+ */
+export const TEST_EVICT_REDUCE_BEFORE_COPY_ENV = 'VAT_TEST_EVICT_REDUCE_BEFORE_COPY';
+
+/**
+ * The test seam for a failed reduce write: on each listed attempt, the run's write of reduce answers (and
+ * its re-stamp of the keys it holds) throws before it reaches the store.
+ */
+export const TEST_FAIL_REDUCE_WRITE_ENV = 'VAT_TEST_FAIL_REDUCE_WRITE';
+
+/**
  * The data stage's seams for one query attempt: {@link NO_DATA_STAGE_SEAMS} unless a test process
  * listed this attempt in {@link TEST_EVICT_ROW_SET_ENV}, {@link TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV} or
- * {@link TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV}
+ * {@link TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV}, {@link TEST_EVICT_REDUCE_BEFORE_COPY_ENV} or {@link TEST_FAIL_REDUCE_WRITE_ENV}
  * and the run has a store. The eviction is the backend's `./testing` function, never a port member.
  *
  * @param store - The run's store, or `undefined` with the store off
@@ -796,8 +812,10 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
   const afterWrite = attemptListed(TEST_EVICT_ROW_SET_ENV, attempt);
   const beforeValues = attemptListed(TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, attempt);
   const beforeDeclaredRead = attemptListed(TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, attempt);
-  if (store === undefined || !inTest || (!afterWrite && !beforeValues && !beforeDeclaredRead)) return NO_DATA_STAGE_SEAMS;
-  const { evictRowSetForTest } = await import('@vibe-agent-toolkit/projection-sqlite/testing');
+  const beforeReducedRead = attemptListed(TEST_EVICT_REDUCE_BEFORE_COPY_ENV, attempt);
+  const failReducedWrite = attemptListed(TEST_FAIL_REDUCE_WRITE_ENV, attempt);
+  if (store === undefined || !inTest || (!afterWrite && !beforeValues && !beforeDeclaredRead && !beforeReducedRead && !failReducedWrite)) return NO_DATA_STAGE_SEAMS;
+  const { evictReduceForTest, evictRowSetForTest } = await import('@vibe-agent-toolkit/projection-sqlite/testing');
   const evictFirst = (facts: readonly RowSetId[]): void => {
     const [first] = facts;
     if (first !== undefined) evictRowSetForTest(store, first);
@@ -806,6 +824,20 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
     afterWrite: afterWrite ? evictFirst : NO_DATA_STAGE_SEAMS.afterWrite,
     beforeValues: beforeValues ? evictFirst : NO_DATA_STAGE_SEAMS.beforeValues,
     beforeDeclaredRead: beforeDeclaredRead ? evictFirst : NO_DATA_STAGE_SEAMS.beforeDeclaredRead,
+    beforeReducedRead: beforeReducedRead
+      ? (keys) => {
+        const [first] = keys;
+        if (first !== undefined) evictReduceForTest(store, first);
+      }
+      : NO_DATA_STAGE_SEAMS.beforeReducedRead,
+    beforeReducedWrite: failReducedWrite
+      ? () => {
+        // Shaped as node:sqlite reports a busy database (its own code, not a VAT one, and SQLITE_BUSY). On a write
+        // that files answers it fails the run; on a re-stamp alone the data stage reports it as not landed, as the backend does.
+        const nodeSqliteCode = 'ERR_SQLITE_ERROR';
+        throw Object.assign(new Error(`${TEST_FAIL_REDUCE_WRITE_ENV}: the reduce write was made to fail`), { code: nodeSqliteCode, errcode: 5 });
+      }
+      : NO_DATA_STAGE_SEAMS.beforeReducedWrite,
   };
 }
 

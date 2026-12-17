@@ -16,6 +16,10 @@ export {
   dynamicImportPath,
 } from './path-utils.js';
 
+// The one case probe, and the content-hash identity for an input outside git content.
+export { foldsCase } from './case-rule.js';
+export { contentAnswer } from './content-answer.js';
+
 // Read a file and decode it through the one content-decoding seam. The DECISION
 // about what the bytes say is pure and lives on `./text`; these two are that
 // plus a `readFile`, which is why they are here and not there.

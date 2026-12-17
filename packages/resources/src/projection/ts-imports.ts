@@ -10,28 +10,9 @@ import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
 import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
 
+import { bareSpecifierPackage, SCHEME_PREFIX, SLASH } from './bare-specifier.js';
 import { rowSetIdText, type RowSetIdText } from './row-set-id.js';
-
-/** A posix separator. Specifiers are authored module text, never host paths: a backslash is not one, except in a `referencePath`, which {@link lexicalTargetOfRow} reads as TypeScript does. */
-const SLASH = /\//;
-
-/** `scheme:` prefix (RFC 3986 scheme). A drive letter reads as a scheme, so `C:/x` is not bare. */
-const SCHEME_PREFIX = /^[A-Za-z][\d+.A-Za-z-]*:/;
-
-/**
- * The npm package a bare specifier names: its first segment, or its first two when it starts with `@`.
- * A specifier is bare when it starts with none of `.`, `/`, `#` or a `scheme:`; NULL otherwise, `node:`
- * specifiers included. A drive letter (`C:/x`) reads as a scheme, so its package is NULL: no npm name
- * contains `:`, so the result still equals the dependency name for every string that can be one.
- */
-export function bareSpecifierPackage(specifier: string): string | null {
-  if (specifier === '' || '.#/'.includes(specifier.charAt(0)) || SCHEME_PREFIX.test(specifier)) {
-    return null;
-  }
-  const segments = specifier.split(SLASH);
-  const count = specifier.startsWith('@') ? 2 : 1;
-  return segments.slice(0, count).join('/');
-}
+import { normalizedKeepingClimbs } from './synthetic-root.js';
 
 /** 1 when the specifier starts with `node:` or the running Node says it is a built-in module. */
 export function isBuiltinSpecifier(specifier: string): boolean {
@@ -50,22 +31,7 @@ export function lexicalTargetOf(path: string, specifier: string): string | null 
   if (!relative) {
     return null;
   }
-  const folded = path.split(SLASH).slice(0, -1);
-  for (const segment of specifier.split(SLASH)) {
-    if (segment === '' || segment === '.') {
-      continue;
-    }
-    if (segment === '..') {
-      if (folded.length > 0 && folded.at(-1) !== '..') {
-        folded.pop();
-      } else {
-        folded.push('..');
-      }
-    } else {
-      folded.push(segment);
-    }
-  }
-  return folded.length === 0 ? '.' : folded.join('/');
+  return normalizedKeepingClimbs([...path.split(SLASH).slice(0, -1), ...specifier.split(SLASH)]) || '.';
 }
 
 /**
@@ -74,6 +40,11 @@ export function lexicalTargetOf(path: string, specifier: string): string | null 
  * `package` is NULL and their `builtin` false whatever the specifier looks like.
  */
 const NON_IMPORTING_KINDS: ReadonlySet<TsImportRow['kind']> = new Set(['referencePath', 'referenceTypes', 'referenceLib', 'ambient']);
+
+/** @returns Whether a row of this kind imports a module by name: a `/// <reference>` and an ambient `declare module` do not */
+export function isImportingKind(kind: TsImportRow['kind']): boolean {
+  return !NON_IMPORTING_KINDS.has(kind);
+}
 
 /**
  * The lexical target of a row's specifier: a `referencePath` names a file relative to the directive's
@@ -114,8 +85,8 @@ export function tsImportsRows(routes: readonly TsRouteRow[], imports: readonly T
       root: route.root,
       path: route.path,
       ...row,
-      package: row.specifier === null || NON_IMPORTING_KINDS.has(row.kind) ? null : bareSpecifierPackage(row.specifier),
-      builtin: row.specifier !== null && !NON_IMPORTING_KINDS.has(row.kind) && isBuiltinSpecifier(row.specifier),
+      package: row.specifier === null || !isImportingKind(row.kind) ? null : bareSpecifierPackage(row.specifier),
+      builtin: row.specifier !== null && isImportingKind(row.kind) && isBuiltinSpecifier(row.specifier),
       lexicalTarget: row.specifier === null ? null : lexicalTargetOfRow(row.kind, route.path, row.specifier),
     }));
   });

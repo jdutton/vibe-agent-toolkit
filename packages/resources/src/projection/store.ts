@@ -77,9 +77,10 @@ import { deepFreeze } from '@vibe-agent-toolkit/utils';
 import type { ContentKey } from '../content-key.js';
 import { schemaShapeSource } from '../schemas/parse-facts.js';
 import type { ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
+import type { RootlessRows } from '../schemas/stored-reduce.js';
 
-import { projectionColumnTypes } from './column-kinds.js';
-import { isProjectionTable, storedRelationSpecs, type StoredRelationSpec } from './derived-table-registry.js';
+import { projectionColumnTypes, type ProjectionColumnTypeSource } from './column-kinds.js';
+import { allDerivedSpecs, isProjectionTable, storedRelationSpecs, type DerivedTableSpec, type StoredRelationSpec } from './derived-table-registry.js';
 import type { HarnessId } from './harness/profile.js';
 import type { Projection } from './projection.js';
 import type { RowSetId, RowSetIdText } from './row-set-id.js';
@@ -224,6 +225,102 @@ export interface RowSetWrite {
   readonly rows: Partial<RowSetRows>;
   /** The ids the run's coverage read called covered; a covered id still in the ledger is not rewritten. */
   readonly coveredAtRead: readonly RowSetId[];
+}
+
+/** The two reduces whose per-subject answers the reduce tier keeps. */
+export type ReduceName = 'tsconfig' | 'tsResolve';
+
+/**
+ * The derived relations each reduce stores, by SQL name. The tier keeps one `stored_<relation>`
+ * table for each, holding the relation's rows without `root`, so no stored answer depends on the
+ * root it was computed under. The tsconfig reduce stores none: it keeps its document, and a served
+ * config's rows are rebuilt from that document, which is cheaper than decoding the same rows.
+ */
+export const STORED_REDUCE_RELATIONS = {
+  tsconfig: [],
+  tsResolve: ['ts_import_targets', 'ts_program_files', 'ts_import_conditions'],
+} as const satisfies Readonly<Record<ReduceName, readonly string[]>>;
+
+/** The column a stored reduce row set is filed under. */
+export const REDUCE_KEY_COLUMN = 'reduceKey';
+
+/**
+ * The column that keeps a stored subject's rows in the order the step wrote them: a row's index in
+ * its relation's list. Not `ordinal`, which five of the nine relations carry as a column of their own.
+ */
+export const REDUCE_ORDINAL_COLUMN = 'rowOrdinal';
+
+/** The derived relation column a stored row never carries. */
+const REDUCE_ROOT_COLUMN = 'root';
+
+/** One stored reduce relation: the derived relation it holds and the table that holds it. */
+export interface StoredReduceSpec extends ProjectionColumnTypeSource {
+  readonly reduce: ReduceName;
+  /** The derived relation's SQL name, as {@link STORED_REDUCE_RELATIONS} lists it. */
+  readonly relation: string;
+  /** The stored table: `stored_<relation>`. */
+  readonly name: string;
+  /** `reduceKey`, then `rowOrdinal`. */
+  readonly primaryKey: readonly string[];
+  /** The derived relation's columns except `root`, in its own order. */
+  readonly columns: readonly string[];
+}
+
+/**
+ * Every stored reduce relation, in {@link STORED_REDUCE_RELATIONS} order: the three tables the tier
+ * adds beside the projection and row-set tables. The shape digest, the backend's DDL and its
+ * statements read this and nothing else.
+ *
+ * @throws TypeError When a listed relation is not a derived relation or has no `root` column
+ */
+export function storedReduceSpecs(): readonly StoredReduceSpec[] {
+  const derivedByName = new Map<string, DerivedTableSpec>(allDerivedSpecs().map((spec) => [spec.name, spec]));
+  return (Object.entries(STORED_REDUCE_RELATIONS) as [ReduceName, readonly string[]][]).flatMap(([reduce, relations]) => relations.map((relation): StoredReduceSpec => {
+    const derived = derivedByName.get(relation);
+    if (derived === undefined) throw new TypeError(`${relation} is not a derived relation`);
+    if (!derived.columns.includes(REDUCE_ROOT_COLUMN)) throw new TypeError(`${relation} has no root column to leave out`);
+    for (const reserved of [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN]) {
+      if (derived.columns.includes(reserved)) throw new TypeError(`${relation} has a column named ${reserved}, which the tier keys its rows by`);
+    }
+    return {
+      reduce,
+      relation,
+      name: `stored_${relation}`,
+      schema: derived.schema,
+      primaryKey: [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN],
+      columns: derived.columns.filter((column) => column !== REDUCE_ROOT_COLUMN),
+    };
+  }));
+}
+
+/** One subject of one reduce: what a stored answer is looked up under, and no root. */
+export interface ReduceSubjectId {
+  readonly reduce: ReduceName;
+  /** The subject, as its reduce names it (a config path). */
+  readonly subject: string;
+  /** The subject's own config identity, so another repository's subject at the same path is never read. */
+  readonly anchor: string;
+}
+
+/** One stored answer a lookup returns: validation replays its calls, and decides. */
+export interface ReduceCandidate {
+  readonly key: string;
+  readonly calls: string;
+  readonly document: string;
+}
+
+/** One stored answer a write files. */
+export interface ReduceWrite extends ReduceSubjectId {
+  readonly key: string;
+  readonly calls: string;
+  readonly document: string;
+  /** Already in `compareRows` order; the index becomes `rowOrdinal`. */
+  readonly rows: RootlessRows<string>;
+}
+
+/** The text a subject is keyed by in a {@link FactStore.readReduces} answer: its three fields. */
+export function reduceSubjectText(id: ReduceSubjectId): string {
+  return `${id.reduce}\0${id.subject}\0${id.anchor}`;
 }
 
 /** Every blob-scoped table, every reference form: what a projection hit assembles from. Frozen: every caller shares it. */
@@ -384,8 +481,6 @@ export interface FactStore {
    * remove a pair it carries no rows for; a pair it carries and did not settle
    * at read, or whose key it replaces, replaces what the store held for that
    * pair.
-   *
-   * @param write - The held rows, the keys covered at read and the pairs settled at read
    */
   writeBlobFacts(write: BlobFactsWrite): Promise<void>;
 
@@ -413,10 +508,6 @@ export interface FactStore {
    * written or evicted is absent. A caller joining two reads checks each key's
    * presence in the later one, so a key evicted between them is never served
    * from the earlier read's rows.
-   *
-   * @param contentKeys - The keys to look up; may be empty
-   * @param request - Which tables, and which reference forms, to read
-   * @returns The rows held for those keys, in exactly the requested tables, and which of them are present
    */
   readBlobFacts<Table extends BlobScopedTableName>(
     contentKeys: readonly ContentKey[],
@@ -434,8 +525,6 @@ export interface FactStore {
    * its head row); (3) re-stamps every held id still in the ledger with the `storedRowBytes` of its
    * rows, after the inserts; (4) evicts past the row-set budget, newest kept, never an id the write
    * holds. Only successes are stored.
-   *
-   * @param write - The held rows and the ids covered at read
    */
   writeRowSets(write: RowSetWrite): Promise<void>;
 
@@ -445,15 +534,42 @@ export interface FactStore {
    * Reads exactly the requested tables: the port adds none (the run's reader adds the head table).
    * An id the ledger does not hold contributes no rows and is absent from `present`; presence is
    * the ledger's answer, read in the rows' transaction.
-   *
-   * @param ids - The row sets to read; may be empty
-   * @param request - Which tables to read
-   * @returns The rows, in exactly the requested tables, and the ids present
    */
   readRowSets<Table extends RowSetTableName>(
     ids: readonly RowSetId[],
     request: RowSetRequest<Table>,
   ): Promise<RowSetRead<Table>>;
+
+  /**
+   * Look up the stored answers of some reduce subjects: for each, up to `limit` candidates sharing
+   * its reduce, subject and anchor, newest first (`writtenAt`, then `rowid`). Returns the
+   * candidates' calls and documents and never their rows: the caller replays the calls, and only a
+   * subject whose calls all still hold is copied. A subject with no candidate is absent from the
+   * answer. Keyed by {@link reduceSubjectText}.
+   */
+  readReduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>>;
+
+  /**
+   * Record reduce answers, in one transaction: each write's rows, document and ledger row, or none
+   * of them. A key already in the ledger is the same answer, so it inserts nothing and is
+   * re-stamped. Every key in `held` is re-stamped too and never evicted by this write; the tier is
+   * then evicted past its budget, oldest first. Only successes are stored.
+   *
+   * With no `writes` it files nothing and only re-stamps `held`: a courtesy to the ledger, so the
+   * backend makes it best-effort and resolves `false` when the re-stamp did not land (a busy,
+   * read-only or full store), never rejecting. A write that files answers resolves `true` and
+   * rejects on any failure.
+   */
+  writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean>;
+
+  /**
+   * One relation's stored rows of the given keys, in stored row order per key. The only
+   * per-key row read: the resolve step decodes its served subjects' rows through it. The tsconfig
+   * reduce stores no rows: its served rows are rebuilt from the stored document.
+   *
+   * @throws StoredRowsEvictedError with tier `reduce` when a key is not in the ledger
+   */
+  readReducedRows(keys: readonly string[], relation: string): Promise<ReadonlyMap<string, RootlessRows<string>>>;
 
   /**
    * Record the extent of one tree — **additively, at context granularity**.
@@ -487,9 +603,6 @@ export interface FactStore {
    * about one extent's view of it, so they are **merged by primary key**: two
    * commands that both realize a file contribute the same identity row, and
    * whichever writes last writes the same bytes.
-   *
-   * @param key - Which root, which tree
-   * @param rows - The eight extent-scoped tables; any of them may be empty
    */
   writeExtent(key: ExtentKey, rows: ExtentScopedRows): Promise<void>;
 
@@ -503,13 +616,6 @@ export interface FactStore {
    * the subset a run is owed is `store-hydration.ts`'s job, which is also where
    * the rule for the context-less tables lives. Tables, though, are the
    * caller's to name: a table not requested is never decoded.
-   *
-   * @param key - Which root, which tree
-   * @param request - Which tables to read (its `steps` are the reconstruction's, not the store's)
-   * @returns The requested tables, or `undefined` when this tree was never
-   *   written. The two are distinguishable on purpose: a tree can legitimately
-   *   hold no resources at all, and an empty projection is a different answer
-   *   from a cache miss.
    */
   readExtent<Table extends ExtentScopedTableName>(
     key: ExtentKey,
@@ -529,11 +635,6 @@ export interface FactStore {
    * Attach this store read-only to `target` under `schema`, run `work`, and detach it, so a query
    * copies stored rows inside SQLite. Required, so every wrapper of the port forwards it: a wrapper
    * that drops it does not compile. A store with no database file to attach throws.
-   *
-   * @param target - The connection, outside any transaction
-   * @param schema - The name the store is attached under while `work` runs
-   * @param work - What reads the attached store
-   * @returns What `work` returns
    */
   attachedTo<T>(target: StoreAttachTarget, schema: string, work: () => T): T;
 }
@@ -573,10 +674,12 @@ export interface FactStore {
  * - its **partition column** (the harness tables' `harness`), which decides
  *   what a lazy blob-tier write replaces, for the same reason;
  * - the store's **bookkeeping tables** (`STORE_BOOKKEEPING_TABLES`: `extents`,
- *   `blob_keys` and `row_set_keys`, each column's name and type and the primary key), which a
+ *   `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key and the indexes), which a
  *   backend builds its DDL from. A store written before a bookkeeping column
  *   existed cannot be written by a build that records it, so it must be cold
  *   rather than adopted;
+ * - the reduce tier's **stored relations** (`storedReduceSpecs()`): each derived relation's columns
+ *   but `root`, their kinds and the row schema's shape, under the tier's own key;
  * - the **byte measure** (`BLOB_BYTE_MEASURE`), the unit `blob_keys.bytes` and
  *   `row_set_keys.bytes` are recorded in: a store recorded under one measure and budgeted under another
  *   would sum two units.
@@ -587,13 +690,12 @@ export interface FactStore {
  * this directory (`cache-namespace.ts`) separates those by the VAT version
  * only; within one version a developer who changes them clears the cache.
  *
- * @returns Twelve lowercase hex digits, stable across processes and rebuilds
  *
  * @example
  * safePath.join(vatCacheNamespaceRoot(), projectionStoreDirectoryName())
  */
 export function projectionShapeDigest(): string {
-  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE);
+  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs());
   return memoizedShapeDigest;
 }
 
@@ -601,16 +703,12 @@ export function projectionShapeDigest(): string {
  * The shape digest of the stored relations, a bookkeeping declaration and a
  * byte measure — the pure function {@link projectionShapeDigest} memoizes over
  * the real ones. Exported so a test can ask what a perturbed declaration hashes to.
- *
- * @param specs - The stored relations (`storedRelationSpecs()`), in order
- * @param bookkeeping - The store's bookkeeping tables
- * @param measure - The byte measure every ledger's `bytes` is recorded in
- * @returns Twelve lowercase hex digits
  */
 export function shapeDigestOf(
   specs: readonly StoredRelationSpec[],
   bookkeeping: StoreBookkeepingTables,
   measure: BlobByteMeasure,
+  reduceSpecs: readonly StoredReduceSpec[],
 ): string {
   const hash = createHash('sha256').update('vat-projection-shape');
   // Registry declaration order, which is `Projection`'s own field order — a
@@ -619,7 +717,14 @@ export function shapeDigestOf(
   for (const spec of specs) hash.update(storedSpecShape(spec));
   for (const table of Object.values(bookkeeping)) {
     const columns = table.columns.map((column) => `${column.name} ${column.type}`).join(',');
-    hash.update(`\0bookkeeping\0${table.name}\0${columns}\0${table.primaryKey.join(',')}`);
+    const indexes = (table.indexes ?? []).map((index) => index.join(',')).join(';');
+    hash.update(`\0bookkeeping\0${table.name}\0${columns}\0${table.primaryKey.join(',')}\0${indexes}`);
+  }
+  // The reduce tier's tables, which a stored relation's own spec cannot describe: each holds a
+  // derived relation's columns under its own key, so a column added to the relation moves this.
+  for (const spec of reduceSpecs) {
+    hash.update(`\0reduce\0${spec.name}\0${spec.reduce}\0${spec.primaryKey.join(',')}`
+      + `\0${JSON.stringify(projectionColumnTypes(spec))}\0${schemaShapeSource(spec.schema)}`);
   }
   // Every field, so a constant added to the measure is digested with no edit here.
   hash.update(`\0measure\0${JSON.stringify(measure)}`);
@@ -631,9 +736,6 @@ export function shapeDigestOf(
  * filed (a projection table's scope, context and partition columns; a row-set table's instance,
  * head and variants), its key, its column kinds (a scalar's companions included, which the JSON
  * Schema of its union cannot show) and its row schema's shape.
- *
- * @param spec - A stored relation
- * @returns The text hashed for it
  */
 function storedSpecShape(spec: StoredRelationSpec): string {
   const placement = spec.kind === 'projection'
@@ -650,8 +752,6 @@ const PROJECTION_STORE_DIRECTORY_PREFIX = 'projection-';
  * The directory name, inside a cache namespace, of THIS build's projection
  * store: `projection-<shape digest>`. The one owner of the name: the store
  * opens it, `vat cache prune` keeps it, and every other shape's goes.
- *
- * @returns A single path segment
  */
 export function projectionStoreDirectoryName(): string {
   return `${PROJECTION_STORE_DIRECTORY_PREFIX}${projectionShapeDigest()}`;
@@ -660,9 +760,6 @@ export function projectionStoreDirectoryName(): string {
 /**
  * Whether `name`, an entry inside a cache namespace, is a projection store of
  * any shape (this build's or another's).
- *
- * @param name - A single path segment
- * @returns True for a projection store directory name
  */
 export function isProjectionStoreDirectoryName(name: string): boolean {
   return name.startsWith(PROJECTION_STORE_DIRECTORY_PREFIX);
@@ -675,8 +772,6 @@ export function isProjectionStoreDirectoryName(name: string): boolean {
  * the split here rather than at each call site means the table-to-scope mapping
  * is read from the registry exactly once.
  *
- * @param projection - A populated projection
- * @returns Its blob-scoped and extent-scoped rows
  *
  * @example
  * const { blobs, extent } = splitProjectionByScope(projection);

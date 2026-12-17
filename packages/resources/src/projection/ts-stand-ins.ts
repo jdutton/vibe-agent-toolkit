@@ -24,19 +24,18 @@
  *
  * Stand-ins are cached per `(config, package scope, file extension, text)`: every input those two
  * functions read about the file. The compiler differential is what catches a TypeScript release
- * that reads more. Each creation counts `resolve.ts.modeStandIns`.
+ * that reads more. Each creation is counted in {@link TsStandIns.created}, which the caller reports as `resolve.ts.modeStandIns`.
  *
  * ## TypeScript is a parameter
  *
- * This module never loads TypeScript: it takes `typeof ts` and imports the vendored module's TYPE
+ * This module never loads TypeScript: it takes the facade over it (`TsFacade`) and imports the vendored module's TYPE
  * only, so the step stays the one main-thread importer of the loader. The internals it calls sit
  * outside the public typings; {@link missingResolveInternal} names the first one absent, so the step
  * can refuse with the loader's own error before it calls anything.
  */
 
-import { countWork } from '@vibe-agent-toolkit/utils';
-
 import type { TsImportsRow, TsVariant } from '../schemas/projection-ts.js';
+import type { TsFacade, TsInternals } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
 
 /** The placeholder specifier every mode template carries: a fixed string, never a document's. */
@@ -121,7 +120,7 @@ export const MODE_STAND_IN_TEMPLATES: readonly ModeStandInTemplate[] = [
 ];
 
 /** The variants that parse JSX: TSX and every JavaScript file (TypeScript's `LanguageVariant.JSX`). */
-const JSX_VARIANTS: ReadonlySet<TsVariant> = new Set(['tsx', 'js']);
+const JSX_VARIANTS = ['tsx', 'js'] as const;
 
 /**
  * The closed set of module-detection templates: the two syntax facts module detection reads, an
@@ -130,7 +129,7 @@ const JSX_VARIANTS: ReadonlySet<TsVariant> = new Set(['tsx', 'js']);
  */
 export const MODULE_STAND_IN_TEMPLATES: readonly ModuleStandInTemplate[] = ALL_VARIANTS.flatMap((variant) =>
   [false, true].flatMap((moduleSyntax) =>
-    (JSX_VARIANTS.has(variant) ? [false, true] : [false]).map((hasJsx) => ({
+    ((JSX_VARIANTS as readonly TsVariant[]).includes(variant) ? [false, true] : [false]).map((hasJsx) => ({
       moduleSyntax,
       hasJsx,
       variant,
@@ -149,38 +148,8 @@ interface PackageJsonScope {
   readonly packageDirectory: string;
 }
 
-/** `getImpliedNodeFormatForFileWorker`'s answer: a format alone, or one found from a package scope. */
-type ImpliedNodeFormatAnswer = ts.ResolutionMode | {
-  readonly impliedNodeFormat: ts.ResolutionMode;
-  readonly packageJsonLocations: readonly string[];
-  readonly packageJsonScope: PackageJsonScope | undefined;
-};
-
-/** `tryParsePatterns`' answer, passed back to `matchPatternOrExact` unread. */
-interface ParsedPatterns {
-  readonly parsedPatterns: never;
-}
-
-/** The internals these rules call: on the `ts` object, outside the public typings. */
-interface ResolveInternals {
-  readonly getImpliedNodeFormatForFileWorker: (fileName: string, cache: ts.PackageJsonInfoCache | undefined, host: ts.ModuleResolutionHost, options: ts.CompilerOptions) => ImpliedNodeFormatAnswer;
-  readonly getSetExternalModuleIndicator: (options: ts.CompilerOptions) => (file: ts.SourceFile) => void;
-  readonly getDefaultResolutionModeForFileWorker: (file: ts.SourceFile, options: ts.CompilerOptions) => ts.ResolutionMode;
-  readonly getEmitScriptTarget: (options: ts.CompilerOptions) => ts.ScriptTarget;
-  readonly getSupportedExtensions: (options: ts.CompilerOptions) => readonly (readonly string[])[];
-  readonly getSupportedExtensionsWithJsonIfResolveJsonModule: (options: ts.CompilerOptions, supported: readonly (readonly string[])[]) => readonly (readonly string[])[];
-  readonly isDeclarationFileName: (fileName: string) => boolean;
-  readonly hasExtension: (fileName: string) => boolean;
-  readonly fileExtensionIs: (path: string, extension: string) => boolean;
-  readonly tryParsePatterns: (paths: ts.MapLike<string[]>) => ParsedPatterns;
-  readonly matchPatternOrExact: (patterns: ParsedPatterns, candidate: string) => unknown;
-  readonly getResolutionDiagnostic: (options: ts.CompilerOptions, resolution: { readonly extension: string }, file: { readonly isDeclarationFile: boolean }) => unknown;
-  readonly getAllowJSCompilerOption: (options: ts.CompilerOptions) => boolean;
-  readonly resolutionExtensionIsTSOrJson: (extension: string) => boolean;
-}
-
-/** The internals {@link ResolveInternals} names, in the order {@link missingResolveInternal} checks them. */
-export const RESOLVE_INTERNALS: readonly (keyof ResolveInternals)[] = [
+/** The internals the stand-ins call, in the order {@link missingResolveInternal} checks them. */
+export const RESOLVE_INTERNALS: readonly (keyof TsInternals)[] = [
   'getImpliedNodeFormatForFileWorker', 'getSetExternalModuleIndicator', 'getDefaultResolutionModeForFileWorker',
   'getEmitScriptTarget', 'getSupportedExtensions', 'getSupportedExtensionsWithJsonIfResolveJsonModule',
   'isDeclarationFileName', 'hasExtension', 'fileExtensionIs', 'tryParsePatterns', 'matchPatternOrExact',
@@ -192,19 +161,8 @@ export const RESOLVE_INTERNALS: readonly (keyof ResolveInternals)[] = [
  * @returns The first internal these rules call that it lacks, or undefined when it has them all
  */
 export function missingResolveInternal(typescript: typeof ts): string | undefined {
-  const candidate = typescript as unknown as Partial<Record<keyof ResolveInternals, unknown>>;
+  const candidate = typescript as unknown as Partial<Record<keyof TsInternals, unknown>>;
   return RESOLVE_INTERNALS.find((name) => typeof candidate[name] !== 'function');
-}
-
-/**
- * @param typescript - The loaded TypeScript
- * @returns Its internals, typed
- * @throws {TypeError} If one is missing (the step checks {@link missingResolveInternal} first and refuses with the loader's error)
- */
-function internalsOf(typescript: typeof ts): ResolveInternals {
-  const missing = missingResolveInternal(typescript);
-  if (missing !== undefined) throw new TypeError(`the vendored TypeScript has no ${missing}, which the TypeScript resolve step calls`);
-  return typescript as unknown as ResolveInternals;
 }
 
 /** A stand-in's package scope, set after the parse as `createProgram` sets it. */
@@ -250,18 +208,23 @@ const KEY_SEPARATOR = String.fromCodePoint(0);
  * `(config, package scope, file extension, text)`.
  */
 export class TsStandIns {
-  readonly #typescript: typeof ts;
-  readonly #internals: ResolveInternals;
+  readonly #typescript: TsFacade;
+  readonly #internals: TsFacade['internals'];
   readonly #standIns = new Map<string, ts.SourceFile>();
   readonly #createOptions = new Map<string, CreateOptions>();
+  #created = 0;
 
   /**
-   * @param typescript - The loaded TypeScript
-   * @throws {TypeError} If it lacks an internal these rules call
+   * @param typescript - The facade over the loaded TypeScript (`tsFacadeOver` refuses a module that lacks an internal these rules call)
    */
-  constructor(typescript: typeof ts) {
+  constructor(typescript: TsFacade) {
     this.#typescript = typescript;
-    this.#internals = internalsOf(typescript);
+    this.#internals = typescript.internals;
+  }
+
+  /** @returns How many stand-in source files this instance created (the caller counts them as `resolve.ts.modeStandIns`) */
+  get created(): number {
+    return this.#created;
   }
 
   /**
@@ -269,9 +232,6 @@ export class TsStandIns {
    * on the reference's stand-in, or, for a `referenceTypes` directive, its own `resolution-mode`, else
    * `getDefaultResolutionModeForFileWorker` (what `getModeForTypeReferenceDirectiveInFile` calls).
    *
-   * @param file - The file and the compilation
-   * @param row - The reference's shape
-   * @returns The mode, or null when TypeScript answers none (and for a kind resolved without one)
    * @throws {RangeError} If the row's shape has no template (a row the extractor cannot produce)
    */
   modeOf(file: StandInFile, row: ModeColumns): ResolutionModeName | null {
@@ -294,9 +254,6 @@ export class TsStandIns {
    * Whether TypeScript reads the file as a module (`isExternalModule`), from the stand-in of its two
    * syntax facts under its real name and the compilation's `setExternalModuleIndicator`.
    *
-   * @param file - The file and the compilation
-   * @param facts - Its `ts__files` facts and variant
-   * @returns True when the file is a module
    * @throws {RangeError} If the facts have no template (`hasJsx` in a variant that cannot parse JSX)
    */
   isModuleFile(file: StandInFile, facts: ModuleFacts): boolean {
@@ -316,7 +273,7 @@ export class TsStandIns {
     const standIn = this.#typescript.createSourceFile(file.fileName, text, create.options, true);
     (standIn as WithPackageJsonScope).packageJsonScope = create.scope;
     this.#standIns.set(key, standIn);
-    countWork('resolve.ts.modeStandIns', 1);
+    this.#created += 1;
     return standIn;
   }
 
@@ -359,18 +316,18 @@ export class TsStandIns {
   }
 }
 
-const MODE_KINDS: ReadonlySet<string> = new Set(MODE_STAND_IN_TEMPLATES.map((template) => template.kind));
+const MODE_KINDS = Object.freeze(MODE_STAND_IN_TEMPLATES.map((template) => template.kind));
 
 /** @returns Whether a row kind is resolved with a mode */
 function isModeKind(kind: TsImportsRow['kind']): kind is ModeKind {
-  return MODE_KINDS.has(kind);
+  return MODE_KINDS.includes(kind as ModeKind);
 }
 
 /**
  * The placeholder literal in a stand-in, searched through the tree and through JSDoc tags (a JSDoc
  * `@import` or `import()` type lives in a comment, which `forEachChild` does not enter).
  */
-function placeholderOf(typescript: typeof ts, standIn: ts.SourceFile): ts.StringLiteralLike | undefined {
+function placeholderOf(typescript: TsFacade, standIn: ts.SourceFile): ts.StringLiteralLike | undefined {
   const find = (node: ts.Node): ts.StringLiteralLike | undefined =>
     typescript.isStringLiteralLike(node) && node.text === STAND_IN_SPECIFIER ? node : typescript.forEachChild(node, find);
   // A template's JSDoc hangs on its one statement; a tag's own children are walked by `forEachChild`.
@@ -396,13 +353,8 @@ interface CollectionFile {
  * Every `ambient` row counts as a `declare`d module declaration: `ts__imports` records every
  * string-named module declaration and carries no modifier column, and a quoted module name without
  * `declare` outside a `.d.*` file is TS1035 at check time.
- *
- * @param typescript - The loaded TypeScript
- * @param row - The reference
- * @param file - The file's variant and module-ness
- * @returns True when the reference has a `ts_import_targets` row
  */
-export function collected(typescript: typeof ts, row: CollectionColumns, file: CollectionFile): boolean {
+export function collected(typescript: TsFacade, row: CollectionColumns, file: CollectionFile): boolean {
   const nonEmptyString = row.specifierForm === 'string' && row.specifier !== '';
   switch (row.kind) {
     case 'import':
@@ -435,7 +387,7 @@ export function collected(typescript: typeof ts, row: CollectionColumns, file: C
  * a file that is not a module with a non-relative specifier (TypeScript enters the body of an ambient
  * module, never an augmentation's).
  */
-function staticReferenceCollected(typescript: typeof ts, row: CollectionColumns, file: CollectionFile): boolean {
+function staticReferenceCollected(typescript: TsFacade, row: CollectionColumns, file: CollectionFile): boolean {
   if (row.scope === 'module') return true;
   return row.scope === 'ambientModule' && !file.isModule && !typescript.isExternalModuleNameRelative(row.specifier ?? '');
 }
@@ -445,7 +397,7 @@ function staticReferenceCollected(typescript: typeof ts, row: CollectionColumns,
  * a module file, and a non-relative one nested in an ambient module's body. A top-level one in a file
  * that is not a module declares an ambient module, which is a name and not resolved.
  */
-function augmentation(typescript: typeof ts, row: CollectionColumns, file: CollectionFile): boolean {
+function augmentation(typescript: TsFacade, row: CollectionColumns, file: CollectionFile): boolean {
   if (row.scope === 'module') return file.isModule;
   return row.scope === 'ambientModule' && !file.isModule && !typescript.isExternalModuleNameRelative(row.specifier ?? '');
 }
@@ -457,22 +409,15 @@ function augmentation(typescript: typeof ts, row: CollectionColumns, file: Colle
  * `.json` under `resolveJsonModule`) and the file exists; a path without one tries the first
  * extension group of that list in order (`.ts`, `.tsx`, `.d.ts`, and `.js`, `.jsx` under `allowJs`).
  * The internal `allowNonTsExtensions` option, which no tsconfig sets, is not modelled.
- *
- * @param typescript - The loaded TypeScript
- * @param specifier - The directive's `path`
- * @param containingFile - The referencing file, absolute
- * @param options - The config's options, absolutized
- * @param fileExists - The resolution host's `fileExists`
- * @returns The target, absolute, or undefined when the reference is unresolved
  */
 export function tripleSlashPathTarget(
-  typescript: typeof ts,
+  typescript: TsFacade,
   specifier: string,
   containingFile: string,
   options: ts.CompilerOptions,
   fileExists: (path: string) => boolean,
 ): string | undefined {
-  const internals = internalsOf(typescript);
+  const { internals } = typescript;
   const fileName = typescript.resolveTripleslashReference(specifier, containingFile);
   const supported = internals.getSupportedExtensions(options);
   if (internals.hasExtension(fileName)) {
@@ -486,15 +431,10 @@ export function tripleSlashPathTarget(
 /**
  * Whether a `paths` key of the config matches the specifier, by TypeScript's own matcher
  * (`tryParsePatterns`, `matchPatternOrExact`): an exact key, or the best `*` pattern.
- *
- * @param typescript - The loaded TypeScript
- * @param options - The config's options
- * @param specifier - The specifier
- * @returns True when a key matches; false when the config has no `paths`
  */
-export function pathsMatch(typescript: typeof ts, options: ts.CompilerOptions, specifier: string): boolean {
+export function pathsMatch(typescript: TsFacade, options: ts.CompilerOptions, specifier: string): boolean {
   if (options.paths === undefined) return false;
-  const internals = internalsOf(typescript);
+  const { internals } = typescript;
   return internals.matchPatternOrExact(internals.tryParsePatterns(options.paths), specifier) !== undefined;
 }
 
@@ -502,13 +442,9 @@ export function pathsMatch(typescript: typeof ts, options: ts.CompilerOptions, s
  * Whether a referenced project's root file has a declaration output tsc reads in its place
  * (`parseProjectReferenceConfigFile`): any file but a declaration file or a `.json` file, by
  * TypeScript's own rules (`isDeclarationFileName`, `fileExtensionIs`).
- *
- * @param typescript - The loaded TypeScript
- * @param fileName - The file
- * @returns True when tsc substitutes the file's output
  */
-export function hasReferenceOutput(typescript: typeof ts, fileName: string): boolean {
-  const internals = internalsOf(typescript);
+export function hasReferenceOutput(typescript: TsFacade, fileName: string): boolean {
+  const { internals } = typescript;
   return !internals.isDeclarationFileName(fileName) && !internals.fileExtensionIs(fileName, '.json');
 }
 
@@ -531,14 +467,9 @@ interface ModuleResolutionFacts {
  * reference in a file that is not JavaScript. `noResolve` and a `node_modules` JavaScript depth are
  * the caller's: under `noResolve` nothing is followed, and every `node_modules` entry is a member
  * link, which is a leaf.
- *
- * @param typescript - The loaded TypeScript
- * @param options - The config's options
- * @param reference - The reference's kind, its resolution's extension and the containing file's variant
- * @returns True when tsc adds the resolved file to the program
  */
-export function joinsProgram(typescript: typeof ts, options: ts.CompilerOptions, reference: ModuleResolutionFacts): boolean {
-  const internals = internalsOf(typescript);
+export function joinsProgram(typescript: TsFacade, options: ts.CompilerOptions, reference: ModuleResolutionFacts): boolean {
+  const { internals } = typescript;
   if (reference.kind === 'ambient') return false;
   if ((reference.kind === 'jsdocImport' || reference.kind === 'jsdocImportType') && reference.containing !== 'js') return false;
   if (internals.getResolutionDiagnostic(options, { extension: reference.extension }, { isDeclarationFile: reference.containing === 'dts' }) !== undefined) return false;

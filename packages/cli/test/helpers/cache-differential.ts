@@ -51,7 +51,7 @@ import { devNull } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
 import {
   ALL_BLOB_REQUEST,
   BLOB_NOT_TEXT,
@@ -1600,7 +1600,7 @@ async function recordUncoveredAfter(dirs: ArmDirs, reference: RunRecord | undefi
 export async function primedUncovered(dirs: ArmDirs, keys: readonly string[]): Promise<string[]> {
   const [file, ...others] = storeFilesUnder(dirs.store);
   if (file === undefined || others.length > 0) throw new Error(`expected one projection store under ${dirs.store}`);
-  const store = openSqliteFactStore({ directory: safePath.join(file, '..'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(file, '..'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   const asked = keys.map((key) => parseStoredKey(key));
   try {
     return uncoveredContentKeys((await store.readBlobFacts(asked, ALL_BLOB_REQUEST)).rows, asked);

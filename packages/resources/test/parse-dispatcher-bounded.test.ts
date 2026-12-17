@@ -375,17 +375,18 @@ describe('a data extraction on the dispatcher', () => {
 });
 
 describe('a tsconfig parse on the dispatcher', () => {
-  it('hands the pool the job as given, building the pool for it, and files no cache entry', async () => {
+  it('hands the pool the job as the caller made it, limits included, building the pool for it, and files no cache entry', async () => {
     const asked: TsconfigJobInput[] = [];
     const { dispatcher, built, written } = overriddenDispatcher({
       tsconfig: (input) => {
         asked.push(input);
-        return Promise.resolve({ outcome: 'requests', typescript: 'seeded', requests: ['tsconfig.json'] });
+        return Promise.resolve({ outcome: 'requests', texts: ['tsconfig.json'] });
       },
     });
-    const input: TsconfigJobInput = { root: '/r', configs: ['tsconfig.json'], texts: {}, listing: ['tsconfig.json'], links: NO_WORKSPACE_LINKS };
+    // Not the dispatcher's own limits: the caller's value reaches the pool unchanged.
+    const input: TsconfigJobInput = { facts: { listing: ['tsconfig.json'], links: NO_WORKSPACE_LINKS, foldsCase: false }, subjects: ['tsconfig.json'], texts: {}, textIds: {}, limits: { inputBytes: 7, outputRows: 8, outputBytes: 9, outputDepth: 10 } };
 
-    await expect(dispatcher.tsconfig(input)).resolves.toStrictEqual({ outcome: 'requests', typescript: 'seeded', requests: ['tsconfig.json'] });
+    await expect(dispatcher.tsconfig(input)).resolves.toStrictEqual({ outcome: 'requests', texts: ['tsconfig.json'] });
     await dispatcher.shutdown();
 
     expect(asked).toStrictEqual([input]);

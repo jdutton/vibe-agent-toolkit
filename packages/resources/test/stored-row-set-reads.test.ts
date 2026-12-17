@@ -18,6 +18,8 @@ import { PROJECTION_STORE_READ_FAILED_CODE, runStoredReads, type StoreReads } fr
 import type { DataFileRow, DataNodeRow } from '../src/schemas/projection-data.js';
 import { testContentKey } from '../src/testing.js';
 
+import { NO_REDUCES } from './helpers/no-reduces.js';
+
 /** Every row-set table, empty. */
 const emptyRowSets = emptyRowSetRows;
 
@@ -121,6 +123,9 @@ class RowSetStore implements FactStore {
   readBlobFacts(): never { throw new Error('not the row-set tier'); }
   writeExtent(): Promise<void> { return Promise.reject(new Error('not the row-set tier')); }
   readExtent(): never { throw new Error('not the row-set tier'); }
+  readonly readReduces = NO_REDUCES.readReduces;
+  readonly writeReduces = NO_REDUCES.writeReduces;
+  readonly readReducedRows = NO_REDUCES.readReducedRows;
   close(): Promise<void> { return Promise.resolve(); }
   attachedTo(): never { throw new Error('not the row-set tier'); }
 }

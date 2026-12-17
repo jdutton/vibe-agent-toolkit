@@ -17,7 +17,7 @@
  * thread's resolution host read one table.
  */
 
-import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
 import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../schemas/projection-workspace.js';
 
@@ -33,6 +33,29 @@ const NODE_MODULES_SEGMENT = /(?:^|\/)node_modules(?:\/|$)/;
  */
 export function inNodeModules(path: string): boolean {
   return NODE_MODULES_SEGMENT.test(path);
+}
+
+const PACKAGE_JSON_SEGMENT = /(?:^|\/)package\.json$/;
+
+/**
+ * Whether a path is a `package.json`: that is its basename.
+ *
+ * @param path - A root-relative forward-slashed path
+ * @returns Whether it is one
+ */
+export function isPackageJsonPath(path: string): boolean {
+  return PACKAGE_JSON_SEGMENT.test(path);
+}
+
+/**
+ * Whether a path is a `package.json` a run holds as git content: one outside every `node_modules`,
+ * where nothing but a link exists. The one predicate of the tsconfig and resolve steps and their hosts.
+ *
+ * @param path - A root-relative forward-slashed path
+ * @returns Whether it is a held `package.json`
+ */
+export function isHeldPackageJson(path: string): boolean {
+  return isPackageJsonPath(path) && !inNodeModules(path);
 }
 
 /** One link: `path` is `<D>/node_modules/<name>`; `target` is the member's directory. */

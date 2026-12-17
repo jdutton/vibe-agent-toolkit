@@ -40,7 +40,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { shippingCodeSources } from './package-sources.js';
-import { importIsTypeOnly, nodesOf, shippingImporters, sourceOf } from './typescript-ast.js';
+import { loadedSpecifier, nodesOf, shippingImporters, sourceOf } from './typescript-ast.js';
 
 /** Parser libraries named exactly. */
 const PARSER_LIBRARY_NAMES: ReadonlySet<string> = new Set(['remark', 'unified', 'marked', 'jsonc-parser', 'ini', 'typescript']);
@@ -92,18 +92,6 @@ function isParserModule(specifier: string): boolean {
   if (isVendoredTypeScript(specifier)) return true;
   if (!specifier.startsWith('.') && !specifier.startsWith('@vibe-agent-toolkit/resources/')) return false;
   return PARSER_MODULES.has(baseName(specifier));
-}
-
-/** Whether a re-export loads nothing at runtime: `export type`, or `{ type A, type B }`. */
-function exportIsTypeOnly(node: ts.ExportDeclaration): boolean {
-  if (node.isTypeOnly) return true;
-  const clause = node.exportClause;
-  return (
-    clause !== undefined &&
-    ts.isNamedExports(clause) &&
-    clause.elements.length > 0 &&
-    clause.elements.every((element) => element.isTypeOnly)
-  );
 }
 
 /** Whether `node` is a `createRequire(…)` call (or `module.createRequire(…)`): it returns a CommonJS `require`. */
@@ -162,15 +150,9 @@ function importEqualsSpecifier(node: ts.ImportEqualsDeclaration): string | undef
  * {@link requiredSpecifier}) — or undefined.
  */
 function valueSpecifier(node: ts.Node, names: ReadonlySet<string>): string | undefined {
-  if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-    return importIsTypeOnly(node.importClause) ? undefined : node.moduleSpecifier.text;
-  }
-  if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-    return exportIsTypeOnly(node) ? undefined : node.moduleSpecifier.text;
-  }
   if (ts.isImportEqualsDeclaration(node)) return importEqualsSpecifier(node);
-  if (!ts.isCallExpression(node)) return undefined;
-  return node.expression.kind === ts.SyntaxKind.ImportKeyword ? literalArgument(node) : requiredSpecifier(node, names);
+  if (ts.isCallExpression(node) && node.expression.kind !== ts.SyntaxKind.ImportKeyword) return requiredSpecifier(node, names);
+  return loadedSpecifier(node);
 }
 
 /** Calls that SEARCH a string for a literal. */
@@ -250,13 +232,17 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resources/src/projection/data-ini.ts':
     'the `.npmrc` variant\'s extractor (npm\'s `ini`, by `createRequire`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/vendored-typescript.ts':
-    'the one loader of the vendored TypeScript (`vendor/typescript.cjs`), deferred inside its load function; the only importer of that file, and imported by the two worker jobs that run TypeScript (the tsconfig parse and the ts extractor) and by the resolve step, its one main-thread importer, alone.',
+    'the one loader of the vendored TypeScript (`vendor/typescript.cjs`), deferred inside its load function; the only importer of that file, and imported by the two worker jobs that run TypeScript (the tsconfig parse and the ts extractor) by the resolve step, its one main-thread importer, by the TypeScript facade (for its refusal of a missing member), and by the tsconfig step (for `vendoredTypeScriptVersion`, which loads nothing), alone.',
   'packages/resources/src/projection/tsconfig-parse.ts':
     'the tsconfig parse (the vendored TypeScript through its loader, and the data extractor\'s nesting pre-scan), the tsconfig job the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/ts-extractor.ts':
     'the `ts` instance\'s extractor (the vendored TypeScript through its loader, and its parser-side siblings `ts-import-rows` and `ts-export-rows`), the ts job the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/ts-resolve-step.ts':
     'NOT a parse of a document: the TypeScript resolve step, the one main-thread importer of the loader. It runs TypeScript\'s resolver over strings and options, and parses only stand-ins whose text is one of a closed template set (`ts-stand-ins.ts`), never a document\'s bytes.',
+  'packages/resources/src/projection/tsconfig-step.ts':
+    'NOT a parse: the tsconfig step\'s main-thread orchestration. It imports the loader for `vendoredTypeScriptVersion` alone, which reads the package manifest and loads no module; the TypeScript it runs is the one it is given.',
+  'packages/resources/src/ts-facade.ts':
+    'NOT a parse: the frozen view of the vendored TypeScript the stored-reduce steps are given. It wraps a module its caller loaded and imports the loader only for the refusal of a member the module lacks (`vendoredTypeScriptLacks`); it loads nothing and imports the vendored file as a type alone.',
   'packages/resources/src/projection/ts-export-rows.ts':
     'the ts extractor\'s `ts__import_names` and `ts__exports` walk, which reads the import walk\'s rows from `ts-import-rows` (worker closure); imported by the ts extractor alone.',
   'packages/resource-compiler/src/transformer/ast-helpers.ts': PROJECT_TYPESCRIPT,
@@ -327,12 +313,14 @@ describe('only the parse worker\'s closure imports a parser', () => {
     expect(importersOf(/^ini$/)).toEqual(['packages/resources/src/projection/data-ini.ts']);
   });
 
-  it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the tsconfig parse, the ts extractor and the resolve step, nor either job but the parser loader, nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
+  it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the tsconfig parse, the ts extractor, the resolve step, the tsconfig step (for the version alone) and the TypeScript facade, nor either job but the parser loader, nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
     expect(importersOf(VENDORED_TYPESCRIPT)).toEqual(['packages/resources/src/vendored-typescript.ts']);
     expect(importersOf(/vendored-typescript(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
       'packages/resources/src/projection/ts-extractor.ts',
       RESOLVE_STEP,
       'packages/resources/src/projection/tsconfig-parse.ts',
+      'packages/resources/src/projection/tsconfig-step.ts',
+      'packages/resources/src/ts-facade.ts',
     ]);
     expect(importersOf(/tsconfig-parse(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
     expect(importersOf(/ts-extractor(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
@@ -404,8 +392,8 @@ describe('the resolve step is the one main-thread importer of the loader, and it
   it('its modules are derived from its import graph, and none value-imports the loader or the vendored file', () => {
     const { importers } = shippingImporters(parserImports, sources);
     const modules = resolveStepModules(sources);
-    // Not vacuous: the host, the stand-ins and the output map are among them.
-    expect(modules).toEqual(expect.arrayContaining(['packages/resources/src/projection/ts-resolve-host.ts', 'packages/resources/src/projection/ts-stand-ins.ts', 'packages/resources/src/projection/ts-output-map.ts']));
+    // Not vacuous: the resolve subject, the stand-ins and the output map are among them.
+    expect(modules).toEqual(expect.arrayContaining(['packages/resources/src/projection/ts-resolve-subject.ts', 'packages/resources/src/projection/ts-stand-ins.ts', 'packages/resources/src/projection/ts-output-map.ts']));
     expect(modules.filter((file) => importers.has(file))).toEqual([]);
     expect(importers.get(RESOLVE_STEP)).toEqual(['../vendored-typescript.js']);
   });

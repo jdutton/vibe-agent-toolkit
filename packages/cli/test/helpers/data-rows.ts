@@ -15,7 +15,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
 import { evictRowSetForTest } from '@vibe-agent-toolkit/projection-sqlite/testing';
 import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
 import { DATA_OUTPUT_CAPS, pastDataBytes } from '@vibe-agent-toolkit/resources/testing';
@@ -434,6 +434,7 @@ async function evictRowSets(cacheDir: string, ids: readonly RowSetId[]): Promise
     directory: safePath.join(storeFileUnder(cacheDir), '..'),
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+    reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   });
   try {
     for (const id of ids) evictRowSetForTest(store, id);

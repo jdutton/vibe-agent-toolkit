@@ -3,12 +3,12 @@
  * and held texts: TypeScript's own config parse through a host that answers from the git-content
  * listing alone and reads only the texts it was handed.
  *
- * The root is an absolute path nothing on disk holds, so a host that fell through to the file
- * system would find nothing: every answer below comes from the listing. That the host answers as
- * TypeScript on disk does is held by `integration/tsconfig-parse-on-disk.integration.test.ts`.
+ * The job holds no real path (TypeScript sees the synthetic root), so a host that fell through to
+ * the file system would find nothing: every answer below comes from the listing. That the host
+ * answers as TypeScript on disk does is held by `integration/tsconfig-parse-on-disk.integration.test.ts`.
  */
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { decodeCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { isParserUnavailable } from '../src/parse-cache.js';
@@ -17,17 +17,17 @@ import { gateJsonDepth } from '../src/projection/data-extractor.js';
 import {
   loadTsconfigParse,
   parseTsconfigs,
-  type ParsedTsconfig,
   type TsconfigJobAnswer,
   type TsconfigJobInput,
+  type TsconfigSubjectAnswer,
+  type TsconfigTextLimits,
 } from '../src/projection/tsconfig-parse.js';
 import { NO_WORKSPACE_LINKS, workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../src/schemas/projection-workspace.js';
+import type { TsconfigDocument } from '../src/schemas/stored-reduce.js';
+import { tsFacadeOver } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
-
-/** An absolute root no disk holds. */
-const ROOT = safePath.join(normalizedTmpdir(), 'vat-tsconfig-parse-fixture-root-never-created');
+import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../src/vendored-typescript.js';
 
 let typescript: typeof ts;
 
@@ -35,43 +35,61 @@ beforeAll(async () => {
   typescript = await loadVendoredTypeScript();
 });
 
+/** The limits the job runs under by default. */
+const DEFAULT_LIMITS: TsconfigTextLimits = {
+  inputBytes: DEFAULT_PARSE_LIMITS.inputBytes,
+  outputRows: DEFAULT_PARSE_LIMITS.outputRows,
+  outputBytes: DEFAULT_PARSE_LIMITS.outputBytes,
+  outputDepth: DEFAULT_PARSE_LIMITS.outputDepth,
+};
+
 /** The job's input for `texts` (path to JSON value, serialized) over `listing`, demanding `configs`. */
-function inputOf(configs: readonly string[], texts: Readonly<Record<string, unknown>>, listing: readonly string[], links: WorkspaceLinkTable = NO_WORKSPACE_LINKS): TsconfigJobInput {
+function inputOf(configs: readonly string[], texts: Readonly<Record<string, unknown>>, listing: readonly string[], links: WorkspaceLinkTable = NO_WORKSPACE_LINKS, limits: TsconfigTextLimits = DEFAULT_LIMITS): TsconfigJobInput {
   const held = Object.fromEntries(Object.entries(texts).map(([path, value]) => [path, JSON.stringify(value)]));
-  return { root: ROOT, configs, texts: held, listing, links, useCaseSensitiveFileNames: true };
+  const textIds = Object.fromEntries(Object.keys(held).map((path) => [path, `rows:${path}`]));
+  return { facts: { listing, links, foldsCase: false }, subjects: configs, texts: held, textIds, limits };
 }
 
-/** A root-relative path whose first segment is `..`: outside the root. */
-const OUTSIDE_ROOT = /^\.\.(?:\/|$)/;
-
-/** Run the job in-process under the default limits. */
+/** Run the job in-process. */
 function run(input: TsconfigJobInput): TsconfigJobAnswer {
-  return parseTsconfigs(typescript, input, DEFAULT_PARSE_LIMITS);
+  return parseTsconfigs(tsFacadeOver(typescript), input);
 }
 
-/** Every config of a parsed answer, by path; throws when the answer is not `parsed`. */
-function parsed(input: TsconfigJobInput): ReadonlyMap<string, ParsedTsconfig> {
+/** Every subject answer, by path; throws when the answer is not `parsed`. */
+function answers(input: TsconfigJobInput): ReadonlyMap<string, TsconfigSubjectAnswer> {
   const answer = run(input);
   if (answer.outcome !== 'parsed') throw new Error(`expected a parsed answer, got ${JSON.stringify(answer)}`);
-  return new Map(answer.configs.map((config) => [config.path, config]));
+  return new Map(answer.subjects.map((subject) => [subject.subject, subject]));
+}
+
+/** Every config's document, by path. */
+function parsed(input: TsconfigJobInput): ReadonlyMap<string, TsconfigDocument> {
+  return new Map([...answers(input)].map(([path, answer]) => [path, answer.document.document]));
 }
 
 /** The one config of a one-config parse. */
-function only(input: TsconfigJobInput): ParsedTsconfig {
+function only(input: TsconfigJobInput): TsconfigDocument {
   const [config] = parsed(input).values();
   if (config === undefined) throw new Error('no config parsed');
   return config;
 }
 
+/** The questions a one-config parse asked, by kind. */
+function asked(input: TsconfigJobInput): ReadonlyArray<{ readonly kind: string; readonly question: string; readonly answer: string | boolean | null }> {
+  const [answer] = answers(input).values();
+  if (answer === undefined) throw new Error('no config parsed');
+  return decodeCalls(answer.calls, ['contentPath', 'fileExists', 'directoryExists', 'entries', 'realpath', 'caseRule', 'text', 'limits', 'tsVersion'] as const).calls;
+}
+
 /** The error codes a config's parse gave. */
-function codes(config: ParsedTsconfig): number[] {
+function codes(config: TsconfigDocument): number[] {
   return config.errors.map((error) => error.code);
 }
 
 describe('the tsconfig parse job', () => {
-  it('answers the TypeScript version that parsed', () => {
+  it('carries no TypeScript version: the vendored manifest is the one source', () => {
     const answer = run(inputOf(['tsconfig.json'], { 'tsconfig.json': { files: ['a.ts'] } }, ['tsconfig.json', 'a.ts']));
-    expect(answer.typescript).toBe(typescript.version);
+    expect(answer).not.toHaveProperty('typescript');
   });
 
   it('follows an array extends in TypeScript\'s order, later bases winning, the chain root-relative', () => {
@@ -145,7 +163,7 @@ describe('the tsconfig parse job', () => {
       const answer = run(inputOf(['tsconfig.json'], { 'tsconfig.json': { extends: target, files: ['a.ts'] } }, ['tsconfig.json', 'a.ts']));
       expect(answer.outcome).toBe('parsed');
       if (answer.outcome !== 'parsed') return;
-      expect(answer.configs[0]?.errors).toEqual([{ code, category: typescript.DiagnosticCategory.Error }]);
+      expect(answer.subjects[0]?.document.document.errors).toEqual([{ code, category: typescript.DiagnosticCategory.Error }]);
     }
   });
 
@@ -165,26 +183,25 @@ describe('the tsconfig parse job', () => {
   it('names a root file by its listed spelling on a case-insensitive host, and drops it on a case-sensitive one', () => {
     const texts = { 'tsconfig.json': { files: ['SRC/a.ts', 'src/b.ts'] } };
     const listing = ['tsconfig.json', 'src/a.ts', 'src/b.ts'];
-    expect(only({ ...inputOf(['tsconfig.json'], texts, listing), useCaseSensitiveFileNames: false }).fileNames).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(only({ ...inputOf(['tsconfig.json'], texts, listing), facts: { ...inputOf(['tsconfig.json'], texts, listing).facts, foldsCase: true } }).fileNames).toEqual(['src/a.ts', 'src/b.ts']);
     expect(only(inputOf(['tsconfig.json'], texts, listing)).fileNames).toEqual(['src/b.ts']);
   });
 
   it('requests the scope\'s package.json when a package-name extends makes TypeScript read it', () => {
     const answer = run(inputOf(['tsconfig.json'], { 'tsconfig.json': { extends: '@scope/base/tsconfig.json', files: ['a.ts'] } }, ['tsconfig.json', 'package.json', 'a.ts']));
-    expect(answer).toEqual({ outcome: 'requests', typescript: typescript.version, requests: ['package.json'] });
+    expect(answer).toEqual({ outcome: 'requests', texts: ['package.json'] });
   });
 
   it('requests a held-text miss instead of answering: a demanded config, and an extends target in git content', () => {
     expect(run(inputOf(['tsconfig.json'], {}, ['tsconfig.json', 'a.ts']))).toEqual({
       outcome: 'requests',
-      typescript: typescript.version,
-      requests: ['tsconfig.json'],
+      texts: ['tsconfig.json'],
     });
     expect(run(inputOf(
       ['a/tsconfig.json', 'b/tsconfig.json'],
       { 'a/tsconfig.json': { extends: '../base.json' }, 'b/tsconfig.json': { extends: '../other.json' } },
       ['a/tsconfig.json', 'b/tsconfig.json', 'base.json', 'other.json', 'a/x.ts'],
-    ))).toEqual({ outcome: 'requests', typescript: typescript.version, requests: ['base.json', 'other.json'] });
+    ))).toEqual({ outcome: 'requests', texts: ['base.json', 'other.json'] });
   });
 
   it('filters a literal files entry outside git content from the members, and reports it and a literal include entry', () => {
@@ -211,14 +228,16 @@ describe('the tsconfig parse job', () => {
       { 'tsconfig.json': { extends: '../outside/base.json', include: ['src', '../shared/**/*'], files: ['../loose.ts'] } },
       ['tsconfig.json', 'src/a.ts'],
     ));
-    const outside = config.asked.filter((asked) => OUTSIDE_ROOT.test(asked.path));
+    const outside = config.outsideAsks;
     expect(outside).toEqual(expect.arrayContaining([
       { path: '../outside/base.json', call: 'fileExists', phase: 'chain' },
       { path: '../loose.ts', call: 'files', phase: 'inputs' },
       { path: '../shared', call: 'getFileSystemEntries', phase: 'inputs' },
     ]));
     expect(outside.filter((asked) => asked.phase === 'chain').map((asked) => asked.path)).not.toContain('../shared');
-    expect(config.asked).toContainEqual({ path: 'src', call: 'getFileSystemEntries', phase: 'inputs' });
+    // An in-root ask is the recorded calls' business, never the document's.
+    expect(outside.map((ask) => ask.path)).not.toContain('src');
+    expect(asked(inputOf(['tsconfig.json'], { 'tsconfig.json': { include: ['src'] } }, ['tsconfig.json', 'src/a.ts']))).toContainEqual({ kind: 'entries', question: 'src', answer: expect.any(String) });
   });
 
   it('answers project references root-relative, outside ones included', () => {
@@ -241,25 +260,20 @@ describe('the tsconfig parse job', () => {
   });
 
   it('answers a text past outputDepth as defective with the data instance\'s code, before TypeScript reads it', () => {
-    const limits = { ...DEFAULT_PARSE_LIMITS, outputDepth: 3 };
+    const limits = { ...DEFAULT_LIMITS, outputDepth: 3 };
     const deep = { compilerOptions: { paths: { a: ['b'] } } };
-    const answer = parseTsconfigs(typescript, inputOf(['tsconfig.json'], { 'tsconfig.json': deep }, ['tsconfig.json']), limits);
+    const answer = run(inputOf(['tsconfig.json'], { 'tsconfig.json': deep }, ['tsconfig.json'], NO_WORKSPACE_LINKS, limits));
     expect(answer).toEqual({
       outcome: 'defective',
-      typescript: typescript.version,
-      defects: [{ path: 'tsconfig.json', code: 'PARSE_LIMIT_EXCEEDED', limit: 'outputDepth', found: 4 }],
+      defect: { path: 'tsconfig.json', code: 'PARSE_LIMIT_EXCEEDED', limit: 'outputDepth', found: 4 },
     });
   });
 
   it('answers a text past inputBytes as defective, an extends target included', () => {
-    const limits = { ...DEFAULT_PARSE_LIMITS, inputBytes: 40 };
+    const limits = { ...DEFAULT_LIMITS, inputBytes: 40 };
     const big = { compilerOptions: { outDir: 'x'.repeat(64) } };
-    const answer = parseTsconfigs(
-      typescript,
-      inputOf(['tsconfig.json'], { 'tsconfig.json': { extends: './base.json' }, 'base.json': big }, ['tsconfig.json', 'base.json']),
-      limits,
-    );
-    expect(answer).toMatchObject({ outcome: 'defective', defects: [{ path: 'base.json', code: 'PARSE_LIMIT_EXCEEDED', limit: 'inputBytes' }] });
+    const answer = run(inputOf(['tsconfig.json'], { 'tsconfig.json': { extends: './base.json' }, 'base.json': big }, ['tsconfig.json', 'base.json'], NO_WORKSPACE_LINKS, limits));
+    expect(answer).toMatchObject({ outcome: 'defective', defect: { path: 'base.json', code: 'PARSE_LIMIT_EXCEEDED', limit: 'inputBytes' } });
   });
 
   it('accepts a text nested exactly to outputDepth at the gate, and refuses one level more', () => {
@@ -274,12 +288,11 @@ describe('the tsconfig parse job', () => {
   });
 
   it('refuses as parser-unavailable, rather than guessing, when TypeScript lacks an internal the parse calls', () => {
-    const input = inputOf(['tsconfig.json'], { 'tsconfig.json': {} }, ['tsconfig.json']);
     for (const missing of ['matchFiles', 'optionDeclarations']) {
       const lacking = { ...typescript, [missing]: undefined } as typeof ts;
       let thrown: unknown;
       try {
-        parseTsconfigs(lacking, input, DEFAULT_PARSE_LIMITS);
+        tsFacadeOver(lacking);
       } catch (error) {
         thrown = error;
       }
@@ -291,7 +304,7 @@ describe('the tsconfig parse job', () => {
   it('loads TypeScript through the vendored loader and answers as the in-process function does', async () => {
     const parse = await loadTsconfigParse();
     const input = inputOf(['tsconfig.json'], { 'tsconfig.json': { include: ['src'] } }, ['tsconfig.json', 'src/a.ts']);
-    expect(parse(input, DEFAULT_PARSE_LIMITS)).toEqual(run(input));
+    expect(parse(input)).toEqual(run(input));
   });
 });
 
@@ -346,9 +359,11 @@ describe('the tsconfig parse job through workspace links', () => {
     // The base's own path option resolves against the member's directory, never the link's.
     expect(config.options).toMatchObject({ outDir: 'packages/base/dist', strict: true });
     expect(config.fileNames).toEqual(['packages/app/src/a.ts']);
-    // Every asked path through the link is recorded canonical: the link directories themselves are the only node_modules spellings.
-    expect(config.asked.map((asked) => asked.path).filter((path) => path.includes('node_modules/@acme/base'))).toEqual([]);
-    expect(config.asked).toContainEqual({ path: 'packages/base/package.json', call: 'readFile', phase: 'chain' });
+    // Every answer through the link is canonical (the member's own path); only the questions carry the link spelling.
+    const calls = asked(inputOf([APP_CONFIG], memberTexts(), MEMBER_LISTING, appDeclares));
+    expect(calls.filter((call) => typeof call.answer === 'string' && call.answer.includes('node_modules'))).toEqual([]);
+    expect(calls.filter((call) => call.kind === 'text' && call.question.includes('node_modules'))).toEqual([]);
+    expect(calls).toContainEqual({ kind: 'text', question: 'packages/base/package.json', answer: 'rows:packages/base/package.json' });
   });
 
   it('gives TS6053 from a member that does not declare it, and for a name no member has', () => {
@@ -375,16 +390,136 @@ describe('the tsconfig parse job through workspace links', () => {
     const texts = { ...memberTexts({ './tsconfig': './configs/strict.json' }), [APP_CONFIG]: { extends: '@acme/base/tsconfig', include: ['src'] } };
     const answer = run(inputOf([APP_CONFIG], texts, MEMBER_LISTING, appDeclares));
     expect(answer.outcome).toBe('parsed');
-    expect(answer).toMatchObject({ configs: [{ extends: ['packages/base/configs/strict.json'], errors: [] }] });
+    expect(answer).toMatchObject({ subjects: [{ document: { document: { extends: ['packages/base/configs/strict.json'], errors: [] } } }] });
   });
 
   it('requests a linked package.json it was not handed under the member\'s path', () => {
     const texts = Object.fromEntries(Object.entries(memberTexts()).filter(([path]) => path !== 'packages/base/package.json'));
-    expect(run(inputOf([APP_CONFIG], texts, MEMBER_LISTING, appDeclares))).toEqual({ outcome: 'requests', typescript: typescript.version, requests: ['packages/base/package.json'] });
+    expect(run(inputOf([APP_CONFIG], texts, MEMBER_LISTING, appDeclares))).toEqual({ outcome: 'requests', texts: ['packages/base/package.json'] });
   });
 
   it('a path below a link that names node_modules is not a link: TS6053', () => {
     const texts = { ...memberTexts(), [APP_CONFIG]: { extends: '@acme/base/node_modules/@acme/base/tsconfig.json', include: ['src'] } };
     expect(codes(only(inputOf([APP_CONFIG], texts, MEMBER_LISTING, appDeclares)))).toEqual([6053]);
+  });
+});
+
+// ── The subject: what the record holds, and what a document says of the root ────────
+
+describe('the tsconfig subject through its recording handle', () => {
+  it('records the subject\'s own text and each literal files and include entry it reads', () => {
+    const input = inputOf(['pkg/tsconfig.json'], { 'pkg/tsconfig.json': { files: ['a.ts'], include: ['src'] } }, ['pkg/tsconfig.json', 'pkg/a.ts', 'pkg/src/b.ts']);
+    const calls = asked(input);
+    expect(calls).toContainEqual({ kind: 'text', question: 'pkg/tsconfig.json', answer: 'rows:pkg/tsconfig.json' });
+    expect(calls).toContainEqual({ kind: 'contentPath', question: 'pkg/a.ts', answer: 'pkg/a.ts' });
+    expect(calls).toContainEqual({ kind: 'contentPath', question: 'pkg/src', answer: null });
+    expect(calls).toContainEqual({ kind: 'directoryExists', question: 'pkg/src', answer: true });
+  });
+
+  it('records the case rule and the limits, so a different one is a different answer', () => {
+    const input = inputOf(['tsconfig.json'], { 'tsconfig.json': { files: ['a.ts'] } }, ['tsconfig.json', 'a.ts']);
+    const looser = inputOf(['tsconfig.json'], { 'tsconfig.json': { files: ['a.ts'] } }, ['tsconfig.json', 'a.ts'], NO_WORKSPACE_LINKS, { ...DEFAULT_LIMITS, outputDepth: DEFAULT_LIMITS.outputDepth + 1 });
+    const folding = { ...input, facts: { ...input.facts, foldsCase: true } };
+    const calls = (job: TsconfigJobInput): string | undefined => answers(job).get('tsconfig.json')?.calls;
+    expect(calls(looser)).not.toBe(calls(input));
+    expect(calls(folding)).not.toBe(calls(input));
+    expect(calls(input)).toBe(calls(input));
+    expect(asked(input).filter((call) => call.kind === 'caseRule' || call.kind === 'limits')).toHaveLength(2);
+  });
+
+  it('records the vendored TypeScript version, so a dev checkout that changes the vendored copy recomputes', () => {
+    const input = inputOf(['tsconfig.json'], { 'tsconfig.json': { files: ['a.ts'] } }, ['tsconfig.json', 'a.ts']);
+    expect(asked(input).filter((call) => call.kind === 'tsVersion')).toStrictEqual([{ kind: 'tsVersion', question: '', answer: vendoredTypeScriptVersion() }]);
+  });
+
+  it('reads a ${configDir} files or include entry as a root member, never as one outside git', () => {
+    const config = only(inputOf(
+      ['a/tsconfig.json'],
+      { 'a/tsconfig.json': { files: ['${configDir}/src/a.ts'], include: ['${configDir}/lib'] } },
+      ['a/tsconfig.json', 'a/src/a.ts', 'a/lib/l.ts'],
+    ));
+    expect(config.reachesOutsideGit).toEqual([]);
+    expect(config.fileNames).toEqual(['a/src/a.ts', 'a/lib/l.ts']);
+  });
+
+  it('writes ${configDir} across paths, rootDirs, typeRoots, files, include and exclude without an absolute path, equal at two depths', () => {
+    const body = {
+      compilerOptions: { rootDirs: ['${configDir}/src', '${configDir}/gen'], typeRoots: ['${configDir}/types'], paths: { '#a/*': ['${configDir}/src/*'] }, baseUrl: '${configDir}' },
+      files: ['${configDir}/src/a.ts'],
+      include: ['${configDir}/src'],
+      exclude: ['${configDir}/src/skip'],
+    };
+    const at = (dir: string): TsconfigDocument => only(inputOf([`${dir}/tsconfig.json`], { [`${dir}/tsconfig.json`]: body }, [`${dir}/tsconfig.json`, `${dir}/src/a.ts`]));
+    const one = at('zq1');
+    const two = at('zq2');
+    const relativeTo = (config: TsconfigDocument, dir: string): string => JSON.stringify(config).replaceAll(dir, '<dir>');
+    expect(relativeTo(one, 'zq1')).toBe(relativeTo(two, 'zq2'));
+    expect(JSON.stringify(one)).not.toContain('/vat-root');
+    // Relative to the baseUrl, which is the config's own directory: never absolute, never the synthetic root.
+    expect(one.options['paths']).toEqual({ '#a/*': ['src/*'] });
+    expect(one.options).toMatchObject({ rootDirs: ['zq1/src', 'zq1/gen'], typeRoots: ['zq1/types'] });
+  });
+
+  it('marks outDir "../shared" root dependent through the output, and not a paths target or a reference that only names a sibling', () => {
+    const outside = answers(inputOf(['a/tsconfig.json'], { 'a/tsconfig.json': { compilerOptions: { outDir: '../../shared' }, files: [] } }, ['a/tsconfig.json'])).get('a/tsconfig.json');
+    expect(outside?.rootDependent).toEqual(['output']);
+    const inside = answers(inputOf(
+      ['a/tsconfig.json'],
+      { 'a/tsconfig.json': { compilerOptions: { paths: { '#s/*': ['${configDir}/../shared/*'] } }, files: [], references: [{ path: '../b' }] } },
+      ['a/tsconfig.json', 'b/tsconfig.json'],
+    )).get('a/tsconfig.json');
+    expect(inside?.document.document.options['paths']).toEqual({ '#s/*': ['../shared/*'] });
+    expect(inside?.leavingReferences).toEqual([]);
+    expect(inside?.rootDependent).toEqual([]);
+  });
+
+  // Red seen: `outDir: "/tmp/build"` was published `../../tmp/build` and `../../../../x` `../../x`
+  // (TypeScript clamps at the synthetic root's `/`, two levels up), naming other places at a real root.
+  it('spells a path option that leaves the root as the user wrote it, not as the synthetic root clamped it', () => {
+    const config = (options: Record<string, unknown>, listing = ['a/tsconfig.json']): TsconfigDocument => only(inputOf(['a/tsconfig.json'], { 'a/tsconfig.json': { compilerOptions: options, files: [] } }, listing));
+    expect(config({ outDir: '/tmp/build', declarationDir: String.raw`D:\out` }).options).toMatchObject({ outDir: '/tmp/build', declarationDir: 'D:/out' });
+    // From `a`: three climbs reach the root's grandparent's parent, which the synthetic root cannot name.
+    expect(config({ outDir: '../../../x' }).options).toMatchObject({ outDir: '../../x' });
+    expect(config({ outDir: '../../../../x' }).options).toMatchObject({ outDir: '../../../x' });
+    expect(config({ typeRoots: ['/opt/types', '../../../../t', 'types'], rootDirs: ['src', '/srv/gen'] }).options).toMatchObject({ typeRoots: ['/opt/types', '../../../t', 'a/types'], rootDirs: ['a/src', '/srv/gen'] });
+    // `${configDir}` is the extending config's directory, and a base's own relative paths are its own.
+    expect(config({ outDir: '${configDir}/../../../../x' }).options).toMatchObject({ outDir: '../../../x' });
+    const inherited = only(inputOf(['a/tsconfig.json'], {
+      'a/tsconfig.json': { extends: '../base/tsconfig.json', files: [] },
+      'base/tsconfig.json': { compilerOptions: { outDir: '../../../../x' } },
+    }, ['a/tsconfig.json', 'base/tsconfig.json']));
+    expect(inherited.options).toMatchObject({ outDir: '../../../x' });
+  });
+
+  it('lists an include outside the root without throwing, and asks outside only', () => {
+    const answer = answers(inputOf(['tsconfig.json'], { 'tsconfig.json': { include: ['../shared/**/*'] } }, ['tsconfig.json'])).get('tsconfig.json');
+    expect(answer?.document.document.outsideAsks).toContainEqual({ path: '../shared', call: 'getFileSystemEntries', phase: 'inputs' });
+    expect(answer?.rootDependent).toEqual(['outside-question']);
+  });
+
+  it('visits every outside directory an include names: the outside realpath is answered as asked, never absent', () => {
+    // An absent answer is one canonical key, so the second outside directory would count as already visited.
+    const answer = answers(inputOf(['tsconfig.json'], { 'tsconfig.json': { include: ['../one/**/*', '../two/**/*'] } }, ['tsconfig.json'])).get('tsconfig.json');
+    const listed = answer?.document.document.outsideAsks.filter((ask) => ask.call === 'getFileSystemEntries').map((ask) => ask.path);
+    expect(listed).toEqual(expect.arrayContaining(['../one', '../two']));
+  });
+
+  it('keeps an include that names an ancestor\'s node_modules as an outside ask, though a resolution probe names the same directory', () => {
+    const answer = answers(inputOf(['tsconfig.json'], { 'tsconfig.json': { include: ['../node_modules'] } }, ['tsconfig.json'])).get('tsconfig.json');
+    expect(answer?.document.document.outsideAsks).toContainEqual({ path: '../node_modules', call: 'getFileSystemEntries', phase: 'inputs' });
+    expect(answer?.rootDependent).toEqual(['outside-question']);
+  });
+
+  it('keeps an ancestor node_modules probe out of the outside asks and out of root dependence', () => {
+    const answer = answers(inputOf(['tsconfig.json'], { 'tsconfig.json': { extends: '@scope/base/tsconfig.json', files: ['a.ts'] } }, ['tsconfig.json', 'a.ts'])).get('tsconfig.json');
+    expect(answer?.document.document.outsideAsks).toEqual([]);
+    expect(answer?.rootDependent).toEqual([]);
+  });
+
+  it('counts the output map it built, and stores the document text it returns', () => {
+    const answer = answers(inputOf(['tsconfig.json'], { 'tsconfig.json': { compilerOptions: { outDir: 'dist' }, include: ['src'] } }, ['tsconfig.json', 'src/a.ts'])).get('tsconfig.json');
+    expect(answer?.counts).toEqual({ 'resolve.ts.outputMapBuilds': 1, 'resolve.ts.outputMapEntries': 1 });
+    expect(answer?.document.document.outputs).toEqual([['dist/src/a.js', ['src/a.ts']]]);
+    expect(answer?.document.text).toBe(JSON.stringify(answer?.document.document));
   });
 });

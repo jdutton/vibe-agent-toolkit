@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { findBarrelDrift } from '../../dev-tools/src/pin-barrel-exports.js';
 
-const TESTING_EXPORTS = ['evictRowSetForTest'];
+const TESTING_EXPORTS = ['evictReduceForTest', 'evictRowSetForTest', 'writeReducesForTest'];
 
 describe('@vibe-agent-toolkit/projection-sqlite — the `./testing` subpath export surface', () => {
   it('exports exactly the recorded set, sorted — nothing added, dropped, or out of order', async () => {

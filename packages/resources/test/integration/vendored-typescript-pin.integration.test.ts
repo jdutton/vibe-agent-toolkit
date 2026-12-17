@@ -27,8 +27,8 @@ import { createRequire } from 'node:module';
 import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { isDeclarationName } from '../../src/projection/router.js';
 import { RESOLVE_INTERNALS } from '../../src/projection/ts-stand-ins.js';
+import { isDeclarationName } from '../../src/projection/ts-variant.js';
 import type ts from '../../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { declaredTypeScriptVersion } from '../helpers/declared-typescript-version.js';

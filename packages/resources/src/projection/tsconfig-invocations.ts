@@ -72,6 +72,8 @@ import {
   type TsconfigInvocationRow,
 } from '../schemas/projection-tsconfig.js';
 
+import { leavesRootWithoutTypeScript, normalizedKeepingClimbs } from './synthetic-root.js';
+
 const TSCONFIG = 'tsconfig.json';
 const SEGMENT_SPLIT = /&&|\|\||;/;
 const WHITESPACE = /\s+/;
@@ -103,15 +105,9 @@ export function compilersFromConfig(config: ProjectConfig | undefined): readonly
   return config?.resources?.typescript?.compilers ?? DEFAULT_TSCONFIG_COMPILERS;
 }
 
-/** @returns `segments` joined and normalised (`.` and `..` resolved), `..` kept when it climbs above the start */
+/** @returns `segments` joined and normalised (`.` and `..` resolved), `..` kept when it climbs above the start; `.` for the start itself */
 function normalise(parts: readonly string[]): string {
-  const out: string[] = [];
-  for (const part of parts) {
-    if (part === '' || part === '.') continue;
-    if (part === '..' && out.length > 0 && out.at(-1) !== '..') out.pop();
-    else out.push(part);
-  }
-  return out.length === 0 ? '.' : out.join('/');
+  return normalizedKeepingClimbs(parts) || '.';
 }
 
 /** @returns The token without one pair of surrounding quotes */
@@ -244,7 +240,7 @@ function resolveProject(written: string, packageDir: string, isFile: (project: s
   if (written === '') return { project: normalise([...base, TSCONFIG]), named: normalise([...base, TSCONFIG]), leaves: false };
   const project = normalise(absolute ? ['..'] : [...base, ...partsOf(written)]);
   const named = isFile(project) ? project : normalise([project, TSCONFIG]);
-  return { project, named, leaves: absolute || project === '..' || project.startsWith('../') };
+  return { project, named, leaves: absolute || leavesRootWithoutTypeScript(project) };
 }
 
 /** @returns The nearest `tsconfig.json` at or above `packageDir` that is git content, as tsc's `findConfigFile` walks */

@@ -61,7 +61,7 @@ const CI_ARGV: Readonly<Record<string, readonly string[]>> = {
 };
 const CI_NAMES = Object.keys(CI_ARGV);
 
-const CWD_SCOPED_NAMES = [...PATHLESS_NAMES, CONTEXT_SWEEP, 'skills-build', ...CI_NAMES];
+const CWD_SCOPED_NAMES = [...PATHLESS_NAMES, CONTEXT_SWEEP, 'skills-build', ...CI_NAMES, 'resources-query-graph-count', 'resources-query-floor-count'];
 
 /** Every command handed the subject as a positional argument. */
 const SUBJECT_NAMES = [
@@ -69,6 +69,7 @@ const SUBJECT_NAMES = [
   CONTEXT_ONE,
   'resources-population',
   'resources-query',
+  'resources-query-ts-graph',
   'resources-query-data',
   'inventory',
   'skills-validate',

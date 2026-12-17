@@ -57,9 +57,11 @@ import { appendAll, compareCodeUnits, VatError } from '@vibe-agent-toolkit/utils
 
 import { parseContentKey, type ContentKey } from '../content-key.js';
 import { ReferenceSyntacticFormSchema, type ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
+import type { RootlessRows } from '../schemas/stored-reduce.js';
 
 import { isProjectionTable, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
 import { compareRows, type RowComparator } from './export.js';
+import { isStoredRowsEvicted } from './query-projection.js';
 import { rowSetIdOf, rowSetIdText, type RowSetId } from './row-set-id.js';
 import { ROW_SET_TABLES, type RowSetRows, type RowSetTableName } from './row-set-table-registry.js';
 import {
@@ -81,6 +83,9 @@ import {
   type ExtentScopedRows,
   type ExtentScopedTableName,
   type FactStore,
+  type ReduceCandidate,
+  type ReduceSubjectId,
+  type ReduceWrite,
   type RowSetRequest,
   type RowSetWrite,
 } from './store.js';
@@ -92,10 +97,14 @@ export const PROJECTION_STORE_READ_FAILED_CODE = 'PROJECTION_STORE_READ_FAILED';
 /** A stored tier the reader holds per unit: content-keyed blob facts, or row sets. */
 type HeldTierName = 'blob' | 'rowSet';
 
+/** Every stored tier a read can fail in: the held ones and the reduce tier, which holds nothing. */
+type ReadTierName = HeldTierName | 'reduce';
+
 /** What each held tier holds, and what it identifies its rows by, in a message. */
-const TIER_NOUNS: Readonly<Record<HeldTierName, { readonly facts: string; readonly ids: string }>> = {
+const TIER_NOUNS: Readonly<Record<ReadTierName, { readonly facts: string; readonly ids: string }>> = {
   blob: { facts: 'blob facts', ids: 'keys' },
   rowSet: { facts: 'row sets', ids: 'row sets' },
+  reduce: { facts: 'stored reduce answers', ids: 'keys' },
 };
 
 /**
@@ -108,7 +117,7 @@ class StoreTierReadError extends VatError {
    * @param tier - The tier whose read failed
    * @param cause - What the store's read rejected with
    */
-  constructor(tier: HeldTierName, cause: unknown) {
+  constructor(tier: ReadTierName, cause: unknown) {
     super(
       PROJECTION_STORE_READ_FAILED_CODE,
       `The projection store's ${TIER_NOUNS[tier].facts} could not be read: ${cause instanceof Error ? cause.message : String(cause)}. `
@@ -200,9 +209,6 @@ export interface StoreReads {
    * The rows of `request` for `contentKeys`: of each key, only the units the run does not already
    * hold are read, and a key a read finds absent from the store answers with no rows.
    *
-   * @param contentKeys - The keys
-   * @param request - The tables and reference forms the caller reads
-   * @returns Exactly the requested tables, and of `blobReferences` exactly the requested forms
    * @throws A {@link StoreTierReadError} when the store's read rejects
    * @throws A {@link StoreRequestUnmetError} when its answer lacks a requested table or its presence
    */
@@ -214,20 +220,11 @@ export interface StoreReads {
    * absent from the ledger is forgotten whole: it answers no rows in any table, for the rest of the
    * run, until a write moves it or {@link StoreReads.forgetRowSets} forgets it.
    *
-   * @param ids - The row sets
-   * @param request - The tables the caller reads
-   * @returns Exactly the requested tables, each in primary-key order
    * @throws A {@link StoreTierReadError} when the store's read rejects
    * @throws A {@link StoreRequestUnmetError} when its answer lacks a requested table or its presence
    */
   rowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<Pick<RowSetRows, Table>>;
-  /**
-   * The rows of `request` for one tree, from one read, read only when the run does not already hold them.
-   *
-   * @param key - The tree
-   * @param request - The tables and steps the caller reads
-   * @returns Exactly the requested tables, or `undefined` for a tree never written
-   */
+  /** The rows of `request` for one tree, from one read, read only when the run does not already hold them. */
   extent<Table extends ExtentScopedTableName>(key: ExtentKey, request: ExtentRequest<Table>): Promise<Pick<ExtentScopedRows, Table> | undefined>;
   /** {@link FactStore.writeBlobFacts} through the reader, forgetting what the write moves. @param write - The write */
   writeBlobs(write: BlobFactsWrite): Promise<void>;
@@ -235,19 +232,33 @@ export interface StoreReads {
    * {@link FactStore.writeRowSets} through the reader, forgetting what the write moves: every row
    * set it holds (a head row of) that was not covered at read. Not named `writeRowSets`: the access
    * boundary matches port members by spelling, and this is the reader's member, not the port's.
-   *
-   * @param write - The write
    */
   writeSets(write: RowSetWrite): Promise<void>;
   /**
    * Forget what the run holds of some row sets, absence included, so the next request reads them
    * again: the lane's answer to a copy that found them evicted.
-   *
-   * @param ids - The row sets
    */
   forgetRowSets(ids: readonly RowSetId[]): void;
   /** {@link FactStore.writeExtent} through the reader, forgetting the tree. @param key - The tree @param rows - Its rows */
   writeTree(key: ExtentKey, rows: ExtentScopedRows): Promise<void>;
+  /**
+   * {@link FactStore.readReduces} through the reader. Never held: a lookup is answered by the store
+   * each time, since validation replays every candidate's calls against the current tree anyway.
+   *
+   * @throws A {@link StoreTierReadError} when the store's read rejects
+   */
+  reduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>>;
+  /**
+   * {@link FactStore.writeReduces} through the reader. Not named `writeReduces`: the access
+   * boundary matches port members by spelling, and this is the reader's member, not the port's.
+   */
+  writeReduceSubjects(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean>;
+  /**
+   * {@link FactStore.readReducedRows} through the reader.
+   *
+   * @throws A `StoredRowsEvictedError` of the reduce tier when a key left the store
+   */
+  reducedRows(keys: readonly string[], relation: string): Promise<ReadonlyMap<string, RootlessRows<string>>>;
 }
 
 /** A run's store reads, one {@link StoreReads} per store it reads. */
@@ -259,65 +270,34 @@ export interface RunStoredReads {
   of(store: FactStore): StoreReads;
 }
 
-/**
- * The forms a request names.
- *
- * @param request - The request
- * @returns Its `blobReferences` forms, `'all'` expanded; none when it does not name the table
- */
+/** The forms a request names. */
 function formsOf(request: BlobRequest<BlobScopedTableName>): ReadonlySet<ReferenceSyntacticForm> {
   if (!request.tables.includes(REFERENCES)) return new Set();
   return request.referenceForms === 'all' ? EVERY_FORM : request.referenceForms;
 }
 
-/**
- * Two requests as one: every table and every form either names.
- *
- * @param left - A request
- * @param right - Another
- * @returns Their union, its forms `'all'` when they are every form
- */
+/** Two requests as one: every table and every form either names. */
 function unionOf(left: BlobRequest<BlobScopedTableName>, right: BlobRequest<BlobScopedTableName>): BlobRequest<BlobScopedTableName> {
   const forms = new Set([...formsOf(left), ...formsOf(right)]);
   return { tables: [...new Set([...left.tables, ...right.tables])], referenceForms: forms.size === EVERY_FORM.size ? 'all' : forms };
 }
 
-/**
- * The unit of one whole table.
- *
- * @param table - The table
- * @returns Its unit
- */
+/** The unit of one whole table. */
 function tableUnit(table: string): HeldUnit {
   return { id: table, tables: [table], form: undefined };
 }
 
-/**
- * The unit a blob table other than `blobReferences` is held in.
- *
- * @param table - The table
- * @returns The harness unit for a harness table, else the table's own
- */
+/** The unit a blob table other than `blobReferences` is held in. */
 function unitOfTable(table: BlobScopedTableName): HeldUnit {
   return HARNESS_TABLES.includes(table) ? HARNESS_UNIT : tableUnit(table);
 }
 
-/**
- * The unit one reference form is held in.
- *
- * @param form - The form
- * @returns Its unit of `blobReferences`
- */
+/** The unit one reference form is held in. */
 function unitOfForm(form: ReferenceSyntacticForm): HeldUnit {
   return { id: `${REFERENCES}\0${form}`, tables: [REFERENCES], form };
 }
 
-/**
- * The units a blob request asks for.
- *
- * @param request - The request
- * @returns Each unit once
- */
+/** The units a blob request asks for. */
 function blobUnitsOf(request: BlobRequest<BlobScopedTableName>): HeldUnit[] {
   const units = new Map<string, HeldUnit>();
   for (const table of request.tables) {
@@ -330,11 +310,6 @@ function blobUnitsOf(request: BlobRequest<BlobScopedTableName>): HeldUnit[] {
  * The units of a blob request a key holds no promise of, as the one request that reads them: a
  * requested harness table brings the other, so a `(key, harness)` pair's facts and imports come
  * from one read.
- *
- * @param held - What the run holds of the key
- * @param request - What the caller reads
- * @returns The request for what is missing, its tables in the caller's order and its forms the
- *   caller's when it holds none of them, or `undefined` when the key holds every unit asked
  */
 function blobsMissingFrom(held: HeldIdentity, request: BlobRequest<BlobScopedTableName>): BlobRequest<BlobScopedTableName> | undefined {
   const asked = formsOf(request);
@@ -348,13 +323,7 @@ function blobsMissingFrom(held: HeldIdentity, request: BlobRequest<BlobScopedTab
   return { tables: [...new Set(tables)], referenceForms: forms.size === asked.size ? request.referenceForms : forms };
 }
 
-/**
- * One unit's rows out of one identity's rows.
- *
- * @param unit - The unit
- * @param rows - The identity's rows, by table, from a read that asked for the unit
- * @returns The unit's tables, of `blobReferences` only its form
- */
+/** One unit's rows out of one identity's rows. */
 function rowsOfUnit(unit: HeldUnit, rows: Readonly<Record<string, readonly Row[]>> | undefined): TableRows {
   return Object.fromEntries(unit.tables.map((table) => {
     const tableRows = rows?.[table] ?? [];
@@ -362,22 +331,12 @@ function rowsOfUnit(unit: HeldUnit, rows: Readonly<Record<string, readonly Row[]
   }));
 }
 
-/**
- * A blob request's identity, so the keys read under the same request are read together.
- *
- * @param request - A request
- * @returns Its tables and forms, sorted
- */
+/** A blob request's identity, so the keys read under the same request are read together. */
 function requestId(request: BlobRequest<BlobScopedTableName>): string {
   return `${[...request.tables].sort(compareCodeUnits).join(',')}|${[...formsOf(request)].sort(compareCodeUnits).join(',')}`;
 }
 
-/**
- * The column a blob-scoped table names its content key in: its first key column.
- *
- * @param table - A blob-scoped table
- * @returns The column
- */
+/** The column a blob-scoped table names its content key in: its first key column. */
 function keyColumnOf(table: BlobScopedTableName): string {
   const [first] = PROJECTION_TABLES[table].primaryKey as readonly string[];
   if (first === undefined) throw new TypeError(`${table} declares no key column`);
@@ -389,11 +348,6 @@ function keyColumnOf(table: BlobScopedTableName): string {
  * the grouping column a read is split by, so a damaged store is refused rather than its rows
  * silently dropped. The row's other key columns are typed by the store, not parsed per row.
  *
- * @param tier - The tier the row was read from
- * @param table - The row's table
- * @param column - The table's content key column
- * @param row - A row the store answered
- * @returns The key
  * @throws {StoreTierReadError} When the column holds no content key: a damaged store
  */
 function storedKeyOf(tier: HeldTierName, table: string, column: string, row: Row): ContentKey {
@@ -442,14 +396,23 @@ const ROW_SET_TIER: HeldTier<RowSetId, RowSetRequest<RowSetTableName>> = {
 };
 
 /**
+ * One reduce-tier read, a failed one rejecting as the store's ({@link StoreTierReadError}). An
+ * eviction the store reports (`StoredRowsEvictedError`) passes through unchanged: it is the answer
+ * a caller retries on, not a refusal.
+ *
+ * @throws {StoredRowsEvictedError} When the store reports a stored answer evicted
+ * @throws {StoreTierReadError} For any other failure
+ */
+function reduceRead<T>(read: () => Promise<T>): Promise<T> {
+  return read().catch((error: unknown) => {
+    if (isStoredRowsEvicted(error)) throw error;
+    throw new StoreTierReadError('reduce', error);
+  });
+}
+
+/**
  * Read a tier for `ids`, a failed read rejecting as the store's ({@link StoreTierReadError}), and
  * an answer lacking a requested table or its presence refused.
- *
- * @param tier - The tier
- * @param store - The run's store
- * @param ids - The ids to read
- * @param request - What to read
- * @returns The tier's rows for them, in the requested tables, and the texts of those the ledger holds
  */
 async function readTier<Id, Request>(
   tier: HeldTier<Id, Request>,
@@ -474,11 +437,6 @@ async function readTier<Id, Request>(
 /**
  * One read's rows, split by identity.
  *
- * @param tier - The tier read
- * @param request - What the read asked for
- * @param texts - The identities it read, as text
- * @param rows - Its answer
- * @returns Each identity's rows, every requested table present
  * @throws {StoreTierReadError} When a stored row names no identity: a damaged store
  */
 function rowsByIdentity<Id, Request>(tier: HeldTier<Id, Request>, request: Request, texts: readonly string[], rows: TableRows): Map<string, Record<string, Row[]>> {
@@ -496,9 +454,6 @@ function rowsByIdentity<Id, Request>(tier: HeldTier<Id, Request>, request: Reque
  * carries a harness pair for that its read did not settle. Every other key's stored rows are the
  * ones the run read. Text, because the write's rows are the run's own and are only matched
  * against the keys the run holds, never read back as keys.
- *
- * @param write - The write
- * @returns The texts of the keys whose held rows the write may make stale
  */
 function keysMovedBy(write: BlobFactsWrite): ReadonlySet<string> {
   const covered = new Set<string>(write.coveredAtRead);
@@ -517,15 +472,7 @@ function keysMovedBy(write: BlobFactsWrite): ReadonlySet<string> {
   return moved;
 }
 
-/**
- * One identity's rows out of its units' settled rows.
- *
- * @param tier - The tier
- * @param held - What the run holds of the identity
- * @param units - The settled rows of each unit the caller asked for
- * @returns Their rows by table, each table the tier joins from several reads in its order; none
- *   for an identity a read found absent
- */
+/** One identity's rows out of its units' settled rows. */
 function identityRowsOf<Id, Request>(tier: HeldTier<Id, Request>, held: HeldIdentity, units: readonly TableRows[]): TableRows {
   if (held.absent) return {};
   const merged: Record<string, Row[]> = {};
@@ -539,13 +486,7 @@ function identityRowsOf<Id, Request>(tier: HeldTier<Id, Request>, held: HeldIden
   return merged;
 }
 
-/**
- * The rows a caller asked for, out of each identity's rows.
- *
- * @param identityRows - Each of the caller's identities' rows, in the caller's order
- * @param tables - The tables the caller reads
- * @returns Exactly those tables, in the caller's order
- */
+/** The rows a caller asked for, out of each identity's rows. */
 function answerOf(identityRows: readonly TableRows[], tables: readonly string[]): Record<string, Row[]> {
   const answer: Record<string, Row[]> = {};
   for (const table of tables) {
@@ -556,13 +497,7 @@ function answerOf(identityRows: readonly TableRows[], tables: readonly string[])
   return answer;
 }
 
-/**
- * A tree's held rows narrowed to a request.
- *
- * @param rows - What the tree holds
- * @param request - What the caller reads
- * @returns The requested tables
- */
+/** A tree's held rows narrowed to a request. */
 function pickTables(rows: TableRows, request: ExtentRequest<ExtentScopedTableName>): TableRows {
   return Object.fromEntries(request.tables.map((table) => [table, rows[table] ?? []]));
 }
@@ -572,22 +507,12 @@ function pickTables(rows: TableRows, request: ExtentRequest<ExtentScopedTableNam
  * steps are not compared: the store reads tables and runs no step (`selectRequestedRows` runs them
  * over what the read returns, caller-side), so the same tables read under other steps are the same
  * rows.
- *
- * @param held - What the run holds of the tree
- * @param request - What the caller reads
- * @returns True when no read is needed
  */
 function holdsExtent(held: HeldExtent, request: ExtentRequest<ExtentScopedTableName>): boolean {
   return request.tables.every((table) => held.request.tables.includes(table));
 }
 
-/**
- * The one request a tree is read under: what it held, and what is now asked.
- *
- * @param held - What the run holds of the tree, if anything
- * @param request - What the caller reads
- * @returns Both, as one request
- */
+/** The one request a tree is read under: what it held, and what is now asked. */
 function widenedExtentRequest(held: HeldExtent | undefined, request: ExtentRequest<ExtentScopedTableName>): ExtentRequest<ExtentScopedTableName> {
   if (held === undefined) return request;
   return {
@@ -612,11 +537,6 @@ interface GroupRead {
  * Register an identity's promise of one unit's rows from a group read: settling, it marks the
  * identity absent when the read finds it so; rejecting, it withdraws itself, so a later request
  * reads the unit again.
- *
- * @param text - The identity, as text
- * @param held - What the run holds of it: updated in place
- * @param unit - A unit the read asks for that the identity holds no promise of
- * @param read - The group read
  */
 function registerUnit(text: string, held: HeldIdentity, unit: HeldUnit, read: Promise<GroupRead>): void {
   const rows = read.then(({ present, byIdentity }) => {
@@ -639,11 +559,6 @@ interface AskedIdentity<Id> {
  * Start, for each identity, the read of the units of `request` it holds no promise of: one read
  * per group of identities missing the same units, each unit's promise registered before anything
  * is awaited. An identity a read found absent reads nothing.
- *
- * @param tier - The tier
- * @param store - The store
- * @param asked - Each of the caller's identities, by text: their held state updated in place
- * @param request - What the caller reads
  */
 function readMissingUnits<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore, asked: ReadonlyMap<string, AskedIdentity<Id>>, request: Request): void {
   const groups = new Map<string, { readonly request: Request; readonly members: [string, AskedIdentity<Id>][] }>();
@@ -664,14 +579,7 @@ function readMissingUnits<Id, Request>(tier: HeldTier<Id, Request>, store: FactS
   }
 }
 
-/**
- * One identity's rows of the units a caller asks for, once every unit's read has settled.
- *
- * @param tier - The tier
- * @param held - What the run holds of the identity, every unit asked registered unless it is absent
- * @param units - The units the caller asks for
- * @returns Its rows, none when a read found it absent
- */
+/** One identity's rows of the units a caller asks for, once every unit's read has settled. */
 async function settledRowsOf<Id, Request>(tier: HeldTier<Id, Request>, held: HeldIdentity, units: readonly HeldUnit[]): Promise<TableRows> {
   const pending = held.absent ? [] : units.map((unit) => {
     const rows = held.units.get(unit.id);
@@ -693,13 +601,7 @@ interface HeldReads<Id, Request> {
   forget(texts: Iterable<string>): void;
 }
 
-/**
- * The one held-unit engine, over one tier of one store.
- *
- * @param tier - The tier
- * @param store - The store
- * @returns What the run holds of the tier
- */
+/** The one held-unit engine, over one tier of one store. */
 function heldReads<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore): HeldReads<Id, Request> {
   const held = new Map<string, HeldIdentity>();
   const heldOf = (text: string): HeldIdentity => {
@@ -730,22 +632,13 @@ function heldReads<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore): 
 /**
  * A row-set request as the reader reads it: the caller's tables, and the head table of every
  * instance it reads.
- *
- * @param ids - The row sets
- * @param request - What the caller reads
- * @returns The request the reader reads under
  */
 function withHeadTables(ids: readonly RowSetId[], request: RowSetRequest<RowSetTableName>): RowSetRequest<RowSetTableName> {
   const heads = ids.map((id) => rowSetHeadTableOf(id.instance));
   return { tables: [...new Set<RowSetTableName>([...heads, ...request.tables])] };
 }
 
-/**
- * A row-set answer in primary-key order, table by table.
- *
- * @param answer - Rows by table, joined in the caller's id order: sorted in place
- * @returns The answer
- */
+/** A row-set answer in primary-key order, table by table. */
 function inPrimaryKeyOrder(answer: Record<string, Row[]>): Record<string, Row[]> {
   for (const [table, rows] of Object.entries(answer)) {
     const order = ROW_SET_ORDER.get(table);
@@ -755,12 +648,7 @@ function inPrimaryKeyOrder(answer: Record<string, Row[]>): Record<string, Row[]>
   return answer;
 }
 
-/**
- * One store's reads and writes for one run.
- *
- * @param store - The store
- * @returns Its reads
- */
+/** One store's reads and writes for one run. */
 function storeReads(store: FactStore): StoreReads {
   const blobUnits = heldReads(BLOB_TIER, store);
   const rowSetUnits = heldReads(ROW_SET_TIER, store);
@@ -802,14 +690,13 @@ function storeReads(store: FactStore): StoreReads {
       await store.writeExtent(key, rows);
       extents.delete(extentId(key));
     },
+    reduces: (subjects, limit) => reduceRead(() => store.readReduces(subjects, limit)),
+    writeReduceSubjects: (writes, held) => store.writeReduces(writes, held),
+    reducedRows: (keys, relation) => reduceRead(() => store.readReducedRows(keys, relation)),
   };
 }
 
-/**
- * A run's store reads: one {@link StoreReads} per store, made on its first use.
- *
- * @returns The run's reads
- */
+/** A run's store reads: one {@link StoreReads} per store, made on its first use. */
 export function runStoredReads(): RunStoredReads {
   const byStore = new Map<FactStore, StoreReads>();
   return {
@@ -831,23 +718,11 @@ export function runStoredReads(): RunStoredReads {
 export interface StoredTierReads {
   /** Every key asked so far, as one tier. */
   current(): StoredBlobTier;
-  /**
-   * Ask for `request` of `contentKeys`, through the run's reads.
-   *
-   * @param contentKeys - The keys the caller now holds
-   * @param request - The tables and reference forms the caller consumes
-   * @returns Every key asked so far, as one tier: each key's rows under every request asked of it
-   */
+  /** Ask for `request` of `contentKeys`, through the run's reads. */
   cover(contentKeys: readonly ContentKey[], request: BlobRequest<BlobScopedTableName>): Promise<StoredBlobTier>;
 }
 
-/**
- * The tier one population reads, over the run's reads of its store.
- *
- * @param reads - The run's reads of the population's store, or undefined for a population with
- *   none (or that parses no content): nothing is read
- * @returns The population's tier
- */
+/** The tier one population reads, over the run's reads of its store. */
 export function storedTierReads(reads: StoreReads | undefined): StoredTierReads {
   const asked = new Map<ContentKey, BlobRequest<BlobScopedTableName>>();
   let tier = EMPTY_STORED_TIER;

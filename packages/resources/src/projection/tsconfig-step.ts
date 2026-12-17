@@ -66,7 +66,7 @@
  */
 
 import { appendAll, compareCodeUnits, countWork, mapInOrder, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import picomatch from 'picomatch';
+import { decodeCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 
 import { isParseLimitError, isParseWorkerDiedError } from '../parse-limits.js';
 import type { DataNodeRow, DataVariant } from '../schemas/projection-data.js';
@@ -81,20 +81,38 @@ import type {
   TsconfigPathRow,
   TsconfigReferenceRow,
 } from '../schemas/projection-tsconfig.js';
+import type { SubjectOutcome } from '../schemas/reduce-outcomes.js';
+import { TsconfigDocumentSchema, type TsconfigDocument } from '../schemas/stored-reduce.js';
+import { vendoredTypeScriptVersion } from '../vendored-typescript.js';
 
 import type { ExtractedDataNode } from './data-extractor.js';
-import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from './declared-reads.js';
+import { declaredPairKey, type DeclaredAnswer, type DeclaredPair, type DeclaredReadsFor } from './declared-reads.js';
 import { DERIVED_TABLES } from './derived-table-registry.js';
 import { compareRows } from './export.js';
+import { rootTreeOf, type RootFacts, type RootTree } from './root-answers.js';
+import {
+  fileComputed,
+  reduceStageOf,
+  reportSubjects,
+  serveReduce,
+  type RecomputeReason,
+  type ReduceAnswers,
+  type ReduceStage,
+  type SettledSubject,
+} from './stored-reduce.js';
+import type { TsconfigCall, TsconfigStepAnswer } from './subject-handle.js';
+import { joinedWithoutTypeScript, parentDirectoryWithoutTypeScript, recordedFoldsCase } from './synthetic-root.js';
+import { combineOutputMaps } from './ts-output-map.js';
 import { invocationsOf } from './tsconfig-invocations.js';
-import type { ParsedTsconfig, TsconfigJobAnswer, TsconfigJobInput, TsconfigOptions, TsconfigTextDefect } from './tsconfig-parse.js';
-import { NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
+import type { TsconfigJobAnswer, TsconfigJobInput, TsconfigOptions, TsconfigSubjectAnswer, TsconfigTextDefect, TsconfigTextLimits } from './tsconfig-parse.js';
+import { tsconfigLimitsText } from './tsconfig-subject.js';
+import { isHeldPackageJson, isPackageJsonPath, NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
+
 
 const PACKAGE_JSON = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 
 /** A path under `node_modules`: never declared, never git content. */
-const NODE_MODULES = picomatch('**/node_modules/**');
 
 /** The tables the step reads of a pair. */
 const NODES: { readonly tables: readonly ['dataNodes'] } = { tables: ['dataNodes'] };
@@ -139,8 +157,9 @@ export interface TsconfigRows {
 }
 
 /**
- * The step's answer, with the TypeScript version that answered: the vendored copy's `ts.version`
- * as the job reported it, or null when no job ran (no demanded config, so TypeScript never loaded).
+ * The step's answer, with the TypeScript version that answers: the vendored copy's, whenever any config
+ * was demanded (served from the store or computed alike), or null when none was (and on a refusal
+ * before any config was reached).
  */
 export type TsconfigAnswer =
   | {
@@ -148,11 +167,14 @@ export type TsconfigAnswer =
     readonly typescript: string | null;
     readonly rows: TsconfigRows;
     /**
-     * The final wave's parsed configs per root id, in demanded order, exactly as the job answered
-     * them (path options root-relative; `absoluteOptions` in `tsconfig-options.ts` is the inverse).
-     * Internal to the stage: nothing publishes it. A root that demanded no config holds `[]`.
+     * Each root's answer to the resolve step, by root id: its documents (the final wave's, in demanded
+     * order, exactly as the subjects answered them: path options root-relative), combined output map
+     * and subject outcomes. Internal to the stage: nothing publishes it. A root that demanded no
+     * config holds empty documents.
      */
-    readonly parsed: ReadonlyMap<string, readonly ParsedTsconfig[]>;
+    readonly perRoot: ReadonlyMap<string, TsconfigStepAnswer>;
+    /** Each root's recorded case rule, by root id: the one rule both steps read. */
+    readonly foldsCase: ReadonlyMap<string, boolean>;
   }
   | { readonly outcome: 'refused'; readonly typescript: string | null; readonly refusal: TsconfigRefusal };
 
@@ -163,15 +185,21 @@ interface TsconfigStepInput {
   /** Every path the run holds a file with content at, by root id. */
   readonly files: ReadonlyMap<string, ReadonlySet<string>>;
   /** The handle over a declared set: the step builds one per wave as its set grows. */
-  readonly declaredReads: (declared: readonly DeclaredPair[]) => DeclaredReads;
+  readonly declaredReads: DeclaredReadsFor;
   /** The run's git content (`git_content`), every root. */
   readonly gitContent: readonly GitContentRow[];
   /** The compiler basenames a script segment is read as invoking. */
   readonly compilers: readonly string[];
-  /** Dispatch one parse job: the parse dispatcher's `tsconfig`, or the job in-process in a test. */
+  /** Dispatch one parse job: the parse dispatcher's `tsconfig` (which adds the limits), or the job in-process in a test. */
   readonly parse: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
+  /** Each root's recorded case rule (`foldsCase` of its disk), by root id: the data stage probes once per root. */
+  readonly foldsCase: ReadonlyMap<string, boolean>;
   /** Each root's workspace link table, by root id; a root absent here has no links. */
   readonly links: ReadonlyMap<string, WorkspaceLinkTable>;
+  /** The run's reduce tier: the reader and the write scan. Absent: the store is off, and every demanded config is computed. */
+  readonly reduce?: ReduceStage;
+  /** The document limits the parse job holds each text to, passed into every job and the recorded `limits` answer a stored config is validated against: one value for both. */
+  readonly limits: TsconfigTextLimits;
 }
 
 /** Thrown inside the step to refuse the family; caught once, never past the step. */
@@ -196,24 +224,49 @@ const PARSE_ERRORS_REMEDY = 'fix the config so TypeScript parses it without erro
  */
 export async function resolveTsconfig(input: TsconfigStepInput): Promise<TsconfigAnswer> {
   const version: { value: string | null } = { value: null };
-  let parts: ResolvedRoot[];
+  const stage = input.reduce ?? reduceStageOf();
+  let resolved: ResolvedRoot[];
   try {
     // One root at a time: the first refusal refuses the family, so no later root's job runs.
-    parts = await mapInOrder(input.roots, (root) => new RootStep(root, input, version).resolve());
+    resolved = await mapInOrder(input.roots, (root) => new RootStep(root, input, { version, stage }).resolve());
   } catch (error) {
     if (error instanceof Refused) return { outcome: 'refused', typescript: version.value, refusal: error.refusal };
     throw error;
   }
-  const rows = mergedRows(parts.map((part) => part.rows));
+  const rows = mergedRows(resolved.map((part) => part.rows));
   const reaches = rows.conditions.filter((row) => row.code === 'TSCONFIG_REACHES_OUTSIDE_GIT').length;
   if (reaches > 0) countWork('resolve.tsconfig.reachesOutsideGit', reaches);
-  return { outcome: 'rows', typescript: version.value, rows, parsed: new Map(input.roots.map((root, index) => [root.id, parts[index]?.configs ?? []])) };
+  const perRoot = new Map(input.roots.map((root, index) => [root.id, resolved[index]?.answer ?? emptyAnswer()] as const));
+  return { outcome: 'rows', typescript: version.value, rows, perRoot, foldsCase: input.foldsCase };
 }
 
-/** One root's rows and its final parsed configs. */
+/** One root's rows and its answer to the resolve step. */
 interface ResolvedRoot {
   readonly rows: RootRows;
-  readonly configs: readonly ParsedTsconfig[];
+  readonly answer: TsconfigStepAnswer;
+}
+
+/** @returns The answer of a root that demanded no config */
+function emptyAnswer(): TsconfigStepAnswer {
+  return { documents: new Map(), outputs: combineOutputMaps([], false), outcomes: new Map() };
+}
+
+/** The calls a tsconfig subject records, by kind: a kind added without an entry here does not compile. */
+const TSCONFIG_KINDS_RECORD = {
+  contentPath: true, fileExists: true, directoryExists: true, entries: true, realpath: true, caseRule: true, text: true, limits: true, tsVersion: true,
+} as const satisfies Readonly<Record<TsconfigCall, true>>;
+
+/** @returns The kinds a stored tsconfig subject's calls may hold */
+const TSCONFIG_KINDS = Object.keys(TSCONFIG_KINDS_RECORD) as readonly TsconfigCall[];
+
+/** One config's rows, rooted: what its document gives, whether it was parsed or served. */
+interface ConfigRows {
+  readonly configs: TsconfigConfigRow[];
+  readonly references: TsconfigReferenceRow[];
+  readonly extends: TsconfigExtendsRow[];
+  readonly files: TsconfigFileRow[];
+  readonly paths: TsconfigPathRow[];
+  readonly conditions: TsconfigConditionRow[];
 }
 
 /** One root's rows while they are built. */
@@ -262,11 +315,6 @@ function pairKey(path: string, variant: DataVariant): string {
   return `${path}\0${variant}`;
 }
 
-/** @returns Whether a path is a `package.json` */
-function isPackageJson(path: string): boolean {
-  return path === PACKAGE_JSON || path.endsWith(`/${PACKAGE_JSON}`);
-}
-
 /**
  * Whether a path at a root is the tsconfig step's root input: the root `package.json`, whose having
  * no rows refuses the family rather than marking a file. The data stage reads it so it never tells
@@ -279,65 +327,138 @@ export function isTsconfigRootInput(path: string): boolean {
   return path === PACKAGE_JSON;
 }
 
-/** @returns A path's directory, `''` for the root */
-function dirOf(path: string): string {
-  const slash = path.lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
-}
-
 /** @returns A root-relative path column: `.` for the root itself */
 function dotted(path: string): string {
   return path === '' ? '.' : path;
 }
 
+/** @returns The paths of the `text` calls a stored subject recorded */
+function textsCalledBy(calls: string): string[] {
+  return decodeCalls(calls, TSCONFIG_KINDS).calls.filter((call) => call.kind === 'text').map((call) => call.question);
+}
+
 /** One root's resolve: its reads, its waves and its rows. */
 class RootStep {
   readonly #id: string;
-  readonly #path: string;
+  readonly #foldsCase: boolean;
   readonly #input: TsconfigStepInput;
   readonly #version: { value: string | null };
+  readonly #stage: ReduceStage;
+  readonly #path: string;
   readonly #listing: readonly string[];
   readonly #listed: ReadonlySet<string>;
+  /** The pairs this step declares: what a cold run reads, so the places the run reports defects for. */
   readonly #declared = new Map<string, DataPair>();
+  /** Pairs only a stored candidate's calls named: identified to replay them, never declared. */
+  readonly #replayed = new Map<string, DataPair>();
   /** Root-relative path to the JSON text rebuilt from its rows: what the job reads. */
   readonly #texts: Record<string, string> = {};
   /** Each `package.json` read in step 1: its rows, or the handle's absence. */
   readonly #packages = new Map<string, readonly DataNodeRow[] | Absent>();
   /** Who needs a path: the package.json invoking a config, the config referencing or extending one. */
   readonly #requesters = new Map<string, string>();
-  readonly #demanded: string[] = [];
+  /** The configs the manifests invoke, in invocation order: level 0 of the walk. */
+  readonly #invoked: string[] = [];
+  /** The first reference of each config that names a file that is not git content: refused once the closure is final, so what is served never changes which refusal is named. */
+  readonly #unlisted = new Map<string, string>();
+  /** Subjects a stored answer served, by subject. */
+  readonly #served = new Map<string, { readonly key: string; readonly answer: TsconfigSubjectAnswer }>();
+  /** Why each subject no stored answer served is computed. */
+  readonly #missed = new Map<string, Exclude<RecomputeReason, 'rootDependent'>>();
+  /** How many recorded calls each subject's validation replayed. */
+  readonly #validated = new Map<string, number>();
+  /** Every computed subject's answer, by subject: each level's job adds its own. */
+  readonly #computed = new Map<string, TsconfigSubjectAnswer>();
+  /** Row-set identity text (or absence code) by path: what the job records as its `text` answer, what a stored `text` call is validated against, and a subject's anchor. */
+  readonly #identities = new Map<string, string>();
+  #tree: RootTree | undefined;
 
-  constructor(root: { readonly id: string; readonly path: string }, input: TsconfigStepInput, version: { value: string | null }) {
+  constructor(root: { readonly id: string; readonly path: string }, input: TsconfigStepInput, shared: { readonly version: { value: string | null }; readonly stage: ReduceStage }) {
     this.#id = root.id;
     this.#path = root.path;
+    this.#foldsCase = recordedFoldsCase(input.foldsCase, root.id);
     this.#input = input;
-    this.#version = version;
+    this.#version = shared.version;
+    this.#stage = shared.stage;
     this.#listing = input.gitContent.filter((row) => row.root === root.id).map((row) => row.path);
     this.#listed = new Set(this.#listing);
   }
 
   /**
-   * @returns The root's rows and its final parsed configs
+   * @returns The root's rows and its final configs, served or computed
    * @throws Refused when the family refuses
    */
   async resolve(): Promise<ResolvedRoot> {
     const rows = emptyRows();
     await this.#readInvocations(rows);
-    if (this.#demanded.length === 0) return { rows, configs: [] };
+    if (this.#invoked.length === 0) return { rows, answer: emptyAnswer() };
+    // The vendored copy answers (or would have) whether or not the store served it: the version never depends on the store.
+    this.#version.value ??= vendoredTypeScriptVersion();
     countWork('resolve.tsconfig.entriesListed', this.#listing.length);
-    const final = await this.#waves(this.#demanded);
-    countWork('resolve.tsconfig.configs', final.length);
-    for (const config of final) this.#refuseFinal(config);
-    for (const config of final) this.#addConfigRows(config, rows);
+    const final = await this.#walk();
+    this.#countReached(final);
+    const subjectRows = new Map(final.map((answer) => [answer.subject, configRowsOf(this.#id, answer.document.document)] as const));
+    const outcomes = await this.#settle(final);
+    for (const answer of final) appendConfigRows(rows, subjectRows.get(answer.subject));
     appendAll(rows.closure, closureRows(this.#id, final));
-    return { rows, configs: final };
+    return { rows, answer: this.#answerOf(final, outcomes) };
+  }
+
+  /**
+   * The one walk over the configs: breadth-first, level by level, in canonical order. Level 0 is the
+   * invoked configs in invocation order; each level serves what the store answers, computes the rest
+   * as one job, refuses the canonically first config of the level that cannot answer, then names the
+   * next level from every config's references in written order, each config once. A cold run is this
+   * walk with nothing served, so a warm run reaches the same configs in the same order, reads the
+   * same texts, and names the same refusal. A config the walk never reaches is never declared or read.
+   *
+   * @returns Every reached config's answer, in canonical order
+   * @throws Refused when a level refuses; the answers reached so far are filed first
+   */
+  async #walk(): Promise<TsconfigSubjectAnswer[]> {
+    const final: TsconfigSubjectAnswer[] = [];
+    await this.#walkFrom(this.#invoked, new Set(this.#invoked), final);
+    return final;
+  }
+
+  /** Walk from one level on: answer it, refuse for it, then take the next. */
+  async #walkFrom(level: readonly string[], seen: Set<string>, final: TsconfigSubjectAnswer[]): Promise<void> {
+    if (level.length === 0) return;
+    const answers = await this.#answerLevel(level);
+    appendAll(final, answers);
+    const next = this.#nextLevel(answers, seen);
+    const refusal = this.#refusalOf(answers);
+    if (refusal !== undefined) {
+      // A refusal still files the answers that were computed, as a run that refuses after its parse always has.
+      this.#countReached(final);
+      await this.#settle(final);
+      throw refusal;
+    }
+    return this.#walkFrom(next, seen, final);
+  }
+
+  /** Count the configs the walk reached and what their answers counted, for a run that answers and for one that refuses alike. */
+  #countReached(final: readonly TsconfigSubjectAnswer[]): void {
+    countWork('resolve.tsconfig.configs', final.length);
+    for (const answer of final) {
+      for (const [name, count] of Object.entries(answer.counts)) countWork(name as Parameters<typeof countWork>[0], count);
+    }
+  }
+
+  /** @returns This root's answer to the resolve step: its documents, the combined output map and each subject's outcome */
+  #answerOf(final: readonly TsconfigSubjectAnswer[], outcomes: ReadonlyMap<string, SubjectOutcome>): TsconfigStepAnswer {
+    return {
+      documents: new Map(final.map((answer) => [answer.subject, answer.document])),
+      outputs: combineOutputMaps(final.map((answer) => ({ config: answer.subject, entries: new Map(answer.document.document.outputs) })), this.#foldsCase),
+      outcomes,
+    };
   }
 
   /** Step 1: every held package.json, its invocations, the demanded configs. */
   async #readInvocations(rows: RootRows): Promise<void> {
     const listed = this.#listed;
     const paths = [...this.#input.files.get(this.#id) ?? []]
-      .filter((path) => isPackageJson(path) && !NODE_MODULES(path))
+      .filter((path) => isHeldPackageJson(path))
       .toSorted(compareCodeUnits);
     if (paths.length === 0) return;
     const answers = await this.#read(paths.map((path) => ({ root: this.#id, path, instance: 'data' as const, variant: 'json' as const })));
@@ -357,39 +478,156 @@ class RootStep {
     }
     // An invoked config is its own subject: a refusal about it names it, not the script.
     for (const row of rows.invocations) {
-      if (row.config !== null && !this.#demanded.includes(row.config)) this.#demand(row.config, row.config);
+      if (row.config === null || this.#invoked.includes(row.config)) continue;
+      this.#invoked.push(row.config);
+      this.#requesters.set(row.config, row.config);
     }
   }
 
-  /** Add a demanded config, needed by `requester`. */
-  #demand(config: string, requester: string): void {
-    this.#demanded.push(config);
-    if (!this.#requesters.has(config)) this.#requesters.set(config, requester);
+  /**
+   * One level's answers: the subjects the store still answers are served, the others computed as one
+   * job, in level order.
+   *
+   * @param level - The level's configs, in canonical order
+   * @returns Each config's answer, in level order
+   */
+  async #answerLevel(level: readonly string[]): Promise<TsconfigSubjectAnswer[]> {
+    await this.#serve(level);
+    const missed = level.filter((subject) => this.#missed.has(subject));
+    if (missed.length > 0) await this.#compute(missed);
+    return level.map((subject) => this.#served.get(subject)?.answer ?? this.#computed.get(subject) ?? this.#neverAnswered(subject));
   }
 
   /**
-   * Step 2: one wave (read what it wants, dispatch one job), then the next wave, until a job parses
-   * every demanded config with no new reference. Each wave depends on the last job's answer, so the
-   * waves chain; there are as many as the longest `extends` or `references` path, never recursion
-   * per file.
+   * The next level: every in-root config the level's configs reference, in canonical order (each
+   * config's references in written order), not yet reached. A reference to a file that is not git
+   * content is noted, never read, and refused with its level.
    *
-   * @param wanted - The paths this wave reads
-   * @returns The final parse's configs
+   * @returns The configs of the next level, each now reached
    */
-  async #waves(wanted: readonly string[]): Promise<readonly ParsedTsconfig[]> {
-    await this.#readWave(wanted);
-    const answer = await this.#dispatch();
-    if (answer.outcome === 'defective') throw this.#defect(answer.defects[0]);
-    if (answer.outcome === 'requests') return this.#waves(this.#unserved(answer.requests));
-    const added = this.#newReferences(answer.configs);
-    return added.length === 0 ? answer.configs : this.#waves(added);
+  #nextLevel(answers: readonly TsconfigSubjectAnswer[], seen: Set<string>): string[] {
+    const next: string[] = [];
+    for (const { document: { document: config }, leavingReferences } of answers) {
+      for (const reference of config.projectReferences) {
+        const target = referencedConfig(reference.path);
+        if (leavingReferences.includes(reference.path) || seen.has(target)) continue;
+        // A config that is not git content is never read, whatever its routing: it does not exist to the parse.
+        if (!this.#listed.has(target)) {
+          if (!this.#unlisted.has(config.path)) this.#unlisted.set(config.path, target);
+          continue;
+        }
+        seen.add(target);
+        this.#requesters.set(target, this.#requesters.get(target) ?? config.path);
+        next.push(target);
+      }
+    }
+    return next;
   }
 
-  /** @returns One job's answer over every demanded config and every text held */
-  async #dispatch(): Promise<TsconfigJobAnswer> {
-    const answer = await this.#parsed();
+  /** @returns The refusal of the canonically first config of the level that refuses: an unlisted reference first, then each config's own answer */
+  #refusalOf(answers: readonly TsconfigSubjectAnswer[]): Refused | undefined {
+    for (const { subject } of answers) {
+      const target = this.#unlisted.get(subject);
+      if (target !== undefined) return this.#refused('TSCONFIG_PARSE_ERRORS', subject, `'${subject}' references '${target}', which is not git content under the analysis root, so it is not read.`, PARSE_ERRORS_REMEDY);
+    }
+    for (const answer of answers) {
+      const refusal = this.#refusalOfAnswer(answer);
+      if (refusal !== undefined) return refusal;
+    }
+    return undefined;
+  }
+
+  /** @throws Error: a demanded subject neither served nor computed */
+  #neverAnswered(subject: string): never {
+    throw new Error(`The tsconfig step demanded '${subject}' and neither served nor computed it.`);
+  }
+
+  /** Validate a batch of subjects against the store: the served ones are kept, the others noted with why. */
+  async #serve(batch: readonly string[]): Promise<void> {
+    const { reads } = this.#stage;
+    if (reads === undefined) {
+      for (const subject of batch) this.#missed.set(subject, 'storeOff');
+      return;
+    }
+    const { limits } = this.#input;
+    const subjects = this.#pairsOf(batch);
+    this.#declare(subjects);
+    await this.#identify(subjects);
+    const result = await serveReduce<TsconfigCall, TsconfigDocument>({
+      reduce: 'tsconfig',
+      kinds: TSCONFIG_KINDS,
+      reads,
+      subjects: batch.map((subject) => ({ reduce: 'tsconfig', subject, anchor: this.#identities.get(subject) ?? '' })),
+      answers: this.#answersOf(limits),
+      document: TsconfigDocumentSchema,
+    });
+    for (const [subject, count] of result.validated) this.#validated.set(subject, count);
+    for (const [subject, found] of result.served) {
+      // Only the served candidate's own texts are declared: what its calls read is what a cold run reads.
+      this.#declare(this.#pairsOf(textsCalledBy(found.calls)));
+      this.#stage.held.add(found.key);
+      this.#served.set(subject, { key: found.key, answer: { subject, document: { document: found.document, text: found.text }, calls: found.calls, rootDependent: [], counts: {}, leavingReferences: [] } });
+    }
+    for (const [subject, reason] of result.missed) if (reason !== 'rootDependent') this.#missed.set(subject, reason);
+    // What a served config's calls read is declared now, whether or not a later read builds another handle: registering it needs no read.
+    if (result.served.size > 0) this.#input.declaredReads([...this.#declared.values()], [...this.#replayed.values()]);
+  }
+
+  /** @returns The answers a stored subject's calls are validated against: the tree's, the held texts' identities and the job's limits */
+  #answersOf(limits: TsconfigTextLimits): ReduceAnswers<TsconfigCall> {
+    this.#tree ??= rootTreeOf(this.#facts());
+    const text = tsconfigLimitsText(limits);
+    return {
+      answers: {
+        ...this.#tree.answers,
+        text: (question) => {
+          const identity = this.#identities.get(question);
+          if (identity === undefined) throw new Error(`The identity of '${question}' was asked before it was prepared.`);
+          return identity;
+        },
+        limits: () => text,
+        tsVersion: () => vendoredTypeScriptVersion(),
+      },
+      // A candidate's texts are identified to be replayed, never declared: it may be a stale one.
+      prepare: async (calls) => {
+        await this.#identify(this.#pairsOf([...calls].filter((call) => call.kind === 'text').map((call) => call.question)));
+      },
+    };
+  }
+
+  /** @returns The tree facts the job and the validation both answer from */
+  #facts(): RootFacts {
+    return { listing: this.#listing, links: this.#input.links.get(this.#id) ?? NO_WORKSPACE_LINKS, foldsCase: this.#foldsCase };
+  }
+
+  /** @returns The data pairs of paths, each once */
+  #pairsOf(paths: readonly string[]): DataPair[] {
+    return [...new Set(paths)].map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJsonPath(path) ? 'json' : 'jsonc' }));
+  }
+
+  /** Declare pairs: the step reads them, so the run reports their defects. */
+  #declare(pairs: readonly DataPair[]): void {
+    for (const pair of pairs) this.#declared.set(pairKey(pair.path, pair.variant), pair);
+  }
+
+  /**
+   * Compute the subjects no stored answer served: read what the job wants, dispatch one job over them,
+   * and start another wave while it requests texts.
+   *
+   * @param subjects - The subjects to compute, in demanded order
+   */
+  async #compute(subjects: readonly string[], wanted: readonly string[] = subjects): Promise<void> {
+    await this.#readWave(wanted);
+    const answer = await this.#dispatch(subjects);
+    if (answer.outcome === 'defective') throw this.#defect(answer.defect);
+    if (answer.outcome === 'requests') return this.#compute(subjects, await this.#unserved(answer.texts));
+    for (const each of answer.subjects) this.#computed.set(each.subject, each);
+  }
+
+  /** @returns One job's answer over the given subjects and every text held */
+  async #dispatch(subjects: readonly string[]): Promise<TsconfigJobAnswer> {
+    const answer = await this.#parsed(subjects);
     countWork('resolve.tsconfig.waves', 1);
-    this.#version.value ??= answer.typescript;
     return answer;
   }
 
@@ -401,13 +639,49 @@ class RootStep {
    * @returns The job's answer
    * @throws Refused (retryable) when the job hit a parse limit or its worker died
    */
-  async #parsed(): Promise<TsconfigJobAnswer> {
+  async #parsed(subjects: readonly string[]): Promise<TsconfigJobAnswer> {
     try {
-      return await this.#input.parse({ root: this.#path, configs: [...this.#demanded], texts: { ...this.#texts }, listing: this.#listing, links: this.#input.links.get(this.#id) ?? NO_WORKSPACE_LINKS });
+      return await this.#input.parse({
+        facts: this.#facts(),
+        subjects: [...subjects],
+        texts: { ...this.#texts },
+        limits: this.#input.limits,
+        textIds: Object.fromEntries(Object.keys(this.#texts).map((path) => [path, this.#identities.get(path) ?? ''])),
+      });
     } catch (error) {
       if (!isParseLimitError(error) && !isParseWorkerDiedError(error)) throw error;
       throw new Refused({ code: error.code, root: this.#id, path: '.', message: error.message, remedy: 'rerun the command; the parse was stopped by a limit of this run, not by the repository', retryable: true });
     }
+  }
+
+  /**
+   * Report every subject of the root, and file the computed ones the root does not decide: a computed
+   * config is scanned for the root's own location (store on), and written unless it depends on the root.
+   *
+   * @returns The root's outcomes by `<root>:<subject>`
+   */
+  async #settle(final: readonly TsconfigSubjectAnswer[]): Promise<Map<string, SubjectOutcome>> {
+    const stage = this.#stage;
+    const computed = final.filter((answer) => !this.#served.has(answer.subject));
+    const scan = stage.reads !== undefined && stage.scanFor !== undefined && computed.some((answer) => answer.rootDependent.length === 0)
+      ? await stage.scanFor({ id: this.#id, path: this.#path }, this.#foldsCase)
+      : undefined;
+    const settled: SettledSubject[] = final.map((answer): SettledSubject => {
+      const callsValidated = this.#validated.get(answer.subject) ?? 0;
+      if (this.#served.has(answer.subject)) return { subject: answer.subject, served: true, rootDependent: [], callsValidated };
+      const rootDependent = fileComputed(stage, scan, {
+        reduce: 'tsconfig',
+        subject: answer.subject,
+        anchor: this.#identities.get(answer.subject) ?? '',
+        calls: answer.calls,
+        documentText: answer.document.text,
+        document: answer.document.document,
+        rows: {},
+        rootDependent: answer.rootDependent,
+      });
+      return { subject: answer.subject, served: false, missed: this.#missed.get(answer.subject) ?? 'storeOff', rootDependent, callsValidated };
+    });
+    return reportSubjects(stage, 'tsconfig', this.#id, settled);
   }
 
   /**
@@ -417,33 +691,22 @@ class RootStep {
    * @returns The `jsonc` paths and unread `package.json` paths to read next wave
    * @throws Refused when a requested `package.json` has no rows
    */
-  #unserved(requests: readonly string[]): string[] {
+  async #unserved(requests: readonly string[]): Promise<string[]> {
     const toRead: string[] = [];
+    const served: DataPair[] = [];
     for (const path of requests) {
       if (path in this.#texts) throw new Error(`The tsconfig job requested '${path}', which it was handed: the waves would not end.`);
       this.#requesters.set(path, this.#requesters.get(path) ?? this.#extenderOf(path) ?? path);
-      const held = isPackageJson(path) ? this.#packages.get(path) : undefined;
+      const held = isPackageJsonPath(path) ? this.#packages.get(path) : undefined;
       if (held === undefined) toRead.push(path);
-      else if (Array.isArray(held)) this.#texts[path] = jsonTextOf(held);
-      else throw this.#absent(held as Absent);
+      else if (Array.isArray(held)) {
+        this.#texts[path] = jsonTextOf(held);
+        served.push({ root: this.#id, path, instance: 'data', variant: 'json' });
+      } else throw this.#absent(held as Absent);
     }
+    this.#declare(served);
+    await this.#identify(served);
     return toRead;
-  }
-
-  /** @returns Each in-root config the parsed configs reference that is not yet demanded, now demanded */
-  #newReferences(configs: readonly ParsedTsconfig[]): string[] {
-    const added: string[] = [];
-    for (const config of configs) {
-      for (const reference of config.projectReferences) {
-        const target = referencedConfig(reference.path);
-        if (leavesRoot(target) || this.#demanded.includes(target)) continue;
-        // A config that is not git content is never read, whatever its routing: it does not exist to the parse.
-        if (!this.#listed.has(target)) throw this.#refused('TSCONFIG_PARSE_ERRORS', config.path, `'${config.path}' references '${target}', which is not git content under the analysis root, so it is not read.`, PARSE_ERRORS_REMEDY);
-        this.#demand(target, config.path);
-        added.push(target);
-      }
-    }
-    return added;
   }
 
   /**
@@ -452,12 +715,22 @@ class RootStep {
    * @throws Refused when one is absent
    */
   async #readWave(paths: readonly string[]): Promise<void> {
-    const pairs = paths.filter((path) => !(path in this.#texts)).map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJson(path) ? 'json' : 'jsonc' }));
+    const pairs = paths.filter((path) => !(path in this.#texts)).map((path): DataPair => ({ root: this.#id, path, instance: 'data', variant: isPackageJsonPath(path) ? 'json' : 'jsonc' }));
     if (pairs.length === 0) return;
     for (const answer of await this.#read(pairs)) {
       if (answer.state !== 'present') throw this.#absent(answer);
       this.#texts[answer.pair.path] = jsonTextOf(answer.rows.dataNodes);
     }
+    await this.#identify(pairs);
+  }
+
+  /** Record the identity of each pair's rows not yet recorded, in one batch; a pair not declared is replayed only. */
+  async #identify(pairs: readonly DataPair[]): Promise<void> {
+    const fresh = pairs.filter((pair) => !this.#identities.has(pair.path));
+    if (fresh.length === 0) return;
+    for (const pair of fresh) if (!this.#declared.has(pairKey(pair.path, pair.variant))) this.#replayed.set(pairKey(pair.path, pair.variant), pair);
+    const identities = await this.#input.declaredReads([...this.#declared.values()], [...this.#replayed.values()]).identify(fresh);
+    for (const pair of fresh) this.#identities.set(pair.path, identities.get(declaredPairKey(pair)) ?? '');
   }
 
   /** @returns The handle's answers for `pairs`, read through a handle over the grown declared set */
@@ -472,9 +745,9 @@ class RootStep {
    */
   #extenderOf(target: string): string | undefined {
     for (const [path, text] of Object.entries(this.#texts)) {
-      if (isPackageJson(path)) continue;
+      if (isPackageJsonPath(path)) continue;
       const specs = extendsSpecs(text).filter((spec) => spec.startsWith('.'));
-      const named = specs.map((spec) => safePath.join(dirOf(path), spec));
+      const named = specs.map((spec) => safePath.join(parentDirectoryWithoutTypeScript(path), spec));
       if (named.some((candidate) => candidate === target || `${candidate}.json` === target)) return path;
     }
     return undefined;
@@ -508,25 +781,27 @@ class RootStep {
   }
 
   /**
-   * Refuse a final config from its recorded paths and its errors, in the order the header gives.
+   * A config's refusal from its recorded paths and its errors, in the order the header gives.
    *
-   * @throws Refused when it refuses
+   * @returns The refusal, or undefined when the config answers
    */
-  #refuseFinal(config: ParsedTsconfig): void {
-    const chain = config.asked.find((asked) => asked.phase === 'chain' && leavesRoot(asked.path) && !isResolutionProbe(asked.path));
-    if (chain !== undefined) throw this.#outside('TSCONFIG_EXTENDS_OUTSIDE_ROOT', config, `its extends chain reaches '${chain.path}'`);
-    const inputs = config.asked.find((asked) => asked.phase === 'inputs' && leavesRoot(asked.path));
-    if (inputs !== undefined) throw this.#outside('TSCONFIG_INPUTS_OUTSIDE_ROOT', config, `its inputs reach '${inputs.path}'`);
-    const reference = config.projectReferences.find((entry) => leavesRoot(entry.path));
-    if (reference !== undefined) throw this.#outside('TSCONFIG_REFERENCE_OUTSIDE_ROOT', config, `it references '${reference.path}'`);
+  #refusalOfAnswer(answer: TsconfigSubjectAnswer): Refused | undefined {
+    const config = answer.document.document;
+    const chain = config.outsideAsks.find((asked) => asked.phase === 'chain');
+    if (chain !== undefined) return this.#outside('TSCONFIG_EXTENDS_OUTSIDE_ROOT', config, `its extends chain reaches '${chain.path}'`);
+    const inputs = config.outsideAsks.find((asked) => asked.phase === 'inputs');
+    if (inputs !== undefined) return this.#outside('TSCONFIG_INPUTS_OUTSIDE_ROOT', config, `its inputs reach '${inputs.path}'`);
+    const reference = config.projectReferences.find((entry) => answer.leavingReferences.includes(entry.path));
+    if (reference !== undefined) return this.#outside('TSCONFIG_REFERENCE_OUTSIDE_ROOT', config, `it references '${reference.path}'`);
     if (config.errors.length > 0) {
       const codes = [...new Set(config.errors.map((error) => `TS${String(error.code)}`))].join(', ');
-      throw this.#refused('TSCONFIG_PARSE_ERRORS', config.path, `TypeScript parses '${config.path}' with errors (${codes}), reading only git content under the analysis root.`, PARSE_ERRORS_REMEDY);
+      return this.#refused('TSCONFIG_PARSE_ERRORS', config.path, `TypeScript parses '${config.path}' with errors (${codes}), reading only git content under the analysis root.`, PARSE_ERRORS_REMEDY);
     }
+    return undefined;
   }
 
   /** @returns An outside-root refusal of a config */
-  #outside(code: TsconfigRefusalCode, config: ParsedTsconfig, what: string): Refused {
+  #outside(code: TsconfigRefusalCode, config: TsconfigDocument, what: string): Refused {
     return this.#refused(code, config.path, `'${config.path}' leaves the analysis root: ${what}. Paths outside the analysis root are not read.`, OUTSIDE_ROOT_REMEDY);
   }
 
@@ -534,46 +809,55 @@ class RootStep {
   #refused(code: string, path: string, message: string, remedy: string): Refused {
     return new Refused({ code, root: this.#id, path, message, remedy, retryable: false });
   }
+}
 
-  /** Add one final config's rows. */
-  #addConfigRows(config: ParsedTsconfig, rows: RootRows): void {
-    const root = this.#id;
-    const { options } = config;
-    rows.configs.push({
+/** @returns One config's rows, rooted, from its document */
+function configRowsOf(root: string, config: TsconfigDocument): ConfigRows {
+  const rows: ConfigRows = { configs: [], references: [], extends: [], files: [], paths: [], conditions: [] };
+  const { options } = config;
+  rows.configs.push({
+    root,
+    path: config.path,
+    outDir: pathOption(options, 'outDir'),
+    rootDir: pathOption(options, 'rootDir'),
+    baseUrl: pathOption(options, 'baseUrl'),
+    allowJs: booleanOption(options, 'allowJs'),
+    resolveJsonModule: booleanOption(options, 'resolveJsonModule'),
+    composite: booleanOption(options, 'composite'),
+  });
+  for (const [ordinal, reference] of config.projectReferences.entries()) {
+    rows.references.push({ root, config: config.path, ordinal, spec: reference.originalPath, path: referencedConfig(reference.path) });
+  }
+  for (const [ordinal, path] of config.extends.entries()) rows.extends.push({ root, config: config.path, ordinal, path });
+  for (const path of config.fileNames) rows.files.push({ root, config: config.path, path });
+  // TypeScript's `getPathsBasePath`: `baseUrl` when set, else the directory of the config that set `paths`.
+  const basePath = pathOption(options, 'baseUrl') ?? pathOption(options, 'pathsBasePath') ?? dotted(parentDirectoryWithoutTypeScript(config.path));
+  for (const [pattern, targets] of pathsOption(options)) {
+    for (const [ordinal, target] of targets.entries()) rows.paths.push({ root, config: config.path, pattern, ordinal, target, basePath });
+  }
+  for (const [seq, reach] of config.reachesOutsideGit.entries()) {
+    rows.conditions.push({
       root,
       path: config.path,
-      outDir: pathOption(options, 'outDir'),
-      rootDir: pathOption(options, 'rootDir'),
-      baseUrl: pathOption(options, 'baseUrl'),
-      allowJs: booleanOption(options, 'allowJs'),
-      resolveJsonModule: booleanOption(options, 'resolveJsonModule'),
-      composite: booleanOption(options, 'composite'),
+      code: 'TSCONFIG_REACHES_OUTSIDE_GIT',
+      seq,
+      message: `the ${reach.kind === 'files-entry' ? 'files' : 'include'} entry '${reach.entry}' names '${reach.path}', which is not git content; it is not a member`,
+      kind: reach.kind,
+      reached: reach.path,
     });
-    for (const [ordinal, reference] of config.projectReferences.entries()) {
-      rows.references.push({ root, config: config.path, ordinal, spec: reference.originalPath, path: referencedConfig(reference.path) });
-    }
-    for (const [ordinal, path] of config.extends.entries()) rows.extends.push({ root, config: config.path, ordinal, path });
-    for (const path of config.fileNames) rows.files.push({ root, config: config.path, path });
-    // TypeScript's `getPathsBasePath`: `baseUrl` when set, else the directory of the config that set `paths`.
-    const basePath = pathOption(options, 'baseUrl') ?? pathOption(options, 'pathsBasePath') ?? dotted(dirOf(config.path));
-    for (const [pattern, targets] of pathsOption(options)) {
-      for (const [ordinal, target] of targets.entries()) rows.paths.push({ root, config: config.path, pattern, ordinal, target, basePath });
-    }
-    const seqs = new Map<string, number>();
-    for (const reach of config.reachesOutsideGit) {
-      const seq = seqs.get(config.path) ?? 0;
-      seqs.set(config.path, seq + 1);
-      rows.conditions.push({
-        root,
-        path: config.path,
-        code: 'TSCONFIG_REACHES_OUTSIDE_GIT',
-        seq,
-        message: `the ${reach.kind === 'files-entry' ? 'files' : 'include'} entry '${reach.entry}' names '${reach.path}', which is not git content; it is not a member`,
-        kind: reach.kind,
-        reached: reach.path,
-      });
-    }
   }
+  return rows;
+}
+
+/** Add one config's rows to the root's. */
+function appendConfigRows(rows: RootRows, config: ConfigRows | undefined): void {
+  if (config === undefined) return;
+  appendAll(rows.configs, config.configs);
+  appendAll(rows.references, config.references);
+  appendAll(rows.extends, config.extends);
+  appendAll(rows.files, config.files);
+  appendAll(rows.paths, config.paths);
+  appendAll(rows.conditions, config.conditions);
 }
 
 /** @returns A path option as a column: root-relative (the job made it so), `.` for the root, null when unset */
@@ -601,7 +885,7 @@ function pathsOption(options: TsconfigOptions): Array<[string, string[]]> {
 /** @returns The config a `references` path names: itself when it ends `.json`, else its `tsconfig.json` */
 function referencedConfig(path: string): string {
   if (path.endsWith('.json')) return path;
-  return path === '' ? TSCONFIG : `${path}/${TSCONFIG}`;
+  return joinedWithoutTypeScript(path, TSCONFIG);
 }
 
 /** @returns The `extends` specifiers of a rebuilt config text, string or array */
@@ -614,53 +898,20 @@ function extendsSpecs(text: string): string[] {
 }
 
 /**
- * Whether a recorded path leaves the analysis root: a root-relative form whose first segment is
- * `..`, or an absolute path, which is what a path on another Windows drive relativizes to.
- *
- * @param path - A root-relative path the job recorded
- * @returns True when it is outside the root
- */
-export function leavesRoot(path: string): boolean {
-  return PARENT_FIRST.test(path) || ABSOLUTE.test(path);
-}
-
-// The two tests below are lexical on purpose: they classify strings the job recorded relative to
-// the root, never a path on disk, so there is nothing for a filesystem containment check to ask.
-/** A root-relative path whose first segment is `..`. */
-const PARENT_FIRST = /^\.\.(?:\/|$)/u;
-/** An absolute path: POSIX, or a Windows drive. */
-const ABSOLUTE = /^(?:\/|[A-Za-z]:\/)/u;
-/** Every leading `..` segment. */
-const PARENT_PREFIX = /^(?:\.\.(?:\/|$))+/u;
-
-/**
- * Whether an outside-root path asked while a chain resolves is TypeScript's module resolution
- * walking above the root rather than a config naming a path there: an ancestor directory itself, an
- * ancestor's `node_modules` directory itself (a package-name `extends` makes one `directoryExists`
- * call), or an ancestor's `package.json` (the package scope lookup). A path THROUGH an ancestor's
- * `node_modules` is a config naming it (`../node_modules/x/tsconfig.json`), so it leaves the root.
- * Links never cross analysis roots, so the only `node_modules` path that resolves is a linked
- * workspace member's path inside the root, which the job records as the member's own path.
- *
- * @param path - An outside-root, root-relative path
- * @returns True for a resolution probe
- */
-function isResolutionProbe(path: string): boolean {
-  const rest = path.replace(PARENT_PREFIX, '');
-  return rest === '' || rest === 'node_modules' || rest === PACKAGE_JSON;
-}
-
-/**
  * `tsconfig_closure`: for each final config, every config reachable through in-root `references`
  * edges, itself at 0 and each other at its shortest distance (breadth-first; each member visited
  * once, so a cycle ends).
  *
  * @param root - The root id
- * @param configs - The final parse's configs
+ * @param answers - The final parse's subjects
  * @returns The rows
  */
-function closureRows(root: string, configs: readonly ParsedTsconfig[]): TsconfigClosureRow[] {
-  const edges = new Map(configs.map((config) => [config.path, config.projectReferences.map((reference) => referencedConfig(reference.path)).filter((target) => !leavesRoot(target))]));
+function closureRows(root: string, answers: readonly TsconfigSubjectAnswer[]): TsconfigClosureRow[] {
+  const configs = answers.map((answer) => answer.document.document);
+  const edges = new Map(answers.map((answer) => [
+    answer.subject,
+    answer.document.document.projectReferences.filter((reference) => !answer.leavingReferences.includes(reference.path)).map((reference) => referencedConfig(reference.path)),
+  ]));
   const rows: TsconfigClosureRow[] = [];
   for (const config of configs) {
     const distance = new Map([[config.path, 0]]);

@@ -1,5 +1,5 @@
 /**
- * The store double keeps the blob and row-set writer contracts, the ones the SQLite store keeps:
+ * The store double keeps the blob, row-set and reduce writer contracts, the ones the SQLite store keeps:
  * a suite driving the driver through {@link FakeFactStore} then proves the rule the shipped writer
  * implements, not a rule of the double's own.
  */
@@ -8,8 +8,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BLOB_WRITER_CONTRACT,
+  REDUCE_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
   type BlobWriterContractFactory,
+  type ReduceWriterContractFactory,
   type RowSetWriterContractFactory,
 } from '../src/testing.js';
 
@@ -41,6 +43,19 @@ const openFakeForRowSets: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes
   });
 };
 
+const openFakeForReduces: ReduceWriterContractFactory = ({ reduceTierBudgetBytes }) => {
+  const store = new FakeFactStore({ ...WIDE_STORE_BUDGETS, reduceTierBudgetBytes });
+  return Promise.resolve({
+    store,
+    evict: (key) => {
+      store.forgetReduce(key);
+      return Promise.resolve();
+    },
+    ledgerBytes: () => Promise.resolve(store.reduceLedgerBytes()),
+    storedBytes: () => Promise.resolve(store.reduceStoredBytes()),
+  });
+};
+
 describe('the store double keeps the blob writer contract', () => {
   for (const contractCase of BLOB_WRITER_CONTRACT) {
     it(contractCase.name, async () => {
@@ -51,6 +66,7 @@ describe('the store double keeps the blob writer contract', () => {
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('refuses a budget of %s, as the real store does', (budget) => {
     expect(() => new FakeFactStore({ ...WIDE_STORE_BUDGETS, blobTierBudgetBytes: budget })).toThrow(RangeError);
     expect(() => new FakeFactStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes: budget })).toThrow(RangeError);
+    expect(() => new FakeFactStore({ ...WIDE_STORE_BUDGETS, reduceTierBudgetBytes: budget })).toThrow(RangeError);
   });
 });
 
@@ -58,6 +74,14 @@ describe('the store double keeps the row-set writer contract', () => {
   for (const contractCase of ROW_SET_WRITER_CONTRACT) {
     it(contractCase.name, async () => {
       await expect(contractCase.run(openFakeForRowSets), contractCase.mutant).resolves.toBeUndefined();
+    });
+  }
+});
+
+describe('the store double keeps the reduce writer contract', () => {
+  for (const contractCase of REDUCE_WRITER_CONTRACT) {
+    it(contractCase.name, async () => {
+      await expect(contractCase.run(openFakeForReduces), contractCase.mutant).resolves.toBeUndefined();
     });
   }
 });

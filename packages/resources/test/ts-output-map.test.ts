@@ -7,22 +7,23 @@
  * map equals the one the plain call `getOutputFileNames(parsed, input)` gives per input.
  */
 
-import { compareCodeUnits, readWorkCounters } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { combineOutputMaps, isEmittingConfig, OutputMaps, outputMapOf, type OutputMapConfig } from '../src/projection/ts-output-map.js';
+import { combineOutputMaps, isEmittingConfig, outputMapOf, type OutputMapConfig } from '../src/projection/ts-output-map.js';
+import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { parseInMemoryTsconfig } from './helpers/in-memory-tsconfig.js';
 
 let typescript: typeof ts;
+let facade: TsFacade;
 
 beforeAll(async () => {
   typescript = await loadVendoredTypeScript();
+  facade = tsFacadeOver(typescript);
 });
-
-const lacks = (name: string): Error => new Error(`lacks ${name}`);
 
 /** A one-config tree at `/p`: the config's compiler options and include, plus the files. */
 function tree(compilerOptions: Record<string, unknown>, files: readonly string[], include: readonly string[] = ['src']): Record<string, string> {
@@ -74,28 +75,28 @@ function withCommonSourceDirectory(module: typeof ts, rule: (parsed: OutputMapCo
 describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input answer', () => {
   it.each(Object.keys(FIXTURES))('%s', (name) => {
     const parsed = parsedFixture(name);
-    const built = outputMapOf(typescript, parsed, false, lacks);
+    const built = outputMapOf(facade, parsed, false);
     expect(entriesOf(built?.entries)).toEqual(entriesOf(plainMap(typescript, parsed)));
   });
 
   it('is not vacuous: every fixture but the declaration-only one maps something, and its inputs agree', () => {
     for (const name of Object.keys(FIXTURES)) {
-      expect(outputMapOf(typescript, parsedFixture(name), false, lacks)?.entries.size ?? 0, name).toBeGreaterThan(0);
+      expect(outputMapOf(facade, parsedFixture(name), false)?.entries.size ?? 0, name).toBeGreaterThan(0);
     }
   });
 
   it('holds the pinned 6.0 layout: outDir with no rootDir and include [src] gives dist/src/a.js', () => {
-    expect(entriesOf(outputMapOf(typescript, parsedFixture('rootDir unset'), false, lacks)?.entries)).toEqual({
+    expect(entriesOf(outputMapOf(facade, parsedFixture('rootDir unset'), false)?.entries)).toEqual({
       '/p/dist/src/a.js': ['/p/src/a.ts'],
       '/p/dist/src/a.d.ts': ['/p/src/a.ts'],
       '/p/dist/src/sub/b.js': ['/p/src/sub/b.ts'],
       '/p/dist/src/sub/b.d.ts': ['/p/src/sub/b.ts'],
     });
-    expect([...(outputMapOf(typescript, parsedFixture('rootDir unset, composite'), false, lacks)?.entries.keys() ?? [])]).toContain('/p/dist/src/a.js');
+    expect([...(outputMapOf(facade, parsedFixture('rootDir unset, composite'), false)?.entries.keys() ?? [])]).toContain('/p/dist/src/a.js');
   });
 
   it('applies each option TypeScript applies', () => {
-    const keys = (name: string): string[] => [...(outputMapOf(typescript, parsedFixture(name), false, lacks)?.entries.keys() ?? [])].sort(compareCodeUnits);
+    const keys = (name: string): string[] => [...(outputMapOf(facade, parsedFixture(name), false)?.entries.keys() ?? [])].sort(compareCodeUnits);
     expect(keys('declarationDir beside outDir')).toEqual(['/p/dist/src/a.js', '/p/types/src/a.d.ts']);
     expect(keys('emitDeclarationOnly')).toEqual(['/p/dist/src/a.d.ts']);
     expect(keys('declaration off')).toEqual(['/p/dist/src/a.js']);
@@ -107,11 +108,11 @@ describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input ans
 
   it('red seed: a shadow whose rootDir is the one input\'s own directory moves the no-rootDir outputs', () => {
     const parsed = parsedFixture('rootDir unset');
-    const seeded = withCommonSourceDirectory(typescript, (config) => {
+    const seeded = tsFacadeOver(withCommonSourceDirectory(typescript, (config) => {
       const [first] = config.fileNames;
       return first === undefined ? '/' : first.slice(0, first.lastIndexOf('/') + 1);
-    });
-    expect(entriesOf(outputMapOf(seeded, parsed, false, lacks)?.entries)).not.toEqual(entriesOf(plainMap(typescript, parsed)));
+    }));
+    expect(entriesOf(outputMapOf(seeded, parsed, false)?.entries)).not.toEqual(entriesOf(plainMap(typescript, parsed)));
   });
 
   it('is linear: getCommonSourceDirectoryOfConfig once, and each getOutputFileNames call sees one file name', () => {
@@ -119,7 +120,7 @@ describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input ans
     const fileNameCounts: number[] = [];
     let commonCalls = 0;
     const internals = typescript as unknown as { getCommonSourceDirectoryOfConfig: (config: OutputMapConfig, ignoreCase: boolean) => string };
-    const watched = {
+    const watched = tsFacadeOver({
       ...typescript,
       getOutputFileNames: (commandLine: ts.ParsedCommandLine, input: string, ignoreCase: boolean) => {
         fileNameCounts.push(commandLine.fileNames.length);
@@ -129,8 +130,8 @@ describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input ans
         commonCalls += 1;
         return internals.getCommonSourceDirectoryOfConfig(config, ignoreCase);
       },
-    } as typeof ts;
-    outputMapOf(watched, parsed, false, lacks);
+    } as typeof ts);
+    outputMapOf(watched, parsed, false);
     expect(parsed.fileNames).toHaveLength(2);
     expect(fileNameCounts).toEqual([1, 1]);
     expect(commonCalls).toBe(1);
@@ -140,15 +141,14 @@ describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input ans
     for (const options of [{ outDir: 'dist', noEmit: true }, { outFile: 'bundle.js', module: 'amd' }]) {
       const parsed = parseInMemoryTsconfig(typescript, tree(options, ['src/a.ts']), '/p/tsconfig.json');
       expect(isEmittingConfig(parsed)).toBe(false);
-      expect(outputMapOf(typescript, parsed, false, lacks)).toBeUndefined();
+      expect(outputMapOf(facade, parsed, false)).toBeUndefined();
     }
     expect(isEmittingConfig(parsedFixture('rootDir unset'))).toBe(true);
   });
 
-  it('refuses through the caller\'s factory when the internal it calls is missing', () => {
+  it('refuses at the facade, naming the internal, when the one it calls is missing', () => {
     const lacking = { ...typescript, getCommonSourceDirectoryOfConfig: undefined } as unknown as typeof ts;
-    expect(() => outputMapOf(lacking, parsedFixture('rootDir unset'), false, lacks)).toThrow('lacks getCommonSourceDirectoryOfConfig');
-    expect(() => new OutputMaps(lacking, false, lacks)).toThrow('lacks getCommonSourceDirectoryOfConfig');
+    expect(() => tsFacadeOver(lacking)).toThrow('has no getCommonSourceDirectoryOfConfig');
   });
 });
 
@@ -163,7 +163,7 @@ describe('combineOutputMaps: ambiguity across the run\'s configs', () => {
       '/p/src/y.ts': 'export {};\n',
     };
     const parsed = parseInMemoryTsconfig(typescript, files, '/p/tsconfig.json');
-    const run = new OutputMaps(typescript, false, lacks).combined([parsed]);
+    const run = combineOutputMaps([outputMapOf(facade, parsed, false)], false);
     expect(run.lookup('/p/dist/src/x.js')).toEqual({ kind: 'ambiguous', sources: ['/p/src/x.ts', '/p/src/x.tsx'] });
     expect(run.lookup('/p/dist/src/y.js')).toEqual({ kind: 'source', source: '/p/src/y.ts' });
     expect(run.ambiguities).toEqual([{ output: '/p/dist/src/x.js', sources: ['/p/src/x.ts', '/p/src/x.tsx'] }]);
@@ -179,37 +179,29 @@ describe('combineOutputMaps: ambiguity across the run\'s configs', () => {
     };
     const [a, b, c] = ['a', 'b', 'c'].map((name) => parseInMemoryTsconfig(typescript, files, `/p/tsconfig.${name}.json`));
     if (a === undefined || b === undefined || c === undefined) throw new Error('three configs');
-    const maps = new OutputMaps(typescript, false, lacks);
-    expect(maps.combined([a, b]).lookup('/p/dist/src/x.js')).toEqual({ kind: 'ambiguous', sources: ['/p/other/x.ts', '/p/src/x.ts'] });
-    expect(maps.combined([a, c]).lookup('/p/dist/src/x.js')).toEqual({ kind: 'source', source: '/p/src/x.ts' });
-    expect(maps.combined([a, c]).ambiguities).toEqual([]);
+    const combined = (configs: readonly ts.ParsedCommandLine[]) => combineOutputMaps(configs.map((config) => outputMapOf(facade, config, false)), false);
+    expect(combined([a, b]).lookup('/p/dist/src/x.js')).toEqual({ kind: 'ambiguous', sources: ['/p/other/x.ts', '/p/src/x.ts'] });
+    expect(combined([a, c]).lookup('/p/dist/src/x.js')).toEqual({ kind: 'source', source: '/p/src/x.ts' });
+    expect(combined([a, c]).ambiguities).toEqual([]);
   });
 
   it('under ignoreCase a key matches whatever case the path is asked in; case-sensitive it does not', () => {
     const parsed = parsedFixture('declaration off');
-    const insensitive = combineOutputMaps([outputMapOf(typescript, parsed, true, lacks)], true);
+    const insensitive = combineOutputMaps([outputMapOf(facade, parsed, true)], true);
     expect(insensitive.has('/P/DIST/src/A.js')).toBe(true);
     expect(insensitive.lookup('/P/DIST/src/A.js')).toEqual({ kind: 'source', source: '/p/src/a.ts' });
-    const sensitive = combineOutputMaps([outputMapOf(typescript, parsed, false, lacks)], false);
+    const sensitive = combineOutputMaps([outputMapOf(facade, parsed, false)], false);
     expect(sensitive.has('/P/DIST/src/A.js')).toBe(false);
     expect(sensitive.outputs()).toEqual(['/p/dist/src/a.js']);
     expect(sensitive.size).toBe(1);
   });
 });
 
-describe('OutputMaps: memo per config, counted', () => {
-  it('builds each emitting config once per run and counts its entries', () => {
-    const before = readWorkCounters();
-    const maps = new OutputMaps(typescript, false, lacks);
-    const emitting = parsedFixture('rootDir unset');
-    // Another config path: the memo keys by configFilePath, so one at /p/tsconfig.json would answer emitting's map.
+describe('outputMapOf: counted by the caller', () => {
+  it('returns what it counted with the map, one build and its entries, and counts nothing itself', () => {
+    const built = outputMapOf(facade, parsedFixture('rootDir unset'), false);
+    expect(built?.counts).toEqual({ 'resolve.ts.outputMapBuilds': 1, 'resolve.ts.outputMapEntries': 4 });
     const silentFiles = { '/q/tsconfig.json': JSON.stringify({ compilerOptions: { noEmit: true }, include: ['src'] }), '/q/src/a.ts': 'export {};\n' };
-    const silent = parseInMemoryTsconfig(typescript, silentFiles, '/q/tsconfig.json');
-    expect(maps.of(emitting)).toBe(maps.of(emitting));
-    maps.combined([emitting, emitting]);
-    expect(maps.of(silent)).toBeUndefined();
-    const after = readWorkCounters();
-    expect(after['resolve.ts.outputMapBuilds'] - before['resolve.ts.outputMapBuilds']).toBe(1);
-    expect(after['resolve.ts.outputMapEntries'] - before['resolve.ts.outputMapEntries']).toBe(4);
+    expect(outputMapOf(facade, parseInMemoryTsconfig(typescript, silentFiles, '/q/tsconfig.json'), false)).toBeUndefined();
   });
 });

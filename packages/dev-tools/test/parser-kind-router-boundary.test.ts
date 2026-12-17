@@ -20,11 +20,15 @@
  * import boundary: they ship to no user.
  *
  * Each row-set instance's static routes are the router's too: the `data`
- * routes (`dataRoutingFor`, `dataRouteFor`) and the `ts` routes and its `dts`
- * rule (`tsRoutingFor`, `tsRouteDecision`, `tsVariantOf`, `isDeclarationName`)
- * are DEFINED only in the router (a function, a variable, a class or object
- * member, or an export renaming something else to one of those names), so a
- * caller can only import them from it. Asserted both ways like {@link ALLOWED}.
+ * routes (`dataRoutingFor`, `dataRouteFor`) and the `ts` routes
+ * (`tsRoutingFor`, `tsRouteDecision`) are DEFINED only in the router (a
+ * function, a variable, a class or object member, or an export renaming
+ * something else to one of those names), so a caller can only import them from
+ * it. The `ts` variant rule and its `dts` rule (`tsVariantOf`,
+ * `isDeclarationName`) are the router's too, but live in `ts-variant.ts`, which
+ * imports no schema, glob or mime module, so a stored-reduce subject can take
+ * them without the router's closure; that file is their one definer. Asserted
+ * both ways like {@link ALLOWED}.
  */
 
 import ts from 'typescript';
@@ -44,15 +48,17 @@ const ROUTER = 'packages/resources/src/projection/router.ts';
 /** The files that may value-import a guarded name. */
 const ALLOWED: readonly string[] = [ROUTER];
 
-/** The row-set instances' routing functions, which only {@link ROUTER} may define. */
-const ROUTER_DEFINED: ReadonlySet<string> = new Set([
-  'dataRoutingFor',
-  'dataRouteFor',
-  'tsRoutingFor',
-  'tsRouteDecision',
-  'tsVariantOf',
-  'isDeclarationName',
+/** The `ts` variant rules' module: the router's own, moved out so its closure holds no schema, glob or mime module. */
+const TS_VARIANT = 'packages/resources/src/projection/ts-variant.ts';
+
+/** The row-set instances' routing functions, by the one file that may define them. */
+const DEFINED_ONLY_IN: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [ROUTER, new Set(['dataRoutingFor', 'dataRouteFor', 'tsRoutingFor', 'tsRouteDecision'])],
+  [TS_VARIANT, new Set(['tsVariantOf', 'isDeclarationName'])],
 ]);
+
+/** Every guarded routing function, whichever file owns it. */
+const ROUTE_FUNCTIONS: ReadonlySet<string> = new Set([...DEFINED_ONLY_IN.values()].flatMap((names) => [...names]));
 
 /** The identifier text of a declaration's name, or undefined for a computed or destructured one. */
 function identifierName(name: ts.Node | undefined): string | undefined {
@@ -73,9 +79,9 @@ function definedName(node: ts.Node): string | undefined {
   return undefined;
 }
 
-/** The router-only names `body` defines, in source order. */
+/** The guarded routing names `body` defines, in source order. */
 function routerOnlyDefinitions(body: string): string[] {
-  return nodesOf(sourceOf(body)).map((node) => definedName(node)).filter((name) => name !== undefined && ROUTER_DEFINED.has(name)) as string[];
+  return nodesOf(sourceOf(body)).map((node) => definedName(node)).filter((name) => name !== undefined && ROUTE_FUNCTIONS.has(name)) as string[];
 }
 
 /** Whether `specifier` reaches resources' `mime-type` module: relatively, or by the package subpath. */
@@ -150,13 +156,16 @@ describe('only the projection router composes a parser kind from a path', () => 
 describe('only the projection router defines the row-set routes', () => {
   const { importers: definers } = shippingImporters(routerOnlyDefinitions);
 
-  it('no file but the router defines a row-set route function', () => {
-    const elsewhere = [...definers].filter(([file]) => file !== ROUTER).map(([file, found]) => `${file} -> ${found.join(', ')}`);
+  it('no file but its one owner defines a row-set route function', () => {
+    const elsewhere = [...definers]
+      .map(([file, found]) => [file, found.filter((name) => DEFINED_ONLY_IN.get(file)?.has(name) !== true)] as const)
+      .filter(([, strays]) => strays.length > 0)
+      .map(([file, strays]) => `${file} -> ${strays.join(', ')}`);
     expect(elsewhere).toEqual([]);
   });
 
-  it('the router defines each, once', () => {
-    expect([...(definers.get(ROUTER) ?? [])].sort((a, b) => a.localeCompare(b))).toEqual([...ROUTER_DEFINED].sort((a, b) => a.localeCompare(b)));
+  it.each([...DEFINED_ONLY_IN])('%s defines each of its functions, once', (file, names) => {
+    expect([...(definers.get(file) ?? [])].sort((a, b) => a.localeCompare(b))).toEqual([...names].sort((a, b) => a.localeCompare(b)));
   });
 });
 

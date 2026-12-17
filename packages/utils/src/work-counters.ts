@@ -110,16 +110,28 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * warm run that demands it counts one per root (and again on the lane's one eviction retry).
  *
  * `resolve.tsconfig.*` counts the tsconfig resolve step's work, per run: `configs` the demanded
- * configs of each root's final parse; `waves` the parse jobs dispatched (one per root per wave, the
- * final one included); `entriesListed` the git-content entries handed to the parse, once per root
- * that dispatches a job; `reachesOutsideGit` the `TSCONFIG_REACHES_OUTSIDE_GIT` rows answered.
+ * configs of each root's final answer, served from the store or computed (a served run counts them too);
+ * `waves` the parse jobs dispatched (one per root per wave, the final one included; zero when the store
+ * served every subject); `entriesListed` the git-content entries the step listed, once per root with
+ * invocations, whether or not a job is dispatched (a fully served run still counts the listing); `reachesOutsideGit` the `TSCONFIG_REACHES_OUTSIDE_GIT` rows answered.
  *
- * `resolve.ts.*` counts the resolved import graph's step, per run: `configs` the demanded configs
- * whose closure it walks; `files` the config-file pairs walked (one per file per config); `references`
+ * `resolve.ts.*` counts the resolved import graph's step, per run: `configs` every demanded
+ * config, served from the store or walked; `files` the config-file pairs walked (one per file per config); `references`
  * the module references resolved; `hosts` the module and type-reference resolution-cache pairs
- * created (one per config and owning manifest; the step builds one resolution host per root); `outputMapBuilds` the output maps built (one per emitting demanded config) and
+ * created (one per config it walked, so a served config adds none; the step builds one resolution host per root); `outputMapBuilds` the output maps built (one per emitting demanded config) and
  * `outputMapEntries` their entries; `modeStandIns` the stand-in source files created to ask
  * TypeScript a file's module-ness or a reference's resolution mode.
+ *
+ * `reduce.<step>.*` counts the stored reduce, per step (`tsconfig`, `tsResolve`): `subjectsServed` the
+ * demanded subjects answered from the store; `subjectsRecomputed` those computed instead, one reason
+ * each: `recomputed.absent` (no stored candidate for this exact config text, so an edit is `absent`), `recomputed.changed` (a candidate existed and none held, a corrupt or tampered one included),
+ * `recomputed.rootDependent` (the answer depends on the root) or `recomputed.storeOff`; the four sum
+ * to `subjectsRecomputed`. `rootDependent.output`, `rootDependent.outsideQuestion` and
+ * `rootDependent.absoluteInWrite` split `recomputed.rootDependent` by its first reason and sum to it (the resolve step has no
+ * `outsideQuestion`: its outside questions are answered by rule and decide nothing);
+ * `callsValidated` the recorded calls re-checked against the tree before a stored subject served.
+ * `reduce.restampFailed` counts a run that served every subject and whose write to re-stamp the served
+ * keys failed: the run still answers, and the failure does not fail it.
  *
  * `checks.gate.rows.read` counts the tier rows the admission request reads for the checks overlap
  * gate, summed per member (resource-scanning-and-caching.md 3.7b).
@@ -189,6 +201,26 @@ export const WORK_COUNTER_NAMES = [
   'resolve.ts.outputMapBuilds',
   'resolve.ts.outputMapEntries',
   'resolve.ts.modeStandIns',
+  'reduce.tsconfig.subjectsServed',
+  'reduce.tsconfig.subjectsRecomputed',
+  'reduce.tsconfig.recomputed.absent',
+  'reduce.tsconfig.recomputed.changed',
+  'reduce.tsconfig.recomputed.rootDependent',
+  'reduce.tsconfig.recomputed.storeOff',
+  'reduce.tsconfig.rootDependent.output',
+  'reduce.tsconfig.rootDependent.outsideQuestion',
+  'reduce.tsconfig.rootDependent.absoluteInWrite',
+  'reduce.tsconfig.callsValidated',
+  'reduce.tsResolve.subjectsServed',
+  'reduce.tsResolve.subjectsRecomputed',
+  'reduce.tsResolve.recomputed.absent',
+  'reduce.tsResolve.recomputed.changed',
+  'reduce.tsResolve.recomputed.rootDependent',
+  'reduce.tsResolve.recomputed.storeOff',
+  'reduce.tsResolve.rootDependent.output',
+  'reduce.tsResolve.rootDependent.absoluteInWrite',
+  'reduce.tsResolve.callsValidated',
+  'reduce.restampFailed',
   'checks.gate.rows.read',
   'collection.matchers.compiled',
   'rowSet.extracted',
@@ -237,6 +269,13 @@ export const WORK_COUNTERS_ENV = 'VAT_WORK_COUNTERS';
  * spawn's details does, so a process with no log holds none.
  */
 export const GIT_SPAWNS_ENV = 'VAT_GIT_SPAWNS';
+
+/**
+ * The variable naming the directory a process writes its stored-reduce outcomes dump to. Named here, beside
+ * {@link WORK_COUNTERS_ENV}, so the CLI's startup check, which must not load the
+ * resources package to read it, and the dump that obeys it spell it once.
+ */
+export const REDUCE_OUTCOMES_ENV = 'VAT_REDUCE_OUTCOMES';
 
 /**
  * One git process a VAT process started, counted as one `git.calls` ({@link countGitSpawn}).

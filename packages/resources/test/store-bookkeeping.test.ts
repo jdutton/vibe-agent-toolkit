@@ -48,7 +48,28 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
     });
   });
 
-  it('holds exactly the three ledgers', () => {
-    expect(Object.keys(STORE_BOOKKEEPING_TABLES)).toStrictEqual(['extents', 'blobKeys', 'rowSetKeys']);
+  it('declares the reduce ledger with its lookup index, and its documents apart from it', () => {
+    expect(STORE_BOOKKEEPING_TABLES.reduceKeys).toStrictEqual({
+      name: 'reduce_keys',
+      columns: [
+        { name: 'reduceKey', type: 'TEXT' },
+        { name: 'reduce', type: 'TEXT' },
+        { name: 'subject', type: 'TEXT' },
+        { name: 'anchor', type: 'TEXT' },
+        { name: 'writtenAt', type: 'TEXT' },
+        { name: 'bytes', type: 'INTEGER' },
+      ],
+      primaryKey: ['reduceKey'],
+      indexes: [['reduce', 'subject', 'anchor', 'writtenAt']],
+    });
+    expect(STORE_BOOKKEEPING_TABLES.reduceDocuments).toStrictEqual({
+      name: 'reduce_documents',
+      columns: [{ name: 'reduceKey', type: 'TEXT' }, { name: 'calls', type: 'TEXT' }, { name: 'document', type: 'TEXT' }],
+      primaryKey: ['reduceKey'],
+    });
+  });
+
+  it('holds exactly the ledgers and the reduce documents', () => {
+    expect(Object.keys(STORE_BOOKKEEPING_TABLES)).toStrictEqual(['extents', 'blobKeys', 'rowSetKeys', 'reduceKeys', 'reduceDocuments']);
   });
 });

@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir } from './test-common.js';
+import { heldUntilChildEnds } from './test-helpers/checks-overlap-hold.js';
 import {
   boundedPhase,
   errorsOf,
@@ -59,7 +60,7 @@ describe('vat validate — the checks phase, a check killed by its bound or a de
   it('kills a check that never finishes: RESOURCE_CHECK_BROKEN naming it, the statement remedy, exit 1', async () => {
     const { arm, withinMs } = boundedPhase(fixture, CHECKS);
 
-    const both = await runBothModes(fixture, [], arm);
+    const both = await runBothModes(fixture, [], heldUntilChildEnds(arm));
 
     expectKilledInBothModes(both, withinMs);
     expect(both.overlapped.code).toBe(1);
@@ -73,11 +74,11 @@ describe('vat validate — the checks phase, a check killed by its bound or a de
   it('a child dead before it published anything is a phase error: RUN_INCOMPLETE, exit 2', async () => {
     // The overlapped parent waits, right after its spawn, for the child to have exited: its
     // abnormal ending is recorded long before the turn publishes it.
-    const both = await runBothModes(fixture, [], {
+    const both = await runBothModes(fixture, [], heldUntilChildEnds({
       store: 'warm',
       preloads: ['child-only-exit-at-start.mjs', 'parent-only-await-overlapped-child.mjs'],
       env: (files) => ({ VAT_TEST_PARENT_AWAIT_FILE: files.childExit, VAT_TEST_PARENT_TURN_TRACE: files.path('turn.trace') }),
-    });
+    }));
 
     expectReplayedAtTurn(both);
     // Every byte the dead child wrote was in its held stderr when the turn began.

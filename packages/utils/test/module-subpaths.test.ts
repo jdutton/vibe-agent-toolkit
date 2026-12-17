@@ -117,6 +117,22 @@ describe('whole-module subpath entries', () => {
     expect(typeof mod.readTextContentSync).toBe('function');
   });
 
+  it('./fs exposes the case probe and the content-hash identity; ./recorded-calls and ./text the pure halves', async () => {
+    const fsMod = await import('../src/fs.js');
+    expect(typeof fsMod.foldsCase).toBe('function');
+    expect(typeof fsMod.contentAnswer).toBe('function');
+
+    const recorded: Record<string, unknown> = await import('../src/recorded-calls.js');
+    for (const name of ['createCallRecorder', 'encodeCalls', 'decodeCalls', 'callsDigest', 'firstChangedCall']) {
+      expect(typeof recorded[name]).toBe('function');
+    }
+    // It reads the disk, so it is not on the pure subpath.
+    expect('contentAnswer' in recorded).toBe(false);
+
+    const text = await import('../src/text.js');
+    expect(text.compareCodeUnits('a', 'b')).toBeLessThan(0);
+  });
+
   it('./glob exposes the glob pattern helpers', async () => {
     const mod = await import('../src/glob.js');
     expect(typeof mod.isGlob).toBe('function');

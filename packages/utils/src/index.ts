@@ -390,6 +390,7 @@ export {
   GIT_SPAWNS_ENV,
   installWorkCounterDump,
   readWorkCounters,
+  REDUCE_OUTCOMES_ENV,
   WORK_COUNTER_NAMES,
   WORK_COUNTER_ROLES,
   WORK_COUNTERS_ENV,

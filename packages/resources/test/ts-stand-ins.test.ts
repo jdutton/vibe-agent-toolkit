@@ -6,8 +6,7 @@
  * program includes; the `paths` matcher is TypeScript's.
  */
 
-import { readWorkCounters, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
+import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import type { ExtractedTsImport } from '../src/projection/ts-extractor.js';
@@ -27,6 +26,7 @@ import {
   type StandInFile,
 } from '../src/projection/ts-stand-ins.js';
 import { TsImportKindSchema, type TsVariant } from '../src/schemas/projection-ts.js';
+import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
 
 import { loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
@@ -57,6 +57,11 @@ function hostOf(tree: Tree): ts.ModuleResolutionHost {
     readFile: (path) => tree[path],
     directoryExists: (dir) => Object.keys(tree).some((path) => toForwardSlash(path).startsWith(`${toForwardSlash(dir)}/`)),
   };
+}
+
+/** @returns The facade over the vendored TypeScript, as the resolve step hands the stand-ins */
+function admitted(): TsFacade {
+  return tsFacadeOver(vendoredTypeScript());
 }
 
 /** A real `Program` of `rootNames` over the tree, as `tsc` builds one (no parent links). */
@@ -182,7 +187,7 @@ function compareModeCase({ setName, options, scopeName, manifest, extension }: M
   const tree = treeOf(fileName, text, manifest);
   const oracle = oracleModes(programOf(tree, [fileName], options), fileName);
   const context = standInFileOf(tree, fileName, options, setName);
-  const standIns = new TsStandIns(vendoredTypeScript());
+  const standIns = new TsStandIns(admitted());
   // `require` outside JavaScript is never collected, so no mode is asked of it.
   const rows = tsRowsOf(text, variant).imports.filter((row) => row.kind !== 'require' || variant === 'js');
   for (const row of rows) {
@@ -227,7 +232,7 @@ function compareModuleCase({ options, manifest, extension }: ModuleCase): number
   const fileName = `${DIR}/src/file${extension}`;
   const variant = variantOf(fileName);
   const templates = MODULE_STAND_IN_TEMPLATES.filter((candidate) => candidate.variant === variant);
-  const standIns = new TsStandIns(typescript);
+  const standIns = new TsStandIns(admitted());
   for (const template of templates) {
     const text = realModuleText(template.moduleSyntax, template.hasJsx);
     const tree = treeOf(fileName, text, manifest);
@@ -254,7 +259,7 @@ function judged(fileName: string, text: string): { row: ExtractedTsImport; predi
   const isModule = typescript.isExternalModule(file);
   return tsRowsOf(text, variant).imports.map((row) => ({
     row,
-    predicate: collected(typescript, row, { variant, isModule }),
+    predicate: collected(admitted(), row, { variant, isModule }),
     program: offsets.has(offsetOf(text, row.line, row.column)),
   }));
 }
@@ -270,11 +275,10 @@ function expectVerdicts(fileName: string, text: string, expected: readonly boole
 
 /** What the program includes from `/// <reference path="<specifier>" />` in `/p/a.ts`, and the rule's answer. */
 function both(specifier: string, files: readonly string[], options: ts.CompilerOptions = {}): { program: string | undefined; rule: string | undefined } {
-  const typescript = vendoredTypeScript();
   const root = '/p/a.ts';
   const tree: Tree = { [root]: `/// <reference path="${specifier}" />\nexport {};\n`, ...Object.fromEntries(files.map((file) => [file, file.endsWith('.json') ? '{}' : 'export {};\n'])) };
   const included = programOf(tree, [root], options).getSourceFiles().map((file) => file.fileName).find((name) => name !== root);
-  return { program: included, rule: tripleSlashPathTarget(typescript, specifier, root, options, (path) => tree[path] !== undefined) };
+  return { program: included, rule: tripleSlashPathTarget(admitted(), specifier, root, options, (path) => tree[path] !== undefined) };
 }
 
 /** A value `import` with no attribute: the row shape most mode cases ask about. */
@@ -288,7 +292,7 @@ function nodeNext(): ts.CompilerOptions {
 
 /** @returns The mode a fresh stand-in cache answers for `row` in `fileName` of the tree */
 function modeIn(tree: Tree, fileName: string, options: ts.CompilerOptions, row: Parameters<TsStandIns['modeOf']>[1]): ResolutionModeName | null {
-  return new TsStandIns(vendoredTypeScript()).modeOf(standInFileOf(tree, fileName, options), row);
+  return new TsStandIns(admitted()).modeOf(standInFileOf(tree, fileName, options), row);
 }
 
 describe('mode stand-ins', () => {
@@ -333,13 +337,13 @@ describe('mode stand-ins', () => {
     const oracle = oracleModes(programOf(tree, [fileName], options), fileName);
     const row = tsRowsOf(text, 'ts').imports[0] as ExtractedTsImport;
     expect(oracle.get(offsetOf(text, row.line, row.column))).toBe('require');
-    expect(new TsStandIns(vendoredTypeScript()).modeOf(standInFileOf(tree, fileName, options), row)).toBe('require');
+    expect(new TsStandIns(admitted()).modeOf(standInFileOf(tree, fileName, options), row)).toBe('require');
   });
 
   it('keeps two package scopes apart in one cache', () => {
     const options = optionSets()['nodenext'] as ts.CompilerOptions;
     const tree: Tree = { [`${DIR}/a.ts`]: '', [MANIFEST]: '{"type":"module"}', [`${DIR}/cjs/b.ts`]: '', [`${DIR}/cjs/package.json`]: '{"type":"commonjs"}' };
-    const standIns = new TsStandIns(vendoredTypeScript());
+    const standIns = new TsStandIns(admitted());
     const row = { kind: 'import', typeOnly: false, resolutionMode: null } as const;
     expect(standIns.modeOf(standInFileOf(tree, `${DIR}/a.ts`, options), row)).toBe('import');
     expect(standIns.modeOf(standInFileOf(tree, `${DIR}/cjs/b.ts`, options), row)).toBe('require');
@@ -347,7 +351,7 @@ describe('mode stand-ins', () => {
 
   it('answers null for a kind resolved without a mode', () => {
     const fileName = `${DIR}/a.ts`;
-    const standIns = new TsStandIns(vendoredTypeScript());
+    const standIns = new TsStandIns(admitted());
     const context = standInFileOf({ [fileName]: '' }, fileName, optionSets()['nodenext'] as ts.CompilerOptions);
     for (const kind of ['referencePath', 'referenceLib', 'createRequire'] as const) {
       expect(standIns.modeOf(context, { kind, typeOnly: false, resolutionMode: null })).toBeNull();
@@ -356,7 +360,7 @@ describe('mode stand-ins', () => {
 
   it('refuses a shape no template holds rather than guess', () => {
     const fileName = `${DIR}/a.ts`;
-    const standIns = new TsStandIns(vendoredTypeScript());
+    const standIns = new TsStandIns(admitted());
     const context = standInFileOf({ [fileName]: '' }, fileName, {});
     expect(() => standIns.modeOf(context, { kind: 'dynamic', typeOnly: true, resolutionMode: null })).toThrow(RangeError);
   });
@@ -364,10 +368,9 @@ describe('mode stand-ins', () => {
   it('caches per (config, package scope, extension, text): one creation per key, counted', () => {
     const options = optionSets()['nodenext'] as ts.CompilerOptions;
     const tree: Tree = { [`${DIR}/a.ts`]: '', [`${DIR}/b.ts`]: '', [`${DIR}/c.mts`]: '', [MANIFEST]: '{"type":"module"}' };
-    const standIns = new TsStandIns(vendoredTypeScript());
+    const standIns = new TsStandIns(admitted());
     const row = { kind: 'import', typeOnly: false, resolutionMode: null } as const;
-    __resetWorkCountersForTest();
-    const created = (): number => readWorkCounters()['resolve.ts.modeStandIns'];
+    const created = (): number => standIns.created;
     standIns.modeOf(standInFileOf(tree, `${DIR}/a.ts`, options), row);
     standIns.modeOf(standInFileOf(tree, `${DIR}/b.ts`, options), row);
     expect(created()).toBe(1);
@@ -424,7 +427,7 @@ describe('module detection', () => {
 
   it('refuses hasJsx in a variant that cannot parse JSX', () => {
     const fileName = `${DIR}/a.ts`;
-    const standIns = new TsStandIns(vendoredTypeScript());
+    const standIns = new TsStandIns(admitted());
     expect(() => standIns.isModuleFile(standInFileOf({ [fileName]: '' }, fileName, {}), { variant: 'ts', moduleSyntax: false, hasJsx: true })).toThrow(RangeError);
   });
 });
@@ -478,20 +481,18 @@ describe('triple-slash reference paths', () => {
 
 describe('paths matching', () => {
   it("is TypeScript's matcher: exact keys, the best star pattern, nothing without paths", () => {
-    const typescript = vendoredTypeScript();
     const options = { paths: { exact: ['./e'], '@app/*': ['./src/*'], 'two/*/stars/*': ['./x'] } };
-    expect(pathsMatch(typescript, options, 'exact')).toBe(true);
-    expect(pathsMatch(typescript, options, '@app/util')).toBe(true);
-    expect(pathsMatch(typescript, options, 'other')).toBe(false);
-    expect(pathsMatch(typescript, options, 'two/a/stars/b')).toBe(false);
-    expect(pathsMatch(typescript, {}, 'exact')).toBe(false);
+    expect(pathsMatch(admitted(), options, 'exact')).toBe(true);
+    expect(pathsMatch(admitted(), options, '@app/util')).toBe(true);
+    expect(pathsMatch(admitted(), options, 'other')).toBe(false);
+    expect(pathsMatch(admitted(), options, 'two/a/stars/b')).toBe(false);
+    expect(pathsMatch(admitted(), {}, 'exact')).toBe(false);
   });
 });
 
 describe('project-reference outputs', () => {
   it("has a declaration output for every root file but a declaration file or a .json file, by TypeScript's rules", () => {
-    const typescript = vendoredTypeScript();
-    const verdicts = ['a.ts', 'a.tsx', 'a.mts', 'a.js', 'a.d.ts', 'a.d.cts', 'a.d.css.ts', 'a.json'].map((name) => [name, hasReferenceOutput(typescript, name)]);
+    const verdicts = ['a.ts', 'a.tsx', 'a.mts', 'a.js', 'a.d.ts', 'a.d.cts', 'a.d.css.ts', 'a.json'].map((name) => [name, hasReferenceOutput(admitted(), name)]);
     expect(verdicts).toStrictEqual([
       ['a.ts', true], ['a.tsx', true], ['a.mts', true], ['a.js', true],
       ['a.d.ts', false], ['a.d.cts', false], ['a.d.css.ts', false], ['a.json', false],
@@ -503,7 +504,7 @@ describe('program membership of a resolved module', () => {
   it('follows shouldAddFile: the resolution diagnostic, allowJs for JavaScript, never an augmentation, a JSDoc reference only in JavaScript', () => {
     const typescript = vendoredTypeScript();
     const joins = (options: ts.CompilerOptions, kind: (typeof TsImportKindSchema.options)[number], extension: string, containing: TsVariant = 'ts'): boolean =>
-      joinsProgram(typescript, options, { kind, extension, containing });
+      joinsProgram(admitted(), options, { kind, extension, containing });
     expect([
       joins({}, 'import', '.ts'), joins({}, 'import', '.d.ts'), joins({}, 'import', '.tsx'), joins({ jsx: typescript.JsxEmit.Preserve }, 'import', '.tsx'),
       joins({}, 'import', '.js'), joins({ allowJs: true }, 'import', '.js'), joins({ resolveJsonModule: false }, 'import', '.json'), joins({ resolveJsonModule: true }, 'import', '.json'),
@@ -524,6 +525,6 @@ describe('the internals', () => {
     expect(missingResolveInternal(typescript)).toBeUndefined();
     const lacking = { ...typescript, tryParsePatterns: undefined } as unknown as typeof ts;
     expect(missingResolveInternal(lacking)).toBe('tryParsePatterns');
-    expect(() => new TsStandIns(lacking)).toThrow(/tryParsePatterns/);
+    expect(() => tsFacadeOver(lacking)).toThrow(/tryParsePatterns/);
   });
 });

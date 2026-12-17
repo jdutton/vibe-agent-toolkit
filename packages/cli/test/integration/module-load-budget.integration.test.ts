@@ -508,8 +508,11 @@ function deepConfig(wrap: (inner: unknown) => unknown): string {
   return JSON.stringify({ files: ['a.ts'], deep: nested });
 }
 
+/** The parse worker's own module: present in the list of any isolate that is one, so it says whether a pool started. */
+const PARSE_WORKER_NEEDLE = 'resources/dist/parse-worker.js';
+
 describe('module load budget: a run naming only tsconfig_* relations (integration)', () => {
-  it('parses a config nested to outputDepth, cold and warm, in a parse worker and never on the main thread', () => {
+  it('parses a config nested to outputDepth in a parse worker cold, and a fully served warm run loads TypeScript nowhere and starts no parse worker', () => {
     const { scratch, tree, env } = committedTree('vat-modload-tsconfig-', {
       'vibe-agent-toolkit.config.yaml': 'resources:\n  include:\n    - "**/*.md"\n',
       'README.md': '# Deep\n',
@@ -526,21 +529,24 @@ describe('module load budget: a run naming only tsconfig_* relations (integratio
         expect({ arm, status: document.status, findings: document.findings }, run.stderr).toEqual({ arm, status: 'ok', findings: [] });
         expect(document.data.rows).toEqual([{ config: 'tsconfig.arrays.json', path: 'a.ts' }, { config: 'tsconfig.json', path: 'a.ts' }]);
         expect(document.data.population, arm).toBe(arm === 'cold' ? 'derived' : 'store');
-        // Positive controls: the main thread's list is the CLI's own, and a worker of the same run
-        // loaded the vendored file, so the needle matches a real load in this very run.
+        // Positive control: the main thread's list is the CLI's own.
         expect(run.mainThreadUrls.some(url => url.includes('cli/dist/bin.js')), arm).toBe(true);
-        expect(run.urls.some(url => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), `${arm}: the parse worker loads it`).toBe(true);
-        expect(run.mainThreadUrls.filter(url => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), `${arm}: the main thread never loads it`).toEqual([]);
         expect(run.urls.filter(url => isNpmTypeScript(url)), arm).toEqual([]);
+        if (arm === 'cold') {
+          // A worker of the cold run loaded the vendored file, so the needle matches a real load in this very run.
+          // The main thread may load it too: the write scan that files the answers runs there.
+          expect(run.urls.some(url => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'cold: the parse worker loads it').toBe(true);
+        } else {
+          // Every subject is served: nothing is parsed, so no TypeScript loads in any isolate and no pool starts.
+          expect(run.urls.filter(url => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'warm: TypeScript loaded').toEqual([]);
+          expect(run.urls.filter(url => url.includes(PARSE_WORKER_NEEDLE)), 'warm: a parse worker started').toEqual([]);
+        }
       }
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   });
 });
-
-/** The parse worker's own module: present in the list of any isolate that is one, so it says whether a pool started. */
-const PARSE_WORKER_NEEDLE = 'resources/dist/parse-worker.js';
 
 /** The statements of the `ts` arm: each names the relations of one case and nothing else. */
 const TS_STATEMENTS = {
@@ -617,7 +623,7 @@ function loadsOffMainThread(run: ReturnType<typeof loadedScriptsOf>, needle: str
 }
 
 describe('module load budget: where the resolved import graph loads TypeScript (integration)', () => {
-  it('a fully warm run naming ts_import_targets loads it on the main thread and in the tsconfig parse worker; a warm tsconfig_* run never on the main thread', () => {
+  it('a fully served run naming ts_import_targets or tsconfig_* loads TypeScript nowhere and starts no parse worker; the cold run loads it', () => {
     const { scratch, tree, env } = committedTree('vat-modload-ts-resolve-', TS_RESOLVE_FILES);
     try {
       const resolved = 'SELECT config, path, ordinal, targetKind FROM ts_import_targets ORDER BY config, path, ordinal';
@@ -627,15 +633,28 @@ describe('module load budget: where the resolved import graph loads TypeScript (
       expect(loadsOffMainThread(cold, TS_EXTRACTOR_NEEDLE), 'the cold run extracts ts rows').toBeGreaterThan(0);
       const warm = queryLoads(resolved, tree, env);
       expect(warm.urls.filter((url) => url.includes(TS_EXTRACTOR_NEEDLE)), 'the warm run extracts nothing').toEqual([]);
-      // Positive control on the main thread: resolution and stand-ins run there, even fully warm.
-      expect(warm.mainThreadUrls.some((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'the main thread loads it').toBe(true);
-      // And the tsconfig parse, per run and never cached, in a parse worker of the same run.
-      expect(loadsOffMainThread(warm, PARSE_WORKER_NEEDLE), 'a parse worker started').toBeGreaterThan(0);
-      expect(loadsOffMainThread(warm, VENDORED_TYPESCRIPT_NEEDLE), 'the parse worker loads it').toBeGreaterThan(0);
+      // Every subject is served: no isolate loads TypeScript, so no parse worker started either.
+      expect(warm.urls.filter((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'the warm run loads TypeScript').toEqual([]);
+      expect(warm.urls.filter((url) => url.includes(PARSE_WORKER_NEEDLE)), 'the warm run started a parse worker').toEqual([]);
+      // Positive controls: the cold run, which parses and resolves, loaded it on the main thread and in a worker.
+      expect(cold.mainThreadUrls.some((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'cold: the main thread loads it').toBe(true);
+      expect(loadsOffMainThread(cold, VENDORED_TYPESCRIPT_NEEDLE), 'cold: the parse worker loads it').toBeGreaterThan(0);
 
       const tsconfigOnly = queryLoads('SELECT config, path FROM tsconfig_files ORDER BY config, path', tree, env);
-      expect(loadsOffMainThread(tsconfigOnly, VENDORED_TYPESCRIPT_NEEDLE), 'the parse worker loads it').toBeGreaterThan(0);
-      expect(tsconfigOnly.mainThreadUrls.filter((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'the main thread never loads it').toEqual([]);
+      expect(tsconfigOnly.urls.filter((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'a served tsconfig_* run loads TypeScript').toEqual([]);
+      expect(tsconfigOnly.urls.filter((url) => url.includes(PARSE_WORKER_NEEDLE)), 'a served tsconfig_* run started a parse worker').toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it('a cold run naming no ts_* or tsconfig_* relation loads TypeScript nowhere, over a tree with both', () => {
+    // Its own cache, so the run is cold: a store holding the answers would hide a run that demanded the steps.
+    // A pool may start (the population parses markdown in one); only a graph step loads TypeScript, so no load is no step.
+    const { scratch, tree, env } = committedTree('vat-modload-no-graph-', TS_RESOLVE_FILES);
+    try {
+      const run = queryLoads('SELECT count(*) AS n FROM resource_realizations', tree, env);
+      expect(run.urls.filter((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'TypeScript loaded').toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

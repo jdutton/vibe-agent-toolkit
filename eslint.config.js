@@ -139,6 +139,7 @@ const UNIT_TIER_IO_RATCHET = { allowFiles: [
   'packages/lab/test/vat-lab-cli.test.ts',
   'packages/projection-sqlite/test/derived-tables.test.ts',
   'packages/projection-sqlite/test/query.test.ts',
+  'packages/projection-sqlite/test/store-reduce-tier.test.ts',
   'packages/projection-sqlite/test/store.test.ts',
   'packages/rag/test/embedding-providers/onnx-model-download.test.ts',
   'packages/resource-compiler/test/cli/stdio-blocking.test.ts',
@@ -1340,6 +1341,22 @@ export default [
     },
     rules: {
       'local/fact-store-access-boundary': 'error',
+    },
+  },
+  // A subject function's only input is its recording handle. Each module is held to its one
+  // function by name (a configured name the file lacks is itself a report).
+  {
+    files: ['packages/resources/src/projection/tsconfig-subject.ts'],
+    plugins: { local: localRules },
+    rules: {
+      'local/sole-recording-handle': ['error', { functions: ['parseTsconfigSubject'] }],
+    },
+  },
+  {
+    files: ['packages/resources/src/projection/ts-resolve-subject.ts'],
+    plugins: { local: localRules },
+    rules: {
+      'local/sole-recording-handle': ['error', { functions: ['resolveConfigSubject'] }],
     },
   },
   // A ContentKey's text has one owner (see CONTENT_KEY_OPAQUE_ALLOW). Type-aware, so exactly the

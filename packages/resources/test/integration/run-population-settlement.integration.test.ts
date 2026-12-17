@@ -16,7 +16,7 @@ import { NO_GIT_MEMBERS } from '../../src/projection/content-cache.js';
 import type { PopulationCache } from '../../src/projection/merge.js';
 import { type HomeSettlement, RunPopulation, withRunPopulation } from '../../src/projection/run-population.js';
 import { noDatabaseFile } from '../fake-fact-store.js';
-import { readNoRowSets, writeNoRowSets } from '../helpers/no-row-sets.js';
+import { NO_ROW_SETS_OR_REDUCES } from '../helpers/no-reduces.js';
 
 const scratch = tempDirTracker('vat-run-population-settle-');
 afterAll(() => scratch.cleanupAll());
@@ -25,8 +25,7 @@ afterAll(() => scratch.cleanupAll());
 const EMPTY_STORE: FactStore = {
   writeBlobFacts: () => Promise.resolve(),
   readBlobFacts: () => Promise.resolve({ rows: emptyBlobRows(), present: new Set() }),
-  readRowSets: readNoRowSets,
-  writeRowSets: writeNoRowSets,
+  ...NO_ROW_SETS_OR_REDUCES,
   writeExtent: () => Promise.resolve(),
   readExtent: () => Promise.resolve(undefined),
   close: () => Promise.resolve(),

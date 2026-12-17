@@ -203,6 +203,48 @@ export const MEASURABLE_COMMANDS = Object.freeze({
     // Exits 0 over a populated tree whatever it selected; 1 (empty population)
     // and 2 (refused) measured no population, so never a committed exit.
   }),
+  'resources-query-ts-graph': Object.freeze({
+    name: 'resources-query-ts-graph',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // Every row of the TypeScript import graph, so its time includes writing them all. A query a build before the stored reduce answers too; the count form (`graph-count`) is the served path's figure.
+    args: Object.freeze(['resources', 'query', 'SELECT * FROM ts_import_targets', '{subject}', '--format', 'json']),
+  }),
+  'resources-query-graph-count': Object.freeze({
+    name: 'resources-query-graph-count',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // Cwd-scoped, as the CI steps are: an arm runs in its own copy of the subject. The count form of the TypeScript import graph: one row back, so its time is the served path, not the cost of writing every row.
+    args: Object.freeze([
+      'resources',
+      'query',
+      'SELECT count(*) AS n FROM ts_import_targets',
+      '--format',
+      'json',
+    ]),
+  }),
+  'resources-query-floor-count': Object.freeze({
+    name: 'resources-query-floor-count',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // The floor for `resources-query-graph-count`: the same count over a relation that names no graph, one row back.
+    args: Object.freeze([
+      'resources',
+      'query',
+      'SELECT count(*) AS n FROM resource_realizations',
+      '--format',
+      'json',
+    ]),
+  }),
   'resources-query-data': Object.freeze({
     name: 'resources-query-data',
     provenance: 'none',
@@ -432,6 +474,8 @@ export const MEASURABLE_COMMANDS = Object.freeze({
  * - `ci-b` — today's CI plus the checks (equal coverage): `resources validate`
  *   → `resources check` → `skills validate`.
  * - `ci-c` — the single run: `validate`.
+ * - `graph-count` / `floor-count` — one step each: a one-row count over the TypeScript import graph, and over
+ *   `resource_realizations` (the floor that names no graph). Their warm difference is the served graph's cost.
  */
 export const MEASURABLE_SEQUENCES = Object.freeze({
   'ci-a': Object.freeze({
@@ -447,6 +491,14 @@ export const MEASURABLE_SEQUENCES = Object.freeze({
     ]),
   }),
   'ci-c': Object.freeze({ name: 'ci-c', steps: Object.freeze([MEASURABLE_COMMANDS['validate-ci']]) }),
+  'graph-count': Object.freeze({
+    name: 'graph-count',
+    steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-graph-count']]),
+  }),
+  'floor-count': Object.freeze({
+    name: 'floor-count',
+    steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-floor-count']]),
+  }),
 }) satisfies Readonly<Record<string, MeasuredSequenceSpec>>;
 
 /**

@@ -24,19 +24,27 @@ export interface BookkeepingColumn {
   readonly type: BookkeepingColumnType;
 }
 
-/** One bookkeeping table: its name, its columns in order, and its primary key. */
+/**
+ * One bookkeeping table: its name, its columns in order, its primary key and, when a lookup needs
+ * one, its secondary indexes (each a column list, in order). The property is absent from a table
+ * with none, so a table declared without indexes reads as it always did.
+ */
 export interface BookkeepingTable {
   readonly name: string;
   readonly columns: readonly BookkeepingColumn[];
   readonly primaryKey: readonly string[];
+  readonly indexes?: readonly (readonly string[])[];
 }
 
 /**
- * The three bookkeeping tables, by role: the extent ledger and one ledger per
- * stored tier. A record type rather than an interface so `Object.values` of it
- * is typed: every consumer that walks the tables walks this one list.
+ * The bookkeeping tables, by role: the extent ledger, one ledger per stored tier, and the reduce
+ * tier's documents, kept apart from its ledger so an eviction scan never reads them. A record type
+ * rather than an interface so `Object.values` of it is typed: every consumer that walks the tables
+ * walks this one list.
  */
-export type StoreBookkeepingTables = Readonly<Record<'extents' | 'blobKeys' | 'rowSetKeys', BookkeepingTable>>;
+export type StoreBookkeepingTables = Readonly<
+  Record<'extents' | 'blobKeys' | 'rowSetKeys' | 'reduceKeys' | 'reduceDocuments', BookkeepingTable>
+>;
 
 /**
  * The columns naming which tree an extent-scoped row was observed in.
@@ -149,6 +157,10 @@ const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
  *   (`contentKey`, `instance`, `variant`: the three fields of a `RowSetId`,
  *   never a hash of them), against its own budget. Presence is read from it;
  *   one ledger per tier, so a large data corpus never evicts blob facts.
+ * - `reduce_keys` is the reduce tier's ledger: one row per stored subject answer, under the digest
+ *   of its recorded calls (`reduceKey`), with the subject and the anchor that narrow a lookup and
+ *   the logical bytes of its rows, document and calls. `reduce_documents` holds the calls and the
+ *   document apart from it.
  */
 export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
   extents: {
@@ -165,5 +177,23 @@ export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
     name: 'row_set_keys',
     columns: [CONTENT_KEY, { name: 'instance', type: 'TEXT' }, { name: 'variant', type: 'TEXT' }, WRITTEN_AT, BYTES],
     primaryKey: [CONTENT_KEY.name, 'instance', 'variant'],
+  },
+  reduceKeys: {
+    name: 'reduce_keys',
+    columns: [
+      { name: 'reduceKey', type: 'TEXT' },
+      { name: 'reduce', type: 'TEXT' },
+      { name: 'subject', type: 'TEXT' },
+      { name: 'anchor', type: 'TEXT' },
+      WRITTEN_AT,
+      BYTES,
+    ],
+    primaryKey: ['reduceKey'],
+    indexes: [['reduce', 'subject', 'anchor', WRITTEN_AT.name]],
+  },
+  reduceDocuments: {
+    name: 'reduce_documents',
+    columns: [{ name: 'reduceKey', type: 'TEXT' }, { name: 'calls', type: 'TEXT' }, { name: 'document', type: 'TEXT' }],
+    primaryKey: ['reduceKey'],
   },
 };

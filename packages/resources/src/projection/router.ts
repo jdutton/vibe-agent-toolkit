@@ -33,15 +33,11 @@ import { DEFAULT_DATA_ROUTE_GLOBS } from './data-default-routes.js';
 import { canonicalJson } from './digest.js';
 import { relativize } from './root-relative-path.js';
 import type { RowSetInstance } from './row-set-table-registry.js';
+import { tsVariantOf } from './ts-variant.js';
 
 /**
  * The type of one path: the run's collection resolver's answer when it has one,
  * the built-in table's otherwise.
- *
- * @param resolver - The run's collection-aware resolver, when it has one
- * @param absolutePath - The path to type
- * @param relativePath - Root-relative spelling, for the resolver's conflict rows
- * @returns The type, or null when nothing names one
  */
 export function mimeFor(
   resolver: CollectionMimeResolver | undefined,
@@ -58,9 +54,6 @@ export function mimeFor(
  * against {@link NO_PARSER_KIND} rather than each spelling a null test. The
  * `ParserKind` return type binds the two modules' kind sets: a kind added in
  * `mime-type.ts` and not to `content-key.ts`'s `PARSER_KINDS` fails to compile.
- *
- * @param mime - The type, or null when the path has none
- * @returns The parser kind VAT hands a file of this type to, or `none`
  */
 export function parserKindForMime(mime: string | null): ParserKind {
   return parserKindForMimeType(mime) ?? NO_PARSER_KIND;
@@ -87,9 +80,6 @@ export const MARKDOWN_BY_CONTRACT = 'markdown' satisfies DocumentParserKind;
  * registry lanes answer `markdown`. That divergence is recorded, not fixed here;
  * whether they should take the run's resolver is a follow-up. A lane that has
  * the resolver uses {@link mimeFor} and {@link parserKindForMime} instead.
- *
- * @param filePath - Path the document was read from (need not exist)
- * @returns The parser kind VAT will hand this document to, or `none`
  */
 export function parserKindForPath(filePath: string): ParserKind {
   return parserKindForMime(mimeTypeForPath(filePath));
@@ -114,15 +104,7 @@ export interface CollectionMimeConflict {
  * outlives a single `collectRealization` call and reports each file once.
  */
 export interface CollectionMimeResolver {
-  /**
-   * Type one path, recording a conflict rather than throwing on one.
-   *
-   * @param absolutePath - The path to type, matched against collection patterns
-   * @param relativePath - The path as `resource_realizations.path` spells it,
-   *   which is what a conflict names (an absolute path would leak `$HOME`)
-   * @returns The declared type, or `mime-type.ts`'s answer when nothing declared
-   *   one or the declarations conflict
-   */
+  /** Type one path, recording a conflict rather than throwing on one. */
   mimeFor(absolutePath: string, relativePath: string): string | null;
   /** Every conflict seen so far, one per path, in first-encounter order. Read it after the population. */
   readonly conflicts: readonly CollectionMimeConflict[];
@@ -157,9 +139,6 @@ interface DeclaringCollection {
  * a {@link CollectionMimeConflict} and the file takes `mime-type.ts`'s answer, so
  * the run completes with every offending file named. (One file parsed by two
  * parsers is not representable: a blob has one content key.)
- *
- * @param collections - The project's `resources.collections`, or undefined
- * @returns A resolver whose conflicts accumulate across every path it is asked about
  */
 export function createCollectionMimeResolver(
   collections: Readonly<Record<string, CollectionConfig>> | undefined,
@@ -212,13 +191,6 @@ export function createCollectionMimeResolver(
 /**
  * The parser kind a resolved path goes to through a run's collection MIME resolver,
  * so a declared `mimeType` overrides the extension table.
- *
- * @param absolutePath - The resolved path to route
- * @param resolver - The run's collection MIME resolver; it falls back to the
- *   built-in table for every path no declaration matches
- * @param baseDir - The directory declarations are relative to, or undefined to
- *   match them against the absolute path
- * @returns The parser kind, or `none` when nothing parses this type
  */
 export function parserKindForResolvedPath(
   absolutePath: string,
@@ -241,10 +213,6 @@ export interface ParseRouting<Base extends string | undefined> {
  * The one constructor of a parse routing from a project config: the registry's read and sizing,
  * `vat validate`'s checks overlap gate, and a caller judging what the gate decides all build theirs
  * here, never a resolver of their own.
- *
- * @param config - The project config, if there is one
- * @param baseDir - The directory collection declarations are relative to
- * @returns The routing
  */
 export function parseRoutingFor<Base extends string | undefined>(config: ProjectConfig | undefined, baseDir: Base): ParseRouting<Base> {
   return { resolver: createCollectionMimeResolver(config?.resources?.collections), baseDir };
@@ -303,12 +271,7 @@ export interface DataRouting {
   readonly includeGlobs: ReadonlyArray<{ readonly glob: string; readonly matches: PathMatcher }>;
 }
 
-/**
- * The one constructor of a data routing from a project config. Pure: no file system, no process state.
- *
- * @param config - The project config, if there is one
- * @returns The routing; with no `resources.extractors.data` block, the defaults only, undeclared
- */
+/** The one constructor of a data routing from a project config. Pure: no file system, no process state. */
 export function dataRoutingFor(config: ProjectConfig | undefined): DataRouting {
   const data = config?.resources?.extractors?.data;
   return {
@@ -338,10 +301,6 @@ function variantByExtension(relativePath: string): DataVariant | undefined {
  * built-in rule no glob overrides (`data-credential-files.ts`, which owns each kind's stance): a
  * `.yarnrc.yml` is variant `yarnrc`, read through its key allowlist, and every other kind is not routed. Pure: a function of the path
  * and the routing alone.
- *
- * @param relativePath - The path relative to the project root, forward slashes, no leading `./`
- * @param routing - The project's routing, from {@link dataRoutingFor}
- * @returns The variant, or undefined when the path is not routed
  */
 export function dataRouteFor(relativePath: string, routing: DataRouting): DataVariant | undefined {
   const decision = dataRouteDecision(relativePath, routing);
@@ -360,13 +319,7 @@ type DataRouteDecision =
    */
   | { readonly unrouted: 'excluded' | 'unrouted' | 'credentials' };
 
-/**
- * The one routing decision behind {@link dataRouteFor}, with why a path is not routed. Pure.
- *
- * @param relativePath - The path relative to the project root, forward slashes, no leading `./`
- * @param routing - The project's routing, from {@link dataRoutingFor}
- * @returns The variant, or why the path is not routed
- */
+/** The one routing decision behind {@link dataRouteFor}, with why a path is not routed. Pure. */
 export function dataRouteDecision(relativePath: string, routing: DataRouting): DataRouteDecision {
   if (IN_NODE_MODULES(relativePath)) return { unrouted: 'unrouted' };
   if (routing.exclude(relativePath)) return { unrouted: 'excluded' };
@@ -399,12 +352,6 @@ interface DeclaredRouting {
  * declared instance that routed no path, so every `<instance>__*` relation would answer from nothing.
  * `allowEmpty: true` excuses it. For `data`, an `include` glob that matches nothing while the block
  * routes other files is not a refusal: it is the {@link dataIncludeGlobInertFindings} warning. Pure.
- *
- * @param instance - The instance whose block is asked about
- * @param routedCount - How many paths the routing routed in the extent
- * @param routing - The project's routing for that instance ({@link dataRoutingFor}, {@link tsRoutingFor})
- * @param refusedCredentialFiles - For `data`, how many credentials files a glob matched and the built-in rule refused
- * @returns The `CONFIG_INVALID` message, or undefined
  */
 export function routingEmptiness(instance: RowSetInstance, routedCount: number, routing: DeclaredRouting, refusedCredentialFiles = 0): string | undefined {
   if (!routing.declared || routing.allowEmpty || routedCount > 0) return undefined;
@@ -426,11 +373,6 @@ const DATA_INCLUDE_GLOB_INERT_CODE = 'DATA_INCLUDE_GLOB_INERT' satisfies IssueCo
  * make a tree that legitimately lacks one routed file unqueryable. `allowEmpty: true` excuses it. A
  * glob whose paths an earlier rule also decides (`exclude`, `jsonc`, a default) still matches, so it
  * is not named. Pure.
- *
- * @param realizations - The run's realizations; one with no content (`none`: a dangling link, a
- *   directory) is never routed, so it matches no glob
- * @param routing - The project's routing, from {@link dataRoutingFor}
- * @returns The findings, in `include` order, at the code's default severity
  */
 export function dataIncludeGlobInertFindings(
   realizations: readonly Pick<ResourceRealizationRow, 'path' | 'contentState'>[],
@@ -452,46 +394,6 @@ export function dataIncludeGlobInertFindings(
     ));
 }
 
-/** The declaration suffixes TypeScript names (`supportedDeclarationExtensions`), matched case-sensitively. */
-const DECLARATION_SUFFIXES: readonly string[] = ['.d.ts', '.d.mts', '.d.cts'];
-
-/**
- * Whether TypeScript reads `path` as a declaration file: VAT's own spelling of the rule
- * `isDeclarationFileName` implements (`getDeclarationFileExtension`), so routing loads no
- * TypeScript. Case-sensitive: the name ends in `.d.ts`, `.d.mts` or `.d.cts`, or it ends in `.ts`
- * and its base name (after the last `/`, never a directory) contains `.d.`, so `a.d.json.ts` and
- * `foo.d.helper.ts` are declarations and `x.d.dir/y.ts` is not. Agreement with the vendored module
- * is pinned by `test/integration/vendored-typescript-pin.integration.test.ts`. Pure.
- *
- * @param path - The path, forward slashes
- * @returns Whether the path names a declaration file
- */
-export function isDeclarationName(path: string): boolean {
-  if (DECLARATION_SUFFIXES.some((suffix) => path.endsWith(suffix))) return true;
-  return path.endsWith('.ts') && path.slice(path.lastIndexOf('/') + 1).includes('.d.');
-}
-
-/** Each routed extension's variant before the declaration rule: matched case-sensitively, as tsc's extension tests are. */
-const TS_VARIANT_BY_EXTENSION: ReadonlyArray<readonly [extension: string, variant: Exclude<TsVariant, 'dts'>]> = [
-  ['.ts', 'ts'], ['.mts', 'ts'], ['.cts', 'ts'],
-  ['.tsx', 'tsx'],
-  ['.js', 'js'], ['.jsx', 'js'], ['.mjs', 'js'], ['.cjs', 'js'],
-];
-
-/**
- * The variant the `ts` instance reads one path as by its name alone, or undefined for a name it
- * never reads: `.ts`, `.mts`, `.cts` are `ts` unless {@link isDeclarationName} makes them `dts`;
- * `.tsx` is `tsx` (`a.d.tsx` included: tsc reads it as an ordinary module); `.js`, `.jsx`, `.mjs`,
- * `.cjs` are `js`. Case-sensitive (`a.TS` is no variant). Pure.
- *
- * @param path - The path, forward slashes
- * @returns The variant, or undefined
- */
-export function tsVariantOf(path: string): TsVariant | undefined {
-  const byExtension = TS_VARIANT_BY_EXTENSION.find(([extension]) => path.endsWith(extension))?.[1];
-  return byExtension === 'ts' && isDeclarationName(path) ? 'dts' : byExtension;
-}
-
 /**
  * The `ts` instance's static routing for one project config, its globs compiled once. Build it with
  * {@link tsRoutingFor}; ask it with {@link tsRouteDecision}. No `include` (the extension decides)
@@ -502,12 +404,7 @@ export interface TsRouting extends DeclaredRouting {
   readonly exclude: PathMatcher;
 }
 
-/**
- * The one constructor of a ts routing from a project config. Pure: no file system, no process state.
- *
- * @param config - The project config, if there is one
- * @returns The routing; with no `resources.extractors.ts` block, every routed extension, undeclared
- */
+/** The one constructor of a ts routing from a project config. Pure: no file system, no process state. */
 export function tsRoutingFor(config: ProjectConfig | undefined): TsRouting {
   const block = config?.resources?.extractors?.ts;
   return { declared: block !== undefined, allowEmpty: block?.allowEmpty === true, exclude: compileGlobs(block?.exclude) };
@@ -526,10 +423,6 @@ type TsRouteDecision =
  * The `ts` instance's routing decision for one path. `**\/node_modules/**` is never routed; else
  * `exclude` removes the path, whatever its variant; else {@link tsVariantOf} names the variant. No
  * TypeScript is loaded. Pure: a function of the path and the routing alone.
- *
- * @param relativePath - The path relative to the project root, forward slashes, no leading `./`
- * @param routing - The project's routing, from {@link tsRoutingFor}
- * @returns The variant, or why the path is not routed
  */
 export function tsRouteDecision(relativePath: string, routing: TsRouting): TsRouteDecision {
   if (IN_NODE_MODULES(relativePath)) return { unrouted: 'node-modules' };
@@ -547,10 +440,6 @@ const DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE = 'DATA_CREDENTIAL_FILE_NOT_ROUTED' s
  * `data__*` statement about it answers zero rows. Only the path is named; nothing of the file is
  * read. A path the project's own `exclude` removes is not named: the project already decided it.
  * Pure.
- *
- * @param realizations - The run's realizations; one with no content is never routed
- * @param routing - The project's routing, from {@link dataRoutingFor}
- * @returns The findings, in realization order, at the code's default severity
  */
 export function dataCredentialFileFindings(
   realizations: readonly Pick<ResourceRealizationRow, 'path' | 'contentState'>[],

@@ -40,8 +40,10 @@ import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
 import { storedRowSetText } from '../fixtures.js';
+
+import { runWriterChild } from './run-writer-child.js';
 
 /** The writer script, beside this file. */
 const WRITER = resolveFromImportMeta(import.meta.url, 'store-writer-child.mjs');
@@ -108,23 +110,14 @@ function runWriter(
  * @param args - The script's arguments after `<directory>`
  * @returns Its exit code and anything it wrote to stderr
  */
-function runChild(args: readonly string[]): Promise<{ code: number; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [WRITER, directory, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
-    running.add(child);
-    let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-    child.on('error', reject);
-    child.on('exit', (code) => {
-      running.delete(child);
-      resolve({ code: code ?? -1, stderr });
-    });
-  });
+async function runChild(args: readonly string[]): Promise<{ code: number; stderr: string }> {
+  const { code, stderr } = await runWriterChild(WRITER, directory, args, running);
+  return { code: code ?? -1, stderr };
 }
 
 /** Open a store on the shared directory. */
 function open(options: Partial<Omit<SqliteStoreOptions, 'directory'>> = {}) {
-  return openSqliteFactStore({ blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, ...options, directory });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, ...options, directory });
 }
 
 describe('connection configuration', () => {

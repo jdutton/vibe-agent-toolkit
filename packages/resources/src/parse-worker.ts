@@ -317,7 +317,7 @@ function answerJob(request: JobRequest): Promise<Answered> {
 async function answerTsconfig(request: Extract<JobRequest, { type: 'tsconfig' }>): Promise<Answered> {
   const parse = await loadTsconfigParser();
   announceLoaded('typescript', request.id);
-  return { response: { id: request.id, tsconfig: fromTheBytes(() => parse(request.input, workerLimits())) } };
+  return { response: { id: request.id, tsconfig: fromTheBytes(() => parse(request.input)) } };
 }
 
 /**

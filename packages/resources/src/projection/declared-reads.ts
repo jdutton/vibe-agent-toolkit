@@ -104,7 +104,22 @@ export interface DeclaredReads {
    * @throws A `StoredRowsEvictedError` of the row-set tier, store on, when a routed pair's row set left the store
    */
   read<Table extends RowSetTableName>(pairs: readonly DeclaredPair[], request: RowSetRequest<Table>): Promise<Array<DeclaredAnswer<Table>>>;
+
+  /**
+   * Some declared pairs' identities, reading no rows: a stored answer that read them is valid while
+   * these are equal, and the declared set is the same one `read` holds, so a served subject still
+   * declares its places. A routed pair's identity is its row-set id text; a pair with no rows has the
+   * code of its absence (`DATA_REQUEST_UNROUTED`, or its `data__routes` code).
+   *
+   * @param pairs - The pairs, each in the declared set
+   * @returns Each pair's identity, by {@link declaredPairKey}
+   * @throws Error naming the first pair outside the declared set
+   */
+  identify(pairs: readonly DeclaredPair[]): Promise<ReadonlyMap<string, string>>;
 }
+
+/** Builds a handle over a declared set; the second argument names pairs it may only identify and read, never declaring them. */
+export type DeclaredReadsFor = (declared: readonly DeclaredPair[], replayOnly?: readonly DeclaredPair[]) => DeclaredReads;
 
 /**
  * The data stage's one read of its `facts` row sets: the requested tables, in primary-key order,
@@ -136,8 +151,8 @@ function placeText(root: string, path: string): string {
   return `${root}\0${path}`;
 }
 
-/** @returns A text key for a declared pair */
-function pairText(pair: DeclaredPair): string {
+/** @returns A text key for a declared pair: root, path, instance and variant, NUL-separated; the key of {@link DeclaredReads.identify}'s answer */
+export function declaredPairKey(pair: DeclaredPair): string {
   return `${placeText(pair.root, pair.path)}\0${pair.instance}\0${pair.variant}`;
 }
 
@@ -146,25 +161,29 @@ function pairText(pair: DeclaredPair): string {
  *
  * @param declared - The pairs the step's own inputs name
  * @param basis - The run's routing, routes and read
+ * @param replayOnly - Pairs the handle may identify and read that the step does not declare: a stale stored answer's calls, replayed to find it changed. They add no place to what the run reports.
  * @returns The handle
  * @throws Error naming the first `ts` pair declared when the run did not stage the `ts` instance
  */
-export function declaredReadsOver(declared: readonly DeclaredPair[], basis: DeclaredReadsBasis): DeclaredReads {
-  const unstaged = basis.tsRoutes === undefined ? declared.find((pair) => pair.instance === 'ts') : undefined;
+export function declaredReadsOver(declared: readonly DeclaredPair[], basis: DeclaredReadsBasis, replayOnly: readonly DeclaredPair[] = []): DeclaredReads {
+  const unstaged = basis.tsRoutes === undefined ? [...declared, ...replayOnly].find((pair) => pair.instance === 'ts') : undefined;
   if (unstaged !== undefined) {
     throw new Error(`The pair '${unstaged.path}' as ${unstaged.variant} under root ${unstaged.root} is declared for the ts instance, and the ts instance is not staged in this run: the step's demand must stage it.`);
   }
-  const declaredSet = new Set(declared.map((pair) => pairText(pair)));
+  const declaredSet = new Set([...declared, ...replayOnly].map((pair) => declaredPairKey(pair)));
   const routeAt: ReadonlyMap<RowSetInstanceId, ReadonlyMap<string, RouteRow>> = new Map([
     ['data', routesByPlace(basis.routes)],
     ['ts', routesByPlace(basis.tsRoutes ?? [])],
   ]);
+  const assertDeclared = (pairs: readonly DeclaredPair[]): void => {
+    const undeclared = pairs.find((pair) => !declaredSet.has(declaredPairKey(pair)));
+    if (undeclared !== undefined) {
+      throw new Error(`The pair '${undeclared.path}' as ${undeclared.variant} (${undeclared.instance} instance) under root ${undeclared.root} is not declared by this step: a step reads only the pairs its own inputs name.`);
+    }
+  };
   return {
     read: async <Table extends RowSetTableName>(pairs: readonly DeclaredPair[], request: RowSetRequest<Table>) => {
-      const undeclared = pairs.find((pair) => !declaredSet.has(pairText(pair)));
-      if (undeclared !== undefined) {
-        throw new Error(`The pair '${undeclared.path}' as ${undeclared.variant} (${undeclared.instance} instance) under root ${undeclared.root} is not declared by this step: a step reads only the pairs its own inputs name.`);
-      }
+      assertDeclared(pairs);
       const resolved = pairs.map((pair) => resolvePair(pair, routeAt, basis));
       const ids = distinct(resolved.flatMap((entry) => ('id' in entry ? [entry.id] : [])));
       const byId = ids.length === 0 ? new Map<RowSetIdText, Pick<RowSetRows, Table>>() : rowsById(await basis.read(ids, request), request.tables);
@@ -174,6 +193,15 @@ export function declaredReadsOver(declared: readonly DeclaredPair[], basis: Decl
         return entry.pair.variant === entry.id.variant ? { state: 'present', pair: entry.pair, rows } : { state: 'present', pair: entry.pair, rows, readAs: 'jsonc' };
       });
     },
+    // Nothing to await: the identities come from the routing and the routes in hand. A refusal is still a rejection.
+    identify: (pairs) => Promise.resolve().then(() => {
+      assertDeclared(pairs);
+      const identities = pairs.map((pair) => {
+        const entry = resolvePair(pair, routeAt, basis);
+        return [declaredPairKey(pair), 'id' in entry ? rowSetIdText(entry.id) : entry.absent.code] as const;
+      });
+      return new Map<string, string>(identities);
+    }),
   };
 }
 

@@ -12,18 +12,36 @@
  * never share a fork with that file's lint. The oracle reads the outputs on disk as the build
  * (`inMemoryBuild: false`): every member a demanded program reaches is built before this suite by
  * turbo's `@vibe-agent-toolkit/cli#build` edge on `dev-tools#test:system`.
+ *
+ * A warm pass follows the cold one over the same store, with no edit between: the relation it serves
+ * must equal the cold one's and agree with the compiler, and the outcomes dump (`VAT_REDUCE_OUTCOMES`)
+ * must read every subject `served` or `rootDependent`. Edit classes are the stored-reduce differential's,
+ * over its own fixture; this file asserts nothing about how many subjects depend on the root, and prints them.
  */
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync } from 'node:fs';
 
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { removeTempDir } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { subjectsOf } from '../../../cli/test/helpers/stored-reduce-cli.js';
 import { REPO_ROOT, repositoryCacheDir } from '../check-port-differential.js';
-import { compareWithOracle, loadOracleTypeScript, oracleOf, relationOf, type Comparison } from '../ts-resolve-oracle.js';
+import { compareWithOracle, loadOracleTypeScript, oracleOf, relationOf, type Comparison, type RelationAnswer } from '../ts-resolve-oracle.js';
+
+/** The dump variable of the stored-reduce outcomes, which the built `vat` reads from its environment. */
+const OUTCOMES_ENV = 'VAT_REDUCE_OUTCOMES';
 
 describe('the resolved import graph agrees with the compiler: this repository', () => {
-  const subject: { comparison?: Comparison; memberUndeclaredRows?: number } = {};
+  const subject: { comparison?: Comparison; warmComparison?: Comparison; cold?: RelationAnswer; warm?: RelationAnswer; memberUndeclaredRows?: number; dumps?: string } = {};
   const comparison = (): Comparison => {
     if (subject.comparison === undefined) throw new Error('the suite did not set up');
     return subject.comparison;
+  };
+  const warmComparison = (): Comparison => {
+    if (subject.warmComparison === undefined) throw new Error('the suite did not run the warm pass');
+    return subject.warmComparison;
   };
 
   beforeAll(async () => {
@@ -31,7 +49,23 @@ describe('the resolved import graph agrees with the compiler: this repository', 
     const relation = await relationOf(REPO_ROOT, repositoryCacheDir());
     const oracle = oracleOf(typescript, { root: REPO_ROOT, inMemoryBuild: false }, relation.configs);
     subject.comparison = compareWithOracle(oracle, relation, REPO_ROOT);
+    subject.cold = relation;
+    // The warm pass: the same store, nothing edited, its outcomes dumped by the built `vat`.
+    subject.dumps = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-ts-resolve-repository-outcomes-'));
+    const before = process.env[OUTCOMES_ENV];
+    process.env[OUTCOMES_ENV] = subject.dumps;
+    try {
+      subject.warm = await relationOf(REPO_ROOT, repositoryCacheDir());
+    } finally {
+      if (before === undefined) delete process.env[OUTCOMES_ENV];
+      else process.env[OUTCOMES_ENV] = before;
+    }
+    subject.warmComparison = compareWithOracle(oracle, subject.warm, REPO_ROOT);
     subject.memberUndeclaredRows = relation.targets.filter((row) => row.targetKind === 'memberUndeclared').length;
+  });
+
+  afterAll(() => {
+    if (subject.dumps !== undefined) removeTempDir(subject.dumps);
   });
 
   it('agrees both ways: references by kind and count, and program files', () => {
@@ -60,5 +94,28 @@ describe('the resolved import graph agrees with the compiler: this repository', 
     // `dev-tools` references `resources` and imports its sources: tsc reads their `.d.ts` outputs,
     // which reach `resources`' committed vendored typings, a file the relation never walks to.
     expect(excluded.pastReferenceOutput).toBeGreaterThan(0);
+  });
+
+  it('serves, warm, the relation the cold run computed, and it still agrees with the compiler both ways', () => {
+    const { onlyOracle, onlyRelation, disagree, programOnlyOracle, programOnlyRelation } = warmComparison();
+
+    expect(subject.warm).toStrictEqual(subject.cold);
+    expect({ onlyOracle, onlyRelation, disagree, programOnlyOracle, programOnlyRelation }).toStrictEqual({
+      onlyOracle: [], onlyRelation: [], disagree: [], programOnlyOracle: [], programOnlyRelation: [],
+    });
+  });
+
+  it('reads every subject of the warm run served or rootDependent, and prints the ones that depend on the root', () => {
+    const held = subjectsOf(subject.dumps ?? '');
+    const dependent = (['tsconfig', 'tsResolve'] as const).flatMap((step) => held[step].filter((each) => each.outcome === 'rootDependent').map((each) => `${step} ${each.subject} (${each.rootDependence ?? 'no reason'})`));
+
+    expect(held.tsconfig.length).toBeGreaterThan(0);
+    expect(held.tsResolve.length).toBeGreaterThan(0);
+    for (const step of ['tsconfig', 'tsResolve'] as const) {
+      expect(held[step].filter((each) => each.outcome === 'served').length, `${step}: some subject is served warm, not only root dependent`).toBeGreaterThan(0);
+      expect(held[step].filter((each) => each.outcome !== 'served' && each.outcome !== 'rootDependent').map((each) => `${each.subject}: ${each.outcome}`)).toStrictEqual([]);
+    }
+    // No count is asserted: which subjects depend on where the root lives is the stored-reduce differential's.
+    console.info(`rootDependent subjects of this repository (${String(dependent.length)}):\n${dependent.join('\n')}`);
   });
 });

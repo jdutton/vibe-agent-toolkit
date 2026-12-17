@@ -13,15 +13,14 @@ import {
   createCollectionMimeResolver,
   MARKDOWN_BY_CONTRACT,
   mimeFor,
-  isDeclarationName,
   parserKindForMime,
   parserKindForPath,
   routingEmptiness,
   tsRouteDecision,
   tsRoutingFor,
-  tsVariantOf,
   type TsRouting,
 } from '../src/projection/router.js';
+import { isDeclarationName, tsVariantOf } from '../src/projection/ts-variant.js';
 import { ProjectConfigSchema } from '../src/schemas/project-config.js';
 import { TS_INSTANCE } from '../src/schemas/projection-ts.js';
 

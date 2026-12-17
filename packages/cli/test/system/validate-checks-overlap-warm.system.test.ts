@@ -24,6 +24,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir, fs } from './test-common.js';
+import { heldUntilChildEnds } from './test-helpers/checks-overlap-hold.js';
 import {
   CHECKS_BANNER,
   CHILD_MARKER,
@@ -79,7 +80,7 @@ describe('vat validate — the checks overlap on a warm store, same build, both 
     //
     // The zero write counts below hold by construction here: the parent is blocked from its spawn
     // until the child exits, so no write of its own can fall in the window. The arms where the
-    // parent runs beside the child, so that a zero is evidence: the liveness and stat-dirty arms
+    // parent runs beside the child, so that a zero is evidence: the liveness arm
     // below, the killed-check arms (`validate-checks-phase-kill`), and the probe-refused decline
     // (`validate-checks-overlap-declines`), whose one parse-cache write the window counts.
     expect(fs.readFileSync(safePath.join(fixture.scratch, 'run-overlapped', 'turn.trace'), 'utf-8')).toBe('1\n');
@@ -130,7 +131,9 @@ describe('vat validate — the checks overlap on a warm store, same build, both 
       spawnSync(gitExecutable(), ['diff-files', '--name-only'], { cwd: fixture.project, encoding: 'utf-8' }).stdout.trim();
     expect(statDirty(), 'the index is stat-dirty for the touched file').toBe('docs/a.md');
 
-    const both = await runBothModes(fixture, [], { store: 'warm' });
+    // Held until the child ends, so the overlap the gate starts lands before the turn on a slow runner too: a warm
+    // resources phase served from the store can otherwise end first and leave the run sequential.
+    const both = await runBothModes(fixture, [], heldUntilChildEnds({ store: 'warm' }));
 
     expect(statDirty(), 'neither run refreshed the real index').toBe('docs/a.md');
     expectFacts(both, expect.objectContaining({ checksOverlapped: 1, parentStoreWritesUntilChildExit: 0, parentParseCacheWritesUntilChildExit: 0 }));

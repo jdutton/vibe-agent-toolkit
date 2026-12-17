@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir } from './test-common.js';
+import { heldUntilChildEnds } from './test-helpers/checks-overlap-hold.js';
 import { expectReplayedAtTurn, findingsOf } from './test-helpers/checks-overlap-kill.js';
 import { createOverlapFixture, type ModeRun, type OverlapFixture, runBothModes } from './test-helpers/checks-overlap.js';
 import { RUN_INTEGRITY, TXT_ROWS } from './test-helpers/checks-phase.js';
@@ -43,14 +44,14 @@ describe('vat validate — the checks phase, a faulty child, same build, both mo
   });
 
   it('garbled stdout after population is RESOURCE_CHECK_BROKEN naming the unreadable report (exit 1)', async () => {
-    const both = await runBothModes(fixture, [], { store: 'warm', preloads: ['child-only-garbled-stdout.mjs'] });
+    const both = await runBothModes(fixture, [], heldUntilChildEnds({ store: 'warm', preloads: ['child-only-garbled-stdout.mjs'] }));
 
     expectReplayedAtTurn(both);
     expect(brokenFinding(both.overlapped)).toContain('is not this command\'s document');
   });
 
   it('a child whose exit contradicts its clean report fails the phase (RESOURCE_CHECK_BROKEN, exit 1)', async () => {
-    const both = await runBothModes(fixture, [], { store: 'warm', preloads: ['child-only-exit-disagrees.mjs'] });
+    const both = await runBothModes(fixture, [], heldUntilChildEnds({ store: 'warm', preloads: ['child-only-exit-disagrees.mjs'] }));
 
     expectReplayedAtTurn(both);
     expect(brokenFinding(both.overlapped)).toContain('verdict is exit 0, and then exited 3');

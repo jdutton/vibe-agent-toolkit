@@ -92,3 +92,36 @@ export function importIsTypeOnly(clause: ts.ImportClause | undefined): boolean {
     bindings.elements.every((element) => element.isTypeOnly)
   );
 }
+
+/** Whether a re-export loads nothing at runtime: `export type`, or `{ type A, type B }`. */
+function reexportIsTypeOnly(node: ts.ExportDeclaration): boolean {
+  if (node.isTypeOnly) return true;
+  const clause = node.exportClause;
+  return clause !== undefined && ts.isNamedExports(clause) && clause.elements.length > 0 && clause.elements.every((element) => element.isTypeOnly);
+}
+
+/** The specifier a node value-loads, or undefined: a value import, a re-export, or `import('x')` with a literal. */
+export function loadedSpecifier(node: ts.Node): string | undefined {
+  if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+    return importIsTypeOnly(node.importClause) ? undefined : node.moduleSpecifier.text;
+  }
+  if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
+    return reexportIsTypeOnly(node) ? undefined : node.moduleSpecifier.text;
+  }
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    const [argument] = node.arguments;
+    return argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Every specifier `body` loads at runtime, in source order: value imports, value re-exports and
+ * literal dynamic imports. A type-only import or re-export is erased and loads nothing.
+ * `file`'s extension picks the script kind, as for {@link sourceOf}.
+ */
+export function valueSpecifiers(body: string, file = 'module.ts'): string[] {
+  return nodesOf(sourceOf(body, file))
+    .map((node) => loadedSpecifier(node))
+    .filter((specifier): specifier is string => specifier !== undefined);
+}

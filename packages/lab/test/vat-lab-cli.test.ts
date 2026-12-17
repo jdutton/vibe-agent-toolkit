@@ -373,8 +373,8 @@ describe('vat-lab <facet> ab — every facet gets the verb, not just the one tha
     const group = createProgram().commands.find((candidate) => candidate.name() === facet);
 
     // `perf` alone also times whole CI sequences, judges bars over them, attributes CPU profiles,
-    // and runs the store-size and touched-LFS arms.
-    const perf = ['run', 'compare', 'ab', 'arms', 'bars', 'attribute', 'store-size', 'lfs-touch'];
+    // and runs the store-size, reduce-replay and touched-LFS arms.
+    const perf = ['run', 'compare', 'ab', 'arms', 'bars', 'attribute', 'store-size', 'reduce-replay', 'lfs-touch'];
     const expected = facet === 'perf' ? perf : ['run', 'compare', 'ab'];
     expect(group?.commands.map((sub) => sub.name())).toEqual(expected);
   });
@@ -505,6 +505,7 @@ describe('vat-lab — every --out is resolved once, by its parser', () => {
     ]),
     ['perf', 'arms'],
     ['perf', 'store-size'],
+    ['perf', 'reduce-replay'],
     ['perf', 'lfs-touch'],
     ['verdict', 'run'],
   ] as const;
@@ -671,6 +672,20 @@ describe('vat-lab perf arms — the option parsers', () => {
     expect(arm?.sequence.name).toBe('ci-b');
     expect(() => collectArmsSelection('rc11:nonesuch:warm', undefined)).toThrow(/ci-a/u);
     expect(() => collectArmsSelection('rc11:ci-a:tepid', undefined)).toThrow(InvalidArgumentError);
+  });
+
+  it('collects graph-count as a one-step sequence counting ts_import_targets', () => {
+    const [arm] = collectArmsSelection('cand:graph-count:warm', undefined);
+
+    expect(arm?.sequence.name).toBe('graph-count');
+    expect(arm?.sequence.steps.map((step) => step.args[2])).toEqual(['SELECT count(*) AS n FROM ts_import_targets']);
+  });
+
+  it('collects floor-count as a one-step sequence counting resource_realizations', () => {
+    const [arm] = collectArmsSelection('cand:floor-count:warm', undefined);
+
+    expect(arm?.sequence.name).toBe('floor-count');
+    expect(arm?.sequence.steps.map((step) => step.args[2])).toEqual(['SELECT count(*) AS n FROM resource_realizations']);
   });
 
   it('collects --prerequisite as an untimed tool step committed to exit 0', () => {

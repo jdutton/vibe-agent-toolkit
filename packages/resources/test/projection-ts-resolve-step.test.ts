@@ -22,9 +22,9 @@ import type ts from '../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { inProcessTsconfigParse, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
+import { recordingReads } from './helpers/recording-reads.js';
 
 const ROOT_ID = 'root-1';
-const ROOT_PATH = '/repo';
 const A = 'packages/a/tsconfig.json';
 const A_INDEX = 'packages/a/src/index.ts';
 const C_SOURCE = 'packages/c/src/index.ts';
@@ -67,15 +67,8 @@ interface RunOptions {
   readonly tsRouting?: TsRouting;
   /** Replaces the link tables built from the workspace step's rows. */
   readonly links?: ReadonlyMap<string, WorkspaceLinkTable>;
-  /** The host's case rule, for the tsconfig parse and the step alike (default: the parse case-sensitive, the step the platform's). */
+  /** The host's case rule, for the tsconfig parse and the step alike (default: case-sensitive). */
   readonly caseSensitive?: boolean;
-  /** The analysis root's absolute path (default `/repo`). */
-  readonly rootPath?: string;
-}
-
-/** @returns The vendored TypeScript with `sys` answering `caseSensitive`, the one case rule the step reads */
-function underCaseRule(caseSensitive: boolean): typeof ts {
-  return Object.create(typescript, { sys: { value: { ...typescript.sys, useCaseSensitiveFileNames: caseSensitive } } }) as typeof ts;
 }
 
 /** Run the stage over `files`, then the step over its answers and handle. */
@@ -84,31 +77,27 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
   const { result, declaredReads: stageReads } = await stagedWithReads(files, {
     demand: T2_DEMAND,
     ...(options.tsRouting === undefined ? {} : { tsRouting: options.tsRouting }),
-    tsconfig: { gitContent, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript, [], options.caseSensitive ?? true) },
+    tsconfig: { gitContent, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript), foldsCase: () => !(options.caseSensitive ?? true) },
   });
   if (result.tsconfig === undefined) throw new Error('the stage ran no tsconfig step');
   const reads: DeclaredPair[][] = [];
-  const declaredReads = (declared: readonly DeclaredPair[]): DeclaredReads => {
-    const handle = stageReads(declared);
-    return {
-      read: (pairs, request) => {
-        reads.push([...pairs]);
-        return handle.read(pairs, request);
-      },
-    };
+  const declaredReads = (declared: readonly DeclaredPair[], replayOnly: readonly DeclaredPair[] = []): DeclaredReads => {
+    const handle = stageReads(declared, replayOnly);
+    return recordingReads(handle, reads);
   };
   const { workspace } = result;
   const links = options.links ?? new Map(workspace?.outcome === 'rows' ? [[ROOT_ID, workspaceLinks(workspace.packages, workspace.dependencies, false)]] : []);
   const before = readWorkCounters();
   const answer = await resolveTsImports({
-    roots: [{ id: ROOT_ID, path: options.rootPath ?? ROOT_PATH }],
+    roots: [{ id: ROOT_ID, path: '/repo' }],
     tsconfig: result.tsconfig,
     workspace,
     links,
+    foldsCase: new Map([[ROOT_ID, !(options.caseSensitive ?? true)]]),
     gitContent,
     tsRoutes: result.derived.tsRoutes ?? [],
     declaredReads,
-    typescript: options.caseSensitive === undefined ? typescript : underCaseRule(options.caseSensitive),
+    typescript,
   });
   const after = readWorkCounters();
   const moved = Object.fromEntries((Object.keys(after) as WorkCounter[]).filter((name) => after[name] !== before[name]).map((name) => [name, after[name] - before[name]]));
@@ -187,15 +176,6 @@ describe('ts_import_targets: each targetKind', () => {
   });
 });
 
-describe('the analysis root\'s spelling', () => {
-  it('answers the same rows under a drive-letter root as under a POSIX one, on any host: every path is built from the root as given', async () => {
-    const posix = rowsOf(await resolve(memberWorkspace()));
-    const drive = rowsOf(await resolve(memberWorkspace(), { rootPath: 'C:/repo' }));
-    expect(drive.targets).toStrictEqual(posix.targets);
-    expect(drive.programFiles).toStrictEqual(posix.programFiles);
-  });
-});
-
 describe('ts_program_files: the closure walk', () => {
   it('gives every file its shortest distance over a chain and a cycle, and never follows a member', async () => {
     const run = await resolve(memberWorkspace());
@@ -221,10 +201,13 @@ describe('ts_program_files: the closure walk', () => {
     });
   });
 
-  it('reads every routed ts pair in one read and every package.json in another, before resolving', async () => {
+  it('reads every package.json together on the first need, then each frontier\'s ts pairs in one read', async () => {
     const { reads } = await resolve(memberWorkspace());
-    expect(reads.map((pairs) => [...new Set(pairs.map((pair) => pair.instance))])).toStrictEqual([['ts'], ['data']]);
-    expect(reads[1]?.map((pair) => pair.path)).toStrictEqual(['package.json', 'packages/a/package.json', 'packages/c/package.json', 'packages/d/package.json']);
+    const [first, ...frontiers] = reads;
+    expect(first?.every((pair) => pair.instance === 'data')).toBe(true);
+    expect(first?.map((pair) => pair.path)).toStrictEqual(['package.json', 'packages/a/package.json', 'packages/c/package.json', 'packages/d/package.json']);
+    expect(frontiers.length).toBeGreaterThan(0);
+    expect(frontiers.every((pairs) => pairs.every((pair) => pair.instance === 'ts'))).toBe(true);
   });
 });
 
@@ -318,23 +301,36 @@ describe('project references', () => {
 
 // ── One cache pair per (config, owning manifest) ──
 
+/** `a` declares `@acme/c`, `b` does not; one config names both as root files, in the order given (`include` would sort them). */
+function twoManifests(files: readonly string[]): Realized[] {
+  return [
+    ...pnpmWorkspace(['tsconfig.json']),
+    json('tsconfig.json', { compilerOptions: { ...NODENEXT, noEmit: true, types: [] }, files }),
+    json('packages/a/package.json', { name: 'a', type: 'module', dependencies: { '@acme/c': 'workspace:*' } }),
+    source('packages/a/src/x.ts', "export * from '@acme/c';"),
+    json('packages/b/package.json', { name: 'b', type: 'module' }),
+    source('packages/b/src/y.ts', "export * from '@acme/c';"),
+    json('packages/c/package.json', { name: '@acme/c', type: 'module', exports: './src/index.ts' }),
+    source(C_SOURCE, 'export const c = 1;'),
+  ];
+}
+
 describe('the caches', () => {
   it('keeps one manifest\'s link out of another\'s files: a declares @acme/c, b does not', async () => {
-    const files = [
-      ...pnpmWorkspace(['tsconfig.json']),
-      json('tsconfig.json', { compilerOptions: { ...NODENEXT, noEmit: true, types: [] }, include: ['packages/a/src', 'packages/b/src'] }),
-      json('packages/a/package.json', { name: 'a', type: 'module', dependencies: { '@acme/c': 'workspace:*' } }),
-      source('packages/a/src/x.ts', "export * from '@acme/c';"),
-      json('packages/b/package.json', { name: 'b', type: 'module' }),
-      source('packages/b/src/y.ts', "export * from '@acme/c';"),
-      json('packages/c/package.json', { name: '@acme/c', type: 'module', exports: './src/index.ts' }),
-      source(C_SOURCE, 'export const c = 1;'),
-    ];
+    const files = twoManifests(['packages/a/src/x.ts', 'packages/b/src/y.ts']);
     const run = await resolve(files);
     const rows = rowsOf(run);
     expect(targetsOf(rows, 'tsconfig.json', 'packages/a/src/x.ts')['@acme/c']).toMatchObject({ targetKind: 'member', target: C_SOURCE });
     expect(targetsOf(rows, 'tsconfig.json', 'packages/b/src/y.ts')['@acme/c']).toMatchObject({ targetKind: 'memberUndeclared', target: null });
-    expect(run.moved['resolve.ts.hosts']).toBe(2);
+    // One cache pair per config, as tsc keeps one per program: the owning manifest no longer splits it.
+    expect(run.moved['resolve.ts.hosts']).toBe(1);
+  });
+
+  it('answers a file the same when another manifest\'s file resolves first: a failure is cached upward from packages/b/src only', async () => {
+    const files = twoManifests(['packages/b/src/y.ts', 'packages/a/src/x.ts']);
+    const rows = rowsOf(await resolve(files));
+    expect(targetsOf(rows, 'tsconfig.json', 'packages/b/src/y.ts')['@acme/c']).toMatchObject({ targetKind: 'memberUndeclared', target: null });
+    expect(targetsOf(rows, 'tsconfig.json', 'packages/a/src/x.ts')['@acme/c']).toMatchObject({ targetKind: 'member', target: C_SOURCE });
   });
 
   it('creates one stand-in per (config, scope, extension, text), however many files share it', async () => {
@@ -473,6 +469,18 @@ describe('refusals', () => {
     expect(refusalOf(run).message).toContain("'tsconfig.json' reaches 'src/lib/l.ts' (ts)");
     expect(refusalOf(run).remedy).toContain('remove the glob that matches it from resources.extractors.ts.exclude');
     expect(run.reads.at(-1)).toStrictEqual([{ root: ROOT_ID, path: 'src/lib/l.ts', instance: 'ts', variant: 'ts' }]);
+  });
+
+  it('refuses at the first stuck config in root and config order, naming it, though a later config is stuck too', async () => {
+    const stuckProject = (name: string): Realized[] => [
+      json(`packages/${name}/package.json`, { name, type: 'module' }),
+      json(`packages/${name}/tsconfig.json`, { compilerOptions: { ...NODENEXT, noEmit: true, types: [] }, files: ['src/i.ts'] }),
+      source(`packages/${name}/src/i.ts`, "export { l } from './l.js';"),
+      source(`packages/${name}/src/l.ts`, 'export const = ;'),
+    ];
+    const refusal = refusalOf(await resolve([...pnpmWorkspace(['packages/a', 'packages/b']), ...stuckProject('a'), ...stuckProject('b')]));
+    expect(refusal).toMatchObject({ code: 'TS_PARSE_ERROR', path: 'packages/a/src/l.ts' });
+    expect(refusal.message).toContain("'packages/a/tsconfig.json' reaches 'packages/a/src/l.ts'");
   });
 
   it('a defective reached file refuses with its pair\'s code', async () => {

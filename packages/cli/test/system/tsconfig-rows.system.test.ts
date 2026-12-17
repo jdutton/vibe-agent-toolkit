@@ -148,11 +148,12 @@ describe('the tsconfig_* relations answer, with the TypeScript version that answ
       await countedQuery(context, project('basic'), arm, FILES_SQL),
     ];
     expect(dataOf(runs[2]?.document ?? {})['population'], 'premise: the warm run is served from the store').toBe('store');
-    for (const run of runs) {
+    for (const [index, run] of runs.entries()) {
       expect(answeredRows(run)).toEqual([{ config: 'tsconfig.json', path: 'src/a.ts' }]);
       expect(dataOf(run.document)['typescriptVersion']).toBe(VENDORED_VERSION);
       expect(run.stderr).toContain(VERSION_LINE);
-      expect(countersOf(run.counters, ['resolve.tsconfig.configs', 'resolve.tsconfig.waves'])).toEqual({ 'resolve.tsconfig.configs': 1, 'resolve.tsconfig.waves': 1 });
+      // The warm run's config is served from the reduce tier, so it walks no wave.
+      expect(countersOf(run.counters, ['resolve.tsconfig.configs', 'resolve.tsconfig.waves'])).toEqual({ 'resolve.tsconfig.configs': 1, 'resolve.tsconfig.waves': index === 2 ? 0 : 1 });
     }
     // A tsconfig_* demand served its extent checks the tree is listable, as a git_content one does.
     expect(runs.map((run) => run.counters['git.listings'])).toEqual([0, 0, 1]);
@@ -180,6 +181,9 @@ describe('the tsconfig_* relations answer, with the TypeScript version that answ
   });
 });
 
+/** The rows a fully served warm run decodes on the shared-base corpus (measured). */
+const WARM_SERVED_DECODES = 14;
+
 /** Per routed path: its node rows. */
 const NODES_PER_PATH_SQL = 'SELECT r.path AS path, (SELECT count(*) FROM data__nodes n WHERE n.blob = r.blob AND n.variant = r.variant) AS nodes FROM data__routes r ORDER BY r.path';
 
@@ -197,11 +201,13 @@ describe('the shared-base decode (system test)', () => {
     expect(dataOf(warm.document)['population'], 'premise: the warm run is served from the store').toBe('store');
     for (const [name, run] of [['cold', cold], ['warm', warm]] as const) {
       expect(answeredRows(run).map((row) => row['config']), name).toEqual(['packages/a/tsconfig.json', 'packages/b/tsconfig.json', 'packages/c/tsconfig.json']);
+      const warmServed = name === 'warm';
       expect(countersOf(run.counters, ['rowSet.rows.decoded', 'store.rows.decoded.repeated', 'resolve.tsconfig.waves']), name).toEqual({
-        'rowSet.rows.decoded': pairs + nodesRead,
+        // A warm run serves the configs from the reduce tier, so it decodes only what it validates.
+        'rowSet.rows.decoded': warmServed ? WARM_SERVED_DECODES : pairs + nodesRead,
         'store.rows.decoded.repeated': 0,
-        // The package.json read, the demanded configs, then one per extends level.
-        'resolve.tsconfig.waves': 4,
+        // The package.json read, the demanded configs, then one per extends level; none when served.
+        'resolve.tsconfig.waves': warmServed ? 0 : 4,
       });
     }
     expect(countersOf(warm.counters, ['rowSet.extracted', 'rowSet.storeServed'])).toEqual({ 'rowSet.extracted': 0, 'rowSet.storeServed': pairs });

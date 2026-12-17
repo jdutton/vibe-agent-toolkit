@@ -53,6 +53,7 @@ import {
 } from '../facets/perf/lfs-touch.js';
 import { VALIDATE_PHASE_BUCKETS } from '../facets/perf/profile-buckets.js';
 import { attributeReport, renderAttributions } from '../facets/perf/profile-report.js';
+import { DEFAULT_COMPARE_EVERY, renderReduceReplayReport, runReduceReplayArm } from '../facets/perf/reduce-replay.js';
 import { renderPerfComparison, renderPerfReport } from '../facets/perf/render.js';
 import type { ScratchBuild } from '../facets/perf/scratch-arm.js';
 import { DEFAULT_STORE_SIZE_COMMITS, renderStoreSizeReport, runStoreSizeArm } from '../facets/perf/store-size.js';
@@ -1692,7 +1693,7 @@ function createPerfBarsCommand(): Command {
     });
 }
 
-/** The options `perf store-size` and `perf lfs-touch` both declare. */
+/** The options `perf store-size`, `perf reduce-replay` and `perf lfs-touch` declare. */
 interface ScratchArmOptions extends ArmsRootOptions {
   readonly build: InstrumentSource;
   readonly out: string;
@@ -1762,6 +1763,34 @@ function createPerfStoreSizeCommand(): Command {
           'store-size-report.json',
           (armsRoot, build) => runStoreSizeArm(subject, build, { armsRoot, commits: options.commits, timeoutMs: options.timeoutMs }),
           renderStoreSizeReport,
+        );
+      }),
+    );
+}
+
+/**
+ * Build `perf reduce-replay`: a carried store against a cold run from an empty store, per replayed commit.
+ *
+ * @returns The configured command
+ */
+function createPerfReduceReplayCommand(): Command {
+  return scratchArmCommand('reduce-replay', "Replay a subject's last N first-parent commits in a clone, one query over the relations the tsconfig and resolve steps produce (the only ones free of content keys) on the carried store each, compared with the same commit run cold (store on, in an empty cache directory); exits 1 on any unequal or empty commit")
+    .argument('<subject>', 'The subject repository; the commits replay in a `git clone --local` of it under the arms root')
+    .option('--commits <n>', 'First-parent commits to replay, ending at HEAD', wholeNumberAtLeast('--commits', 1), DEFAULT_STORE_SIZE_COMMITS)
+    .option('--compare-every <n>', 'Run the cold comparison at every n-th commit, counting from the first', wholeNumberAtLeast('--compare-every', 1), DEFAULT_COMPARE_EVERY)
+    .action((subjectPath: string, options: ScratchArmOptions & { readonly commits: number; readonly compareEvery: number }) =>
+      refusingArmErrors(() => {
+        const subject = safePath.resolve(subjectPath);
+        return runScratchArm(
+          [subject],
+          options,
+          'reduce-replay-report.json',
+          async (armsRoot, build) => {
+            const report = await runReduceReplayArm(subject, build, { armsRoot, commits: options.commits, compareEvery: options.compareEvery, timeoutMs: options.timeoutMs });
+            if (report.failures.length > 0) process.exitCode = ExitCode.FINDINGS;
+            return report;
+          },
+          renderReduceReplayReport,
         );
       }),
     );
@@ -2160,6 +2189,7 @@ export function createProgram(): Command {
         .addCommand(createPerfBarsCommand())
         .addCommand(createPerfAttributeCommand())
         .addCommand(createPerfStoreSizeCommand())
+        .addCommand(createPerfReduceReplayCommand())
         .addCommand(createPerfLfsTouchCommand()),
     )
     .addCommand(

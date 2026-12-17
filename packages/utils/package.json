@@ -38,6 +38,14 @@
       "types": "./dist/text.d.ts",
       "import": "./dist/text.js"
     },
+    "./reduce-outcomes": {
+      "types": "./dist/reduce-outcomes.d.ts",
+      "import": "./dist/reduce-outcomes.js"
+    },
+    "./recorded-calls": {
+      "types": "./dist/recorded-calls.d.ts",
+      "import": "./dist/recorded-calls.js"
+    },
     "./process": {
       "types": "./dist/process.d.ts",
       "import": "./dist/process.js"

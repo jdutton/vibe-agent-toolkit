@@ -28,6 +28,17 @@ export {
   type RowSetWriterContractSubject,
 } from './testing/row-set-writer-contract.js';
 
+// The reduce tier's writer contract, run against the SQLite store and the store double alike.
+export {
+  REDUCE_WRITER_CONTRACT,
+  contractReduceRows,
+  contractReduceSubject,
+  contractReduceWrite,
+  type ReduceWriterContractCase,
+  type ReduceWriterContractFactory,
+  type ReduceWriterContractSubject,
+} from './testing/reduce-writer-contract.js';
+
 // The output caps a data-extractor job runs under where its caller names none, and a file past
 // the byte cap, for suites seeding a data file past them. The caps stay off the package index.
 export { DATA_OUTPUT_CAPS } from './parse-limits.js';

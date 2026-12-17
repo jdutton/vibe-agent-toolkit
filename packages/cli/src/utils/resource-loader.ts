@@ -8,6 +8,7 @@ import {
   DEFAULT_RESOURCE_INCLUDE,
   gitExtentSelected,
   IGNORE_HOME_SETTLEMENT,
+  isStoredRowsEvicted,
   ResourceRegistry,
   withRunPopulation,
   type CrawlOptions,
@@ -89,9 +90,20 @@ function markRunRefusal(error: unknown): unknown {
 }
 
 /**
+ * Mark a failed read of the reduce tier as the run's refusal, except an eviction: a stored answer
+ * that left the store is the answer to recompute from, never a refusal.
+ *
+ * @param error - What the read rejected with
+ * @returns `error`, marked unless it is a stored-rows eviction
+ */
+function markReduceReadFailure(error: unknown): unknown {
+  return isStoredRowsEvicted(error) ? error : markRunRefusal(error);
+}
+
+/**
  * Whether `error` refuses the whole run rather than the phase it surfaced in: the
  * run's projection store would not open (a read-only `VAT_CACHE_DIR`, say), or
- * opened and then could not read its blob tier or its row-set tier back. The store
+ * opened and then could not read its blob tier, its row-set tier or its reduce tier back. The store
  * opens on the run's first enumeration and every later enumeration is answered by
  * that same refusal; a stored tier that cannot be read fails every later read of
  * it the same way, and is never an absence the run could derive around. So it is the run's, said once (`orchestrate`),
@@ -134,6 +146,13 @@ function markingStoredReads(store: FactStore): FactStore {
     writeRowSets: (write) => store.writeRowSets(write),
     readRowSets: (ids, request) => store.readRowSets(ids, request).catch((error: unknown) => {
       throw markRunRefusal(error);
+    }),
+    readReduces: (subjects, limit) => store.readReduces(subjects, limit).catch((error: unknown) => {
+      throw markReduceReadFailure(error);
+    }),
+    writeReduces: (writes, held) => store.writeReduces(writes, held),
+    readReducedRows: (keys, relation) => store.readReducedRows(keys, relation).catch((error: unknown) => {
+      throw markReduceReadFailure(error);
     }),
     close: () => store.close(),
     attachedTo: (target, schema, work) => store.attachedTo(target, schema, work),

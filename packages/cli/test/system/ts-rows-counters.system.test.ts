@@ -12,6 +12,8 @@
  * - **Narrow then wider:** `ts_imports` decodes the head rows (narrow) and then the imports (wider),
  *   each once, cold and warm: `store.rows.decoded.repeated` zero.
  * - **Variants:** the same bytes at `x.ts` and `x.d.ts` are two row sets; at `x.ts` and `y.mts`, one.
+ * - **No stored reduce:** none of these runs demands a tsconfig or a resolve subject, so every `reduce.*`
+ *   counter is 0, cold and warm.
  * - **One instance named:** over a tree holding both instances' files, a run naming only `data__*`
  *   extracts exactly the data pairs and no `ts` pair (the module it never loads: Task 12's
  *   `module-load-budget` integration test).
@@ -21,7 +23,7 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { safePath, WORK_COUNTER_NAMES } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -45,6 +47,10 @@ import { createSuiteContext } from './test-common.js';
 const context = createSuiteContext('vat-ts-rows-counters-', import.meta.url);
 beforeAll(() => context.setup());
 afterAll(() => context.cleanup());
+
+/** The stored reduce's counters: a run that names no tsconfig or resolve relation moves none. */
+const REDUCE_COUNTERS = WORK_COUNTER_NAMES.filter((name) => name.startsWith('reduce.'));
+const NO_REDUCE = Object.fromEntries(REDUCE_COUNTERS.map((name) => [name, 0]));
 
 /** The clean `ts` corpus, committed, at a fresh root. */
 function plant(): string {
@@ -94,6 +100,7 @@ describe('the ts instance, counted', () => {
         'hydration.rows.written': 0,
         'store.rows.decoded.repeated': 0,
       });
+      expect(countersOf(cold.counters, REDUCE_COUNTERS), 'a run demanding no tsconfig or resolve subject').toEqual(NO_REDUCE);
       const noRows = await countedQuery(context, cwd, freshDataArm(context, false), NO_DATA_SQL);
       answeredRows(noRows);
       expect(countersOf(noRows.counters, ROW_SET_COUNTERS), 'a run naming no row-set relation').toEqual({
@@ -113,6 +120,7 @@ describe('the ts instance, counted', () => {
       expect(cold.counters['store.rows.written.persistent'], 'rows the cold run wrote').toBeGreaterThan(0);
       const warm = await countedQuery(context, cwd, arm, TS_FILES_SQL);
       expect(answeredRows(warm)).toEqual(answeredRows(cold));
+      expect(countersOf(warm.counters, REDUCE_COUNTERS), 'a run demanding no tsconfig or resolve subject').toEqual(NO_REDUCE);
       expect(countersOf(warm.counters, [...DATA_RUN_COUNTERS, 'store.rows.written.persistent'])).toEqual({
         'rowSet.extracted': 0,
         'rowSet.storeServed': TS_ROUTED_PAIRS,

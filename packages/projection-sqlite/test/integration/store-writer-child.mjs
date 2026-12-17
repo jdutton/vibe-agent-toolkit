@@ -35,6 +35,16 @@
  *   mode `rowsets-until-killed` — write row sets of `nodes` nodes each, four per
  *                      write, until the parent kills the process
  *
+ * Usage: node store-writer-child.mjs <directory> <writerId> reduces <answers>
+ *   mode `reduces`   - write `answers` stored reduce answers, one write each, keys `shared-<n>`
+ *                      (the same keys in every writer, so the writers overlap on them) and
+ *                      `own-<writerId>-<n>`, all over the same shared subjects
+ *
+ * Usage: node store-writer-child.mjs <directory> <writerId> reduces-killed
+ *   mode `reduces-killed` - write answer `whole` normally, then answer `torn` with the process
+ *                      killed (SIGKILL, from the writer's own `afterRows` hook) after the `torn`
+ *                      rows are inserted and before its document and ledger row are
+ *
  * `retention` is `retainedExtentsPerRoot`, and it is a parameter because the
  * `distinct` arm writes one tree PER WRITER under a single root. That arm asks
  * whether a concurrent write LOSES rows — the failure that rejected `pglite`,
@@ -48,9 +58,10 @@
 import { readdirSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
+import { writeReducesForTest } from '@vibe-agent-toolkit/projection-sqlite/testing';
 import { rowSetIdText } from '@vibe-agent-toolkit/resources';
-import { contractRowSet, contractRowSetId, testContentKey } from '@vibe-agent-toolkit/resources/testing';
+import { contractReduceSubject, contractReduceWrite, contractRowSet, contractRowSetId, testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
 
 const [directory, writerId, mode, iterationsRaw, retentionRaw] = process.argv.slice(2);
@@ -141,7 +152,7 @@ async function awaitPeers(barrier, peers, deadline = Date.now() + BARRIER_DEADLI
 async function coveringWrite() {
   const [, , , budget, barrier, peers, keysRaw] = process.argv.slice(2);
   const held = keysRaw.split(',');
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: Number(budget), rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: Number(budget), rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
   try {
     const read = (await store.readBlobFacts(held, { tables: ['blobs'], referenceForms: 'all' })).rows;
     const covered = read.blobs.map((row) => row.contentKey);
@@ -178,7 +189,7 @@ async function coveringRowSetWrite() {
   const [, , , budget, barrier, peers, coverableRaw, extractedRaw] = process.argv.slice(2);
   const coverable = coverableRaw.split(',').map((seed) => contractRowSetId(seed));
   const extracted = extractedRaw.split(',').map((seed) => contractRowSetId(seed));
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: Number(budget) });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: Number(budget), reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
   try {
     const { present } = await store.readRowSets(coverable, { tables: ['dataFiles'] });
     const covered = coverable.filter((id) => present.has(rowSetIdText(id)));
@@ -212,18 +223,43 @@ function wideRowSet(id, nodes) {
  * Write row sets, four per write, one write after another until the parent kills the process:
  * recursive rather than a loop, as {@link awaitPeers} is, so one transaction is in flight at a time.
  */
-async function rowSetsUntilKilled(store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }), write = 0) {
+async function rowSetsUntilKilled(store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES }), write = 0) {
   const ids = [0, 1, 2, 3].map((slot) => contractRowSetId(`kill-${writerId}-${write}-${slot}`));
   await store.writeRowSets({ rows: mergedRowSets(ids.map((id) => wideRowSet(id, Number(iterationsRaw)))), coveredAtRead: [] });
   await rowSetsUntilKilled(store, write + 1);
+}
+
+/** The subjects every reduce writer answers: few, so the writers' answers share them. */
+const REDUCE_SUBJECTS = [0, 1, 2].map((slot) => contractReduceSubject(`packages/p${slot}/tsconfig.json`, 'shared-anchor'));
+
+/** Write `answers` reduce answers, one transaction each: some keys every writer writes, some only this one. */
+async function reduceWrites() {
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  try {
+    const indexes = Array.from({ length: iterations }, (_, index) => index);
+    await forEachInOrder(indexes, async (index) => {
+      const subject = REDUCE_SUBJECTS[index % REDUCE_SUBJECTS.length];
+      await store.writeReduces([contractReduceWrite(`shared-${index}`, subject, `shared-${index}`)], []);
+      await store.writeReduces([contractReduceWrite(`own-${writerId}-${index}`, subject)], []);
+    });
+  } finally {
+    await store.close();
+  }
+}
+
+/** One answer whole, then one the process dies in the middle of writing. */
+async function reducesKilled() {
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  await store.writeReduces([contractReduceWrite('whole', REDUCE_SUBJECTS[0])], []);
+  writeReducesForTest(store, [contractReduceWrite('torn', REDUCE_SUBJECTS[1])], { afterRows: () => process.kill(process.pid, 'SIGKILL') });
 }
 
 /** The `distinct` and `contended` arms: `iterations` writes, in order. */
 async function repeatedWrites() {
   const store = openSqliteFactStore(
     retentionRaw === undefined
-      ? { directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }
-      : { directory, retainedExtentsPerRoot: Number(retentionRaw), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES },
+      ? { directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES }
+      : { directory, retainedExtentsPerRoot: Number(retentionRaw), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES },
   );
   try {
     // In order: each write is one transaction, and the contention under test is between processes, not
@@ -248,5 +284,7 @@ async function repeatedWrites() {
 
 if (mode === 'covering') await coveringWrite();
 else if (mode === 'covering-rowsets') await coveringRowSetWrite();
+else if (mode === 'reduces') await reduceWrites();
+else if (mode === 'reduces-killed') await reducesKilled();
 else if (mode === 'rowsets-until-killed') await rowSetsUntilKilled();
 else await repeatedWrites();

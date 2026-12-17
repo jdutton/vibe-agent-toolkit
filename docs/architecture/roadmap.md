@@ -62,21 +62,12 @@ counters and by a stored-against-cold differential, and reports cold and warm co
 after, and the size of one store. In order, proven first; each item names the class of guards it
 lets a project delete, and a guard that needs a later item's part waits for it:
 
-6. **Stored reduces.** A call recorder and a stored-reduce tier, proven on the TypeScript resolve
-   step and the tsconfig step: each demanded config's answer stored under its recorded calls,
-   re-validated warm, recomputed only where a call answers differently. Today both are recomputed
-   on every run that names them, which scales with every demanded config's program, not with the
-   change. The recorder is a published library, so a project's own per-program and whole-guard
-   memos use it. A prototype on an adopter monorepo measured the payoff
-   ([evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)); the lab
-   re-measures it by replaying the project's recent commits. It lets a project delete the guards
-   whose only cross-file input is the resolved graph.
 7. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
    entries resolved to files, a stored reduce per package and (conditions, `moduleResolution`)
    pair, computed only when named; a `bin` path into build output is mapped back to its source
    through the output map. And a config list of extra tsconfig files to resolve (a build that runs
    `tsc -p` outside a package script), each routed through `resolveAssetReference`; an entry
-   outside git content is refused with a named code. With item 6, they let a project delete the
+   outside git content is refused with a named code. With the stored reduces already built, they let a project delete the
    guards that also need package entry points or a build's own configs, starting with the check
    that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes

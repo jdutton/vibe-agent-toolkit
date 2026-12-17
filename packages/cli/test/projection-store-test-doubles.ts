@@ -84,6 +84,11 @@ function makeStore(): unknown {
     writeRowSets: guarded(undefined),
     // Holds nothing, as the blob tier: every row set is absent.
     readRowSets: guarded({ rows: {}, present: new Set() }),
+    // Holds nothing, as the other tiers: every subject is a miss.
+    readReduces: guarded(new Map()),
+    // A re-stamp that lands, as the port's contract returns.
+    writeReduces: guarded(true),
+    readReducedRows: guarded(new Map()),
     close: () => {
       record.closeCount += 1;
       record.closed = true;
@@ -109,6 +114,9 @@ export const FAKE_BLOB_TIER_BUDGET_BYTES = 4242;
  * blob tier's, so an open that carries it took the row-set budget from the backend's export.
  */
 export const FAKE_ROW_SET_TIER_BUDGET_BYTES = 2424;
+
+/** The fake backend's `DEFAULT_REDUCE_TIER_BUDGET_BYTES`: a value no real default has. */
+export const FAKE_REDUCE_TIER_BUDGET_BYTES = 4224;
 
 /** The fake's stand-in for the backend's `StoreUnopenableError`. */
 export class FakeUnopenableError extends Error {
@@ -146,6 +154,7 @@ export const backend = {
   moduleExports: (): Record<string, unknown> => ({
     DEFAULT_BLOB_TIER_BUDGET_BYTES: FAKE_BLOB_TIER_BUDGET_BYTES,
     DEFAULT_ROW_SET_TIER_BUDGET_BYTES: FAKE_ROW_SET_TIER_BUDGET_BYTES,
+    DEFAULT_REDUCE_TIER_BUDGET_BYTES: FAKE_REDUCE_TIER_BUDGET_BYTES,
     openSqliteFactStore: (...args: unknown[]) => {
       openCalls.count += 1;
       openCalls.options.push(args[0]);
