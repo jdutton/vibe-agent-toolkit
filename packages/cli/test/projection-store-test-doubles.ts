@@ -86,7 +86,8 @@ function makeStore(): unknown {
     readRowSets: guarded({ rows: {}, present: new Set() }),
     // Holds nothing, as the other tiers: every subject is a miss.
     readReduces: guarded(new Map()),
-    writeReduces: guarded(undefined),
+    // A re-stamp that lands, as the port's contract returns.
+    writeReduces: guarded(true),
     readReducedRows: guarded(new Map()),
     close: () => {
       record.closeCount += 1;

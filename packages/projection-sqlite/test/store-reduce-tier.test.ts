@@ -70,10 +70,11 @@ afterEach(() => {
  * @param reduceTierBudgetBytes - The reduce budget; the default when omitted
  * @returns The store and the directory it lives in
  */
-function openTier(reduceTierBudgetBytes?: number): { readonly store: FactStore; readonly at: string } {
+function openTier(reduceTierBudgetBytes?: number, busyTimeoutMs?: number): { readonly store: FactStore; readonly at: string } {
   const at = mkdtempSync(safePath.join(directory, 'tier-'));
   const store = openSqliteFactStore({
     directory: at,
+    ...(busyTimeoutMs === undefined ? {} : { busyTimeoutMs }),
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -346,7 +347,8 @@ describe('a re-stamp alone on a store that cannot take it', () => {
   it('reports that it did not land and throws nothing, while a write that files an answer fails loudly', async () => {
     // Another connection holds the write lock; the store has a zero busy wait for a re-stamp. Any SQLite failure
     // (read-only, full, I/O) takes the same path: `openSqliteFactStore` cannot open a read-only file to test that one.
-    const { store, at } = openTier();
+    // A short busy wait, so the filing write below gives up quickly rather than after the default.
+    const { store, at } = openTier(undefined, 50);
     const subject = contractReduceSubject('packages/a/tsconfig.json');
     const write = contractReduceWrite('key-contended', subject);
     await store.writeReduces([write], []);
@@ -354,10 +356,21 @@ describe('a re-stamp alone on a store that cannot take it', () => {
     holder.exec('BEGIN IMMEDIATE');
     try {
       await expect(store.writeReduces([], [write.key])).resolves.toBe(false);
+      const filing = contractReduceWrite('key-filed', contractReduceSubject('packages/b/tsconfig.json'));
+      await expect(store.writeReduces([filing], [])).rejects.toThrow();
     } finally {
       holder.exec('ROLLBACK');
       holder.close();
     }
     await expect(store.writeReduces([], [write.key])).resolves.toBe(true);
+  });
+});
+
+describe('a re-stamp alone that fails for a reason other than SQLite', () => {
+  it('throws: only a SQLite failure is best-effort', async () => {
+    const { store } = openTier();
+    // A key that is not text is refused by the binding itself, before SQLite runs: a bug, not the machine's state.
+    await expect(store.writeReduces([], [Symbol('not text') as unknown as string])).rejects.toThrow();
+    await store.close();
   });
 });
