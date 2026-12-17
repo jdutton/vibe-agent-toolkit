@@ -228,16 +228,17 @@ export function recordedFoldsCase(rules: ReadonlyMap<string, boolean>, root: str
 
 /**
  * Whether a root-relative path lies strictly below a root-relative directory, TypeScript-free and
- * lexical: a path is below the root (`''`) unless it is the root, else below `directory/`. Neither
- * argument is normalized, and the case rule is the caller's (fold both first).
+ * lexical: a path is below the root (`''`) unless it is the root, else below `directory/`. Both are
+ * already spelled with forward slashes, as root-relative paths are everywhere here; this resolves
+ * no segment, and the case rule is the caller's (fold both first).
  *
- * @param path - A root-relative path
- * @param directory - A root-relative directory
- * @returns Whether `path` is inside `directory`, and not it
+ * @param normalizedPath - A root-relative path
+ * @param normalizedDirectory - A root-relative directory
+ * @returns Whether the path is inside the directory, and not it
  */
-export function isBelowWithoutTypeScript(path: string, directory: string): boolean {
-  if (path === '') return false;
-  return directory === '' || (path.length > directory.length && path.charAt(directory.length) === '/' && path.slice(0, directory.length) === directory);
+export function isBelowWithoutTypeScript(normalizedPath: string, normalizedDirectory: string): boolean {
+  if (normalizedPath === '') return false;
+  return normalizedDirectory === '' || (normalizedPath.startsWith(normalizedDirectory) && normalizedPath.charAt(normalizedDirectory.length) === '/');
 }
 
 /**

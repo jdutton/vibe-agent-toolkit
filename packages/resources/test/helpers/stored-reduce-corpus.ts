@@ -278,7 +278,13 @@ export const FIXTURE: Files = Object.freeze(Object.fromEntries([
 export const BASE_FOLDS_CASE = true;
 
 /** The document limits every run starts from. */
-export const BASE_LIMITS: TsconfigTextLimits = (({ inputBytes, outputRows, outputBytes, outputDepth }) => ({ inputBytes, outputRows, outputBytes, outputDepth }))(resolveParseLimits(undefined));
+const DEFAULT_LIMITS = resolveParseLimits(undefined);
+export const BASE_LIMITS: TsconfigTextLimits = {
+  inputBytes: DEFAULT_LIMITS.inputBytes,
+  outputRows: DEFAULT_LIMITS.outputRows,
+  outputBytes: DEFAULT_LIMITS.outputBytes,
+  outputDepth: DEFAULT_LIMITS.outputDepth,
+};
 
 /** One in-process mutation of the state a run builds its answers from. */
 export type Mutation =
@@ -848,21 +854,26 @@ const ABSENT = 'absent';
  */
 function changedOf(result: RunResult, demand: CaseDemand): Record<StepName, Record<string, readonly string[]>> {
   const changed: Record<StepName, Record<string, readonly string[]>> = { tsconfig: {}, tsResolve: {} };
-  for (const step of stepsOf(demand)) {
-    const outcomes = Object.entries(result.outcomes[step]);
-    const sorted = (subject: string): string[] => [...result.moved[`${step}:${subject}`] ?? []].sort((left, right) => left.localeCompare(right));
-    if (outcomes.length === 0) {
-      for (const key of Object.keys(result.moved).filter((each) => each.startsWith(`${step}:`))) {
-        const subject = key.slice(step.length + 1);
-        if (sorted(subject).length > 0) changed[step][subject] = sorted(subject);
-      }
-      continue;
+  for (const step of stepsOf(demand)) changed[step] = changedIn(result, step);
+  return changed;
+}
+
+/** @returns One step's recomputed subjects: from its outcomes, or from what the observation saw move when it reported none */
+function changedIn(result: RunResult, step: StepName): Record<string, readonly string[]> {
+  const changed: Record<string, readonly string[]> = {};
+  const sorted = (subject: string): string[] => [...result.moved[`${step}:${subject}`] ?? []].sort((left, right) => left.localeCompare(right));
+  const outcomes = Object.entries(result.outcomes[step]);
+  if (outcomes.length === 0) {
+    for (const key of Object.keys(result.moved).filter((each) => each.startsWith(`${step}:`))) {
+      const subject = key.slice(step.length + 1);
+      if (sorted(subject).length > 0) changed[subject] = sorted(subject);
     }
-    for (const [name, outcome] of outcomes) {
-      const subject = name.slice(`${ROOT_ID}:`.length);
-      if (outcome === 'absent') changed[step][subject] = [ABSENT];
-      else if (outcome !== 'served') changed[step][subject] = sorted(subject);
-    }
+    return changed;
+  }
+  for (const [name, outcome] of outcomes) {
+    const subject = name.slice(`${ROOT_ID}:`.length);
+    if (outcome === 'absent') changed[subject] = [ABSENT];
+    else if (outcome !== 'served') changed[subject] = sorted(subject);
   }
   return changed;
 }

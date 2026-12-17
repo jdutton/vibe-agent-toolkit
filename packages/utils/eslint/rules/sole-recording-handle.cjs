@@ -77,6 +77,21 @@ function isMathRandom(identifier) {
   return parent.property.type === 'Literal' && parent.property.value === 'random';
 }
 
+/** Why a module-level definition is state, or null when it is allowed. Helpers come back as a function node. */
+function classify(definition) {
+  if (definition.type === 'ImportBinding') return { allowed: true };
+  const helper = functionOf(definition);
+  if (helper !== null) return { helper };
+  if (definition.type === 'ClassName') {
+    const shared = definition.node.body.body.some((member) => (member.type === 'StaticBlock') || (member.static === true && member.type !== 'MethodDefinition'));
+    return shared ? { why: 'a module-level class with static state' } : { helper: definition.node };
+  }
+  if (definition.type !== 'Variable') return { why: 'a module-level binding that is not a constant' };
+  if (definition.parent?.kind !== 'const') return { why: 'a module-level variable that is reassignable' };
+  if (definition.node.id.type === 'Identifier' && isPrimitiveExpression(definition.node.init)) return { allowed: true };
+  return { why: 'module-level state: a constant that holds an object, not a primitive or a function' };
+}
+
 module.exports = {
   meta: {
     type: 'problem',
@@ -120,21 +135,6 @@ module.exports = {
     function topScope() {
       const { globalScope } = sourceCode.scopeManager;
       return globalScope.childScopes.find((scope) => scope.type === 'module') ?? globalScope;
-    }
-
-    /** Why a module-level definition is state, or null when it is allowed. Helpers come back as a function node. */
-    function classify(definition) {
-      if (definition.type === 'ImportBinding') return { allowed: true };
-      const helper = functionOf(definition);
-      if (helper !== null) return { helper };
-      if (definition.type === 'ClassName') {
-        const shared = definition.node.body.body.some((member) => (member.type === 'StaticBlock') || (member.static === true && member.type !== 'MethodDefinition'));
-        return shared ? { why: 'a module-level class with static state' } : { helper: definition.node };
-      }
-      if (definition.type !== 'Variable') return { why: 'a module-level binding that is not a constant' };
-      if (definition.parent?.kind !== 'const') return { why: 'a module-level variable that is reassignable' };
-      if (definition.node.id.type === 'Identifier' && isPrimitiveExpression(definition.node.init)) return { allowed: true };
-      return { why: 'module-level state: a constant that holds an object, not a primitive or a function' };
     }
 
     function examineReference(reference, top) {
