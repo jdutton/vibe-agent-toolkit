@@ -6,9 +6,8 @@ import {
   type FrontmatterUriCapture,
 } from '../src/schema-uri-walker.js';
 
-import { setupTempDirTestSuite, writeSchemaFiles } from './test-helpers.js';
+import { setupTempDirTestSuite, STRICT, writeSchemaFiles } from './test-helpers.js';
 
-const STRICT = { mode: 'strict', strictSchema: false } as const;
 const URI_REF = { type: 'string', format: 'uri-reference' };
 const ROOT = 'root.schema.json';
 

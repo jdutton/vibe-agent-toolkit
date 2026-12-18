@@ -6,9 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { ResourceRegistry } from '../../src/resource-registry.js';
 import { compileSchema } from '../../src/schema-loader.js';
 import { crawlInRun } from '../helpers/population-run.js';
-import { setupResourceTestSuite } from '../test-helpers.js';
-
-const STRICT = { mode: 'strict', strictSchema: false } as const;
+import { setupResourceTestSuite, STRICT } from '../test-helpers.js';
 
 /**
  * Helper to create a SKILL.md file in the skills directory

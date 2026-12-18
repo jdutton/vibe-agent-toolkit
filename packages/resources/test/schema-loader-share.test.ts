@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSchemaLoadError, loadSchema } from '../src/schema-loader.js';
 
-import { setupTempDirTestSuite, titleRefSchema, writeSchemaFiles } from './test-helpers.js';
+import { setupTempDirTestSuite, STRICT, titleRefSchema, writeSchemaFiles } from './test-helpers.js';
 
 const seam = vi.hoisted(() => ({ answer: undefined as string | undefined, realpathAsked: [] as string[] }));
 
@@ -39,7 +39,7 @@ const SHARE_ANSWERS = [
 function refusal(dir: string, answer: string, specifier: string): unknown {
   seam.answer = answer;
   try {
-    loadSchema(specifier, dir, { mode: 'strict', strictSchema: false });
+    loadSchema(specifier, dir, STRICT);
   } catch (error) {
     return error;
   }

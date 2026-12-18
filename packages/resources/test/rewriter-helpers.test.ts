@@ -8,7 +8,7 @@ import {
 } from '../src/rewriter-helpers.js';
 import { compileSchema } from '../src/schema-loader.js';
 
-const STRICT = { mode: 'strict', strictSchema: false } as const;
+import { STRICT } from './test-helpers.js';
 
 const OLD_PREFIX = '/docs/old/';
 const NEW_PREFIX = '/docs/new/';

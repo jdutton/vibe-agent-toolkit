@@ -17,9 +17,7 @@ import { compileSchema } from '../../src/schema-loader.js';
 import { testContentKey } from '../../src/testing.js';
 import type { ResourceMetadata } from '../../src/types.js';
 import { crawlInRun } from '../helpers/population-run.js';
-import { findPackageRoot, setupSubdirTestSuite } from '../test-helpers.js';
-
-const STRICT = { mode: 'strict', strictSchema: false } as const;
+import { findPackageRoot, setupSubdirTestSuite, STRICT } from '../test-helpers.js';
 
 // Get test fixtures directory
 const packageRoot = findPackageRoot(import.meta.dirname);

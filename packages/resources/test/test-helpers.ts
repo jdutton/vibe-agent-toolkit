@@ -42,6 +42,7 @@ import { DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor } from '../src/proj
 import { crawlSourceFor } from '../src/projection/crawl-source.js';
 import { ProjectionBuilder } from '../src/projection/projection.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
+import type { SchemaCompileOptions } from '../src/schema-loader.js';
 import {
   ResourceExtentRowSchema,
   ResourceRealizationRowSchema,
@@ -79,6 +80,9 @@ export function writeSchemaFiles(rootDir: string, files: Readonly<Record<string,
     writeFileIn(rootDir, relativePath, typeof content === 'string' ? content : JSON.stringify(content));
   }
 }
+
+/** Compile options for a test that wants a schema enforced as written: strict mode, Ajv's `strictSchema` off. */
+export const STRICT: SchemaCompileOptions = { mode: 'strict', strictSchema: false };
 
 /** An object schema whose `title` property is the given `$ref`, with `extra` keywords beside it. */
 export function titleRefSchema(ref: string, extra: object = {}): object {

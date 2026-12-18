@@ -8,11 +8,11 @@ import { validateFrontmatterLinks } from '../src/frontmatter-link-validator.js';
 import { fragmentIndex, type FragmentIndex } from '../src/link-validator.js';
 import { compileSchema, type SchemaClosure } from '../src/schema-loader.js';
 
-import { linkOptions } from './test-helpers.js';
+import { linkOptions, STRICT } from './test-helpers.js';
 
 /** The closure of a schema held in memory. */
 function inMemory(schema: object): SchemaClosure {
-  return compileSchema(schema, { mode: 'strict', strictSchema: false }).closure;
+  return compileSchema(schema, STRICT).closure;
 }
 
 describe('validateFrontmatterLinks', () => {

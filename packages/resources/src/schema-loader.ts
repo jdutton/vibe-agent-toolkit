@@ -16,8 +16,11 @@
  * every `$ref` (and `$dynamicRef`, `$recursiveRef`) it holds, with the base in
  * effect where it is written, and every key its nested `$id`s give a schema
  * inside it. The walk reads every keyword but instance data (`const`, `enum`,
- * `default`, `examples`), so a schema under an unknown keyword counts, as Ajv
- * registers the `$id`s there. Starting from the root, every `$ref` to another
+ * `default`, `examples`), so a schema under an unknown keyword counts. It reaches
+ * further than Ajv's own `$id` walk, which skips `prefixItems` and arrays under
+ * an unknown keyword (and reads an object under `examples`): a key the walk finds
+ * there still takes part in the one-owner check, and a `$ref` to one Ajv never
+ * registered is refused, saying so. Starting from the root, every `$ref` to another
  * file is located and that file loaded, until no file adds one. A `$ref` that
  * names no file is refused wherever it sits, used by the root or not.
  *
@@ -63,8 +66,9 @@
  * path is refused too.
  *
  * A closure that does not compile names the file that holds the fault: each
- * file is compiled alone, its references dropped, and the first that fails is
- * named.
+ * file is compiled alone from its top, its references dropped, then each schema
+ * a reference enters a file at (by JSON Pointer or nested `$id`), and the first
+ * that fails is named.
  *
  * Every message is built with each path relative to the base directory when it
  * is under it, else as `.../<basename>` (`schema-message-paths.ts`), before the
@@ -347,6 +351,8 @@ function visitSchemas(
 interface RefFact {
   readonly ref: string;
   readonly base: string;
+  /** The nested `$id`, as written, that set {@link base}; undefined when the file's own top sets it. */
+  readonly id: string | undefined;
 }
 
 /** A key a nested `$id` gives a schema inside a file, and the JSON Pointer to that schema. */
@@ -365,10 +371,16 @@ interface FileFacts {
 function mapSchemaFile(resolver: UriResolver, schema: SchemaBody, base: string): FileFacts {
   const refs: RefFact[] = [];
   const nested: NestedKey[] = [];
+  /** Each base a nested `$id` sets, to that `$id` as written (the first, when two set one base). */
+  const written = new Map<string, string>();
   visitSchemas(resolver, schema, base, '', (node, at, pointer) => {
-    if (pointer !== '' && declaredId(node) !== undefined) nested.push({ key: ajvKey(resolver, at), pointer });
+    const id = declaredId(node);
+    if (pointer !== '' && id !== undefined) {
+      nested.push({ key: ajvKey(resolver, at), pointer });
+      if (!written.has(at)) written.set(at, id);
+    }
     for (const [keyword, ref] of Object.entries(node)) {
-      if (REF_KEYWORDS.has(keyword) && typeof ref === 'string') refs.push({ ref, base: at });
+      if (REF_KEYWORDS.has(keyword) && typeof ref === 'string') refs.push({ ref, base: at, id: written.get(at) });
     }
   });
   return { refs, nested };
@@ -606,8 +618,8 @@ class ClosureCompile extends SchemaReader {
   readonly keys = new Map<string, KeyOwner>();
   /** Every relative `$ref` with the file the location rule found for it. */
   readonly byPath: ReachedByPath[] = [];
-  /** Every relative `$ref` whose path names no file: it resolves only to a key an `$id` declares. */
-  readonly unlocated: Array<{ readonly key: string; readonly error: SchemaLoadError }> = [];
+  /** Every relative `$ref` whose path names no file (or written in a schema held in memory): it resolves only to a key an `$id` declares. */
+  readonly unlocated: Array<{ readonly key: string; readonly site: RefSite; readonly error: SchemaLoadError }> = [];
   /** Every `$ref` written as an absolute URI: it resolves only to a key the closure holds. */
   readonly byName: Array<{ readonly key: string; readonly site: RefSite }> = [];
   /** Where each resolved reference was written, so a reference Ajv cannot resolve is named as written. */
@@ -686,11 +698,16 @@ class ClosureCompile extends SchemaReader {
     return this.enter({ ...file, site: { ref: shown, referrer: undefined } }, key);
   }
 
-  /** Read the file at `located` into the closure, once: a file already read is the same file. */
-  admit(located: Located, site: RefSite, shown?: string): LoadingFile {
+  /**
+   * Read the file at `located` into the closure, once: a file already read is
+   * the same file. `root` is the root as {@link loadSchema} already read it, so
+   * one read both picks the Ajv build and enters the closure.
+   */
+  admit(located: Located, site: RefSite, root?: { readonly schema: SchemaBody; readonly shown: string }): LoadingFile {
     const known = this.byRealPath.get(located.real);
     if (known !== undefined) return known;
-    const schema = this.readSchema(located.path, located.real, site);
+    const schema = root?.schema ?? this.readSchema(located.path, located.real, site);
+    const shown = root?.shown;
     const uri = ajvKey(this.uri, pathToFileURL(located.real).href);
     const id = declaredId(schema);
     // A relative top-level `$id` resolves against where the file is, so the
@@ -731,23 +748,29 @@ class ClosureCompile extends SchemaReader {
     // A fragment-only reference names a node in its own resource: Ajv decides it, no path does.
     if (uriPart === '') return;
     const key = ajvKey(this.uri, resolved);
-    if (this.uri.parse(uriPart).scheme === undefined) this.followPath(writer, fact.base, uriPart, key, site);
+    if (this.uri.parse(uriPart).scheme === undefined) this.followPath(writer, fact, uriPart, key, site);
     else this.byName.push({ key, site });
   }
 
-  /** Locate the file the relative reference `uriPart` names from the folder of `writer`, and load it. */
-  private followPath(writer: LoadingFile, base: string, uriPart: string, key: string, site: RefSite): void {
+  /**
+   * Locate the file the relative reference `uriPart` names from the folder of
+   * `writer`, and load it. A schema held in memory has no folder: its relative
+   * reference resolves only to a key an `$id` declares, as one no path locates.
+   */
+  private followPath(writer: LoadingFile, fact: RefFact, uriPart: string, key: string, site: RefSite): void {
     if (writer.real === undefined) {
-      throw this.fail('unresolved', site, 'a schema held in memory has no file to resolve a reference to another schema from');
+      const error = this.fail('unresolved', site, 'a schema held in memory has no file to resolve a reference to another schema from');
+      this.unlocated.push({ key, site, error });
+      return;
     }
     const folder = toForwardSlash(dirname(writer.real));
-    this.refuseIdRedirect(writer, folder, base, key, site);
+    this.refuseIdRedirect(writer, folder, fact, key, site);
     let located: Located;
     try {
       located = this.locate(folder, uriPart, site);
     } catch (error) {
       if (!isSchemaLoadError(error) || error.reason !== 'unresolved') throw error;
-      this.unlocated.push({ key, error });
+      this.unlocated.push({ key, site, error });
       return;
     }
     this.byPath.push({ key, site, writer, file: this.admit(located, site) });
@@ -813,7 +836,7 @@ class ClosureCompile extends SchemaReader {
    * neither should be picked silently. Only a `file:` key names a place; an
    * `https:` or other key names a schema, and the path rule alone applies.
    */
-  private refuseIdRedirect(writer: LoadingFile, folder: string, base: string, key: string, site: RefSite): void {
+  private refuseIdRedirect(writer: LoadingFile, folder: string, { base, id }: RefFact, key: string, site: RefSite): void {
     if (!key.startsWith('file:') || base === writer.uri) return;
     let keyPath: string;
     try {
@@ -825,11 +848,11 @@ class ClosureCompile extends SchemaReader {
     }
     const { beside } = this.besidePath(folder, uriPartOf(site.ref), site);
     if (keyPath === beside) return;
-    const which = base === writer.idKey ? '$id' : 'nested $id';
+    const top = base === writer.idKey;
     throw this.fail(
       'unresolved',
       site,
-      `${which} '${base}' points it to ${keyPath}; VAT finds a $ref from the folder of the file that wrote it (${beside}). ` +
+      `${top ? '$id' : 'nested $id'} '${(top ? declaredId(writer.schema) : id) ?? base}' points it to ${keyPath}; VAT finds a $ref from the folder of the file that wrote it (${beside}). ` +
         `Remove the $id or write the path from the file's folder`,
     );
   }
@@ -869,13 +892,41 @@ class ClosureCompile extends SchemaReader {
 
   /** Refuse every reference no path located whose key the complete table does not hold as it must. */
   private checkUnlocated(): void {
-    for (const { key, error } of this.unlocated) {
-      const by = this.keys.get(key)?.by;
-      if (by !== 'id' && by !== 'nested') throw error;
+    for (const { key, site, error } of this.unlocated) {
+      const held = this.keys.get(key);
+      if (held?.by !== 'id' && held?.by !== 'nested') throw error;
+      this.refuseIdOverFile(key, held, site);
     }
     for (const { key, site } of this.byName) {
-      if (!this.keys.has(key) && this.ajv.schemas[key] === undefined && this.ajv.refs[key] === undefined) throw this.notLocatable(key, site);
+      const held = this.keys.get(key);
+      if (held === undefined && this.ajv.schemas[key] === undefined && this.ajv.refs[key] === undefined) throw this.notLocatable(key, site);
+      if (held?.by === 'id' || held?.by === 'nested') this.refuseIdOverFile(key, held, site);
     }
+  }
+
+  /**
+   * Refuse a `file:` key an `$id` holds while a different real file sits at the
+   * path it names: Ajv would follow the `$id`, a reader of the path the file,
+   * and neither should be picked silently.
+   */
+  private refuseIdOverFile(key: string, held: KeyOwner, site: RefSite): void {
+    if (!key.startsWith('file:')) return;
+    let keyPath: string;
+    try {
+      keyPath = fileURLToPath(key);
+    } catch (error) {
+      // A key that names no local path (a host, a bad escape) names no file either.
+      if (error instanceof TypeError || error instanceof URIError) return;
+      throw error;
+    }
+    const real = this.realFile(keyPath, site);
+    if (real === undefined || real === held.file.real) return;
+    const holder = held.by === 'id' ? 'the $id of ' + held.file.shown : describeOwner(held);
+    throw this.fail(
+      'invalid',
+      { ...site, path: keyPath },
+      `resolves to '${key}', which ${holder} holds, but the file at that path is ${this.shown(real)}; two files never share one key`,
+    );
   }
 
   /**
@@ -923,21 +974,58 @@ class ClosureCompile extends SchemaReader {
     return this.fail('invalid', { ...file.site, path: file.path }, `${what}: ${messageOf(error)}`, error);
   }
 
-  /** Why `file` alone, its references dropped, does not compile; undefined when it does. */
-  private faultOf(file: LoadingFile): unknown {
+  /** Why `schema` alone, its references dropped, does not compile; undefined when it does. */
+  private faultOf(schema: unknown): unknown {
+    if (typeof schema !== 'object' || schema === null) return undefined;
     const alone = createAjvWithUriFormats(this.rootEffective, { ...this.ajvOptions(), logger: false });
     try {
-      alone.compile(withoutRefs(file.effective));
+      alone.compile(withoutRefs(schema));
       return undefined;
     } catch (error) {
       return error;
     }
   }
 
-  /** The refusal for a closure that does not compile for `error`, naming the first file that does not compile alone. */
+  /**
+   * Every schema inside a file that a reference of the closure enters by JSON
+   * Pointer or by a nested `$id`, with the file holding it: what compiling each
+   * file from its top, its references dropped, never reaches.
+   */
+  private *refTargets(): Generator<{ readonly file: LoadingFile; readonly node: unknown }> {
+    for (const writer of this.files) {
+      for (const fact of writer.facts.refs) {
+        const target = this.refTarget(fact);
+        if (target !== undefined) yield target;
+      }
+    }
+  }
+
+  /** The schema inside a file that `fact` enters by JSON Pointer or nested `$id`; undefined when it names a file's top or nothing. */
+  private refTarget({ ref, base }: RefFact): { readonly file: LoadingFile; readonly node: unknown } | undefined {
+    const full = resolveRef(this.uri, base, ref);
+    const key = ajvKey(this.uri, full);
+    // The in-memory root with no `$id` holds the empty key, which the key table does not list.
+    const owner: KeyOwner | undefined = this.keys.get(key) ?? (key === '' && this.files[0] !== undefined ? { file: this.files[0], by: 'file' } : undefined);
+    const fragment = full.slice(full.indexOf('#') + 1);
+    const pointer = (owner?.pointer ?? '') + (full.includes('#') && fragment.startsWith('/') ? fragment : '');
+    if (owner === undefined || pointer === '') return undefined;
+    const { file } = owner;
+    const target = followPointer(this.uri, { node: file.effective, base: file.idKey ?? file.uri ?? '' }, pointer);
+    return target === undefined ? undefined : { file, node: target.node };
+  }
+
+  /**
+   * The refusal for a closure that does not compile for `error`, naming the
+   * first file that does not compile alone: each file from its top, then each
+   * schema a reference enters it at.
+   */
   private notCompiling(error: unknown): SchemaLoadError {
     for (const file of this.files) {
-      const fault = this.faultOf(file);
+      const fault = this.faultOf(file.effective);
+      if (fault !== undefined) return this.doesNotCompile(file, fault);
+    }
+    for (const { file, node } of this.refTargets()) {
+      const fault = this.faultOf(node);
       if (fault !== undefined) return this.doesNotCompile(file, fault);
     }
     const [root] = this.files;
@@ -958,8 +1046,17 @@ class ClosureCompile extends SchemaReader {
     const root = this.files[0];
     const site = this.sites.get(error.missingRef) ?? { ref: error.missingRef, referrer: root && { path: root.path ?? root.shown, shown: root.shown } };
     if (this.keys.has(key) || this.ajv.schemas[key] !== undefined || this.ajv.refs[key] !== undefined) {
-      const fragment = error.missingRef.slice(error.missingRef.indexOf('#') + 1);
-      return this.fail('invalid', site, `${this.holderShown(key)} holds nothing at '#${fragment}'`);
+      const { missingRef } = error;
+      if (missingRef.includes('#')) {
+        return this.fail('invalid', site, `${this.holderShown(key)} holds nothing at '#${missingRef.slice(missingRef.indexOf('#') + 1)}'`);
+      }
+      // A key only a nested `$id` gives, which Ajv never registered: its schema walk does not reach where that `$id` is written.
+      return this.fail(
+        'invalid',
+        site,
+        `${this.holderShown(key)} declares '${key}', but Ajv does not register an $id written there ` +
+          `(under prefixItems, or in an array under an unknown keyword); reach that schema by a JSON Pointer instead`,
+      );
     }
     return this.notLocatable(key, site);
   }
@@ -1049,13 +1146,13 @@ export function loadSchema(specifier: string, baseDir: string, options: SchemaCo
   const located: Located = { path, real: reader.requireFile(path, rootSite) };
   const rootSchema = reader.readSchema(located.path, located.real, rootSite);
   const compile = new ClosureCompile(baseDir, options, rootSchema);
-  const key = compile.admit(located, rootSite, specifier).uri ?? '';
+  const key = compile.admit(located, rootSite, { schema: rootSchema, shown: specifier }).uri ?? '';
   return compile.result(key, compile.compile(key));
 }
 
 /**
- * Compile a schema held in memory. It has no file, so a `$ref` to another file
- * does not resolve.
+ * Compile a schema held in memory. It has no file, so a relative `$ref` resolves
+ * only to a schema one of its own `$id`s names, never to another file.
  *
  * @throws {SchemaLoadError} when the schema does not compile
  */

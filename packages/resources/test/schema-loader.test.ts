@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateCompiledFrontmatter } from '../src/frontmatter-validator.js';
 import { compileSchema, isSchemaLoadError, loadSchema, type CompiledSchema, type SchemaCompileOptions, type SchemaLoadError } from '../src/schema-loader.js';
 
-import { setupTempDirTestSuite, titleRefSchema, writeFileIn, writeSchemaFiles } from './test-helpers.js';
+import { setupTempDirTestSuite, STRICT, titleRefSchema, writeFileIn, writeSchemaFiles } from './test-helpers.js';
 
 const ROOT = 'root.schema.json';
 const STRING_TITLE = { type: 'string' };
@@ -24,7 +24,6 @@ const FIXTURE_PACKAGE_JSON = 'node_modules/@fixture/schemas/package.json';
 const SHARED_ID = 'https://schemas.invalid/shared.json';
 const REMOTE = 'https://schemas.invalid/title.json';
 const DRAFT_2020 = 'https://json-schema.org/draft/2020-12/schema';
-const STRICT: SchemaCompileOptions = { mode: 'strict', strictSchema: false };
 const SCHEMA_ERROR = ['FRONTMATTER_SCHEMA_ERROR'];
 
 /** The codes of validating `value` against `compiled`. */
@@ -111,13 +110,14 @@ describe('loadSchema', () => {
   });
 
   it('refuses a ref a nested $id points at another folder, naming both paths and the $id, reading neither file', () => {
+    // Both files are unparseable: reading either would refuse it as invalid instead.
     writeSchemaFiles(suite.tempDir, {
       [ROOT]: {
         type: 'object',
         properties: { s: { $ref: '#/$defs/s' } },
         $defs: { s: { $id: 'sub/s.json', type: 'object', properties: { v: { $ref: 'x.json' } } } },
       },
-      'x.json': STRING_TITLE,
+      'x.json': '{ not json: never read',
       'sub/x.json': '{ not json: never read',
     });
 
@@ -454,6 +454,37 @@ describe('loadSchema', () => {
   });
 });
 
+/** `schema` with its keys, and its `properties` keys, in reverse order. */
+function reversedKeys(schema: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(schema)
+      .toReversed()
+      .map(([key, value]) => [key, key === 'properties' ? reversedKeys(value as Record<string, unknown>) : value]),
+  );
+}
+
+/**
+ * `root` beside `files` in `dir` is refused as invalid in written and reversed key order, the message naming every one of
+ * `named`. `refusal` loads it: checked sanitized unless a `$ref` written as an absolute path must be shown as written.
+ */
+function expectRefusedInEveryOrder(
+  dir: string,
+  root: Record<string, unknown>,
+  files: Record<string, object>,
+  named: readonly string[],
+  refusal: (dir: string) => SchemaLoadError = sanitizedLoadError,
+): void {
+  for (const ordered of [root, reversedKeys(root)]) {
+    writeSchemaFiles(dir, { ...files, [ROOT]: ordered });
+
+    const error = refusal(dir);
+
+    expect(error.reason, JSON.stringify(ordered)).toBe('invalid');
+    for (const name of named) expect(error.message).toContain(name);
+    expect(error.message).toContain('two files never share one key');
+  }
+}
+
 /** A package `@s/pk` whose exports map `./*.json` onto `schemas/*.json`, its `s.json` refing `defs.json` beside it. */
 function packageWithRelativeRef(dir: string, extra: Record<string, object> = {}): void {
   writeSchemaFiles(dir, {
@@ -493,7 +524,7 @@ describe('loadSchema: a file resolves its refs beside where it really is', () =>
     const error = sanitizedLoadError(suite.tempDir);
 
     expect(error.reason).toBe('unresolved');
-    expect(error.message).toContain("nested $id 'sub' points it to sub/leaf.json");
+    expect(error.message).toContain("nested $id 'sub/' points it to sub/leaf.json");
   });
 
   it('refuses a ref a relative top-level $id points into another folder', () => {
@@ -518,6 +549,17 @@ describe('loadSchema: a file resolves its refs beside where it really is', () =>
 
     expect(error.reason).toBe('unresolved');
     expect(error.message).toContain("$id 'elsewhere/root.schema.json' points it to elsewhere/defs.json");
+  });
+
+  it('quotes a relative top-level $id as written when it points a ref into another folder', () => {
+    writeSchemaFiles(suite.tempDir, {
+      'schemas/root.json': titleRefSchema('a.json', { $id: 'schemas/root.json' }),
+      'schemas/a.json': STRING_TITLE,
+    });
+
+    const error = sanitizedLoadError(suite.tempDir, STRICT, 'schemas/root.json');
+
+    expect(error.message).toContain("$id 'schemas/root.json' points it to schemas/schemas/a.json");
   });
 
   it('resolves a $ref to an embedded schema by its nested $id when no file has that path', () => {
@@ -591,43 +633,19 @@ describe('loadSchema: a file resolves its refs beside where it really is', () =>
   it('refuses a relative $ref whose key another folder\'s file already holds, naming both files', () => {
     const at = 'https://example.com/schemas/';
     // Both files declare $ids in one URI folder, so both `common.json` refs resolve to one key.
-    writeSchemaFiles(suite.tempDir, {
-      [ROOT]: { type: 'object', properties: { a: { $ref: './a/x.json' }, b: { $ref: './b/y.json' } } },
-      'a/x.json': { $id: `${at}x.json`, $ref: 'common.json' },
-      'a/common.json': STRING_TITLE,
-      'b/y.json': { $id: `${at}y.json`, $ref: 'common.json' },
-      'b/common.json': { type: 'number' },
-    });
-
-    const error = sanitizedLoadError(suite.tempDir);
-
-    expect(error.reason).toBe('invalid');
-    expect(error.message).toContain('a/common.json');
-    expect(error.message).toContain('b/common.json');
+    expectRefusedInEveryOrder(
+      suite.tempDir,
+      { type: 'object', properties: { a: { $ref: './a/x.json' }, b: { $ref: './b/y.json' } } },
+      {
+        'a/x.json': { $id: `${at}x.json`, $ref: 'common.json' },
+        'a/common.json': STRING_TITLE,
+        'b/y.json': { $id: `${at}y.json`, $ref: 'common.json' },
+        'b/common.json': { type: 'number' },
+      },
+      ['a/common.json', 'b/common.json'],
+    );
   });
 });
-
-/** `schema` with its keys, and its `properties` keys, in reverse order. */
-function reversedKeys(schema: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(schema)
-      .toReversed()
-      .map(([key, value]) => [key, key === 'properties' ? reversedKeys(value as Record<string, unknown>) : value]),
-  );
-}
-
-/** `root` beside `files` in `dir` is refused as invalid in written and reversed key order, the message naming every one of `named`. */
-function expectRefusedInEveryOrder(dir: string, root: Record<string, unknown>, files: Record<string, object>, named: readonly string[]): void {
-  for (const ordered of [root, reversedKeys(root)]) {
-    writeSchemaFiles(dir, { ...files, [ROOT]: ordered });
-
-    const error = sanitizedLoadError(dir);
-
-    expect(error.reason, JSON.stringify(ordered)).toBe('invalid');
-    for (const name of named) expect(error.message).toContain(name);
-    expect(error.message).toContain('two files never share one key');
-  }
-}
 
 describe('loadSchema: two files never share a key, whatever the key order', () => {
   const suite = setupTempDirTestSuite('schema-loader-keys-');
@@ -680,6 +698,49 @@ describe('loadSchema: two files never share a key, whatever the key order', () =
     );
   });
 
+  it('refuses two files each declaring the same nested $id', () => {
+    expectRefusedInEveryOrder(
+      suite.tempDir,
+      { type: 'object', properties: { x: { $ref: 'x.json' }, y: { $ref: 'y.json' } } },
+      { 'x.json': { $defs: { n: { $id: SHARED_ID, type: 'number' } } }, 'y.json': { $defs: { n: { $id: SHARED_ID, type: 'string' } } } },
+      ['x.json', 'y.json', SHARED_ID],
+    );
+  });
+
+  it('refuses one file\'s top-level $id equal to another file\'s nested $id', () => {
+    expectRefusedInEveryOrder(
+      suite.tempDir,
+      { type: 'object', properties: { x: { $ref: 'x.json' }, y: { $ref: 'y.json' } } },
+      { 'x.json': { $id: SHARED_ID, type: 'number' }, 'y.json': { $defs: { n: { $id: SHARED_ID, type: 'string' } } } },
+      ['x.json', 'y.json', SHARED_ID],
+    );
+  });
+
+  it('refuses two files declaring one file: $id, naming both', () => {
+    const same = { $id: pathToFileURL(safePath.join(suite.tempDir, 'same.json')).href, type: 'string' };
+    expectRefusedInEveryOrder(
+      suite.tempDir,
+      { type: 'object', properties: { a: { $ref: './a.json' }, b: { $ref: './b.json' } } },
+      { 'a.json': same, 'b.json': same },
+      ['a.json', 'b.json', "'same.json'"],
+    );
+  });
+
+  it.each([
+    ['its top-level $id', (claim: string) => ({ 'c.json': { $id: claim, type: 'number' } })],
+    ['a nested $id', (claim: string) => ({ 'c.json': { $defs: { n: { $id: claim, type: 'number' } } } })],
+  ])('refuses an absolute file: $ref a file claims by %s while another file sits at that path, naming both', (_label, claimant) => {
+    const claim = pathToFileURL(safePath.join(suite.tempDir, 'b.json')).href;
+    expectRefusedInEveryOrder(
+      suite.tempDir,
+      { type: 'object', properties: { c: { $ref: 'c.json' }, x: { $ref: claim } } },
+      { ...claimant(claim), 'b.json': STRING_TITLE },
+      ['c.json', 'but the file at that path is b.json'],
+      // The $ref is an absolute path, shown as written.
+      (dir) => loadError(dir),
+    );
+  });
+
   it('refuses a relative top-level $id naming another file of the closure', () => {
     expectRefusedInEveryOrder(
       suite.tempDir,
@@ -706,20 +767,6 @@ describe('loadSchema: closures that load but do not compile', () => {
     expect(error.reason).toBe('invalid');
     expect(error.message).toContain("$ref './title.json#/$defs/nope' in root.schema.json");
     expect(error.message).toContain("title.json holds nothing at '#/$defs/nope'");
-  });
-
-  it('refuses two files declaring one $id, naming both, with no absolute path in the message', () => {
-    const id = pathToFileURL(safePath.join(suite.tempDir, 'same.json')).href;
-    writeSchemaFiles(suite.tempDir, {
-      [ROOT]: { type: 'object', properties: { a: { $ref: './a.json' }, b: { $ref: './b.json' } } },
-      'a.json': { $id: id, type: 'string' },
-      'b.json': { $id: id, type: 'string' },
-    });
-
-    const error = sanitizedLoadError(suite.tempDir);
-
-    expect(error.reason).toBe('invalid');
-    expect(error.message).toContain("a.json and b.json are both known by 'same.json'");
   });
 
   it('warns about an unknown format once in a closure of several files', () => {
@@ -803,6 +850,49 @@ describe('loadSchema: closures that load but do not compile', () => {
     expect(error.reason).toBe('invalid');
     expect(error.message).toContain("$ref './title.json' in root.schema.json: title.json does not compile");
     expect(error.message).toContain('unknown keyword: "no-such-keyword"');
+  });
+
+  it.each([
+    [
+      'a definitions entry another file refs by pointer',
+      { [ROOT]: titleRefSchema('./b.json#/definitions/bad'), 'b.json': { definitions: { bad: { type: 'string', 'no-such-keyword': 1 } } } },
+      'b.json',
+    ],
+    [
+      'a definitions entry its own file refs at the end of a chain',
+      {
+        [ROOT]: titleRefSchema('./f1.json'),
+        'f1.json': { type: 'object', properties: { next: { $ref: './f2.json' } } },
+        'f2.json': { definitions: { bad: { 'no-such-keyword': 1 } }, $ref: '#/definitions/bad' },
+      },
+      'f2.json',
+    ],
+    [
+      'a schema another file refs by its nested $id',
+      { [ROOT]: titleRefSchema(REMOTE, { $defs: { b: { $ref: './b.json' } } }), 'b.json': { $defs: { bad: { $id: REMOTE, 'no-such-keyword': 1 } } } },
+      'b.json',
+    ],
+  ])('names the file holding a strictSchema fault only %s reaches', (_label, files, holder) => {
+    writeSchemaFiles(suite.tempDir, files);
+
+    const error = sanitizedLoadError(suite.tempDir, { mode: 'strict', strictSchema: true });
+
+    expect(error.reason).toBe('invalid');
+    expect(error.message).toContain(`${holder} does not compile`);
+    expect(error.message).toContain('unknown keyword: "no-such-keyword"');
+  });
+
+  it('names the nested $id Ajv does not register, never a fragment the $ref does not hold', () => {
+    writeSchemaFiles(suite.tempDir, {
+      [ROOT]: { $schema: DRAFT_2020, type: 'object', properties: { x: { $ref: REMOTE } }, $defs: { t: { prefixItems: [{ $id: REMOTE, type: 'string' }] } } },
+    });
+
+    const error = sanitizedLoadError(suite.tempDir);
+
+    expect(error.reason).toBe('invalid');
+    expect(error.message).not.toContain("'#https");
+    expect(error.message).toContain("the nested $id at '#/$defs/t/prefixItems/0' in root.schema.json");
+    expect(error.message).toContain('Ajv does not register');
   });
 
   it('names the referenced file holding a pattern that is no regular expression, showing the pattern as written', () => {
@@ -901,6 +991,16 @@ describe('compileSchema', () => {
     expect(codesOf(compiled, {})).toEqual(SCHEMA_ERROR);
   });
 
+  it.each([
+    ['with no $id', {}],
+    ['with an https root $id', { $id: 'https://ex.test/root.json' }],
+  ])('compiles a schema held in memory %s whose relative $ref names its own nested $id', (_label, extra) => {
+    const compiled = compileSchema({ ...extra, ...titleRefSchema('item.json', { $defs: { a: { $id: 'item.json', ...STRING_TITLE } } }) }, STRICT);
+
+    expect(codesOf(compiled, { title: 'ok' })).toEqual([]);
+    expect(codesOf(compiled, { title: 1 })).toEqual(SCHEMA_ERROR);
+  });
+
   it('refuses a cross-file $ref in a schema held in memory: it has no file to resolve from', () => {
     let caught: unknown;
     try {
@@ -910,6 +1010,7 @@ describe('compileSchema', () => {
     }
 
     expect(isSchemaLoadError(caught) && caught.reason).toBe('unresolved');
+    expect(isSchemaLoadError(caught) && caught.message).toContain('a schema held in memory has no file');
   });
 
   it('names the in-memory schema when a local ref names a fragment it lacks', () => {
