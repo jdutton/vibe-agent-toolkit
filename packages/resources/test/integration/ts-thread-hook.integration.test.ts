@@ -172,7 +172,7 @@ function onPool(): { extractor: RowSetExtractor; parse: NonNullable<Parameters<t
       dataRows: (variant, input) => pool.dataRows(variant, input.content, input.byteLength, input.decoding.encodingSource === 'bom'),
       tsRows: (variant, input) => pool.tsRows(variant, input.content, input.byteLength),
     },
-    parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: (job) => pool.tsconfig({ ...job, limits: DEFAULT_PARSE_LIMITS }) },
+    parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: (job) => pool.tsconfig({ ...job, limits: DEFAULT_PARSE_LIMITS }) },
   };
 }
 
@@ -235,7 +235,7 @@ describe('the thread hook over a full run (integration)', () => {
     const typescript = await VendoredLoader.loadVendoredTypeScript();
     await run('tsResolve', {
       extractor: extractorOf(),
-      parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript) },
+      parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: inProcessTsconfigParse(typescript) },
     });
 
     const stray = strayStageCalls(stageThread.calls);

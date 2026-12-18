@@ -444,7 +444,7 @@ async function observed(files: readonly Realized[], store: FakeFactStore | undef
     demand,
     extractor: { ...extractorOf(), limits: { ...DEFAULT_PARSE_LIMITS, inputBytes: INPUT_BYTES } },
     ...(store === undefined ? {} : { store }),
-    tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript) },
+    tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: inProcessTsconfigParse(typescript) },
   }));
   return { tsconfig: result.tsconfig, tsResolve: result.tsResolve, defects: rowSetDefectIssues(result.defects) };
 }

@@ -17,6 +17,7 @@ import { declaredReadsOver, type DeclaredPair, type DeclaredReads } from '../src
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor, type DataRouting } from '../src/projection/router.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
+import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { jsonTextOf, resolveTsconfig, type TsconfigAnswer, type TsconfigRefusal, type TsconfigRows } from '../src/projection/tsconfig-step.js';
 import { NO_WORKSPACE_LINKS, workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
@@ -88,7 +89,14 @@ interface RunOptions {
   readonly parse?: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
   /** Each root's link table; none by default. */
   readonly links?: ReadonlyMap<string, WorkspaceLinkTable>;
+  /** The project's declared configs, placed (`declaredTsconfigsOf`'s answer); none by default. */
+  readonly declaredConfigs?: readonly DeclaredTsconfig[];
+  /** A second root after `root-1`, holding no file: its step reads nothing of its own. */
+  readonly secondRoot?: boolean;
 }
+
+/** The second root of a two-root run. */
+const SECOND_ROOT = { id: 'root-2', path: '/other' } as const;
 
 /** Run the stage over `files`, then the step over its handle. */
 async function resolve(files: readonly Realized[], options: RunOptions = {}): Promise<Run> {
@@ -108,13 +116,15 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
     return recordingReads(handle, reads);
   };
   const ignored = new Set(options.ignored ?? []);
+  const second = options.secondRoot === true ? [SECOND_ROOT] : [];
   const answer = await resolveTsconfig({
-    roots: [{ id: ROOT_ID, path: ROOT_PATH }],
-    files: new Map([[ROOT_ID, new Set(files.map((file) => file.path))]]),
+    roots: [{ id: ROOT_ID, path: ROOT_PATH }, ...second],
+    files: new Map([[ROOT_ID, new Set(files.map((file) => file.path))], ...second.map((root) => [root.id, new Set<string>()] as const)]),
     declaredReads,
     gitContent: files.filter((file) => !ignored.has(file.path)).map((file) => ({ root: ROOT_ID, repository: '', path: file.path })),
     compilers: DEFAULT_TSCONFIG_COMPILERS,
-    foldsCase: new Map([[ROOT_ID, false]]),
+    declaredConfigs: options.declaredConfigs ?? [],
+    foldsCase: new Map([[ROOT_ID, false], ...second.map((root) => [root.id, false] as const)]),
     parse: options.parse ?? inProcessTsconfigParse(typescript, jobs),
     links: options.links ?? new Map(),
     limits: DEFAULT_LIMITS,
@@ -393,6 +403,7 @@ describe('the waves', () => {
         declaredReads,
         gitContent: SHARED_BASE.map((file) => ({ root: ROOT_ID, repository: '', path: file.path })),
         compilers: DEFAULT_TSCONFIG_COMPILERS,
+        declaredConfigs: [],
         foldsCase: new Map([[ROOT_ID, false]]),
         parse: inProcessTsconfigParse(typescript),
         links: new Map(),
@@ -669,7 +680,7 @@ async function stagedTsconfig(files: readonly Realized[], demand: RowSetDemand =
   const jobs: TsconfigJobInput[] = [];
   const result = staged(await stage(files, {
     demand,
-    tsconfig: { gitContent: files.map((file) => ({ root: ROOT_ID, repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript, jobs) },
+    tsconfig: { gitContent: files.map((file) => ({ root: ROOT_ID, repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: inProcessTsconfigParse(typescript, jobs) },
   }));
   return { answer: result.tsconfig, jobs, published: 'workspace' in result, workspace: result.workspace };
 }
@@ -708,3 +719,84 @@ describe('workspace links', () => {
   });
 });
 
+
+/** A build config no script compiles, referencing a composite one. */
+const LIB_BUILD = 'packages/lib/tsconfig.build.json';
+const REF = 'packages/ref/tsconfig.json';
+
+/** {@link onePackage} plus the library's build config and the config it references. */
+const DECLARED_FIXTURE: readonly Realized[] = onePackage({ files: ['src/index.ts'] }, [
+  json(LIB_BUILD, { files: ['src/index.ts'], references: [{ path: '../ref' }] }),
+  source('packages/lib/src/index.ts'),
+  json(REF, { files: ['src/r.ts'], compilerOptions: { composite: true } }),
+  source('packages/ref/src/r.ts'),
+]);
+
+/** @returns An entry `./<project>` placed under `root` */
+function declaredAt(project: string, root: string = ROOT_ID): DeclaredTsconfig {
+  return { entry: `./${project}`, root, project };
+}
+
+/** @returns An entry placed under no root, charged to `root` */
+function declaredOutside(entry: string, root: string = ROOT_ID): DeclaredTsconfig {
+  return { entry, root, outside: true };
+}
+
+describe('declared configs (resources.typescript.configs)', () => {
+  it('join level 0 after the invoked configs, each once, with their references closure', async () => {
+    const run = await resolve(DECLARED_FIXTURE, { declaredConfigs: [declaredAt(LIB_BUILD), declaredAt(APP)] });
+    // Level 0 is the invoked app, then the declared library; the app, declared too, is not demanded twice.
+    expect(run.jobs[0]?.subjects).toEqual([APP, LIB_BUILD]);
+    expect(rowsOf(run).configs.map((row) => row.path)).toEqual([APP, LIB_BUILD, REF]);
+    expect(rowsOf(run).closure.filter((row) => row.config === LIB_BUILD).map((row) => [row.member, row.distance])).toEqual([[LIB_BUILD, 0], [REF, 1]]);
+  });
+
+  it('name a config as a `tsc -p` argument does: a directory holds tsconfig.json, and `.` is the root\'s', async () => {
+    const files = [...DECLARED_FIXTURE, json('tsconfig.json', { files: ['packages/app/src/index.ts'] })];
+    const run = await resolve(files, { declaredConfigs: [declaredAt('packages/ref'), { entry: '.', root: ROOT_ID, project: '.' }] });
+    expect(run.jobs[0]?.subjects).toEqual([APP, REF, 'tsconfig.json']);
+  });
+
+  it('join when the root holds no package.json at all', async () => {
+    const files = DECLARED_FIXTURE.filter((file) => file.path !== PKG);
+    expect(rowsOf(await resolve(files, { declaredConfigs: [declaredAt(LIB_BUILD)] })).configs.map((row) => row.path)).toEqual([LIB_BUILD, REF]);
+  });
+
+  it('a name the default route misses needs a jsonc route: DATA_REQUEST_UNROUTED without it', async () => {
+    const files = [...DECLARED_FIXTURE, json('packages/lib/build.json', { files: ['src/index.ts'] })];
+    const declaredConfigs = [declaredAt('packages/lib/build.json')];
+    expect(await refused(files, { declaredConfigs })).toMatchObject({ code: DATA_REQUEST_UNROUTED, path: 'packages/lib/build.json' });
+    const routing = dataRoutingFor({ resources: { extractors: { data: { jsonc: ['packages/lib/build.json'] } } } });
+    expect(rowsOf(await resolve(files, { declaredConfigs, routing })).configs.map((row) => row.path)).toEqual([APP, 'packages/lib/build.json']);
+  });
+
+  it.each([
+    ['under no root', [declaredOutside('../x/tsconfig.json')], [], 'TSCONFIG_DECLARED_OUTSIDE_ROOT', '../x/tsconfig.json'],
+    ['absent', [declaredAt('packages/none/tsconfig.json')], [], 'TSCONFIG_DECLARED_MISSING', 'packages/none/tsconfig.json'],
+    ['gitignored', [declaredAt(LIB_BUILD)], [LIB_BUILD], 'TSCONFIG_DECLARED_MISSING', LIB_BUILD],
+    ['under node_modules, though listed', [declaredAt('node_modules/x/tsconfig.json')], [], 'TSCONFIG_DECLARED_MISSING', 'node_modules/x/tsconfig.json'],
+  ] as const)('refuse the family for an entry %s, at the entry or its config', async (_label, declaredConfigs, ignored, code, path) => {
+    const files = [...DECLARED_FIXTURE, json('node_modules/x/tsconfig.json', { files: [] })];
+    const refusal = await refused(files, { declaredConfigs, ignored });
+    expect(refusal).toMatchObject({ code, path, root: ROOT_ID, retryable: false });
+    expect(refusal.message).toContain(path);
+  });
+
+  it('refuse in the family\'s order per root: an invoked outside-root project first, then an outside entry before a missing one, both before a references target', async () => {
+    const both = [declaredAt('none.json'), declaredOutside('../x/tsconfig.json')];
+    const leaving = DECLARED_FIXTURE.map((file) => (file.path === PKG ? rootPackage({ typecheck: 'tsc -p ../out/tsconfig.json' }) : file));
+    expect(await refused(leaving, { declaredConfigs: both })).toMatchObject({ code: 'TSCONFIG_INVOKED_OUTSIDE_ROOT' });
+    expect(await refused(DECLARED_FIXTURE, { declaredConfigs: both })).toMatchObject({ code: 'TSCONFIG_DECLARED_OUTSIDE_ROOT' });
+    const dangling = onePackage({ files: ['src/index.ts'], references: [{ path: '../ghost' }] });
+    expect(await refused(dangling)).toMatchObject({ code: PARSE_ERRORS });
+    expect(await refused(dangling, { declaredConfigs: [declaredAt('none.json')] })).toMatchObject({ code: 'TSCONFIG_DECLARED_MISSING' });
+  });
+
+  it('belong to the step of their own root only, in a two-root run', async () => {
+    // Placed under root-1: root-2 (which lists nothing) never demands it, so the run answers.
+    const mine = await resolve(DECLARED_FIXTURE, { secondRoot: true, declaredConfigs: [declaredAt(LIB_BUILD)] });
+    expect(rowsOf(mine).configs.map((row) => row.path)).toEqual([APP, LIB_BUILD, REF]);
+    // Charged to root-2: root-1 answers, and root-2's own step refuses it.
+    expect(await refused(DECLARED_FIXTURE, { secondRoot: true, declaredConfigs: [declaredOutside('../x.json', SECOND_ROOT.id)] })).toMatchObject({ code: 'TSCONFIG_DECLARED_OUTSIDE_ROOT', root: SECOND_ROOT.id });
+  });
+});

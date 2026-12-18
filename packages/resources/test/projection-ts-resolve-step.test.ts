@@ -77,7 +77,7 @@ async function resolve(files: readonly Realized[], options: RunOptions = {}): Pr
   const { result, declaredReads: stageReads } = await stagedWithReads(files, {
     demand: T2_DEMAND,
     ...(options.tsRouting === undefined ? {} : { tsRouting: options.tsRouting }),
-    tsconfig: { gitContent, compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(typescript), foldsCase: () => !(options.caseSensitive ?? true) },
+    tsconfig: { gitContent, compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: inProcessTsconfigParse(typescript), foldsCase: () => !(options.caseSensitive ?? true) },
   });
   if (result.tsconfig === undefined) throw new Error('the stage ran no tsconfig step');
   const reads: DeclaredPair[][] = [];

@@ -61,6 +61,7 @@ import {
   dataIncludeGlobInertFindings,
   dataRoutingFor,
   dataStageContentOf,
+  declaredTsconfigsOf,
   definesCteNamed,
   gitContentListing,
   identifierSpellings,
@@ -97,7 +98,7 @@ import { forEachInOrder, isVatError, VatError } from '@vibe-agent-toolkit/utils'
 import { GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from './command-refusal.js';
-import { loadConfigCached } from './config-loader.js';
+import { configPathFor, getConfigDir, loadConfigCached } from './config-loader.js';
 import type { LensPopulation } from './lens-population.js';
 import type { Logger } from './logger.js';
 import { populateAndReport } from './population-wiring.js';
@@ -957,7 +958,13 @@ async function stageData(
     ...(run.reduceTier === undefined ? {} : { reduceTier: run.reduceTier }),
     seams: await dataStageSeamsFor(cache?.store, run.attempt),
     // The tsconfig step's parse runs on the run's dispatcher, in a parse worker: never this thread.
-    tsconfig: { gitContent, compilers: compilersFromConfig(config), parse: (job) => populationRun.dispatcher.tsconfig(job) },
+    tsconfig: {
+      gitContent,
+      compilers: compilersFromConfig(config),
+      // Asked by the stage only when it runs the tsconfig step; each entry resolves from the loaded config file's directory.
+      declaredConfigs: (roots) => declaredTsconfigsOf(config?.resources?.typescript?.configs ?? [], getConfigDir(configPathFor(run.root)), roots),
+      parse: (job) => populationRun.dispatcher.tsconfig(job),
+    },
   });
   if (staged.outcome === 'examined-nothing') throw new CommandRefusalError('CONFIG_INVALID', staged.message);
   const workspace = workspaceRelations(staged.workspace);

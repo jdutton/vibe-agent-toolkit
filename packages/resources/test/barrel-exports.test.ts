@@ -264,6 +264,7 @@ const BARREL_EXPORTS = [
   'dataIncludeGlobInertFindings',
   'dataRoutingFor',
   'dataStageContentOf',
+  'declaredTsconfigsOf',
   'defaultArdNamespace',
   'defaultParseCache',
   'defaultRunCommand',

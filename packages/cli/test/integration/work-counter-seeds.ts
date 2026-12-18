@@ -745,6 +745,52 @@ function dataQuery(label: string, statement: string, primed: boolean, manifest =
 }
 
 /**
+ * A served query naming `tsconfig_files` over a package no script compiles, whose project config
+ * declares its one config in `resources.typescript.configs`: the data stage places the one entry
+ * under the root (`resolve.tsconfig.declared`), and the step parses it as level 0 of the walk.
+ *
+ * @returns The seed
+ */
+function declaredTsconfigSeed(): Seed {
+  return {
+    prepare: async (scope) => {
+      const query = queriedTree(scope, {
+        'package.json': '{"name": "declared-tsconfig-seed"}\n',
+        'vibe-agent-toolkit.config.yaml': 'resources:\n  typescript:\n    configs: [./tsconfig.json]\n',
+        'tsconfig.json': '{"files": ["a.ts"]}\n',
+        'a.ts': 'export const declaredSeed = 1;\n',
+      }, 'SELECT COUNT(*) AS n FROM tsconfig_files');
+      await query();
+      return query;
+    },
+    delta: {
+      'resolve.tsconfig.declared': 1,
+      // The warm run serves the one config whole: no wave, its recorded calls validated.
+      'resolve.tsconfig.configs': 1,
+      'resolve.tsconfig.entriesListed': 4,
+      'reduce.tsconfig.subjectsServed': 1,
+      'reduce.tsconfig.callsValidated': 8,
+      // The served extent, as every served seed: one extent read, one blob-tier read.
+      'store.rows.decoded.persistent': 23,
+      'store.reads.extent': 1,
+      'store.reads.blob': 1,
+      'extent.served': 1,
+      'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+      // The two declared pairs (package.json and tsconfig.json), each served from the row-set tier (rows measured).
+      'rowSet.storeServed': 2,
+      'rowSet.rows.decoded': 4,
+      // The served run's three git calls and one snapshot, plus the listability check's listing.
+      'git.calls': 3 + 1,
+      'git.listings': 1,
+      'git.snapshots': 1,
+      // The git marker's chain twice (the run's crawl-source choice, the listability check's). Placing
+      // the entry looks nothing up: only the root and the config file's directory are real-pathed.
+      'fs.lstat': 2 * GIT_MARKER_LSTATS,
+    },
+  };
+}
+
+/**
  * A served query naming `tsconfig_files` over a package whose one build script compiles one config,
  * whose `files` name a git file and an absent one and whose `outDir` leaves the root: the tsconfig
  * step reads the package.json and the config (one declared read each), parses in one job (a wave)
@@ -1515,6 +1561,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   'resolve.tsconfig.waves': tsconfigQuerySeed(),
   'resolve.tsconfig.entriesListed': tsconfigQuerySeed(),
   'resolve.tsconfig.reachesOutsideGit': tsconfigQuerySeed(),
+  'resolve.tsconfig.declared': declaredTsconfigSeed(),
   // One seed for the seven: its act runs once (`runSeed` measures a seed once), and each counter's
   // case asserts that it moved within the one measured delta.
   'resolve.ts.configs': TS_RESOLVE_SEED,

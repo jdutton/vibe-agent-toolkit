@@ -97,6 +97,7 @@ import type { StoreReads } from './stored-reads.js';
 import { flushReduces, reduceStageOf, type ReduceStage, type SubjectOutcomes } from './stored-reduce.js';
 import { tsImportsRows } from './ts-imports.js';
 import { resolveTsImports, writeScanFactory, type TsResolveAnswer } from './ts-resolve-step.js';
+import type { DeclaredTsconfig } from './tsconfig-declared.js';
 import type { TsconfigJobAnswer, TsconfigJobInput, TsconfigTextLimits } from './tsconfig-parse.js';
 import { isTsconfigRootInput, resolveTsconfig, type TsconfigAnswer } from './tsconfig-step.js';
 import { workspaceLinks, type WorkspaceLinkTable } from './workspace-links.js';
@@ -502,6 +503,12 @@ interface TsconfigStageInput {
   readonly gitContent: readonly GitContentRow[];
   /** The compiler basenames a script segment is read as invoking (`compilersFromConfig`). */
   readonly compilers: readonly string[];
+  /**
+   * The project's declared configs placed under the run's roots (`declaredTsconfigsOf`): called once,
+   * by the stage, only when it runs the tsconfig step, so a run naming no TypeScript relation never
+   * resolves an entry.
+   */
+  readonly declaredConfigs: (roots: ReadonlyArray<{ readonly id: string; readonly path: string }>) => readonly DeclaredTsconfig[];
   /** One parse job: the run's parse dispatcher's `tsconfig`. */
   readonly parse: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
   /** Whether the disk holding a root folds case; the one probe (`foldsCase` of utils) when absent. A test passes a fixed rule. */
@@ -721,7 +728,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
   });
   const { tsconfig, tsResolve } = await filingReduces(reduce, async () => {
     const parsed = tsconfigRuns
-      ? await resolveTsconfig({ ...tsconfigInputOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
+      ? await resolveTsconfig({ ...tsconfigInputOf(input), declaredConfigs: declaredConfigsOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
       : undefined;
     // After the tsconfig step, over its parsed configs; TypeScript loads on this thread only for what the store cannot serve.
     const resolved = parsed !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
@@ -789,6 +796,13 @@ function placeOf(at: Pick<RouteRow, 'root' | 'path'>): string {
 function tsconfigLimitsOf(input: DataStageInput): TsconfigTextLimits {
   const { inputBytes, outputRows, outputBytes, outputDepth } = input.extractor.limits ?? resolveParseLimits(undefined);
   return { inputBytes, outputRows, outputBytes, outputDepth };
+}
+
+/** @returns The project's declared configs, placed under the run's roots: asked once, only by a run of the tsconfig step */
+function declaredConfigsOf(input: DataStageInput): readonly DeclaredTsconfig[] {
+  const declared = tsconfigInputOf(input).declaredConfigs(input.projection.roots);
+  if (declared.length > 0) countWork('resolve.tsconfig.declared', declared.length);
+  return declared;
 }
 
 /**

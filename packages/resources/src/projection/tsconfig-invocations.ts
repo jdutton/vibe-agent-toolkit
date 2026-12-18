@@ -239,8 +239,30 @@ function resolveProject(written: string, packageDir: string, isFile: (project: s
   const base = packageDir === '.' ? [] : partsOf(packageDir);
   if (written === '') return { project: normalise([...base, TSCONFIG]), named: normalise([...base, TSCONFIG]), leaves: false };
   const project = normalise(absolute ? ['..'] : [...base, ...partsOf(written)]);
-  const named = isFile(project) ? project : normalise([project, TSCONFIG]);
-  return { project, named, leaves: absolute || leavesRootWithoutTypeScript(project) };
+  return { project, named: isFile(project) ? project : directoryConfig(project), leaves: absolute || leavesRootWithoutTypeScript(project) };
+}
+
+/** @returns The `tsconfig.json` a project directory holds */
+function directoryConfig(project: string): string {
+  return normalise([project, TSCONFIG]);
+}
+
+/**
+ * The config a `-p` project names, as tsc decides by what exists: a project that ends in `.json` or
+ * is git content is a file, anything else a directory holding `tsconfig.json` (`.` names the root's).
+ * The one rule for a script's `-p` argument and a `resources.typescript.configs` entry alike.
+ *
+ * @param project - A root-relative project, normalised (`.` for the root)
+ * @param isGitContent - Whether a root-relative path is git content
+ * @returns The root-relative config path
+ */
+export function configOfProject(project: string, isGitContent: (path: string) => boolean): string {
+  return isProjectFile(project, isGitContent) ? project : directoryConfig(project);
+}
+
+/** @returns Whether a `-p` project is a file rather than a directory */
+function isProjectFile(project: string, isGitContent: (path: string) => boolean): boolean {
+  return project.endsWith('.json') || isGitContent(project);
 }
 
 /** @returns The nearest `tsconfig.json` at or above `packageDir` that is git content, as tsc's `findConfigFile` walks */
@@ -301,7 +323,7 @@ function addCondition(context: Context, sink: Sink, code: TsconfigConditionRow['
 function projectsOfReading(reading: Reading, context: Context): Resolved[] | undefined {
   const { packageDir, isGitContent } = context;
   if (reading.kind === 'build') return reading.projects.map((written) => resolveProject(written, packageDir, (project) => project.endsWith('.json')));
-  if (reading.kind === 'project') return [resolveProject(reading.written, packageDir, (project) => project.endsWith('.json') || isGitContent(project))];
+  if (reading.kind === 'project') return [resolveProject(reading.written, packageDir, (project) => isProjectFile(project, isGitContent))];
   if (reading.kind === 'walk') {
     const found = nearestConfig(packageDir, isGitContent);
     return found === undefined ? undefined : [{ project: found, named: found, leaves: false }];

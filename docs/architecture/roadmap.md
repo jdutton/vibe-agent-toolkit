@@ -65,9 +65,10 @@ lets a project delete, and a guard that needs a later item's part waits for it:
 7. **Package entry points and extra configs.** Each workspace package's `exports` and `bin`
    entries resolved to files, a stored reduce per package and (conditions, `moduleResolution`)
    pair, computed only when named; a `bin` path into build output is mapped back to its source
-   through the output map. And a config list of extra tsconfig files to resolve (a build that runs
-   `tsc -p` outside a package script), each routed through `resolveAssetReference`; an entry
-   outside git content is refused with a named code. With the stored reduces already built, they let a project delete the
+   through the output map. The config list half is built: `resources.typescript.configs` names extra
+   tsconfig files to resolve (a build that runs `tsc -p` outside a package script), each a path
+   through `resolveAssetReference`, refused `TSCONFIG_DECLARED_OUTSIDE_ROOT` or
+   `TSCONFIG_DECLARED_MISSING` when it is under no root or not git content. With the stored reduces already built, they let a project delete the
    guards that also need package entry points or a build's own configs, starting with the check
    that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
@@ -192,8 +193,8 @@ the kind of rule it unblocks.
 - **A stage graph.** Its two-level case, a map parameter resolved from a relation no adopter
   map produces, is part of the map contract (item 8). What remains: maps, then derived relations, then
   reduces, where a derived relation's input set comes from a map (for example, which configs a build compiles, read off a map over build
-  files rather than a config list). What would bring it forward: a second case after the extra
-  config list (item 7).
+  files rather than a config list). What would bring it forward: a second case after
+  `resources.typescript.configs`, the declared tsconfig list.
 - **A map parameter from the built-in `ts__*` rows.** In the map contract (item 8), a
   relation-sourced parameter comes only from a relation that needs no parse of a file of any kind
   the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived

@@ -1906,7 +1906,7 @@ condition: to a query, that root has no package or dependency rows and one condi
 **tsconfig relations.** The tsconfig resolve step (`tsconfig_invocations`, `tsconfig_references`,
 `tsconfig_closure`, `tsconfig_configs`, `tsconfig_extends`, `tsconfig_files`, `tsconfig_paths`,
 `tsconfig_conditions`, `packages/resources/src/projection/tsconfig-step.ts`) parses the configs the
-`package.json` scripts invoke, and their `references` closure, with the TypeScript VAT vendors,
+`package.json` scripts invoke and those `resources.typescript.configs` declares, and their `references` closure, with the TypeScript VAT vendors,
 over git content only. Its **conditions** are rows of `tsconfig_conditions`; the relations still
 answer:
 
@@ -1920,7 +1920,7 @@ Its **refusals** refuse every `tsconfig_*` relation together (published as `INPU
 `RUN_INCOMPLETE` when a file was refused this run or the parse was stopped by a limit of the run or a worker that died, with the code leading the message). A file a
 config needs that is not routed refuses `DATA_REQUEST_UNROUTED` (above); one with no rows refuses
 with its own pair code. Each refusal names the file it is about (the config; the `package.json` for
-`TSCONFIG_INVOKED_OUTSIDE_ROOT`) and its remedy. A path is classified as outside the analysis root
+`TSCONFIG_INVOKED_OUTSIDE_ROOT`; the entry as written for `TSCONFIG_DECLARED_OUTSIDE_ROOT`) and its remedy. A path is classified as outside the analysis root
 from the paths TypeScript asked about, never from its diagnostic text. A run with no git answer is
 refused by the git snapshot's own code, never one of these, and `git_content` has no code of its
 own.
@@ -1932,6 +1932,8 @@ own.
 | `TSCONFIG_INPUTS_OUTSIDE_ROOT` | A demanded config's `files` or `include` reach a path outside the analysis root | As `TSCONFIG_EXTENDS_OUTSIDE_ROOT` |
 | `TSCONFIG_REFERENCE_OUTSIDE_ROOT` | A demanded config references a project outside the analysis root | As `TSCONFIG_EXTENDS_OUTSIDE_ROOT` |
 | `TSCONFIG_INVOKED_OUTSIDE_ROOT` | A script compiles a project (`-p`, or a build-mode positional) outside the analysis root | As `TSCONFIG_EXTENDS_OUTSIDE_ROOT` |
+| `TSCONFIG_DECLARED_OUTSIDE_ROOT` | A `resources.typescript.configs` entry is under no analysis root (only the root and the config file's directory are compared by real path; the rest of the entry as written). At the entry as written, in the step of the root holding the project config, after that root's `TSCONFIG_INVOKED_OUTSIDE_ROOT` and before anything is read; roots run in order, so the first root to refuse names the family's refusal | Move the config under the analysis root, or remove it from `resources.typescript.configs` |
+| `TSCONFIG_DECLARED_MISSING` | A `resources.typescript.configs` entry names a file that is not git content: absent, gitignored, under `node_modules` (a `node_modules` link included), or a case-only misspelling (on every volume, as for a `tsc -p` argument). The entry names its config as a `-p` argument does: a directory means its `tsconfig.json`. At that config's root-relative path, in the step of the root holding it, after that root's `TSCONFIG_DECLARED_OUTSIDE_ROOT` and before any `references` target is checked. A refusal, not a condition (unlike `TSCONFIG_INVOKED_MISSING`): a declaration is an explicit request | Commit the config, or fix the path |
 
 **Resolved import graph relations.** The TypeScript resolve step (`ts_import_targets`,
 `ts_program_files`, `ts_import_conditions`, `packages/resources/src/projection/ts-resolve-step.ts`)
