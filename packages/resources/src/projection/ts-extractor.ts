@@ -67,7 +67,7 @@ import type ts from '../vendor/typescript.cjs';
 import { loadVendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
 
 import type { RowSetExtraction } from './data-extractor.js';
-import { placedMessage, settleRows } from './data-row-rules.js';
+import { placedDefect, settleRows } from './data-row-rules.js';
 import { lineStarts } from './line-index.js';
 import { TsExportCollector } from './ts-export-rows.js';
 import { childScope, type ImportScope, TsImportCollector, type TsImportInternals } from './ts-import-rows.js';
@@ -264,7 +264,7 @@ export function extractTsRows(typescript: typeof ts, input: TsExtractInput, limi
   );
   const first = firstDefect(input.variant, parseDiagnosticsOf(sourceFile));
   if (first !== undefined) {
-    return { outcome: 'defect', code: 'TS_PARSE_ERROR', message: placedMessage(`TS${String(first.code)}`, first.start, lineStarts(input.text)) };
+    return placedDefect('TS_PARSE_ERROR', `TS${String(first.code)}`, first.start, lineStarts(input.text));
   }
 
   const starts = lineStarts(input.text);

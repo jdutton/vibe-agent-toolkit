@@ -393,6 +393,7 @@ export function crawlWholeTree(registry: ResourceRegistry, root: string, populat
     unreadable: 'refuse',
     ignoredRefusals: 'record',
     populationSource,
+    dataClaims: 'none',
   });
 }
 

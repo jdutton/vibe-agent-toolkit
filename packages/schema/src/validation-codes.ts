@@ -60,6 +60,60 @@ const entry = <K extends CodeKind>(
   anchor: string,
 ): CodeRegistryEntry & { kind: K } => ({ kind, defaultSeverity, description, fix, reference: `#${anchor}` });
 
+/** When a reason applies, and what fixes it. */
+interface UnvalidatedRemedy {
+  readonly when: string;
+  readonly fix: string;
+}
+
+/** The one fix for a claimed file that is never checked, whichever of its reasons applies. */
+const NEVER_CHECKED = 'it is never checked, so leave it out of the collection with its include or exclude';
+
+/**
+ * Why a claimed data file is `DATA_SCHEMA_UNVALIDATED`, by the reason's kind, and what fixes each:
+ * the one source of that code's fix line and of the reason kinds the resources package reports
+ * (its reason union is held equal to these keys).
+ */
+const DATA_SCHEMA_UNVALIDATED_REMEDIES = {
+  defective: { when: 'a defective file', fix: 'fix the file' },
+  'duplicate-key': { when: 'a repeated YAML key', fix: 'remove the repeat' },
+  'indistinct-keys': {
+    when: 'two keys VAT cannot tell apart (keys YAML holds apart that share their text, such as "1" and 1)',
+    fix: 'rename one of them',
+  },
+  refused: { when: 'a refused file', fix: 'by what its message names: after a time limit, a worker that died or a file that changed under the run, run again (one refused at the time limit on every run is too large or intricate to parse in time, so make it smaller or simpler); past a heap or stack cap, make the file smaller or simpler; past the bytes of rows a run with the projection store off may hold, run with the store on' },
+  unreadable: { when: 'a file the run could not admit', fix: 'fix what its own finding names, then run again' },
+  excluded: { when: 'a file resources.extractors.data.exclude routes away', fix: 'take it out of that list to have it checked' },
+  symlink: { when: 'a symbolic link', fix: 'replace it with the file it points to' },
+  credentials: { when: 'a credentials file', fix: NEVER_CHECKED },
+  allowlist: { when: 'a key-allowlist file (.npmrc, .yarnrc.yml)', fix: NEVER_CHECKED },
+  'no-parser': { when: 'a file with no parser yet (.jsonl, .ndjson)', fix: NEVER_CHECKED },
+} as const satisfies Readonly<Record<string, UnvalidatedRemedy>>;
+
+/** A reason a claimed data file is `DATA_SCHEMA_UNVALIDATED`. */
+export type DataSchemaUnvalidatedKind = keyof typeof DATA_SCHEMA_UNVALIDATED_REMEDIES;
+
+/**
+ * `DATA_SCHEMA_UNVALIDATED`'s fix line: each remedy once, after every reason it fixes, in table order.
+ *
+ * @returns The fix line
+ */
+function unvalidatedFix(): string {
+  const whensByFix = new Map<string, string[]>();
+  for (const { when, fix } of Object.values<UnvalidatedRemedy>(DATA_SCHEMA_UNVALIDATED_REMEDIES)) {
+    const whens = whensByFix.get(fix) ?? [];
+    whens.push(when);
+    whensByFix.set(fix, whens);
+  }
+  const clauses = [...whensByFix].map(([fix, whens]) => `for ${listInWords(whens)}, ${fix}`);
+  return `By the reason the message names: ${clauses.join('; ')}.`;
+}
+
+/** Items in words: `a`, `a or b`, `a, b or c`. */
+function listInWords(items: readonly string[]): string {
+  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`;
+}
+
 export const CODE_REGISTRY = {
   LINK_OUTSIDE_PROJECT: entry(
     'finding',
@@ -814,6 +868,20 @@ export const CODE_REGISTRY = {
     'Make the frontmatter conform to the schema.',
     'frontmatter_schema_error',
   ),
+  DATA_SCHEMA_ERROR: entry(
+    'finding',
+    'error',
+    "A claimed data file's document failed the collection's dataSchema, or the schema (or a $ref in its closure) failed to load or compile.",
+    'Make the file conform, or fix the schema the message names.',
+    'data_schema_error',
+  ),
+  DATA_SCHEMA_UNVALIDATED: entry(
+    'finding',
+    'error',
+    'A claimed data file has no value to validate against the collection dataSchema, so it was not checked. Never a pass.',
+    unvalidatedFix(),
+    'data_schema_unvalidated',
+  ),
   FRONTMATTER_LINK_BROKEN: entry(
     'finding',
     'error',
@@ -969,6 +1037,16 @@ export const CODE_REGISTRY = {
     'data_include_glob_inert',
   ),
 
+  // A collection with `dataSchema` whose `include` globs claim no data file in
+  // the run's population: the schema validates nothing.
+  DATA_SCHEMA_INERT: entry(
+    'finding',
+    'warning',
+    'A collection with dataSchema claims no data file in the run: its include globs match no .json, .jsonc, .yaml, .yml, .jsonl, .ndjson or .npmrc file inside the project and outside resources.exclude, so the schema validates nothing.',
+    "Correct the collection's include/exclude, or remove dataSchema.",
+    'data_schema_inert',
+  ),
+
   // Projection path — a file of a named credentials kind (`.netrc`, `.env` and the
   // rest) a data glob matched and the built-in rule refused, so its secrets
   // never reach the projection store CI caches. `warning`: the rule decided and
@@ -977,7 +1055,7 @@ export const CODE_REGISTRY = {
   DATA_CREDENTIAL_FILE_NOT_ROUTED: entry(
     'finding',
     'warning',
-    'A resources.extractors.data glob matches a file of a named credentials kind (the closed list in docs/validation-codes.md: .netrc, .env, .docker/config.json, a GitHub CLI hosts file, cloud and registry credentials, a file under .ssh, a service-account or client-secret JSON, and the like), and the data instance never stores one, whatever glob matches it: its rows would live in the projection store under the cache root, which CI caches. The rule is built in. A data__* statement about the file answers zero rows. The list is not a guarantee: a secret in a file under any other name is routed like any ordinary file. An .npmrc and a .yarnrc.yml are not refused: each is read through a key allowlist that drops every auth key.',
+    'A resources.extractors.data glob, or a collection dataSchema claim, matches a file of a named credentials kind (the closed list in docs/validation-codes.md: .netrc, .env, .docker/config.json, a GitHub CLI hosts file, cloud and registry credentials, a file under .ssh, a service-account or client-secret JSON, and the like), and the data instance never stores one, whatever glob matches it: its rows would live in the projection store under the cache root, which CI caches. The rule is built in. A data__* statement about the file answers zero rows. The list is not a guarantee: a secret in a file under any other name is routed like any ordinary file. An .npmrc and a .yarnrc.yml are not refused: each is read through a key allowlist that drops every auth key.',
     'Read the setting from a file that holds no secret. To silence the warning for one path, route it away with resources.extractors.data.exclude, or waive it with resources.validation.allow.DATA_CREDENTIAL_FILE_NOT_ROUTED. Names such as auth.json and credentials.json match at any depth, so an unrelated file (an i18n locales/en/auth.json) is refused too and neither allow nor exclude routes it: rename the file to read it as data.',
     'data_credential_file_not_routed',
   ),

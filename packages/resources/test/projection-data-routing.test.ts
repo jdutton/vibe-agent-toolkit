@@ -12,9 +12,11 @@
 import { resolveFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { describe, expect, it } from 'vitest';
 
-import { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRouteFor, dataRoutingFor, routingEmptiness } from '../src/projection/router.js';
+import { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRouteDecision, dataRouteFor, type DataRouting, dataRoutingFor, routingEmptiness } from '../src/projection/router.js';
 import { ProjectConfigSchema, type ProjectConfig } from '../src/schemas/project-config.js';
 import { DATA_INSTANCE } from '../src/schemas/projection-data.js';
+
+import { claimingRouting } from './helpers/claiming-routing.js';
 
 /** A config whose `resources.extractors.data` is exactly `data`. */
 function configWith(data: Record<string, unknown>): ProjectConfig {
@@ -190,6 +192,27 @@ describe('dataRouteFor: patterns are anchored at the project root and see dot di
   });
 });
 
+describe('dataRouteDecision: a collection declaring a dataSchema routes the files it claims', () => {
+  it.each([
+    ['config/a.json', undefined, { variant: 'json' }],
+    ['other/a.json', undefined, { unrouted: 'unrouted' }],
+    ['config/a.json', { jsonc: ['config/**'] }, { variant: 'jsonc' }],
+    ['config/a.json', { exclude: ['config/**'] }, { unrouted: 'excluded' }],
+    ['config/credentials.json', undefined, { unrouted: 'credentials' }],
+    ['config/.npmrc', undefined, { variant: 'ini' }],
+    ['config/.yarnrc.yml', undefined, { variant: 'yarnrc' }],
+    ['config/a.jsonl', undefined, { unrouted: 'no-parser', extension: '.jsonl' }],
+    ['other/a.jsonl', undefined, { unrouted: 'unrouted' }],
+    ['config/a.toml', undefined, { unrouted: 'unrouted' }],
+  ] as const)('%s under extractors.data %j -> %j', (path, data, expected) => {
+    expect(dataRouteDecision(path, claimingRouting({ data }))).toEqual(expected);
+  });
+
+  it('names the announced extension lower-cased', () => {
+    expect(dataRouteDecision('config/A.NDJSON', claimingRouting())).toEqual({ unrouted: 'no-parser', extension: '.ndjson' });
+  });
+});
+
 describe('dataRoutingFor: declared and allowEmpty', () => {
   it('no config, or a config without extractors, is undeclared and not allowed empty', () => {
     expect(dataRoutingFor(undefined)).toMatchObject({ declared: false, allowEmpty: false });
@@ -350,6 +373,21 @@ describe('dataCredentialFileFindings: a credentials file a glob would route is a
 
   it('names nothing the project excludes itself', () => {
     expect(findingsOf({ include: ['**/*.json'], jsonc: ['**/.env'], exclude: ['**/.env', '**/.docker/**'] })).toEqual([]);
+  });
+  it('names a credentials file a collection\'s dataSchema claim would route, naming the claim', () => {
+    const realizations = ['config/credentials.json', 'config/app.json'].map((path) => ({ path, contentState: 'keyed' as const }));
+    const findings = dataCredentialFileFindings(realizations, claimingRouting());
+    expect(findings.map(({ code, location }) => ({ code, location }))).toEqual([{ code: 'DATA_CREDENTIAL_FILE_NOT_ROUTED', location: 'config/credentials.json' }]);
+    expect(findings[0]?.message).toContain('collection dataSchema claim');
+  });
+
+  it('asks the claims only of a path the credentials list names', () => {
+    const asked: string[] = [];
+    const base = claimingRouting();
+    const routing: DataRouting = { ...base, claims: { ...base.claims, claimsOf: (path) => { asked.push(path); return base.claims.claimsOf(path); } } };
+    const realizations = ['config/credentials.json', 'config/app.json', 'notes/a.yml'].map((path) => ({ path, contentState: 'keyed' as const }));
+    dataCredentialFileFindings(realizations, routing);
+    expect(asked).toEqual(['config/credentials.json']);
   });
 });
 

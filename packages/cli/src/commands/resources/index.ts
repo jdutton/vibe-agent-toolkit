@@ -756,7 +756,9 @@ Examples:
       'after',
       `
 Description:
-  Validates links and anchors in markdown files.
+  Validates links and anchors in markdown files, frontmatter against a
+  collection's frontmatterSchema, and each data file a collection's
+  dataSchema claims against that schema.
 
 Path Argument Behavior:
 
@@ -771,7 +773,8 @@ Path Argument Behavior:
     • Uses vibe-agent-toolkit.config.yaml to determine files to scan
     • Applies include AND exclude patterns from config
     • SHOWS collection statistics and per-collection validation rules
-    • Validates frontmatter against collection-specific schemas (if configured)
+    • Validates frontmatter and claimed data files against collection-specific
+      schemas (frontmatterSchema, dataSchema; if configured)
     • Use for: Full project validation with collection-aware rules
 
   Collections apply in both modes — membership is decided per file against the

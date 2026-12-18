@@ -37,9 +37,9 @@ vi.mock('../src/schema-loader.js', async (importOriginal) => {
   const actual = await importOriginal<typeof SchemaLoader>();
   return {
     ...actual,
-    loadSchema: vi.fn((...args: Parameters<typeof actual.loadSchema>) => {
+    tryLoadSchema: vi.fn((...args: Parameters<typeof actual.tryLoadSchema>) => {
       if (loadFailure.error) throw loadFailure.error;
-      return actual.loadSchema(...args);
+      return actual.tryLoadSchema(...args);
     }),
   };
 });

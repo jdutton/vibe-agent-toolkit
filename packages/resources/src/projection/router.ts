@@ -28,8 +28,9 @@ import type { DataVariant } from '../schemas/projection-data.js';
 import type { ResourceRealizationRow } from '../schemas/projection-resources.js';
 import type { TsVariant } from '../schemas/projection-ts.js';
 
+import { dataClaimsFor, type DataClaims } from './data-claims.js';
 import { credentialFileOf } from './data-credential-files.js';
-import { DEFAULT_DATA_ROUTE_GLOBS } from './data-default-routes.js';
+import { DATA_VARIANT_BY_EXTENSION, DEFAULT_DATA_ROUTE_GLOBS, dataExtensionOf } from './data-default-routes.js';
 import { canonicalJson } from './digest.js';
 import { relativize } from './root-relative-path.js';
 import type { RowSetInstance } from './row-set-table-registry.js';
@@ -236,21 +237,13 @@ const IN_NODE_MODULES: PathMatcher = compileGlobs(['**/node_modules/**']);
 const DEFAULT_DATA_ROUTES: ReadonlyArray<{ readonly matches: PathMatcher; readonly variant: DataVariant }> = DEFAULT_DATA_ROUTE_GLOBS
   .map(({ globs, variant }) => ({ matches: compileGlobs(globs), variant }));
 
-/** The variant an `include`d path takes from its extension, matched case-insensitively. */
-const VARIANT_BY_EXTENSION: ReadonlyMap<string, DataVariant> = new Map([
-  ['.json', 'json'],
-  ['.jsonc', 'jsonc'],
-  ['.yaml', 'yaml'],
-  ['.yml', 'yaml'],
-]);
-
 /** `a`, `a or b`, `a, b or c`: a list as a sentence spells it. */
 function spokenList(items: readonly string[]): string {
   return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`;
 }
 
-/** The extensions `include` routes, for a message: spelled from {@link VARIANT_BY_EXTENSION}, never by hand. */
-const INCLUDED_EXTENSIONS = spokenList([...VARIANT_BY_EXTENSION.keys()]);
+/** The extensions `include` routes, for a message: spelled from {@link DATA_VARIANT_BY_EXTENSION}, never by hand. */
+const INCLUDED_EXTENSIONS = spokenList([...DATA_VARIANT_BY_EXTENSION.keys()]);
 
 /**
  * The `data` instance's static routing for one project config, its globs compiled once. Build it
@@ -269,10 +262,18 @@ export interface DataRouting {
   readonly include: PathMatcher;
   /** Each `include` glob with its own matcher, so one that routes nothing can be named. */
   readonly includeGlobs: ReadonlyArray<{ readonly glob: string; readonly matches: PathMatcher }>;
+  /** The collections declaring `validation.dataSchema`: a path one claims is routed by its extension. */
+  readonly claims: DataClaims;
 }
 
-/** The one constructor of a data routing from a project config. Pure: no file system, no process state. */
-export function dataRoutingFor(config: ProjectConfig | undefined): DataRouting {
+/**
+ * The one constructor of a data routing from a project config. Pure: no file system, no process state.
+ *
+ * @param config - The project config
+ * @param claims - The config's claims when the caller already compiled them (the registry asks for
+ *   claims alone first), so the decider is compiled once per holder
+ */
+export function dataRoutingFor(config: ProjectConfig | undefined, claims: DataClaims = dataClaimsFor(config?.resources)): DataRouting {
   const data = config?.resources?.extractors?.data;
   return {
     declared: data !== undefined,
@@ -281,13 +282,14 @@ export function dataRoutingFor(config: ProjectConfig | undefined): DataRouting {
     jsonc: compileGlobs(data?.jsonc),
     include: compileGlobs(data?.include),
     includeGlobs: (data?.include ?? []).map((glob) => ({ glob, matches: compileGlobs([glob]) })),
+    claims,
   };
 }
 
-/** The variant an `include`d path takes from its extension, or undefined for any other extension. */
+/** The variant an `include`d or claimed path takes from its extension, or undefined for any other extension. */
 function variantByExtension(relativePath: string): DataVariant | undefined {
-  const dot = relativePath.lastIndexOf('.');
-  return dot > relativePath.lastIndexOf('/') ? VARIANT_BY_EXTENSION.get(relativePath.slice(dot).toLowerCase()) : undefined;
+  const extension = dataExtensionOf(relativePath);
+  return extension !== undefined && 'variant' in extension ? extension.variant : undefined;
 }
 
 /**
@@ -296,7 +298,9 @@ function variantByExtension(relativePath: string): DataVariant | undefined {
  * glob makes it `jsonc`, a default's path included (`jsonc: ['**\/*.json']` reads every
  * `package.json` as `jsonc`, and a `json` declared read of it answers from that row set); else a
  * default names its variant ({@link DEFAULT_DATA_ROUTES}, in order); else an `include` glob routes it by extension
- * ({@link VARIANT_BY_EXTENSION}, case-insensitive; any other extension is not routed).
+ * ({@link DATA_VARIANT_BY_EXTENSION}, case-insensitive; any other extension is not routed); else a
+ * collection declaring `validation.dataSchema` that claims it ({@link DataRouting.claims}) routes it by
+ * extension the same way, and a claimed line-delimited file no parser reads yet is not routed.
  * `**\/node_modules/**` is never routed. A credentials file the globs route is then decided by the
  * built-in rule no glob overrides (`data-credential-files.ts`, which owns each kind's stance): a
  * `.yarnrc.yml` is variant `yarnrc`, read through its key allowlist, and every other kind is not routed. Pure: a function of the path
@@ -315,9 +319,11 @@ type DataRouteDecision =
   | { readonly variant: DataVariant }
   /**
    * `excluded`: an `exclude` glob matches it. `unrouted`: no rule routes it (`**\/node_modules/**`
-   * included). `credentials`: a glob routes it, and the credentials rule refuses it.
+   * included). `credentials`: a glob or a claim routes it, and the credentials rule refuses it.
    */
-  | { readonly unrouted: 'excluded' | 'unrouted' | 'credentials' };
+  | { readonly unrouted: 'excluded' | 'unrouted' | 'credentials' }
+  /** A collection claims it, and its extension (lower-cased) is announced but no parser reads it yet. */
+  | { readonly unrouted: 'no-parser'; readonly extension: string };
 
 /** The one routing decision behind {@link dataRouteFor}, with why a path is not routed. Pure. */
 export function dataRouteDecision(relativePath: string, routing: DataRouting): DataRouteDecision {
@@ -325,9 +331,10 @@ export function dataRouteDecision(relativePath: string, routing: DataRouting): D
   if (routing.exclude(relativePath)) return { unrouted: 'excluded' };
   const credential = credentialFileOf(relativePath);
   if (credential?.stance === 'ini') return { variant: 'ini' };
-  const variant = globVariantFor(relativePath, routing);
-  if (variant === undefined) return { unrouted: 'unrouted' };
-  if (credential === undefined) return { variant };
+  const globVariant = globVariantFor(relativePath, routing);
+  const routed = globVariant === undefined ? claimedRouteFor(relativePath, routing) : { variant: globVariant };
+  if (!('variant' in routed)) return routed;
+  if (credential === undefined) return routed;
   return credential.stance === 'yarnrc' ? { variant: 'yarnrc' } : { unrouted: 'credentials' };
 }
 
@@ -337,6 +344,16 @@ function globVariantFor(relativePath: string, routing: DataRouting): DataVariant
   const byDefault = DEFAULT_DATA_ROUTES.find((route) => route.matches(relativePath));
   if (byDefault !== undefined) return byDefault.variant;
   return routing.include(relativePath) ? variantByExtension(relativePath) : undefined;
+}
+
+/**
+ * How a claim routes a path no glob routes: by its extension's variant; a line-delimited extension
+ * no parser reads yet is `no-parser`; an unclaimed path is `unrouted`.
+ */
+function claimedRouteFor(relativePath: string, routing: DataRouting): DataRouteDecision {
+  const extension = routing.claims.claimsOf(relativePath).length > 0 ? dataExtensionOf(relativePath) : undefined;
+  if (extension === undefined) return { unrouted: 'unrouted' };
+  return 'variant' in extension ? { variant: extension.variant } : { unrouted: 'no-parser', extension: extension.announced };
 }
 
 /** What the emptiness rule reads of any instance's routing. */
@@ -367,7 +384,7 @@ const DATA_INCLUDE_GLOB_INERT_CODE = 'DATA_INCLUDE_GLOB_INERT' satisfies IssueCo
 /**
  * One `DATA_INCLUDE_GLOB_INERT` finding per `include` glob that matches no path
  * outside `**\/node_modules/**` in the extent with an extension
- * {@link VARIANT_BY_EXTENSION} routes (a typo, or a glob for another extension, which
+ * {@link DATA_VARIANT_BY_EXTENSION} routes (a typo, or a glob for another extension, which
  * `include` never routes), so the glob is never ignored without a word. A finding rather than a
  * refusal: the other routed files still answer, and a refusal of every `data__*` statement would
  * make a tree that legitimately lacks one routed file unqueryable. `allowEmpty: true` excuses it. A
@@ -435,8 +452,8 @@ export function tsRouteDecision(relativePath: string, routing: TsRouting): TsRou
 const DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE = 'DATA_CREDENTIAL_FILE_NOT_ROUTED' satisfies IssueCode;
 
 /**
- * One `DATA_CREDENTIAL_FILE_NOT_ROUTED` finding per realized credentials file a glob would have
- * routed and the built-in rule refuses (`data-credential-files.ts`), so a check author learns why a
+ * One `DATA_CREDENTIAL_FILE_NOT_ROUTED` finding per realized credentials file a glob or a
+ * collection's `dataSchema` claim would have routed and the built-in rule refuses (`data-credential-files.ts`), so a check author learns why a
  * `data__*` statement about it answers zero rows. Only the path is named; nothing of the file is
  * read. A path the project's own `exclude` removes is not named: the project already decided it.
  * Pure.
@@ -454,7 +471,7 @@ export function dataCredentialFileFindings(
     return [createRegistryIssue(
       DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE,
       `"${path}" is a credentials file (${credential.what}), so the data instance never stores it, whatever`
-        + ' resources.extractors.data glob matches it: its rows would be kept in the projection store under the cache root,'
+        + ' resources.extractors.data glob or collection dataSchema claim matches it: its rows would be kept in the projection store under the cache root,'
         + ' which CI caches. The rule is built in, and a data__* statement about this file answers zero rows. Read the'
         + ' setting from a file that holds no secret, or route it away with resources.extractors.data.exclude, or waive'
         + ' this one path under resources.validation.allow.DATA_CREDENTIAL_FILE_NOT_ROUTED to silence this warning.',
@@ -463,7 +480,12 @@ export function dataCredentialFileFindings(
   });
 }
 
-/** Whether a glob would route a path that the built-in credentials rule then refuses. */
+/**
+ * Whether a glob or a claim would route a path that the built-in credentials rule then refuses. The
+ * credentials list is asked first: only a path it names is put to the routing (and its claims).
+ */
 function isRefusedCredentialFile(path: string, routing: DataRouting): boolean {
-  return credentialFileOf(path)?.stance === 'refuse' && !IN_NODE_MODULES(path) && !routing.exclude(path) && globVariantFor(path, routing) !== undefined;
+  if (credentialFileOf(path) === undefined) return false;
+  const decision = dataRouteDecision(path, routing);
+  return 'unrouted' in decision && decision.unrouted === 'credentials';
 }

@@ -64,7 +64,8 @@ import {
   type LoneSurrogate,
   loneSurrogateDefect,
   memberOrder,
-  placedMessage,
+  placedDefect,
+  type PlacedDefect,
   pushNodeConditions,
   settleRows,
 } from './data-row-rules.js';
@@ -124,7 +125,7 @@ export type RowSetExtraction<Rows, Code extends string> =
     /** The bytes of the rows' JSON, as `outputBytes` counted them: what the row-set stage batches its store writes by. */
     readonly bytes: number;
   }
-  | { readonly outcome: 'defect'; readonly code: Code; readonly message: string }
+  | PlacedDefect<Code>
   | { readonly outcome: 'breach'; readonly limit: OutputLimitName; readonly found: number };
 
 /** What one data extraction answers ({@link RowSetExtraction}). */
@@ -187,7 +188,7 @@ function extractJsonRows(input: DataExtractInput & { readonly variant: JsonVaria
   const root = jsonc.parseTree(input.text, errors, PARSE_OPTIONS[input.variant]);
   const [first] = errors;
   if (first !== undefined || root === undefined) {
-    return { outcome: 'defect', code: 'DATA_PARSE_ERROR', message: parseErrorMessage(first, input.text.length, lines) };
+    return parseErrorDefect(first, input.text.length, lines);
   }
 
   const walked = walk(root, input.text, lines);
@@ -208,7 +209,7 @@ function extractJsonRows(input: DataExtractInput & { readonly variant: JsonVaria
  */
 export type JsonDepthGate =
   | { readonly outcome: 'depth'; readonly depth: number }
-  | { readonly outcome: 'defect'; readonly code: 'DATA_PARSE_ERROR'; readonly message: string }
+  | PlacedDefect<'DATA_PARSE_ERROR'>
   | { readonly outcome: 'breach'; readonly limit: OutputLimitName; readonly found: number };
 
 /**
@@ -225,8 +226,7 @@ export type JsonDepthGate =
 export function gateJsonDepth(text: string, limits: Pick<ParseLimits, OutputLimitName>, lines?: readonly number[]): JsonDepthGate {
   const scan = scanStructure(text);
   if (typeof scan !== 'number') {
-    const message = placedMessage(jsonc.printParseErrorCode(scan.error), scan.offset, lines ?? lineStarts(text));
-    return { outcome: 'defect', code: 'DATA_PARSE_ERROR', message };
+    return placedDefect('DATA_PARSE_ERROR', jsonc.printParseErrorCode(scan.error), scan.offset, lines ?? lineStarts(text));
   }
   // The one cap rule, applied to the depth alone before anything recurses.
   const deep = factsOutputBreach({}, limits, { rows: 0, bytes: 0, depth: scan });
@@ -291,9 +291,9 @@ function scanStructure(text: string): number | StructureError {
  * @param starts - {@link lineStarts} of the text
  * @returns The `DATA_PARSE_ERROR` message: the error's code name and where it is
  */
-function parseErrorMessage(error: JsoncParser.ParseError | undefined, length: number, starts: readonly number[]): string {
+function parseErrorDefect(error: JsoncParser.ParseError | undefined, length: number, starts: readonly number[]): PlacedDefect<'DATA_PARSE_ERROR'> {
   const name = error === undefined ? 'ValueExpected' : jsonc.printParseErrorCode(error.error);
-  return placedMessage(name, error?.offset ?? length, starts);
+  return placedDefect('DATA_PARSE_ERROR', name, error?.offset ?? length, starts);
 }
 
 /** A value node waiting to be numbered, with what its parent decided about it. */
@@ -351,7 +351,7 @@ function walk(
     if (lone !== undefined) return { lone };
     const row = nodeRow(pending, nodes.length, text, starts);
     nodes.push(row);
-    pushNodeConditions(conditions, row, { repeatIn: pending.repeatIn, nonStringKey: false });
+    pushNodeConditions(conditions, row, { repeatIn: pending.repeatIn, nonStringKey: false, yamlDuplicateKey: false });
     const children = childrenOf(pending, row.ordinal);
     for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index] as PendingNode);
   }

@@ -101,3 +101,17 @@ describe('which routed files a run reports', () => {
     expect(result.defects.map((entry) => entry.path)).toStrictEqual([MEMBER, 'tsconfig.json']);
   });
 });
+
+describe('a routed file no root reads, with no rows', () => {
+  // The remedy is chosen by cause, never by the pair's state: a parse that runs out of heap or stack
+  // is `refused`, yet a rerun on this machine reaches the same cap, so it is never told only to run again.
+  it.each<[string, string, RegExp]>([
+    ['stopped by heapMb', '{"heapMb": 1}', /^its parse runs out of heap or stack on it on this machine: make the file smaller or simpler, or route it away/u],
+    ['stopped by stackMb', '{"stackMb": 1}', /^its parse runs out of heap or stack on it on this machine: make the file smaller or simpler, or route it away/u],
+    ['stopped by the time cap', '{"timeMs": 1}', /^run again, after stopping whatever is writing the file/u],
+    ['malformed', '{', /^fix the file, or route it away/u],
+  ])('%s: its cause names the remedy', async (_name, text, remedy) => {
+    const result = staged(await stage([{ path: MEMBER, text }], { demand: WORKSPACE_AND_NODES, extractor: FAILING }));
+    expect(result.defects.map((entry) => entry.remedy)).toStrictEqual([expect.stringMatching(remedy)]);
+  });
+});

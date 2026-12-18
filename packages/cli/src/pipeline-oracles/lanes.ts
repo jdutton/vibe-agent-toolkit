@@ -23,7 +23,7 @@
  */
 
 import { crawlSkillLinkRegistry } from '@vibe-agent-toolkit/claude-marketplace';
-import { DEFAULT_RESOURCE_EXCLUDE, DEFAULT_RESOURCE_INCLUDE, type ResourceRegistry } from '@vibe-agent-toolkit/resources';
+import { dataClaimsFor, DEFAULT_RESOURCE_EXCLUDE, DEFAULT_RESOURCE_INCLUDE, type ResourceRegistry } from '@vibe-agent-toolkit/resources';
 import type { CrawlOptions, UnreadablePolicy } from '@vibe-agent-toolkit/utils/crawl';
 
 import { withAuditRun } from '../commands/audit.js';
@@ -40,6 +40,9 @@ const MARKDOWN_ONLY: readonly string[] = ['**/*.md'];
 /** Markdown + HTML, the set the two config-agnostic wide lanes use. */
 const MARKDOWN_AND_HTML: readonly string[] = ['**/*.md', '**/*.html', '**/*.htm'];
 
+/** The claim restatement of a lane that never admits a claimed file: the skill registries and inventory do not. */
+const ADMITS_NO_CLAIM = (): undefined => undefined;
+
 /** One enumerating lane: how it crawls, and who really does it. */
 export interface LaneDefinition {
   id: LaneId;
@@ -55,6 +58,13 @@ export interface LaneDefinition {
    * where a measurement must refuse — so each capture supplies its own.
    */
   crawlOptions: (projectRoot: string) => Omit<CrawlOptions, 'unreadable'>;
+  /**
+   * Restatement of the files this lane admits by a collection's `validation.dataSchema` claim
+   * beside {@link crawlOptions}' globs: whether a corpus-relative path is claimed, or `undefined`
+   * when the lane admits no claim over this corpus ({@link ADMITS_NO_CLAIM} for a lane that never
+   * admits one). Required, so a lane that starts admitting claims cannot leave its restatement out.
+   */
+  claimedBy: (projectRoot: string) => ((rootRelativePath: string) => boolean) | undefined;
   /**
    * The production builder. Called as-is; never reimplemented. Each call is one
    * run of its own (`withRunContext` rooted at the project), as the verb it
@@ -105,8 +115,14 @@ export const LANES: readonly LaneDefinition[] = Object.freeze([
         filesOnly: true,
       };
     },
+    // The verbs crawl the whole project with `dataClaims: 'project'`: the project's own claims.
+    claimedBy: (projectRoot) => {
+      const claims = dataClaimsFor(loadConfig(projectRoot, 'source')?.resources);
+      if (claims.declared.length === 0) return undefined;
+      return (path) => claims.claimsOf(path).length > 0;
+    },
     build: async (projectRoot) => {
-      const loaded = await withRunContext({ verb: 'resources scan', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) => loadResourcesWithConfig(undefined, run, createLogger()));
+      const loaded = await withRunContext({ verb: 'resources scan', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) => loadResourcesWithConfig(undefined, run, 'admit', createLogger()));
       return loaded.registry;
     },
   },
@@ -124,6 +140,7 @@ export const LANES: readonly LaneDefinition[] = Object.freeze([
     // The run `vat audit` opens, by its own opener (`withAuditRun`): no store, so every file keys
     // from disk and none is read from git. Only the crawl's ruling differs from the verb's, which
     // degrades: an oracle arm is a complete population or nothing, so it refuses.
+    claimedBy: ADMITS_NO_CLAIM,
     build: (projectRoot) => withAuditRun(projectRoot, (run) =>
       runSkillRegistries(run).forRoot(projectRoot, { outputs: [], unreadable: 'refuse' }),
     ),
@@ -139,6 +156,7 @@ export const LANES: readonly LaneDefinition[] = Object.freeze([
       absolute: true,
       filesOnly: true,
     }),
+    claimedBy: ADMITS_NO_CLAIM,
     build: (projectRoot) => withRunContext({ verb: 'skills build', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
       runSkillRegistries(run).packagingRegistry(projectRoot, []),
     ),
@@ -154,6 +172,7 @@ export const LANES: readonly LaneDefinition[] = Object.freeze([
       filesOnly: true,
       includeUntracked: true,
     }),
+    claimedBy: ADMITS_NO_CLAIM,
     build: (projectRoot) => crawlSkillLinkRegistry(projectRoot),
   },
   {
@@ -174,6 +193,7 @@ export const LANES: readonly LaneDefinition[] = Object.freeze([
     // learned to route parsing through the project's declared collection
     // `mimeType`s and this copy did not, so the oracle described a lane nobody
     // runs. Naming the builder is what makes that class of drift impossible.
+    claimedBy: ADMITS_NO_CLAIM,
     build: (projectRoot) => withRunContext({ verb: 'skills validate', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
       skillsValidateRegistries(run, projectRoot, loadConfig(projectRoot, 'source'))
         .forRoot(projectRoot, { unreadable: 'refuse', outputs: [] }),

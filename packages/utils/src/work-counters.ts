@@ -227,6 +227,9 @@ export const WORK_COUNTER_NAMES = [
   'rowSet.storeServed',
   'rowSet.refused',
   'rowSet.rows.decoded',
+  'dataSchema.claimed',
+  'dataSchema.extracted',
+  'dataSchema.validated',
 ] as const;
 
 /**

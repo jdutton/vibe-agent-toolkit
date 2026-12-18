@@ -365,15 +365,20 @@ interface NestedKey {
 interface FileFacts {
   readonly refs: readonly RefFact[];
   readonly nested: readonly NestedKey[];
+  /** The JSON Pointer of every schema in it that declares a truthy `$async`, which the loader refuses. */
+  readonly asyncAt: readonly string[];
 }
 
-/** Map one schema: every reference it holds and every key its nested `$id`s declare, `base` being in effect at its top. */
+/** Map one schema: every reference it holds, every key its nested `$id`s declare and every `$async` schema, `base` being in effect at its top. */
 function mapSchemaFile(resolver: UriResolver, schema: SchemaBody, base: string): FileFacts {
   const refs: RefFact[] = [];
   const nested: NestedKey[] = [];
+  const asyncAt: string[] = [];
   /** Each base a nested `$id` sets, to that `$id` as written (the first, when two set one base). */
   const written = new Map<string, string>();
   visitSchemas(resolver, schema, base, '', (node, at, pointer) => {
+    // Ajv reads `$async` as truthy, so any truthy value makes its validator return a Promise.
+    if ((node as { $async?: unknown }).$async) asyncAt.push(pointer);
     const id = declaredId(node);
     if (pointer !== '' && id !== undefined) {
       nested.push({ key: ajvKey(resolver, at), pointer });
@@ -383,7 +388,7 @@ function mapSchemaFile(resolver: UriResolver, schema: SchemaBody, base: string):
       if (REF_KEYWORDS.has(keyword) && typeof ref === 'string') refs.push({ ref, base: at, id: written.get(at) });
     }
   });
-  return { refs, nested };
+  return { refs, nested, asyncAt };
 }
 
 /** `schema` with every reference keyword dropped: what compiling one file alone, without the files it names, still checks. */
@@ -683,9 +688,23 @@ class ClosureCompile extends SchemaReader {
     return typeof declared === 'string' ? `'${declared}'` : 'draft-07, the default for a root that declares no $schema';
   }
 
-  /** Map `schema` and add it to the closure as one file. */
+  /**
+   * Map `schema` and add it to the closure as one file. Every file of every
+   * closure, in memory or read, enters here: the one place an `$async` schema is
+   * refused, since Ajv's validator for one returns a Promise that every
+   * synchronous caller would read as a pass.
+   */
   private enter(file: Omit<LoadingFile, 'facts' | 'aliases'>, base: string): LoadingFile {
-    const entered: LoadingFile = { ...file, aliases: [], facts: mapSchemaFile(this.uri, file.effective, base) };
+    const facts = mapSchemaFile(this.uri, file.effective, base);
+    const [asyncAt] = facts.asyncAt;
+    if (asyncAt !== undefined) {
+      throw this.fail(
+        'invalid',
+        { ...file.site, path: file.path },
+        `${file.shown} declares $async at '#${asyncAt}'; VAT validates synchronously and never compiles an $async schema`,
+      );
+    }
+    const entered: LoadingFile = { ...file, aliases: [], facts };
     this.files.push(entered);
     return entered;
   }
@@ -1148,6 +1167,30 @@ export function loadSchema(specifier: string, baseDir: string, options: SchemaCo
   const compile = new ClosureCompile(baseDir, options, rootSchema);
   const key = compile.admit(located, rootSite, { schema: rootSchema, shown: specifier }).uri ?? '';
   return compile.result(key, compile.compile(key));
+}
+
+/** A schema load as a value: the compiled schema, or the {@link SchemaLoadError} that stopped it. */
+export type LoadedSchema =
+  | { readonly ok: true; readonly compiled: CompiledSchema }
+  | { readonly ok: false; readonly error: SchemaLoadError };
+
+/**
+ * {@link loadSchema}, with a schema load failure answered as a value, so a caller reporting one
+ * finding per file the schema covers can hold the failure once. Only a {@link SchemaLoadError}
+ * becomes a value; anything else is rethrown.
+ *
+ * @param specifier - The configured reference
+ * @param baseDir - Absolute directory the specifier resolves against
+ * @param options - What to compile under
+ * @returns The compiled schema, or the load failure
+ */
+export function tryLoadSchema(specifier: string, baseDir: string, options: SchemaCompileOptions): LoadedSchema {
+  try {
+    return { ok: true, compiled: loadSchema(specifier, baseDir, options) };
+  } catch (error) {
+    if (isSchemaLoadError(error)) return { ok: false, error };
+    throw error;
+  }
 }
 
 /**

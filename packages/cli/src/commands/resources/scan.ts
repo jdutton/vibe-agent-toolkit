@@ -162,7 +162,7 @@ export async function scanCommand(
     // One run around the whole scan: the registry is the run's view, so nothing
     // of it is read after the run closes and releases its contents and parses.
     const report = await withRunContext({ verb: VERB, projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (run) => {
-      const { registry, config, population } = await loadResourcesWithConfig(pathArg, run, logger);
+      const { registry, config, population } = await loadResourcesWithConfig(pathArg, run, 'admit', logger);
       assertDeclaredCollection(config, options.collection);
 
       // Get all resources (filtered by collection if specified)
@@ -170,11 +170,11 @@ export async function scanCommand(
       const resources = collection === undefined
         ? registry.getAllResources()
         : registry.getAllResources().filter((r) => r.collections?.includes(collection) ?? false);
-      // Scoped to `--collection` by the collection's own patterns, as `resources
-      // validate` scopes them, and resolved through `resources.validation`.
+      // Scoped to `--collection` by the registry's membership of each path, as
+      // `resources validate` scopes them, and resolved through `resources.validation`.
       const notAdmittedLog = notAdmittedInScope(
         registry.getNotAdmitted(),
-        collection === undefined ? undefined : config?.resources?.collections?.[collection],
+        collection === undefined ? undefined : registry.collectionMembership(collection),
       );
       const notAdmitted = {
         count: notAdmittedCount(notAdmittedLog),

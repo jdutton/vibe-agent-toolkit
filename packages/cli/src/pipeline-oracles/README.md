@@ -209,6 +209,15 @@ reports disagreement as `restatementDrift`.
 claims to describe, and every snapshot it produced is a fiction. Fix the lane
 definition; do not regenerate the golden.**
 
+**A lane that admits data claims restates them too.** The `resources` lane's
+builder crawls as `vat resources validate` and `scan` do, admitting every file a
+collection's `validation.dataSchema` claims beside the `include` globs. Its
+`claimedBy` restates that with the one claim decider the registry asks, and the
+snapshot lists each claimed file after the glob-listed ones. The trap corpus
+declares no `dataSchema`, so its goldens are unchanged;
+`resources-validate-data-claims.integration.test.ts` holds a corpus that does to
+zero drift.
+
 ## The trap corpus
 
 `trap-corpus.ts` builds a small tree in which every file earns its place by

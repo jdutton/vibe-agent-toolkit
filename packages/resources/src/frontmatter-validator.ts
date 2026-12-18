@@ -18,6 +18,7 @@
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation } from '@vibe-agent-toolkit/utils';
 
+import { schemaErrorMessage, type SchemaErrorLike } from './schema-error-message.js';
 import { compileSchema, type CompiledSchema } from './schema-loader.js';
 import type { ValidationMode } from './schemas/project-config.js';
 import { locationRoot } from './utils.js';
@@ -157,44 +158,15 @@ export function validateFrontmatter(
  * @returns Formatted error message
  */
 function formatValidationError(
-  error: { instancePath: string; keyword: string; message?: string; params?: Record<string, unknown> },
+  error: SchemaErrorLike,
   frontmatter: Record<string, unknown>,
   mode: ValidationMode,
   schemaPath?: string
 ): string {
   const field = error.instancePath.replace(/^\//, '') || 'root';
   const fieldName = field === 'root' ? '(root)' : field;
-
-  // Get the actual invalid value
   const actualValue = field === 'root' ? frontmatter : getNestedValue(frontmatter, field);
-  const actualValueStr = actualValue === undefined ? 'undefined' : JSON.stringify(actualValue);
-
-  let message = `Frontmatter validation failed for '${fieldName}' (got: ${actualValueStr})`;
-
-  // Add context based on error type
-  if (error.keyword === 'enum' && error.params?.['allowedValues']) {
-    const allowed = (error.params['allowedValues'] as unknown[])
-      .map((v: unknown) => JSON.stringify(v))
-      .join(', ');
-    message += `. Expected one of: ${allowed}`;
-  } else if (error.keyword === 'pattern' && error.params?.['pattern']) {
-    // Convert to string directly in template to avoid SonarQube warning
-    message += `. Must match pattern: ${JSON.stringify(error.params['pattern'])}`;
-  } else if (error.keyword === 'type' && error.params?.['type']) {
-    // Convert to string directly in template to avoid SonarQube warning
-    message += `. Expected type: ${JSON.stringify(error.params['type'])}`;
-  } else if (error.keyword === 'required' && error.params?.['missingProperty']) {
-    // Convert to string directly in template to avoid SonarQube warning
-    message += `. Missing required property: ${JSON.stringify(error.params['missingProperty'])}`;
-  } else if (error.message) {
-    message += `. ${error.message}`;
-  }
-
-  // Add schema context to help users understand the requirement
-  const schemaContext = schemaPath ? ` (schema: ${schemaPath}, mode: ${mode})` : '';
-  message += schemaContext;
-
-  return message;
+  return schemaErrorMessage('Frontmatter', fieldName, { value: actualValue }, error, { mode, schemaPath });
 }
 
 /**

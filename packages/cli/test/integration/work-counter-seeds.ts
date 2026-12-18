@@ -32,6 +32,8 @@ import { NO_GIT_MEMBERS,
   ALL_BLOB_REQUEST,
   ALL_EXTENT_REQUEST,
   blobFactsReader,
+  type CollectionConfig,
+  type ProjectConfig,
   type BlobScopedRows,
   computeContentKey,
   createCollectionMimeResolver,
@@ -43,6 +45,7 @@ import { NO_GIT_MEMBERS,
   markVatCacheRoot,
   ParseDispatcher,
   parseContentCached,
+  ProjectConfigSchema,
   parseRoutingFor,
   type ParsePoolPolicy,
   type Projection,
@@ -54,8 +57,8 @@ import { NO_GIT_MEMBERS,
   withRunPopulation,
 } from '@vibe-agent-toolkit/resources';
 import { testContentKey, uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
-import { normalizedTmpdir, readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
-import { type GitObjectReaders, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { type GitObjectReaders, gitFindRoot, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
 import { createTempDir, removeTempDir, scratchTmpdirEnv } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, expect, vi } from 'vitest';
 
@@ -1030,6 +1033,133 @@ function changedTsconfigSeed(): Seed {
   };
 }
 
+/** The data schema every claiming seed's collections declare: an object with a `name`. */
+const SEED_DATA_SCHEMA = { path: 'schemas/data.json', text: '{"type": "object", "required": ["name"]}\n' } as const;
+
+/**
+ * The `fs.lstat`s one claimed file one directory below the root costs a crawl, the same five a
+ * document at that depth costs (a claim adds none): its directory and itself walked below the root
+ * by the population's realpath of it (its identity), the realization's own lstat of it, then its
+ * directory and itself walked again by the admission's followed stat. The second walk is not the
+ * first one repeated by the claim: the first runs inside the population's bracket, whose memo of
+ * each place's kind is gone by the time the registry admits the file. Every crawled file pays it,
+ * so sharing that memo is a crawl change of its own, not this seed's.
+ */
+const CLAIMED_FILE_LSTATS = 5;
+
+/** The `fs.lstat`s loading {@link SEED_DATA_SCHEMA} walks below the root: its directory and itself. */
+const SCHEMA_LSTATS = 2;
+
+/** A collection claiming the JSON files under `dir` for {@link SEED_DATA_SCHEMA}. */
+function claimingCollection(dir: string): CollectionConfig {
+  // An include entry with no glob character is a directory, so the files are named by pattern.
+  return { include: [`${dir}/**/*.json`], validation: { dataSchema: SEED_DATA_SCHEMA.path } };
+}
+
+/** A claiming seed's data file: an object with the `name` {@link SEED_DATA_SCHEMA} requires. */
+function claimedDataText(label: string, file: string): string {
+  return `{"name": "${label} ${file}"}\n`;
+}
+
+/** What a claiming seed builds, and what its act moves past the crawl's own work. */
+interface ClaimingSeedSpec {
+  /** Names the seed in its data files. */
+  readonly label: string;
+  /** The data files' root-relative paths. */
+  readonly dataFiles: readonly string[];
+  /** The project's collections. */
+  readonly collections: Readonly<Record<string, CollectionConfig>>;
+  /** Whether the act validates the crawled registry too. */
+  readonly validate: boolean;
+  /** The collection matchers the act compiles: one per declaring collection per claim-decider build. */
+  readonly matchersCompiled: number;
+  /** What validating moves beyond rereading the files: extractions and verdicts. */
+  readonly verdicts?: Partial<Record<WorkCounter, number>>;
+}
+
+/**
+ * Crawl `root` whole in a run of its own with no store, admitting every claimed file, and, when
+ * `validate`, validate the crawled registry: the seed's data files satisfy the schema, so the
+ * validation reports no data-schema finding.
+ *
+ * @param root - The tree
+ * @param config - The project config declaring `collections`
+ * @param collections - The project's collections
+ * @param validate - Whether to validate the crawled registry too
+ * @returns Nothing to report
+ */
+function crawlClaimed(root: string, config: ProjectConfig, collections: Readonly<Record<string, CollectionConfig>>, validate: boolean): Promise<ActResult> {
+  return withRunPopulation({
+    root,
+    outputs: [],
+    membersOf: NO_GIT_MEMBERS,
+    gitTracker: new GitTracker(root),
+    cacheOf: () => Promise.resolve(undefined),
+    questionCacheOf: () => Promise.resolve(undefined),
+    holdsStore: false,
+    collectionsFor: () => Promise.resolve(collections),
+    onHomeSettled: IGNORE_HOME_SETTLEMENT,
+  }, async (population) => {
+    const registry = ResourceRegistry.forRun(population, { baseDir: root, gitTracker: population.gitTracker, config });
+    await registry.crawl({ baseDir: root, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', populationSource: population.source, dataClaims: 'project' });
+    if (validate) {
+      const { issues } = await registry.validate({ skipGitIgnoreCheck: true });
+      expect(issues.filter((issue) => issue.code.startsWith('DATA_SCHEMA_'))).toEqual([]);
+    }
+    return undefined;
+  });
+}
+
+/**
+ * A whole-project crawl of a tree whose collections declare a `dataSchema`, in a run of its own with
+ * no store and every cache private to the seed, and, when `validate`, the crawled registry's
+ * validation. Each data file is admitted by its claim alone (no document matches), read, keyed and
+ * statted once; validating extracts it from that same read (the run's one read and key per file)
+ * and loads the schema.
+ *
+ * @param spec - The seed's tree, collections and act
+ * @returns The seed
+ */
+function claimingSeed(spec: ClaimingSeedSpec): Seed {
+  const { label, dataFiles, collections, validate } = spec;
+  const files: Record<string, string> = { [SEED_DATA_SCHEMA.path]: SEED_DATA_SCHEMA.text };
+  for (const file of dataFiles) files[file] = claimedDataText(label, file);
+  const bytes = dataFiles.reduce((total, file) => total + Buffer.byteLength(claimedDataText(label, file), 'utf8'), 0);
+  return {
+    prepare: (scope) => {
+      // The temp directory private to the seed first, so every cache below it starts empty.
+      const tmp = scratchTmpdirEnv('vat-work-seed-tmp-');
+      tmp.enter();
+      scope.defer(() => tmp.leave());
+      const root = scope.dir();
+      vi.stubEnv(VAT_CACHE_DIR_ENV, scope.dir());
+      markVatCacheRoot();
+      for (const [name, content] of Object.entries(files)) {
+        mkdirSyncReal(safePath.join(root, name.slice(0, name.lastIndexOf('/'))), { recursive: true });
+        writeFileSync(safePath.join(root, name), content, 'utf8');
+      }
+      // Find the (absent) repository above the root here, unmeasured: the walk probes `.git` up to
+      // the first directory this process already asked about, a count set by which seed ran first.
+      expect(gitFindRoot(root)).toBeNull();
+      const config = ProjectConfigSchema.parse({ resources: { collections } });
+      return () => crawlClaimed(root, config, collections, validate);
+    },
+    delta: {
+      'registry.built': 1,
+      'extent.derived': 1,
+      'registry.admitted': dataFiles.length,
+      'dataSchema.claimed': dataFiles.length,
+      'collection.matchers.compiled': spec.matchersCompiled,
+      'fs.stat': dataFiles.length,
+      'fs.lstat': CLAIMED_FILE_LSTATS * dataFiles.length + (validate ? SCHEMA_LSTATS : 0),
+      'content.read': dataFiles.length,
+      'content.hashed': dataFiles.length,
+      'content.hashedBytes': bytes,
+      ...spec.verdicts,
+    },
+  };
+}
+
 export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // A cold population: the one document, a git member, read once from git and
   // parsed (the crawl reads and hashes nothing), the extent derived and written to
@@ -1383,6 +1513,31 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     },
     delta: { 'collection.matchers.compiled': 2 },
   },
+  // A crawl of two data files one collection claims: each admitted by its claim alone, counted
+  // once. The collection's matcher is compiled for the population's narrowing, the registry's
+  // filter, data routing, and the registry's one claim decider, which decides each data file's
+  // collection membership and later its validation.
+  'dataSchema.claimed': claimingSeed({ label: 'claimed-seed', dataFiles: ['data/a.json', 'data/b.json'], collections: { data: claimingCollection('data') }, validate: false, matchersCompiled: 4 }),
+  // The same tree validated: each of the two claimed files extracted once and checked once. The
+  // validation asks the registry's claim decider the crawl already built: no matcher compiles again.
+  'dataSchema.extracted': claimingSeed({
+    label: 'extracted-seed',
+    dataFiles: ['data/a.json', 'data/b.json'],
+    collections: { data: claimingCollection('data') },
+    validate: true,
+    matchersCompiled: 4,
+    verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2 },
+  }),
+  // One data file two collections claim, validated: extracted once however many claims ask, and a
+  // verdict computed for each claim. Each of the two collections' matchers compiles as above.
+  'dataSchema.validated': claimingSeed({
+    label: 'validated-seed',
+    dataFiles: ['data/a.json'],
+    collections: { first: claimingCollection('data'), second: claimingCollection('data') },
+    validate: true,
+    matchersCompiled: 2 * 4,
+    verdicts: { 'dataSchema.extracted': 1, 'dataSchema.validated': 2 },
+  }),
 };
 
 /**

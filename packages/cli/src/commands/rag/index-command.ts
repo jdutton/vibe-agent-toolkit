@@ -170,7 +170,7 @@ export async function indexCommand(
     // run closes (`contentReadableAfterRun` refuses one that would); the registry view
     // does not leave it.
     const { allResources, notAdmittedLog, config, content } = await withRunContext({ verb: 'rag index', projectionStore: 'on-demand', root: crawlRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (run) => {
-      const loaded = await loadResourcesWithConfig(pathArg, run, logger);
+      const loaded = await loadResourcesWithConfig(pathArg, run, 'none', logger);
       // The declared population is the admitted one PLUS every file the crawl
       // enumerated and did not admit (unreadable, or its parse refused). Such a
       // file never reaches `indexResources`, so it is in none of the provider's

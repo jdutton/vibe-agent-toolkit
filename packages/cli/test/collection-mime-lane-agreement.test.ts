@@ -180,7 +180,7 @@ describe('the projection lane and ResourceRegistry agree about a declared mimeTy
   /** The corpus's markdown, crawled in a run of its own under `options`. */
   const markdownRegistry = (options: { config?: ProjectConfig }): Promise<ResourceRegistry> =>
     withRunContext({ verb: 'resources validate', projectionStore: 'on-demand', root: corpus.root(), tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (run) => (await ResourceRegistry.fromCrawl(
-      { ignoredRefusals: 'record', outputs: [], unreadable: 'refuse', baseDir: corpus.root(), include: ['**/*.md'], populationSource: run.population.source },
+      { ignoredRefusals: 'record', outputs: [], unreadable: 'refuse', baseDir: corpus.root(), include: ['**/*.md'], populationSource: run.population.source, dataClaims: 'none' },
       options,
     )).registry);
 

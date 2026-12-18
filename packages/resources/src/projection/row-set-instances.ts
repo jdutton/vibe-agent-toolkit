@@ -15,11 +15,14 @@ import type { ParseDispatcher } from '../parse-dispatcher.js';
 import { DATA_INSTANCE } from '../schemas/projection-data.js';
 import { TS_INSTANCE } from '../schemas/projection-ts.js';
 
+import type { DataDefectCode } from './data-extractor.js';
+import type { PlacedDefect } from './data-row-rules.js';
 import { DERIVED_TABLES, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
 import { dataRouteFor, tsRouteDecision, type DataRouting, type TsRouting } from './router.js';
 import { rowSetIdOf, type RowSetId, type RowSetIdOf, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetHeadTableName, RowSetRows, RowSetRowTypes, RowSetTableName } from './row-set-table-registry.js';
 import { rowSetHeadTableOf } from './store-hydration.js';
+import type { TsDefectCode } from './ts-extractor.js';
 
 /** Each instance's static routing, from the project config. */
 export interface RowSetRoutings {
@@ -36,7 +39,7 @@ export type ExtractedTables = { readonly [Table in RowSetTableName]?: readonly O
 /** What one extraction answers, whatever the instance: the rows and the bytes of their JSON, or the document's defect. */
 export type RowSetAnswer =
   | { readonly outcome: 'rows'; readonly tables: ExtractedTables; readonly bytes: number }
-  | { readonly outcome: 'defect'; readonly code: string; readonly message: string };
+  | PlacedDefect<DataDefectCode | TsDefectCode>;
 
 /** One row-set instance, as the stage drives it. */
 export interface RowSetInstanceDescriptor {

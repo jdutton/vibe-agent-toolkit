@@ -25,7 +25,7 @@
  *   governs these codes);
  * - {@link notAdmittedInScope} and {@link notAdmittedCount} are how a verb
  *   counts them in `examined`: every one, scoped to a `--collection` by the
- *   collection's own patterns, as the registry assigns membership.
+ *   registry's own membership of the path (`ResourceRegistry.collectionMembership`).
  */
 
 import {
@@ -37,10 +37,8 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { issueLocation, safePath } from '@vibe-agent-toolkit/utils';
 
-import { compileCollectionMatcher } from './collection-matcher.js';
 import { isParseLimitError, isPerRunParseRefusal, limitRefusalClause, type PerRunParseRefusal } from './parse-limits.js';
 import type { ParseRefusedResource, UnreadableResource } from './resource-registry.js';
-import type { CollectionConfig } from './schemas/project-config.js';
 
 /** A registry's two logs of files it enumerated and did not admit. */
 export interface NotAdmittedLog {
@@ -225,20 +223,19 @@ export function partitionNotAdmitted(
 }
 
 /**
- * The not-admitted files a `--collection` covers: those its own include and
- * exclude patterns match — the same `compileCollectionMatcher` the registry assigns
- * membership with, since a file never admitted has no membership of its own.
+ * The not-admitted files a `--collection` covers: those the collection holds, as the registry
+ * decides membership for a path (`ResourceRegistry.collectionMembership`: the claim decider for a
+ * file a `dataSchema` collection could claim, the collection's patterns otherwise).
  *
  * @param log - The registry's logs
- * @param collection - The collection named, or `undefined` for the whole run
+ * @param inCollection - The named collection's membership, or `undefined` for the whole run
  * @returns The log narrowed to it
  */
-export function notAdmittedInScope(log: NotAdmittedLog, collection: CollectionConfig | undefined): NotAdmittedLog {
-  if (collection === undefined) return log;
-  const matches = compileCollectionMatcher(collection);
+export function notAdmittedInScope(log: NotAdmittedLog, inCollection: ((absolutePath: string) => boolean) | undefined): NotAdmittedLog {
+  if (inCollection === undefined) return log;
   return {
-    unreadable: log.unreadable.filter((entry) => matches(entry.filePath)),
-    parseRefused: log.parseRefused.filter((entry) => matches(entry.filePath)),
+    unreadable: log.unreadable.filter((entry) => inCollection(entry.filePath)),
+    parseRefused: log.parseRefused.filter((entry) => inCollection(entry.filePath)),
   };
 }
 

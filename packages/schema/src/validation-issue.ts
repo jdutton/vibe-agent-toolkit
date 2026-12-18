@@ -19,7 +19,7 @@
  * | `location` | **The file you would open to fix this**, as a project-relative POSIX path | `packages/cli/SKILL.md` |
  * | `line`     | 1-based line within `location`                               | `24` |
  * | `column`   | 1-based column within `line`                                 | `7` |
- * | `field`    | Dotted pointer INSIDE that document                          | `frontmatter.description` |
+ * | `field`    | Dotted pointer INSIDE that document (an RFC 6901 JSON Pointer for a `DATA_SCHEMA_ERROR` finding) | `frontmatter.description` |
  * | `link`     | A link href / target the issue is about (never the file to open) | `./refs/missing.md` |
  *
  * `location` must be **relative**. The schema refinement below refuses an

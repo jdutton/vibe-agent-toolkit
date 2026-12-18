@@ -48,8 +48,8 @@ export const DataNodeTypeSchema = z.enum(['object', 'array', 'string', 'number',
 export type DataNodeType = z.infer<typeof DataNodeTypeSchema>;
 
 /** The conditions a data file's parse reports beside its rows. */
-const DataConditionCodeSchema = z.enum(['DATA_DUPLICATE_KEY', 'DATA_LOSSY_NUMBER', 'DATA_NON_STRING_KEY'])
-  .describe('`DATA_DUPLICATE_KEY`: a key repeated in one object (the later member wins); `DATA_LOSSY_NUMBER`: a number whose lexeme\'s exact value differs from that of its double, or whose double is not finite; `DATA_NON_STRING_KEY`: a YAML key that is not a string (a number, boolean, null or collection), keyed by its source text');
+const DataConditionCodeSchema = z.enum(['DATA_DUPLICATE_KEY', 'DATA_LOSSY_NUMBER', 'DATA_NON_STRING_KEY', 'DATA_YAML_DUPLICATE_KEY'])
+  .describe('`DATA_DUPLICATE_KEY`: a key repeated in one object (the later member wins); `DATA_LOSSY_NUMBER`: a number whose lexeme\'s exact value differs from that of its double, or whose double is not finite; `DATA_NON_STRING_KEY`: a YAML key that is not a string (a number, boolean, null or collection), keyed by its source text; `DATA_YAML_DUPLICATE_KEY`: a YAML key equal to an earlier key of its mapping as YAML compares keys (a scalar by tag and canonical value, a collection by tag and content, an alias as the node it names), which YAML forbids');
 
 const DOC_DESC = '0-based document ordinal within the file; JSON has one, 0; a YAML stream 0..n-1';
 const NODE_COUNT_DESC = 'Nodes, containers included';

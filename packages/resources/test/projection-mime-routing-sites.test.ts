@@ -73,7 +73,7 @@ describe('a .ts file a collection types text/markdown: every parser-kind site ag
   it('registry lane: ResourceRegistry under the same config parses it as markdown', async () => {
     const root = fixture.root();
     const registry = new ResourceRegistry({ baseDir: root, config: { resources: { collections: COLLECTIONS } } });
-    await crawlInRun(registry, { ignoredRefusals: 'record', unreadable: 'refuse', outputs: [], baseDir: root, include: ['**/*.ts'] });
+    await crawlInRun(registry, { ignoredRefusals: 'record', dataClaims: 'none', unreadable: 'refuse', outputs: [], baseDir: root, include: ['**/*.ts'] });
 
     const resource = registry.getAllResources().find((r) => toForwardSlash(r.filePath).endsWith(`/${SUBJECT}`));
     // The key prefix is the parse route; the link is the proof the markdown parser read the bytes.

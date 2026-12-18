@@ -124,6 +124,8 @@ describe('docs/validation-codes.md', () => {
       'EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT',
       'EXTENT_SYMLINK_TARGET_UNRESOLVED',
       'EXTENT_SYMLINK_TARGET_UNREADABLE',
+      // Its fix line is composed from the remedy of every reason the resources package reports.
+      'DATA_SCHEMA_UNVALIDATED',
     ] as const)('the %s section quotes the registry verbatim', (code) => {
       const entry = CODE_REGISTRY[code];
       const section = sectionFor(doc, `### \`${code}\``);

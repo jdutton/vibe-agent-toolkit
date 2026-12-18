@@ -24,7 +24,7 @@ async function createSkillFile(tempDir: string, content: string): Promise<string
 
 /** Crawl every markdown file under `dir` (a tree the test only reads) and validate it against `schema`. */
 async function crawlAndValidate(registry: ResourceRegistry, dir: string, schema: object): Promise<Awaited<ReturnType<ResourceRegistry['validate']>>> {
-  await crawlInRun(registry, { ignoredRefusals: 'record', unreadable: 'refuse', outputs: [], baseDir: dir, include: ['**/*.md'] });
+  await crawlInRun(registry, { ignoredRefusals: 'record', dataClaims: 'none', unreadable: 'refuse', outputs: [], baseDir: dir, include: ['**/*.md'] });
   return registry.validate({ frontmatterSchema: compileSchema(schema, STRICT) });
 }
 
@@ -61,7 +61,7 @@ See [documentation](../../docs/README.md) for details.
 
       // Crawl and validate
       await crawlInRun(suite.registry, {
-        ignoredRefusals: 'record',
+        ignoredRefusals: 'record', dataClaims: 'none',
         unreadable: 'refuse',
         outputs: [],
         baseDir: suite.tempDir,
@@ -98,7 +98,7 @@ See [missing file](../../docs/MISSING.md) for more.
 
       // Crawl and validate
       await crawlInRun(suite.registry, {
-        ignoredRefusals: 'record',
+        ignoredRefusals: 'record', dataClaims: 'none',
         unreadable: 'refuse',
         outputs: [],
         baseDir: suite.tempDir,
@@ -246,7 +246,7 @@ See [missing file](../../docs/MISSING.md) for more.
 
       // Crawl all markdown files
       await crawlInRun(suite.registry, {
-        ignoredRefusals: 'record',
+        ignoredRefusals: 'record', dataClaims: 'none',
         unreadable: 'refuse',
         outputs: [],
         baseDir: suite.tempDir,

@@ -818,6 +818,56 @@ describe('loadSchema: closures that load but do not compile', () => {
     expect(() => compileSchema(schema, { mode: 'strict', strictSchema: true })).not.toThrow();
   });
 
+  it('refuses a root schema file that is $async, naming the file', () => {
+    writeSchemaFiles(suite.tempDir, { [ROOT]: { $async: true, type: 'object', required: ['title'] } });
+
+    const error = sanitizedLoadError(suite.tempDir);
+
+    expect(error.reason).toBe('invalid');
+    expect(error.message).toContain(`schema '${ROOT}'`);
+    expect(error.message).toContain("root.schema.json declares $async at '#'");
+  });
+
+  it('refuses a $ref-reached file that is $async, naming that file', () => {
+    writeSchemaFiles(suite.tempDir, { [ROOT]: titleRefSchema('./title.json'), 'title.json': { $async: true, ...STRING_TITLE } });
+
+    const error = sanitizedLoadError(suite.tempDir);
+
+    expect(error.reason).toBe('invalid');
+    expect(error.message).toContain("title.json declares $async at '#'");
+  });
+
+  it('refuses an $async schema anywhere inside a file, naming where', () => {
+    writeSchemaFiles(suite.tempDir, { [ROOT]: { type: 'object', properties: { title: { $async: true, ...STRING_TITLE } } } });
+
+    expect(sanitizedLoadError(suite.tempDir).message).toContain("declares $async at '#/properties/title'");
+  });
+
+  it('refuses an $async schema held in memory, so no validator can read its pending result as a pass', () => {
+    // Ajv's validate for an $async schema returns a Promise, which every synchronous
+    // caller (data and frontmatter validation) would read as truthy: a pass.
+    let caught: unknown;
+    try {
+      compileSchema({ $async: true, type: 'object', required: ['title'] }, STRICT);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(isSchemaLoadError(caught) && caught.reason).toBe('invalid');
+    expect(isSchemaLoadError(caught) && caught.message).toContain("in-memory schema declares $async at '#'");
+  });
+
+  it('refuses a truthy $async that is not true, as Ajv reads any truthy value as async', () => {
+    let caught: unknown;
+    try {
+      compileSchema({ type: 'object', properties: { title: { $async: 1, type: 'string' } } }, STRICT);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(isSchemaLoadError(caught) && caught.message).toContain("in-memory schema declares $async at '#/properties/title'");
+  });
+
   it('refuses an unknown keyword under strictSchema', () => {
     let caught: unknown;
     try {

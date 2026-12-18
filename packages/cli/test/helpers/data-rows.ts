@@ -178,8 +178,9 @@ const YAML_CORPUS_ANSWERS = {
   // copy (5), nested list (3), merged `<<` (5), outer list (3), again (4): 20 rows copy another.
   aliasRows: 20,
   tags: ['!foo', ...['binary', 'omap', 'pairs', 'set', 'str', 'timestamp'].map((name) => `tag:yaml.org,2002:${name}`)],
-  // One repeated key, three non-finite numbers, three non-string keys.
-  conditions: { DATA_DUPLICATE_KEY: 1, DATA_LOSSY_NUMBER: 3, DATA_NON_STRING_KEY: 3 },
+  // One repeated key (a repeat YAML itself forbids, so both codes), three non-finite numbers, three
+  // non-string keys.
+  conditions: { DATA_DUPLICATE_KEY: 1, DATA_LOSSY_NUMBER: 3, DATA_NON_STRING_KEY: 3, DATA_YAML_DUPLICATE_KEY: 1 },
   // `<<` is a key, never a merge.
   literalMergeKey: '/merged/<<',
 } as const;

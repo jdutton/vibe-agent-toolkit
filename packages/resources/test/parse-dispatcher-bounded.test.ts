@@ -329,7 +329,7 @@ function dataDispatcher(): {
   const overridden = overriddenDispatcher({
     dataRows: (variant, _content, byteLength, bom) => {
       asked.push({ variant, byteLength, bom });
-      return Promise.resolve({ outcome: 'defect', code: 'DATA_PARSE_ERROR', message: 'seeded' });
+      return Promise.resolve({ outcome: 'defect', code: 'DATA_PARSE_ERROR', message: 'seeded', at: { line: 1, column: 1 } });
     },
   });
   return { ...overridden, asked };
@@ -341,7 +341,7 @@ function tsDispatcher(): ReturnType<typeof overriddenDispatcher> & { asked: { va
   const overridden = overriddenDispatcher({
     tsRows: (variant, _content, byteLength) => {
       asked.push({ variant, byteLength });
-      return Promise.resolve({ outcome: 'defect', code: 'TS_PARSE_ERROR', message: 'seeded' });
+      return Promise.resolve({ outcome: 'defect', code: 'TS_PARSE_ERROR', message: 'seeded', at: { line: 1, column: 1 } });
     },
   });
   return { ...overridden, asked };

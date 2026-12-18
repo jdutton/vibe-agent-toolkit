@@ -76,6 +76,14 @@ run registry that `› withRunContext()` opens (one population per run; there is
 `vat verify` through the phases they run in process (and `vat validate` through its `checks`
 child as well), and `vat skill test run` by re-entering `vat claude plugin build`.
 
+A crawl given `dataClaims` (the data-schema claim decider, built from the collections declaring
+`validation.dataSchema`) admits a claimed file through the same membership filter as an `include` match,
+so a claimed data file is a member without a `resources.include` entry. `vat resources scan` and
+`vat resources validate` pass the claims; the skills registries and `vat rag index` do not, so a claimed
+file is not a member of theirs. A claim is asked of the file's path relative to the project root, never
+the crawl base, so a crawl below the root claims what a whole-project crawl claims there; only a crawl
+of the whole project with no subtree reports `DATA_SCHEMA_INERT`.
+
 Every resources lane asks ONE question: membership (`vat resources scan`, `vat resources validate`,
 the link-registry routes) and the query verbs (`vat resources query`, `vat resources check`) build
 the same resource population — content keying and the blob stage included — under the same store

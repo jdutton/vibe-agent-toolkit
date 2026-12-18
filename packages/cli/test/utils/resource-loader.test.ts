@@ -131,7 +131,7 @@ import type { Logger } from '../../src/utils/logger.js';
 // eslint-disable-next-line import/first -- must come after vi.mock calls
 import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 // eslint-disable-next-line import/first -- must come after vi.mock calls
-import { isRunRefusal, loadResourcesWithConfig, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../src/utils/resource-loader.js';
+import { crawlDataClaims, isRunRefusal, loadResourcesWithConfig, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../src/utils/resource-loader.js';
 // eslint-disable-next-line import/first -- must come after vi.mock calls
 import { loadResourcesInRun as load } from '../helpers/in-run.js';
 
@@ -153,6 +153,12 @@ function crawlReturns(population: CrawlPopulation): void {
     if (options.populationSource === undefined) throw new Error('no population source was installed');
     return Promise.resolve({ resources: [], population });
   });
+}
+
+/** Load with no path argument from the project root, as the no-pathArg tests do. */
+async function loadFromRoot(): ReturnType<typeof load> {
+  const { logger } = createTestLogger();
+  return load(undefined, PROJECT_ROOT, 'admit', logger);
 }
 
 function createTestLogger(): { logger: Logger; debugCalls: string[]; warnCalls: string[] } {
@@ -179,8 +185,30 @@ function createTestLogger(): { logger: Logger; debugCalls: string[]; warnCalls: 
 async function loadedPopulation(): Promise<CrawlPopulation> {
   loadConfigMock.mockReturnValue(undefined);
   const { logger } = createTestLogger();
-  return (await load(undefined, PROJECT_ROOT, logger)).population;
+  return (await load(undefined, PROJECT_ROOT, 'admit', logger)).population;
 }
+
+describe('crawlDataClaims', () => {
+  it('admits every claim over the whole project when there is no path argument', () => {
+    expect(crawlDataClaims('admit', undefined, false)).toBe('project');
+  });
+
+  it('admits every claim, as a whole-project run, for the project root as the path argument', () => {
+    expect(crawlDataClaims('admit', '', false)).toBe('project');
+  });
+
+  it('admits only the claims under a path argument inside the project', () => {
+    expect(crawlDataClaims('admit', 'docs', false)).toEqual({ subtree: 'docs' });
+  });
+
+  it('admits no claim for a path argument outside the project root', () => {
+    expect(crawlDataClaims('admit', 'x', true)).toBe('none');
+  });
+
+  it('admits no claim for a verb that reads no data files', () => {
+    expect(crawlDataClaims('none', undefined, false)).toBe('none');
+  });
+});
 
 describe('isRunRefusal', () => {
   it('ends its cause walk at a cycle (e.cause = e) and answers no', { timeout: 1000 }, () => {
@@ -231,13 +259,12 @@ describe('loadResourcesWithConfig', () => {
         exclude: EXCLUDE_PATTERNS,
       },
     });
-    const { logger } = createTestLogger();
-
-    const result = await load(undefined, PROJECT_ROOT, logger);
+    const result = await loadFromRoot();
 
     expect(crawlPatterns()).toEqual({
       baseDir: PROJECT_ROOT,
       ...CRAWL_DEFAULTS,
+      dataClaims: 'project',
       include: INCLUDE_PATTERNS,
       exclude: EXCLUDE_PATTERNS,
     });
@@ -254,7 +281,7 @@ describe('loadResourcesWithConfig', () => {
     });
     const { logger } = createTestLogger();
 
-    const result = await load(SUBTREE_PATH, PROJECT_ROOT, logger);
+    const result = await load(SUBTREE_PATH, PROJECT_ROOT, 'admit', logger);
 
     // baseDir stays at projectRoot so the config's root-relative globs evaluate
     // on the basis they were declared against; the path arg becomes an include
@@ -262,6 +289,7 @@ describe('loadResourcesWithConfig', () => {
     expect(crawlPatterns()).toEqual({
       baseDir: PROJECT_ROOT,
       ...CRAWL_DEFAULTS,
+      dataClaims: { subtree: 'docs/guides' },
       include: SUBTREE_INCLUDE,
       exclude: EXCLUDE_PATTERNS,
     });
@@ -273,11 +301,12 @@ describe('loadResourcesWithConfig', () => {
     loadConfigMock.mockReturnValue({ resources: { exclude: EXCLUDE_PATTERNS } });
     const { logger } = createTestLogger();
 
-    await load(PROJECT_ROOT, PROJECT_ROOT, logger);
+    await load(PROJECT_ROOT, PROJECT_ROOT, 'admit', logger);
 
     expect(crawlPatterns()).toEqual({
       baseDir: PROJECT_ROOT,
       ...CRAWL_DEFAULTS,
+      dataClaims: 'project',
       include: ['**/*.md', '**/*.html', '**/*.htm'],
       exclude: EXCLUDE_PATTERNS,
     });
@@ -288,11 +317,12 @@ describe('loadResourcesWithConfig', () => {
     loadConfigMock.mockReturnValue({ resources: { exclude: EXCLUDE_PATTERNS } });
     const { logger } = createTestLogger();
 
-    await load('docs', safePath.resolve('.'), logger);
+    await load('docs', safePath.resolve('.'), 'admit', logger);
 
     expect(crawlPatterns()).toEqual({
       baseDir: safePath.resolve('.'),
       ...CRAWL_DEFAULTS,
+      dataClaims: { subtree: 'docs' },
       include: ['docs/**/*.md', 'docs/**/*.html', 'docs/**/*.htm'],
       exclude: EXCLUDE_PATTERNS,
     });
@@ -305,9 +335,9 @@ describe('loadResourcesWithConfig', () => {
     });
     const { logger, warnCalls } = createTestLogger();
 
-    const result = await load(EXPLICIT_PATH, PROJECT_ROOT, logger);
+    const result = await load(EXPLICIT_PATH, PROJECT_ROOT, 'admit', logger);
 
-    expect(crawlPatterns()).toEqual({ baseDir: EXPLICIT_PATH, ...CRAWL_DEFAULTS });
+    expect(crawlPatterns()).toEqual({ baseDir: EXPLICIT_PATH, ...CRAWL_DEFAULTS, dataClaims: 'none' });
     expect(warnCalls.join('\n')).toContain(EXPLICIT_PATH);
     expect(result.scanPath).toBe(EXPLICIT_PATH);
   });
@@ -317,7 +347,7 @@ describe('loadResourcesWithConfig', () => {
     const { logger } = createTestLogger();
 
     await expect(
-      load(MISSING_PATH, PROJECT_ROOT, logger),
+      load(MISSING_PATH, PROJECT_ROOT, 'admit', logger),
     ).rejects.toThrow(MISSING_PATH);
     expect(lastCrawlOptions).toBeUndefined();
   });
@@ -333,7 +363,7 @@ describe('loadResourcesWithConfig', () => {
     loadConfigMock.mockReturnValue(config);
     const { logger } = createTestLogger();
 
-    await load(undefined, PROJECT_ROOT, logger);
+    await load(undefined, PROJECT_ROOT, 'admit', logger);
 
     expect(lastRegistryOptions?.['config']).toBe(config);
     expect(lastRegistryOptions?.['baseDir']).toBe(PROJECT_ROOT);
@@ -362,7 +392,7 @@ describe('loadResourcesWithConfig', () => {
     loadConfigMock.mockReturnValue(config);
     const { logger } = createTestLogger();
 
-    await expect(load(undefined, PROJECT_ROOT, logger)).rejects.toThrow(
+    await expect(load(undefined, PROJECT_ROOT, 'admit', logger)).rejects.toThrow(
       /resources\.linkAuth providers\[0\] \(host "github\.example"\): rewrite\[0\]\.when/,
     );
     expect(lastRegistryOptions).toBeUndefined();
@@ -373,7 +403,7 @@ describe('loadResourcesWithConfig', () => {
     loadConfigMock.mockReturnValue(undefined);
     const { logger } = createTestLogger();
 
-    await load(undefined, PROJECT_ROOT, logger);
+    await load(undefined, PROJECT_ROOT, 'admit', logger);
 
     expect(lastRegistryOptions).not.toHaveProperty('config');
   });
@@ -389,18 +419,16 @@ describe('loadResourcesWithConfig', () => {
     loadConfigMock.mockReturnValue(config);
     const { logger } = createTestLogger();
 
-    await load(undefined, PROJECT_ROOT, logger);
+    await load(undefined, PROJECT_ROOT, 'admit', logger);
 
     expect(lastRegistryOptions?.['config']).toBe(config);
   });
 
   it('proceeds without config (no crash, no patterns applied)', async () => {
     loadConfigMock.mockReturnValue(undefined);
-    const { logger } = createTestLogger();
+    const result = await loadFromRoot();
 
-    const result = await load(undefined, PROJECT_ROOT, logger);
-
-    expect(crawlPatterns()).toEqual({ baseDir: PROJECT_ROOT, ...CRAWL_DEFAULTS });
+    expect(crawlPatterns()).toEqual({ baseDir: PROJECT_ROOT, ...CRAWL_DEFAULTS, dataClaims: 'project' });
     expect(result.config).toBeUndefined();
   });
 
@@ -409,7 +437,7 @@ describe('loadResourcesWithConfig', () => {
     gitTrackerGetStatsMock.mockReturnValue({ cacheSize: 42 });
     const { logger, debugCalls } = createTestLogger();
 
-    await load(undefined, PROJECT_ROOT, logger);
+    await load(undefined, PROJECT_ROOT, 'admit', logger);
 
     expect(debugCalls).toContain(`Loaded config from ${PROJECT_ROOT}`);
     expect(debugCalls).toContain('GitTracker initialized with 42 tracked files');
@@ -427,7 +455,7 @@ describe('loadResourcesWithConfig', () => {
       const { logger } = createTestLogger();
 
       await withRunContext({ verb: 'resources validate', projectionStore: 'on-demand', root: PROJECT_ROOT, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (run) => {
-        await loadResourcesWithConfig(undefined, run, logger);
+        await loadResourcesWithConfig(undefined, run, 'admit', logger);
         // No second source beside the run's: the run enumerates its home root
         // once, and that enumeration's outcome is what the crawl returns.
         expect(lastCrawlOptions?.['populationSource']).toBe(run.population.source);

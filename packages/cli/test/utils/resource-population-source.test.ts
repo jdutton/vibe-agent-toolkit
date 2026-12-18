@@ -14,7 +14,7 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import type { ResourcePopulationSource } from '@vibe-agent-toolkit/resources';
+import { NO_POPULATION_CLAIMS, type ResourcePopulationSource } from '@vibe-agent-toolkit/resources';
 import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,7 +25,7 @@ const GUIDE_REL = 'docs/guide.md';
 const ASSET_REL = 'docs/asset.txt';
 
 /** A crawl that admits every file: the source answers with exactly the members asked for. */
-const ALL_FILES = { include: ['**/*'], exclude: [], ignoredRefusals: 'record' } as const;
+const ALL_FILES = { include: ['**/*'], exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS } as const;
 
 let root: string;
 

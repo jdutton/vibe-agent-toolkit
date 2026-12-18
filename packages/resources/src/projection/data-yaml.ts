@@ -64,6 +64,31 @@
  * member by its trimmed source text, escaped into the pointer like any key, and
  * raises `DATA_NON_STRING_KEY`; shadowing compares that text.
  *
+ * ## Repeated keys, as YAML compares them
+ *
+ * Shadowing and `DATA_DUPLICATE_KEY` compare a key's text. YAML compares keys
+ * otherwise, so where it holds a key equal to an earlier key of its mapping
+ * (YAML 1.2.2, section 3.2.1.1: the keys of a mapping are unique) the later
+ * member raises `DATA_YAML_DUPLICATE_KEY` too, at its key, naming no key. The
+ * comparison is YAML's node equality (section 3.2.1.3) on the composed nodes
+ * (`KeyIdentities`): a scalar by its tag (explicit, else the one the core
+ * schema resolves its source to) and canonical form (an integer exactly, a
+ * float as the real number its digits write, so `0.0` and `-0.0` are one, as
+ * the core schema's canonical float `0` says, and `1e400` and `2e400` two), a
+ * collection by its tag and content (a sequence's items in order, a mapping's
+ * members as a set), an alias as the node its anchor names. So `~`, `null` and
+ * an empty key are one key, `1` and `0x1` one, `[a]` and `[ a ]` one, `1` and
+ * `1.0` two, `!foo x` and `x` two, `! x` (the non-specific tag) and `x` one. A
+ * cycle (a collection holding an alias to an enclosing one) is compared as the
+ * infinite tree it unfolds to, so two cycles that unfold alike are one key
+ * however they are written. The keys of a mapping inside a collection key are
+ * held unique too: a repeat there raises `DATA_YAML_DUPLICATE_KEY` about the
+ * member whose key holds it, placed at the repeated key. The comparison's work
+ * is polynomial and bounded; a document past the bound is `DATA_PARSE_ERROR`,
+ * never its keys called distinct. A `DATA_DUPLICATE_KEY` with no
+ * `DATA_YAML_DUPLICATE_KEY` at its node is two keys YAML holds apart that the
+ * rows key alike (`"1"` and `1`).
+ *
  * ## Aliases
  *
  * Expanded, by the same explicit stack that numbers every node (never a
@@ -92,7 +117,7 @@
  * node, never a throw.
  */
 
-import { appendAll } from '@vibe-agent-toolkit/utils';
+import { appendAll, compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import {
   type Alias,
   Composer,
@@ -106,6 +131,7 @@ import {
   type Document,
   type Pair,
   type Scalar,
+  type Schema,
   type YAMLError,
   type YAMLMap,
   type YAMLSeq,
@@ -125,8 +151,9 @@ import {
   type LoneSurrogate,
   loneSurrogateDefect,
   memberOrder,
-  placedMessage,
+  placedDefect,
   pushNodeConditions,
+  pushYamlKeyRepeat,
   settleRows,
 } from './data-row-rules.js';
 import { lineStarts, positionOf } from './line-index.js';
@@ -176,11 +203,11 @@ export function extractYamlRows(text: string, bom: boolean, limits: Limits): Dat
   const exhausted = errors.find((candidate) => candidate.code === 'RESOURCE_EXHAUSTION');
   if (exhausted !== undefined) throw exhausted;
   const error = firstError(errors);
-  if (error !== undefined) return { outcome: 'defect', code: 'DATA_PARSE_ERROR', message: placedMessage(error.code, error.pos[0], lines) };
+  if (error !== undefined) return placedDefect('DATA_PARSE_ERROR', error.code, error.pos[0], lines);
 
   const walk = new StreamWalk(text, lines, limits, documents.length);
   for (const [doc, document] of documents.entries()) {
-    const stopped = walk.document(doc, document.contents as Slot);
+    const stopped = walk.document(doc, document.contents as Slot, document.schema);
     if (stopped !== undefined) return stopped;
   }
   const { nodes, conditions, heads } = walk;
@@ -218,11 +245,7 @@ function composeStream(text: string, lines: readonly number[], limits: Limits): 
     if (token.type === 'directive') {
       const version = versionOf(token);
       if (version !== undefined && version !== READ_VERSION) {
-        return {
-          outcome: 'defect',
-          code: 'DATA_YAML_VERSION',
-          message: placedMessage(`The %YAML ${version} directive names a version other than ${READ_VERSION}`, token.offset, lines),
-        };
+        return placedDefect('DATA_YAML_VERSION', `The %YAML ${version} directive names a version other than ${READ_VERSION}`, token.offset, lines);
       }
     }
     if (token.type === 'document') {
@@ -304,7 +327,21 @@ interface PendingNode {
   /** The pointer of the object holding it when its key repeats an earlier sibling's; null when it does not. */
   readonly repeatIn: string | null;
   readonly nonStringKey: boolean;
+  /** Its key is one YAML holds equal to an earlier key of its mapping. */
+  readonly yamlDuplicateKey: boolean;
+  /** Where a mapping inside its key (a collection) first repeats a key; null when none does. */
+  readonly repeatWithinKey: number | null;
   readonly expansion: Expansion | null;
+}
+
+/**
+ * @param offset - Where the first collection key past the bound is
+ * @param lines - The line table
+ * @returns The document's defect: its keys took more than {@link KEY_COMPARISON_STEPS} to compare
+ */
+function keyComparisonDefect(offset: number, lines: readonly number[]): DataExtraction {
+  const what = `Comparing the collection keys of the document as YAML compares nodes takes more than ${String(KEY_COMPARISON_STEPS)} steps, from the key`;
+  return placedDefect('DATA_PARSE_ERROR', what, offset, lines);
 }
 
 /** What one document's walk resolved its aliases to. */
@@ -333,25 +370,24 @@ class StreamWalk {
    *
    * @param doc - Its ordinal in the stream
    * @param root - Its composed root
+   * @param schema - The schema it was composed under, whose tags resolve an untagged scalar key
    * @returns Nothing when its rows were added; else the defect or breach that stops the stream
    */
-  document(doc: number, root: Slot): DataExtraction | undefined {
-    const targets = resolveAliases(root);
-    if ('unresolved' in targets) {
-      const { unresolved } = targets;
-      return { outcome: 'defect', code: 'DATA_PARSE_ERROR', message: placedMessage(`The alias *${unresolved.source} names no anchor before it`, offsetOf(unresolved), this.lines) };
-    }
+  document(doc: number, root: Slot, schema: Schema): DataExtraction | undefined {
+    const keys = this.keyContext(root, schema);
+    if ('outcome' in keys) return keys;
     const nodes: ExtractedDataNode[] = [];
     const conditions: ExtractedDataCondition[] = [];
     const ordinalOf = new Map<ValueNode, number>();
     let maxDepth = 0;
     const stack: PendingNode[] = [{
       slot: root, parent: null, pointer: '', key: null, idx: null, depth: 1, shadowed: false,
-      offset: root === null ? 0 : offsetOf(root), repeatIn: null, nonStringKey: false, expansion: null,
+      offset: root === null ? 0 : offsetOf(root), repeatIn: null, nonStringKey: false, yamlDuplicateKey: false, repeatWithinKey: null,
+      expansion: null,
     }];
     while (stack.length > 0) {
       const pending = stack.pop() as PendingNode;
-      const { node, expansion } = this.resolve(pending, nodes.length, targets.targets, ordinalOf);
+      const { node, expansion } = this.resolve(pending, nodes.length, keys.targets, ordinalOf);
       const numbered = this.numbered({ doc, pending, node }, nodes.length, expansion);
       if ('outcome' in numbered) return numbered;
       const { row } = numbered;
@@ -359,16 +395,37 @@ class StreamWalk {
       if (container && row.depth > this.limits.outputDepth) return { outcome: 'breach', limit: 'outputDepth', found: row.depth };
       if (container) maxDepth = Math.max(maxDepth, row.depth);
       nodes.push(row);
-      pushNodeConditions(conditions, row, pending);
+      this.pushConditions(conditions, row, pending);
       const breach = this.producedBreach(row, nodes.length + conditions.length);
       if (breach !== undefined) return breach;
-      const children = childrenOf(pending, node, row.ordinal, expansion, { text: this.text, targets: targets.targets });
+      const children = childrenOf(pending, node, row.ordinal, expansion, keys);
       for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index] as PendingNode);
     }
     this.heads.push({ doc, rootType: (nodes[0] as ExtractedDataNode).type, nodeCount: nodes.length, maxDepth });
     appendAll(this.nodes, nodes);
     appendAll(this.conditions, conditions);
     return undefined;
+  }
+
+  /** Append the conditions one node raises: its own, then a key repeated inside its collection key. */
+  private pushConditions(conditions: ExtractedDataCondition[], row: ExtractedDataNode, pending: PendingNode): void {
+    pushNodeConditions(conditions, row, pending);
+    if (pending.repeatWithinKey !== null) pushYamlKeyRepeat(conditions, row, positionOf(pending.repeatWithinKey, this.lines));
+  }
+
+  /**
+   * What reading one document's member keys needs, or the defect that stops it: an alias naming no
+   * anchor before it, or collection keys past {@link KEY_COMPARISON_STEPS} to compare.
+   */
+  private keyContext(root: Slot, schema: Schema): KeyContext | DataExtraction {
+    const resolved = resolveAliases(root);
+    if ('unresolved' in resolved) {
+      const { unresolved } = resolved;
+      return placedDefect('DATA_PARSE_ERROR', `The alias *${unresolved.source} names no anchor before it`, offsetOf(unresolved), this.lines);
+    }
+    const identities = KeyIdentities.compare(root, resolved.targets, schema.tags);
+    if ('exhausted' in identities) return keyComparisonDefect(identities.exhausted, this.lines);
+    return { text: this.text, targets: resolved.targets, identities };
   }
 
   /**
@@ -389,7 +446,7 @@ class StreamWalk {
     const scalar = typed(node);
     if (scalar === undefined) {
       const resolved = typeof (node as Scalar).value;
-      return { outcome: 'defect', code: 'DATA_PARSE_ERROR', message: placedMessage(`The scalar resolves to a ${resolved}, which no data row holds`, pending.offset, this.lines) };
+      return placedDefect('DATA_PARSE_ERROR', `The scalar resolves to a ${resolved}, which no data row holds`, pending.offset, this.lines);
     }
     return { row: this.nodeRow({ doc, pending, node, scalar }, ordinal, expansion) };
   }
@@ -570,10 +627,427 @@ interface MemberKey {
   readonly offset: number;
 }
 
-/** What reading a member's key needs: the document and its aliases' targets. */
+/** What reading a member's key needs: the document, its aliases' targets, and its keys' identities. */
 interface KeyContext {
   readonly text: string;
   readonly targets: AliasTargets;
+  readonly identities: KeyIdentities;
+}
+
+/** The core schema's tags a key's identity names directly. */
+const STRING_TAG = 'tag:yaml.org,2002:str';
+const NULL_TAG = 'tag:yaml.org,2002:null';
+const BOOL_TAG = 'tag:yaml.org,2002:bool';
+const INT_TAG = 'tag:yaml.org,2002:int';
+const FLOAT_TAG = 'tag:yaml.org,2002:float';
+const MAP_TAG = 'tag:yaml.org,2002:map';
+const SEQ_TAG = 'tag:yaml.org,2002:seq';
+/** The non-specific tag `!`: a scalar so tagged is a string, a collection its kind. */
+const NON_SPECIFIC_TAG = '!';
+
+/**
+ * The most refinement steps (a collection's signature read once, per child) comparing one
+ * document's cyclic collection keys may take. Past it the document is refused as defective, never
+ * its keys called distinct: a bound on work, so the bytes alone decide it. A chain of 350 aliased
+ * sequences inside a key that holds it, told apart one link per round, exceeds it; a key that
+ * reaches no cycle never spends a step.
+ */
+const KEY_COMPARISON_STEPS = 250_000;
+
+/** A collection node. */
+type YamlCollection = YAMLMap | YAMLSeq;
+
+/** A collection key of a document: the slot written, and the collection it is or aliases. */
+interface CollectionKey {
+  readonly slot: Slot;
+  readonly node: YamlCollection;
+}
+
+/** A collection being classified depth first: its children, and how many have been read. */
+interface OpenCollection {
+  readonly node: YamlCollection;
+  readonly children: readonly unknown[];
+  next: number;
+}
+
+/**
+ * The keys of one document compared as YAML compares nodes (YAML 1.2.2, 3.2.1.3): two scalars by tag
+ * and canonical form, two collections by tag and content, recursively (a sequence's items in order,
+ * a mapping's key and value pairs as a set), an alias as the node its anchor names. Each identity is
+ * interned to a number, so equal content is one number.
+ *
+ * Every collection a collection key reaches is classified once, before the document is walked. One
+ * that reaches no cycle is a finite tree: its number is interned from its children's, bottom up, so
+ * a collection aliased many times is read once. One that reaches a cycle is an infinite tree, never
+ * equal to a finite one: these are compared together by partition refinement, the coarsest
+ * partition in which two collections share a class only if their tags and their children's classes
+ * agree, which is exactly YAML's equality of the trees they unfold to. Its rounds are bounded by
+ * {@link KEY_COMPARISON_STEPS}.
+ */
+class KeyIdentities {
+  readonly #ids = new Map<string, number>();
+  /** Every classified collection's number. */
+  readonly #collections = new Map<ValueNode, number>();
+  /** The collections that reach a cycle, in the order they were finished. */
+  readonly #cyclic: YamlCollection[] = [];
+  readonly #cyclicSet = new Set<ValueNode>();
+  /** For a collection key, where a mapping inside it first repeats a key; null when none does. */
+  readonly #repeatsWithin = new Map<ValueNode, number | null>();
+
+  private constructor(
+    private readonly targets: AliasTargets,
+    private readonly tags: Schema['tags'],
+  ) {}
+
+  /**
+   * @param root - A document's root
+   * @param targets - Its aliases' targets
+   * @param tags - The schema's tags, which resolve an untagged scalar
+   * @returns Its keys' identities; or, when its cyclic collection keys take more than
+   *   {@link KEY_COMPARISON_STEPS} to compare, the offset of the first such key
+   */
+  static compare(root: Slot, targets: AliasTargets, tags: Schema['tags']): KeyIdentities | { readonly exhausted: number } {
+    const identities = new KeyIdentities(targets, tags);
+    const keys = collectionKeys(root, targets);
+    for (const { node } of keys) identities.#classify(node);
+    if (identities.#refine()) return identities;
+    const first = keys.find(({ node }) => identities.#cyclicSet.has(node)) as CollectionKey;
+    return { exhausted: offsetOf(first.slot as YamlNode) };
+  }
+
+  /**
+   * @param key - A member's key node: a node, an alias, or null for an absent key
+   * @returns Its identity: two keys are one to YAML exactly when their identities are equal
+   */
+  of(key: Slot): number {
+    const node = this.#resolve(key);
+    if (node === null || isScalar(node)) return this.#leaf(node);
+    const id = this.#collections.get(node);
+    // Every collection key of the document was classified before its walk began.
+    if (id === undefined) throw new Error('A collection key was not classified before its document was walked');
+    return id;
+  }
+
+  /**
+   * @param key - A member's key node
+   * @returns The offset of the first key, in document order, that repeats an earlier key of a
+   *   mapping inside this key; null when none does (and for a scalar key)
+   */
+  repeatWithin(key: Slot): number | null {
+    const node = this.#resolve(key);
+    if (!isMap(node) && !isSeq(node)) return null;
+    let found = this.#repeatsWithin.get(node);
+    if (found === undefined) {
+      found = this.#firstRepeatUnder(node);
+      this.#repeatsWithin.set(node, found);
+    }
+    return found;
+  }
+
+  #firstRepeatUnder(root: YamlCollection): number | null {
+    const seen = new Set<ValueNode>([root]);
+    const stack: YamlCollection[] = [root];
+    while (stack.length > 0) {
+      const node = stack.pop() as YamlCollection;
+      if (isMap(node)) {
+        const pairs = node.items as Pair[];
+        const repeat = yamlKeyRepeats(pairs, this).indexOf(true);
+        if (repeat !== -1) return memberOffset(pairs[repeat] as Pair);
+      }
+      const children = childNodesOf(node);
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        const child = this.#resolve(children[index]);
+        if ((isMap(child) || isSeq(child)) && !seen.has(child)) {
+          seen.add(child);
+          stack.push(child);
+        }
+      }
+    }
+    return null;
+  }
+
+  #resolve(slot: unknown): ValueNode | null {
+    return isAlias(slot) ? this.targets.get(slot) ?? null : slot as ValueNode | null;
+  }
+
+  #leaf(node: Scalar | null): number {
+    return this.#intern(JSON.stringify(node === null ? [NULL_TAG, ''] : scalarIdentity(node, this.tags)));
+  }
+
+  /** Classify a collection and every collection it reaches, depth first by an explicit stack. */
+  #classify(root: YamlCollection): void {
+    if (this.#classified(root)) return;
+    const open = new Set<ValueNode>([root]);
+    const stack: OpenCollection[] = [{ node: root, children: childNodesOf(root), next: 0 }];
+    while (stack.length > 0) {
+      const top = stack.at(-1) as OpenCollection;
+      if (top.next < top.children.length) {
+        const child = this.#resolve(top.children[top.next]);
+        top.next += 1;
+        if ((isMap(child) || isSeq(child)) && !open.has(child) && !this.#classified(child)) {
+          open.add(child);
+          stack.push({ node: child, children: childNodesOf(child), next: 0 });
+        }
+        continue;
+      }
+      stack.pop();
+      this.#finish(top.node, open);
+      open.delete(top.node);
+    }
+  }
+
+  #classified(node: ValueNode): boolean {
+    return this.#collections.has(node) || this.#cyclicSet.has(node);
+  }
+
+  /**
+   * A collection whose children are all classified or open: one that reaches an open collection (a
+   * back reference, itself included) or a cyclic one is cyclic; else its number is its content's.
+   */
+  #finish(node: YamlCollection, open: ReadonlySet<ValueNode>): void {
+    const tokens: number[] = [];
+    for (const slot of childNodesOf(node)) {
+      const child = this.#resolve(slot);
+      if (child === null || isScalar(child)) tokens.push(this.#leaf(child));
+      else {
+        const id = this.#collections.get(child);
+        if (id === undefined || open.has(child)) {
+          this.#cyclic.push(node);
+          this.#cyclicSet.add(node);
+          return;
+        }
+        tokens.push(id);
+      }
+    }
+    this.#collections.set(node, this.#intern(this.#contentText(node, tokens.map(String))));
+  }
+
+  /**
+   * Partition the cyclic collections into YAML's equality classes, starting from one class per tag
+   * and splitting by signature until no class splits.
+   *
+   * @returns false when the rounds pass {@link KEY_COMPARISON_STEPS}
+   */
+  #refine(): boolean {
+    let classes = new Map<ValueNode, number>();
+    const tagClasses = new Map<string, number>();
+    for (const node of this.#cyclic) classes.set(node, internIn(tagClasses, collectionTag(node)));
+    let count = tagClasses.size;
+    let steps = 0;
+    for (;;) {
+      const round = new Map<string, number>();
+      const next = new Map<ValueNode, number>();
+      for (const node of this.#cyclic) {
+        steps += 1 + node.items.length;
+        if (steps > KEY_COMPARISON_STEPS) return false;
+        const tokens = childNodesOf(node).map((slot) => this.#token(slot, classes));
+        next.set(node, internIn(round, `${String(classes.get(node))}|${this.#contentText(node, tokens)}`));
+      }
+      if (round.size === count) break;
+      classes = next;
+      count = round.size;
+    }
+    for (const [node, id] of classes) this.#collections.set(node, this.#intern(`~${String(id)}`));
+    return true;
+  }
+
+  /** A child as a refinement round reads it: a cyclic collection by its class, anything else by its number. */
+  #token(slot: unknown, classes: ReadonlyMap<ValueNode, number>): string {
+    const child = this.#resolve(slot);
+    if (child === null || isScalar(child)) return String(this.#leaf(child));
+    const id = classes.get(child);
+    return id === undefined ? String(this.#collections.get(child)) : `~${String(id)}`;
+  }
+
+  /** A collection's tag and content: a sequence's items in order, a mapping's pairs as a set. */
+  #contentText(node: YamlCollection, tokens: readonly string[]): string {
+    if (isSeq(node)) return JSON.stringify([collectionTag(node), tokens]);
+    const pairs = new Set<string>();
+    for (let index = 0; index < tokens.length; index += 2) pairs.add(`${String(tokens[index])}:${String(tokens[index + 1])}`);
+    return JSON.stringify([collectionTag(node), '{}', [...pairs].toSorted(compareCodeUnits)]);
+  }
+
+  #intern(text: string): number {
+    return internIn(this.#ids, text);
+  }
+}
+
+/**
+ * @param table - Texts interned so far
+ * @param text - A text
+ * @returns Its number in the table, the next one when it is new
+ */
+function internIn(table: Map<string, number>, text: string): number {
+  let id = table.get(text);
+  if (id === undefined) {
+    id = table.size;
+    table.set(text, id);
+  }
+  return id;
+}
+
+/**
+ * @param node - A collection
+ * @returns Its tag: the one written (the non-specific `!` the library already resolves to the
+ *   collection's kind), else its kind's
+ */
+function collectionTag(node: YamlCollection): string {
+  return node.tag ?? (isSeq(node) ? SEQ_TAG : MAP_TAG);
+}
+
+/**
+ * Every collection key of a document, in document order: every mapping's, keys inside keys included.
+ *
+ * @param root - The document's root
+ * @param targets - Its aliases' targets
+ * @returns Each key that is a collection, or an alias to one
+ */
+function collectionKeys(root: Slot, targets: AliasTargets): CollectionKey[] {
+  const keys: CollectionKey[] = [];
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!isMap(node) && !isSeq(node)) continue;
+    if (isMap(node)) appendAll(keys, mapCollectionKeys(node, targets));
+    const children = childNodesOf(node);
+    for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+  }
+  return keys;
+}
+
+/**
+ * @param node - A mapping
+ * @param targets - Its document's aliases' targets
+ * @returns Its members' keys that are collections, or aliases to one, in order
+ */
+function mapCollectionKeys(node: YAMLMap, targets: AliasTargets): CollectionKey[] {
+  const keys: CollectionKey[] = [];
+  for (const { key } of node.items as Pair[]) {
+    const resolved = isAlias(key) ? targets.get(key) : key;
+    if (isMap(resolved) || isSeq(resolved)) keys.push({ slot: key as Slot, node: resolved });
+  }
+  return keys;
+}
+
+/**
+ * A scalar's tag and canonical form: an integer exactly (by its text, so `!!int 0x10` and `16` are
+ * one), a float as the real number its digits
+ * write (so `0.0` and `-0.0` are one, `1e400` and `2e400` two; the core schema's canonical float is
+ * `0` or exact scientific notation), any other value as its text.
+ *
+ * @param node - A key scalar
+ * @param tags - The schema's tags, which resolve an untagged one
+ * @returns Its tag and canonical text
+ */
+function scalarIdentity(node: Scalar, tags: Schema['tags']): [string, string] {
+  // Parsed with no custom tag classes, every scalar's value is a primitive (a tag the schema does not
+  // know leaves its text a string).
+  const value = node.value as KeyPrimitive;
+  // The non-specific tag `!` resolves a scalar to a string (YAML 1.2.2, 6.9.1); the library keeps it as written.
+  const tag = node.tag === NON_SPECIFIC_TAG ? STRING_TAG : node.tag ?? implicitTag(node, value, tags);
+  const source = String(node.source);
+  if (tag === INT_TAG) return [tag, CORE_INTEGER.test(source) ? BigInt(source).toString() : scalarText(value)];
+  if (tag === FLOAT_TAG) return [tag, exactReal(source, value)];
+  return [tag, scalarText(value)];
+}
+
+/** A key scalar's value: a primitive, or null for an empty or null key. */
+type KeyPrimitive = string | number | boolean | bigint | null | undefined;
+
+/**
+ * @param value - A key scalar's value
+ * @returns The text its identity compares
+ */
+function scalarText(value: KeyPrimitive): string {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+/**
+ * @param node - An untagged scalar
+ * @param value - Its value
+ * @param tags - The schema's tags
+ * @returns The tag the core schema resolved it under: a string, a null or a boolean by its value; a
+ *   number by the first default tag whose test its source passes, as the library resolves it
+ */
+function implicitTag(node: Scalar, value: KeyPrimitive, tags: Schema['tags']): string {
+  if (value === null) return NULL_TAG;
+  if (typeof value === 'boolean') return BOOL_TAG;
+  if (typeof value !== 'number') return STRING_TAG;
+  const source = String(node.source);
+  return tags.find((candidate) => candidate.default === true && candidate.test?.test(source) === true)?.tag ?? STRING_TAG;
+}
+
+/** A core schema integer (decimal, possibly signed, or `0x` or `0o`): its exact value is `BigInt` of its text. */
+const CORE_INTEGER = /^(?:[-+]?\d+|0x[\dA-Fa-f]+|0o[0-7]+)$/;
+
+/** Digits, possibly none. */
+const DIGITS = /^\d*$/;
+/** A float's exponent: a signed run of digits. */
+const EXPONENT = /^[-+]?\d+$/;
+
+/** A core schema decimal float's parts, or `undefined` for anything else (an infinity, NaN). */
+interface DecimalParts {
+  readonly negative: boolean;
+  readonly whole: string;
+  readonly fraction: string;
+  readonly exponent: string;
+}
+
+/**
+ * @param source - A float's source text
+ * @returns Its sign, whole and fraction digits and exponent, when it is a decimal float
+ */
+function decimalParts(source: string): DecimalParts | undefined {
+  const signed = source.startsWith('-') || source.startsWith('+');
+  const [mantissa = '', exponent = '0', extra] = source.slice(signed ? 1 : 0).split(/[eE]/);
+  const [whole = '', fraction = '', more] = mantissa.split('.');
+  const valid = extra === undefined && more === undefined && whole + fraction !== ''
+    && DIGITS.test(whole) && DIGITS.test(fraction) && EXPONENT.test(exponent);
+  return valid ? { negative: source.startsWith('-'), whole, fraction, exponent } : undefined;
+}
+
+/**
+ * @param source - A float's source text
+ * @param value - Its value: the double it reads as, or its text under an explicit tag
+ * @returns The exact real number a decimal float writes, as `<sign><digits>e<exponent>` with no
+ *   leading or trailing zero digit (zero as `0`, unsigned); an infinity or NaN as its value's text
+ */
+function exactReal(source: string, value: KeyPrimitive): string {
+  const parts = decimalParts(source);
+  if (parts === undefined) return scalarText(value);
+  const { negative, whole, fraction, exponent } = parts;
+  const written = whole + fraction;
+  let first = 0;
+  while (first < written.length && written[first] === '0') first += 1;
+  let end = written.length;
+  while (end > first && written[end - 1] === '0') end -= 1;
+  if (first === end) return '0';
+  const scale = BigInt(exponent) - BigInt(fraction.length) + BigInt(written.length - end);
+  return `${negative ? '-' : ''}${written.slice(first, end)}e${scale.toString()}`;
+}
+
+/**
+ * @param pairs - A map's members, in document order
+ * @param identities - The document's key identities
+ * @returns For each member, whether YAML holds its key equal to an earlier member's
+ */
+function yamlKeyRepeats(pairs: readonly Pair[], identities: KeyIdentities): boolean[] {
+  const seen = new Set<number>();
+  return pairs.map((pair) => {
+    const identity = identities.of(pair.key as Slot);
+    const repeat = seen.has(identity);
+    seen.add(identity);
+    return repeat;
+  });
+}
+
+/**
+ * @param pair - A map's member
+ * @returns Where it is placed: its key, or its value when it has no key node
+ */
+function memberOffset(pair: Pair): number {
+  const placed = (pair.key ?? pair.value) as Slot;
+  return placed === null ? 0 : offsetOf(placed);
 }
 
 /**
@@ -584,9 +1058,7 @@ interface KeyContext {
  */
 function memberKey(pair: Pair, { text, targets }: KeyContext): MemberKey {
   const keyNode = pair.key as Slot;
-  const valueNode = pair.value as Slot;
-  const placed = keyNode ?? valueNode;
-  const offset = placed === null ? 0 : offsetOf(placed);
+  const offset = memberOffset(pair);
   const resolved = isAlias(keyNode) ? targets.get(keyNode) : keyNode;
   if (isScalar(resolved) && typeof resolved.value === 'string') return { key: resolved.value, nonString: false, offset };
   const range = keyNode?.range;
@@ -621,6 +1093,8 @@ function childrenOf(pending: PendingNode, node: ValueNode | null, ordinal: numbe
         offset: slot === null ? pending.offset : offsetOf(slot),
         repeatIn: null,
         nonStringKey: false,
+        yamlDuplicateKey: false,
+        repeatWithinKey: null,
       };
     });
   }
@@ -628,6 +1102,7 @@ function childrenOf(pending: PendingNode, node: ValueNode | null, ordinal: numbe
   const pairs = node.items as Pair[];
   const keys = pairs.map((pair) => memberKey(pair, context));
   const order = memberOrder(keys.map((member) => member.key));
+  const yamlRepeats = yamlKeyRepeats(pairs, context.identities);
   return pairs.map((pair, index) => {
     const member = keys[index] as MemberKey;
     const { shadowed, repeat } = order[index] as (typeof order)[number];
@@ -641,6 +1116,8 @@ function childrenOf(pending: PendingNode, node: ValueNode | null, ordinal: numbe
       offset: member.offset,
       repeatIn: repeat ? pending.pointer : null,
       nonStringKey: member.nonString,
+      yamlDuplicateKey: yamlRepeats[index] === true,
+      repeatWithinKey: context.identities.repeatWithin(pair.key as Slot),
     };
   });
 }

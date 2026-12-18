@@ -410,6 +410,131 @@ The test fixtures demonstrate:
 - Different validation modes
 - Comprehensive schema patterns
 
+## Data files (dataSchema)
+
+`validation.dataSchema` is the sibling of `frontmatterSchema` for data files: a collection checks the
+JSON, JSONC and YAML files it claims against a JSON Schema.
+
+```yaml
+resources:
+  collections:
+    configs:
+      include: ["config/**/*.json", "config/**/*.yaml"]
+      validation:
+        dataSchema: schemas/config.json
+        mode: strict
+```
+
+### What a collection claims
+
+A collection claims a file when all of these hold:
+
+- the file has a data extension (`.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl`, `.ndjson`) or is an `.npmrc`;
+- the collection's own `include`/`exclude` globs match the file's path inside the project;
+- the file is outside `resources.exclude` and has no `node_modules` segment.
+
+No `resources.include` entry is needed. Claimed files become resources, so they show in
+`vat resources scan`.
+
+How an `include` or `exclude` entry reads, for the claim:
+
+- **An entry is a path inside the project root.** `config/*.json` claims the JSON files directly in
+  the root's `config/` and never `packages/x/config/a.json`; `config/**/*.json` claims those at any
+  depth under it; `**/config/*.json` claims them under any `config` directory.
+- **An entry with no glob character names a directory or a file.** As a claim, `config` claims every
+  data file at any depth under the root's `config` directory, with every data extension
+  (`.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl`, `.ndjson`, `.npmrc`), and `config/app.json` claims that
+  file. (For markdown membership the same entry still expands to `**/config/**/*.{md,json}`, any
+  `config` directory.)
+- **A glob with no `/` matches a file name at any depth.** `*.json` claims every JSON file in the
+  project, `node_modules` aside; anchor it to say where, as `config/*.json` or `./*.json` (the root's own).
+- **A leading `./` names the root,** as the entry without it does: `./config` is `config`. (For
+  markdown membership it does not: `./config` matches nothing there, so write `config`.)
+- `exclude` entries read the same way.
+
+```yaml
+resources:
+  collections:
+    configs:
+      include: ["config"]               # every data file under config/
+      exclude: ["config/legacy"]        # except config/legacy/
+      validation:
+        dataSchema: schemas/config.json
+```
+
+Which files exist to be claimed is the crawl's population, not the collection's:
+
+- **In a git working tree, a gitignored file is never claimed**, whatever the globs say: it is not
+  part of the population (untracked files that are not ignored are). Outside a git working tree, a
+  `.gitignore` is inert and every file the globs match is claimed.
+- **A symbolic link is never followed.** A claimed path that is a link is `DATA_SCHEMA_UNVALIDATED`
+  (reason: a symbolic link), never silently skipped.
+
+### What is checked
+
+- Every YAML document in a file is checked, and an empty YAML document is `null`. A file with more than one
+  document prefixes each message with `Document <n> of <m>: `. An empty `.json` or `.jsonc` file does not
+  parse, so it is `DATA_SCHEMA_UNVALIDATED` (`defective DATA_PARSE_ERROR`), never a `null` document.
+- YAML merge keys are not expanded: `<<` is an ordinary key, so a schema sees `{"<<": {...}}` where a
+  merging reader would see the merged mapping.
+- A YAML mapping whose key repeats, including two keys YAML reads as the same (`~` and `null`), is
+  `DATA_SCHEMA_UNVALIDATED` (reason: duplicate key, at the second key's line and column): YAML requires
+  the keys of a mapping to be unique, so the file has no one value to check. A repeated key in a JSON
+  file keeps the last value, as `JSON.parse` does, and is checked.
+- A file that is not valid UTF-8 is decoded by the encoding VAT's text reader guesses for it (as for
+  every other resource), and the decoded value is checked.
+- A failure is `DATA_SCHEMA_ERROR`, reported at the failing node's line, with `field` set to its RFC 6901
+  JSON Pointer. No value from the file is quoted; a message can name a key, such as a property the
+  schema does not allow.
+- `mode` and `strictSchema` are shared with `frontmatterSchema`. `frontmatterSchema` applies only to markdown
+  and HTML, so one collection can declare both.
+- `permissive`, the default mode, opens object schemas: it sets `"additionalProperties": true` as
+  [Permissive Mode](#permissive-mode-mode-permissive) describes, so neither a data schema's own
+  `"additionalProperties": false` nor an `"unevaluatedProperties": false` beside it (every property is
+  then evaluated) closes an object. To keep a data file's objects closed, set `mode: strict`.
+- Two collections may claim the same file; each checks it against its own schema.
+- `dataSchema` takes the same paths, bare specifiers and cross-file `$ref` as `frontmatterSchema`.
+
+### When a claimed file has no value to check
+
+`DATA_SCHEMA_UNVALIDATED` (an error, never a pass) says why: `resources.extractors.data.exclude` routes
+the file away; it is a credentials file, whose values VAT never extracts; it is an `.npmrc` or
+`.yarnrc.yml`, read through a key allowlist so its value is partial; its extension has no parser yet
+(`.jsonl` and `.ndjson` until they have one); it is a symbolic link; the run could not read it (its
+own `RESOURCE_UNREADABLE` finding says why, and the collection still counts as claiming it); a YAML
+mapping repeats a key as YAML compares keys (a scalar by tag and canonical value, a collection by tag
+and content, an alias as the node it names: `~`, `null` and an empty key are one key, `1` and `0x1`
+one, `[a]` and `[ a ]` one, `1` and `1.0` two); two
+keys YAML holds apart but VAT's data facts key alike by their text (`"1"` and `1`, `!foo x` and `x`:
+rename one); or extraction failed. The credentials, allowlist and no-parser reasons are properties of the file, so a
+collection claiming one is always unvalidated there: narrow its `include` or `exclude` to leave those
+files out. A routed-away file is checked once you take it out of `resources.extractors.data.exclude`.
+
+An extraction failure reads `<state> <code>`, then the line and column when the failure has one, then
+what the code means (for a file that could not be read, the filesystem fault and what fixes it, such
+as granting read permission, and for `PARSE_LIMIT_EXCEEDED`, which limit); it never quotes the file. A parse error, a
+lone surrogate, a YAML version VAT does not read, bytes that are not text, or a size cap is `defective`: fix the file.
+A time limit (`timeMs`), a dead worker, or a file that vanished or changed during the run is `refused`: run again; a
+file refused at the time limit on every run is too large or intricate to parse in time, so make it smaller or simpler.
+A heap or stack cap is `refused` too, but this machine reaches it again: make the file smaller or simpler. The bytes of
+rows a run with the projection store off may hold is `refused` again on a rerun: run with the store on.
+A file that could not be read is either, by its fault. `vat resources query` shows what routing did with
+each file in `data__routes`.
+
+### A schema that validates nothing
+
+A collection that declares `dataSchema` but claims no file in a whole-project run reports
+`DATA_SCHEMA_INERT` (a warning): "Collection '<name>' declares validation.dataSchema but claims no data
+file in this run, so its schema validates nothing." A path argument validates the claimed files under
+it and reports no `DATA_SCHEMA_INERT`; the project root as the path argument is a whole-project run, and
+reports it. `--collection <name>` validates that collection's claims only, and reports
+`DATA_SCHEMA_INERT` for that collection only.
+
+A data file's collection membership (`--collection`, `vat resources scan`'s counts) is decided by the
+same claim: a collection declaring `dataSchema` holds a data file exactly when it claims it.
+
+See [Data Schema Codes](../validation-codes.md#data-schema-codes).
+
 ## Configuration Reference
 
 ### Collection Configuration
@@ -424,6 +549,7 @@ resources:
         frontmatterSchema: <path>     # Optional: Path to JSON Schema file (omit to skip frontmatter validation)
         mode: <strict|permissive>     # Optional: Default is 'permissive'
         strictSchema: <boolean>       # Optional: An unknown keyword or format is an error (Ajv strictSchema). Default is false
+        dataSchema: <path>            # Optional: Path to JSON Schema for the data files (.json/.jsonc/.yaml/.yml, plus .jsonl/.ndjson/.npmrc, which are reported unvalidated) the collection claims
 ```
 
 ### Include/Exclude Matching
@@ -591,6 +717,11 @@ vat resources scan docs/  # Shows which files were found
 ```
 
 Verify the `include` patterns in config file match your file structure.
+
+A data file (`.json`, `.yaml` and the like) is checked only by a collection that declares `dataSchema` and whose own
+`include` matches it; `frontmatterSchema` never applies to one. A gitignored file in a git working tree is never
+claimed. A claim entry is a path inside the project root (`config/*.json` is the root's `config/`), except a
+bare `*.json`, which matches at any depth, so anchor it as `config/*.json`.
 
 ### Schema file not found
 

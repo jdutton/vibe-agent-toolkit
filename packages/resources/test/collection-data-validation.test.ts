@@ -1,0 +1,509 @@
+/**
+ * Per-claim data-schema verdicts: routing and the run's refusals decided before the verdict seam,
+ * the seam asked "row set id + compiled schema (+ a lazy loader of the rows) -> verdict", the row
+ * set's own defects (a parse defect, a repeated YAML key) answered behind it, and every verdict
+ * rendered to issues only when reported. Fakes only: the extraction is handed rows built in memory,
+ * so no worker and no file read runs.
+ */
+
+import type { DataSchemaUnvalidatedKind, ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { FS_CONCURRENCY, normalizedTmpdir, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
+import { beforeAll, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+
+import {
+  type ClaimedFile,
+  type ClaimedPath,
+  type ClaimExtraction,
+  type ClaimVerdict,
+  createClaimVerdicts,
+  renderClaimVerdict,
+  type RowSetVerdict,
+  type UnadmittedClaimedPath,
+  type UnvalidatedReason,
+  validateClaimedData,
+  validateRowSet,
+  type VerdictsFor,
+} from '../src/collection-data-validation.js';
+import type { DataClaim } from '../src/projection/data-claims.js';
+import { PAIR_FAILURE_WORDS } from '../src/projection/data-stage.js';
+import type { DataRouting } from '../src/projection/router.js';
+import { type RowSetId, rowSetIdOf, rowSetIdText } from '../src/projection/row-set-id.js';
+import { type CompiledSchema, compileSchema, type LoadedSchema, tryLoadSchema } from '../src/schema-loader.js';
+import { testContentKey } from '../src/testing.js';
+
+import { claimingRouting } from './helpers/claiming-routing.js';
+import { rowsOf } from './helpers/data-rows.js';
+
+const BASE_DIR = safePath.join(normalizedTmpdir(), 'vat-claimed-data');
+/** The one schema every verdict here is asked against: compiled once, before the first test, never at collect time. */
+let COMPILED: CompiledSchema;
+beforeAll(() => {
+  COMPILED = compileSchema({ type: 'object' }, { mode: 'permissive', strictSchema: false });
+});
+const CLAIM: DataClaim = { collection: 'cfg', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
+
+function claimed(relativePath: string, claims: readonly DataClaim[] = [CLAIM]): ClaimedFile {
+  return { absolutePath: safePath.join(BASE_DIR, relativePath), relativePath, contentKey: testContentKey('none', relativePath), claims };
+}
+
+/** A fake extraction answering each path from a table, recording every call. */
+function fakeExtract(answers: Readonly<Record<string, ClaimExtraction>>): {
+  readonly calls: string[];
+  readonly extract: (file: ClaimedFile, rowSetId: RowSetId) => Promise<ClaimExtraction>;
+} {
+  const calls: string[] = [];
+  return {
+    calls,
+    extract: async (file) => {
+      calls.push(file.relativePath);
+      const answer = answers[file.relativePath];
+      if (answer === undefined) throw new Error(`no fake extraction for ${file.relativePath}`);
+      return answer;
+    },
+  };
+}
+
+/** A verdict seam that records the row set ids it is asked about, then answers as the real one does. */
+function recordingVerdicts(): { readonly asked: unknown[]; readonly verdictsFor: VerdictsFor } {
+  const asked: unknown[] = [];
+  return {
+    asked,
+    verdictsFor: (rowSetId, compiled, loadRows) => {
+      asked.push(rowSetId);
+      return validateRowSet(rowSetId, compiled, loadRows);
+    },
+  };
+}
+
+/** The row set id a claimed file at `path` is extracted as. */
+const rowSetOf = (path: string, variant: 'json' | 'yaml' = 'json') => rowSetIdOf(testContentKey('none', path), 'data', variant);
+
+const rowsFor = (text: string, variant: 'json' | 'yaml' = 'json'): ClaimExtraction => ({ rows: rowsOf(text, variant) });
+
+/** `rowsFor` with its conditions in reverse: the reason is read in document and report order, never in row order. */
+function reversedConditions(text: string): ClaimExtraction {
+  const rows = rowsOf(text, 'yaml');
+  return { rows: { ...rows, conditions: rows.conditions.toReversed() } };
+}
+
+/**
+ * Each path's extraction, built once before the first test (never at collect time). The YAML cases
+ * are condition -> reason only: which keys YAML holds equal is `data-yaml.test.ts`'s claim.
+ */
+function buildAnswers(): Record<string, ClaimExtraction> {
+  return {
+    'config/ok.json': rowsFor('{}'),
+    'config/arr.json': rowsFor('[1]'),
+    // JSON keeps `JSON.parse`'s meaning of a repeated key: the last one wins, and the file is checked.
+    'config/repeat.json': rowsFor('{"a": 1, "a": 2}'),
+    // A non-string key alone (DATA_NON_STRING_KEY, no repeat) refuses nothing.
+    'config/distinct.yaml': rowsFor('a: 1\n~: 2\n', 'yaml'),
+    // No condition across two documents: both are checked.
+    'config/perdoc.yaml': rowsFor('~: 1\n---\n~: 2\n', 'yaml'),
+    // DATA_DUPLICATE_KEY and DATA_YAML_DUPLICATE_KEY at one node: a duplicate key.
+    'config/dup.yaml': rowsFor('name: 5\nname: ok\n', 'yaml'),
+    // DATA_YAML_DUPLICATE_KEY alone (`~` and `null`: text apart, one key to YAML): a duplicate key.
+    'config/nullkeys.yaml': rowsFor('a: 0\n~: 1\nnull: 2\n', 'yaml'),
+    // DATA_DUPLICATE_KEY alone (the string `~` and null): two keys YAML holds apart, keyed alike.
+    'config/indistinct.yaml': rowsFor('"~": 1\n~: 2\n', 'yaml'),
+    // Both kinds in one mapping: the first in report order decides, here the indistinct pair.
+    'config/order.yaml': rowsFor('"~": 1\n~: 2\na: 1\na: 2\n', 'yaml'),
+    // A repeat in document 0 and an indistinct pair in document 1, conditions handed over in reverse:
+    // document order decides, so the repeat at line 2.
+    'config/twodocs.yaml': reversedConditions('a: 1\na: 2\n---\n"~": 1\n~: 2\n'),
+    // An indistinct pair in document 0 and a repeat in document 1 at the same node ordinal: a node is
+    // its document's, so the YAML repeat in document 1 never makes document 0's pair a repeat.
+    'config/twodocs-indistinct.yaml': rowsFor('"~": 1\n~: 2\n---\na: 1\na: 2\n', 'yaml'),
+    'config/bad.json': { failure: { state: 'defective', code: 'DATA_PARSE_ERROR', at: { line: 3, column: 7 }, cause: 'malformed', decidedBy: 'bytes' } },
+    // A worker that died mid-extraction: the run's failure, not the file's, so `refused`, and unplaced.
+    'config/lost.json': { failure: { state: 'refused', code: 'PARSE_WORKER_DIED', cause: 'worker-died', decidedBy: 'run' } },
+    // A parse past the time limit: the run's, and its message names the limit.
+    'config/slow.json': { failure: { state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', cause: 'time-cap', decidedBy: 'run' } },
+  };
+}
+
+let ANSWERS: Record<string, ClaimExtraction>;
+beforeAll(() => {
+  ANSWERS = buildAnswers();
+});
+
+interface Row {
+  readonly path: string;
+  readonly verdict: ClaimVerdict;
+  readonly rendered: string;
+}
+
+const ROUTED_AWAY: readonly Row[] = [
+  { path: 'config/x.json', verdict: { kind: 'unvalidated', reason: { kind: 'excluded' } }, rendered: 'resources.extractors.data.exclude routes it away' },
+  { path: 'config/credentials.json', verdict: { kind: 'unvalidated', reason: { kind: 'credentials' } }, rendered: 'it is a credentials file, whose values VAT never extracts' },
+  { path: 'config/.npmrc', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
+  { path: 'config/.yarnrc.yml', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
+  { path: 'config/a.jsonl', verdict: { kind: 'unvalidated', reason: { kind: 'no-parser', extension: '.jsonl' } }, rendered: 'no parser for .jsonl yet' },
+  { path: 'config/a.ndjson', verdict: { kind: 'unvalidated', reason: { kind: 'no-parser', extension: '.ndjson' } }, rendered: 'no parser for .ndjson yet' },
+];
+
+const REPEATS = 'and YAML requires the keys of a mapping to be unique.';
+
+/** The words of an `indistinct-keys` reason at a line and column. */
+const indistinctAt = (line: number, column: number): string =>
+  `the key at line ${String(line)}, column ${String(column)} and an earlier key of its mapping are two keys to YAML, but VAT's data facts key them alike (by the same text), so VAT cannot tell them apart.`;
+
+/** The row sets' own refusals: answered behind the verdict seam, so a stored verdict can hold them. */
+const ROW_SET_REFUSALS: readonly Row[] = [
+  {
+    path: 'config/bad.json',
+    verdict: { kind: 'unvalidated', reason: { kind: 'defective', code: 'DATA_PARSE_ERROR', at: { line: 3, column: 7 }, cause: 'malformed' } },
+    rendered: 'defective DATA_PARSE_ERROR at line 3, column 7: it does not parse as its format.',
+  },
+  { path: 'config/dup.yaml', verdict: { kind: 'unvalidated', reason: { kind: 'duplicate-key', at: { line: 2, column: 1 } } }, rendered: `a key repeats at line 2, column 1, ${REPEATS}` },
+  { path: 'config/nullkeys.yaml', verdict: { kind: 'unvalidated', reason: { kind: 'duplicate-key', at: { line: 3, column: 1 } } }, rendered: `a key repeats at line 3, column 1, ${REPEATS}` },
+  { path: 'config/indistinct.yaml', verdict: { kind: 'unvalidated', reason: { kind: 'indistinct-keys', at: { line: 2, column: 1 } } }, rendered: indistinctAt(2, 1) },
+  { path: 'config/order.yaml', verdict: { kind: 'unvalidated', reason: { kind: 'indistinct-keys', at: { line: 2, column: 1 } } }, rendered: indistinctAt(2, 1) },
+  { path: 'config/twodocs.yaml', verdict: { kind: 'unvalidated', reason: { kind: 'duplicate-key', at: { line: 2, column: 1 } } }, rendered: `a key repeats at line 2, column 1, ${REPEATS}` },
+  { path: 'config/twodocs-indistinct.yaml', verdict: { kind: 'unvalidated', reason: { kind: 'indistinct-keys', at: { line: 2, column: 1 } } }, rendered: indistinctAt(2, 1) },
+];
+
+/** The run's refusals: answered in front of the seam, never a property of the row set. */
+const RUN_REFUSALS: readonly Row[] = [
+  {
+    path: 'config/lost.json',
+    verdict: { kind: 'unvalidated', reason: { kind: 'refused', code: 'PARSE_WORKER_DIED', cause: 'worker-died' } },
+    rendered: 'refused PARSE_WORKER_DIED: the worker extracting it died.',
+  },
+  {
+    path: 'config/slow.json',
+    verdict: { kind: 'unvalidated', reason: { kind: 'refused', code: 'PARSE_LIMIT_EXCEEDED', cause: 'time-cap' } },
+    rendered: 'refused PARSE_LIMIT_EXCEEDED: it is past a parse limit (timeMs, the time its parse may take).',
+  },
+];
+
+const FILE_REFUSALS: readonly Row[] = [...ROW_SET_REFUSALS, ...RUN_REFUSALS];
+const UNVALIDATED: readonly Row[] = [...ROUTED_AWAY, ...FILE_REFUSALS];
+const CHECKED_PATHS = [
+  'config/ok.json', 'config/arr.json', 'config/repeat.json', 'config/distinct.yaml', 'config/perdoc.yaml',
+];
+const ROUTED_PATHS = [...CHECKED_PATHS, ...FILE_REFUSALS.map(({ path }) => path)];
+const VERDICT_CALL_PATHS = [...CHECKED_PATHS, ...UNVALIDATED.map(({ path }) => path)];
+const idOfPath = (path: string): RowSetId => rowSetOf(path, path.endsWith('.yaml') ? 'yaml' : 'json');
+
+describe('createClaimVerdicts and renderClaimVerdict: the decision table', () => {
+  const routing = claimingRouting({ data: { exclude: ['config/x.json'] } });
+  let calls: string[];
+  let asked: unknown[];
+  let verdicts: Map<string, ClaimVerdict>;
+
+  beforeAll(async () => {
+    const fake = fakeExtract(ANSWERS);
+    const recording = recordingVerdicts();
+    calls = fake.calls;
+    asked = recording.asked;
+    const verdictOf = createClaimVerdicts({ routing, extract: fake.extract, verdictsFor: recording.verdictsFor });
+    verdicts = new Map();
+    for (const path of VERDICT_CALL_PATHS) verdicts.set(path, await verdictOf(claimed(path), COMPILED));
+  });
+
+  const render = (path: string): ValidationIssue[] => renderClaimVerdict(claimed(path), CLAIM, verdicts.get(path) as ClaimVerdict, BASE_DIR);
+
+  it.each(CHECKED_PATHS.filter((path) => path !== 'config/arr.json'))('%s: checked, no errors, renders nothing', (path) => {
+    expect(verdicts.get(path)).toStrictEqual({ kind: 'checked', documents: path === 'config/perdoc.yaml' ? 2 : 1, errors: [] });
+    expect(render(path)).toEqual([]);
+  });
+
+  it.each(UNVALIDATED.map((row) => row.path))('%s: unvalidated, one DATA_SCHEMA_UNVALIDATED naming the reason', (path) => {
+    const row = UNVALIDATED.find((candidate) => candidate.path === path) as Row;
+    expect(verdicts.get(path)).toStrictEqual(row.verdict);
+    const issues = render(path);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.code).toBe('DATA_SCHEMA_UNVALIDATED');
+    expect(issues[0]?.location).toBe(path);
+    expect(issues[0]?.message).toContain(`'${path}' is claimed by collection 'cfg' (validation.dataSchema) and has no value to validate: `);
+    expect(issues[0]?.message).toContain(row.rendered);
+  });
+
+  it('config/arr.json: checked, exactly one structured error at line 1, rendered with no field', () => {
+    expect(verdicts.get('config/arr.json')).toStrictEqual({
+      kind: 'checked',
+      documents: 1,
+      errors: [{ doc: 0, keyword: 'type', instancePath: '', params: { type: 'object' }, line: 1 }],
+    });
+    const issues = render('config/arr.json');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ code: 'DATA_SCHEMA_ERROR', location: 'config/arr.json', line: 1 });
+    expect(issues[0]?.field).toBeUndefined();
+    expect(issues[0]?.message).toBe("Data validation failed for '(root)'. Expected type: \"object\" (schema: s.json, mode: permissive)");
+  });
+
+  it('never extracts a file routing sends away', () => {
+    expect(calls).toEqual(ROUTED_PATHS);
+  });
+
+  it('asks the verdict seam about every routed file, by row set id, and nothing routing sends away', () => {
+    expect(asked).toEqual(ROUTED_PATHS.map(idOfPath));
+  });
+
+  it('a verdict survives a JSON round trip unchanged', () => {
+    for (const verdict of verdicts.values()) {
+      const serialized = JSON.stringify(verdict);
+      expect(JSON.parse(serialized)).toStrictEqual(verdict);
+    }
+  });
+});
+
+describe('renderClaimVerdict: fields, documents and paths', () => {
+  it('names the field and prefixes the document index on a multi-document file', () => {
+    const verdict: ClaimVerdict = {
+      kind: 'checked',
+      documents: 2,
+      errors: [{ doc: 1, keyword: 'required', instancePath: '/a', params: { missingProperty: 'b' }, line: 4 }],
+    };
+    const [issue, ...rest] = renderClaimVerdict(claimed('config/s.yaml'), CLAIM, verdict, BASE_DIR);
+    expect(rest).toEqual([]);
+    expect(issue).toMatchObject({ code: 'DATA_SCHEMA_ERROR', line: 4, field: '/a' });
+    expect(issue?.message).toBe("Document 2 of 2: Data validation failed for '/a'. Missing required property: \"b\" (schema: s.json, mode: permissive)");
+  });
+
+  it('places an unvalidated defect at its line and column, as fields and in words', () => {
+    const verdict: ClaimVerdict = { kind: 'unvalidated', reason: { kind: 'defective', code: 'DATA_PARSE_ERROR', at: { line: 2, column: 5 }, cause: 'malformed' } };
+    const [issue] = renderClaimVerdict(claimed('config/bad.yaml'), CLAIM, verdict, BASE_DIR);
+    expect(issue).toMatchObject({ code: 'DATA_SCHEMA_UNVALIDATED', line: 2, column: 5 });
+    expect(issue?.message).toMatch(/: defective DATA_PARSE_ERROR at line 2, column 5: it does not parse as its format\.$/);
+  });
+
+  it('places an unplaced failure on no line', () => {
+    const verdict: ClaimVerdict = { kind: 'unvalidated', reason: { kind: 'refused', code: 'PARSE_WORKER_DIED', cause: 'worker-died' } };
+    const [issue] = renderClaimVerdict(claimed('config/new.json'), CLAIM, verdict, BASE_DIR);
+    expect(issue?.line).toBeUndefined();
+  });
+
+  it('renders a claimed symbolic link as unvalidated, since VAT does not follow it', () => {
+    const link: ClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), relativePath: 'config/link.json', claims: [CLAIM] };
+    const [issue, ...rest] = renderClaimVerdict(link, CLAIM, { kind: 'unvalidated', reason: { kind: 'symlink' } }, BASE_DIR);
+    expect(rest).toEqual([]);
+    expect(issue).toMatchObject({ code: 'DATA_SCHEMA_UNVALIDATED', location: 'config/link.json' });
+    expect(issue?.message).toMatch(/: it is a symbolic link, which VAT does not follow\.$/);
+  });
+});
+
+describe('createClaimVerdicts: seams and counts', () => {
+  beforeEach(() => {
+    __resetWorkCountersForTest();
+  });
+
+  it('rejects, naming the path, when routing answers unrouted for a claimed file', async () => {
+    const routing: DataRouting = { ...claimingRouting(), claims: { declared: ['cfg'], claimsOf: () => [CLAIM] } };
+    const fake = fakeExtract({});
+    const verdictOf = createClaimVerdicts({ routing, extract: fake.extract, verdictsFor: validateRowSet });
+    await expect(verdictOf(claimed('node_modules/x.json'), COMPILED)).rejects.toThrow('node_modules/x.json');
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('extracts a file once across its claims, and counts a verdict per claim', async () => {
+    const other: DataClaim = { collection: 'other', dataSchema: 't.json', validation: { dataSchema: 't.json' } };
+    const fake = fakeExtract(ANSWERS);
+    const verdictOf = createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, verdictsFor: validateRowSet });
+    const file = claimed('config/ok.json', [CLAIM, other]);
+    await verdictOf(file, COMPILED);
+    await verdictOf(file, COMPILED);
+    expect(fake.calls).toEqual(['config/ok.json']);
+    expect(readWorkCounters()['dataSchema.extracted']).toBe(1);
+    expect(readWorkCounters()['dataSchema.validated']).toBe(2);
+  });
+});
+
+describe('validateClaimedData', () => {
+  let failedLoad: LoadedSchema;
+  let LOADED: LoadedSchema;
+
+  beforeAll(() => {
+    // BASE_DIR is never created: the specifier resolves to no file, so the load fails without a write.
+    failedLoad = tryLoadSchema('missing.json', BASE_DIR, { mode: 'permissive', strictSchema: false });
+    LOADED = { ok: true, compiled: COMPILED };
+  });
+
+  beforeEach(() => {
+    __resetWorkCountersForTest();
+  });
+
+  /** The real claim pipeline over the fake answers. */
+  const verdictOver = (answers: Readonly<Record<string, ClaimExtraction>> = ANSWERS) =>
+    createClaimVerdicts({ routing: claimingRouting(), extract: fakeExtract(answers).extract, verdictsFor: validateRowSet });
+
+  it('tryLoadSchema answers a load failure as a value', () => {
+    expect(failedLoad.ok).toBe(false);
+  });
+
+  it('renders one DATA_SCHEMA_ERROR per claimed file when the schema fails to load, never asking for a verdict', async () => {
+    let asked = 0;
+    const issues = await validateClaimedData({
+      files: [claimed('config/ok.json'), claimed('config/arr.json')],
+      unadmitted: [],
+      declared: ['cfg'],
+      verdictOf: async () => {
+        asked += 1;
+        return { kind: 'checked', documents: 1, errors: [] };
+      },
+      schemaFor: () => failedLoad,
+      inert: 'report',
+      baseDir: BASE_DIR,
+    });
+    expect(asked).toBe(0);
+    expect(issues.map(({ code, location, line }) => [code, location, line])).toEqual([
+      ['DATA_SCHEMA_ERROR', 'config/ok.json', 1],
+      ['DATA_SCHEMA_ERROR', 'config/arr.json', 1],
+    ]);
+    if (failedLoad.ok) throw new Error('expected a failed load');
+    expect(issues[0]?.message).toBe(`Failed to load or parse data schema 's.json': ${failedLoad.error.withinSchema}`);
+  });
+
+  it.each([
+    ['report', ['DATA_SCHEMA_ERROR', 'DATA_SCHEMA_INERT']],
+    ['skip', ['DATA_SCHEMA_ERROR']],
+  ] as const)('inert %s: a second declared collection no file claims', async (inert, codes) => {
+    const issues = await validateClaimedData({
+      files: [claimed('config/arr.json')],
+      unadmitted: [],
+      declared: ['cfg', 'unused'],
+      verdictOf: verdictOver(),
+      schemaFor: () => LOADED,
+      inert,
+      baseDir: BASE_DIR,
+    });
+    expect(issues.map(({ code }) => code)).toEqual(codes);
+    const inertIssue = issues.find(({ code }) => code === 'DATA_SCHEMA_INERT');
+    if (inertIssue !== undefined) {
+      expect(inertIssue.field).toBe('resources.collections.unused.validation.dataSchema');
+      expect(inertIssue.location).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['a symbolic link', { kind: 'symlink' }, 'it is a symbolic link, which VAT does not follow'],
+    ['a file the run could not admit', { kind: 'unreadable', code: 'RESOURCE_UNREADABLE' }, 'the run could not admit it (RESOURCE_UNREADABLE)'],
+  ] as const)('reports %s after the files, never asking for a verdict, and counts its collection as claiming', async (_, reason, words) => {
+    const other: DataClaim = { collection: 'other', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
+    const path: UnadmittedClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), relativePath: 'config/link.json', claims: [CLAIM], reason };
+    const issues = await validateClaimedData({
+      files: [claimed('config/arr.json', [other])],
+      unadmitted: [path],
+      declared: ['cfg', 'other'],
+      verdictOf: verdictOver(),
+      schemaFor: () => LOADED,
+      inert: 'report',
+      baseDir: BASE_DIR,
+    });
+    expect(issues.map(({ code, location }) => [code, location])).toEqual([
+      ['DATA_SCHEMA_ERROR', 'config/arr.json'],
+      ['DATA_SCHEMA_UNVALIDATED', 'config/link.json'],
+    ]);
+    expect(issues[1]?.message).toContain(words);
+    expect(readWorkCounters()['dataSchema.validated']).toBe(1);
+  });
+
+  it('holds in-flight verdicts to FS_CONCURRENCY across more files than that, keeping file order', async () => {
+    const paths = Array.from({ length: FS_CONCURRENCY * 2 + 1 }, (_, index) => `config/n${String(index)}.json`);
+    let inFlight = 0;
+    let peak = 0;
+    const extract = async (): Promise<ClaimExtraction> => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await Promise.resolve();
+      await Promise.resolve();
+      inFlight -= 1;
+      return rowsFor('[1]');
+    };
+    const issues = await validateClaimedData({
+      files: paths.map((path) => claimed(path)),
+      unadmitted: [],
+      declared: ['cfg'],
+      verdictOf: createClaimVerdicts({ routing: claimingRouting(), extract, verdictsFor: validateRowSet }),
+      schemaFor: () => LOADED,
+      inert: 'report',
+      baseDir: BASE_DIR,
+    });
+    expect(peak).toBe(FS_CONCURRENCY);
+    expect(issues.map(({ location }) => location)).toEqual(paths);
+  });
+
+  it('answers nothing, counting nothing, with no files and no declared collection', async () => {
+    const issues = await validateClaimedData({
+      files: [],
+      unadmitted: [],
+      declared: [],
+      verdictOf: verdictOver({}),
+      schemaFor: () => LOADED,
+      inert: 'report',
+      baseDir: BASE_DIR,
+    });
+    expect(issues).toEqual([]);
+    const counts = readWorkCounters();
+    expect([counts['dataSchema.extracted'], counts['dataSchema.validated']]).toEqual([0, 0]);
+  });
+});
+
+/** Every path's rendered findings under `verdictsFor`, in path order, and the paths extracted. */
+async function findingsOver(paths: readonly string[], verdictsFor: VerdictsFor): Promise<{ issues: ValidationIssue[]; extracted: string[] }> {
+  const fake = fakeExtract(ANSWERS);
+  const issues = await validateClaimedData({
+    files: paths.map((path) => claimed(path)),
+    unadmitted: [],
+    declared: ['cfg'],
+    verdictOf: createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, verdictsFor }),
+    schemaFor: () => ({ ok: true, compiled: COMPILED }),
+    inert: 'skip',
+    baseDir: BASE_DIR,
+  });
+  return { issues, extracted: fake.calls };
+}
+
+describe('the verdict seam: wrappable by a store of verdicts', () => {
+  it('a seam answering from a stand-in cache gives the same findings and never loads a row; a run refusal is never stored', async () => {
+    const cache = new Map<string, RowSetVerdict>();
+    const filling: VerdictsFor = async (rowSetId, compiled, loadRows) => {
+      const verdict = await validateRowSet(rowSetId, compiled, loadRows);
+      cache.set(rowSetIdText(rowSetId), verdict);
+      return verdict;
+    };
+    const computed = await findingsOver(ROUTED_PATHS, filling);
+    const cacheable = [...CHECKED_PATHS, ...ROW_SET_REFUSALS.map(({ path }) => path)];
+    const byText = (left: string, right: string): number => left.localeCompare(right);
+    expect([...cache.keys()].toSorted(byText)).toEqual(cacheable.map((path) => rowSetIdText(idOfPath(path))).toSorted(byText));
+
+    const fromCache: VerdictsFor = (rowSetId) => {
+      const verdict = cache.get(rowSetIdText(rowSetId));
+      return verdict === undefined ? Promise.reject(new Error('not in the stand-in cache')) : Promise.resolve(verdict);
+    };
+    const served = await findingsOver(cacheable, fromCache);
+    expect(served.extracted).toEqual([]);
+    expect(served.issues).toEqual(computed.issues.filter(({ location }) => location !== undefined && cacheable.includes(location)));
+    expect(served.issues.length).toBeGreaterThan(ROW_SET_REFUSALS.length);
+  });
+});
+
+describe('renderClaimVerdict: every reason and failure code in words', () => {
+  it.each(Object.entries(PAIR_FAILURE_WORDS) as [keyof typeof PAIR_FAILURE_WORDS, string][])('%s renders the data stage\'s words', (code, words) => {
+    const [issue] = renderClaimVerdict(claimed('config/f.json'), CLAIM, { kind: 'unvalidated', reason: { kind: 'defective', code, cause: 'malformed' } }, BASE_DIR);
+    expect(issue?.message.endsWith(`: defective ${code}: ${words}.`)).toBe(true);
+  });
+
+  it.each([
+    ['bytes-cap', 'a cap its bytes reach on every run'],
+    ['time-cap', 'timeMs, the time its parse may take'],
+    ['memory-cap', 'heapMb or stackMb, the heap or stack its parse may use'],
+    ['held-cap', 'the bytes of rows a run with the projection store off may hold'],
+  ] as const)('names the limit a %s parse refusal is past', (cause, limit) => {
+    const reason: UnvalidatedReason = { kind: 'refused', code: 'PARSE_LIMIT_EXCEEDED', cause };
+    const [issue] = renderClaimVerdict(claimed('config/f.json'), CLAIM, { kind: 'unvalidated', reason }, BASE_DIR);
+    expect(issue?.message.endsWith(`: refused PARSE_LIMIT_EXCEEDED: it is past a parse limit (${limit}).`)).toBe(true);
+  });
+
+  it('renders a filesystem fault with the fault\'s own words and fix', () => {
+    const reason: UnvalidatedReason = { kind: 'defective', code: 'BLOB_UNREADABLE', fault: 'refused', cause: 'fs' };
+    const [issue] = renderClaimVerdict(claimed('config/f.json'), CLAIM, { kind: 'unvalidated', reason }, BASE_DIR);
+    expect(issue?.message).toMatch(/: defective BLOB_UNREADABLE: it could not be read: permission was refused; grant read permission on the file\.$/);
+  });
+
+  it('reports exactly the reason kinds the code registry has a remedy for', () => {
+    expectTypeOf<UnvalidatedReason['kind']>().toEqualTypeOf<DataSchemaUnvalidatedKind>();
+  });
+});

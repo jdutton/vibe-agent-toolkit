@@ -12,12 +12,10 @@ import * as path from 'node:path';
 import { conventionalSuiteProbe, packagedFileEntries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import {
   DeferredArtifacts,
-  compileCollectionMatcher,
   isSchemaLoadError,
   loadSchema,
   notAdmittedCount,
   notAdmittedInScope,
-  type CollectionConfig,
   type CollectionStats,
   type DeferredSkillFiles,
   type CompiledSchema,
@@ -357,7 +355,7 @@ async function runValidation(
   const frontmatterSchemaObj = loadFlagSchema(options, process.cwd());
 
   // Load resources with config support, as one phase of the run.
-  const { registry, config, gitTracker, population, projectRoot } = await loadResourcesWithConfig(pathArg, run, logger);
+  const { registry, config, gitTracker, population, projectRoot } = await loadResourcesWithConfig(pathArg, run, 'admit', logger);
   assertDeclaredCollection(config, options.collection);
 
   // CLI flag: --no-check-frontmatter-links disables the check for every collection.
@@ -381,6 +379,8 @@ async function runValidation(
     // resolve severity itself — ResourceRegistry.validate() runs the framework.
     validationConfig: config?.resources?.validation ?? {},
     ...(deferredArtifacts !== undefined && { deferredArtifacts }),
+    // Data-schema validation, and its inert report, for the named collection only.
+    ...(options.collection !== undefined && { dataSchemaCollection: options.collection }),
   });
   logGitTrackerStats(gitTracker, logger);
 
@@ -389,21 +389,21 @@ async function runValidation(
   // the published document alone, so a report and its exit code never disagree.
   const resources = registry.getAllResources()
     .filter((resource) => options.collection === undefined || (resource.collections?.includes(options.collection) ?? false));
-  const collectionConfig = options.collection === undefined ? undefined : config?.resources?.collections?.[options.collection];
+  const membership = options.collection === undefined ? undefined : registry.collectionMembership(options.collection);
   // `ValidationResult` is Zod-inferred and widens `code` to string; the issues
   // themselves are the `ValidationIssue`s every producer built.
   const issues = inCollectionScope(validationResult.issues as ValidationIssue[], {
     projectRoot,
     all: registry.getAllResources(),
     inScope: resources,
-    collection: collectionConfig,
+    membership,
   });
 
   return buildResourcesValidateReport({
     root: projectRoot,
     resources,
     // Every file enumerated and not admitted is examined too, scoped as its findings are.
-    notAdmitted: notAdmittedCount(notAdmittedInScope(registry.getNotAdmitted(), collectionConfig)),
+    notAdmitted: notAdmittedCount(notAdmittedInScope(registry.getNotAdmitted(), membership)),
     issues,
     collectionStats: narrowCollectionStats(registry.getCollectionStats(), options.collection),
     verbose: options.verbose === true,
@@ -419,16 +419,18 @@ async function runValidation(
  * - A finding with no location is about the run: kept.
  * - One located at a RESOURCE is kept when that resource is in the collection.
  * - One located at a path that never became a resource (a file the glob
- *   matched and could not read, a MIME conflict) is kept when the collection's
- *   OWN include/exclude patterns match that path — the same `compileCollectionMatcher`
- *   the registry assigns membership with.
+ *   matched and could not read, a declined link, a MIME conflict) is kept when
+ *   the collection holds that path, as the registry decides membership
+ *   (`collectionMembership`: the claim decider for a file a `dataSchema`
+ *   collection could claim, the collection's patterns otherwise), so every
+ *   finding at an unreadable claimed file is kept alike.
  *
  * 🚨 Keeping only "findings at the collection's resources" published `ok`, exit
  * 0, over an unreadable file in the collection; keeping every non-resource
  * path failed `--collection X` on collection Y's unreadable file.
  *
  * @param issues - The library's issues over the whole run
- * @param scope - The root, every resource, the collection's resources, and its config
+ * @param scope - The root, every resource, the collection's resources, and its membership
  * @returns The issues in scope — all of them when no collection is named
  */
 function inCollectionScope(
@@ -437,19 +439,18 @@ function inCollectionScope(
     projectRoot: string;
     all: readonly { filePath: string }[];
     inScope: readonly { filePath: string }[];
-    collection: CollectionConfig | undefined;
+    membership: ((absolutePath: string) => boolean) | undefined;
   },
 ): ValidationIssue[] {
-  const { collection, projectRoot } = scope;
-  if (collection === undefined) return [...issues];
+  const { membership, projectRoot } = scope;
+  if (membership === undefined) return [...issues];
   const relative = (resource: { filePath: string }): string => safePath.relative(projectRoot, resource.filePath);
   const resourcePaths = new Set(scope.all.map(relative));
   const inScope = new Set(scope.inScope.map(relative));
-  const matches = compileCollectionMatcher(collection);
   return issues.filter((issue) => {
     if (issue.location === undefined) return true;
     if (resourcePaths.has(issue.location)) return inScope.has(issue.location);
-    return matches(safePath.resolve(projectRoot, issue.location));
+    return membership(safePath.resolve(projectRoot, issue.location));
   });
 }
 

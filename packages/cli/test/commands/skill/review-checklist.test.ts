@@ -134,6 +134,12 @@ const FALLS_TO_CATCH_ALL: ReadonlySet<string> = new Set([
   // About a project's own `resources.extractors.data` routing, reported by `vat resources check`.
   'DATA_CREDENTIAL_FILE_NOT_ROUTED',
   'DATA_INCLUDE_GLOB_INERT',
+  // About a project's resource collections' `validation.dataSchema`, reported by
+  // `vat resources validate` over the files a collection claims; a skill review never
+  // validates collections, so no section here could ever hold them.
+  'DATA_SCHEMA_ERROR',
+  'DATA_SCHEMA_INERT',
+  'DATA_SCHEMA_UNVALIDATED',
   'DUPLICATE_RESOURCE_ID',
   'EXTENT_DIRECTORY_UNLISTABLE',
   'EXTENT_SYMLINK_NOT_REALIZED',

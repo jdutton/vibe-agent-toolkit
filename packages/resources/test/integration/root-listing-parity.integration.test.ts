@@ -25,7 +25,7 @@ import { NO_GIT_MEMBERS } from '../../src/projection/content-cache.js';
 import { isDeclinedSymlinkCode } from '../../src/projection/contributors/filesystem-extent.js';
 import { GitCrawlSource, type PopulationUnreadablePolicy } from '../../src/projection/crawl-source.js';
 import type { PopulationCache } from '../../src/projection/merge.js';
-import type { IgnoredRefusals } from '../../src/projection/resource-population.js';
+import type { IgnoredRefusals } from '../../src/projection/population-members.js';
 import { IGNORE_HOME_SETTLEMENT, withRunPopulation } from '../../src/projection/run-population.js';
 import { ResourceRegistry } from '../../src/resource-registry.js';
 import { noDatabaseFile } from '../fake-fact-store.js';
@@ -116,7 +116,7 @@ function crawl(options: {
           include: [...(options.include ?? ['**/*.md'])],
           outputs: [],
           unreadable,
-          ignoredRefusals: options.ignoredRefusals ?? 'record',
+          ignoredRefusals: options.ignoredRefusals ?? 'record', dataClaims: 'none',
           populationSource: population.source,
         });
       } catch (error) {

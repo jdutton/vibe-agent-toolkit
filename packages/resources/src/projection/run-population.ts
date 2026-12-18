@@ -68,10 +68,10 @@ import type { BlobResourceFacts } from './blob-resource-facts.js';
 import { NO_GIT_MEMBERS, readKeyedContent, RunContentCache } from './content-cache.js';
 import { RootListing, type PopulationUnreadablePolicy } from './crawl-source.js';
 import type { PopulationCache } from './merge.js';
+import type { PopulationMembers } from './population-members.js';
 import {
   buildResourceListing,
   buildResourcePopulation,
-  type PopulationMembers,
   type ResourceEnumeration,
   type ResourcePopulationSource,
   type StoredDocumentFacts,
@@ -184,11 +184,24 @@ export interface RunContentSource {
  * @returns The source
  */
 export function runContentSource(cache: RunContentCache): RunContentSource {
+  return contentSourceOver((absolutePath, parserKind) => readKeyedContent(absolutePath, parserKind, cache));
+}
+
+/**
+ * A {@link RunContentSource} over one read-and-key function: each entry read under the parser kind
+ * its recorded key names, and a file that is gone answered `null`. The run's source is this over
+ * its content cache; a registry's admission route is this over its own read, so a claimed file's
+ * data-schema validation reads exactly as its admission did.
+ *
+ * @param read - Reads and keys one path under a parser kind
+ * @returns The source
+ */
+export function contentSourceOver(read: (absolutePath: string, parserKind: ParserKind) => Promise<KeyedContent>): RunContentSource {
   return {
     read: async ({ absolutePath, contentKey }) => {
       const { parserKind } = contentKeyParts(contentKey);
       try {
-        return await readKeyedContent(absolutePath, parserKind, cache);
+        return await read(absolutePath, parserKind);
       } catch (error) {
         if (isPathAbsentError(error)) return null;
         throw error;

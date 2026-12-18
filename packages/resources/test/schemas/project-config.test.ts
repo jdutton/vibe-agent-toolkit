@@ -8,6 +8,7 @@ import type { ZodSchema } from 'zod';
 import {
   ClaudeMarketplacePluginEntrySchema,
   ClaudeMarketplaceSchema,
+  CollectionValidationSchema,
   ProjectConfigSchema,
   SkillExecutableEntrySchema,
   SkillFileEntrySchema,
@@ -727,5 +728,13 @@ describe('ClaudeConfigSchema marketplace names', () => {
 
   it('accepts a single-segment marketplace name', () => {
     expect(parseWithMarketplace('my-marketplace').success).toBe(true);
+  });
+});
+
+describe('CollectionValidationSchema dataSchema', () => {
+  it('accepts validation.dataSchema beside frontmatterSchema', () => {
+    const input = { frontmatterSchema: 'a.json', dataSchema: 'b.json', mode: 'strict' };
+    expect(CollectionValidationSchema.parse(input)).toEqual(input);
+    expect(CollectionValidationSchema.safeParse({ dataSchema: 1 }).success).toBe(false);
   });
 });
