@@ -1,5 +1,5 @@
 /**
- * The `data` instance's rows: what a data file (JSON, JSONC, YAML, `.npmrc`) says, one row set per
+ * The `data` instance's rows: what a data file (JSON, JSONC, JSON Lines, YAML, `.npmrc`) says, one row set per
  * `(blob, variant)`.
  *
  * Stored (row-set tables, `ROW_SET_TABLES`): `data__files` (the head), `data__documents`,
@@ -28,8 +28,8 @@ import { scalarColumn } from '../projection/column-kinds.js';
 import { BLOB_DESC, COLUMN_DESC, count, LINE_DESC, position, ROOT_PATH_COLUMNS, routeRowSchema } from './projection-row-set-columns.js';
 
 /** The variants the `data` instance parses: each fixes its parser options. */
-export const DataVariantSchema = z.enum(['json', 'jsonc', 'yaml', 'ini', 'yarnrc'])
-  .describe('How the bytes were parsed: `json` strict (no comments, no trailing commas), `jsonc` with comments and trailing commas, `yaml` as a YAML 1.2 stream under the core schema (every document, aliases expanded, `<<` a plain key), `ini` an `.npmrc` read by npm\'s `ini` package as one object holding only its allowlisted top-level keys (every other key and every section dropped), `yarnrc` a `.yarnrc.yml` read as `yaml` and kept only through its key allowlist, every auth key (`npmAuthToken`, `npmAuthIdent`) dropped at any depth');
+export const DataVariantSchema = z.enum(['json', 'jsonc', 'jsonl', 'yaml', 'ini', 'yarnrc'])
+  .describe('How the bytes were parsed: `json` strict (no comments, no trailing commas), `jsonc` with comments and trailing commas, `jsonl` JSON Lines (`.jsonl`, `.ndjson`), one strict `json` document per line (ended by LF; a CR is JSON whitespace) holding anything but spaces and tabs, blank lines skipped, `yaml` as a YAML 1.2 stream under the core schema (every document, aliases expanded, `<<` a plain key), `ini` an `.npmrc` read by npm\'s `ini` package as one object holding only its allowlisted top-level keys (every other key and every section dropped), `yarnrc` a `.yarnrc.yml` read as `yaml` and kept only through its key allowlist, every auth key (`npmAuthToken`, `npmAuthIdent`) dropped at any depth');
 
 /** One {@link DataVariantSchema} member. */
 export type DataVariant = z.infer<typeof DataVariantSchema>;
@@ -51,7 +51,7 @@ export type DataNodeType = z.infer<typeof DataNodeTypeSchema>;
 const DataConditionCodeSchema = z.enum(['DATA_DUPLICATE_KEY', 'DATA_LOSSY_NUMBER', 'DATA_NON_STRING_KEY', 'DATA_YAML_DUPLICATE_KEY'])
   .describe('`DATA_DUPLICATE_KEY`: a key repeated in one object (the later member wins); `DATA_LOSSY_NUMBER`: a number whose lexeme\'s exact value differs from that of its double, or whose double is not finite; `DATA_NON_STRING_KEY`: a YAML key that is not a string (a number, boolean, null or collection), keyed by its source text; `DATA_YAML_DUPLICATE_KEY`: a YAML key equal to an earlier key of its mapping as YAML compares keys (a scalar by tag and canonical value, a collection by tag and content, an alias as the node it names), which YAML forbids');
 
-const DOC_DESC = '0-based document ordinal within the file; JSON has one, 0; a YAML stream 0..n-1';
+const DOC_DESC = '0-based document ordinal within the file; JSON has one, 0; a YAML stream 0..n-1; JSON Lines one per record, blank lines numbering none';
 const NODE_COUNT_DESC = 'Nodes, containers included';
 const MAX_DEPTH_DESC = 'The largest depth of a container node; 0 when the root is a scalar';
 
@@ -77,7 +77,7 @@ const NODE_VALUE_COLUMNS = {
 export const DataFileRowSchema = z.object({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: DataVariantSchema,
-  documents: count().describe('Documents in the file; JSON has one, a YAML stream any number, 0 when it holds none'),
+  documents: count().describe('Documents in the file; JSON has one, a YAML stream or a JSON Lines file any number, 0 when it holds none'),
   bom: z.boolean().describe('Whether the bytes began with a byte order mark'),
   nodeCount: count().describe(NODE_COUNT_DESC),
   maxDepth: count().describe(MAX_DEPTH_DESC),

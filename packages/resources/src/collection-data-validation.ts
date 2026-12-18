@@ -105,8 +105,7 @@ export type UnvalidatedReason =
   | UnadmittedReason
   | { readonly kind: 'excluded' }
   | { readonly kind: 'credentials' }
-  | { readonly kind: 'allowlist' }
-  | { readonly kind: 'no-parser'; readonly extension: string };
+  | { readonly kind: 'allowlist' };
 
 /** A value checked against a schema: how many documents it holds, and their errors. */
 interface CheckedVerdict {
@@ -182,7 +181,7 @@ export const validateRowSet: VerdictsFor = async (rowSetId, compiled, loadRows) 
 export type ClaimVerdictOf = (file: ClaimedFile, compiled: CompiledSchema) => Promise<ClaimVerdict>;
 
 /** The variants the extraction seam reads a whole value from. */
-type ExtractedVariant = 'json' | 'jsonc' | 'yaml';
+type ExtractedVariant = 'json' | 'jsonc' | 'jsonl' | 'yaml';
 
 /** What {@link createClaimVerdicts} is built over. */
 interface ClaimSeams {
@@ -219,8 +218,6 @@ function routeOf(file: ClaimedFile, routing: DataRouting): { readonly variant: E
     return { variant: decision.variant };
   }
   switch (decision.unrouted) {
-    case 'no-parser':
-      return { reason: { kind: 'no-parser', extension: decision.extension } };
     case 'excluded':
     case 'credentials':
       return { reason: { kind: decision.unrouted } };
@@ -291,8 +288,6 @@ function reasonText(reason: UnvalidatedReason): string {
       return 'it is a symbolic link, which VAT does not follow';
     case 'unreadable':
       return `the run could not admit it (${reason.code}), so VAT holds none of its bytes`;
-    case 'no-parser':
-      return `no parser for ${reason.extension} yet`;
     case 'duplicate-key':
       return `a key repeats ${atText(reason.at)}, and YAML requires the keys of a mapping to be unique`;
     case 'indistinct-keys':

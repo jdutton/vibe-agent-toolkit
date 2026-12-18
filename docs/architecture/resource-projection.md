@@ -725,7 +725,7 @@ which a bare commit key cannot express.
 
 A second per-file stored tier beside the blob tier, governed by
 [fact-extractors.md](./fact-extractors.md) I3, I6 and I10. Its first instance is `data`: JSON,
-JSONC and YAML files and `.npmrc` as rows (`resources.extractors.data` routes them). Its second is
+JSONC, JSON Lines and YAML files and `.npmrc` as rows (`resources.extractors.data` routes them). Its second is
 `ts`: TypeScript and JavaScript files as their module surface (`ts__files`, `ts__imports`,
 `ts__import_names`, `ts__exports`), parsed by the vendored TypeScript's `createSourceFile` in the
 parse worker, routed by extension over git content only (`resources.extractors.ts`). The relations

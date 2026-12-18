@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import type { ExtractedDataNode, ExtractedDataRows } from '../src/projection/data-extractor.js';
 
-import { extractUnder, nodeAt, REDEFINED_MEMBER_SHADOWING, rowsOf, scalarOf, shadowingOf } from './helpers/data-rows.js';
+import { extractUnder, NO_DOCUMENTS, nodeAt, REDEFINED_MEMBER_SHADOWING, rowsOf, scalarOf, shadowingOf } from './helpers/data-rows.js';
 
 /** A YAML key repeat's message: it names no key, so no value of the file reaches it. */
 const YAML_REPEAT_MESSAGE = 'The key repeats an earlier key of its mapping as YAML compares keys (a scalar by tag and canonical value, a collection by tag and content, an alias as the node it names); YAML requires the keys of a mapping to be unique.';
@@ -130,14 +130,7 @@ describe('extractDataRows yaml: documents', () => {
   });
 
   it('answers an empty stream with a head row of no documents and nothing else', () => {
-    for (const text of ['', '# only a comment\n']) {
-      expect(yamlRows(text)).toStrictEqual({
-        files: [{ documents: 0, bom: false, nodeCount: 0, maxDepth: 0 }],
-        documents: [],
-        nodes: [],
-        conditions: [],
-      });
-    }
+    for (const text of ['', '# only a comment\n']) expect(yamlRows(text)).toStrictEqual(NO_DOCUMENTS);
   });
 
   it('reads a document marker with no content as one null root', () => {

@@ -353,13 +353,14 @@ run (`BACKEND_UNAVAILABLE`), a known defect in
 `tsconfig_*`, `ts__*`, `ts_imports` and the resolved import graph's three relations are reserved, so a CTE of that name is refused as `USAGE_INVALID`. A directory git cannot list fails the run (`INPUT_UNREADABLE`), on
 a warm run too.
 
-**Data relations**: JSON, JSONC and YAML files and `.npmrc` as rows, read only when a statement
+**Data relations**: JSON, JSONC, JSON Lines and YAML files and `.npmrc` as rows, read only when a statement
 names a `data__*`, `workspace_*` or `tsconfig_*` relation or one of the resolved import graph's three relations (the workspace, tsconfig and
 resolve steps read their manifests and configs from these rows;
 routing: `resources.extractors.data`, under
 [Configuration](#configuration)). A file's rows are keyed by its content key (`blob`) and the
-`variant` it was parsed as (`json` strict, `jsonc` with comments and trailing commas, `yaml` a YAML
-1.2 stream under the core schema, `ini` an `.npmrc`), so identical bytes share one row set:
+`variant` it was parsed as (`json` strict, `jsonc` with comments and trailing commas, `jsonl` JSON
+Lines, one strict JSON document per LF-ended line, `yaml` a YAML 1.2 stream under the core schema,
+`ini` an `.npmrc`), so identical bytes share one row set:
 
 | Relation | Key | Columns |
 |---|---|---|
@@ -1144,13 +1145,13 @@ resources:
 
 One variant per path, decided in this order: `exclude` removes it; an `.npmrc` is `ini`; a
 `jsonc` glob makes it `jsonc`; a default names its variant; an `include` glob routes it by extension, case-insensitive
-(`.json` as `json`, `.jsonc` as `jsonc`, `.yaml` and `.yml` as `yaml`; any other extension is not
-routed). A `jsonc` glob that matches a `package.json` makes the workspace step read its `jsonc` rows,
+(`.json` as `json`, `.jsonc` as `jsonc`, `.yaml` and `.yml` as `yaml`, `.jsonl` and `.ndjson` as
+`jsonl`; any other extension is not routed). A `jsonc` glob that matches a `package.json` makes the workspace step read its `jsonc` rows,
 with a `WORKSPACE_READ_AS_JSONC` condition, since package managers read it as strict JSON. Patterns are
 anchored at the project root and match dot directories; `**/node_modules/**` is never read. The
 block is strict: an unknown key is a config error. A declared block that routes no file in the tree
 refuses a statement naming a `data__*`, `workspace_*` or `tsconfig_*` relation (`CONFIG_INVALID`). An `include` glob that matches
-no `.json`, `.jsonc`, `.yaml` or `.yml` file in the tree, while the block routes other files, does not refuse: `vat
+no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file in the tree, while the block routes other files, does not refuse: `vat
 resources check` reports it as a `DATA_INCLUDE_GLOB_INERT` warning naming the glob, and `vat
 resources query` writes the same finding, with its code, to stderr when its statement names a
 `data__*`, `workspace_*` or `tsconfig_*` relation; `resources.validation.severity` resolves it in both, so `ignore` silences it.

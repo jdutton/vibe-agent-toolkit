@@ -7,15 +7,12 @@
 - **Library (`@vibe-agent-toolkit/resources`): `notAdmittedInScope` takes the named collection's
   membership** (`ResourceRegistry.collectionMembership(name)`), not its `CollectionConfig`, so a
   `--collection` run scopes a file it could not read by the registry's one membership decider.
-- **Library (`@vibe-agent-toolkit/resources`): `dataRouteDecision` and `DataRequestUnroutedReason`
-  gain a `no-parser` member** (a claimed file whose extension, such as `.jsonl`, has no parser yet):
-  a switch over either needs a case for it.
 
 ### Added
 
 - **`validation.dataSchema` on a collection** checks each JSON, JSONC and YAML file the collection
-  claims against a JSON Schema. A claimed `.jsonl`, `.ndjson`, `.npmrc`, `.yarnrc.yml` or credentials
-  file is never checked: it is reported `DATA_SCHEMA_UNVALIDATED`. It reports three
+  claims against a JSON Schema. A claimed `.npmrc`, `.yarnrc.yml` or credentials file is never
+  checked: it is reported `DATA_SCHEMA_UNVALIDATED`. It reports three
   codes: `DATA_SCHEMA_ERROR` (the document fails the schema, or the schema or a `$ref` in its closure
   does not load; `field` is an RFC 6901 JSON Pointer), `DATA_SCHEMA_UNVALIDATED` (a claimed file has
   no value to check, and is never a pass: a claimed symbolic link, a claimed file the run could not

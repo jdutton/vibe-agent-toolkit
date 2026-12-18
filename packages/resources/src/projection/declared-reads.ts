@@ -58,9 +58,7 @@ export type DataRequestUnroutedReason =
   /** The path is routed, as another variant. */
   | { readonly kind: 'routed-as'; readonly variant: DataVariant | TsVariant }
   /** The routing reads the path as this variant, and the run holds no file with content there. */
-  | { readonly kind: 'not-in-run' }
-  /** A collection claims the path, and no parser reads its extension (lower-cased) yet. */
-  | { readonly kind: 'no-parser'; readonly extension: string };
+  | { readonly kind: 'not-in-run' };
 
 /** One declared pair's answer, its rows typed to the requested tables. */
 export type DeclaredAnswer<Table extends RowSetTableName> =
@@ -249,11 +247,13 @@ function routedAs(pair: DeclaredPair, routing: RowSetRoutings): { readonly readA
     return decision.variant === pair.variant ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
   }
   const decision = dataRouteDecision(pair.path, routing.data);
-  if (!('variant' in decision)) {
-    return { reason: decision.unrouted === 'no-parser' ? { kind: 'no-parser', extension: decision.extension } : { kind: decision.unrouted } };
-  }
-  const readable = pair.variant === decision.variant || (pair.variant === 'json' && decision.variant === 'jsonc');
-  return readable ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
+  if (!('variant' in decision)) return { reason: { kind: decision.unrouted } };
+  return answeredFrom(pair.variant, decision.variant) ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
+}
+
+/** Whether a data request of `variant` is answered from the row set read as `readAs`: the same variant, or `json` from `jsonc`. */
+function answeredFrom(variant: DataVariant, readAs: DataVariant): boolean {
+  return variant === readAs || (variant === 'json' && readAs === 'jsonc');
 }
 
 /** @returns The reason in words, for the instance's own routing config */
@@ -265,14 +265,12 @@ function reasonWords(reason: DataRequestUnroutedReason, instance: RowSetInstance
     case 'excluded': return `resources.extractors.${instance}.exclude routes it away`;
     case 'routed-as': return `it is routed as ${reason.variant}`;
     case 'not-in-run': return 'the run holds no file with content at the path';
-    case 'no-parser': return `no parser for ${reason.extension} yet`;
   }
 }
 
 /** @returns What a user does to have the instance read the pair */
 function unroutedRemedy(pair: DeclaredPair, reason: DataRequestUnroutedReason): string {
   if (reason.kind === 'credentials') return RENAME_IT;
-  if (reason.kind === 'no-parser') return `remove the pair from the declaration until VAT parses ${reason.extension}`;
   if (pair.instance === 'ts') return reason.kind === 'excluded' ? 'remove the glob that matches it from resources.extractors.ts.exclude' : 'route it in resources.extractors.ts';
   return `route it in resources.extractors.data as ${pair.variant}`;
 }

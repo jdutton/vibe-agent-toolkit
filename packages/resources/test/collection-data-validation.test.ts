@@ -30,6 +30,7 @@ import { PAIR_FAILURE_WORDS } from '../src/projection/data-stage.js';
 import type { DataRouting } from '../src/projection/router.js';
 import { type RowSetId, rowSetIdOf, rowSetIdText } from '../src/projection/row-set-id.js';
 import { type CompiledSchema, compileSchema, type LoadedSchema, tryLoadSchema } from '../src/schema-loader.js';
+import type { DataVariant } from '../src/schemas/projection-data.js';
 import { testContentKey } from '../src/testing.js';
 
 import { claimingRouting } from './helpers/claiming-routing.js';
@@ -77,9 +78,9 @@ function recordingVerdicts(): { readonly asked: unknown[]; readonly verdictsFor:
 }
 
 /** The row set id a claimed file at `path` is extracted as. */
-const rowSetOf = (path: string, variant: 'json' | 'yaml' = 'json') => rowSetIdOf(testContentKey('none', path), 'data', variant);
+const rowSetOf = (path: string, variant: DataVariant = 'json') => rowSetIdOf(testContentKey('none', path), 'data', variant);
 
-const rowsFor = (text: string, variant: 'json' | 'yaml' = 'json'): ClaimExtraction => ({ rows: rowsOf(text, variant) });
+const rowsFor = (text: string, variant: 'json' | 'jsonl' | 'yaml' = 'json'): ClaimExtraction => ({ rows: rowsOf(text, variant) });
 
 /** `rowsFor` with its conditions in reverse: the reason is read in document and report order, never in row order. */
 function reversedConditions(text: string): ClaimExtraction {
@@ -101,6 +102,8 @@ function buildAnswers(): Record<string, ClaimExtraction> {
     'config/distinct.yaml': rowsFor('a: 1\n~: 2\n', 'yaml'),
     // No condition across two documents: both are checked.
     'config/perdoc.yaml': rowsFor('~: 1\n---\n~: 2\n', 'yaml'),
+    // JSON Lines: one document per record, the blank line none; both checked.
+    'config/records.jsonl': rowsFor('{}\n\n{"a": 1}\n', 'jsonl'),
     // DATA_DUPLICATE_KEY and DATA_YAML_DUPLICATE_KEY at one node: a duplicate key.
     'config/dup.yaml': rowsFor('name: 5\nname: ok\n', 'yaml'),
     // DATA_YAML_DUPLICATE_KEY alone (`~` and `null`: text apart, one key to YAML): a duplicate key.
@@ -139,8 +142,6 @@ const ROUTED_AWAY: readonly Row[] = [
   { path: 'config/credentials.json', verdict: { kind: 'unvalidated', reason: { kind: 'credentials' } }, rendered: 'it is a credentials file, whose values VAT never extracts' },
   { path: 'config/.npmrc', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
   { path: 'config/.yarnrc.yml', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
-  { path: 'config/a.jsonl', verdict: { kind: 'unvalidated', reason: { kind: 'no-parser', extension: '.jsonl' } }, rendered: 'no parser for .jsonl yet' },
-  { path: 'config/a.ndjson', verdict: { kind: 'unvalidated', reason: { kind: 'no-parser', extension: '.ndjson' } }, rendered: 'no parser for .ndjson yet' },
 ];
 
 const REPEATS = 'and YAML requires the keys of a mapping to be unique.';
@@ -181,11 +182,20 @@ const RUN_REFUSALS: readonly Row[] = [
 const FILE_REFUSALS: readonly Row[] = [...ROW_SET_REFUSALS, ...RUN_REFUSALS];
 const UNVALIDATED: readonly Row[] = [...ROUTED_AWAY, ...FILE_REFUSALS];
 const CHECKED_PATHS = [
-  'config/ok.json', 'config/arr.json', 'config/repeat.json', 'config/distinct.yaml', 'config/perdoc.yaml',
+  'config/ok.json', 'config/arr.json', 'config/repeat.json', 'config/distinct.yaml', 'config/perdoc.yaml', 'config/records.jsonl',
 ];
+/** The documents each checked path holds, where it is not 1. */
+const DOCUMENTS: Readonly<Record<string, number>> = { 'config/perdoc.yaml': 2, 'config/records.jsonl': 2 };
 const ROUTED_PATHS = [...CHECKED_PATHS, ...FILE_REFUSALS.map(({ path }) => path)];
 const VERDICT_CALL_PATHS = [...CHECKED_PATHS, ...UNVALIDATED.map(({ path }) => path)];
-const idOfPath = (path: string): RowSetId => rowSetOf(path, path.endsWith('.yaml') ? 'yaml' : 'json');
+/** The variant each routed path's extension reads as: this file's own table, independent of the router. */
+const ROUTED_VARIANT: Readonly<Record<string, DataVariant>> = { json: 'json', yaml: 'yaml', jsonl: 'jsonl' };
+/** A routed path's row set, under the variant its extension reads as. */
+const idOfPath = (path: string): RowSetId => {
+  const variant = ROUTED_VARIANT[path.slice(path.lastIndexOf('.') + 1)];
+  if (variant === undefined) throw new Error(`no routed variant for ${path} in this file's table`);
+  return rowSetOf(path, variant);
+};
 
 describe('createClaimVerdicts and renderClaimVerdict: the decision table', () => {
   const routing = claimingRouting({ data: { exclude: ['config/x.json'] } });
@@ -206,7 +216,7 @@ describe('createClaimVerdicts and renderClaimVerdict: the decision table', () =>
   const render = (path: string): ValidationIssue[] => renderClaimVerdict(claimed(path), CLAIM, verdicts.get(path) as ClaimVerdict, BASE_DIR);
 
   it.each(CHECKED_PATHS.filter((path) => path !== 'config/arr.json'))('%s: checked, no errors, renders nothing', (path) => {
-    expect(verdicts.get(path)).toStrictEqual({ kind: 'checked', documents: path === 'config/perdoc.yaml' ? 2 : 1, errors: [] });
+    expect(verdicts.get(path)).toStrictEqual({ kind: 'checked', documents: DOCUMENTS[path] ?? 1, errors: [] });
     expect(render(path)).toEqual([]);
   });
 
@@ -247,6 +257,24 @@ describe('createClaimVerdicts and renderClaimVerdict: the decision table', () =>
       const serialized = JSON.stringify(verdict);
       expect(JSON.parse(serialized)).toStrictEqual(verdict);
     }
+  });
+});
+
+describe('validateRowSet: a JSON Lines row set', () => {
+  it('checks each record as a document and places an error at its record\'s real line', async () => {
+    const rows = rowsOf('{}\n\n[1]\n', 'jsonl');
+    const verdict = await validateRowSet(rowSetOf('config/r.jsonl', 'jsonl'), COMPILED, async () => ({ rows }));
+    expect(verdict).toStrictEqual({
+      kind: 'checked',
+      documents: 2,
+      errors: [{ doc: 1, keyword: 'type', instancePath: '', params: { type: 'object' }, line: 3 }],
+    });
+  });
+
+  it('checks a file of no records as one null document, never a pass by default', async () => {
+    const rows = rowsOf('\n\n', 'jsonl');
+    const verdict = await validateRowSet(rowSetOf('config/empty.jsonl', 'jsonl'), COMPILED, async () => ({ rows }));
+    expect(verdict).toMatchObject({ kind: 'checked', documents: 1, errors: [{ doc: 0, keyword: 'type', instancePath: '' }] });
   });
 });
 

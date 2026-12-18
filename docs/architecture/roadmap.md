@@ -47,7 +47,7 @@ additive. The parse capabilities a parser implements and the load-boundary rule 
 adopter maps (item 8).
 
 5. **Structured-data rows.** Workspace packages (`package.json` workspaces) as rows, on typed
-   content keys (item 3), beside the JSON, JSONC and YAML rows already built (the `data__*`
+   content keys (item 3), beside the JSON, JSONC, JSON Lines and YAML rows already built (the `data__*`
    relations, with their own coverage owner and byte budget).
 
 ### Map and reduce: guards as maps over one parse and reduces over the facts
@@ -74,7 +74,7 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    (one or several) and the paths it applies to, which together are its routing, its parameters
    (stated, or from a relation that needs no parse of a file of any kind the map consumes;
    data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived from them) count
-   as parsing every data kind (`json`, `jsonc`, `yaml`, `ini`, `yarnrc`)), and its declared tables.
+   as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`)), and its declared tables.
    It runs on the one parse per file per kind, cached per map under its
    [row-set identity](./fact-extractors.md#row-set-identity), held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
@@ -197,7 +197,7 @@ the kind of rule it unblocks.
 - **A map parameter from the built-in `ts__*` rows.** In the map contract (item 8), a
   relation-sourced parameter comes only from a relation that needs no parse of a file of any kind
   the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived
-  from them) count as parsing every data kind (`json`, `jsonc`, `yaml`, `ini`, `yarnrc`). A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
+  from them) count as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`). A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
   job a file would be parsed twice, which the one-parse rule forbids, or every tree would be held
   across the pass at a memory cost no one has bounded. What would bring it forward: a guard whose
   vocabulary only `ts__*` rows hold, and a measured bound on holding the trees.

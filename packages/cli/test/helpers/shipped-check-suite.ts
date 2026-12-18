@@ -51,7 +51,7 @@ export interface ShippedCheckCase {
   runFailsOn?: { readonly code: string; readonly location: string };
 }
 
-/** Text no data variant parses (JSON, JSONC or YAML): a mapping never closed. */
+/** Text no data variant parses (JSON, JSONC, JSON Lines or YAML): a mapping never closed. */
 export const UNPARSEABLE = '{ "broken": ';
 
 /**

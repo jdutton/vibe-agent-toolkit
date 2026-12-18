@@ -201,15 +201,16 @@ describe('dataRouteDecision: a collection declaring a dataSchema routes the file
     ['config/credentials.json', undefined, { unrouted: 'credentials' }],
     ['config/.npmrc', undefined, { variant: 'ini' }],
     ['config/.yarnrc.yml', undefined, { variant: 'yarnrc' }],
-    ['config/a.jsonl', undefined, { unrouted: 'no-parser', extension: '.jsonl' }],
+    ['config/a.jsonl', undefined, { variant: 'jsonl' }],
+    ['config/a.ndjson', { include: ['config/**'] }, { variant: 'jsonl' }],
     ['other/a.jsonl', undefined, { unrouted: 'unrouted' }],
     ['config/a.toml', undefined, { unrouted: 'unrouted' }],
   ] as const)('%s under extractors.data %j -> %j', (path, data, expected) => {
     expect(dataRouteDecision(path, claimingRouting({ data }))).toEqual(expected);
   });
 
-  it('names the announced extension lower-cased', () => {
-    expect(dataRouteDecision('config/A.NDJSON', claimingRouting())).toEqual({ unrouted: 'no-parser', extension: '.ndjson' });
+  it('reads a line-delimited extension case-insensitively', () => {
+    expect(dataRouteDecision('config/A.NDJSON', claimingRouting())).toEqual({ variant: 'jsonl' });
   });
 });
 
@@ -261,7 +262,7 @@ describe('routingEmptiness: a declared data instance that routes nothing refuses
 
 describe('dataIncludeGlobInertFindings: an include glob that routes nothing is a named warning', () => {
   const REALIZATIONS = [
-    ...['package.json', 'config/app.json', 'notes/a.yaml', 'ci/b.yml', 'notes/c.toml', 'node_modules/x/settings.json'].map((path) => ({ path, contentState: 'keyed' as const })),
+    ...['package.json', 'config/app.json', 'notes/a.yaml', 'ci/b.yml', 'notes/c.toml', 'records/d.ndjson', 'node_modules/x/settings.json'].map((path) => ({ path, contentState: 'keyed' as const })),
     // No content: never routed, so it matches no glob.
     { path: 'linked/dangling.json', contentState: 'none' as const },
   ];
@@ -273,11 +274,11 @@ describe('dataIncludeGlobInertFindings: an include glob that routes nothing is a
   });
 
   it('is empty when every include glob matches a path of a routed extension', () => {
-    expect(findingsOf({ include: ['config/*.json', '**/package.json', 'notes/*.yaml', 'ci/*.yml'] })).toEqual([]);
+    expect(findingsOf({ include: ['config/*.json', '**/package.json', 'notes/*.yaml', 'ci/*.yml', 'records/*.ndjson'] })).toEqual([]);
   });
 
   it('names every extension include routes, in the message', () => {
-    expect(findingsOf({ include: ['configs/*.json'] })[0]?.message).toContain('matches no .json, .jsonc, .yaml or .yml file');
+    expect(findingsOf({ include: ['configs/*.json'] })[0]?.message).toContain('matches no .json, .jsonc, .yaml, .yml, .jsonl or .ndjson file');
   });
 
   it.each([

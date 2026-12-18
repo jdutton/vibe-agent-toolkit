@@ -4,14 +4,14 @@ import { dataExtensionOf } from '../src/projection/data-default-routes.js';
 
 describe('dataExtensionOf', () => {
   it.each([
-    ['a/B.JSON', { variant: 'json' }],
-    ['c.jsonc', { variant: 'jsonc' }],
-    ['x.yml', { variant: 'yaml' }],
-    ['x.YAML', { variant: 'yaml' }],
-    ['logs/a.NDJSON', { announced: '.ndjson' }],
-    ['a.jsonl', { announced: '.jsonl' }],
+    ['a/B.JSON', 'json'],
+    ['c.jsonc', 'jsonc'],
+    ['x.yml', 'yaml'],
+    ['x.YAML', 'yaml'],
+    ['logs/a.NDJSON', 'jsonl'],
+    ['a.jsonl', 'jsonl'],
   ])('classifies %s', (path, expected) => {
-    expect(dataExtensionOf(path)).toEqual(expected);
+    expect(dataExtensionOf(path)).toBe(expected);
   });
 
   it.each(['notes.toml', '.npmrc', 'dir.json/file', 'noext'])('leaves %s unclassified', (path) => {
