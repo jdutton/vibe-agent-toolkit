@@ -15,7 +15,7 @@ import {
   relativize,
   type ResourceRegistry,
 } from '@vibe-agent-toolkit/resources';
-import { mapInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { mapInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot, GitTracker } from '@vibe-agent-toolkit/utils/git';
 
@@ -74,10 +74,7 @@ export async function captureEnumerationSnapshot(
   // anyway. The crawler throws `DirectoryListingRefusedError`; unlike
   // `lane.build` below, which is recorded as `buildError`, there is no snapshot
   // to record it INTO — the population is what a snapshot is made of.
-  const crawled = await crawlDirectory({
-    ...lane.crawlOptions(corpusRoot),
-    unreadable: oracleRefuses(corpusRoot),
-  });
+  const crawled = await restatedCrawl(lane, corpusRoot);
   // In order: a measurement over the crawl's own order, one file at a time.
   const enumerated: EnumerationRow[] = await mapInOrder(crawled, async (absolutePath) => {
     const realization = await collectRealization(absolutePath, ORACLE_RESOURCE_ID, {
@@ -126,6 +123,24 @@ export async function captureEnumerationSnapshot(
     restatementDrift: buildError === undefined ? reconcile(enumerated, admitted, collisions) : [],
     ...(buildError === undefined ? {} : { buildError }),
   };
+}
+
+/**
+ * The lane's restated crawl: what its globs list, then each further file its data claims admit,
+ * in the walk's order. A lane with no claims to restate walks once.
+ *
+ * @param lane - The lane
+ * @param corpusRoot - The corpus, resolved
+ * @returns Absolute paths, pre-deduplication
+ */
+async function restatedCrawl(lane: LaneDefinition, corpusRoot: string): Promise<string[]> {
+  const options = { ...lane.crawlOptions(corpusRoot), unreadable: oracleRefuses(corpusRoot) };
+  const globbed = await crawlDirectory(options);
+  const claimed = lane.claimedBy(corpusRoot);
+  if (claimed === undefined) return globbed;
+  const listed = new Set(globbed);
+  const everything = await crawlDirectory({ ...options, include: ['**/*'] });
+  return [...globbed, ...everything.filter((path) => !listed.has(path) && claimed(toForwardSlash(safePath.relative(corpusRoot, path))))];
 }
 
 /**

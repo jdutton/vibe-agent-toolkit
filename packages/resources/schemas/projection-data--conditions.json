@@ -47,9 +47,10 @@
           "enum": [
             "DATA_DUPLICATE_KEY",
             "DATA_LOSSY_NUMBER",
-            "DATA_NON_STRING_KEY"
+            "DATA_NON_STRING_KEY",
+            "DATA_YAML_DUPLICATE_KEY"
           ],
-          "description": "`DATA_DUPLICATE_KEY`: a key repeated in one object (the later member wins); `DATA_LOSSY_NUMBER`: a number whose lexeme's exact value differs from that of its double, or whose double is not finite; `DATA_NON_STRING_KEY`: a YAML key that is not a string (a number, boolean, null or collection), keyed by its source text"
+          "description": "`DATA_DUPLICATE_KEY`: a key repeated in one object (the later member wins); `DATA_LOSSY_NUMBER`: a number whose lexeme's exact value differs from that of its double, or whose double is not finite; `DATA_NON_STRING_KEY`: a YAML key that is not a string (a number, boolean, null or collection), keyed by its source text; `DATA_YAML_DUPLICATE_KEY`: a YAML key equal to an earlier key of its mapping as YAML compares keys (a scalar by tag and canonical value, a collection by tag and content, an alias as the node it names), which YAML forbids"
         },
         "severity": {
           "type": "string",

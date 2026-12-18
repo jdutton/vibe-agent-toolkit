@@ -15,12 +15,12 @@
  */
 import { writeFile } from 'node:fs/promises';
 
-import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
 import { setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ResourcePopulationSource } from '../src/projection/resource-population.js';
-import { ResourceRegistry } from '../src/resource-registry.js';
+import { type CrawlOptions, ResourceRegistry } from '../src/resource-registry.js';
 
 import { noStoredDocument } from './helpers/population-run.js';
 
@@ -71,7 +71,7 @@ function memberPaths(root: string, resources: readonly { filePath: string }[]): 
 async function crawlMarkdown(baseDir: string, populationSource: ResourcePopulationSource, exclude?: string[]): Promise<{ filePath: string }[]> {
   const registry = new ResourceRegistry({ baseDir });
   const { resources } = await registry.crawl({
-    ignoredRefusals: 'record',
+    ignoredRefusals: 'record', dataClaims: 'none',
     unreadable: 'refuse',
     outputs: [],
     baseDir,
@@ -121,10 +121,20 @@ describe('ResourceRegistry.crawl with a populationSource', () => {
     const registry = new ResourceRegistry({ baseDir: tempDir });
     const { source, offeredRoots } = stubSource(['a.md']);
 
-    const { resources, population } = await registry.crawl({ ignoredRefusals: 'record', unreadable: 'refuse', outputs: [], baseDir: tempDir, include: ['**/*.md'], populationSource: source });
+    const { resources, population } = await registry.crawl({ ignoredRefusals: 'record', dataClaims: 'none', unreadable: 'refuse', outputs: [], baseDir: tempDir, include: ['**/*.md'], populationSource: source });
 
     expect(offeredRoots).toEqual([safePath.resolve(tempDir)]);
     expect(population).toEqual(STUB_PROVENANCE);
     expect(memberPaths(tempDir, resources)).toEqual(['a.md']);
+  });
+});
+
+describe('ResourceRegistry.crawl: dataClaims is required', () => {
+  it('throws a TypeError naming each value dataClaims takes when it is missing', async () => {
+    // Refused before the source is asked: nothing is enumerated, so the stub and base are inert.
+    const options = { baseDir: normalizedTmpdir(), unreadable: 'refuse', outputs: [], ignoredRefusals: 'record', populationSource: {} } as unknown as CrawlOptions;
+    const crawled = new ResourceRegistry().crawl(options);
+    await expect(crawled).rejects.toThrow(TypeError);
+    await expect(crawled).rejects.toThrow(/'none'.*'project'.*\{ subtree: 'dir' \}/s);
   });
 });

@@ -9,6 +9,7 @@ import { createRegistryIssue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
+import { compileCollectionMatcher } from '../src/collection-matcher.js';
 import {
   type NotAdmittedLog,
   notAdmittedCount,
@@ -73,9 +74,9 @@ describe('notAdmittedInScope', () => {
     expect(notAdmittedInScope(LOG, undefined)).toBe(LOG);
   });
 
-  it('keeps only the files the collection patterns match', () => {
-    const notes = notAdmittedInScope(LOG, { include: ['notes/**/*.md'] });
-    const docs = notAdmittedInScope(LOG, { include: ['docs/**/*.md'] });
+  it('keeps only the files the membership holds', () => {
+    const notes = notAdmittedInScope(LOG, compileCollectionMatcher({ include: ['notes/**/*.md'] }));
+    const docs = notAdmittedInScope(LOG, compileCollectionMatcher({ include: ['docs/**/*.md'] }));
 
     expect(notAdmittedCount(notes)).toBe(1);
     expect(notes.parseRefused).toHaveLength(1);

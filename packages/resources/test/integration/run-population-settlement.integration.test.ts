@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { emptyBlobRows, type FactStore } from '../../src/index.js';
 import { NO_GIT_MEMBERS } from '../../src/projection/content-cache.js';
 import type { PopulationCache } from '../../src/projection/merge.js';
+import { NO_POPULATION_CLAIMS } from '../../src/projection/population-members.js';
 import { type HomeSettlement, RunPopulation, withRunPopulation } from '../../src/projection/run-population.js';
 import { noDatabaseFile } from '../fake-fact-store.js';
 import { NO_ROW_SETS_OR_REDUCES } from '../helpers/no-reduces.js';
@@ -64,7 +65,7 @@ function inRun<T>(
 
 /** Enumerate the home as a refusing crawl does, which is the memoized population. */
 async function enumerateHome(population: RunPopulation, home: string): Promise<unknown> {
-  return population.source.enumerate(home, [], 'refuse', { include: ['**/*.md'], exclude: [], ignoredRefusals: 'record' });
+  return population.source.enumerate(home, [], 'refuse', { include: ['**/*.md'], exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS });
 }
 
 /** Let the settle callbacks that were queued behind the awaited promise run. */

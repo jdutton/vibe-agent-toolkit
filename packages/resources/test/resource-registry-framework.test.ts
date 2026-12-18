@@ -2,10 +2,14 @@ import { promises as fs } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ParseDispatcher } from '../src/parse-dispatcher.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
+import { compileSchema } from '../src/schema-loader.js';
 import type { ProjectConfig } from '../src/schemas/project-config.js';
+
+import { STRICT } from './test-helpers.js';
 
 /** ADR schema requiring three fields, so an unreadable document has something to fail. */
 const ADR_SCHEMA = JSON.stringify({
@@ -171,6 +175,42 @@ describe('ResourceRegistry.validate runs the validation framework', () => {
     expect(codes).not.toContain('FRONTMATTER_MISSING');
     // Nor may it fault individual required fields — it never saw the document.
     expect(codes).not.toContain('FRONTMATTER_SCHEMA_ERROR');
+  });
+
+  // Expected wall time: under 2 s.
+  it('applies a frontmatterSchema only to documents, never to a data file', async () => {
+    const dataPath = safePath.join(tempDir, 'data.json');
+    const docPath = safePath.join(tempDir, 'doc.md');
+    await fs.writeFile(dataPath, '{"spec": 1}\n', 'utf-8');
+    await fs.writeFile(docPath, '---\nkind: note\n---\n\n# Doc\n', 'utf-8');
+    const registry = ResourceRegistry.empty(tempDir);
+    await registry.addResource(dataPath);
+    await registry.addResource(docPath);
+
+    const frontmatterSchema = compileSchema({ type: 'object', required: ['title'] }, STRICT);
+    const { issues } = await registry.validate({ frontmatterSchema, skipGitIgnoreCheck: true });
+
+    expect(issues.filter((issue) => issue.code.startsWith('FRONTMATTER_')).map(({ code, location }) => ({ code, location }))).toEqual([
+      { code: 'FRONTMATTER_SCHEMA_ERROR', location: 'doc.md' },
+    ]);
+  });
+
+  // Expected wall time: under 2 s.
+  it('opens no dispatcher for data validation when no file is claimed', async () => {
+    const docPath = safePath.join(tempDir, 'doc.md');
+    await fs.writeFile(docPath, '# Doc\n', 'utf-8');
+    const config: ProjectConfig = { resources: { collections: { data: { include: ['config/**'], validation: { dataSchema: 'schemas/data.json' } } } } };
+    const registry = ResourceRegistry.empty(tempDir, { config });
+    await registry.addResource(docPath);
+    const shutdown = vi.spyOn(ParseDispatcher.prototype, 'shutdown');
+    try {
+      const { issues } = await registry.validate({ skipGitIgnoreCheck: true });
+      expect(shutdown).not.toHaveBeenCalled();
+      // An addResource registry never crawled the whole project, so the inert collection is not reported.
+      expect(issues.filter((issue) => issue.code.startsWith('DATA_SCHEMA_'))).toEqual([]);
+    } finally {
+      shutdown.mockRestore();
+    }
   });
 
   it('still reports FRONTMATTER_MISSING for a file that genuinely has none', async () => {

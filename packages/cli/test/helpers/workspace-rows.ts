@@ -441,9 +441,10 @@ export const WORKSPACE_DEFECTS: readonly WorkspaceDefect[] = [
     plant: { [PNPM_WORKSPACE]: 'packages:\n  - libs/*\npackages:\n  - packages/*\n' },
     refusal: { code: 'WORKSPACE_DUPLICATE_KEY', path: PNPM_WORKSPACE },
     noRows: [],
-    // The last value, and the condition row beside it.
+    // The last value, and two condition rows beside it: the text repeat (`DATA_DUPLICATE_KEY`) and
+    // the YAML repeat (`DATA_YAML_DUPLICATE_KEY`), two facts about one key.
     values: { path: PNPM_WORKSPACE, holds: ['/packages/0 "packages/*"'] },
-    conditions: ['DATA_DUPLICATE_KEY'],
+    conditions: ['DATA_DUPLICATE_KEY', 'DATA_YAML_DUPLICATE_KEY'],
   },
   {
     // A member with no rows keeps its row (nulls), with its condition. Its name is unknown, so every

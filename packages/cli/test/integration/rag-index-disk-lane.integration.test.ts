@@ -7,6 +7,8 @@
  * stored extent the first run wrote) must read the same disk bytes, and refuse nothing: an extent
  * keyed by git object IDs would contradict the disk read and refuse every file as changed since it
  * was crawled.
+ *
+ * And `rag index` admits no file a collection's `dataSchema` claims: it indexes documents only.
  */
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -109,5 +111,34 @@ describe('vat rag index over a CRLF checkout of LF objects, store on', () => {
       'content.gitRead': 0,
     });
     expect(warm, 'the warm run indexes the same disk bytes').toEqual(cold);
+  });
+});
+
+describe('vat rag index admits no data claim', () => {
+  let tempDir = '';
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(safePath.join(normalizedTmpdir(), 'vat-rag-claims-'));
+    mkdirSyncReal(safePath.join(tempDir, 'docs'), { recursive: true });
+    mkdirSyncReal(safePath.join(tempDir, 'config'), { recursive: true });
+    writeFileSync(safePath.join(tempDir, DOC), DOC_BODY);
+    writeFileSync(safePath.join(tempDir, 'config/a.json'), '{ "claimedMarker": 1 }\n');
+    writeFileSync(
+      safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml'),
+      "resources:\n  collections:\n    data:\n      include: ['config/**/*.json']\n      validation:\n        dataSchema: schemas/data.json\n",
+    );
+    vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it('indexes the document and not the claimed JSON file', async () => {
+    const texts = await cleanIndex(tempDir, 'db');
+
+    expect(texts.join('\n')).toContain('# Keyed from disk');
+    expect(texts.join('\n')).not.toContain('claimedMarker');
   });
 });

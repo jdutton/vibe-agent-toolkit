@@ -11,7 +11,7 @@ import { keyContent, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError, type ParseLimitName, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import { extractDataRows } from '../src/projection/data-extractor.js';
-import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS, type DataStageSeams } from '../src/projection/data-stage.js';
+import { failureDecidedBy, instanceDemanded, type NoRowsCause, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS, type DataStageSeams } from '../src/projection/data-stage.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { collectRealization } from '../src/projection/realizations.js';
 import { dataRoutingFor } from '../src/projection/router.js';
@@ -22,6 +22,7 @@ import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.j
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
+import { claimingRouting } from './helpers/claiming-routing.js';
 import { countersMovedBy, EVERYTHING, extractorOf, inProcessTsconfigParse, recordingStore, stage, staged, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
 import { dataStageOverCache } from './helpers/data-stage-over-cache.js';
 
@@ -32,6 +33,26 @@ const BUSY_REMEDY = 'wait for whatever holds the file to release it, then run ag
 
 const PACKAGE = '{\n  "name": "a",\n  "name": "b",\n  "version": "1.0.0"\n}\n';
 const TSCONFIG = '{\n  // comment\n  "compilerOptions": { "strict": true, },\n}\n';
+
+describe('failureDecidedBy', () => {
+  // A failure the bytes alone decide is a property of the row set (a stored verdict may hold it). Any
+  // other is the run's: a cap is configurable and the heap and stack are the machine's, so neither
+  // the byte caps nor the memory caps are the bytes' alone. Keyed by every cause, so one the stage
+  // adds fails the typecheck here.
+  const DECIDED_BY: Readonly<Record<NoRowsCause, 'bytes' | 'run'>> = {
+    'malformed': 'bytes',
+    'bytes-cap': 'run',
+    'memory-cap': 'run',
+    'time-cap': 'run',
+    'held-cap': 'run',
+    'changed': 'run',
+    'worker-died': 'run',
+    'fs': 'run',
+  };
+  it.each(Object.entries(DECIDED_BY) as [NoRowsCause, 'bytes' | 'run'][])('%s is decided by the %s', (cause, decidedBy) => {
+    expect(failureDecidedBy({ cause })).toBe(decidedBy);
+  });
+});
 
 describe('rowSetDemandOf', () => {
   it('is undefined when no relation of the instance is named, and names exactly what is', () => {
@@ -536,5 +557,24 @@ describe('runDataStage: the TypeScript resolve step', () => {
   it('does not run when none of its relations is named', async () => {
     const result = staged(await stage(files, { demand: { ...RESOLVE_ONLY, tsResolve: false, tsconfig: true }, tsconfig: await tsconfigInput(files) }));
     expect(result).not.toHaveProperty('tsResolve');
+  });
+});
+
+describe('the query lane routes what a collection claims', () => {
+  const claimFiles = [
+    { path: 'config/a.json', text: '{"a":1}' },
+    { path: 'config/b.jsonl', text: '{"b":1}\n' },
+    { path: 'other/c.json', text: '{"c":1}' },
+  ];
+  const claiming = (dataSchema: boolean) => claimingRouting({ include: ['config/**/*.{json,jsonl}'], dataSchema });
+
+  it('routes a claimed json file with no include glob, and not the claimed line-delimited one nor an unclaimed one', async () => {
+    const result = staged(await stage(claimFiles, { routing: claiming(true), demand: EVERYTHING }));
+    expect(result.derived.dataRoutes?.map(({ path, variant, state }) => `${path} ${variant} ${state}`)).toStrictEqual(['config/a.json json facts']);
+  });
+
+  it('routes nothing when the collection declares no dataSchema', async () => {
+    const result = staged(await stage(claimFiles, { routing: claiming(false), demand: EVERYTHING }));
+    expect(result.derived.dataRoutes).toStrictEqual([]);
   });
 });

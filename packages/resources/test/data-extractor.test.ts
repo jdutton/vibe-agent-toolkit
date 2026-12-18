@@ -192,6 +192,7 @@ describe('extractDataRows: defects', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'InvalidCommentToken at line 2, column 3',
+      at: { line: 2, column: 3 },
     });
     expect(extractUnder(text, {}, 'jsonc')).toMatchObject({ outcome: 'rows' });
   });
@@ -206,6 +207,7 @@ describe('extractDataRows: defects', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'ValueExpected at line 1, column 7',
+      at: { line: 1, column: 7 },
     });
     expect(extractUnder('', {})).toMatchObject({ outcome: 'defect', code: 'DATA_PARSE_ERROR' });
   });
@@ -217,16 +219,19 @@ describe('extractDataRows: defects', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'CloseBracketExpected at line 1, column 2',
+      at: { line: 1, column: 2 },
     });
     expect(extractUnder('{"a": [1}', {})).toStrictEqual({
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'CloseBracketExpected at line 1, column 9',
+      at: { line: 1, column: 9 },
     });
     expect(extractUnder('{"a": 1]', {})).toStrictEqual({
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'CloseBraceExpected at line 1, column 8',
+      at: { line: 1, column: 8 },
     });
   });
 
@@ -235,11 +240,13 @@ describe('extractDataRows: defects', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'EndOfFileExpected at line 1, column 3',
+      at: { line: 1, column: 3 },
     });
     expect(extractUnder('}', {})).toStrictEqual({
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'ValueExpected at line 1, column 1',
+      at: { line: 1, column: 1 },
     });
   });
 });
@@ -250,6 +257,7 @@ describe('extractDataRows: lone surrogates (no UTF-8 text holds them)', () => {
       outcome: 'defect',
       code: 'DATA_LONE_SURROGATE',
       message: 'A key holds a lone UTF-16 surrogate at line 1, column 39',
+      at: { line: 1, column: 39 },
     });
   });
 
@@ -258,6 +266,7 @@ describe('extractDataRows: lone surrogates (no UTF-8 text holds them)', () => {
       outcome: 'defect',
       code: 'DATA_LONE_SURROGATE',
       message: 'A string holds a lone UTF-16 surrogate at line 1, column 7',
+      at: { line: 1, column: 7 },
     });
     expect(extractUnder(String.raw`["\uD83D"]`, {}, 'jsonc')).toMatchObject({ outcome: 'defect', code: 'DATA_LONE_SURROGATE' });
   });

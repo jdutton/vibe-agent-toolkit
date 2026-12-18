@@ -173,7 +173,7 @@ describe('ResourceRegistry with collections', () => {
 
     const registry = new ResourceRegistry({ config });
     await crawlInRun(registry, {
-      ignoredRefusals: 'record',
+      ignoredRefusals: 'record', dataClaims: 'none',
       unreadable: 'refuse',
       outputs: [],
       baseDir: suite.tempDir,

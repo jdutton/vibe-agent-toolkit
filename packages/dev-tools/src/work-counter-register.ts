@@ -106,7 +106,13 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
   'checks.gate.rows.read':
     "the tier rows validate's checks overlap gate reads to judge its members, summed per member (a content key several members share counts once per member), kept off every store counter so the overlapped and sequential runs count alike, but for the shared tier read when no crawled member reads the tier (resource-scanning-and-caching.md 3.7b); no cost row",
   'collection.matchers.compiled':
-    'one compile per collection per holder of the config (registry, MIME resolver, scoped filter), never per file matched; enforced by collection-matcher.test.ts; no cost row',
+    'one compile per collection per holder of the config (registry, MIME resolver, scoped filter), never per file matched, and one per collection declaring `dataSchema` per claim-decider build (a listing\'s narrowing, the registry\'s population filter, data routing, the registry\'s claim decider for membership and validation); enforced by collection-matcher.test.ts; no cost row',
+  'dataSchema.claimed':
+    "files a crawl admitted by a claim alone, counted once in ResourceRegistry.populationFrom (the one site the listing and the stored lane both pass through); zero for a project with no `dataSchema`; enforced by `population-claims.integration.test.ts` and `collection-data-schema.integration.test.ts`; no cost row",
+  'dataSchema.extracted':
+    "row sets the validate lane extracted for a dataSchema collection, one per claimed file from the run's one read of it; zero for a project with no `dataSchema`; enforced by `collection-data-schema.integration.test.ts`, `collection-data-validation.test.ts` and the work-counter seeds; no cost row",
+  'dataSchema.validated':
+    "file-and-claim verdicts computed; zero for a project with no `dataSchema`; enforced by `collection-data-schema.integration.test.ts`, `collection-data-validation.test.ts` and the work-counter seeds; no cost row",
 };
 
 /** A counted cost row whose counter waits on its mechanism. */

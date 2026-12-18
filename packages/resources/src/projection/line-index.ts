@@ -28,7 +28,7 @@ export function lineStarts(text: string): number[] {
 }
 
 /** A 1-based line and column (UTF-16 code units). */
-interface Position {
+export interface Position {
   readonly line: number;
   readonly column: number;
 }

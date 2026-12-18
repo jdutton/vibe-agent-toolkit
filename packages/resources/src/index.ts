@@ -22,6 +22,7 @@
  *   unreadable: 'refuse',
  *   populationSource: run.population.source, // the run's population (ResourcePopulationSource)
  *   ignoredRefusals: 'record',
+ *   dataClaims: 'project', // or 'none' — see CrawlDataClaims
  * });
  *
  * // Validate all links
@@ -35,8 +36,6 @@
 // Export main ResourceRegistry class and ID generation utility
 export {
   ResourceRegistry,
-  DEFAULT_RESOURCE_EXCLUDE,
-  DEFAULT_RESOURCE_INCLUDE,
   // Exported so a caller can catch it BY TYPE. `addResource` (singular) signals
   // a first-added-wins collision only by throwing, and the one consumer that
   // handles it was sniffing `error.message.startsWith('Duplicate resource ID')`
@@ -46,6 +45,7 @@ export {
   // file at a time (the packager's bundled assets) and must not invent its own.
   admissionOrder,
   generateIdFromPath,
+  type CrawlDataClaims,
   type CrawlOptions,
   type DuplicateIdCollision,
   type UnreadableResource,
@@ -56,6 +56,8 @@ export {
   type CollectionStats,
   type CollectionStat,
 } from './resource-registry.js';
+
+export { DEFAULT_RESOURCE_EXCLUDE, DEFAULT_RESOURCE_INCLUDE } from './resource-defaults.js';
 
 // The one contract for a file a crawl enumerated and did not admit: its log
 // entry, its findings, and its place in `examined` — see `not-admitted.ts`.
@@ -1113,11 +1115,13 @@ export {
   buildResourceProjection,
   type ResourceEnumeration,
   type CrawlPopulation,
-  type IgnoredRefusals,
-  type PopulationMembers,
   type ResourcePopulationSource,
   type StoredDocumentFacts,
 } from './projection/resource-population.js';
+// The one data-claim decider, for an instrument that restates what a crawl admits by claim.
+export { dataClaimsFor, type DataClaims } from './projection/data-claims.js';
+// A crawl's members: what it admits, and what it claims (`NO_POPULATION_CLAIMS` for a crawl that claims nothing).
+export { type IgnoredRefusals, NO_POPULATION_CLAIMS, type PopulationClaims, type PopulationMembers } from './projection/population-members.js';
 
 // One read, key, parse and admission per file per VAT process run, whichever
 // lane asks (content-keying-and-git.md, rule 4).

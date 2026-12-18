@@ -26,8 +26,9 @@ import { contentKeyParts, type ContentKey, orderContentKeys } from '../../src/co
 import { NO_GIT_MEMBERS } from '../../src/projection/content-cache.js';
 import { serializeProjection } from '../../src/projection/export.js';
 import type { PopulationCache, PopulationOutcome } from '../../src/projection/merge.js';
+import { NO_POPULATION_CLAIMS, type PopulationMembers } from '../../src/projection/population-members.js';
 import type { Projection } from '../../src/projection/projection.js';
-import { buildResourcePopulation, type PopulationMembers } from '../../src/projection/resource-population.js';
+import { buildResourcePopulation } from '../../src/projection/resource-population.js';
 import { IGNORE_HOME_SETTLEMENT, withRunPopulation } from '../../src/projection/run-population.js';
 import { keyedContentKeys, uncoveredContentKeys } from '../../src/projection/store-hydration.js';
 import {
@@ -271,7 +272,7 @@ describe('a torn read', () => {
 });
 
 /** The members the admission cases crawl: every markdown file of the tree. */
-const CRAWLED: PopulationMembers = { include: ['**/*.md'], exclude: [], ignoredRefusals: 'record' };
+const CRAWLED: PopulationMembers = { include: ['**/*.md'], exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS };
 
 /** What one run's admission did: the home's outcome, what its registry admitted, and the work admission alone spent. */
 interface AdmissionRun {
@@ -316,7 +317,7 @@ function admitThrough(store: FakeFactStore, treeHash: string): Promise<Admission
         baseDir: root,
         include: [...CRAWLED.include],
         exclude: [...CRAWLED.exclude],
-        ignoredRefusals: CRAWLED.ignoredRefusals,
+        ignoredRefusals: CRAWLED.ignoredRefusals, dataClaims: 'none',
         outputs: [],
         unreadable: 'refuse',
         populationSource: population.source,

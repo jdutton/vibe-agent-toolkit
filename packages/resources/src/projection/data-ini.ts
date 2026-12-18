@@ -130,7 +130,7 @@ export function extractIniRows(text: string, bom: boolean, limits: Pick<ParseLim
       ...positionOf(member.offset, lines),
     };
     nodes.push(row);
-    pushNodeConditions(conditions, row, { repeatIn: repeat ? '' : null, nonStringKey: false });
+    pushNodeConditions(conditions, row, { repeatIn: repeat ? '' : null, nonStringKey: false, yamlDuplicateKey: false });
   }
   return settleRows({
     files: [{ documents: 1, bom, nodeCount: nodes.length, maxDepth: 1 }],

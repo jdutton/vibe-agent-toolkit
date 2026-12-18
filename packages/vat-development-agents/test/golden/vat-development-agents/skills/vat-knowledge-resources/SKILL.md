@@ -251,7 +251,7 @@ resources:
 ```
 
 One variant per path: `exclude`, then `.npmrc` as `ini`, then `jsonc`, then the defaults, then
-`include`. Ask
+`include`, then a collection's `dataSchema` claim (by extension, as `include`). Ask
 `data__values` (`root`, `path`, `variant`, `pointer`, `key`, `depth`, `type`, `value`, `lexeme`,
 `line`) first: it is every node of every routed file, minus nodes a repeated key shadowed (the last
 occurrence wins).
@@ -263,7 +263,7 @@ SELECT path, value FROM data__values WHERE pointer = '/engines/node'
 The stored tables are keyed by content (`blob`) and `variant`: `data__files` (one row per file),
 `data__documents`, `data__nodes` (every node in pre-order, `pointer` RFC 6901, `depth` 1 at the
 root, `shadowed`, and for YAML `tag` and `aliasOf`) and `data__conditions` (`DATA_DUPLICATE_KEY`,
-`DATA_LOSSY_NUMBER`, `DATA_NON_STRING_KEY`). Join them to a
+`DATA_LOSSY_NUMBER`, `DATA_NON_STRING_KEY`, `DATA_YAML_DUPLICATE_KEY`). Join them to a
 path through `data__routes` (`root`, `path`, `blob`, `variant`, `state`, `code`). `value` keeps the
 source type: `1` is an integer, `1.0` a real, `true` the integer 1, so read `type` to tell a
 boolean from a number.
@@ -746,6 +746,28 @@ not compile (a missing fragment, a duplicate `$id`, a file declaring another dra
 keyword is a `FRONTMATTER_SCHEMA_ERROR` instead of silently ignored. `vat doctor`
 loads and compiles each collection's whole closure. Details:
 `docs/guides/collection-validation.md`.
+
+## Checking Data Files (`dataSchema`)
+
+`validation.dataSchema` is the sibling of `frontmatterSchema` for JSON, JSONC and YAML files. A collection claims a data file when the file has a data extension and the collection's own `include`/`exclude` globs match it. No `resources.include` entry is needed.
+
+```yaml
+resources:
+  collections:
+    configs:
+      include: ["config/**/*.json", "config/**/*.yaml"]
+      validation:
+        dataSchema: schemas/config.json
+        mode: strict
+```
+
+For the claim, an `include` or `exclude` entry is a path inside the project root (`config/*.json` is the root's `config/`, never `packages/x/config/`); one with no glob character names a directory (every data file under it) or a file; a bare `*.json` matches at any depth, so anchor it as `config/*.json`. A gitignored file in a git working tree is never claimed. Every YAML document in a file is checked; YAML merge keys are not expanded. Same schema paths, `$ref` and `strictSchema` as `frontmatterSchema`. The default `permissive` mode opens object schemas (`additionalProperties: false` does not hold), so set `mode: strict` to keep data objects closed. Three codes:
+
+- `DATA_SCHEMA_ERROR`: a claimed file fails the schema, or the schema fails to load or compile.
+- `DATA_SCHEMA_UNVALIDATED`: a claimed file has no value to check (routed away, credentials, partial `.npmrc` or `.yarnrc.yml`, an extension with no parser yet, a symbolic link, a file the run could not read, a repeated YAML key or two keys VAT cannot tell apart, a parse error or limit). Never a pass. Credentials, partial and no-parser are properties of the file, so leave those files out of the collection; a routed-away file is checked once it leaves `resources.extractors.data.exclude`.
+- `DATA_SCHEMA_INERT` (warning): the collection claims no data file in a whole-project run (no path argument, or the project root).
+
+Details: `docs/guides/collection-validation.md` (Data files) and Data Schema Codes.
 
 ## Adding a New Doc Type
 

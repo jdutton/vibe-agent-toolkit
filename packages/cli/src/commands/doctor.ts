@@ -362,15 +362,22 @@ function checkSchemaFiles(
 
   for (const collectionConfig of Object.values(collections)) {
     const validation = collectionConfig.validation;
-    const schemaPath = validation?.frontmatterSchema;
-    if (validation && schemaPath) {
-      check.schemaFiles.push(schemaPath);
+    if (!validation) continue;
+    for (const schemaPath of [validation.frontmatterSchema, validation.dataSchema]) {
+      if (!schemaPath) continue;
+      // One schema named by several references is one file, and each failure is named once.
+      pushOnce(check.schemaFiles, schemaPath);
       const failure = schemaClosureFailure(validation, schemaPath, configDir);
-      if (failure !== undefined) failureList(check, failure.reason).push(failure.entry);
+      if (failure !== undefined) pushOnce(failureList(check, failure.reason), failure.entry);
     }
   }
 
   return check;
+}
+
+/** Append `entry` unless the list holds it already. */
+function pushOnce(list: string[], entry: string): void {
+  if (!list.includes(entry)) list.push(entry);
 }
 
 /** The list a schema that failed for `reason` is reported in. */

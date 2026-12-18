@@ -165,7 +165,7 @@ describe('buildResourcePopulation', () => {
     };
     const crawlOnce = (): Promise<RegistryCrawl> =>
       new ResourceRegistry({ baseDir: suite.tempDir }).crawl({
-        ignoredRefusals: 'record',
+        ignoredRefusals: 'record', dataClaims: 'none',
         baseDir: suite.tempDir, outputs: [], unreadable: 'refuse', populationSource: source,
       });
 

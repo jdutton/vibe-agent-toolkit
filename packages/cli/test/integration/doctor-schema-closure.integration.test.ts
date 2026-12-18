@@ -25,6 +25,14 @@ function writeConfig(projectDir: string, schema: string, extra = ''): void {
   );
 }
 
+/** Write a config whose one collection declares only a `dataSchema`. */
+function writeDataConfig(projectDir: string, schema: string): void {
+  writeFileSync(
+    safePath.join(projectDir, 'vibe-agent-toolkit.config.yaml'),
+    `resources:\n  collections:\n    docs:\n      include: ['docs/*.md']\n      validation:\n        dataSchema: '${schema}'\n`,
+  );
+}
+
 /** Write the root schema (whose `title` is `$ref: ./title.json`) and `schemas/title.json` holding `title`, if given. */
 function writeClosure(projectDir: string, title: string | undefined): void {
   mkdirSyncReal(safePath.join(projectDir, 'schemas'), { recursive: true });
@@ -33,6 +41,13 @@ function writeClosure(projectDir: string, title: string | undefined): void {
     JSON.stringify({ type: 'object', properties: { title: { $ref: './title.json' } } }),
   );
   if (title !== undefined) writeFileSync(safePath.join(projectDir, 'schemas/title.json'), title);
+}
+
+/** Assert the doctor check failed on a `$ref` naming no file, reporting the missing schema and the ref with its file. */
+function expectMissingRefReported(result: ReturnType<typeof checkConfigValid>): void {
+  expect(result.outcome).toBe('fail');
+  expect(result.message).toContain(`Missing: ${ROOT_SCHEMA}`);
+  expect(result.message).toContain(`$ref './title.json' in ${ROOT_SCHEMA}`);
 }
 
 describe('vat doctor checks the whole schema closure (integration)', () => {
@@ -62,9 +77,7 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
 
     const result = checkConfigValid();
 
-    expect(result.outcome).toBe('fail');
-    expect(result.message).toContain(`Missing: ${ROOT_SCHEMA}`);
-    expect(result.message).toContain(`$ref './title.json' in ${ROOT_SCHEMA}`);
+    expectMissingRefReported(result);
     expect(result.message).not.toContain(projectDir);
   });
 
@@ -99,6 +112,34 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
     expect(result.outcome).toBe('fail');
     expect(result.message).toContain(`Invalid: ${ROOT_SCHEMA}`);
     expect(result.message).toContain('unknown format "no-such-format"');
+  });
+
+  it('loads a dataSchema closure too, counting it as a referenced schema file', () => {
+    writeClosure(projectDir, JSON.stringify({ type: 'string' }));
+    writeDataConfig(projectDir, ROOT_SCHEMA);
+
+    const result = checkConfigValid();
+
+    expect(result.outcome).toBe('pass');
+    expect(result.message).toContain('Schema files: 1 referenced');
+  });
+
+  it('reports a dataSchema $ref naming no file as missing, naming the ref and its file', () => {
+    writeClosure(projectDir, undefined);
+    writeDataConfig(projectDir, ROOT_SCHEMA);
+
+    const result = checkConfigValid();
+
+    expectMissingRefReported(result);
+  });
+
+  it('names a missing schema once when two references name it', () => {
+    writeConfig(projectDir, 'schemas/none.json', "        dataSchema: 'schemas/none.json'\n");
+
+    const result = checkConfigValid();
+
+    expect(result.outcome).toBe('fail');
+    expect(result.message.split('schemas/none.json')).toHaveLength(2);
   });
 
   it('reports a network path as the schema unreadable', () => {

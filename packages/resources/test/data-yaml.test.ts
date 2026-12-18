@@ -11,6 +11,9 @@ import type { ExtractedDataNode, ExtractedDataRows } from '../src/projection/dat
 
 import { extractUnder, nodeAt, REDEFINED_MEMBER_SHADOWING, rowsOf, scalarOf, shadowingOf } from './helpers/data-rows.js';
 
+/** A YAML key repeat's message: it names no key, so no value of the file reaches it. */
+const YAML_REPEAT_MESSAGE = 'The key repeats an earlier key of its mapping as YAML compares keys (a scalar by tag and canonical value, a collection by tag and content, an alias as the node it names); YAML requires the keys of a mapping to be unique.';
+
 /** The rows of a YAML text. */
 const yamlRows = (text: string): ExtractedDataRows => rowsOf(text, 'yaml');
 
@@ -200,6 +203,7 @@ describe('extractDataRows yaml: anchors and aliases (expanded, each copy marked)
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'The alias *nope names no anchor before it at line 1, column 4',
+      at: { line: 1, column: 4 },
     });
   });
 });
@@ -225,7 +229,7 @@ describe('extractDataRows yaml: keys', () => {
     })));
   });
 
-  it('keeps every occurrence of a repeated key, shadows the earlier one and its descendants, and raises one condition', () => {
+  it('keeps every occurrence of a repeated key, shadows the earlier one and its descendants, and raises its two conditions', () => {
     const rows = yamlRows('a: {x: 1}\na: {y: 2}\n');
     expect(shadowingOf(rows)).toStrictEqual(REDEFINED_MEMBER_SHADOWING);
     expect(rows.conditions).toStrictEqual([{
@@ -237,7 +241,109 @@ describe('extractDataRows yaml: keys', () => {
       message: 'The key "a" repeats in the object at the document root; the last occurrence wins.',
       line: 2,
       column: 1,
+    }, {
+      doc: 0,
+      seq: 1,
+      node: 3,
+      code: 'DATA_YAML_DUPLICATE_KEY',
+      severity: 'warning',
+      message: YAML_REPEAT_MESSAGE,
+      line: 2,
+      column: 1,
     }]);
+  });
+
+  // Where YAML holds two keys of one mapping equal (YAML 1.2.2 3.2.1.3): scalars by tag and canonical
+  // form (an integer exactly, a float as the real number it writes), collections by tag and content
+  // (a sequence's items in order, a mapping's members as a set), an alias as the node it names. The
+  // rows keep their last-wins shadowing by key text either way.
+  it.each<[string, string, readonly (readonly [number, number])[]]>([
+    ['one plain key twice', 'a: 1\na: 2\n', [[2, 1]]],
+    ['~ and null', '~: a\nnull: b\n', [[2, 1]]],
+    ['an empty key and ~', '? \n: a\n~: b\n', [[3, 1]]],
+    ['1 and 0x1', '1: a\n0x1: b\n', [[2, 1]]],
+    ['"1" and !!str 1 (placed at the key, after its tag)', '"1": a\n!!str 1: b\n', [[2, 7]]],
+    ['an alias key and the value its anchor names', 'k: &k 5\nm:\n  *k : a\n  5: b\n', [[4, 3]]],
+    ['one aliased collection twice', 'k: &k [1]\nm:\n  ? *k\n  : a\n  ? *k\n  : b\n', [[5, 5]]],
+    ['1 and 1.0 (an int and a float)', '1: a\n1.0: b\n', []],
+    ['2^53+1 and 2^53 (integers, compared exactly)', '9007199254740993: a\n9007199254740992: b\n', []],
+    ['!foo x and x (two tags)', '!foo x: a\nx: b\n', []],
+    ['"1" and 1 (a string and an int)', '"1": a\n1: b\n', []],
+    ['a collection key holding an alias', 'k: &k a\nm:\n  ? [*k, 1]\n  : v\n', []],
+    ['two collection keys written alike', '? [1]\n: a\n? [1]\n: b\n', [[3, 3]]],
+    ['[a] and [ a ] (one sequence, written two ways)', '? [a]\n: 1\n? [ a ]\n: 2\n', [[3, 3]]],
+    ['an alias to [1] and [1]', 'x: &s [1]\nm:\n  ? *s\n  : a\n  ? [1]\n  : b\n', [[5, 5]]],
+    ['{a: 1, b: 2} and {b: 2, a: 1} (a mapping\'s members are a set)', '? {a: 1, b: 2}\n: x\n? {b: 2, a: 1}\n: y\n', [[3, 3]]],
+    ['a nested alias and the value it names', 'v: &v x\nm:\n  ? {k: [*v]}\n  : a\n  ? {k: [x]}\n  : b\n', [[5, 5]]],
+    ['[a, b] and [b, a] (a sequence is ordered)', '? [a, b]\n: x\n? [b, a]\n: y\n', []],
+    ['[!foo a] and [a] (a tag inside a collection)', '? [!foo a]\n: x\n? [a]\n: y\n', []],
+    ['[a] and {a: } (a sequence and a mapping)', '? [a]\n: x\n? {a: }\n: y\n', []],
+    ['!!set {a} and {a} (two collection tags)', '? !!set {a}\n: x\n? {a}\n: y\n', []],
+    ['two self-containing sequences', '? &k [ *k ]\n: 1\n? &j [ *j ]\n: 2\n', [[3, 6]]],
+    ['!!int 0x10 and 16 (one integer)', '!!int 0x10: a\n16: b\n', [[2, 1]]],
+    ['true and True (one bool)', 'true: a\nTrue: b\n', [[2, 1]]],
+    ['"true" and true (a string and a bool)', '"true": a\ntrue: b\n', []],
+    ['1.0 and 1.00 (one float)', '1.0: a\n1.00: b\n', [[2, 1]]],
+    ['0.0 and -0.0 (one real number: the canonical form of both is 0)', '0.0: a\n-0.0: b\n', [[2, 1]]],
+    ['.inf and .Inf', '.inf: a\n.Inf: b\n', [[2, 1]]],
+    ['1e400 and 2e400 (two real numbers past a double)', '1e400: a\n2e400: b\n', []],
+    ['0.1 and 0.10000000000000000001 (two real numbers one double)', '0.1: a\n0.10000000000000000001: b\n', []],
+    ['!!float 99999999999999999999 and 99999999999999999999.0', '!!float 99999999999999999999: a\n99999999999999999999.0: b\n', [[2, 1]]],
+    ['+1 and 1 (one integer)', '+1: a\n1: b\n', [[2, 1]]],
+    ['1e1 and 10.0 (one real number)', '1e1: a\n10.0: b\n', [[2, 1]]],
+    ['.5 and 0.5 (one real number)', '.5: a\n0.5: b\n', [[2, 1]]],
+    // The non-specific tag `!` resolves a scalar to a string (YAML 1.2.2, 6.9.1), so `! name` is `name`.
+    ['name and ! name (the non-specific tag)', 'name: x\n! name: y\n', [[2, 3]]],
+    ['"1" and ! 1 (the non-specific tag)', '"1": x\n! 1: y\n', [[2, 3]]],
+    // A mapping inside a key is a mapping too: its keys are unique (YAML 1.2.2, 3.2.1.1).
+    ['a key repeated inside a mapping key', '? {a: 1, a: 1}\n: x\n', [[1, 10]]],
+    ['a key repeated inside a mapping inside a sequence key', '? [{a: 1, a: 2}]\n: x\n', [[1, 11]]],
+    ['a key repeated inside an aliased mapping key', 'm: &m {a: 1, a: 1}\nn:\n  ? *m\n  : x\n', [[1, 14], [1, 14]]],
+    // Cycles compare as the infinite trees they unfold to: written at different depths, one key.
+    ['[[*a]] and [*b] (two cycles that unfold alike)', '? &a [ [ *a ] ]\n: 1\n? &b [ *b ]\n: 2\n', [[3, 6]]],
+    ['a cycle reached from inside itself and its anchor', '? &k [ &i [ *k ] ]\n: 1\n? *i\n: 2\n', [[3, 3]]],
+    ['[*a, 1] and [*b, 2] (two cycles that differ)', '? &a [ *a, 1 ]\n: 1\n? &b [ *b, 2 ]\n: 2\n', []],
+  ])('%s', (_name, text, expected) => {
+    const repeats = yamlRows(text).conditions.filter(({ code }) => code === 'DATA_YAML_DUPLICATE_KEY');
+    expect(repeats.map(({ line, column }) => [line, column])).toStrictEqual(expected);
+    expect(repeats.every(({ message }) => message === YAML_REPEAT_MESSAGE)).toBe(true);
+  });
+});
+
+describe('extractDataRows yaml: key comparison work', () => {
+  /**
+   * A collection key whose every level aliases the level below it twice and whose bottom refers back
+   * to the key itself: its expansion doubles per level, so comparing it by unfolding takes 2^levels
+   * steps. The same key aliased again is a repeat.
+   */
+  const doublingCycle = (levels: number): string => {
+    const parts = ['&a0 [*r]'];
+    for (let level = 1; level <= levels; level += 1) parts.push(`&a${String(level)} [*a${String(level - 1)}, *a${String(level - 1)}]`);
+    return `? &r [ ${parts.join(', ')} ]\n: 1\n? *r\n: 2\n`;
+  };
+
+  it.each([27, 40])('compares a doubling cycle of %i levels with work polynomial in its size', (levels) => {
+    const repeats = yamlRows(doublingCycle(levels)).conditions.filter(({ code }) => code === 'DATA_YAML_DUPLICATE_KEY');
+    expect(repeats.map(({ line, column }) => [line, column])).toStrictEqual([[3, 3]]);
+  });
+
+  it('refuses a document whose collection keys take more comparison steps than the bound, never calling them distinct', () => {
+    // A key holding a chain of one-item sequences, each aliasing the one before, the first holding
+    // the key itself and a scalar: each refinement round tells one more link apart, so the work grows
+    // as the links squared. 250 links stay under the bound; 350 pass it.
+    const chainKey = (length: number): string => {
+      const links = ['&b0 [*r, x]'];
+      for (let link = 1; link < length; link += 1) links.push(`&b${String(link)} [*b${String(link - 1)}]`);
+      return `? &r [ ${links.join(', ')} ]\n: 1\n`;
+    };
+    expect(yamlUnder(chainKey(250))).toMatchObject({ outcome: 'rows' });
+    const text = chainKey(350);
+    expect(yamlUnder(text)).toStrictEqual({
+      outcome: 'defect',
+      code: 'DATA_PARSE_ERROR',
+      message: 'Comparing the collection keys of the document as YAML compares nodes takes more than 250000 steps, from the key at line 1, column 6',
+      at: { line: 1, column: 6 },
+    });
   });
 });
 
@@ -285,6 +391,7 @@ describe('extractDataRows yaml: defects', () => {
       outcome: 'defect',
       code: 'DATA_YAML_VERSION',
       message: 'The %YAML 1.1 directive names a version other than 1.2 at line 1, column 1',
+      at: { line: 1, column: 1 },
     });
     expect(yamlUnder('a: 1\n...\n%YAML 1.1\n---\nb: 2\n')).toMatchObject({ outcome: 'defect', code: 'DATA_YAML_VERSION' });
     expect(scalarOf(yamlRows('%YAML 1.2\n---\na: yes\n'), '/a')).toStrictEqual({ type: 'string', value: 'yes', lexeme: null });
@@ -301,6 +408,7 @@ describe('extractDataRows yaml: defects', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'BAD_INDENT at line 1, column 6',
+      at: { line: 1, column: 6 },
     });
     expect(yamlUnder('a: 1\r b: 2\n- c')).toMatchObject({ outcome: 'defect', code: 'DATA_PARSE_ERROR' });
   });
@@ -310,11 +418,13 @@ describe('extractDataRows yaml: defects', () => {
       outcome: 'defect',
       code: 'DATA_LONE_SURROGATE',
       message: 'A string holds a lone UTF-16 surrogate at line 1, column 4',
+      at: { line: 1, column: 4 },
     });
     expect(yamlUnder(String.raw`"\uDC00": 1`)).toStrictEqual({
       outcome: 'defect',
       code: 'DATA_LONE_SURROGATE',
       message: 'A key holds a lone UTF-16 surrogate at line 1, column 1',
+      at: { line: 1, column: 1 },
     });
   });
 });

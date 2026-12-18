@@ -97,8 +97,8 @@ import {
   isGitIgnored,
 } from '@vibe-agent-toolkit/utils/git';
 
+import { populationMemberFilter, type MemberAdmission, type PopulationMembers } from './population-members.js';
 import type { PathShape } from './realizations.js';
-import type { PopulationMembers } from './resource-population.js';
 
 /** The key a `.git` pointer file uses to name the real gitdir. */
 const GITDIR_PREFIX = 'gitdir:';
@@ -1362,12 +1362,12 @@ export class RootListing {
   /**
    * One crawl's view of the names.
    *
-   * @param members - The crawl's globs, relative to the root, and whether it reports ignored-territory refusals
+   * @param members - The crawl's globs, relative to the root, its data claims, and whether it reports ignored-territory refusals
    * @param unreadable - What a directory the listing could not list does for this crawl
    * @returns A source over the crawl's members alone
    */
   narrowed(members: PopulationMembers, unreadable: PopulationUnreadablePolicy): CrawlSource {
-    const admits = crawlPathFilter([...members.include], [...members.exclude]);
+    const admits = populationMemberFilter(members);
     const linkApplies = declinedLinkApplies(members.exclude);
     const refusals = new ListingRefusals(this.#root, this.#outputs, unreadable === 'refuse' ? null : unreadable.degrade);
     const symlinks = new DeclinedSymlinks();
@@ -1472,11 +1472,11 @@ async function gitListed(
   return { names: named.names, links: links.names, refusals, ignoredDirectories: ignored };
 }
 
-/** The names a crawl admits, as members: an absent name dropped. */
-function admittedMembers(names: readonly ListedName[], admits: (relativePath: string) => boolean): EnumeratedPath[] {
+/** The names a crawl admits ({@link populationMemberFilter}), as members: an absent name dropped. */
+function admittedMembers(names: readonly ListedName[], admits: (relativePath: string) => MemberAdmission): EnumeratedPath[] {
   const members: EnumeratedPath[] = [];
   for (const name of names) {
-    if (!admits(name.relativePath)) continue;
+    if (admits(name.relativePath) === undefined) continue;
     const shape = observedShape(name);
     // A link is never a member; every name that is one was declined when listed.
     if (shape === 'absent' || shape === 'symlink') continue;

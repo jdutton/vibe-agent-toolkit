@@ -82,6 +82,7 @@ describe('extractDataRows yarnrc: the allowlist', () => {
     const repeated = yarnrcRows(`npmAuthToken: ${TOKEN}\nnpmAuthToken: ${TOKEN}\nnodeLinker: pnp\nnodeLinker: node-modules\n`);
     expect(repeated.conditions.map(({ code, seq, node }) => ({ code, seq, node }))).toEqual([
       { code: 'DATA_DUPLICATE_KEY', seq: 0, node: 2 },
+      { code: 'DATA_YAML_DUPLICATE_KEY', seq: 1, node: 2 },
     ]);
   });
 

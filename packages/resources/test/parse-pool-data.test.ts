@@ -50,6 +50,7 @@ describe('a data extraction on the parse pool', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'InvalidCommentToken at line 1, column 7',
+      at: { line: 1, column: 7 },
     });
   });
 
@@ -79,6 +80,7 @@ describe('a data extraction on the parse pool', () => {
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'CloseBracketExpected at line 1, column 2',
+      at: { line: 1, column: 2 },
     });
   });
 

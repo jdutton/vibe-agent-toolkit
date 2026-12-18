@@ -43,6 +43,36 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** publish the same `SCAN_PATH_UNREADABLE` finding in the marketplace document, and correct
   both comments.
 
+### A document's collection membership matches the collection's globs against its absolute path
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, as a file counted in a collection it lies outside
+- **Mechanism:** `compileCollectionMatcher` expands a relative glob such as `src/**/*.md` to
+  `**/src/**/*.md`, and `compileCollectionMembership` is asked with the resolved ABSOLUTE path. A
+  project checked out under any directory whose name matches a glob's leading segment (a checkout at
+  `~/src/project`) puts every matching file in that collection, whatever its place in the project.
+  Data files a collection claims through `validation.dataSchema` are decided root-relative by the claim
+  decider (`ResourceRegistry.#collectionsOf`); documents, and the `--collection` scoping of a path
+  that never became a resource (`inCollectionScope` in `resources/validate.ts`), still match absolute.
+- **Reproduce (traced):** a project at `<tmp>/config/project` with a collection `include: ['config/**/*.md']`
+  and a file `other/b.md`: `b.md` is in the collection.
+- **Where:** [`collection-matcher.ts`](../../packages/resources/src/collection-matcher.ts)
+  `compileCollectionMembership`; `ResourceRegistry.#collectionsOf`; `inCollectionScope`.
+- **Likely fix:** ask every membership question with the root-relative, forward-slash path, as the
+  claim decider does; the frontmatter and MIME lanes that key on membership move with it.
+
+### `--collection` over a collection whose only claimed file is a symlink says "Nothing was examined"
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a second, contradictory error
+- **Mechanism:** a claimed symlink is never admitted; the registry keeps it in a private set and
+  reports it as `DATA_SCHEMA_UNVALIDATED`. `vat resources validate` counts what it examined from the
+  admitted resources plus the not-admitted log, which the symlink set does not feed, so a
+  `--collection` run whose only claimed file is a symlink also reports `RESOURCE_CHECK_BROKEN`
+  ("Nothing was examined"). The run still fails closed; no claimed file passes.
+- **Reproduce (traced):** a collection `linkonly` with `include: ['config']` and a `dataSchema`, whose
+  only file is `config/app.json`, a symlink: `vat resources validate --collection linkonly`.
+- **Where:** `ResourceRegistry` claimed-link set; the examined count in `resources/validate.ts`.
+- **Likely fix:** let the registry expose the claimed paths it reported, and count them as examined.
+
 ### Published documents carry absolute paths outside `data.root`
 
 - **Severity:** Minor · **Effort:** L (choose one rule and apply it across verbs) · **User-visible:** yes

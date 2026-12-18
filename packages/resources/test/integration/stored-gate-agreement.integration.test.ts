@@ -30,6 +30,7 @@ import { ParseDispatcher } from '../../src/parse-dispatcher.js';
 import { reviveParserThrow } from '../../src/parse-limits.js';
 import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache } from '../../src/projection/content-cache.js';
 import type { PopulationCache } from '../../src/projection/merge.js';
+import { NO_POPULATION_CLAIMS } from '../../src/projection/population-members.js';
 import { parseRoutingFor, parserKindForResolvedPath } from '../../src/projection/router.js';
 import { type AdmittedFacts, type HomeSettlement, RunPopulation } from '../../src/projection/run-population.js';
 import type { BlobScopedRows, BlobScopedTableName, FactStore } from '../../src/projection/store.js';
@@ -133,7 +134,7 @@ async function inRun<T>(
     },
   }, { content, dispatcher, stored: runStoredReads(), objects });
   try {
-    await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record' });
+    await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS });
     await new Promise((resolve) => { setImmediate(resolve); });
     if (settled?.ok !== true) throw new Error('the home did not settle');
     return await work(population, settled.enumeration.stored);

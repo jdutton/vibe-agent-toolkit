@@ -32,6 +32,7 @@ import { isParseLimitError, isParserThrewError, reviveParserThrow } from '../../
 import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache } from '../../src/projection/content-cache.js';
 import { GitCrawlSource } from '../../src/projection/crawl-source.js';
 import type { PopulationCache } from '../../src/projection/merge.js';
+import { NO_POPULATION_CLAIMS } from '../../src/projection/population-members.js';
 import { IGNORE_HOME_SETTLEMENT, RunPopulation, StoreQuestionUnavailableError } from '../../src/projection/run-population.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
 import { ResourceRegistry } from '../../src/resource-registry.js';
@@ -233,7 +234,7 @@ async function runOnce(withStore: boolean, variation: RunVariation = {}): Promis
       include: INCLUDE,
       outputs: [],
       unreadable: 'refuse',
-      ignoredRefusals: 'record',
+      ignoredRefusals: 'record', dataClaims: 'none',
       populationSource: population.source,
     });
     const after = workSpentNow();
@@ -332,7 +333,7 @@ async function withRun<T>(withStore: boolean, variation: RunVariation, work: (po
 async function addThrows(relative: string): Promise<unknown> {
   return withRun(true, {}, async (population) => {
     const registry = ResourceRegistry.forRun(population, { baseDir: root, gitTracker: population.gitTracker });
-    await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', populationSource: population.source });
+    await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', dataClaims: 'none', populationSource: population.source });
     return registry.addResource(safePath.join(root, relative)).then(
       () => { throw new Error(`${relative} was admitted`); },
       (error: unknown) => error,
@@ -652,9 +653,9 @@ async function documentOf(withStore: boolean, relative: string, ask: DocumentAsk
   return withRun(withStore, ask.variation ?? {}, async (population, before) => {
     if (ask.admit === true) {
       const registry = ResourceRegistry.forRun(population, { baseDir: root, gitTracker: population.gitTracker });
-      await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', populationSource: population.source });
+      await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', dataClaims: 'none', populationSource: population.source });
     } else if (ask.first !== true) {
-      await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record' });
+      await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS });
     }
     await ask.between?.();
     const probesBefore = readWorkCounters()['fs.stat'];
@@ -709,7 +710,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       runGitOrThrow(['add', '-A'], { cwd: root });
       runGitOrThrow(['commit', '-q', '-m', 'ignore dist'], { cwd: root });
       const outputs = [safePath.join(root, 'dist')];
-      const members = { include: INCLUDE, exclude: [], ignoredRefusals: 'record' } as const;
+      const members = { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS } as const;
       await withRun(true, { outputs }, (population) => population.source.enumerate(root, outputs, 'refuse', members));
       const warm = await withRun(true, { outputs }, async (population) => {
         const readsBefore = store.current.readExtentCalls;
@@ -794,7 +795,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const answered = await withRun(true, variation, async (population) => {
         const first = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
         const again = await population.source.storedDocument(safePath.join(root, 'docs', 'guide.md'), 'markdown');
-        const enumerated = await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record' })
+        const enumerated = await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS })
           .then(() => undefined, (error: unknown) => error);
         return { first, again, enumerated };
       });
@@ -825,7 +826,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const unopenedBefore = readWorkCounters()['skillText.storeUnopened'];
       const answered = await withRun(true, { questionWriteFault: fault }, async (population) => {
         const document = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
-        const enumerated = await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record' });
+        const enumerated = await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS });
         return { document, outcome: enumerated.outcome.stored };
       });
       expect(answered.document).toBeUndefined();
@@ -834,7 +835,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
     });
 
     it('builds one home population when a verb\'s enumeration starts while the question is building it', async () => {
-      const members = { include: INCLUDE, exclude: [], ignoredRefusals: 'record' } as const;
+      const members = { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS } as const;
       const homePopulations = await withRun(true, {}, async (population) => {
         const readsBefore = store.current.readExtentCalls;
         // Neither awaited before the other starts: the verb meets the question's build in flight.
@@ -854,7 +855,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
         const document = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
         // The verb's own crawl after the question: it admits from its own connection's read.
         const registry = ResourceRegistry.forRun(population, { baseDir: root, gitTracker: population.gitTracker });
-        const crawl = await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', populationSource: population.source });
+        const crawl = await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', dataClaims: 'none', populationSource: population.source });
         return { document, outcome: crawl.population.outcome.stored, admitted: registry.getAllResources().length };
       });
       expect(answered.document).toBeUndefined();

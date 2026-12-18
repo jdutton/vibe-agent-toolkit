@@ -219,7 +219,7 @@ export class RunSkillRegistries {
     // `skip`: no skills lane reports a directory it could not list inside ignored
     // territory (it validates skills, never the view's population conditions), so
     // a listing never walks ignored territory for them.
-    await registry.crawl({ baseDir: root, include: [...include], unreadable: recorded, ignoredRefusals: 'skip', outputs, populationSource: this.source });
+    await registry.crawl({ baseDir: root, include: [...include], unreadable: recorded, ignoredRefusals: 'skip', dataClaims: 'none', outputs, populationSource: this.source });
     registry.resolveLinks();
     return { registry, refusals };
   }

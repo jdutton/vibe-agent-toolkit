@@ -26,6 +26,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { chmodSync, writeFileSync } from 'node:fs';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, defaultStoreDirectory, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
+import { NO_POPULATION_CLAIMS } from '@vibe-agent-toolkit/resources';
 import { mkdirSyncReal, readWorkCounters, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
 import { detachGitEnv } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,7 +40,7 @@ import { gitAddAll, initTestGitRepo } from '../test-helpers.js';
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-stored-document-contention-');
 
 const SKILL = safePath.join('skills', 'demo', 'SKILL.md');
-const MEMBERS = { include: ['**/*.md'], exclude: [], ignoredRefusals: 'record' } as const;
+const MEMBERS = { include: ['**/*.md'], exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS } as const;
 
 /** Holds the store's write lock until told to release it. */
 const HOLDER = String.raw`

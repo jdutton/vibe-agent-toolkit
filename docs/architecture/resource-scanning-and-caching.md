@@ -291,8 +291,9 @@ resources population (`buildResourcePopulation`, a membership view over the same
 measurements below record the opt-in period. `vat resources scan`/`validate`, `vat rag index` and
 the pipeline oracles all load through `loadResourcesWithConfig`.
 
-**`include`/`exclude` are still applied by the registry, using `crawlPathFilter` — the same compiled
-matcher `crawlDirectory` uses on its `git ls-files` branch.** The source answers enumeration only.
+**`include`/`exclude` are still applied by the registry, through `populationMemberFilter`: `crawlPathFilter`
+(the same compiled matcher `crawlDirectory` uses on its `git ls-files` branch) or a data claim, the same
+filter the listing narrows with.** The source answers enumeration only.
 That split is what makes the two lanes reviewable: a difference in the output is a difference in the
 population, never a difference in what the project's globs were taken to mean.
 

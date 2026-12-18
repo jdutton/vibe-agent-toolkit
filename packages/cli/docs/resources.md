@@ -366,7 +366,7 @@ routing: `resources.extractors.data`, under
 | `data__files` | `blob`, `variant` | `documents`, `bom`, `nodeCount`, `maxDepth` |
 | `data__documents` | `blob`, `variant`, `doc` | `rootType`, `nodeCount`, `maxDepth` |
 | `data__nodes` | `blob`, `variant`, `doc`, `ordinal` | `parent`, `pointer` (RFC 6901, `''` at the root), `key`, `idx`, `depth`, `type`, `value`, `lexeme`, `childCount`, `tag`, `aliasOf`, `shadowed`, `line`, `column` |
-| `data__conditions` | `blob`, `variant`, `doc`, `seq` | `node`, `code` (`DATA_DUPLICATE_KEY`, `DATA_LOSSY_NUMBER`, `DATA_NON_STRING_KEY`), `severity`, `message`, `line`, `column` |
+| `data__conditions` | `blob`, `variant`, `doc`, `seq` | `node`, `code` (`DATA_DUPLICATE_KEY`, `DATA_LOSSY_NUMBER`, `DATA_NON_STRING_KEY`, `DATA_YAML_DUPLICATE_KEY`), `severity`, `message`, `line`, `column` |
 | `data__routes` | `root`, `path` | `blob`, `variant`, `state` (`facts`, `defective`, `refused`), `code` |
 | `data__values` | `root`, `path`, `variant`, `doc`, `pointer` | `key`, `depth`, `type`, `value`, `lexeme`, `line` |
 
@@ -460,7 +460,10 @@ reads every route whatever its state, because a broken file still exists.
 - **`<<` is a key like any other.** It is stored literally, with its value, and never merged into
   its mapping: query `pointer` `/<<` (or the alias's rows under it), not the merged keys.
 - **A key that is not a string** (`1:`, `true:`, `~:`, a collection) keys its member by its trimmed
-  source text and raises `DATA_NON_STRING_KEY`; repeated keys compare by that text.
+  source text and raises `DATA_NON_STRING_KEY`; repeated keys compare by that text. A key YAML itself
+  holds equal to an earlier one (a scalar by tag and canonical value, a collection by tag and content,
+  an alias as the node it names: `~` and `null`, `1` and `0x1`, `[a]` and `[ a ]`) also raises
+  `DATA_YAML_DUPLICATE_KEY`, naming no key.
 - **Only YAML 1.2 is read.** A `%YAML` directive naming any other version is `DATA_YAML_VERSION`
   (`defective`). No YAML 1.1 reading is applied: `yes`, `on` and `no` are strings, `0777` is the
   decimal 777, and `<<` is not a merge. A YAML 1.1 tag (`!!binary`, `!!timestamp`, `!!omap`,

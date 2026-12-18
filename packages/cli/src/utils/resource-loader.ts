@@ -397,6 +397,31 @@ export function scopeIncludeToSubtree(include: readonly string[], relDir: string
 }
 
 /**
+ * Whether a verb's crawl admits the files a collection's `dataSchema` claims: a verb reads data
+ * files (`'admit'`) or it does not (`'none'`).
+ */
+export type VerbDataClaims = 'admit' | 'none';
+
+/**
+ * The `dataClaims` a crawl carries, from the verb's ruling and its path argument.
+ *
+ * Pure, and exported so the scoping rule is testable without a filesystem. A path argument inside
+ * the project scopes the claims to that root-relative directory, as it scopes `include`
+ * ({@link scopeIncludeToSubtree}); the project root itself (`''`) is the whole project; a path
+ * argument outside the project root admits no claim, because the config's root-relative globs
+ * describe a different tree there.
+ *
+ * @param dataClaims - Whether the verb admits claimed data files
+ * @param relDir - The path argument relative to the project root, forward slashes; `undefined` with no path argument
+ * @param outsideRoot - Whether the path argument lies outside the project root
+ * @returns The crawl's `dataClaims`
+ */
+export function crawlDataClaims(dataClaims: VerbDataClaims, relDir: string | undefined, outsideRoot: boolean): CrawlOptions['dataClaims'] {
+  if (dataClaims === 'none' || outsideRoot) return 'none';
+  return relDir === undefined || relDir === '' ? 'project' : { subtree: relDir };
+}
+
+/**
  * Refuse a `--collection` that names no collection the project declares.
  *
  * A typo'd filter used to run the verb over zero resources and answer with a
@@ -439,6 +464,7 @@ function crawlOptionsForPath(
   pathArg: string,
   run: RunContext,
   config: ProjectConfig | undefined,
+  dataClaims: VerbDataClaims,
   logger: Logger,
 ): CrawlOptions {
   const projectRoot = run.population.root;
@@ -457,7 +483,14 @@ function crawlOptionsForPath(
       `${resolved} is outside projectRoot ${projectRoot}; ` +
         `resources include/exclude patterns from the config do not apply to it`,
     );
-    return { baseDir: resolved, unreadable: RESOURCES_UNREADABLE, ignoredRefusals: RESOURCES_IGNORED_REFUSALS, outputs: [], populationSource };
+    return {
+      baseDir: resolved,
+      unreadable: RESOURCES_UNREADABLE,
+      ignoredRefusals: RESOURCES_IGNORED_REFUSALS,
+      outputs: [],
+      populationSource,
+      dataClaims: crawlDataClaims(dataClaims, normalizedRelDir, true),
+    };
   }
 
   // The crawler used to perform this check itself, because it received the path
@@ -473,6 +506,7 @@ function crawlOptionsForPath(
     // Every resources verb only reads the tree it crawls.
     outputs: [],
     populationSource,
+    dataClaims: crawlDataClaims(dataClaims, normalizedRelDir, false),
     include: scopeIncludeToSubtree(DEFAULT_RESOURCE_INCLUDE, normalizedRelDir),
     ...(config?.resources?.exclude ? { exclude: config.resources.exclude } : {}),
   };
@@ -520,6 +554,8 @@ const RESOURCES_IGNORED_REFUSALS = 'record' as const;
  *
  * @param pathArg - Path argument from CLI (optional)
  * @param run - The run this load is one phase of
+ * @param dataClaims - Whether the verb admits the files a collection's `dataSchema` claims; a path
+ *   argument scopes the claims as it scopes `include` (see {@link crawlDataClaims})
  * @param logger - Logger instance
  * @returns Resource load result with registry, metadata and the population the
  *   crawl returned
@@ -527,6 +563,7 @@ const RESOURCES_IGNORED_REFUSALS = 'record' as const;
 export async function loadResourcesWithConfig(
   pathArg: string | undefined,
   run: RunContext,
+  dataClaims: VerbDataClaims,
   logger: Logger,
 ): Promise<ResourceLoadResult> {
   const projectRoot = run.population.root;
@@ -556,7 +593,7 @@ export async function loadResourcesWithConfig(
     // Path argument provided: narrow the scan to that subtree, but keep the
     // project's exclude patterns — see crawlOptionsForPath.
     logger.debug(`Path argument provided: ${pathArg}`);
-    crawlOptions = crawlOptionsForPath(pathArg, run, config, logger);
+    crawlOptions = crawlOptionsForPath(pathArg, run, config, dataClaims, logger);
     logger.debug(`Crawling ${crawlOptions.baseDir} with include: ${JSON.stringify(crawlOptions.include)}`);
   } else {
     // No path argument: crawl from projectRoot with config patterns
@@ -568,6 +605,7 @@ export async function loadResourcesWithConfig(
       ignoredRefusals: RESOURCES_IGNORED_REFUSALS,
       outputs: [],
       populationSource: run.population.source,
+      dataClaims: crawlDataClaims(dataClaims, undefined, false),
       // Apply include patterns from config (if specified)
       ...(config?.resources?.include ? { include: config.resources.include } : {}),
       // Apply exclude patterns from config (if specified)

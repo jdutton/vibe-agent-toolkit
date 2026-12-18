@@ -190,11 +190,12 @@
     },
     // `docs/validation-codes.md` is read by unit suites in more than one package
     // (schema's emitted-codes check, agent-skills' doc suite, cli's fs-fault
-    // refusals): an edit to it must not replay any package's cached pass. Every
-    // per-package `test:unit` override below keeps these inputs as a superset.
+    // refusals): an edit to it must not replay any package's cached pass. So is
+    // `docs/guides/collection-validation.md` (resources' data-claim extension lists
+    // suite). Every per-package `test:unit` override below keeps these inputs as a superset.
     "test:unit": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md"],
       "outputs": [],
       "cache": true
     },
@@ -272,7 +273,7 @@
     // was caught only by CI's cold run.
     "@vibe-agent-toolkit/schema#test:unit": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**", "$TURBO_ROOT$/docs/validation-codes.md"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md"],
       "outputs": [],
       "cache": true
     },
@@ -290,6 +291,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/docs/validation-codes.md",
+        "$TURBO_ROOT$/docs/guides/collection-validation.md",
         "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/docs/**",
@@ -365,7 +367,7 @@
     },
     "@vibe-agent-toolkit/lab#test:unit": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md"],
       "outputs": [],
       "cache": true
     },

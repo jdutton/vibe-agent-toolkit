@@ -9,13 +9,14 @@
  *   units, over the one line index (`line-index.ts`).
  * - **Last occurrence wins.** Among an object's members with the same key,
  *   every earlier one is shadowed, and each one after the first raises one
- *   `DATA_DUPLICATE_KEY`.
+ *   `DATA_DUPLICATE_KEY`. A YAML key its mapping repeats as YAML compares keys
+ *   raises `DATA_YAML_DUPLICATE_KEY` too (`data-yaml.ts` decides it).
  * - **Lossy numbers.** A number whose double does not hold its lexeme's exact
  *   value, or is not finite, raises `DATA_LOSSY_NUMBER`.
  * - **The caps.** The whole row set is held to the output caps by
  *   `factsOutputBreach`, the one rule every worker answer is held to.
  *
- * The placement (`placedMessage`) and the caps (`settleRows`) are shared with the `ts` extractor
+ * The placement (`placedDefect`) and the caps (`settleRows`) are shared with the `ts` extractor
  * (`ts-extractor.ts`), so a `ts` defect's position and a `ts` breach follow the same rules.
  *
  * No parser library is imported here: this module runs wherever its importers
@@ -30,17 +31,27 @@ import type {
   ExtractedDataNode,
   RowSetExtraction,
 } from './data-extractor.js';
-import { positionOf } from './line-index.js';
+import { type Position, positionOf } from './line-index.js';
+
+/** A document defect, placed: its code, its message (what, then where), and where as a structured position. */
+export interface PlacedDefect<Code extends string> {
+  readonly outcome: 'defect';
+  readonly code: Code;
+  readonly message: string;
+  /** The 1-based line and column the message names, for a reader that must not carry the message's prose. */
+  readonly at: Position;
+}
 
 /**
+ * @param code - The defect's code
  * @param what - What is wrong
  * @param offset - Where, as a UTF-16 offset into the text
  * @param starts - {@link lineStarts} of the text
- * @returns A defect's message: what, then its 1-based line and column
+ * @returns The defect: its message is what, then its 1-based line and column, which `at` holds too
  */
-export function placedMessage(what: string, offset: number, starts: readonly number[]): string {
-  const { line, column } = positionOf(offset, starts);
-  return `${what} at line ${String(line)}, column ${String(column)}`;
+export function placedDefect<Code extends string>(code: Code, what: string, offset: number, starts: readonly number[]): PlacedDefect<Code> {
+  const at = positionOf(offset, starts);
+  return { outcome: 'defect', code, message: `${what} at line ${String(at.line)}, column ${String(at.column)}`, at };
 }
 
 /** Where a key or string holds a lone surrogate. */
@@ -56,7 +67,7 @@ export interface LoneSurrogate {
  */
 export function loneSurrogateDefect(lone: LoneSurrogate, starts: readonly number[]): DataExtraction {
   const what = lone.inKey ? 'A key' : 'A string';
-  return { outcome: 'defect', code: 'DATA_LONE_SURROGATE', message: placedMessage(`${what} holds a lone UTF-16 surrogate`, lone.offset, starts) };
+  return placedDefect('DATA_LONE_SURROGATE', `${what} holds a lone UTF-16 surrogate`, lone.offset, starts);
 }
 
 /** What an object decides about one member from its key alone. */
@@ -87,11 +98,13 @@ interface KeyFindings {
   readonly repeatIn: string | null;
   /** Its key is a YAML non-string, keyed by its source text. */
   readonly nonStringKey: boolean;
+  /** Its key is one YAML holds equal to an earlier key of its mapping (never, outside YAML). */
+  readonly yamlDuplicateKey: boolean;
 }
 
 /**
  * Append the conditions one node raises, in a fixed order: a non-string key,
- * a repeated key, then a lossy number. Each is a warning at the node's place,
+ * a repeated key, a key YAML holds repeated, then a lossy number. Each is a warning at the node's place,
  * numbered after the document's conditions so far.
  *
  * @param conditions - The document's conditions so far, appended to
@@ -109,9 +122,31 @@ export function pushNodeConditions(conditions: ExtractedDataCondition[], row: Ex
     const where = found.repeatIn === '' ? 'the document root' : found.repeatIn;
     raise('DATA_DUPLICATE_KEY', `The key ${JSON.stringify(row.key)} repeats in the object at ${where}; the last occurrence wins.`);
   }
+  if (found.yamlDuplicateKey) pushYamlKeyRepeat(conditions, row, row);
   if (row.lexeme !== null && isLossy(row.lexeme)) {
     raise('DATA_LOSSY_NUMBER', `The number ${row.lexeme} is not exactly a double; it reads as ${String(row.value)}.`);
   }
+}
+
+/**
+ * Append one `DATA_YAML_DUPLICATE_KEY`: about a node, at the key that repeats (its own, or one in a
+ * mapping inside its collection key).
+ *
+ * @param conditions - The document's conditions so far, appended to
+ * @param row - The node's row
+ * @param at - Where the repeated key is
+ */
+export function pushYamlKeyRepeat(conditions: ExtractedDataCondition[], row: ExtractedDataNode, at: Position): void {
+  conditions.push({
+    doc: row.doc,
+    seq: conditions.length,
+    node: row.ordinal,
+    code: 'DATA_YAML_DUPLICATE_KEY',
+    severity: 'warning',
+    message: 'The key repeats an earlier key of its mapping as YAML compares keys (a scalar by tag and canonical value, a collection by tag and content, an alias as the node it names); YAML requires the keys of a mapping to be unique.',
+    line: at.line,
+    column: at.column,
+  });
 }
 
 /**

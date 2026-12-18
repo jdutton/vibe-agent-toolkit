@@ -26,6 +26,7 @@ import {
   issueLocation,
   isVatError,
   recordRegistryPass,
+  relativeEscapesRoot,
   requireFollowedStat,
   resolveAssetReference,
   safePath,
@@ -35,16 +36,22 @@ import {
   withOuterBracket,
   appendAll,
 } from '@vibe-agent-toolkit/utils';
-import {
-  BUILD_OUTPUT_GLOBS,
-  crawlPathFilter,
-  NEVER_CONTENT_GLOBS,
-} from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 
 import { vatLinkCacheDirectory } from './cache-root.js';
+import {
+  type ClaimedFile,
+  type ClaimedPath,
+  type ClaimExtraction,
+  type UnadmittedClaimedPath,
+  type UnadmittedReason,
+  type ClaimVerdictOf,
+  createClaimVerdicts,
+  validateClaimedData,
+  validateRowSet,
+} from './collection-data-validation.js';
 import { compileCollectionMembership } from './collection-matcher.js';
-import { type ContentKey, type KeyedContent, type ParserKind, readContentWithKey } from './content-key.js';
+import { type ContentKey, type KeyedContent, NO_PARSER_KIND, type ParserKind, readContentWithKey } from './content-key.js';
 import type { DeferredArtifacts } from './deferred-artifacts.js';
 import {
   validateFrontmatterLinks,
@@ -63,31 +70,42 @@ import { blobResourceFactsOf, optionalParseFacts } from './projection/blob-resou
 import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
 import { isDeclinedSymlinkCode } from './projection/contributors/filesystem-extent.js';
 import { declinedLinkApplies, type PopulationUnreadablePolicy } from './projection/crawl-source.js';
+import { dataClaimsFor, dataClaimSpecFor, type DataClaims, isClaimablePath, NO_DATA_CLAIMS_SPEC } from './projection/data-claims.js';
+import { extractOne, failureDecidedBy } from './projection/data-stage.js';
 import { contentRoute } from './projection/document-facts.js';
 import { parseFailedEntry, parseFailedMessage } from './projection/parse-failure.js';
+import {
+  claimedMemberFilter,
+  type IgnoredRefusals,
+  NO_POPULATION_CLAIMS,
+  type PopulationClaims,
+  populationMemberFilter,
+  type PopulationMembers,
+} from './projection/population-members.js';
 import { collectionMimeConflictFinding } from './projection/realizations.js';
 // Type-only, and that is what keeps it acyclic: the projection's population
 // builder is a CALLER of the registry's world, not a dependency of it, so the
 // import is erased before any module graph exists at runtime.
 import type {
   CrawlPopulation,
-  IgnoredRefusals,
-  PopulationMembers,
   ResourceEnumeration,
   ResourcePopulationSource,
 } from './projection/resource-population.js';
-import { type CollectionMimeResolver, parseRoutingFor, parserKindForResolvedPath } from './projection/router.js';
-import type { AdmittedFacts, AdmittedStat, RunPopulation } from './projection/run-population.js';
+import { type CollectionMimeResolver, type DataRouting, dataRoutingFor, parseRoutingFor, parserKindForResolvedPath } from './projection/router.js';
+import type { RowSetId } from './projection/row-set-id.js';
+import type { RowSetExtractor } from './projection/row-set-instances.js';
+import { contentSourceOver, type AdmittedFacts, type AdmittedStat, type RunContentSource, type RunPopulation } from './projection/run-population.js';
 import type { ResourceCollectionInterface } from './resource-collection-interface.js';
+import { DEFAULT_RESOURCE_EXCLUDE, DEFAULT_RESOURCE_INCLUDE } from './resource-defaults.js';
 import {
   collectionCompileOptions,
-  isSchemaLoadError,
-  loadSchema,
+  tryLoadSchema,
   type CompiledSchema,
+  type LoadedSchema,
   type SchemaCompileOptions,
   type SchemaLoadError,
 } from './schema-loader.js';
-import type { ProjectConfig } from './schemas/project-config.js';
+import type { CollectionValidation, ProjectConfig } from './schemas/project-config.js';
 import type { RealizationConditionRow } from './schemas/projection-resources.js';
 import type { HeadingNode, ResourceLink, ResourceMetadata } from './schemas/resource-metadata.js';
 import type { ValidationResult } from './schemas/validation-result.js';
@@ -221,28 +239,6 @@ export class DuplicateResourceIdError extends VatError {
 }
 
 /**
- * The file kinds a resource crawl treats as resources when the caller supplies
- * no `include` patterns of its own.
- *
- * ONE home, deliberately exported: a caller that needs to NARROW the default
- * scan (the CLI scopes these to a subtree when `vat resources validate <path>`
- * is given a path argument) must derive its patterns from this list rather than
- * restate it — two copies would silently disagree the moment a new extension is
- * recognized here.
- */
-export const DEFAULT_RESOURCE_INCLUDE: readonly string[] = ['**/*.md', '**/*.html', '**/*.htm'];
-
-/**
- * What a resource crawl excludes when the caller supplies no `exclude` of its own:
- * only what can never be authored content (`NEVER_CONTENT_GLOBS` — dependencies, git
- * internals, worktree copies, a build's staging residue) and build output. Not
- * `coverage/` or `.turbo/`, which an author may name a directory. A caller's
- * `exclude` REPLACES it; spread this to keep it. Exported for the same reason as
- * {@link DEFAULT_RESOURCE_INCLUDE}: one home, never a restated copy.
- */
-export const DEFAULT_RESOURCE_EXCLUDE: readonly string[] = Object.freeze([...NEVER_CONTENT_GLOBS, ...BUILD_OUTPUT_GLOBS]);
-
-/**
  * Refuse an omitted `unreadable` up front, by name, before any directory is listed.
  *
  * The type makes the field required and that enumerates the TypeScript callers;
@@ -260,6 +256,62 @@ function requirePopulationUnreadablePolicy(
     throw new TypeError(
       "ResourceRegistry.crawl: `unreadable` is required — pass 'refuse' to stop on a directory the crawl cannot list, "
       + 'or { degrade: (refusal) => … } to keep going and report the gap yourself.',
+    );
+  }
+}
+
+/**
+ * Which files a crawl admits because a collection's `dataSchema` claims them: `'none'` for a crawl
+ * whose callers must not see claimed files (a skill registry, a RAG index), `'project'` for every
+ * claimed file the crawl enumerates, or `{ subtree }` for those inside one directory, relative to
+ * the project root (the registry's `baseDir`), forward slashes.
+ *
+ * Every claim question (admission, membership, validation) is asked of a path relative to the
+ * PROJECT ROOT, never relative to the crawl's base: a collection's globs are written against the root.
+ */
+export type CrawlDataClaims = 'none' | 'project' | { readonly subtree: string };
+
+/**
+ * Which claimed files a population admitted: `'whole'` when its crawl enumerated the project root
+ * and claimed with no narrowing (so a declaring collection that claims nothing claims nothing in the
+ * project), `'subtree'` when it claimed less than that, `'none'` when it admitted none (it said
+ * `'none'`, its base lies outside the project root, or no collection declares a `dataSchema`).
+ */
+type ClaimScope = 'none' | 'subtree' | 'whole';
+
+/** The order {@link joinClaimScopes} joins in: a later scope covers every earlier one. */
+const CLAIM_SCOPE_ORDER: readonly ClaimScope[] = ['none', 'subtree', 'whole'];
+
+/**
+ * The scope of a population two crawls admitted into: the wider of the two, since the population
+ * holds every file either admitted. A crawl into a population never narrows what an earlier crawl
+ * into it already admitted; `clear()` starts a new population, and with it a new scope.
+ */
+function joinClaimScopes(held: ClaimScope | undefined, added: ClaimScope): ClaimScope {
+  if (held === undefined) return added;
+  return CLAIM_SCOPE_ORDER.indexOf(held) >= CLAIM_SCOPE_ORDER.indexOf(added) ? held : added;
+}
+
+/** The root-relative directory a crawl's `dataClaims` claims within, forward slashes, no trailing slash; `''` for the whole project. */
+function claimedSubtreeOf(dataClaims: 'project' | { readonly subtree: string }): string {
+  if (dataClaims === 'project') return '';
+  let subtree = toForwardSlash(dataClaims.subtree);
+  while (subtree.endsWith('/')) subtree = subtree.slice(0, -1);
+  return subtree === '.' ? '' : subtree;
+}
+
+/**
+ * Throw when a crawl omits `dataClaims`: the runtime half of the required option, for the callers
+ * the type cannot reach. A default either way would be wrong for some caller: admitting would widen
+ * a skill registry or a RAG index, declining would hide claimed files from validation.
+ *
+ * @param dataClaims - What the caller passed as `dataClaims`
+ */
+function requireDataClaims(dataClaims: CrawlDataClaims | undefined): asserts dataClaims is CrawlDataClaims {
+  if (dataClaims === undefined) {
+    throw new TypeError(
+      "ResourceRegistry.crawl: `dataClaims` is required — pass 'none' to admit no file a collection's dataSchema claims, "
+      + "'project' to admit every claimed file, or { subtree: 'dir' } to admit those inside one root-relative directory.",
     );
   }
 }
@@ -296,8 +348,8 @@ export interface CrawlOptions {
    * Where the file list comes from: the run's population. Required — there is
    * no other lane.
    *
-   * The source answers ENUMERATION only. `include`/`exclude` are applied here,
-   * with {@link crawlPathFilter}, to whatever the source offers. A run's source
+   * The source answers ENUMERATION only. `include`/`exclude` and `dataClaims` are applied
+   * here, with {@link populationMemberFilter}, to whatever the source offers. A run's source
    * answers any root it is asked about under that root's own oracles (see
    * `ResourcePopulationSource`), so a crawl of a root other than the run's home
    * is enumerated for that root: nothing declines and nothing walks.
@@ -310,6 +362,12 @@ export interface CrawlOptions {
    * and one that drops them would pay for a walk of every ignored directory.
    */
   ignoredRefusals: IgnoredRefusals;
+  /**
+   * Which files a collection's `dataSchema` claims this crawl admits beside its `include` globs —
+   * see {@link CrawlDataClaims}. Required: only the caller knows whether its consumers should see
+   * claimed data files.
+   */
+  dataClaims: CrawlDataClaims;
 }
 
 /**
@@ -500,6 +558,13 @@ export interface ValidateOptions {
    * overrides: every issue keeps its registry default severity).
    */
   validationConfig?: ValidationConfig;
+  /**
+   * Scope data-schema validation, and nothing else, to one collection: only its `dataSchema` claims
+   * are validated, and only it can be reported `DATA_SCHEMA_INERT`. Every other check is unscoped: a
+   * caller narrowing to a collection filters those by location (`vat resources validate
+   * --collection`). A file two collections claim is validated against this one's schema alone.
+   */
+  dataSchemaCollection?: string;
 }
 
 /**
@@ -549,19 +614,34 @@ function hasUnparseableFrontmatter(resource: ResourceMetadata): boolean {
   return resource.frontmatterError !== undefined;
 }
 
+/** The verdict seam of a run with no claimed file: nothing asks it, so a call is a defect. */
+const NO_CLAIMED_FILE_VERDICTS: ClaimVerdictOf = (file) =>
+  Promise.reject(new Error(`'${file.relativePath}' asked for a data-schema verdict in a run that claimed no file`));
+
 /**
- * The outcome of loading and compiling one collection schema, cached per
- * (resolved schema file, validation mode) for the lifetime of a registry.
- *
- * Failures are cached alongside successes deliberately: a schema that cannot be
- * read or compiled must still produce one FRONTMATTER_SCHEMA_ERROR per resource
- * in the collection, carrying the same message the first attempt produced.
- * Caching only successes would re-read and re-compile a broken schema once per
- * resource — the exact N+1 this cache exists to remove, on the slowest path.
+ * Extract one claimed data file's documents and nodes through the data stage's own extraction
+ * ({@link extractOne}): read through `content`, the admission route's one reader, as `rowSetId`, the
+ * row set of the content key its admission recorded. In a run that is the run's one read and key of
+ * the file (a git member keyed by its object ID, as the data stage keys it), its size refusal the
+ * one the admission met; bytes that no longer key to the recorded key are refused
+ * `BLOB_CONTENT_CHANGED`. Only the failure's state, code, position and whether the bytes or the run
+ * decided it ({@link failureDecidedBy}) are kept: the stage's prose can quote the file. Exported for
+ * its unit test, which pins that wiring.
  */
-type LoadedCollectionSchema =
-  | { readonly ok: true; readonly compiled: CompiledSchema }
-  | { readonly ok: false; readonly error: SchemaLoadError };
+export async function extractClaimedFile(
+  file: ClaimedFile,
+  rowSetId: RowSetId,
+  content: RunContentSource,
+  extractor: RowSetExtractor,
+): Promise<ClaimExtraction> {
+  const outcome = await extractOne(rowSetId, file.absolutePath, content, extractor);
+  if ('failure' in outcome) {
+    const { state, code, at, fault, cause } = outcome.failure;
+    return { failure: { state, code, ...(at !== undefined && { at }), ...(fault !== undefined && { fault }), cause, decidedBy: failureDecidedBy(outcome.failure) } };
+  }
+  const { dataDocuments = [], dataNodes = [], dataConditions = [] } = outcome.rows.tables;
+  return { rows: { documents: dataDocuments, nodes: dataNodes, conditions: dataConditions } };
+}
 
 /**
  * Cache key for a compiled collection schema.
@@ -578,25 +658,6 @@ type LoadedCollectionSchema =
  */
 function collectionSchemaCacheKey(resolvedSchemaPath: string, { mode, strictSchema }: SchemaCompileOptions): string {
   return `${mode}:${strictSchema ? 'strict-schema' : 'lax-schema'}:${resolvedSchemaPath}`;
-}
-
-/**
- * Load a schema and its `$ref` closure and compile it, capturing a schema load
- * failure as a value so it can be cached and replayed per resource. Any other
- * throw is no fact about the schema and propagates.
- */
-function loadAndCompileSchema(
-  schema: { readonly specifier: string; readonly baseDir: string },
-  options: SchemaCompileOptions,
-): LoadedCollectionSchema {
-  try {
-    // Loaded by the configured specifier, so every message names the schema as
-    // config does and shows each file relative to the project, never absolute.
-    return { ok: true, compiled: loadSchema(schema.specifier, schema.baseDir, options) };
-  } catch (error) {
-    if (!isSchemaLoadError(error)) throw error;
-    return { ok: false, error };
-  }
 }
 
 /**
@@ -620,6 +681,7 @@ function loadAndCompileSchema(
  *   outputs: [],
  *   populationSource: run.population.source, // the run's population (ResourcePopulationSource)
  *   ignoredRefusals: 'record',
+ *   dataClaims: 'project', // or 'none' — see CrawlDataClaims
  * });
  *
  * // Validate all links
@@ -703,6 +765,12 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    */
   #collectionsFor: ((filePath: string) => string[]) | undefined;
 
+  /** This registry's data routing, built once on first use: the config is fixed at construction. */
+  #dataRouting: DataRouting | undefined;
+
+  /** This registry's data claims, built once on first use; {@link #dataRouting} is built over them. */
+  #dataClaims: DataClaims | undefined;
+
   /**
    * This registry's parse-pool policy — see {@link ResourceRegistryOptions.parsePool}.
    *
@@ -714,6 +782,20 @@ export class ResourceRegistry implements ResourceCollectionInterface {
 
   /** How this registry admits a file — see {@link AdmissionRoute}. */
   readonly #admission: AdmissionRoute;
+
+  /**
+   * Which claimed files this registry's population admitted ({@link ClaimScope}): per population,
+   * joined across the crawls into it ({@link joinClaimScopes}) and forgotten by `clear()`;
+   * `undefined` until a crawl.
+   */
+  #claimScope: ClaimScope | undefined;
+
+  /**
+   * The claimed paths this registry's population met as symbolic links it does not follow, absolute:
+   * each is reported `DATA_SCHEMA_UNVALIDATED` (`symlink`), never silently skipped. Per population,
+   * like {@link #claimScope}.
+   */
+  #claimedLinks = new Set<string>();
 
   /**
    * Resources indexed by file path — **keyed in Unicode NFC (`toNfc`), not by
@@ -766,7 +848,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * registry and therefore a fresh read, never a stale validator. {@link clear}
    * drops it for the same reason.
    */
-  private readonly compiledCollectionSchemas: Map<string, LoadedCollectionSchema> = new Map();
+  private readonly compiledCollectionSchemas: Map<string, LoadedSchema> = new Map();
 
   /**
    * Collisions recorded by addResources() when two files produce the same resource id.
@@ -839,6 +921,19 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    */
   getNotAdmitted(): NotAdmittedLog {
     return { unreadable: this.getUnreadableResources(), parseRefused: this.getParseRefusedResources() };
+  }
+
+  /**
+   * One collection's membership of any path, admitted or not: the one decider that assigns every
+   * resource its collections (a `dataSchema` collection holds a file it could claim exactly when it
+   * claims it; any other membership is the collection's patterns). What a verb scopes a path that
+   * never became a resource by (an unreadable file, a declined link) to a `--collection` with.
+   *
+   * @param collection - A configured collection's name
+   * @returns Whether that collection holds an absolute path
+   */
+  collectionMembership(collection: string): (absolutePath: string) => boolean {
+    return (absolutePath) => this.#collectionsOf(absolutePath)?.includes(collection) ?? false;
   }
 
   /**
@@ -1025,6 +1120,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    *   unreadable: 'refuse', // or { degrade } — see PopulationUnreadablePolicy
    *   populationSource: run.population.source, // the run's population (ResourcePopulationSource)
    *   ignoredRefusals: 'record', // or 'skip' — see PopulationMembers.ignoredRefusals
+   *   dataClaims: 'none', // or 'project' — see CrawlDataClaims
    *   include: ['**.md'],
    *   exclude: ['node_modules'],
    * });
@@ -1247,12 +1343,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // Generate ID using priority chain: frontmatter field → relative path → filename stem
     const id = this.generateId(absolutePath, facts.frontmatter);
 
-    // Determine collections if config is present
-    const configured = this.config?.resources?.collections;
-    if (configured !== undefined) {
-      this.#collectionsFor ??= compileCollectionMembership(configured);
-    }
-    const collections = this.#collectionsFor?.(absolutePath);
+    const collections = this.#collectionsOf(absolutePath);
 
     // Create resource metadata
     const resource: ResourceMetadata = {
@@ -1274,6 +1365,61 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     };
 
     return resource;
+  }
+
+  /**
+   * Which configured collections a file belongs to, in declaration order; `undefined` with no
+   * collections configured.
+   *
+   * A collection declaring `validation.dataSchema` counts a claimable data file (see
+   * {@link isClaimablePath}) as a member exactly when it claims it: the one claim decider, over the
+   * path relative to the project root, answers both, so `--collection`, the collection's stats and
+   * its data validation never disagree about a data file. Every other membership is the
+   * collection's globs over the absolute path, as for any document.
+   *
+   * @param absolutePath - The resolved path
+   * @returns The collections, or `undefined` when none are configured
+   */
+  #collectionsOf(absolutePath: string): string[] | undefined {
+    const configured = this.config?.resources?.collections;
+    if (configured === undefined) return undefined;
+    this.#collectionsFor ??= compileCollectionMembership(configured);
+    const byGlobs = this.#collectionsFor(absolutePath);
+    const claims = this.#claims();
+    if (claims.declared.length === 0) return byGlobs;
+    const relativePath = this.#claimRelative(absolutePath);
+    if (!isClaimablePath(relativePath)) return byGlobs;
+    const declaring = new Set(claims.declared);
+    const claiming = new Set(claims.claimsOf(relativePath).map((claim) => claim.collection));
+    return Object.keys(configured).filter((name) => (declaring.has(name) ? claiming.has(name) : byGlobs.includes(name)));
+  }
+
+  /**
+   * This registry's data claims, built on first use: what membership asks, without compiling the
+   * routing's `extractors.data` globs (pay-for-use: a project with no `dataSchema` compiles nothing).
+   */
+  #claims(): DataClaims {
+    this.#dataClaims ??= dataClaimsFor(this.config?.resources);
+    return this.#dataClaims;
+  }
+
+  /** This registry's data routing, built on first use over {@link #claims}. */
+  #routing(): DataRouting {
+    this.#dataRouting ??= dataRoutingFor(this.config, this.#claims());
+    return this.#dataRouting;
+  }
+
+  /**
+   * The project root every claim question is asked against: this registry's `baseDir` (a crawl sets
+   * it when the registry has none). Never a crawl's own base.
+   */
+  #claimRoot(): string {
+    return safePath.resolve(locationRoot(this.baseDir));
+  }
+
+  /** A path relative to {@link #claimRoot}, forward slashes: the one spelling every claim question takes. */
+  #claimRelative(absolutePath: string): string {
+    return toForwardSlash(safePath.relative(this.#claimRoot(), absolutePath));
   }
 
   /**
@@ -1483,6 +1629,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    *   unreadable: 'refuse',
    *   populationSource: run.population.source, // the run's population (ResourcePopulationSource)
    *   ignoredRefusals: 'record',
+   *   dataClaims: 'none',
    *   include: ['**\/*.md'],
    *   exclude: ['**\/node_modules/**']
    * });
@@ -1497,13 +1644,17 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       populationSource,
       outputs,
       ignoredRefusals,
+      dataClaims,
     } = options;
     requirePopulationUnreadablePolicy(unreadable);
+    requireDataClaims(dataClaims);
 
     // Propagate baseDir to registry if not already set (enables path-relative IDs)
     if (baseDir && !this.baseDir) {
       this.baseDir = baseDir;
     }
+    // After the propagation: the claims are asked against the project root, which may be this base.
+    const claims = this.#populationClaims(dataClaims, baseDir);
 
     // The enumeration ALONE is charged here, not the whole method: `addResources`
     // below charges itself per file (see {@link addResource}), and a bracket
@@ -1517,12 +1668,36 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // them out of the total. See `crawl-timing.ts` on stratum inheritance.
     const enumerationStartedAt = crawlTimingStart();
     const { admitted, enumeration } = await withOuterBracket(() =>
-      this.populationFrom(populationSource, baseDir, { include, exclude, ignoredRefusals }, outputs, unreadable),
+      this.populationFrom(populationSource, baseDir, { include, exclude, ignoredRefusals, claims }, outputs, unreadable),
     );
     recordRegistryPass(CRAWL_REGISTRY_ENUMERATE_ID, enumerationStartedAt);
 
     const population: CrawlPopulation = { outcome: enumeration.outcome, extentSource: enumeration.extentSource };
     return { resources: await this.addResources(admitted), population };
+  }
+
+  /**
+   * The claims a crawl's members carry, joining the crawl's {@link ClaimScope} into the
+   * population's. A project whose collections declare no `dataSchema`, a crawl saying `'none'`, and a
+   * crawl whose base lies outside the project root (the config's globs describe a different tree
+   * there) get {@link NO_POPULATION_CLAIMS}, so their members equal a non-claiming crawl's and share
+   * its memo entry. The scope is `'whole'` only when the crawl enumerates the project root itself and
+   * claims with no narrowing: a structural fact, never read from glob text.
+   *
+   * @param dataClaims - The crawl's `dataClaims`
+   * @param baseDir - The directory the crawl enumerates
+   * @returns The members' claims
+   */
+  #populationClaims(dataClaims: CrawlDataClaims, baseDir: string): PopulationClaims {
+    const spec = dataClaimSpecFor(this.config?.resources);
+    const crawlBase = this.#claimRelative(safePath.resolve(baseDir));
+    if (dataClaims === 'none' || spec === NO_DATA_CLAIMS_SPEC || relativeEscapesRoot(crawlBase)) {
+      this.#claimScope = joinClaimScopes(this.#claimScope, 'none');
+      return NO_POPULATION_CLAIMS;
+    }
+    const subtree = claimedSubtreeOf(dataClaims);
+    this.#claimScope = joinClaimScopes(this.#claimScope, crawlBase === '' && subtree === '' ? 'whole' : 'subtree');
+    return { spec, crawlBase, subtree };
   }
 
   /**
@@ -1534,7 +1709,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    *
    * @param source - The run's population source
    * @param baseDir - The basis the caller's globs are written against, and the root enumerated
-   * @param members - The crawl's globs and whether it reports ignored-territory refusals
+   * @param members - The crawl's globs, its data claims, and whether it reports ignored-territory refusals
    * @param outputs - The trees the calling verb writes
    * @param unreadable - What a refused listing inside the population does
    * @returns Absolute paths of the admitted files with the enumeration they came from
@@ -1547,8 +1722,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     unreadable: PopulationUnreadablePolicy,
   ): Promise<{ admitted: string[]; enumeration: ResourceEnumeration }> {
     const base = safePath.resolve(baseDir);
-    const { include, exclude } = members;
-    const isMember = crawlPathFilter([...include], [...exclude]);
+    const { exclude } = members;
+    const admits = populationMemberFilter(members);
     const enumeration = await source.enumerate(base, outputs, unreadable, members);
     const { paths, conditions } = enumeration;
     // Kept whole, not narrowed by `include`/`exclude`: a condition is about the
@@ -1561,13 +1736,33 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     this.populationConditions = conditions.filter(
       (row) => !isDeclinedSymlinkCode(row.code) || linkApplies(row.path),
     );
+    this.#rememberClaimedLinks(base, members);
     const admitted: string[] = [];
     for (const absolutePath of paths) {
-      if (isMember(safePath.relative(base, absolutePath))) {
-        admitted.push(absolutePath);
-      }
+      const admission = admits(safePath.relative(base, absolutePath));
+      if (admission === undefined) continue;
+      if (admission === 'claimed') countWork('dataSchema.claimed', 1);
+      admitted.push(absolutePath);
     }
     return { admitted, enumeration };
+  }
+
+  /**
+   * Remember the claimed paths this population met as links VAT does not follow: never admitted, so
+   * validation reports each rather than saying nothing about a file a collection claims. The claim
+   * filter is compiled only when the population declined a link (pay-for-use).
+   *
+   * @param base - The directory the crawl enumerated, which the condition rows' paths are relative to
+   * @param members - The crawl's members
+   */
+  #rememberClaimedLinks(base: string, members: PopulationMembers): void {
+    const links = this.populationConditions.filter((row) => isDeclinedSymlinkCode(row.code));
+    if (links.length === 0) return;
+    const claimed = claimedMemberFilter(members);
+    if (claimed === undefined) return;
+    for (const row of links) {
+      if (claimed(row.path)) this.#claimedLinks.add(safePath.resolve(base, row.path));
+    }
   }
 
   /**
@@ -1793,13 +1988,21 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   }
 
   /**
+   * Whether a resource is a document a parser reads frontmatter from. A file with no document
+   * parser (a data file, say) has no frontmatter, so a frontmatter schema says nothing about it.
+   */
+  private hasDocumentParser(resource: ResourceMetadata): boolean {
+    return this.parserKindFor(resource.filePath) !== NO_PARSER_KIND;
+  }
+
+  /**
    * Validate frontmatter against a JSON Schema.
    * @private
    */
   private validateAllFrontmatter(compiled: CompiledSchema): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
     for (const resource of this.resourcesByPath.values()) {
-      if (hasUnparseableFrontmatter(resource)) {
+      if (hasUnparseableFrontmatter(resource) || !this.hasDocumentParser(resource)) {
         continue;
       }
       const frontmatterIssues = validateCompiledFrontmatter(
@@ -1859,7 +2062,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   ): Promise<ValidationIssue[]> {
     const issues: ValidationIssue[] = [];
 
-    if (!resource.collections || !this.config?.resources?.collections) {
+    if (!resource.collections || !this.config?.resources?.collections || !this.hasDocumentParser(resource)) {
       return issues;
     }
 
@@ -1916,27 +2119,14 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       ),
     ];
 
-    // The cache key is the RESOLVED schema path. A bare specifier that resolves
-    // to nothing (package not installed, or its `exports` target not on disk) —
-    // or to a package Node cannot read — keys on the specifier instead, and the
-    // loader reports it, its message shown relative to the project. Only those
-    // codes: any other throw is not about the schema reference.
-    let schemaKey: string;
-    try {
-      schemaKey = resolveAssetReference(schemaSpecifier, this.baseDir ?? process.cwd());
-    } catch (error) {
-      if (!isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE) && !isVatError(error, ASSET_REFERENCE_UNREADABLE_CODE)) throw error;
-      schemaKey = `unresolved:${schemaSpecifier}`;
-    }
-
     // Only a schema load failure (`isSchemaLoadError`, captured by
-    // `loadAndCompileSchema`) becomes a finding that blames the schema by name;
+    // `tryLoadSchema`) becomes a finding that blames the schema by name;
     // any other throw out of the loader propagates.
     //
     // `validateCompiledFrontmatter` is never covered by that, argued from the message:
     // running an already-compiled validator over a document is neither loading
     // nor parsing a schema, and by that point the schema is proven good —
-    // `loadAndCompileSchema` has loaded its `$ref` closure and put it
+    // `tryLoadSchema` has loaded its `$ref` closure and put it
     // through `ajv.compile()`. A throw from the compiled validator is an Ajv
     // runtime fault, and "Failed to load or parse frontmatter schema" would be a
     // false statement about it. The same reasoning applies more sharply to
@@ -1957,7 +2147,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // fine. A crash that names the real fault beats N findings that name the
     // wrong one. Anything here that SHOULD become a finding must be caught at
     // its own call site with its own code — never by catching around these calls.
-    const loaded = this.loadCollectionSchema(schemaKey, schemaSpecifier, collectionCompileOptions(validation));
+    const loaded = this.collectionSchema(schemaSpecifier, validation);
     // The cached load failure, so every resource in the collection reports it
     // identically, without re-reading the file.
     if (!loaded.ok) return schemaFailure(loaded.error);
@@ -2006,25 +2196,109 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   }
 
   /**
-   * Load and compile a collection schema — at most once per
-   * (resolved path, mode, strictSchema) for this registry.
+   * A collection's schema, frontmatter or data, loaded and compiled at most once per
+   * (resolved path, mode, strictSchema) for this registry; a load failure is cached too.
    *
-   * @private
+   * The cache key is the RESOLVED schema path. A bare specifier that resolves to nothing (package
+   * not installed, or its `exports` target not on disk), or to a package Node cannot read, keys on
+   * the specifier instead, and the loader reports it, its message shown relative to the project.
+   * Only those codes: any other throw is not about the schema reference.
+   *
+   * @param specifier - The schema as the collection's config names it
+   * @param validation - The collection's validation block (its mode and strictness)
+   * @returns The compiled schema, or its load failure
    */
-  private loadCollectionSchema(
-    schemaPath: string,
-    schemaSpecifier: string,
-    options: SchemaCompileOptions,
-  ): LoadedCollectionSchema {
-    const key = collectionSchemaCacheKey(schemaPath, options);
-    const cached = this.compiledCollectionSchemas.get(key);
-    if (cached) {
-      return cached;
+  private collectionSchema(specifier: string, validation: CollectionValidation): LoadedSchema {
+    const baseDir = this.baseDir ?? process.cwd();
+    let resolved: string;
+    try {
+      resolved = resolveAssetReference(specifier, baseDir);
+    } catch (error) {
+      if (!isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE) && !isVatError(error, ASSET_REFERENCE_UNREADABLE_CODE)) throw error;
+      resolved = `unresolved:${specifier}`;
     }
-
-    const loaded = loadAndCompileSchema({ specifier: schemaSpecifier, baseDir: this.baseDir ?? process.cwd() }, options);
+    const options = collectionCompileOptions(validation);
+    const key = collectionSchemaCacheKey(resolved, options);
+    const cached = this.compiledCollectionSchemas.get(key);
+    if (cached) return cached;
+    // Loaded by the configured specifier, so every message names the schema as
+    // config does and shows each file relative to the project, never absolute.
+    const loaded = tryLoadSchema(specifier, baseDir, options);
     this.compiledCollectionSchemas.set(key, loaded);
     return loaded;
+  }
+
+  /**
+   * Validate every data file a collection's `validation.dataSchema` claims against each claiming
+   * collection's schema, extracting each file at most once, on one dispatcher.
+   *
+   * Only a crawl over the whole project reports a declaring collection that claims nothing
+   * (`DATA_SCHEMA_INERT`): a crawl over a subtree cannot tell a collection that claims nothing from
+   * one whose files lie outside it.
+   *
+   * @param collection - The one collection whose claims are validated, or `undefined` for every one
+   * @returns The data-schema findings, files in resource order and claims in collection order
+   */
+  private validateCollectionData(collection: string | undefined): Promise<ValidationIssue[]> {
+    const claims = this.#claims();
+    const inScope = (name: string): boolean => collection === undefined || name === collection;
+    const declared = claims.declared.filter(inScope);
+    if (declared.length === 0) return Promise.resolve([]);
+    const baseDir = this.#claimRoot();
+    const claimedPath = (absolutePath: string): ClaimedPath | undefined => {
+      const relativePath = this.#claimRelative(absolutePath);
+      const pathClaims = claims.claimsOf(relativePath).filter((claim) => inScope(claim.collection));
+      return pathClaims.length > 0 ? { absolutePath, relativePath, claims: pathClaims } : undefined;
+    };
+    const files: ClaimedFile[] = [];
+    for (const resource of this.resourcesByPath.values()) {
+      const claimed = claimedPath(resource.filePath);
+      if (claimed !== undefined) files.push({ ...claimed, contentKey: resource.contentKey });
+    }
+    const unadmitted = this.#unadmittedClaimedPaths(claimedPath);
+    const validateWith = (verdictOf: ClaimVerdictOf): Promise<ValidationIssue[]> => validateClaimedData({
+      files,
+      unadmitted,
+      declared,
+      verdictOf,
+      schemaFor: (claim) => this.collectionSchema(claim.dataSchema, claim.validation),
+      inert: this.#claimScope === 'whole' ? 'report' : 'skip',
+      baseDir,
+    });
+    // No claimed file asks for a verdict, so no dispatcher is opened; the inert check still runs.
+    if (files.length === 0) return validateWith(NO_CLAIMED_FILE_VERDICTS);
+    const routing = this.#routing();
+    // The admission route's one reader: a run's content cache, or a registry of its own's read.
+    const content = contentSourceOver((absolutePath, parserKind) => this.#admission.read(absolutePath, parserKind));
+    return this.#admission.withDispatcher((dispatcher) =>
+      validateWith(createClaimVerdicts({
+        routing,
+        extract: (file, rowSetId) => extractClaimedFile(file, rowSetId, content, dispatcher),
+        verdictsFor: validateRowSet,
+      })),
+    );
+  }
+
+  /**
+   * The claimed paths this registry met and admitted no file for, sorted by path: each link its
+   * population declined (`symlink`), and each file enumerated and not admitted (`unreadable`, under
+   * its not-admitted finding's code). Each is reported, and counts as claiming, never silently skipped.
+   *
+   * @param claimedPath - The path's in-scope claims, or `undefined` when nothing in scope claims it
+   */
+  #unadmittedClaimedPaths(claimedPath: (absolutePath: string) => ClaimedPath | undefined): UnadmittedClaimedPath[] {
+    const { unreadable, parseRefused } = this.getNotAdmitted();
+    const reasons: Array<readonly [string, UnadmittedReason]> = [
+      ...[...this.#claimedLinks].map((link) => [link, { kind: 'symlink' }] as const),
+      ...unreadable.map(({ filePath }) => [filePath, { kind: 'unreadable', code: 'RESOURCE_UNREADABLE' }] as const),
+      ...parseRefused.map(({ filePath, code }) => [filePath, { kind: 'unreadable', code }] as const),
+    ];
+    return reasons
+      .toSorted(([left], [right]) => compareCodeUnits(left, right))
+      .flatMap(([path, reason]) => {
+        const claimed = claimedPath(path);
+        return claimed === undefined ? [] : [{ ...claimed, reason }];
+      });
   }
 
   /**
@@ -2101,6 +2375,9 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       options?.skipGitIgnoreCheck ?? false,
     );
     appendAll(issues, collectionFrontmatterIssues);
+
+    // Per-collection data validation: every file a collection's dataSchema claims
+    appendAll(issues, await this.validateCollectionData(options?.dataSchemaCollection));
 
     // Global frontmatter validation (if schema provided)
     if (options?.frontmatterSchema) {
@@ -2527,6 +2804,9 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     this.unreadableResources = [];
     this.parseRefusedResources = [];
     this.populationConditions = [];
+    // The claim scope and the claimed links belong to the population: a fresh crawl claims afresh.
+    this.#claimScope = undefined;
+    this.#claimedLinks = new Set();
     // The resolver's conflict accumulator belongs to the files it typed; a fresh
     // crawl types afresh and must not re-report the previous population's.
     this.mimeResolverInstance = undefined;
@@ -2697,7 +2977,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       const collection = this.config.resources.collections[id];
       const stat: CollectionStat = {
         resourceCount: resources.length,
-        hasSchema: !!collection?.validation?.frontmatterSchema,
+        hasSchema: !!(collection?.validation?.frontmatterSchema ?? collection?.validation?.dataSchema),
       };
 
       // Only add validationMode if it's defined (exactOptionalPropertyTypes requirement)

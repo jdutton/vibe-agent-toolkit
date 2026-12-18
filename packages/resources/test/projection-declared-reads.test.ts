@@ -19,6 +19,7 @@ import type { DataVariant } from '../src/schemas/projection-data.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
+import { claimingRouting } from './helpers/claiming-routing.js';
 import { stage, staged, stageInput, type Realized, type StageOptions } from './helpers/data-stage-fixture.js';
 
 /** The declared-reads handle of a stage run over `files`, failing when the stage did not stage. */
@@ -144,6 +145,16 @@ describe.each(ARMS)('declared reads ($name)', ({ handle }) => {
     expect(answer.rows.dataNodes.length).toBeGreaterThan(0);
     expect(answer.rows.dataNodes.every((row) => row.variant === 'jsonc')).toBe(true);
     expect(answer.rows.dataNodes.find((row) => row.pointer === '/compilerOptions/strict')?.value).toBe(true);
+  });
+});
+
+describe('declared reads: a claimed file with no parser yet', () => {
+  it('answers a json pair at a claimed .jsonl path absent DATA_REQUEST_UNROUTED, no-parser, until VAT parses it', async () => {
+    const routing = claimingRouting();
+    const declared = [pair('config/a.jsonl')];
+    const answers = await (await stageReads(FILES, { routing, demand: ROUTES_ONLY }))(declared).read(declared, { tables: ['dataNodes'] });
+    expectUnrouted(answers, [{ kind: 'no-parser', extension: '.jsonl' }], /^remove the pair from the declaration until VAT parses \.jsonl$/u);
+    expect(answers[0]?.state === 'absent' && answers[0].cause === 'unrouted' ? answers[0].detail : '').toMatch(/no parser for \.jsonl yet$/u);
   });
 });
 
@@ -311,3 +322,21 @@ function expectUnrouted<Table extends RowSetTableName>(answers: readonly Declare
     expect(answer.detail).toContain(answer.pair.path);
   }
 }
+
+describe('declared reads: a file a collection claims', () => {
+  const CLAIMED = 'config/a.json';
+  const claimFiles: readonly Realized[] = [{ path: CLAIMED, text: '{"a": 1}' }];
+  const claiming = (dataSchema: boolean) => claimingRouting({ include: ['config/**/*.{json,jsonl}'], dataSchema });
+
+  it('answers a json pair present when the claim routes it', async () => {
+    const declared = [pair(CLAIMED)];
+    const [answer] = await (await stageReads(claimFiles, { routing: claiming(true) }))(declared).read(declared, { tables: ['dataNodes'] });
+    expect(answer?.state).toBe('present');
+  });
+
+  it('answers the same pair absent DATA_REQUEST_UNROUTED when the collection declares no dataSchema', async () => {
+    const declared = [pair(CLAIMED)];
+    const [answer] = await (await stageReads(claimFiles, { routing: claiming(false) }))(declared).read(declared, { tables: ['dataNodes'] });
+    expect(answer).toMatchObject({ state: 'absent', code: 'DATA_REQUEST_UNROUTED' });
+  });
+});
