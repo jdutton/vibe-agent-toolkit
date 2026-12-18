@@ -74,7 +74,7 @@ export const CollectionValidationSchema = z.object({
   frontmatterSchema: z.string().optional()
     .describe('Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json). Cross-file $refs resolve relative to the file holding them, then as an npm package path; VAT never fetches a remote $ref.'),
   dataSchema: z.string().optional()
-    .describe("Path to a JSON Schema every data file this collection claims must match: each JSON, JSONC or YAML file inside the project its include globs match (every document of a YAML stream; an empty YAML file is one null document, while an empty .json or .jsonc file does not parse). A claimed .jsonl, .ndjson, .npmrc or .yarnrc.yml file, or a credentials file, is always reported DATA_SCHEMA_UNVALIDATED, never checked. Claimed files are discovered even when resources.include does not list them; resources.exclude still applies. A collection declaring dataSchema holds a data file exactly when it claims it. Resolved like frontmatterSchema, cross-file $refs included."),
+    .describe("Path to a JSON Schema every data file this collection claims must match: each JSON, JSONC, YAML or JSONL file inside the project its include globs match (every document of a YAML stream, and every record of a JSON Lines file, a .jsonl or .ndjson, at its own line; an empty YAML or JSON Lines file is one null document, while an empty .json or .jsonc file does not parse). A claimed .npmrc or .yarnrc.yml file, or a credentials file, is always reported DATA_SCHEMA_UNVALIDATED, never checked. Claimed files are discovered even when resources.include does not list them; resources.exclude still applies. A collection declaring dataSchema holds a data file exactly when it claims it. Resolved like frontmatterSchema, cross-file $refs included."),
   mode: ValidationModeSchema.optional()
     .describe("Validation mode for this collection's frontmatter and data schemas (default: permissive)"),
   strictSchema: z.boolean().optional()
@@ -262,7 +262,7 @@ function composedCheck(
 export type ResourceCheck = z.infer<typeof ResourceCheckSchema>;
 
 /**
- * Which files the `data` instance (JSON, JSONC, YAML and `.npmrc` rows, `data__*` relations) reads.
+ * Which files the `data` instance (JSON, JSONC, JSON Lines, YAML and `.npmrc` rows, `data__*` relations) reads.
  *
  * Every pattern is anchored at the project root and matched against the root-relative,
  * forward-slash path. One variant per path, decided in this order by `dataRouteFor`
@@ -270,20 +270,20 @@ export type ResourceCheck = z.infer<typeof ResourceCheckSchema>;
  * nothing else is ever `ini`); else a `jsonc` glob makes it `jsonc`; else a default names its variant
  * (`DEFAULT_DATA_ROUTE_GLOBS`, `projection/data-default-routes.ts`); else an `include` glob routes it
  * by extension; else a collection declaring `validation.dataSchema` that claims it routes it by
- * extension the same way (`.jsonl` and `.ndjson` have no parser yet, so a claim leaves them unrouted).
+ * extension the same way.
  * A credentials file a glob or a claim routes is then decided by the built-in credentials rule.
  * `**\/node_modules/**` is never routed.
  */
 const DataExtractorConfigSchema = z.object({
   include: z.array(z.string()).optional()
-    .describe('Globs, anchored at the project root, of further files the data instance reads beyond its defaults. A matched path is routed by its extension (case-insensitive): `.json` as strict JSON, `.jsonc` as JSONC, `.yaml` and `.yml` as YAML 1.2; a path with any other extension is not routed. This is how YAML beyond the `**/pnpm-workspace.yaml` default is read, e.g. `.github/workflows/*.yml`. A `jsonc` glob, an `exclude` glob and the defaults all decide before `include` does, and `include` before a collection `validation.dataSchema` claim, which routes a claimed file no glob routes by the same extensions. `include` never routes a file as `ini`: only `**/.npmrc` is. A glob that matches no `.json`, `.jsonc`, `.yaml` or `.yml` file in the bound extent is the DATA_INCLUDE_GLOB_INERT warning, naming the glob; the files the block does route still answer. A file of a named credentials kind (`.env*`, `.netrc`, `.git-credentials` and the like, a closed list matched by file name; see DATA_CREDENTIAL_FILE_NOT_ROUTED) is never routed, whatever glob matches it, and is that warning; an `.npmrc` routes as `ini` and a `.yarnrc.yml` as `yarnrc`, each through a key allowlist.'),
+    .describe('Globs, anchored at the project root, of further files the data instance reads beyond its defaults. A matched path is routed by its extension (case-insensitive): `.json` as strict JSON, `.jsonc` as JSONC, `.yaml` and `.yml` as YAML 1.2, `.jsonl` and `.ndjson` as JSON Lines (one strict JSON document per non-blank line); a path with any other extension is not routed. This is how YAML beyond the `**/pnpm-workspace.yaml` default is read, e.g. `.github/workflows/*.yml`. A `jsonc` glob, an `exclude` glob and the defaults all decide before `include` does, and `include` before a collection `validation.dataSchema` claim, which routes a claimed file no glob routes by the same extensions. `include` never routes a file as `ini`: only `**/.npmrc` is. A glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file in the bound extent is the DATA_INCLUDE_GLOB_INERT warning, naming the glob; the files the block does route still answer. A file of a named credentials kind (`.env*`, `.netrc`, `.git-credentials` and the like, a closed list matched by file name; see DATA_CREDENTIAL_FILE_NOT_ROUTED) is never routed, whatever glob matches it, and is that warning; an `.npmrc` routes as `ini` and a `.yarnrc.yml` as `yarnrc`, each through a key allowlist.'),
   jsonc: z.array(z.string()).optional()
     .describe('Globs, anchored at the project root, of files read as JSONC (comments and trailing commas allowed) whatever their extension, e.g. `**/turbo.json` or `.vscode/*.json`. Beats the defaults (`**/package.json` is otherwise strict JSON, `**/pnpm-workspace.yaml` otherwise YAML) and `include`; loses only to `exclude`, and never applies to an `.npmrc`, which is always `ini`.'),
   exclude: z.array(z.string()).optional()
     .describe('Globs, anchored at the project root, of files the data instance never reads, defaults included. Beats every other rule. `**/node_modules/**` is always excluded and need not be listed.'),
   allowEmpty: z.literal(true).optional()
-    .describe('Excuses two things: a declared `data` block that routes no file in the bound extent (otherwise a config error that refuses every data__* statement), and an `include` glob that matches no `.json`, `.jsonc`, `.yaml` or `.yml` file there while other files route (otherwise the DATA_INCLUDE_GLOB_INERT warning). One key covers both, so setting it for one also silences the other. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.'),
-}).strict().describe('The data instance\'s routing: which JSON, JSONC, YAML and `.npmrc` files become `data__*` rows, and as which variant');
+    .describe('Excuses two things: a declared `data` block that routes no file in the bound extent (otherwise a config error that refuses every data__* statement), and an `include` glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file there while other files route (otherwise the DATA_INCLUDE_GLOB_INERT warning). One key covers both, so setting it for one also silences the other. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.'),
+}).strict().describe('The data instance\'s routing: which JSON, JSONC, JSON Lines, YAML and `.npmrc` files become `data__*` rows, and as which variant');
 
 /**
  * Which files the `ts` instance (TypeScript and JavaScript syntax rows, `ts__*` relations) reads.
@@ -310,7 +310,7 @@ const DEFAULT_ROUTES_PROSE = DEFAULT_DATA_ROUTE_GLOBS
  */
 const ExtractorsConfigSchema = z.object({
   data: DataExtractorConfigSchema.optional()
-    .describe(`The data instance (JSON, JSONC, YAML, \`.npmrc\`). Absent: the defaults (${DEFAULT_ROUTES_PROSE}; \`**/.npmrc\` as ini) still route, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.`),
+    .describe(`The data instance (JSON, JSONC, JSON Lines, YAML, \`.npmrc\`). Absent: the defaults (${DEFAULT_ROUTES_PROSE}; \`**/.npmrc\` as ini) still route, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.`),
   ts: TsExtractorConfigSchema.optional()
     .describe('The ts instance (TypeScript and JavaScript syntax). Absent: every git-content file with a routed extension outside `**/node_modules/**` still routes, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.'),
 }).strict().describe('Structured-row extractors over the projection\'s files');

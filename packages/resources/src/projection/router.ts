@@ -286,12 +286,6 @@ export function dataRoutingFor(config: ProjectConfig | undefined, claims: DataCl
   };
 }
 
-/** The variant an `include`d or claimed path takes from its extension, or undefined for any other extension. */
-function variantByExtension(relativePath: string): DataVariant | undefined {
-  const extension = dataExtensionOf(relativePath);
-  return extension !== undefined && 'variant' in extension ? extension.variant : undefined;
-}
-
 /**
  * The variant the `data` instance reads one path as, or undefined when it does not read it. One
  * variant per path: `exclude` removes it; else a credentials file the built-in rule reads by name (an `.npmrc`, `ini`) is that variant; else a `jsonc`
@@ -300,7 +294,7 @@ function variantByExtension(relativePath: string): DataVariant | undefined {
  * default names its variant ({@link DEFAULT_DATA_ROUTES}, in order); else an `include` glob routes it by extension
  * ({@link DATA_VARIANT_BY_EXTENSION}, case-insensitive; any other extension is not routed); else a
  * collection declaring `validation.dataSchema` that claims it ({@link DataRouting.claims}) routes it by
- * extension the same way, and a claimed line-delimited file no parser reads yet is not routed.
+ * extension the same way.
  * `**\/node_modules/**` is never routed. A credentials file the globs route is then decided by the
  * built-in rule no glob overrides (`data-credential-files.ts`, which owns each kind's stance): a
  * `.yarnrc.yml` is variant `yarnrc`, read through its key allowlist, and every other kind is not routed. Pure: a function of the path
@@ -321,9 +315,7 @@ type DataRouteDecision =
    * `excluded`: an `exclude` glob matches it. `unrouted`: no rule routes it (`**\/node_modules/**`
    * included). `credentials`: a glob or a claim routes it, and the credentials rule refuses it.
    */
-  | { readonly unrouted: 'excluded' | 'unrouted' | 'credentials' }
-  /** A collection claims it, and its extension (lower-cased) is announced but no parser reads it yet. */
-  | { readonly unrouted: 'no-parser'; readonly extension: string };
+  | { readonly unrouted: 'excluded' | 'unrouted' | 'credentials' };
 
 /** The one routing decision behind {@link dataRouteFor}, with why a path is not routed. Pure. */
 export function dataRouteDecision(relativePath: string, routing: DataRouting): DataRouteDecision {
@@ -343,17 +335,13 @@ function globVariantFor(relativePath: string, routing: DataRouting): DataVariant
   if (routing.jsonc(relativePath)) return 'jsonc';
   const byDefault = DEFAULT_DATA_ROUTES.find((route) => route.matches(relativePath));
   if (byDefault !== undefined) return byDefault.variant;
-  return routing.include(relativePath) ? variantByExtension(relativePath) : undefined;
+  return routing.include(relativePath) ? dataExtensionOf(relativePath) : undefined;
 }
 
-/**
- * How a claim routes a path no glob routes: by its extension's variant; a line-delimited extension
- * no parser reads yet is `no-parser`; an unclaimed path is `unrouted`.
- */
+/** How a claim routes a path no glob routes: by its extension's variant; an unclaimed path is `unrouted`. */
 function claimedRouteFor(relativePath: string, routing: DataRouting): DataRouteDecision {
-  const extension = routing.claims.claimsOf(relativePath).length > 0 ? dataExtensionOf(relativePath) : undefined;
-  if (extension === undefined) return { unrouted: 'unrouted' };
-  return 'variant' in extension ? { variant: extension.variant } : { unrouted: 'no-parser', extension: extension.announced };
+  const variant = routing.claims.claimsOf(relativePath).length > 0 ? dataExtensionOf(relativePath) : undefined;
+  return variant === undefined ? { unrouted: 'unrouted' } : { variant };
 }
 
 /** What the emptiness rule reads of any instance's routing. */
@@ -397,7 +385,7 @@ export function dataIncludeGlobInertFindings(
 ): readonly ValidationIssue[] {
   if (!routing.declared || routing.allowEmpty || routing.includeGlobs.length === 0) return [];
   const candidates = realizations
-    .filter(({ path, contentState }) => contentState !== 'none' && !IN_NODE_MODULES(path) && variantByExtension(path) !== undefined)
+    .filter(({ path, contentState }) => contentState !== 'none' && !IN_NODE_MODULES(path) && dataExtensionOf(path) !== undefined)
     .map(({ path }) => path);
   return routing.includeGlobs
     .filter(({ matches }) => !candidates.some((path) => matches(path)))

@@ -25,28 +25,18 @@ export const DATA_VARIANT_BY_EXTENSION: ReadonlyMap<string, DataVariant> = new M
   ['.jsonc', 'jsonc'],
   ['.yaml', 'yaml'],
   ['.yml', 'yaml'],
+  ['.jsonl', 'jsonl'],
+  ['.ndjson', 'jsonl'],
 ]);
-
-/** Line-delimited data extensions that are recognized and named, but not yet read. */
-export const ANNOUNCED_DATA_EXTENSIONS: ReadonlySet<string> = new Set(['.jsonl', '.ndjson']);
 
 /**
  * Classify a path by its extension alone, case-insensitively. Only the final path segment counts,
- * so `dir.json/file` has no extension. A readable extension answers its variant; an announced one
- * answers itself lower-cased; anything else answers nothing.
+ * so `dir.json/file` has no extension.
+ *
+ * @returns The variant its extension reads as, or undefined for any other extension
  */
-export function dataExtensionOf(
-  relativePath: string,
-): { readonly variant: DataVariant } | { readonly announced: string } | undefined {
+export function dataExtensionOf(relativePath: string): DataVariant | undefined {
   const base = relativePath.slice(relativePath.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
-  if (dot < 0) {
-    return undefined;
-  }
-  const extension = base.slice(dot).toLowerCase();
-  const variant = DATA_VARIANT_BY_EXTENSION.get(extension);
-  if (variant !== undefined) {
-    return { variant };
-  }
-  return ANNOUNCED_DATA_EXTENSIONS.has(extension) ? { announced: extension } : undefined;
+  return dot < 0 ? undefined : DATA_VARIANT_BY_EXTENSION.get(base.slice(dot).toLowerCase());
 }

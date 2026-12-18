@@ -1,5 +1,5 @@
 /**
- * The `data` instance's extractor: one JSON, JSONC or YAML file's decoded text in,
+ * The `data` instance's extractor: one JSON, JSONC, JSON Lines or YAML file's decoded text in,
  * its row set out (`data__files`, `data__documents`, `data__nodes`,
  * `data__conditions`), minus the `blob` and `variant` columns the data stage adds.
  * A YAML stream (variant `yaml`) is handed to `data-yaml.ts`, an `.npmrc`
@@ -42,10 +42,26 @@
  * U+D800 to U+DFFF, which RFC 8259 admits) is `DATA_LONE_SURROGATE`: no UTF-8
  * text holds it, so two such keys a JavaScript string tells apart would be
  * stored as one.
+ *
+ * ## JSON Lines (variant `jsonl`)
+ *
+ * A `.jsonl` or `.ndjson` file is one document per record. A record is a line
+ * holding anything but spaces and tabs; a line ends at LF only, as JSON Lines
+ * says (https://jsonlines.org/), so a CR before the LF, or a lone CR inside a
+ * record, is JSON whitespace. A blank line is skipped and numbers no document,
+ * so a file of blank lines holds none. Each record is read by the strict JSON
+ * rules above, its own depth pre-scan included, and every node, condition and
+ * defect is placed at its real line and column in the file by the one line
+ * index (where a lone CR is still a break, so positions mean the same in every
+ * instance). The first record that does not
+ * parse is the whole file's defect: a row set is all of a file or nothing. The
+ * output caps hold the whole file's row set. A byte order mark is read only at
+ * the file's start (the decode strips it); one anywhere else is a parse error.
  */
 
 import { createRequire } from 'node:module';
 
+import { appendAll } from '@vibe-agent-toolkit/utils';
 import type * as JsoncParser from 'jsonc-parser';
 
 import { factsOutputBreach, type OutputLimitName, type ParseLimits } from '../parse-limits.js';
@@ -149,8 +165,8 @@ export interface DataExtractInput {
 /** The only document a JSON file holds. */
 const DOC = 0;
 
-/** The variants `jsonc-parser` reads. */
-type JsonVariant = Exclude<DataVariant, 'yaml' | 'ini' | 'yarnrc'>;
+/** The variants `jsonc-parser` reads as one document. */
+type JsonVariant = 'json' | 'jsonc';
 
 /** Parse options per JSON variant: strict JSON refuses comments and trailing commas. */
 const PARSE_OPTIONS: Readonly<Record<JsonVariant, JsoncParser.ParseOptions>> = {
@@ -169,7 +185,59 @@ export function extractDataRows(input: DataExtractInput, limits: Pick<ParseLimit
   if (input.variant === 'yaml') return extractYamlRows(input.text, input.bom, limits);
   if (input.variant === 'yarnrc') return keptYarnrcRows(extractYamlRows(input.text, input.bom, limits), input.text, limits);
   if (input.variant === 'ini') return extractIniRows(input.text, input.bom, limits);
+  if (input.variant === 'jsonl') return extractJsonlRows(input.text, input.bom, limits);
   return extractJsonRows({ ...input, variant: input.variant }, limits);
+}
+
+/**
+ * Where a JSON text sits in its file: the document it is, the file offset it starts at, and the
+ * file's {@link lineStarts}, so every node, condition and defect is placed in the file.
+ */
+interface TextPlacement {
+  readonly doc: number;
+  readonly base: number;
+  readonly starts: readonly number[];
+}
+
+/** One JSON text read as one document: its `data__documents` row, its nodes and conditions. */
+interface JsonDocumentRows {
+  readonly outcome: 'document';
+  readonly document: ExtractedDataDocument;
+  readonly nodes: readonly ExtractedDataNode[];
+  readonly conditions: readonly ExtractedDataCondition[];
+}
+
+/**
+ * Read one JSON text as one document: the depth pre-scan, the parse, then the walk.
+ *
+ * @param text - The document's text
+ * @param variant - The parse options it is read under
+ * @param limits - The output caps in force (only `outputDepth` is held here; the caller settles the row set)
+ * @param placement - Where the text sits in its file
+ * @returns The document's rows, a defect, or the `outputDepth` breach
+ */
+function jsonDocument(
+  text: string,
+  variant: JsonVariant,
+  limits: Pick<ParseLimits, OutputLimitName>,
+  placement: TextPlacement,
+): JsonDocumentRows | Exclude<DataExtraction, { readonly outcome: 'rows' }> {
+  const gate = depthGate(text, limits, placement);
+  if (gate.outcome !== 'depth') return gate;
+  const { depth } = gate;
+
+  const errors: JsoncParser.ParseError[] = [];
+  const root = jsonc.parseTree(text, errors, PARSE_OPTIONS[variant]);
+  const [first] = errors;
+  if (first !== undefined || root === undefined) {
+    return parseErrorDefect(first, text.length, placement);
+  }
+
+  const walked = walk(root, text, placement);
+  if ('lone' in walked) return loneSurrogateDefect({ ...walked.lone, offset: placement.base + walked.lone.offset }, placement.starts);
+  const { nodes, conditions } = walked;
+  const document = { doc: placement.doc, rootType: root.type as DataNodeType, nodeCount: nodes.length, maxDepth: depth };
+  return { outcome: 'document', document, nodes, conditions };
 }
 
 /**
@@ -178,29 +246,86 @@ export function extractDataRows(input: DataExtractInput, limits: Pick<ParseLimit
  * @returns The rows, a defect, or the output cap breached
  */
 function extractJsonRows(input: DataExtractInput & { readonly variant: JsonVariant }, limits: Pick<ParseLimits, OutputLimitName>): DataExtraction {
-  const lines = lineStarts(input.text);
-  const gate = gateJsonDepth(input.text, limits, lines);
-  if (gate.outcome !== 'depth') return gate;
-  const { depth } = gate;
-  const expanded = { rows: 0, bytes: 0, depth };
-
-  const errors: JsoncParser.ParseError[] = [];
-  const root = jsonc.parseTree(input.text, errors, PARSE_OPTIONS[input.variant]);
-  const [first] = errors;
-  if (first !== undefined || root === undefined) {
-    return parseErrorDefect(first, input.text.length, lines);
-  }
-
-  const walked = walk(root, input.text, lines);
-  if ('lone' in walked) return loneSurrogateDefect(walked.lone, lines);
-  const { nodes, conditions } = walked;
+  const read = jsonDocument(input.text, input.variant, limits, { doc: DOC, base: 0, starts: lineStarts(input.text) });
+  if (read.outcome !== 'document') return read;
+  const { document, nodes, conditions } = read;
   const rows: ExtractedDataRows = {
-    files: [{ documents: 1, bom: input.bom, nodeCount: nodes.length, maxDepth: depth }],
-    documents: [{ doc: DOC, rootType: root.type as DataNodeType, nodeCount: nodes.length, maxDepth: depth }],
+    files: [{ documents: 1, bom: input.bom, nodeCount: document.nodeCount, maxDepth: document.maxDepth }],
+    documents: [document],
     nodes,
     conditions,
   };
-  return settleRows(rows, limits, expanded);
+  return settleRows(rows, limits, { rows: 0, bytes: 0, depth: document.maxDepth });
+}
+
+/** A line holding only spaces and tabs, JSON's whitespace within a line: no record. */
+const BLANK_LINE = /^[\t ]*$/u;
+
+/** One JSON Lines line: its text, its break and a CR just before that break excluded, and the file offset it starts at. */
+interface JsonLine {
+  readonly text: string;
+  readonly base: number;
+}
+
+/**
+ * A JSON Lines file's lines. JSON Lines ends a line at LF only: a CR just before the LF is dropped
+ * (JSON whitespace, so a CRLF file reads the same), and a lone CR anywhere else stays in its line,
+ * where it is JSON whitespace between tokens.
+ *
+ * @param text - The file
+ * @returns Its lines, in order; a trailing LF opens none
+ */
+function jsonLines(text: string): JsonLine[] {
+  const lines: JsonLine[] = [];
+  let base = 0;
+  while (base < text.length) {
+    const lf = text.indexOf('\n', base);
+    if (lf < 0) {
+      lines.push({ text: text.slice(base), base });
+      break;
+    }
+    lines.push({ text: text.slice(base, text[lf - 1] === '\r' && lf > base ? lf - 1 : lf), base });
+    base = lf + 1;
+  }
+  return lines;
+}
+
+/**
+ * A JSON Lines file's row set: one document per record (a line, ended by LF, holding anything but
+ * spaces and tabs), each read by the strict JSON rules and placed in the file. The first record that
+ * does not read is the file's answer, unless the records before it already pass `outputRows`: the
+ * walk stops at the record that passes it, so a file of many records never holds more than the cap.
+ *
+ * @param text - The decoded text, BOM stripped
+ * @param bom - Whether the bytes carried a BOM
+ * @param limits - The output caps in force
+ * @returns The rows, the first record's defect, or the output cap breached
+ */
+function extractJsonlRows(text: string, bom: boolean, limits: Pick<ParseLimits, OutputLimitName>): DataExtraction {
+  const starts = lineStarts(text);
+  const documents: ExtractedDataDocument[] = [];
+  const nodes: ExtractedDataNode[] = [];
+  const conditions: ExtractedDataCondition[] = [];
+  let maxDepth = 0;
+  for (const { text: record, base } of jsonLines(text)) {
+    if (BLANK_LINE.test(record)) continue;
+    const read = jsonDocument(record, 'json', limits, { doc: documents.length, base, starts });
+    if (read.outcome !== 'document') return read;
+    documents.push(read.document);
+    appendAll(nodes, read.nodes);
+    appendAll(conditions, read.conditions);
+    maxDepth = Math.max(maxDepth, read.document.maxDepth);
+    // The rows so far already pass outputRows: stop, so memory stays bounded by the cap.
+    const produced = 1 + documents.length + nodes.length + conditions.length;
+    if (produced > limits.outputRows) return { outcome: 'breach', limit: 'outputRows', found: produced };
+  }
+  const rows: ExtractedDataRows = {
+    files: [{ documents: documents.length, bom, nodeCount: nodes.length, maxDepth }],
+    documents,
+    nodes,
+    conditions,
+  };
+  return settleRows(rows, limits, { rows: 0, bytes: 0, depth: maxDepth });
 }
 
 /**
@@ -220,13 +345,24 @@ export type JsonDepthGate =
  *
  * @param text - The JSON or JSONC text
  * @param limits - The output caps in force
- * @param lines - {@link lineStarts} of the text, when the caller holds them; computed for a defect otherwise
  * @returns The depth, the defect, or the breach
  */
-export function gateJsonDepth(text: string, limits: Pick<ParseLimits, OutputLimitName>, lines?: readonly number[]): JsonDepthGate {
+export function gateJsonDepth(text: string, limits: Pick<ParseLimits, OutputLimitName>): JsonDepthGate {
+  return depthGate(text, limits, { doc: DOC, base: 0, starts: lineStarts(text) });
+}
+
+/**
+ * {@link gateJsonDepth}, its defect placed in the text's file.
+ *
+ * @param text - The JSON or JSONC text
+ * @param limits - The output caps in force
+ * @param placement - Where the text sits in its file
+ * @returns The depth, the defect, or the breach
+ */
+function depthGate(text: string, limits: Pick<ParseLimits, OutputLimitName>, placement: TextPlacement): JsonDepthGate {
   const scan = scanStructure(text);
   if (typeof scan !== 'number') {
-    return placedDefect('DATA_PARSE_ERROR', jsonc.printParseErrorCode(scan.error), scan.offset, lines ?? lineStarts(text));
+    return placedDefect('DATA_PARSE_ERROR', jsonc.printParseErrorCode(scan.error), placement.base + scan.offset, placement.starts);
   }
   // The one cap rule, applied to the depth alone before anything recurses.
   const deep = factsOutputBreach({}, limits, { rows: 0, bytes: 0, depth: scan });
@@ -288,12 +424,12 @@ function scanStructure(text: string): number | StructureError {
 /**
  * @param error - The parse's first error, if it reported one
  * @param length - The text's length, where an error-less refusal (no root) is placed
- * @param starts - {@link lineStarts} of the text
+ * @param placement - Where the text sits in its file
  * @returns The `DATA_PARSE_ERROR` message: the error's code name and where it is
  */
-function parseErrorDefect(error: JsoncParser.ParseError | undefined, length: number, starts: readonly number[]): PlacedDefect<'DATA_PARSE_ERROR'> {
+function parseErrorDefect(error: JsoncParser.ParseError | undefined, length: number, placement: TextPlacement): PlacedDefect<'DATA_PARSE_ERROR'> {
   const name = error === undefined ? 'ValueExpected' : jsonc.printParseErrorCode(error.error);
-  return placedDefect('DATA_PARSE_ERROR', name, error?.offset ?? length, starts);
+  return placedDefect('DATA_PARSE_ERROR', name, placement.base + (error?.offset ?? length), placement.starts);
 }
 
 /** A value node waiting to be numbered, with what its parent decided about it. */
@@ -332,13 +468,13 @@ function loneSurrogateIn(pending: PendingNode): LoneSurrogate | undefined {
  *
  * @param root - The parsed tree, error-free
  * @param text - The document
- * @param starts - {@link lineStarts} of the text
- * @returns The node and condition rows, or the first lone surrogate
+ * @param placement - Where the text sits in its file
+ * @returns The node and condition rows, or the first lone surrogate (its offset in the text)
  */
 function walk(
   root: JsoncParser.Node,
   text: string,
-  starts: readonly number[],
+  placement: TextPlacement,
 ): { nodes: ExtractedDataNode[]; conditions: ExtractedDataCondition[] } | { lone: LoneSurrogate } {
   const nodes: ExtractedDataNode[] = [];
   const conditions: ExtractedDataCondition[] = [];
@@ -349,7 +485,7 @@ function walk(
     const pending = stack.pop() as PendingNode;
     const lone = loneSurrogateIn(pending);
     if (lone !== undefined) return { lone };
-    const row = nodeRow(pending, nodes.length, text, starts);
+    const row = nodeRow(pending, nodes.length, text, placement);
     nodes.push(row);
     pushNodeConditions(conditions, row, { repeatIn: pending.repeatIn, nonStringKey: false, yamlDuplicateKey: false });
     const children = childrenOf(pending, row.ordinal);
@@ -362,15 +498,15 @@ function walk(
  * @param pending - The node and its parent's decisions
  * @param ordinal - Its pre-order number
  * @param text - The document
- * @param starts - {@link lineStarts} of the text
+ * @param placement - Where the text sits in its file
  * @returns Its row
  */
-function nodeRow(pending: PendingNode, ordinal: number, text: string, starts: readonly number[]): ExtractedDataNode {
+function nodeRow(pending: PendingNode, ordinal: number, text: string, placement: TextPlacement): ExtractedDataNode {
   const { node } = pending;
   const type = node.type as DataNodeType;
   const lexeme = type === 'number' ? text.slice(node.offset, node.offset + node.length) : null;
   return {
-    doc: DOC,
+    doc: placement.doc,
     ordinal,
     parent: pending.parent,
     pointer: pending.pointer,
@@ -384,7 +520,7 @@ function nodeRow(pending: PendingNode, ordinal: number, text: string, starts: re
     tag: null,
     aliasOf: null,
     shadowed: pending.shadowed,
-    ...positionOf(pending.offset, starts),
+    ...positionOf(placement.base + pending.offset, placement.starts),
   };
 }
 

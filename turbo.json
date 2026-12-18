@@ -191,11 +191,13 @@
     // `docs/validation-codes.md` is read by unit suites in more than one package
     // (schema's emitted-codes check, agent-skills' doc suite, cli's fs-fault
     // refusals): an edit to it must not replay any package's cached pass. So is
-    // `docs/guides/collection-validation.md` (resources' data-claim extension lists
-    // suite). Every per-package `test:unit` override below keeps these inputs as a superset.
+    // `docs/guides/collection-validation.md`, and so are the architecture docs, the CLI resources
+    // reference, the resource-projection architecture and the knowledge-resources and
+    // adoption-and-configuration skills that resources' data-claim extension lists suite reads.
+    // Every per-package `test:unit` override below keeps these inputs as a superset.
     "test:unit": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md", "$TURBO_ROOT$/docs/architecture/fact-extractors.md", "$TURBO_ROOT$/docs/architecture/roadmap.md", "$TURBO_ROOT$/packages/cli/docs/resources.md", "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-knowledge-resources.md", "$TURBO_ROOT$/docs/architecture/resource-projection.md", "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-adoption-and-configuration.md"],
       "outputs": [],
       "cache": true
     },
@@ -273,7 +275,7 @@
     // was caught only by CI's cold run.
     "@vibe-agent-toolkit/schema#test:unit": {
       "dependsOn": ["^build", "build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md", "$TURBO_ROOT$/docs/architecture/fact-extractors.md", "$TURBO_ROOT$/docs/architecture/roadmap.md", "$TURBO_ROOT$/packages/cli/docs/resources.md", "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-knowledge-resources.md", "$TURBO_ROOT$/docs/architecture/resource-projection.md", "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-adoption-and-configuration.md"],
       "outputs": [],
       "cache": true
     },
@@ -292,6 +294,12 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/docs/validation-codes.md",
         "$TURBO_ROOT$/docs/guides/collection-validation.md",
+        "$TURBO_ROOT$/docs/architecture/fact-extractors.md",
+        "$TURBO_ROOT$/docs/architecture/roadmap.md",
+        "$TURBO_ROOT$/packages/cli/docs/resources.md",
+        "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-knowledge-resources.md",
+        "$TURBO_ROOT$/docs/architecture/resource-projection.md",
+        "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-adoption-and-configuration.md",
         "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/docs/**",
@@ -367,7 +375,7 @@
     },
     "@vibe-agent-toolkit/lab#test:unit": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/validation-codes.md", "$TURBO_ROOT$/docs/guides/collection-validation.md", "$TURBO_ROOT$/docs/architecture/fact-extractors.md", "$TURBO_ROOT$/docs/architecture/roadmap.md", "$TURBO_ROOT$/packages/cli/docs/resources.md", "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-knowledge-resources.md", "$TURBO_ROOT$/docs/architecture/resource-projection.md", "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-adoption-and-configuration.md"],
       "outputs": [],
       "cache": true
     },

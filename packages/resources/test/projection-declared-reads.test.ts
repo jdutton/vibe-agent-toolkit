@@ -148,13 +148,23 @@ describe.each(ARMS)('declared reads ($name)', ({ handle }) => {
   });
 });
 
-describe('declared reads: a claimed file with no parser yet', () => {
-  it('answers a json pair at a claimed .jsonl path absent DATA_REQUEST_UNROUTED, no-parser, until VAT parses it', async () => {
-    const routing = claimingRouting();
-    const declared = [pair('config/a.jsonl')];
-    const answers = await (await stageReads(FILES, { routing, demand: ROUTES_ONLY }))(declared).read(declared, { tables: ['dataNodes'] });
-    expectUnrouted(answers, [{ kind: 'no-parser', extension: '.jsonl' }], /^remove the pair from the declaration until VAT parses \.jsonl$/u);
-    expect(answers[0]?.state === 'absent' && answers[0].cause === 'unrouted' ? answers[0].detail : '').toMatch(/no parser for \.jsonl yet$/u);
+describe('declared reads: a claimed JSON Lines file', () => {
+  const RECORDS = 'config/a.jsonl';
+  const recordFiles: readonly Realized[] = [{ path: RECORDS, text: '{"a": 1}\n\n{"a": 2}\n' }];
+
+  it('answers its jsonl pair present, one document per record, each node on its record\'s line', async () => {
+    const declared = [pair(RECORDS, 'jsonl')];
+    const [answer] = await (await stageReads(recordFiles, { routing: claimingRouting() }))(declared).read(declared, { tables: ['dataNodes', 'dataDocuments'] });
+    if (answer?.state !== 'present') throw new Error(`expected ${RECORDS} present, got ${JSON.stringify(answer)}`);
+    expect(answer.rows.dataDocuments.map(({ doc, rootType }) => ({ doc, rootType }))).toStrictEqual([{ doc: 0, rootType: 'object' }, { doc: 1, rootType: 'object' }]);
+    expect(answer.rows.dataNodes.filter((row) => row.pointer === '/a').map(({ doc, value, line }) => ({ doc, value, line })))
+      .toStrictEqual([{ doc: 0, value: 1, line: 1 }, { doc: 1, value: 2, line: 3 }]);
+  });
+
+  it('answers a json pair at a path routed as another variant absent DATA_REQUEST_UNROUTED, its remedy the route for the pair\'s own variant', async () => {
+    const declared = [pair(RECORDS), pair('config/a.yaml')];
+    const answers = await (await stageReads(recordFiles, { routing: claimingRouting(), demand: ROUTES_ONLY }))(declared).read(declared, { tables: ['dataNodes'] });
+    expectUnrouted(answers, [{ kind: 'routed-as', variant: 'jsonl' }, { kind: 'routed-as', variant: 'yaml' }], /^route it in resources\.extractors\.data as json$/u);
   });
 });
 

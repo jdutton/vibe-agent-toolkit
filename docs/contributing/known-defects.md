@@ -1301,6 +1301,28 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** establish whether the ordering is a guarantee at the floor or only usual, and if only
   usual, have the watchdog wait for the signal rather than rely on one turn.
 
+### A unit suite's reads of docs outside its package are hand-kept turbo inputs
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** no
+- **Mechanism:** a unit test that reads a doc outside its own package (the resources data-claim
+  lists suite reads the validation-codes reference, the collection-validation guide, the
+  architecture docs, the CLI resources reference and two skills) is re-run on an edit to that doc
+  only if the doc is an input of the package's `test:unit` task. The generic `test:unit` entry and
+  every per-package override (schema, dev-tools, lab) carry the same list by hand, and nothing
+  compares a suite's reads with its inputs: `validate-structure` holds each override to the generic
+  entry's inputs, so a doc missing from all of them, or one listed that no suite reads any more,
+  stays green. A missing doc lets turbo replay a cached pass after the doc changes; CI's cold run
+  still catches it.
+- **Reproduce:** add a `read('docs/<another>.md')` assertion to a resources unit test without
+  touching `turbo.json`; run `bun run test:unit` twice, editing that doc in between: the second
+  run replays the first.
+- **Where:** the `test:unit` entries of the root [`turbo.json`](../../turbo.json); the readers are
+  found by `git grep` for repo-root doc paths under `packages/*/test/` (unit tier).
+- **Fix:** a `validate-structure` check comparing each unit test's repo-root doc reads with its
+  package's `test:unit` inputs, both ways. A literal scan is not sound: fixture literals such as
+  `'docs/README.md'` name real repo files, so the check needs the reads to go through one helper it
+  can find (or a declared list per suite), not a path literal.
+
 ## Dependencies
 
 ### zod 3 carries an advisory fixed only in zod 4, and 18 workspaces declare zod `^3.25`

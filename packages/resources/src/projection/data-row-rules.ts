@@ -26,7 +26,6 @@
 import { type factsOutputBreach, factsOutputVerdict, type OutputLimitName, type ParseLimits } from '../parse-limits.js';
 
 import type {
-  DataExtraction,
   ExtractedDataCondition,
   ExtractedDataNode,
   RowSetExtraction,
@@ -65,7 +64,7 @@ export interface LoneSurrogate {
  * @param starts - {@link lineStarts} of the text
  * @returns The document's `DATA_LONE_SURROGATE` defect, placed
  */
-export function loneSurrogateDefect(lone: LoneSurrogate, starts: readonly number[]): DataExtraction {
+export function loneSurrogateDefect(lone: LoneSurrogate, starts: readonly number[]): PlacedDefect<'DATA_LONE_SURROGATE'> {
   const what = lone.inKey ? 'A key' : 'A string';
   return placedDefect('DATA_LONE_SURROGATE', `${what} holds a lone UTF-16 surrogate`, lone.offset, starts);
 }

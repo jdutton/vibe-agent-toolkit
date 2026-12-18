@@ -83,7 +83,9 @@ beforeAll(() => {
     'config/first.yaml': 'spec:\n  name: 3\n---\nspec:\n  name: a\n',
     'config/empty.yaml': '',
     'config/broken.json': '{',
-    'config/notes.jsonl': '{"spec":{"name":"a"}}\n',
+    // JSON Lines: a record per non-blank line, each placed at its own line; one bad line leaves the file unvalidated.
+    'config/notes.jsonl': '{"spec":{"name":"a"}}\n\n{"spec":{"name":3}}\n',
+    'config/broken.jsonl': '{"spec":{"name":"a"}}\n{"spec":\n',
     'config/nested.json': `${'['.repeat(depth)}${']'.repeat(depth)}`,
     'config/deep/deep.json': '{\n  "spec": {\n    "name": 4\n  }\n}\n',
     'notes/n.md': '# Notes\n',
@@ -152,11 +154,12 @@ const CLAIMED_FINDINGS = [
   schemaError('config/bad.json', 1, undefined, expect.stringContaining('owner') as unknown as string),
   schemaError('config/bad.json', 3, '/spec/name'),
   unvalidated('config/broken.json', 'defective DATA_PARSE_ERROR at line 1, column 2', { line: 1, column: 2 }),
+  unvalidated('config/broken.jsonl', 'defective DATA_PARSE_ERROR at line 2, column 9', { line: 2, column: 9 }),
   schemaError('config/deep/deep.json', 3, '/spec/name'),
   schemaError('config/empty.yaml', 1),
   schemaError('config/first.yaml', 2, '/spec/name', expect.stringMatching(/^Document 1 of 2: /) as unknown as string),
   unvalidated('config/nested.json', 'defective PARSE_LIMIT_EXCEEDED'),
-  unvalidated('config/notes.jsonl', 'no parser for .jsonl yet'),
+  schemaError('config/notes.jsonl', 3, '/spec/name', expect.stringMatching(/^Document 2 of 2: /) as unknown as string),
   schemaError('config/stream.yaml', 5, '/spec/name', expect.stringMatching(/^Document 2 of 2: /) as unknown as string),
 ];
 
@@ -196,7 +199,7 @@ describe('collection dataSchema through ResourceRegistry.validate (integration)'
     expect(onBad).toEqual([3, 1]);
     expect(issues.filter((issue) => issue.code.startsWith('FRONTMATTER_'))).toEqual([]);
     expect(resourcePaths(registry).filter((relative) => relative.startsWith('schemas/'))).toEqual([]);
-    expect([counters['dataSchema.claimed'], counters['dataSchema.extracted'], counters['dataSchema.validated']]).toEqual([9, 8, 10]);
+    expect([counters['dataSchema.claimed'], counters['dataSchema.extracted'], counters['dataSchema.validated']]).toEqual([10, 10, 11]);
   });
 
   it('reports only the subtree\'s findings from a crawl claiming within a subtree, and no inert collection', async () => {

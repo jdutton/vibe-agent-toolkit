@@ -568,9 +568,10 @@ describe('the query lane routes what a collection claims', () => {
   ];
   const claiming = (dataSchema: boolean) => claimingRouting({ include: ['config/**/*.{json,jsonl}'], dataSchema });
 
-  it('routes a claimed json file with no include glob, and not the claimed line-delimited one nor an unclaimed one', async () => {
+  it('routes claimed json and JSON Lines files with no include glob, and not an unclaimed one', async () => {
     const result = staged(await stage(claimFiles, { routing: claiming(true), demand: EVERYTHING }));
-    expect(result.derived.dataRoutes?.map(({ path, variant, state }) => `${path} ${variant} ${state}`)).toStrictEqual(['config/a.json json facts']);
+    expect(result.derived.dataRoutes?.map(({ path, variant, state }) => `${path} ${variant} ${state}`))
+      .toStrictEqual(['config/a.json json facts', 'config/b.jsonl jsonl facts']);
   });
 
   it('routes nothing when the collection declares no dataSchema', async () => {

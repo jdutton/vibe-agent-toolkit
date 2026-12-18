@@ -120,6 +120,7 @@ describe('mimeTypeForPath — typed but not parseable', () => {
     { filePath: 'src/index.cjs', mime: JS },
     { filePath: 'package.json', mime: JSON_TYPE },
     { filePath: 'events.jsonl', mime: 'application/x-ndjson' },
+    { filePath: 'events.ndjson', mime: 'application/x-ndjson' },
     { filePath: 'config.yaml', mime: YAML },
     { filePath: 'config.yml', mime: YAML },
     { filePath: 'Cargo.toml', mime: 'application/toml' },

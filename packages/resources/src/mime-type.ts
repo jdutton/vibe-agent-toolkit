@@ -109,7 +109,7 @@ const EXTENSION_GROUPS: ReadonlyArray<readonly [readonly string[], string]> = [
 
   // Data and config.
   [['.json'], 'application/json'], // RFC 8259
-  [['.jsonl'], 'application/x-ndjson'], // conventional
+  [['.jsonl', '.ndjson'], 'application/x-ndjson'], // conventional
   [['.yaml', '.yml'], 'application/yaml'], // RFC 9512
   [['.toml'], 'application/toml'],
   [['.csv'], 'text/csv'], // RFC 4180

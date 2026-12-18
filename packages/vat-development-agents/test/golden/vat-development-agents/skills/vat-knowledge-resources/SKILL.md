@@ -232,7 +232,7 @@ SELECT r.path, m.family, m.patternId, m.line
  WHERE m.family = 'nonPortableCommand'
 ```
 
-### `data__*`: JSON, JSONC and YAML files and `.npmrc` as rows
+### `data__*`: JSON, JSONC, JSON Lines and YAML files and `.npmrc` as rows
 
 Every `**/package.json` (strict `json`), every `**/tsconfig*.json` and `**/jsconfig*.json`
 (`jsonc`: comments and trailing commas allowed), every `**/pnpm-workspace.yaml` (`yaml`: YAML
@@ -244,7 +244,7 @@ Every `**/package.json` (strict `json`), every `**/tsconfig*.json` and `**/jscon
 resources:
   extractors:
     data:
-      include: ['tools/waivers.json', '.github/workflows/*.yml'] # by extension: .json, .jsonc, .yaml/.yml
+      include: ['tools/waivers.json', '.github/workflows/*.yml'] # by extension: .json, .jsonc, .yaml/.yml, .jsonl/.ndjson
       jsonc: ['**/turbo.json', '.vscode/*.json']  # JSONC whatever the extension
       exclude: ['**/test/fixtures/**']           # never read, defaults included
       # allowEmpty: true                         # excuses a block that routes nothing AND an include glob that matches nothing
@@ -749,7 +749,7 @@ loads and compiles each collection's whole closure. Details:
 
 ## Checking Data Files (`dataSchema`)
 
-`validation.dataSchema` is the sibling of `frontmatterSchema` for JSON, JSONC and YAML files. A collection claims a data file when the file has a data extension and the collection's own `include`/`exclude` globs match it. No `resources.include` entry is needed.
+`validation.dataSchema` is the sibling of `frontmatterSchema` for JSON, JSONC, JSON Lines and YAML files. A collection claims a data file when the file has a data extension and the collection's own `include`/`exclude` globs match it. No `resources.include` entry is needed.
 
 ```yaml
 resources:
@@ -761,10 +761,10 @@ resources:
         mode: strict
 ```
 
-For the claim, an `include` or `exclude` entry is a path inside the project root (`config/*.json` is the root's `config/`, never `packages/x/config/`); one with no glob character names a directory (every data file under it) or a file; a bare `*.json` matches at any depth, so anchor it as `config/*.json`. A gitignored file in a git working tree is never claimed. Every YAML document in a file is checked; YAML merge keys are not expanded. Same schema paths, `$ref` and `strictSchema` as `frontmatterSchema`. The default `permissive` mode opens object schemas (`additionalProperties: false` does not hold), so set `mode: strict` to keep data objects closed. Three codes:
+For the claim, an `include` or `exclude` entry is a path inside the project root (`config/*.json` is the root's `config/`, never `packages/x/config/`); one with no glob character names a directory (every data file under it) or a file; a bare `*.json` matches at any depth, so anchor it as `config/*.json`. A gitignored file in a git working tree is never claimed. Every YAML document in a file is checked, and every record (non-blank line) of a `.jsonl` or `.ndjson` file, each at its own line; YAML merge keys are not expanded. Same schema paths, `$ref` and `strictSchema` as `frontmatterSchema`. The default `permissive` mode opens object schemas (`additionalProperties: false` does not hold), so set `mode: strict` to keep data objects closed. Three codes:
 
 - `DATA_SCHEMA_ERROR`: a claimed file fails the schema, or the schema fails to load or compile.
-- `DATA_SCHEMA_UNVALIDATED`: a claimed file has no value to check (routed away, credentials, partial `.npmrc` or `.yarnrc.yml`, an extension with no parser yet, a symbolic link, a file the run could not read, a repeated YAML key or two keys VAT cannot tell apart, a parse error or limit). Never a pass. Credentials, partial and no-parser are properties of the file, so leave those files out of the collection; a routed-away file is checked once it leaves `resources.extractors.data.exclude`.
+- `DATA_SCHEMA_UNVALIDATED`: a claimed file has no value to check (routed away, credentials, partial `.npmrc` or `.yarnrc.yml`, a symbolic link, a file the run could not read, a repeated YAML key or two keys VAT cannot tell apart, a parse error or limit, such as a JSON Lines record that is not one JSON value). Never a pass. Credentials and partial are properties of the file, so leave those files out of the collection; a routed-away file is checked once it leaves `resources.extractors.data.exclude`.
 - `DATA_SCHEMA_INERT` (warning): the collection claims no data file in a whole-project run (no path argument, or the project root).
 
 Details: `docs/guides/collection-validation.md` (Data files) and Data Schema Codes.

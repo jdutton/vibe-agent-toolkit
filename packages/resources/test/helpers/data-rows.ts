@@ -1,6 +1,6 @@
 /**
  * The `data` extractor's test accessors, shared by `data-extractor.test.ts`
- * (variants `json`, `jsonc`) and `data-yaml.test.ts` (variant `yaml`): every
+ * (variants `json`, `jsonc`), `data-jsonl.test.ts` (variant `jsonl`) and `data-yaml.test.ts` (variant `yaml`): every
  * expectation names a node by its pointer and spells out its columns.
  */
 
@@ -54,6 +54,14 @@ export const REDEFINED_MEMBER_SHADOWING: readonly [string, boolean][] = [
   ['/a', false],
   ['/a/y', false],
 ];
+
+/** The rows of a file holding no document: a head row of no documents and nothing else. */
+export const NO_DOCUMENTS: ExtractedDataRows = {
+  files: [{ documents: 0, bom: false, nodeCount: 0, maxDepth: 0 }],
+  documents: [],
+  nodes: [],
+  conditions: [],
+};
 
 /** The scalar columns of the node at `pointer`. */
 export function scalarOf(rows: ExtractedDataRows, pointer: string): Pick<ExtractedDataNode, 'type' | 'value' | 'lexeme'> {

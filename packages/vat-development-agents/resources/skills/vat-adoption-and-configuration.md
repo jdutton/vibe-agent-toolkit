@@ -70,7 +70,7 @@ resources:
         frontmatterSchema: "schemas/doc.schema.json"
         mode: permissive
   extractors:
-    data:                     # which JSON/JSONC/YAML/.npmrc files become data__* rows
+    data:                     # which JSON/JSONC/JSON Lines/YAML/.npmrc files become data__* rows
       jsonc: ["**/turbo.json"]
 
 claude:

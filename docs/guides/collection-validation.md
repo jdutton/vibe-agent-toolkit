@@ -413,7 +413,7 @@ The test fixtures demonstrate:
 ## Data files (dataSchema)
 
 `validation.dataSchema` is the sibling of `frontmatterSchema` for data files: a collection checks the
-JSON, JSONC and YAML files it claims against a JSON Schema.
+JSON, JSONC, JSON Lines and YAML files it claims against a JSON Schema.
 
 ```yaml
 resources:
@@ -475,6 +475,16 @@ Which files exist to be claimed is the crawl's population, not the collection's:
 - Every YAML document in a file is checked, and an empty YAML document is `null`. A file with more than one
   document prefixes each message with `Document <n> of <m>: `. An empty `.json` or `.jsonc` file does not
   parse, so it is `DATA_SCHEMA_UNVALIDATED` (`defective DATA_PARSE_ERROR`), never a `null` document.
+- A JSON Lines file (`.jsonl`, `.ndjson`) is one document per record: each line holding anything but
+  spaces and tabs is one strict JSON value, and blank lines are skipped (they number no record). A
+  record ends at LF only and a CR just before the LF is dropped, so a CRLF line is blank, but a line of
+  only CRs otherwise (`\r\r\n`, or a lone `\r` with no LF after it) is a record holding no value, which
+  makes the file defective. Each record is checked like a JSON document (a repeated key keeps the last
+  value), one document per record as in a YAML stream: its failures are placed at the record's own line
+  and column, and `Document <n> of <m>` counts records, not lines. A line that is not exactly one JSON
+  value (a value split across lines, two values on one line, a comment, a byte order mark past the
+  file's start) makes the whole file `DATA_SCHEMA_UNVALIDATED` (`defective DATA_PARSE_ERROR` at that
+  line and column). A file of no records is checked as one `null` document, as an empty YAML file is.
 - YAML merge keys are not expanded: `<<` is an ordinary key, so a schema sees `{"<<": {...}}` where a
   merging reader would see the merged mapping.
 - A YAML mapping whose key repeats, including two keys YAML reads as the same (`~` and `null`), is
@@ -499,14 +509,13 @@ Which files exist to be claimed is the crawl's population, not the collection's:
 
 `DATA_SCHEMA_UNVALIDATED` (an error, never a pass) says why: `resources.extractors.data.exclude` routes
 the file away; it is a credentials file, whose values VAT never extracts; it is an `.npmrc` or
-`.yarnrc.yml`, read through a key allowlist so its value is partial; its extension has no parser yet
-(`.jsonl` and `.ndjson` until they have one); it is a symbolic link; the run could not read it (its
+`.yarnrc.yml`, read through a key allowlist so its value is partial; it is a symbolic link; the run could not read it (its
 own `RESOURCE_UNREADABLE` finding says why, and the collection still counts as claiming it); a YAML
 mapping repeats a key as YAML compares keys (a scalar by tag and canonical value, a collection by tag
 and content, an alias as the node it names: `~`, `null` and an empty key are one key, `1` and `0x1`
 one, `[a]` and `[ a ]` one, `1` and `1.0` two); two
 keys YAML holds apart but VAT's data facts key alike by their text (`"1"` and `1`, `!foo x` and `x`:
-rename one); or extraction failed. The credentials, allowlist and no-parser reasons are properties of the file, so a
+rename one); or extraction failed. The credentials and allowlist reasons are properties of the file, so a
 collection claiming one is always unvalidated there: narrow its `include` or `exclude` to leave those
 files out. A routed-away file is checked once you take it out of `resources.extractors.data.exclude`.
 
@@ -549,7 +558,7 @@ resources:
         frontmatterSchema: <path>     # Optional: Path to JSON Schema file (omit to skip frontmatter validation)
         mode: <strict|permissive>     # Optional: Default is 'permissive'
         strictSchema: <boolean>       # Optional: An unknown keyword or format is an error (Ajv strictSchema). Default is false
-        dataSchema: <path>            # Optional: Path to JSON Schema for the data files (.json/.jsonc/.yaml/.yml, plus .jsonl/.ndjson/.npmrc, which are reported unvalidated) the collection claims
+        dataSchema: <path>            # Optional: Path to JSON Schema for the data files (.json/.jsonc/.yaml/.yml/.jsonl/.ndjson, plus .npmrc, which is reported unvalidated) the collection claims
 ```
 
 ### Include/Exclude Matching
