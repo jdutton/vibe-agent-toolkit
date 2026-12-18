@@ -153,8 +153,12 @@ for the loud-cwd fallback policy and the projectRoot discovery ladder.
   It is also printed on stderr as its finding line, `error: Nothing was examined: … [RESOURCE_CHECK_BROKEN]`
   (under `--format text` that line is in the stdout document instead)
 - `2` - The run could not finish (`status: error`, `error.code` says which):
-  `[path]` or `--frontmatter-schema` names nothing (`USAGE_INVALID`), an input
-  the OS will not read (`INPUT_UNREADABLE`), an unusable config (`CONFIG_INVALID`)
+  `[path]` or `--frontmatter-schema` names nothing, or the schema file is neither
+  JSON nor YAML (`USAGE_INVALID`); an input the OS will not read, or a
+  `--frontmatter-schema` that does not parse, whose `$ref` closure does not load
+  (a `$ref` to a non-JSON/YAML file included), or that loads but does not compile
+  (`INPUT_UNREADABLE`, refused before anything is crawled); an unusable config
+  (`CONFIG_INVALID`)
 
 **Output:** the shared report envelope on stdout (schema:
 `packages/cli/schemas/resources-validate.json`):
@@ -227,7 +231,9 @@ Findings in a `jq` pipeline: `vat resources validate --format json | jq '.findin
   `vibe-agent-toolkit.config.yaml` then `.git/` ancestor, and falls back to
   `cwd` with a stderr warning if neither is found.
 - **Config**: optional. Defaults are applied when no config file is present;
-  `--frontmatter-schema` is independent of config.
+  `--frontmatter-schema` is independent of config. It is a path (relative to `cwd`)
+  or an npm bare specifier, JSON or YAML, and its cross-file `$ref`s resolve exactly as a
+  collection `frontmatterSchema`'s do (see docs/guides/collection-validation.md).
 
 **Leading-`/` URI-reference resolution.** Markdown body links and frontmatter
 URI-references whose path component starts with `/` (e.g.

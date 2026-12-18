@@ -37,7 +37,11 @@ const OurSchema = z.object({ model: z.string() }).strict();
   Current call sites, so a reader is not negotiating against a false premise:
   `packages/resources/src/ajv-factory.ts` (the shared `createAjvWithUriFormats`, **exported**
   from the `@vibe-agent-toolkit/resources` barrel), its caller
-  `packages/resources/src/frontmatter-validator.ts`, and
+  `packages/resources/src/schema-loader.ts` (every compile: it loads every file the closure's `$ref`s
+  name from the folder of the file that wrote each, checks the key table, then compiles once through
+  the factory; when that compile fails it compiles each file alone, through the factory again, to
+  name the one at fault; its keys are computed by `ajv-keys.ts` over the instance's own public
+  `uriResolver`, never by importing Ajv internals or constructing a second Ajv for it), and
   `packages/agent-skills/test/schema-export.test.ts`, which validates VAT's exported schemas.
   Route a new use through the exported factory rather than constructing Ajv again — that is
   what keeps this a reservation rather than a headcount.

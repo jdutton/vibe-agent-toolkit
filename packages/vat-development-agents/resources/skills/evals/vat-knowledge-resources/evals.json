@@ -1,6 +1,6 @@
 {
   "skill_name": "vat-knowledge-resources",
-  "_category_note": "Three categories. 'collections-config-correctness': asked to set up per-directory frontmatter validation, does the agent produce a correct resources.collections block (nesting, include/exclude globs, validation.frontmatterSchema, mode)? 'validation-guidance': when asked directly, does it explain permissive vs strict, the --collection flag, and schema-path resolution the way VAT actually works? 'catch-config-mistake': given a wrong collections block, does it spot the structural error a baseline would miss? Lift target throughout is the exact resources.collections YAML shape under vibe-agent-toolkit.config.yaml, the strict default, and the real CLI flags.",
+  "_category_note": "Three categories. 'collections-config-correctness': asked to set up per-directory frontmatter validation, does the agent produce a correct resources.collections block (nesting, include/exclude globs, validation.frontmatterSchema, mode)? 'validation-guidance': when asked directly, does it explain permissive vs strict, the --collection flag, and schema-path resolution the way VAT actually works? 'catch-config-mistake': given a wrong collections block, does it spot the structural error a baseline would miss? Lift target throughout is the exact resources.collections YAML shape under vibe-agent-toolkit.config.yaml, the permissive mode default, and the real CLI flags.",
   "evals": [
     {
       "id": "multitype-kb-collections-setup",

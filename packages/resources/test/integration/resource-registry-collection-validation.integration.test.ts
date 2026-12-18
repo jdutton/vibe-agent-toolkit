@@ -5,8 +5,11 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ResourceRegistry } from '../../src/resource-registry.js';
+import { compileSchema } from '../../src/schema-loader.js';
 import type { ProjectConfig } from '../../src/schemas/project-config.js';
 import { createSchemaFile, setupTempDirTestSuite } from '../test-helpers.js';
+
+const STRICT = { mode: 'strict', strictSchema: false } as const;
 
 /**
  * Tests for per-collection frontmatter schema validation
@@ -379,7 +382,7 @@ describe('ResourceRegistry - per-collection frontmatter validation', () => {
 
     // Validate with global schema
     const result = await registry.validate({
-      frontmatterSchema: globalSchema,
+      frontmatterSchema: compileSchema(globalSchema, STRICT),
     });
 
     // Should fail global schema validation

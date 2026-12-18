@@ -14,13 +14,16 @@
  */
 
 import { lstatSync, readdirSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 
 import {
   contentKeyParts,
   DeferredArtifacts,
   formatContentKey,
+  collectionCompileOptions,
+  isSchemaLoadError,
+  loadSchema,
   MARKDOWN_BY_CONTRACT,
   ResourceRegistry,
   openFrontmatter,
@@ -41,6 +44,7 @@ import {
   type ParseResult,
   type ProjectConfig,
   type RunContentCache,
+  type SchemaClosure,
   type ResourceLink,
   type ResourceMetadata,
   type UnreadableResource,
@@ -71,7 +75,6 @@ import {
   type OwnershipVerdict,
   pathPresent,
   planTreeChanges,
-  resolveAssetReference,
   safePath,
   toForwardSlash,
   toForwardSlashAnyPlatform,
@@ -780,7 +783,7 @@ async function preparePackage(
 
   // 3b. Load per-collection frontmatter schemas (Gap 3: packager rewrites frontmatter URI-refs
   // against the same schemas the validator uses, with body parity).
-  const { schemas: collectionSchemas, issues: collectionSchemaIssues } = await loadCollectionSchemas(
+  const { schemas: collectionSchemas, issues: collectionSchemaIssues } = loadCollectionSchemas(
     registry.config,
     projectRoot,
   );
@@ -1599,49 +1602,41 @@ function assemblePackageResult(input: AssembleResultInput): PackageSkillResult {
 }
 
 /**
- * Load frontmatter schemas for all configured collections, keyed by collection ID.
+ * Load frontmatter schema closures for all configured collections, keyed by
+ * collection ID, through the one schema loader and compiled with the
+ * collection's own options: the same closure the validator compiles, so a URI
+ * field defined in any file a schema `$ref`s is rewritten, and a closure the
+ * validator would refuse (a ref to a missing fragment, say) is refused here too.
+ * Collections without a frontmatterSchema configured are absent from the map.
  *
- * Mirrors ResourceRegistry.validateAgainstCollectionSchema's loading flow so
- * the packager rewrites frontmatter URI-refs against the same schemas the
- * validator uses. Collections without a frontmatterSchema configured are
- * absent from the map.
- *
- * A schema that cannot be resolved, read or parsed is absent from the map too,
- * and that is REPORTED as a `FRONTMATTER_SCHEMA_ERROR` issue in the build's own
- * receipt — the same code `vat validate` gives the same config.
+ * A schema whose closure cannot be loaded is absent from the map too, and that
+ * is REPORTED as a `FRONTMATTER_SCHEMA_ERROR` issue in the build's own receipt —
+ * the same code `vat validate` gives the same config.
  */
-async function loadCollectionSchemas(
+function loadCollectionSchemas(
   config: ProjectConfig | undefined,
   baseDir: string,
-): Promise<{ schemas: Map<string, object>; issues: ValidationIssue[] }> {
-  const schemas = new Map<string, object>();
+): { schemas: Map<string, SchemaClosure>; issues: ValidationIssue[] } {
+  const schemas = new Map<string, SchemaClosure>();
   const issues: ValidationIssue[] = [];
   const collections = config?.resources?.collections;
   if (!collections) return { schemas, issues };
-  // Independent loads, each catching its own error; folded afterwards in collection order.
-  const loaded = await Promise.all(Object.entries(collections).map(async ([collectionId, collectionConfig]) => {
-    const schemaPath = collectionConfig.validation?.frontmatterSchema;
-    if (schemaPath === undefined) return undefined;
+  for (const [collectionId, collectionConfig] of Object.entries(collections)) {
+    const validation = collectionConfig.validation;
+    const schemaPath = validation?.frontmatterSchema;
+    if (validation === undefined || schemaPath === undefined) continue;
     try {
-      const resolvedPath = resolveAssetReference(schemaPath, baseDir);
-      const content = await readFile(resolvedPath, 'utf-8');
-      return { collectionId, schema: JSON.parse(content) as object };
+      schemas.set(collectionId, loadSchema(schemaPath, baseDir, collectionCompileOptions(validation)).closure);
     } catch (error) {
-      return {
-        issue: materializeIssue('FRONTMATTER_SCHEMA_ERROR', {
-          location: schemaPath,
-          message:
-            `Collection "${collectionId}" declares frontmatterSchema "${schemaPath}", which could not ` +
-            `be loaded: ${error instanceof Error ? error.message : String(error)}. Frontmatter ` +
-            `URI-references in this collection were NOT rewritten for the packaged output.`,
-        }),
-      };
+      if (!isSchemaLoadError(error)) throw error;
+      issues.push(materializeIssue('FRONTMATTER_SCHEMA_ERROR', {
+        location: schemaPath,
+        message:
+          `Collection "${collectionId}" declares frontmatterSchema "${schemaPath}", which could not ` +
+          `be loaded: ${error.withinSchema}. Frontmatter ` +
+          `URI-references in this collection were NOT rewritten for the packaged output.`,
+      }));
     }
-  }));
-  for (const entry of loaded) {
-    if (entry === undefined) continue;
-    if ('issue' in entry) issues.push(entry.issue);
-    else schemas.set(entry.collectionId, entry.schema);
   }
   return { schemas, issues };
 }
@@ -2339,8 +2334,8 @@ interface CopyRewriteContext {
   toRegistry: ResourceRegistry;
   rewriteRules: LinkRewriteRule[];
   templateContext?: Record<string, unknown>;
-  /** Per-collection frontmatter JSON Schemas, keyed by collection ID. Drives Gap 3 frontmatter URI-ref rewriting. */
-  collectionSchemas: Map<string, object>;
+  /** Per-collection frontmatter schema closures, keyed by collection ID. Drives Gap 3 frontmatter URI-ref rewriting. */
+  collectionSchemas: Map<string, SchemaClosure>;
   /** Absolute path to the project root — required for RFC 3986 §4.2 leading-`/` href resolution in frontmatter. */
   projectRoot: string;
   /**

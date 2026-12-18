@@ -146,7 +146,7 @@ const EXPECTED_FINDINGS = [
   { code: 'FRONTMATTER_SCHEMA_ERROR', location: 'docs/f1-frontmatter-codec.md', line: 1, message: `${SCHEMA_FAILED} 'when' (got: "2024-01-02T03:04:05.000Z"). Expected type: "string"` },
   { code: 'FRONTMATTER_SCHEMA_ERROR', location: 'docs/f1-frontmatter-codec.md', line: 1, message: `${SCHEMA_FAILED} 'tags' (got: {}). Expected type: "array"` },
   // F2: a sequence is no frontmatter, and no frontmatter error.
-  { code: 'FRONTMATTER_MISSING', location: 'docs/f2-not-a-mapping.md', line: 1, message: 'No frontmatter found in file. Schema requires: title' },
+  { code: 'FRONTMATTER_MISSING', location: 'docs/f2-not-a-mapping.md', line: 1, message: "No frontmatter found in file. Schema rejects an empty document: must have required property 'title'" },
   // The checks phase's own refusal of the same file.
   { code: 'RESOURCE_PARSE_LIMIT_EXCEEDED', location: 'docs/oversize.md', message: PARSE_LIMIT_UNCHECKED },
 ].map((finding) => comparable(finding));

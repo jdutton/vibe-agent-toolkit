@@ -87,7 +87,6 @@ const CEILINGS: Readonly<Record<string, number>> = {
   'security/detect-possible-timing-attacks': 1,
   'security/detect-unsafe-regex': 8,
   'sonarjs/cognitive-complexity': 2,
-  'sonarjs/different-types-comparison': 1,
   'sonarjs/disabled-auto-escaping': 1,
   'sonarjs/function-return-type': 2,
   'sonarjs/no-alphabetical-sort': 1,

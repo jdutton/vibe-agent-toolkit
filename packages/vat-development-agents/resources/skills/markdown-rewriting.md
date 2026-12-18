@@ -29,7 +29,10 @@ For **any** programmatic markdown edit, use `@vibe-agent-toolkit/resources`:
   (top-level), `'name[]'` (array of strings — rewrite each item),
   `'meta.parent'` (nested), `'meta.refs[]'` (nested array).
 - `rewriteFrontmatterUriReferencesFromSchema(editor, schema, rewriteHref)` —
-  walk every schema-annotated URI-reference field automatically.
+  walk every schema-annotated URI-reference field automatically. `schema` is the
+  `closure` of `loadSchema(path, baseDir, { mode, strictSchema })` (fields
+  defined in files the schema `$ref`s are walked too), or of
+  `compileSchema(object, { mode, strictSchema })` for a schema you hold in memory.
 
 **The `rewriteHref` callback contract.** Return the new href, or return the
 input string unchanged to skip that link. Anchor-only hrefs (`#section`),
@@ -93,6 +96,7 @@ both sides updated:
 ```typescript
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
+  loadSchema,
   openFrontmatter,
   rewriteBodyLinks,
   rewriteFrontmatterUriReferencesFromSchema,
@@ -101,7 +105,8 @@ import {
 const rewriteHref = (href: string): string =>
   href.replace('/docs/specs/', '/docs/architecture/');
 
-const schema = JSON.parse(readFileSync('schemas/spec.schema.json', 'utf8'));
+// The schema and every file its `$ref`s reach, loaded as `vat validate` loads them.
+const { closure: schema } = loadSchema('schemas/spec.schema.json', process.cwd(), { mode: 'strict', strictSchema: false });
 const filePath = 'docs/specs/foo.md';
 const editor = openFrontmatter(readFileSync(filePath, 'utf8'));
 
@@ -135,6 +140,7 @@ glob + iterate + dry-run + `isDirty()` gate. Pattern:
 import { readFileSync, writeFileSync } from 'node:fs';
 import { globSync } from 'glob';  // or `node:fs`'s glob, or fast-glob
 import {
+  loadSchema,
   openFrontmatter,
   rewriteBodyLinks,
   rewriteFrontmatterUriReferencesFromSchema,
@@ -144,7 +150,8 @@ const DRY_RUN = process.env['DRY_RUN'] !== 'false';
 const rewriteHref = (href: string): string =>
   href.replace('/docs/specs/', '/docs/architecture/');
 
-const schema = JSON.parse(readFileSync('schemas/spec.schema.json', 'utf8'));
+// The schema and every file its `$ref`s reach, loaded as `vat validate` loads them.
+const { closure: schema } = loadSchema('schemas/spec.schema.json', process.cwd(), { mode: 'strict', strictSchema: false });
 const files = globSync('docs/**/*.md');
 
 let changed = 0;

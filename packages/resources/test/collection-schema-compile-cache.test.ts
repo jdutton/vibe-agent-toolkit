@@ -14,12 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAjvWithUriFormats } from '../src/ajv-factory.js';
 import type * as AjvFactory from '../src/ajv-factory.js';
-import {
-  compileFrontmatterSchema,
-  validateCompiledFrontmatter,
-  validateFrontmatter,
-} from '../src/frontmatter-validator.js';
+import { validateCompiledFrontmatter, validateFrontmatter } from '../src/frontmatter-validator.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
+import { compileSchema } from '../src/schema-loader.js';
 import type { ProjectConfig } from '../src/schemas/project-config.js';
 
 import { createSchemaFile, setupTempDirTestSuite } from './test-helpers.js';
@@ -247,7 +244,9 @@ describe('collection schema compile cache', () => {
   });
 });
 
-describe('compileFrontmatterSchema / validateCompiledFrontmatter', () => {
+describe('compileSchema / validateCompiledFrontmatter', () => {
+  const compiledIn = (schema: object, mode: 'strict' | 'permissive') => compileSchema(schema, { mode, strictSchema: false });
+
   beforeEach(() => {
     vi.mocked(createAjvWithUriFormats).mockClear();
   });
@@ -261,7 +260,7 @@ describe('compileFrontmatterSchema / validateCompiledFrontmatter', () => {
       const oneShot = validateFrontmatter(frontmatter, schema, '/doc.md', mode, '/s.json', '/');
       const reused = validateCompiledFrontmatter(
         frontmatter,
-        compileFrontmatterSchema(schema, mode),
+        compiledIn(schema, mode),
         '/doc.md',
         '/s.json',
         '/',
@@ -272,7 +271,7 @@ describe('compileFrontmatterSchema / validateCompiledFrontmatter', () => {
   );
 
   it('compiles once and validates many documents through the same validator', () => {
-    const compiled = compileFrontmatterSchema(REQUIRES_TITLE_AND_DESCRIPTION, 'strict');
+    const compiled = compiledIn(REQUIRES_TITLE_AND_DESCRIPTION, 'strict');
     expect(compileCount()).toBe(1);
 
     const good = validateCompiledFrontmatter({ title: 't', description: 'd' }, compiled, '/a.md');
@@ -286,13 +285,13 @@ describe('compileFrontmatterSchema / validateCompiledFrontmatter', () => {
   });
 
   it('bakes the mode into the compiled schema', () => {
-    const strict = compileFrontmatterSchema(schema, 'strict');
-    const permissive = compileFrontmatterSchema(schema, 'permissive');
+    const strict = compiledIn(schema, 'strict');
+    const permissive = compiledIn(schema, 'permissive');
     const withExtra = { title: 't', description: 'd', extra: 'x' };
 
     expect(validateCompiledFrontmatter(withExtra, strict, '/a.md')).toHaveLength(1);
     expect(validateCompiledFrontmatter(withExtra, permissive, '/a.md')).toHaveLength(0);
-    expect(strict.mode).toBe('strict');
-    expect(permissive.mode).toBe('permissive');
+    expect(strict.options.mode).toBe('strict');
+    expect(permissive.options.mode).toBe('permissive');
   });
 });

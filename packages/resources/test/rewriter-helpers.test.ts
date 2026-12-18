@@ -6,6 +6,9 @@ import {
   rewriteFrontmatterFieldsAtPaths,
   rewriteFrontmatterUriReferencesFromSchema,
 } from '../src/rewriter-helpers.js';
+import { compileSchema } from '../src/schema-loader.js';
+
+const STRICT = { mode: 'strict', strictSchema: false } as const;
 
 const OLD_PREFIX = '/docs/old/';
 const NEW_PREFIX = '/docs/new/';
@@ -114,7 +117,7 @@ title: /docs/old/should-not-rewrite.md
     const editor = openFrontmatter(input);
     rewriteFrontmatterUriReferencesFromSchema(
       editor,
-      URI_REF_SCHEMA,
+      compileSchema(URI_REF_SCHEMA, STRICT).closure,
       (href) => href.replace(OLD_PREFIX, NEW_PREFIX),
     );
     const out = editor.toString();
@@ -134,7 +137,7 @@ adrs-cited:
     const editor = openFrontmatter(input);
     rewriteFrontmatterUriReferencesFromSchema(
       editor,
-      URI_REF_SCHEMA,
+      compileSchema(URI_REF_SCHEMA, STRICT).closure,
       (href) => href.replace(OLD_PREFIX, NEW_PREFIX),
     );
     expectAdrsArrayRewritten(editor.toString());
@@ -151,7 +154,7 @@ title: hello
 # Body
 `;
     const editor = openFrontmatter(input);
-    rewriteFrontmatterUriReferencesFromSchema(editor, plainSchema, () => 'CHANGED');
+    rewriteFrontmatterUriReferencesFromSchema(editor, compileSchema(plainSchema, STRICT).closure, () => 'CHANGED');
     expect(editor.toString()).toBe(input);
   });
 });

@@ -1010,6 +1010,26 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ## Windows
 
+### A schema bare specifier behind a junction to a share is resolved by Node before VAT refuses it
+
+- **Severity:** Minor (traced, not reproduced: no test host has a share) · **Effort:** M ·
+  **User-visible:** only on Windows, for a `node_modules` entry that is a junction to `\\host\share`
+- **Mechanism:** a schema reference that is an npm bare specifier is resolved through
+  `resolveAssetReference`, which calls `require.resolve`. Node follows a `node_modules` junction to
+  wherever it points while it resolves, so it may stat and read the share's `package.json` before
+  VAT sees the answer. The schema loader then refuses any resolved path that is a network or device
+  path, by its form (`untrustedTextRefusal`), and never reads the schema itself; but the resolver's
+  own touches of the share have already happened, and on Windows such a touch can offer the
+  operator's credentials to the host.
+- **Reproduce:** on Windows, make `node_modules/@x/schemas` a junction to a share holding a package
+  with `schema.json`, set a collection's `frontmatterSchema: '@x/schemas/schema.json'` and run
+  `vat resources validate`: it refuses the schema, after the share was contacted.
+- **Where:** `resolveAsset` in [`schema-loader.ts`](../../packages/resources/src/schema-loader.ts) (the
+  refusal); `resolveAssetReference` in `packages/utils` (the resolution); pinned by
+  `packages/resources/test/schema-loader-share.test.ts`
+- **Fix:** resolve a bare specifier through the guarded link walk (read each `node_modules` link
+  before following it), not through `require.resolve`.
+
 ### `isSingleFsSegment` does not consider Win32 name normalisation
 
 - **Severity:** Minor (unverified; raise it if a reproduction shows traversal) · **Effort:** S ·

@@ -741,7 +741,7 @@ Examples:
     .option('-v, --verbose', 'Print warning and info findings on stderr too, and publish a data.files row per resource')
     .option('--frontmatter-schema <path>', 'Validate frontmatter against JSON Schema file (.json or .yaml)')
     .addOption(
-      new Option('--validation-mode <mode>', 'Validation mode for schemas: strict (default) or permissive')
+      new Option('--validation-mode <mode>', 'Validation mode for --frontmatter-schema: strict (default) or permissive')
         .choices(['strict', 'permissive'])
         .default('strict'),
     )
@@ -888,7 +888,8 @@ Frontmatter Validation:
       }
 
   --validation-mode <mode>
-    Validation mode for schemas (default: strict).
+    Validation mode for the --frontmatter-schema schema (default: strict).
+    A collection's validation.mode in config sets its own, defaulting to permissive.
 
     Modes:
       - strict: Enforce schema exactly (respect additionalProperties: false)

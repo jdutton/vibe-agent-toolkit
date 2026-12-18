@@ -7,19 +7,22 @@
  * declared denominator — never by a check at this site.
  */
 
-import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { conventionalSuiteProbe, packagedFileEntries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import {
   DeferredArtifacts,
   compileCollectionMatcher,
+  isSchemaLoadError,
+  loadSchema,
   notAdmittedCount,
   notAdmittedInScope,
   type CollectionConfig,
   type CollectionStats,
   type DeferredSkillFiles,
+  type CompiledSchema,
   type ProjectConfig,
+  type SchemaLoadError,
 } from '@vibe-agent-toolkit/resources';
 import {
   buildReport,
@@ -29,9 +32,8 @@ import {
   type Finding,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { ASSET_REFERENCE_UNRESOLVED_CODE, isVatError, resolveAssetReference, safePath } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, safePath } from '@vibe-agent-toolkit/utils';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
-import * as yaml from 'yaml';
 
 import type { DocumentFormat } from '../../report-schemas.js';
 import { CommandRefusalError } from '../../utils/command-refusal.js';
@@ -56,52 +58,50 @@ const VERB = 'resources validate';
 /** `vat resources validate` offers no `--strict`: warnings never fail it. */
 const GATE = { strict: false } as const;
 
-/** The refusal for a `--frontmatter-schema` read the OS refused: a fault on the argument, absent said in its own words. */
-function unreadableSchema(resolvedPath: string, error: unknown): unknown {
-  return classifyInputFault(resolvedPath, error, { origin: 'argument', message: `--frontmatter-schema names no file: ${resolvedPath}` });
+/**
+ * Load and compile the `--frontmatter-schema` file the operator named, with
+ * every file its `$ref`s reach, through the one schema loader, in the mode the
+ * run validates in (`strict` unless `--validation-mode` says otherwise).
+ *
+ * Each way it can fail is a refusal by code, decided HERE — the one site that
+ * knows the file is the operator's input. See {@link schemaRefusal}.
+ *
+ * @param baseDir - The directory the flag's path resolves against: the working directory
+ * @returns The compiled schema; undefined when the flag is not given
+ */
+function loadFlagSchema(options: Pick<ValidateOptions, 'frontmatterSchema' | 'validationMode'>, baseDir: string): CompiledSchema | undefined {
+  if (!options.frontmatterSchema) return undefined;
+  try {
+    return loadSchema(options.frontmatterSchema, baseDir, { mode: options.validationMode ?? 'strict', strictSchema: false });
+  } catch (error) {
+    if (!isSchemaLoadError(error)) throw error;
+    throw schemaRefusal(error);
+  }
 }
 
 /**
- * Read the `--frontmatter-schema` file the operator named.
+ * The refusal a `--frontmatter-schema` that did not load or compile owes.
  *
- * Each way it can fail is a refusal by code, decided HERE — the one site that
- * knows the file is the operator's input: an unsupported extension, an
- * absent file or a bare specifier that resolves to nothing → `USAGE_INVALID`
- * (the flag names nothing usable), a read the OS
- * refuses → `INPUT_UNREADABLE`, and content that is not a JSON/YAML object →
- * `INPUT_UNREADABLE` (not the kind of thing the flag takes).
+ * The named file itself is the argument: naming no file, or a file that is
+ * neither JSON nor YAML, is `USAGE_INVALID` (the flag names nothing usable); a
+ * read the OS refuses is classified as the input fault it is. Anything else is
+ * `INPUT_UNREADABLE`: the flag named something, and it is not a usable schema.
+ * That covers a file that does not parse, a package Node cannot read, a network
+ * path, a `$ref` in the closure that does not load, and a closure that loads
+ * but does not compile (a ref to a fragment its file lacks, one `$id` in two
+ * files, a malformed keyword, a file declaring another draft than the root's).
  */
-async function loadSchema(schemaPath: string): Promise<object> {
-  let resolvedPath: string;
-  try {
-    resolvedPath = resolveAssetReference(schemaPath, process.cwd());
-  } catch (error) {
-    if (!isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE)) throw error;
-    throw new CommandRefusalError('USAGE_INVALID', `--frontmatter-schema names no file: ${error.message}`, { cause: error });
+function schemaRefusal(error: SchemaLoadError): unknown {
+  const message = `--frontmatter-schema ${error.message}`;
+  if (error.referrer === undefined) {
+    if (error.reason === 'unresolved' || error.reason === 'unsupported') {
+      return new CommandRefusalError('USAGE_INVALID', message, { cause: error });
+    }
+    if (error.reason === 'unreadable' && error.path !== undefined && fsFaultOf(error.cause) !== undefined) {
+      return classifyInputFault(error.path, error.cause, { origin: 'argument', message });
+    }
   }
-  const ext = path.extname(resolvedPath).toLowerCase();
-  if (ext !== '.json' && ext !== '.yaml' && ext !== '.yml') {
-    throw new CommandRefusalError('USAGE_INVALID', `Unsupported schema format: ${ext} (use .json or .yaml): ${schemaPath}`);
-  }
-
-  let content: string;
-  try {
-    content = await readFile(resolvedPath, 'utf-8');
-  } catch (error) {
-    throw unreadableSchema(resolvedPath, error);
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = ext === '.json' ? JSON.parse(content) : yaml.parse(content);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new CommandRefusalError('INPUT_UNREADABLE', `--frontmatter-schema ${resolvedPath} does not parse: ${detail}`, { cause: error });
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new CommandRefusalError('INPUT_UNREADABLE', `--frontmatter-schema ${resolvedPath} must hold a schema object`);
-  }
-  return parsed;
+  return new CommandRefusalError('INPUT_UNREADABLE', message, { cause: error });
 }
 
 /**
@@ -351,6 +351,11 @@ async function runValidation(
   startTime: number,
   run: RunContext,
 ): Promise<ResourcesValidateReport> {
+  // The operator's schema first: a schema that cannot be used refuses the run
+  // before anything is crawled.
+  if (options.frontmatterSchema) logger.debug(`Loading frontmatter schema from: ${options.frontmatterSchema}`);
+  const frontmatterSchemaObj = loadFlagSchema(options, process.cwd());
+
   // Load resources with config support, as one phase of the run.
   const { registry, config, gitTracker, population, projectRoot } = await loadResourcesWithConfig(pathArg, run, logger);
   assertDeclaredCollection(config, options.collection);
@@ -361,12 +366,6 @@ async function runValidation(
     applyNoCheckFrontmatterLinksFlag(config);
   }
 
-  let frontmatterSchemaObj: object | undefined;
-  if (options.frontmatterSchema) {
-    logger.debug(`Loading frontmatter schema from: ${options.frontmatterSchema}`);
-    frontmatterSchemaObj = await loadSchema(options.frontmatterSchema);
-  }
-
   // Compute deferred build-artifact coverage from the SAME skill discovery +
   // config-merge `vat skills validate` uses, so a `files:`-declared link that
   // lane reports as LINK_DEFERRED_ARTIFACT (info) is never independently
@@ -375,7 +374,6 @@ async function runValidation(
 
   const validationResult = await registry.validate({
     ...(frontmatterSchemaObj ? { frontmatterSchema: frontmatterSchemaObj } : {}),
-    validationMode: options.validationMode ?? 'strict',
     checkExternalUrls: options.checkExternalUrls ?? false,
     checkHtmlAnchors: options.checkHtmlAnchors ?? false,
     noCache: resolveNoCache(options),
@@ -537,3 +535,5 @@ function narrowCollectionStats(
     collections: { [collection]: collectionStat },
   };
 }
+
+export const __internal = { loadFlagSchema };

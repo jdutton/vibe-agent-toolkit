@@ -48,7 +48,7 @@ resources:
 | `permissive` | Enforced | Allowed | Docs with project-specific extras |
 | `strict` | Enforced | Error | SKILL.md, API specs, tightly controlled schemas |
 
-**`strict` only rejects extras when the JSON Schema sets `"additionalProperties": false`.** `mode: strict` makes VAT *honor* that schema constraint; without it (or with `additionalProperties: true`), extra fields are still allowed even in strict mode. So a tight schema is two parts: `mode: strict` in the collection config **and** `"additionalProperties": false` in the schema file. `permissive` ignores `additionalProperties` and always allows extras. When `mode` is omitted, collection validation defaults to `permissive`.
+**`strict` only rejects extras when the JSON Schema sets `"additionalProperties": false`.** `mode: strict` makes VAT *honor* that schema constraint; without it (or with `additionalProperties: true`), extra fields are still allowed even in strict mode. So a tight schema is two parts: `mode: strict` in the collection config **and** `"additionalProperties": false` in the schema file. `permissive` gives every object schema at the root and under `properties`, `allOf`, `anyOf`, `oneOf` and `items` (in every `$ref`-ed file) `additionalProperties: true`; a schema-valued `additionalProperties` is kept as a constraint, and `$defs`, `not` and `if` are left as written. When `mode` is omitted, collection validation defaults to `permissive`.
 
 ## Running Validation
 
@@ -725,6 +725,26 @@ frontmatterSchema: "./schemas/system.schema.json"          # relative to config
 frontmatterSchema: "/absolute/path/schema.json"            # absolute
 frontmatterSchema: "@vibe-agent-toolkit/agent-skills/..."  # npm package export
 ```
+
+## Splitting a Schema Across Files (`$ref`) and `strictSchema`
+
+A schema may `$ref` other JSON or YAML schema files (`"$ref": "./common.json#/$defs/title"`). **A
+`$ref` to another file is found from the folder of the file that wrote it** (where it really is, so
+a package file finds its `$ref`s beside itself): as a relative path first, then as an npm package
+path. **An `$id` names a schema but never locates a file**: files with `https` or relative top-level
+`$id`s still find their neighbours. An `$id` that would send other JSON Schema tools to another
+folder (a nested `"$id": "sub/s.json"`) is refused, as are two files known by one name. Only a
+`$ref` Ajv evaluates is loaded; `$anchor` and `$dynamicRef` work. An absolute `$ref` resolves only
+to a schema already loaded under that name, or a meta-schema Ajv holds; VAT never fetches, and a
+network path (`//host/...`) is refused unopened. A `$ref` that does not load, or a closure that does
+not compile (a missing fragment, a duplicate `$id`, a file declaring another draft), is
+`FRONTMATTER_SCHEMA_ERROR` naming the ref and its file. `uri-reference` fields defined in a
+`$ref`-ed file are link-checked and rewritten like any other; `permissive` mode covers every file.
+
+`validation.strictSchema: true` sets Ajv's `strictSchema` option (only), so an unknown `format` or
+keyword is a `FRONTMATTER_SCHEMA_ERROR` instead of silently ignored. `vat doctor`
+loads and compiles each collection's whole closure. Details:
+`docs/guides/collection-validation.md`.
 
 ## Adding a New Doc Type
 

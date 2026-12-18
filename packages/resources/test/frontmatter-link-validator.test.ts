@@ -6,8 +6,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { validateFrontmatterLinks } from '../src/frontmatter-link-validator.js';
 import { fragmentIndex, type FragmentIndex } from '../src/link-validator.js';
+import { compileSchema, type SchemaClosure } from '../src/schema-loader.js';
 
 import { linkOptions } from './test-helpers.js';
+
+/** The closure of a schema held in memory. */
+function inMemory(schema: object): SchemaClosure {
+  return compileSchema(schema, { mode: 'strict', strictSchema: false }).closure;
+}
 
 describe('validateFrontmatterLinks', () => {
   let projectRoot: string;
@@ -33,17 +39,17 @@ describe('validateFrontmatterLinks', () => {
     await removeScratchDir(projectRoot);
   });
 
-  const refSchema = {
+  const refSchema = inMemory({
     type: 'object',
     properties: { ref: { type: 'string', format: 'uri-reference' } },
-  };
+  });
 
   // Bind the test fixture's common arguments once so each test body shows only
   // what's unique to it. Keeps assertions readable AND avoids structural
   // duplication that SonarCloud flags on new code.
   const run = (
     frontmatter: Record<string, unknown> | undefined,
-    schema: object = refSchema,
+    schema: SchemaClosure = refSchema,
   ) =>
     validateFrontmatterLinks(frontmatter, schema, sourceFile, fragmentsByFile, linkOptions({
       projectRoot,
@@ -110,7 +116,7 @@ describe('validateFrontmatterLinks', () => {
         },
       },
     };
-    const { issues } = await run({ citations: [{ adr: 'missing.md' }] }, schema);
+    const { issues } = await run({ citations: [{ adr: 'missing.md' }] }, inMemory(schema));
     expect(issues).toHaveLength(1);
     expect(issues[0]?.message).toContain('citations[0].adr');
   });

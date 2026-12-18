@@ -72,9 +72,11 @@ export type ExternalUrlValidation = z.infer<typeof ExternalUrlValidationSchema>;
  */
 export const CollectionValidationSchema = z.object({
   frontmatterSchema: z.string().optional()
-    .describe('Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json)'),
+    .describe('Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json). Cross-file $refs resolve the same way, relative to the file holding them; VAT never fetches a remote $ref.'),
   mode: ValidationModeSchema.optional()
-    .describe('Validation mode (default: strict)'),
+    .describe('Validation mode (default: permissive)'),
+  strictSchema: z.boolean().optional()
+    .describe('Compile this collection\'s schemas with Ajv\'s strictSchema option, so an unknown keyword or format is a schema error (default: false)'),
   checkUrlLinks: z.boolean().optional()
     .describe('Whether to validate external URL links (default: false)'),
   checkGitIgnored: z.boolean().optional()

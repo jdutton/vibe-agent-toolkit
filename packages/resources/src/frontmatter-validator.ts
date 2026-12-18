@@ -10,70 +10,17 @@
  * - AJV is the industry standard JSON Schema validator
  * - Zod is for TypeScript type safety + runtime validation
  *
- * This is the ONLY place in the codebase that should use AJV.
+ * Every schema is loaded and compiled by `schema-loader.ts` (`loadSchema`,
+ * `compileSchema`); this module validates documents against the result. See
+ * `.claude/rules/schema-strictness.md` for the full list of Ajv call sites.
  */
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation } from '@vibe-agent-toolkit/utils';
-import type { ValidateFunction } from 'ajv';
 
-import { createAjvWithUriFormats } from './ajv-factory.js';
+import { compileSchema, type CompiledSchema } from './schema-loader.js';
 import type { ValidationMode } from './schemas/project-config.js';
 import { locationRoot } from './utils.js';
-
-/**
- * A JSON Schema prepared once for repeated frontmatter validation.
- *
- * Ajv compilation is the expensive half of frontmatter validation and its
- * result is reusable: the compiled validator is a pure function of
- * (schema, mode). Callers validating many documents against the same schema —
- * every collection in a project — must compile once via
- * {@link compileFrontmatterSchema} and reuse the result, rather than paying
- * compilation per document.
- */
-export interface CompiledFrontmatterSchema {
-  /** The schema as supplied by the caller, unmodified. */
-  readonly schema: object;
-  /** The mode the validator was compiled for. */
-  readonly mode: ValidationMode;
-  /** Ajv validator for the effective (mode-adjusted) schema. */
-  readonly validate: ValidateFunction;
-}
-
-/**
- * Compile a JSON Schema for frontmatter validation in the given mode.
- *
- * Permissive mode compiles a clone with `additionalProperties: true`, so the
- * mode is part of the compiled artifact's identity — a cache of compiled
- * schemas must key on (schema source, mode), never on the source alone.
- *
- * @param schema - JSON Schema object
- * @param mode - Validation mode: 'strict' (default) or 'permissive'
- * @returns The compiled schema, reusable across any number of documents
- */
-export function compileFrontmatterSchema(
-  schema: object,
-  mode: ValidationMode = 'strict',
-): CompiledFrontmatterSchema {
-  // In permissive mode, clone schema and set additionalProperties: true
-  const effectiveSchema = mode === 'permissive' ? makeSchemaPermissive(schema) : schema;
-
-  // Use the shared Ajv factory so the internal validator and any adopter
-  // consuming `createAjvWithUriFormats` see identical format behavior.
-  // Permissive options match how VAT validates user-supplied schemas:
-  // - strict: false so non-strict schemas compile (older JSON Schema drafts).
-  // - allErrors: true so we report all issues, not just the first.
-  // - allowUnionTypes: true for draft-2019-09+ union type support.
-  // The effective schema (not the original) picks the build — permissive mode
-  // clones it, and the clone must be compiled by the same dialect it declares.
-  const ajv = createAjvWithUriFormats(effectiveSchema, {
-    strict: false,
-    allErrors: true,
-    allowUnionTypes: true,
-  });
-
-  return { schema, mode, validate: ajv.compile(effectiveSchema) };
-}
 
 /**
  * Validate frontmatter against an already-compiled schema.
@@ -82,7 +29,7 @@ export function compileFrontmatterSchema(
  * for callers that validate many documents against one schema.
  *
  * @param frontmatter - Parsed frontmatter object (or undefined if no frontmatter)
- * @param compiled - Result of {@link compileFrontmatterSchema}
+ * @param compiled - From `loadSchema` or `compileSchema`
  * @param resourcePath - File path for error reporting
  * @param schemaPath - Path to schema file (for error context)
  * @param projectRoot - Project root for computing relative issue locations
@@ -90,31 +37,31 @@ export function compileFrontmatterSchema(
  */
 export function validateCompiledFrontmatter(
   frontmatter: Record<string, unknown> | undefined,
-  compiled: CompiledFrontmatterSchema,
+  compiled: CompiledSchema,
   resourcePath: string,
   schemaPath?: string,
   projectRoot?: string,
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  const { schema, mode, validate } = compiled;
+  const { validate } = compiled;
+  const { mode } = compiled.options;
 
-  // Case 1: No frontmatter present
+  // Case 1: No frontmatter present. Whether the schema accepts that is the
+  // compiled validator's call on an empty object: a `required` reached through a
+  // root `$ref` or an `allOf` counts as much as one written at the root. The
+  // message is the validator's own words: a `required` inside `anyOf` is one
+  // choice among several, not a demand for every name.
   if (!frontmatter) {
-    // Check if schema requires any fields
-    const schemaRequires = (schema as { required?: string[] }).required;
-    if (schemaRequires && schemaRequires.length > 0) {
-      // Build context message with schema path and validation mode
-      const schemaContext = schemaPath ? ` (schema: ${schemaPath}, mode: ${mode})` : '';
-      const requiredFields = schemaRequires.join(', ');
-
-      issues.push(
-        createRegistryIssue(
-          'FRONTMATTER_MISSING',
-          `No frontmatter found in file. Schema requires: ${requiredFields}${schemaContext}`,
-          { location: issueLocation(resourcePath, locationRoot(projectRoot)), line: 1 },
-        ),
-      );
-    }
+    if (validate({}) || !validate.errors) return issues;
+    const said = [...new Set(validate.errors.map((error) => error.message ?? error.keyword))];
+    const demand = `Schema rejects an empty document: ${said.join('; ')}`;
+    const schemaContext = schemaPath ? ` (schema: ${schemaPath}, mode: ${mode})` : '';
+    issues.push(
+      createRegistryIssue('FRONTMATTER_MISSING', `No frontmatter found in file. ${demand}${schemaContext}`, {
+        location: issueLocation(resourcePath, locationRoot(projectRoot)),
+        line: 1,
+      }),
+    );
     return issues;
   }
 
@@ -142,16 +89,22 @@ export function validateCompiledFrontmatter(
 /**
  * Validate frontmatter against a JSON Schema, compiling the schema on the spot.
  *
- * One-shot convenience over {@link compileFrontmatterSchema} +
+ * One-shot convenience over `compileSchema` +
  * {@link validateCompiledFrontmatter}. **Do not call this in a loop over
  * documents sharing a schema** — that recompiles the schema per document. Use
  * the two-step form there instead.
  *
  * Behavior:
- * - Missing frontmatter: Error only if schema has required fields
- * - Extra fields: Allowed by default (unless schema sets additionalProperties: false)
- * - Type mismatches: Always reported as errors
- * - Permissive mode: Ignores additionalProperties: false (allows schema layering)
+ * - Missing frontmatter: an error when the compiled schema rejects an empty
+ *   object (a `required` reached through a `$ref` or an `allOf` counts), in the
+ *   validator's own words
+ * - Extra fields: allowed unless the schema closes the object
+ *   (`additionalProperties: false`)
+ * - Type mismatches: always reported as errors
+ * - Permissive mode (schema layering): every object schema at the root and
+ *   under `properties`, `allOf`, `anyOf`, `oneOf` and `items` admits properties
+ *   it does not name; a schema-valued `additionalProperties` still applies
+ *   (`schema-permissive.ts`)
  *
  * @param frontmatter - Parsed frontmatter object (or undefined if no frontmatter)
  * @param schema - JSON Schema object
@@ -187,7 +140,7 @@ export function validateFrontmatter(
 ): ValidationIssue[] {
   return validateCompiledFrontmatter(
     frontmatter,
-    compileFrontmatterSchema(schema, mode),
+    compileSchema(schema, { mode, strictSchema: false }),
     resourcePath,
     schemaPath,
     projectRoot,
@@ -264,94 +217,4 @@ function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
   }
 
   return current;
-}
-
-/**
- * Clone schema and recursively set additionalProperties: true
- *
- * Used in permissive mode to allow extra fields for schema layering.
- * Handles nested objects and properties recursively.
- *
- * @param schema - Original JSON Schema
- * @returns Cloned schema with additionalProperties: true
- */
-function makeSchemaPermissive(schema: object): object {
-  // Deep clone to avoid mutating original
-  const cloned = structuredClone(schema) as Record<string, unknown>;
-
-  // Recursively process schema to set additionalProperties: true
-  processSchemaRecursively(cloned);
-
-  return cloned;
-}
-
-/**
- * Recursively process schema object to set additionalProperties: true
- *
- * @param obj - Schema object or nested schema fragment
- */
-function processSchemaRecursively(obj: Record<string, unknown>): void {
-  // eslint-disable-next-line sonarjs/different-types-comparison -- defensive re-check of a recursive walk whose callers pass raw JSON Schema nodes
-  if (typeof obj !== 'object' || obj === null) {
-    return;
-  }
-
-  // Set additionalProperties: true if this is an object schema
-  const typeValue = obj['type'];
-  const isObjectType = typeValue === 'object';
-  const hasProperties = 'properties' in obj;
-
-  if (isObjectType || hasProperties) {
-    obj['additionalProperties'] = true;
-  }
-
-  // Recurse into properties
-  processSchemaProperties(obj);
-
-  // Recurse into nested schemas (allOf, anyOf, oneOf, items)
-  processNestedSchemas(obj);
-}
-
-/**
- * Process properties field of a schema
- *
- * @param obj - Schema object
- */
-function processSchemaProperties(obj: Record<string, unknown>): void {
-  if (obj['properties'] === undefined || typeof obj['properties'] !== 'object') {
-    return;
-  }
-
-  const properties = obj['properties'] as Record<string, unknown>;
-  for (const value of Object.values(properties)) {
-    if (typeof value === 'object' && value !== null) {
-      processSchemaRecursively(value as Record<string, unknown>);
-    }
-  }
-}
-
-/**
- * Process nested schema keywords (allOf, anyOf, oneOf, items)
- *
- * @param obj - Schema object
- */
-function processNestedSchemas(obj: Record<string, unknown>): void {
-  const nestedKeys = ['allOf', 'anyOf', 'oneOf', 'items'];
-
-  for (const key of nestedKeys) {
-    const value = obj[key];
-    if (value === undefined) {
-      continue;
-    }
-
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (typeof item === 'object' && item !== null) {
-          processSchemaRecursively(item as Record<string, unknown>);
-        }
-      }
-    } else if (typeof value === 'object' && value !== null) {
-      processSchemaRecursively(value as Record<string, unknown>);
-    }
-  }
 }

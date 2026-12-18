@@ -8,7 +8,8 @@ The resources package supports per-collection frontmatter validation, allowing y
 - Group markdown files into collections (guides, documentation, skills, etc.)
 - Define frontmatter schemas per collection
 - Validate frontmatter fields, types, and patterns
-- Choose strict or permissive validation modes
+- Choose strict or permissive validation modes (default: permissive)
+- Split a schema across files with `$ref`
 
 **Real-world example**: This toolkit uses collections to validate its own documentation, guides, and package READMEs.
 
@@ -124,6 +125,8 @@ vat resources validate
 
 ## Validation Modes
 
+A collection that sets no `mode` validates in `permissive` mode.
+
 ### Strict Mode (`mode: strict`)
 
 **Behavior**: Only fields defined in schema are allowed. Extra fields cause validation errors.
@@ -143,7 +146,13 @@ error: Frontmatter validation failed for '(root)'. Additional property 'custom_f
 
 **Use when**: You want flexibility for team-specific metadata while enforcing minimum requirements.
 
-**Schema requirement**: Omit `"additionalProperties"` or set to `true`
+**Schema requirement**: none. In every file of the `$ref` closure, permissive mode gives every
+object schema (`"type": "object"`, or one with `properties`) `"additionalProperties": true`: at the
+root of the file and under `properties`, `allOf`, `anyOf`, `oneOf` and `items`. A schema-valued
+`additionalProperties` or `unevaluatedProperties` is a constraint, not a closure: it is kept, and
+the object schemas inside it are opened the same way. Nothing else is walked: an object schema under
+`$defs`/`definitions`, `not`, `if`/`then`/`else`, `patternProperties` or the other keywords is left
+as written, and `"unevaluatedProperties": false` is left as written too.
 
 **Example**: Documentation with required title/description, but teams can add custom fields:
 
@@ -414,6 +423,7 @@ resources:
       validation:
         frontmatterSchema: <path>     # Optional: Path to JSON Schema file (omit to skip frontmatter validation)
         mode: <strict|permissive>     # Optional: Default is 'permissive'
+        strictSchema: <boolean>       # Optional: An unknown keyword or format is an error (Ajv strictSchema). Default is false
 ```
 
 ### Include/Exclude Matching
@@ -446,6 +456,110 @@ resources:
 ```
 
 Use bare specifiers when your schemas live in a published npm package and you don't want consumers hardcoding the package's internal `dist/` layout. Resolution failures (package not installed, subpath not exported) surface as `FRONTMATTER_SCHEMA_ERROR`.
+
+### Cross-file `$ref`
+
+A schema may `$ref` other schema files. VAT loads the schema and every file its `$ref`s name, and
+every file those name, until nothing new loads; only then does it check the names every file is
+known by and compile the whole set with Ajv, once. The result never depends on the order keys are
+written in:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "title": { "$ref": "./common.json#/$defs/title" },
+    "owner": { "$ref": "@acme/schemas/person.json" }
+  }
+}
+```
+
+- **A `$ref` to another file is found from the folder of the file that wrote it**, by the `$ref`'s
+  own text: first as a path relative to that folder, then, if no file is there, as an npm package
+  path from that folder. The folder is where the file really is: a schema reached through a package
+  (`@acme/schemas/person.json` mapped by `exports` onto `dist/person.json`) finds its own relative
+  `$ref`s beside `dist/person.json`. **A path wins over a package:** in JSON Schema `schemas/s.json`
+  is relative, so it is first looked for as a file, and only if none exists is it tried as a package.
+  (The configured `frontmatterSchema` itself keeps the config convention: package first.)
+- **An `$id` names a schema; it never locates a file.** A file whose top-level `$id` is
+  `https://acme.example/person.json`, or a relative `frontmatter.schema.json`, still finds its
+  relative `$ref`s beside itself, so a published schema package whose files carry `https` `$id`s and
+  `$ref` each other by relative path works offline, and two files in different folders with
+  relative `$id`s each reach their own neighbour.
+- **An `$id` that points a `$ref` into another folder is refused.** Every JSON Schema tool resolves a
+  `$ref` against the `$id` in effect, so a nested `$id` such as `"sub/s.json"` (or a relative
+  top-level one such as `"nested/s.json"`) makes them read `sub/x.json` for `"$ref": "x.json"`, while
+  VAT finds `x.json` beside the file. Rather than pick one silently, VAT refuses, naming both paths and
+  the `$id`: remove the `$id`, or write the path from the file's folder. An `$id` that is not a file
+  path (`https://...`) points nowhere on disk, so it is never refused for this.
+- **Two files never share one name.** Two files that both declare one `$id`; a nested `$id` in one
+  file (anywhere, an unknown keyword such as `x-sample` included) that names another file of the
+  closure; or a relative `$ref` that resolves to a name something else holds while its path from the
+  file that wrote it names another file (two files whose `https` `$id`s sit in one URI folder, each
+  with its own `common.json`): each is refused, naming both.
+- A relative `$ref` whose path names no file resolves only to a schema an `$id` in the closure
+  declares (`"$ref": "embedded.json"` to a `$defs` entry with `"$id": "embedded.json"`); otherwise it
+  is refused.
+- An npm bare specifier resolves through Node module resolution, honouring the package's `exports`
+  map. One that resolves to a network or device path is refused unread.
+- Percent-encoding in the path is decoded (`./my%20title.json` names `my title.json`). A ref whose
+  path encodes a separator inside one segment (`%2F`, `%5C`), or that carries a `?query`, names no
+  file and is refused.
+- A `$ref` whose text is a network or device path (`//host/share/s.json`, `\\host\share`,
+  `\\?\...`) is refused without being opened on every platform, whether it is the configured schema
+  or a `$ref` in it. A symlink's own text is read under the host's rules before it is followed: on
+  Windows a link to a share is refused; on macOS and Linux a link to `//host/share` is the local path
+  `/host/share`. An absolute local link is followed.
+- An absolute `$ref` to a meta-schema Ajv already holds (`http://json-schema.org/draft-07/schema#`)
+  resolves.
+- An absolute `$ref` (`https://...`, `urn:...`) resolves only to a schema a file of the closure
+  declares under that name, a file some `$ref` reached by path, wherever that `$ref` is written.
+  Otherwise it is refused: it names no file, and VAT never fetches.
+- Cycles are fine, and every file is read once, however many routes reach it (two specifiers, a
+  path and a package, a case variant on a case-insensitive disk).
+- Every `$ref` a loaded file holds is followed, whether or not the root uses it: one inside an
+  unreferenced `$defs` entry or under an unknown keyword is loaded too, so one that names no file is
+  refused. A property *named* `default` or `enum` is a schema and is followed; a `$ref` inside
+  `default`, `enum`, `const` or `examples` data is data, never followed.
+- A closure that does not compile (an unknown keyword under `strictSchema`, a `pattern` that is no
+  regular expression) is refused naming the file that holds the fault.
+- `$anchor`, `$dynamicRef`/`$dynamicAnchor` (draft 2020-12) and JSON Pointers into a referenced
+  file work as Ajv implements them.
+- A schema file must be JSON (`.json`) or YAML (`.yaml`, `.yml`); a UTF-8 BOM is fine, and a boolean
+  schema file (`true` / `false`) is accepted. Any other extension is refused: for the file
+  `vat resources validate --frontmatter-schema` names, exit 2 with `USAGE_INVALID`; for a `$ref` in
+  its closure, exit 2 with `INPUT_UNREADABLE`, like any other `$ref` that does not load.
+
+A `$ref` that does not resolve, a file that cannot be read, a file that does not parse, and a closure
+that loads but does not compile (a `$ref` to a fragment its file lacks, one `$id` declared by two
+files, a malformed keyword) are each a `FRONTMATTER_SCHEMA_ERROR` on every file in the collection,
+naming the `$ref` as written and the file that holds it, relative to the project (a path outside the
+project, such as a hoisted package, is shown as `.../<file name>`). `vat resources validate
+--frontmatter-schema` refuses each of these with exit 2 before it crawls: `USAGE_INVALID` when the
+file the flag names is not there or is neither JSON nor YAML, `INPUT_UNREADABLE` for everything
+else. `vat doctor` loads and compiles the whole `$ref` closure of every
+collection schema under that collection's `mode` and `strictSchema`, not only the root file. The same
+loader serves `vat resources validate --frontmatter-schema` and `vat build`'s frontmatter link
+rewriting, and the frontmatter link check walks `format: uri-reference` fields defined in any file of
+the closure. `permissive` mode applies to every file in the closure.
+
+Every file in the closure is compiled by the Ajv build the root schema's `$schema` selects, so keep
+one draft across the set: a referenced file declaring a `$schema` that build does not hold is refused,
+naming the draft the root uses and the one the file declares.
+
+A document with no frontmatter is checked against the compiled schema as an empty object, so a root
+that is only a `$ref` (or an `allOf` of one) whose target requires fields reports
+`FRONTMATTER_MISSING`.
+
+### Ajv strict mode (`strictSchema`)
+
+`validation.strictSchema: true` compiles the collection's schemas under Ajv's `strictSchema` option:
+an unknown `format` (for example a typo such as `"format": "dat"`) or an unknown keyword then becomes
+a `FRONTMATTER_SCHEMA_ERROR` instead of being ignored. Ajv's other strict checks (`strictTypes`,
+`strictRequired` and the rest) stay off, so `properties` without `"type": "object"`, or a `required`
+name with no property for it, still compiles. The default, `false`, accepts schemas written for
+older drafts and lenient tools. This is the only Ajv option a collection sets: custom keywords and
+custom formats are code, not config.
 
 ## Troubleshooting
 

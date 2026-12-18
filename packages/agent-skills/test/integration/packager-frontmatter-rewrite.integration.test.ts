@@ -7,10 +7,11 @@ import { packageInPlace } from '../test-helpers.js';
 
 import { buildExampleSkill } from './packager-test-helpers.js';
 
+// `parent_spec` is defined in a second file: the rewriter must follow the `$ref`.
 const SCHEMA = {
   type: 'object',
   properties: {
-    parent_spec: { type: 'string', format: 'uri-reference' },
+    parent_spec: { $ref: './defs.json#/$defs/SpecRef' },
     'adrs-cited': {
       type: 'array',
       items: { type: 'string', format: 'uri-reference' },
@@ -50,6 +51,10 @@ describe('packager rewrites frontmatter URI-refs with body parity (Gap 3)', () =
     writeFileSync(
       safePath.join(projectRoot, 'schemas', 'spec.schema.json'),
       JSON.stringify(SCHEMA, null, 2),
+    );
+    writeFileSync(
+      safePath.join(projectRoot, 'schemas', 'defs.json'),
+      JSON.stringify({ $defs: { SpecRef: { type: 'string', format: 'uri-reference' } } }),
     );
     writeFileSync(
       safePath.join(projectRoot, 'skills', 'example', 'SKILL.md'),
@@ -138,6 +143,7 @@ describe('packager reports a collection schema it could not load', () => {
   it.each([
     ['is missing', undefined],
     ['is not JSON', '{ not json'],
+    ['refs a fragment its file lacks', JSON.stringify({ type: 'object', properties: { name: { $ref: '#/$defs/nope' } } })],
   ])('carries a FRONTMATTER_SCHEMA_ERROR issue naming the schema when it %s', async (_case, content) => {
     const projectRoot = writeProjectWithSchema(content);
     const skillPath = safePath.join(projectRoot, 'skills', 'example', 'SKILL.md');
@@ -151,6 +157,7 @@ describe('packager reports a collection schema it could not load', () => {
     expect(schemaIssues).toHaveLength(1);
     expect(schemaIssues[0]?.message).toContain('schemas/spec.schema.json');
     expect(schemaIssues[0]?.message).toContain('"specs"');
+    expect(schemaIssues[0]?.message).not.toContain("could not be loaded: schema '");
     rmSync(projectRoot, { recursive: true, force: true });
   });
 });

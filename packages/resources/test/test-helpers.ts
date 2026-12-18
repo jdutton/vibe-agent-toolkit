@@ -70,6 +70,22 @@ export function writeFileIn(rootDir: string, relativePath: string, contents: str
 }
 
 /**
+ * Write each `relativePath → schema` under `rootDir`: an object or boolean is
+ * JSON-encoded, a string is written as is (so a test can plant YAML, a BOM, or
+ * text that does not parse).
+ */
+export function writeSchemaFiles(rootDir: string, files: Readonly<Record<string, object | boolean | string>>): void {
+  for (const [relativePath, content] of Object.entries(files)) {
+    writeFileIn(rootDir, relativePath, typeof content === 'string' ? content : JSON.stringify(content));
+  }
+}
+
+/** An object schema whose `title` property is the given `$ref`, with `extra` keywords beside it. */
+export function titleRefSchema(ref: string, extra: object = {}): object {
+  return { type: 'object', properties: { title: { $ref: ref } }, ...extra };
+}
+
+/**
  * Initialize a git repository in the specified directory.
  * Required for tests that use git commands (git check-ignore, git ls-files).
  *
@@ -746,62 +762,6 @@ export async function createSchemaFile(
     JSON.stringify(schema),
     'utf-8'
   );
-}
-
-/**
- * Common schema definitions for tests
- */
-export const TestSchemas = {
-  /**
-   * Base schema requiring title field
-   */
-  base: {
-    type: 'object',
-    required: ['title'],
-    properties: {
-      title: { type: 'string' },
-    },
-    additionalProperties: false,
-  },
-
-  /**
-   * Enhanced schema requiring category field
-   */
-  enhanced: {
-    type: 'object',
-    required: ['category'],
-    properties: {
-      category: { type: 'string' },
-    },
-    additionalProperties: false,
-  },
-
-  /**
-   * Schema requiring both title and description
-   */
-  titleAndDescription: {
-    type: 'object',
-    required: ['title', 'description'],
-    properties: {
-      title: { type: 'string' },
-      description: { type: 'string' },
-    },
-  },
-};
-
-/**
- * Assert that first schema result has validation errors
- *
- * @param results - Schema validation results
- * @param expectFn - expect function from test
- */
-export function expectFirstSchemaHasErrors(
-  results: Array<{ valid?: boolean; errors?: unknown[] }>,
-  expectFn: (_: unknown) => Assertion<unknown>,
-): void {
-  expectFn(results[0]?.valid).toBe(false);
-  expectFn(results[0]?.errors).toBeDefined();
-  expectFn(results[0]?.errors?.length).toBeGreaterThan(0);
 }
 
 /**

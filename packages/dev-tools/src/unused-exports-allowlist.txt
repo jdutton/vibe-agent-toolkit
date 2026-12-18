@@ -348,9 +348,7 @@ packages/resources/src/types.ts expandPattern dead
 packages/resources/src/types.ts expandPatterns dead
 packages/resources/src/types.ts FrontmatterExternalUrl dead
 packages/resources/src/types.ts FrontmatterLinkValidationResult dead
-packages/resources/src/types.ts getAllSchemaErrors dead
 packages/resources/src/types.ts getResourceAbsolutePath dead
-packages/resources/src/types.ts hasSchemaErrors dead
 packages/resources/src/types.ts Heading test-only
 packages/resources/src/types.ts isGlobPattern dead
 packages/resources/src/types.ts isJsonSchema dead
@@ -366,7 +364,6 @@ packages/resources/src/types.ts Resource dead
 packages/resources/src/types.ts ResourceRegistryOptions dead
 packages/resources/src/types.ts ResourceType dead
 packages/resources/src/types.ts validateFrontmatterLinks dead
-packages/resources/src/types.ts validateFrontmatterMultiSchema dead
 packages/resources/src/types.ts validateLink test-only
 packages/resources/src/types.ts ValidateLinkOptions test-only
 packages/resources/src/types.ts ValidateOptions dead
