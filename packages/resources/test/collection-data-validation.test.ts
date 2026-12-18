@@ -16,23 +16,28 @@ import {
   type ClaimedPath,
   type ClaimExtraction,
   type ClaimVerdict,
+  type ClaimVerdicts,
+  COMPUTED_VERDICTS,
   createClaimVerdicts,
   renderClaimVerdict,
-  type RowSetVerdict,
   type UnadmittedClaimedPath,
   type UnvalidatedReason,
   validateClaimedData,
   validateRowSet,
+  type VerdictSource,
   type VerdictsFor,
 } from '../src/collection-data-validation.js';
 import type { DataClaim } from '../src/projection/data-claims.js';
-import { PAIR_FAILURE_WORDS } from '../src/projection/data-stage.js';
+import { PAIR_FAILURE_WORDS } from '../src/projection/pair-failure-codes.js';
 import type { DataRouting } from '../src/projection/router.js';
-import { type RowSetId, rowSetIdOf, rowSetIdText } from '../src/projection/row-set-id.js';
+import { type RowSetId, rowSetIdOf } from '../src/projection/row-set-id.js';
+import { runStoredReads } from '../src/projection/stored-reads.js';
 import { type CompiledSchema, compileSchema, type LoadedSchema, tryLoadSchema } from '../src/schema-loader.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
+import { storedVerdictSource } from '../src/stored-data-verdicts.js';
 import { testContentKey } from '../src/testing.js';
 
+import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
 import { rowsOf } from './helpers/data-rows.js';
 
@@ -65,17 +70,29 @@ function fakeExtract(answers: Readonly<Record<string, ClaimExtraction>>): {
   };
 }
 
-/** A verdict seam that records the row set ids it is asked about, then answers as the real one does. */
-function recordingVerdicts(): { readonly asked: unknown[]; readonly verdictsFor: VerdictsFor } {
+/** A verdict source that records the row set ids it is planned and asked about, then answers as the real seam does. */
+function recordingSource(): { readonly planned: unknown[]; readonly asked: unknown[]; readonly source: VerdictSource } {
+  const planned: unknown[] = [];
   const asked: unknown[] = [];
+  const verdictsFor: VerdictsFor = (rowSetId, compiled, loadRows) => {
+    asked.push(rowSetId);
+    return validateRowSet(rowSetId, compiled, loadRows);
+  };
   return {
+    planned,
     asked,
-    verdictsFor: (rowSetId, compiled, loadRows) => {
-      asked.push(rowSetId);
-      return validateRowSet(rowSetId, compiled, loadRows);
+    source: {
+      open: (pairs) => {
+        planned.push(...pairs.map(({ rowSetId }) => rowSetId));
+        return Promise.resolve(verdictsFor);
+      },
+      settle: () => Promise.resolve(),
     },
   };
 }
+
+/** Each path as a claimed file planned against the one compiled schema. */
+const plannedFor = (paths: readonly string[]) => paths.map((path) => ({ file: claimed(path), compiled: COMPILED }));
 
 /** The row set id a claimed file at `path` is extracted as. */
 const rowSetOf = (path: string, variant: DataVariant = 'json') => rowSetIdOf(testContentKey('none', path), 'data', variant);
@@ -200,15 +217,17 @@ const idOfPath = (path: string): RowSetId => {
 describe('createClaimVerdicts and renderClaimVerdict: the decision table', () => {
   const routing = claimingRouting({ data: { exclude: ['config/x.json'] } });
   let calls: string[];
+  let planned: unknown[];
   let asked: unknown[];
   let verdicts: Map<string, ClaimVerdict>;
 
   beforeAll(async () => {
     const fake = fakeExtract(ANSWERS);
-    const recording = recordingVerdicts();
+    const recording = recordingSource();
     calls = fake.calls;
+    planned = recording.planned;
     asked = recording.asked;
-    const verdictOf = createClaimVerdicts({ routing, extract: fake.extract, verdictsFor: recording.verdictsFor });
+    const verdictOf = await createClaimVerdicts({ routing, extract: fake.extract, source: recording.source }).open(plannedFor(VERDICT_CALL_PATHS));
     verdicts = new Map();
     for (const path of VERDICT_CALL_PATHS) verdicts.set(path, await verdictOf(claimed(path), COMPILED));
   });
@@ -248,7 +267,8 @@ describe('createClaimVerdicts and renderClaimVerdict: the decision table', () =>
     expect(calls).toEqual(ROUTED_PATHS);
   });
 
-  it('asks the verdict seam about every routed file, by row set id, and nothing routing sends away', () => {
+  it('plans and asks the verdict seam about every routed file, by row set id, and nothing routing sends away', () => {
+    expect(planned).toEqual(ROUTED_PATHS.map(idOfPath));
     expect(asked).toEqual(ROUTED_PATHS.map(idOfPath));
   });
 
@@ -321,21 +341,53 @@ describe('createClaimVerdicts: seams and counts', () => {
   it('rejects, naming the path, when routing answers unrouted for a claimed file', async () => {
     const routing: DataRouting = { ...claimingRouting(), claims: { declared: ['cfg'], claimsOf: () => [CLAIM] } };
     const fake = fakeExtract({});
-    const verdictOf = createClaimVerdicts({ routing, extract: fake.extract, verdictsFor: validateRowSet });
-    await expect(verdictOf(claimed('node_modules/x.json'), COMPILED)).rejects.toThrow('node_modules/x.json');
+    const verdicts = createClaimVerdicts({ routing, extract: fake.extract, source: COMPUTED_VERDICTS });
+    await expect(verdicts.open([{ file: claimed('node_modules/x.json'), compiled: COMPILED }])).rejects.toThrow('node_modules/x.json');
     expect(fake.calls).toEqual([]);
   });
 
   it('extracts a file once across its claims, and counts a verdict per claim', async () => {
     const other: DataClaim = { collection: 'other', dataSchema: 't.json', validation: { dataSchema: 't.json' } };
     const fake = fakeExtract(ANSWERS);
-    const verdictOf = createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, verdictsFor: validateRowSet });
     const file = claimed('config/ok.json', [CLAIM, other]);
+    const verdictOf = await createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, source: COMPUTED_VERDICTS }).open([{ file, compiled: COMPILED }]);
     await verdictOf(file, COMPILED);
     await verdictOf(file, COMPILED);
     expect(fake.calls).toEqual(['config/ok.json']);
     expect(readWorkCounters()['dataSchema.extracted']).toBe(1);
     expect(readWorkCounters()['dataSchema.validated']).toBe(2);
+  });
+
+  /** A claimed file at `path` holding the same bytes as every other file this makes: one row set. */
+  const sameBytes = (path: string, claims: readonly DataClaim[] = [CLAIM]): ClaimedFile => ({ ...claimed(path, claims), contentKey: testContentKey('none', 'shared') });
+
+  it('computes each (row set, schema set) pair once across claims and paths, with the store off', async () => {
+    const other: DataClaim = { collection: 'other', dataSchema: 't.json', validation: { dataSchema: 't.json' } };
+    const fake = fakeExtract(ANSWERS);
+    const [first, second] = [sameBytes('config/ok.json', [CLAIM, other]), sameBytes('config/repeat.json')];
+    const verdictOf = await createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, source: COMPUTED_VERDICTS })
+      .open([first, first, second].map((file) => ({ file, compiled: COMPILED })));
+    const verdicts = await Promise.all([verdictOf(first, COMPILED), verdictOf(first, COMPILED), verdictOf(second, COMPILED)]);
+    expect(new Set(verdicts.map((verdict) => JSON.stringify(verdict))).size).toBe(1);
+    expect(fake.calls).toEqual(['config/ok.json']);
+    expect([readWorkCounters()['dataSchema.verdicts.computed'], readWorkCounters()['dataSchema.validated']]).toEqual([1, 3]);
+  });
+
+  it.each([
+    ['off', (): VerdictSource => COMPUTED_VERDICTS],
+    ['on', (): VerdictSource => storedVerdictSource(runStoredReads().of(new FakeFactStore(WIDE_STORE_BUDGETS)))],
+  ])('never hands one path\'s run refusal to another path holding the same bytes, store %s', async (_, sourceOf) => {
+    const fake = fakeExtract(ANSWERS);
+    const [refused, admitted] = [sameBytes('config/lost.json'), sameBytes('config/ok.json')];
+    const verdictOf = await createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, source: sourceOf() })
+      .open([refused, admitted].map((file) => ({ file, compiled: COMPILED })));
+    // Asked together: the second path's ask meets the first's in flight.
+    const [lost, ok] = await Promise.all([verdictOf(refused, COMPILED), verdictOf(admitted, COMPILED)]);
+    expect(lost).toMatchObject({ kind: 'unvalidated', reason: { kind: 'refused', code: 'PARSE_WORKER_DIED' } });
+    expect(ok).toEqual({ kind: 'checked', documents: 1, errors: [] });
+    expect(fake.calls).toEqual(['config/lost.json', 'config/ok.json']);
+    // Neither served nor computed: the run refused it.
+    expect(readWorkCounters()['dataSchema.verdicts.computed']).toBe(1);
   });
 });
 
@@ -354,22 +406,28 @@ describe('validateClaimedData', () => {
   });
 
   /** The real claim pipeline over the fake answers. */
-  const verdictOver = (answers: Readonly<Record<string, ClaimExtraction>> = ANSWERS) =>
-    createClaimVerdicts({ routing: claimingRouting(), extract: fakeExtract(answers).extract, verdictsFor: validateRowSet });
+  const verdictOver = (answers: Readonly<Record<string, ClaimExtraction>> = ANSWERS): ClaimVerdicts =>
+    createClaimVerdicts({ routing: claimingRouting(), extract: fakeExtract(answers).extract, source: COMPUTED_VERDICTS });
 
   it('tryLoadSchema answers a load failure as a value', () => {
     expect(failedLoad.ok).toBe(false);
   });
 
-  it('renders one DATA_SCHEMA_ERROR per claimed file when the schema fails to load, never asking for a verdict', async () => {
+  it('renders one DATA_SCHEMA_ERROR per claimed file when the schema fails to load, never opening the verdicts', async () => {
     let asked = 0;
     const issues = await validateClaimedData({
       files: [claimed('config/ok.json'), claimed('config/arr.json')],
       unadmitted: [],
       declared: ['cfg'],
-      verdictOf: async () => {
-        asked += 1;
-        return { kind: 'checked', documents: 1, errors: [] };
+      verdicts: {
+        open: () => {
+          asked += 1;
+          return Promise.reject(new Error('opened'));
+        },
+        settle: () => {
+          asked += 1;
+          return Promise.resolve();
+        },
       },
       schemaFor: () => failedLoad,
       inert: 'report',
@@ -392,7 +450,7 @@ describe('validateClaimedData', () => {
       files: [claimed('config/arr.json')],
       unadmitted: [],
       declared: ['cfg', 'unused'],
-      verdictOf: verdictOver(),
+      verdicts: verdictOver(),
       schemaFor: () => LOADED,
       inert,
       baseDir: BASE_DIR,
@@ -415,7 +473,7 @@ describe('validateClaimedData', () => {
       files: [claimed('config/arr.json', [other])],
       unadmitted: [path],
       declared: ['cfg', 'other'],
-      verdictOf: verdictOver(),
+      verdicts: verdictOver(),
       schemaFor: () => LOADED,
       inert: 'report',
       baseDir: BASE_DIR,
@@ -444,7 +502,7 @@ describe('validateClaimedData', () => {
       files: paths.map((path) => claimed(path)),
       unadmitted: [],
       declared: ['cfg'],
-      verdictOf: createClaimVerdicts({ routing: claimingRouting(), extract, verdictsFor: validateRowSet }),
+      verdicts: createClaimVerdicts({ routing: claimingRouting(), extract, source: COMPUTED_VERDICTS }),
       schemaFor: () => LOADED,
       inert: 'report',
       baseDir: BASE_DIR,
@@ -458,7 +516,7 @@ describe('validateClaimedData', () => {
       files: [],
       unadmitted: [],
       declared: [],
-      verdictOf: verdictOver({}),
+      verdicts: verdictOver({}),
       schemaFor: () => LOADED,
       inert: 'report',
       baseDir: BASE_DIR,
@@ -469,14 +527,14 @@ describe('validateClaimedData', () => {
   });
 });
 
-/** Every path's rendered findings under `verdictsFor`, in path order, and the paths extracted. */
-async function findingsOver(paths: readonly string[], verdictsFor: VerdictsFor): Promise<{ issues: ValidationIssue[]; extracted: string[] }> {
+/** Every path's rendered findings from `source`, in path order, and the paths extracted. */
+async function findingsOver(paths: readonly string[], source: VerdictSource): Promise<{ issues: ValidationIssue[]; extracted: string[] }> {
   const fake = fakeExtract(ANSWERS);
   const issues = await validateClaimedData({
     files: paths.map((path) => claimed(path)),
     unadmitted: [],
     declared: ['cfg'],
-    verdictOf: createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, verdictsFor }),
+    verdicts: createClaimVerdicts({ routing: claimingRouting(), extract: fake.extract, source }),
     schemaFor: () => ({ ok: true, compiled: COMPILED }),
     inert: 'skip',
     baseDir: BASE_DIR,
@@ -484,26 +542,15 @@ async function findingsOver(paths: readonly string[], verdictsFor: VerdictsFor):
   return { issues, extracted: fake.calls };
 }
 
-describe('the verdict seam: wrappable by a store of verdicts', () => {
-  it('a seam answering from a stand-in cache gives the same findings and never loads a row; a run refusal is never stored', async () => {
-    const cache = new Map<string, RowSetVerdict>();
-    const filling: VerdictsFor = async (rowSetId, compiled, loadRows) => {
-      const verdict = await validateRowSet(rowSetId, compiled, loadRows);
-      cache.set(rowSetIdText(rowSetId), verdict);
-      return verdict;
-    };
-    const computed = await findingsOver(ROUTED_PATHS, filling);
-    const cacheable = [...CHECKED_PATHS, ...ROW_SET_REFUSALS.map(({ path }) => path)];
-    const byText = (left: string, right: string): number => left.localeCompare(right);
-    expect([...cache.keys()].toSorted(byText)).toEqual(cacheable.map((path) => rowSetIdText(idOfPath(path))).toSorted(byText));
+describe('the verdict seam: wrapped by the store of verdicts', () => {
+  it('serves every verdict the bytes decided with the same findings, loading no row; a run refusal is never stored', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const computed = await findingsOver(ROUTED_PATHS, storedVerdictSource(runStoredReads().of(store)));
+    expect(computed.issues).toEqual((await findingsOver(ROUTED_PATHS, COMPUTED_VERDICTS)).issues);
 
-    const fromCache: VerdictsFor = (rowSetId) => {
-      const verdict = cache.get(rowSetIdText(rowSetId));
-      return verdict === undefined ? Promise.reject(new Error('not in the stand-in cache')) : Promise.resolve(verdict);
-    };
-    const served = await findingsOver(cacheable, fromCache);
-    expect(served.extracted).toEqual([]);
-    expect(served.issues).toEqual(computed.issues.filter(({ location }) => location !== undefined && cacheable.includes(location)));
+    const served = await findingsOver(ROUTED_PATHS, storedVerdictSource(runStoredReads().of(store)));
+    expect(served.issues).toEqual(computed.issues);
+    expect(served.extracted).toEqual(RUN_REFUSALS.map(({ path }) => path));
     expect(served.issues.length).toBeGreaterThan(ROW_SET_REFUSALS.length);
   });
 });

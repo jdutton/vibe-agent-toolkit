@@ -45,10 +45,11 @@ import {
   type ClaimExtraction,
   type UnadmittedClaimedPath,
   type UnadmittedReason,
-  type ClaimVerdictOf,
+  type ClaimVerdicts,
+  COMPUTED_VERDICTS,
   createClaimVerdicts,
   validateClaimedData,
-  validateRowSet,
+  type VerdictSource,
 } from './collection-data-validation.js';
 import { compileCollectionMembership } from './collection-matcher.js';
 import { type ContentKey, type KeyedContent, NO_PARSER_KIND, type ParserKind, readContentWithKey } from './content-key.js';
@@ -71,8 +72,9 @@ import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
 import { isDeclinedSymlinkCode } from './projection/contributors/filesystem-extent.js';
 import { declinedLinkApplies, type PopulationUnreadablePolicy } from './projection/crawl-source.js';
 import { dataClaimsFor, dataClaimSpecFor, type DataClaims, isClaimablePath, NO_DATA_CLAIMS_SPEC } from './projection/data-claims.js';
-import { extractOne, failureDecidedBy } from './projection/data-stage.js';
+import { extractOne } from './projection/data-stage.js';
 import { contentRoute } from './projection/document-facts.js';
+import { isBytesDecided } from './projection/pair-failure-codes.js';
 import { parseFailedEntry, parseFailedMessage } from './projection/parse-failure.js';
 import {
   claimedMemberFilter,
@@ -109,6 +111,7 @@ import type { CollectionValidation, ProjectConfig } from './schemas/project-conf
 import type { RealizationConditionRow } from './schemas/projection-resources.js';
 import type { HeadingNode, ResourceLink, ResourceMetadata } from './schemas/resource-metadata.js';
 import type { ValidationResult } from './schemas/validation-result.js';
+import { storedVerdictSource } from './stored-data-verdicts.js';
 import { locationRoot, matchesGlobPattern, resolveLocalHref } from './utils.js';
 
 /**
@@ -476,6 +479,11 @@ interface AdmissionRoute {
   read<K extends ParserKind>(absolutePath: string, parserKind: K): Promise<KeyedContent<K>>;
   /** Run one admission batch on a dispatcher. */
   withDispatcher<T>(work: (dispatcher: ParseDispatcher) => Promise<T>): Promise<T>;
+  /**
+   * Where a validation's data-schema verdicts come from: computed, or served from and filed in the
+   * run's one store when the run holds one. Asked only by a validation with a claimed file.
+   */
+  verdictSource(): Promise<VerdictSource>;
 }
 
 /** The route of a registry of its own — see {@link AdmissionRoute}. */
@@ -498,6 +506,7 @@ function directAdmission(dispatcherFor: () => ParseDispatcher): AdmissionRoute {
         await dispatcher.shutdown();
       }
     },
+    verdictSource: () => Promise.resolve(COMPUTED_VERDICTS),
   };
 }
 
@@ -513,6 +522,10 @@ function runAdmission(population: RunPopulation): AdmissionRoute {
       return keyed as KeyedContent<typeof parserKind>;
     },
     withDispatcher: (work) => work(population.dispatcher),
+    verdictSource: async () => {
+      const reads = await population.storeReads();
+      return reads === undefined ? COMPUTED_VERDICTS : storedVerdictSource(reads);
+    },
   };
 }
 
@@ -614,9 +627,11 @@ function hasUnparseableFrontmatter(resource: ResourceMetadata): boolean {
   return resource.frontmatterError !== undefined;
 }
 
-/** The verdict seam of a run with no claimed file: nothing asks it, so a call is a defect. */
-const NO_CLAIMED_FILE_VERDICTS: ClaimVerdictOf = (file) =>
-  Promise.reject(new Error(`'${file.relativePath}' asked for a data-schema verdict in a run that claimed no file`));
+/** The verdicts of a run with no claimed file: nothing opens them, so an open is a defect. */
+const NO_CLAIMED_FILE_VERDICTS: ClaimVerdicts = {
+  open: () => Promise.reject(new Error('a validation that claimed no file opened its data-schema verdicts')),
+  settle: () => Promise.resolve(),
+};
 
 /**
  * Extract one claimed data file's documents and nodes through the data stage's own extraction
@@ -625,7 +640,7 @@ const NO_CLAIMED_FILE_VERDICTS: ClaimVerdictOf = (file) =>
  * the file (a git member keyed by its object ID, as the data stage keys it), its size refusal the
  * one the admission met; bytes that no longer key to the recorded key are refused
  * `BLOB_CONTENT_CHANGED`. Only the failure's state, code, position and whether the bytes or the run
- * decided it ({@link failureDecidedBy}) are kept: the stage's prose can quote the file. Exported for
+ * decided it ({@link isBytesDecided}) are kept: the stage's prose can quote the file. Exported for
  * its unit test, which pins that wiring.
  */
 export async function extractClaimedFile(
@@ -637,7 +652,10 @@ export async function extractClaimedFile(
   const outcome = await extractOne(rowSetId, file.absolutePath, content, extractor);
   if ('failure' in outcome) {
     const { state, code, at, fault, cause } = outcome.failure;
-    return { failure: { state, code, ...(at !== undefined && { at }), ...(fault !== undefined && { fault }), cause, decidedBy: failureDecidedBy(outcome.failure) } };
+    const placed = at === undefined ? {} : { at };
+    // A bytes cause is the bytes' only as a defect with no fault (the rule beside `CAUSE_DECIDED_BY`); any other shape is the run's, never stored.
+    if (isBytesDecided(cause) && state === 'defective' && fault === undefined) return { failure: { decidedBy: 'bytes', state, code, ...placed, cause } };
+    return { failure: { decidedBy: 'run', state, code, ...placed, ...(fault !== undefined && { fault }), cause } };
   }
   const { dataDocuments = [], dataNodes = [], dataConditions = [] } = outcome.rows.tables;
   return { rows: { documents: dataDocuments, nodes: dataNodes, conditions: dataConditions } };
@@ -2256,11 +2274,11 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       if (claimed !== undefined) files.push({ ...claimed, contentKey: resource.contentKey });
     }
     const unadmitted = this.#unadmittedClaimedPaths(claimedPath);
-    const validateWith = (verdictOf: ClaimVerdictOf): Promise<ValidationIssue[]> => validateClaimedData({
+    const validateWith = (verdicts: ClaimVerdicts): Promise<ValidationIssue[]> => validateClaimedData({
       files,
       unadmitted,
       declared,
-      verdictOf,
+      verdicts,
       schemaFor: (claim) => this.collectionSchema(claim.dataSchema, claim.validation),
       inert: this.#claimScope === 'whole' ? 'report' : 'skip',
       baseDir,
@@ -2270,11 +2288,11 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     const routing = this.#routing();
     // The admission route's one reader: a run's content cache, or a registry of its own's read.
     const content = contentSourceOver((absolutePath, parserKind) => this.#admission.read(absolutePath, parserKind));
-    return this.#admission.withDispatcher((dispatcher) =>
+    return this.#admission.withDispatcher(async (dispatcher) =>
       validateWith(createClaimVerdicts({
         routing,
         extract: (file, rowSetId) => extractClaimedFile(file, rowSetId, content, dispatcher),
-        verdictsFor: validateRowSet,
+        source: await this.#admission.verdictSource(),
       })),
     );
   }

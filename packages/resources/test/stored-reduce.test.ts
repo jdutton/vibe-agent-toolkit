@@ -34,6 +34,7 @@ import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { __resetReduceOutcomesDumpForTest, installReduceOutcomesDump, writeReduceOutcomesDump } from '../src/projection/reduce-outcomes-dump.js';
 import { dataRoutingFor } from '../src/projection/router.js';
 import type { ReduceCandidate, ReduceSubjectId, ReduceWrite } from '../src/projection/store.js';
+import { reduceKeyOf } from '../src/projection/stored-reduce.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { ReduceOutcomesDumpSchema } from '../src/schemas/reduce-outcomes.js';
@@ -178,13 +179,21 @@ class KeyAlteringStore extends FakeFactStore {
   }
 }
 
+/** A store that, once told to, files every document of both steps as text no strict schema reads back. */
+class DocumentCorruptingStore extends FakeFactStore {
+  corrupting = false;
+  override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
+    return super.writeReduces(this.corrupting ? writes.map((write) => ({ ...write, document: '{' })) : writes, held);
+  }
+}
+
 /** A store that rewrites each filed tsconfig document's keys in reverse order, and each resolve answer's anchor to match. */
 class ReorderingStore extends FakeFactStore {
   override writeReduces(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean> {
     const reordered = (text: string): string => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text) as Record<string, unknown>).reverse()));
     const anchors = new Map(writes.filter((write) => write.reduce === 'tsconfig').map((write) => [callsDigest(write.document), callsDigest(reordered(write.document))] as const));
     // The resolve answers are filed as if made over the reordered documents, so each carries the key of its own calls.
-    const rekeyed = (write: ReduceWrite): ReduceWrite => ({ ...write, key: callsDigest(JSON.stringify([write.reduce, write.subject, callsDigest(write.calls)])) });
+    const rekeyed = (write: ReduceWrite): ReduceWrite => ({ ...write, key: reduceKeyOf(write, write.calls) });
     return super.writeReduces(writes.map((write) => (write.reduce === 'tsconfig'
       ? { ...write, document: reordered(write.document) }
       : rekeyed({ ...write, anchor: anchors.get(write.anchor) ?? write.anchor, calls: [...anchors].reduce((calls, [from, to]) => calls.replaceAll(from, to), write.calls) }))), held);
@@ -522,6 +531,23 @@ describe('a stored candidate', () => {
     expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('changed');
     const cold = await run(project());
     expect(rowsOf(warm.result)).toStrictEqual(rowsOf(cold.result));
+  });
+});
+
+describe('a stored candidate that does not read back', () => {
+  // Red seen: the recomputed answer carries the corrupt candidate's key, so its write only re-stamped
+  // the corrupt one, and every later run recomputed.
+  it('is replaced by the recomputed answer, which the run after serves', async () => {
+    const store = new DocumentCorruptingStore(WIDE_STORE_BUDGETS);
+    store.corrupting = true;
+    await run(project(), { store });
+    store.corrupting = false;
+    const replacing = await run(project(), { store });
+    expect(outcomeOf(replacing.result, 'tsconfig', 'tsconfig.json')).toBe('changed');
+    expect(outcomeOf(replacing.result, 'tsResolve', 'tsconfig.json')).toBe('changed');
+    const after = await run(project(), { store });
+    expect(outcomeOf(after.result, 'tsconfig', 'tsconfig.json')).toBe('served');
+    expect(outcomeOf(after.result, 'tsResolve', 'tsconfig.json')).toBe('served');
   });
 });
 

@@ -2,13 +2,14 @@
  * Validate reassembled data documents against a compiled schema, into structured errors that each
  * carry the line of the node they are about.
  *
- * An error keeps Ajv's structural fields only (`keyword`, `instancePath`, `params`, `propertyName`)
- * plus the document index and the line: no Ajv `message` prose and no value from the file, so it can
- * be stored as it stands. A message is rendered from `keyword` and `params` when it is reported.
+ * An error keeps Ajv's structural fields only (`keyword`, `instancePath`, `propertyName`, and of
+ * `params` only those its message renders, `renderedParams`) plus the document index and the line:
+ * no Ajv `message` prose and no param the message does not read, so it can be stored as it stands. A
+ * message is rendered from `keyword` and `params` when it is reported.
  */
 
 import type { DataDocumentValue } from './projection/data-reassembly.js';
-import type { SchemaErrorLike } from './schema-error-message.js';
+import { renderedParams, type SchemaErrorLike } from './schema-error-message.js';
 import type { CompiledSchema } from './schema-loader.js';
 import { encodeJsonPointerSegment } from './utils.js';
 
@@ -41,7 +42,7 @@ export function validateDataDocuments(documents: readonly DataDocumentValue[], c
         doc: document.doc,
         keyword: error.keyword,
         instancePath: error.instancePath,
-        params: { ...error.params },
+        params: renderedParams(error.keyword, error.params),
         ...(error.propertyName === undefined ? {} : { propertyName: error.propertyName }),
         line: lineOfError(document, error),
       });

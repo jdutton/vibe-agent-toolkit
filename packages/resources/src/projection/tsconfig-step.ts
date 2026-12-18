@@ -557,6 +557,7 @@ class RootStep {
       reduce: 'tsconfig',
       kinds: TSCONFIG_KINDS,
       reads,
+      unreadable: this.#stage.unreadable,
       subjects: batch.map((subject) => ({ reduce: 'tsconfig', subject, anchor: this.#identities.get(subject) ?? '' })),
       answers: this.#answersOf(limits),
       document: TsconfigDocumentSchema,

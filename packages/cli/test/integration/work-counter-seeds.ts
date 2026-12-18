@@ -48,6 +48,7 @@ import { NO_GIT_MEMBERS,
   ProjectConfigSchema,
   parseRoutingFor,
   type ParsePoolPolicy,
+  type PopulationCache,
   type Projection,
   readContentWithKey,
   ResourceRegistry,
@@ -1075,28 +1076,37 @@ interface ClaimingSeedSpec {
   readonly matchersCompiled: number;
   /** What validating moves beyond rereading the files: extractions and verdicts. */
   readonly verdicts?: Partial<Record<WorkCounter, number>>;
+  /**
+   * The store the act's run holds, opened in `prepare`, or none; with one, `prepare` runs the act
+   * once unmeasured first when `warm`, so the measured run is served what that one filed, and
+   * `population` is what the store-holding crawl moves in place of the store-off crawl's counts.
+   */
+  readonly store?: { readonly warm: boolean; readonly population: Partial<Record<WorkCounter, number>> };
+  /** The schema the collections declare, in place of {@link SEED_DATA_SCHEMA}'s, and the findings it makes per data file. */
+  readonly schema?: { readonly text: string; readonly findingsPerFile: number };
 }
 
 /**
- * Crawl `root` whole in a run of its own with no store, admitting every claimed file, and, when
- * `validate`, validate the crawled registry: the seed's data files satisfy the schema, so the
- * validation reports no data-schema finding.
+ * Crawl `root` whole in a run of its own, admitting every claimed file, and, when `validate`,
+ * validate the crawled registry: the seed's data files satisfy {@link SEED_DATA_SCHEMA}, so the
+ * validation reports no data-schema finding, or the seed's own schema's findings.
  *
  * @param root - The tree
- * @param config - The project config declaring `collections`
- * @param collections - The project's collections
- * @param validate - Whether to validate the crawled registry too
+ * @param config - The project config declaring the spec's collections
+ * @param spec - The seed's collections, act and schema
+ * @param cache - The store the run holds, or none
  * @returns Nothing to report
  */
-function crawlClaimed(root: string, config: ProjectConfig, collections: Readonly<Record<string, CollectionConfig>>, validate: boolean): Promise<ActResult> {
+function crawlClaimed(root: string, config: ProjectConfig, spec: ClaimingSeedSpec, cache: PopulationCache | undefined): Promise<ActResult> {
+  const { collections, validate } = spec;
   return withRunPopulation({
     root,
     outputs: [],
     membersOf: NO_GIT_MEMBERS,
     gitTracker: new GitTracker(root),
-    cacheOf: () => Promise.resolve(undefined),
+    cacheOf: () => Promise.resolve(cache),
     questionCacheOf: () => Promise.resolve(undefined),
-    holdsStore: false,
+    holdsStore: cache !== undefined,
     collectionsFor: () => Promise.resolve(collections),
     onHomeSettled: IGNORE_HOME_SETTLEMENT,
   }, async (population) => {
@@ -1104,10 +1114,26 @@ function crawlClaimed(root: string, config: ProjectConfig, collections: Readonly
     await registry.crawl({ baseDir: root, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', populationSource: population.source, dataClaims: 'project' });
     if (validate) {
       const { issues } = await registry.validate({ skipGitIgnoreCheck: true });
-      expect(issues.filter((issue) => issue.code.startsWith('DATA_SCHEMA_'))).toEqual([]);
+      const findings = issues.filter((issue) => issue.code.startsWith('DATA_SCHEMA_'));
+      expect(findings).toHaveLength((spec.schema?.findingsPerFile ?? 0) * spec.dataFiles.length);
     }
     return undefined;
   });
+}
+
+/**
+ * What a claiming seed's crawl reads and keys, from the files it writes: with no store, each claimed
+ * data file; with a store, cold, every member (the schema file too), since the crawl derives the
+ * extent through the store; warm, nothing, the extent served whole.
+ *
+ * @param spec - The seed
+ * @param files - Every file the seed writes, by path
+ * @returns The files read and keyed, and their bytes
+ */
+function keyedByCrawl(spec: ClaimingSeedSpec, files: Readonly<Record<string, string>>): { readonly files: number; readonly bytes: number } {
+  if (spec.store?.warm === true) return { files: 0, bytes: 0 };
+  const read = spec.store === undefined ? spec.dataFiles : Object.keys(files);
+  return { files: read.length, bytes: read.reduce((total, path) => total + Buffer.byteLength(files[path] ?? '', 'utf8'), 0) };
 }
 
 /**
@@ -1122,11 +1148,11 @@ function crawlClaimed(root: string, config: ProjectConfig, collections: Readonly
  */
 function claimingSeed(spec: ClaimingSeedSpec): Seed {
   const { label, dataFiles, collections, validate } = spec;
-  const files: Record<string, string> = { [SEED_DATA_SCHEMA.path]: SEED_DATA_SCHEMA.text };
+  const files: Record<string, string> = { [SEED_DATA_SCHEMA.path]: spec.schema?.text ?? SEED_DATA_SCHEMA.text };
   for (const file of dataFiles) files[file] = claimedDataText(label, file);
-  const bytes = dataFiles.reduce((total, file) => total + Buffer.byteLength(claimedDataText(label, file), 'utf8'), 0);
+  const keyed = keyedByCrawl(spec, files);
   return {
-    prepare: (scope) => {
+    prepare: async (scope) => {
       // The temp directory private to the seed first, so every cache below it starts empty.
       const tmp = scratchTmpdirEnv('vat-work-seed-tmp-');
       tmp.enter();
@@ -1142,7 +1168,12 @@ function claimingSeed(spec: ClaimingSeedSpec): Seed {
       // the first directory this process already asked about, a count set by which seed ran first.
       expect(gitFindRoot(root)).toBeNull();
       const config = ProjectConfigSchema.parse({ resources: { collections } });
-      return () => crawlClaimed(root, config, collections, validate);
+      const cache: PopulationCache | undefined = spec.store === undefined
+        ? undefined
+        : { store: storeOf(scope), treeHash: 'seed-tree', treeUnchanged: () => true };
+      const act = () => crawlClaimed(root, config, spec, cache);
+      if (spec.store?.warm === true) await act();
+      return act;
     },
     delta: {
       'registry.built': 1,
@@ -1152,13 +1183,29 @@ function claimingSeed(spec: ClaimingSeedSpec): Seed {
       'collection.matchers.compiled': spec.matchersCompiled,
       'fs.stat': dataFiles.length,
       'fs.lstat': CLAIMED_FILE_LSTATS * dataFiles.length + (validate ? SCHEMA_LSTATS : 0),
-      'content.read': dataFiles.length,
-      'content.hashed': dataFiles.length,
-      'content.hashedBytes': bytes,
+      ...(validate ? { 'schema.files.read': 1 } : {}),
+      'content.read': keyed.files,
+      'content.hashed': keyed.files,
+      'content.hashedBytes': keyed.bytes,
       ...spec.verdicts,
+      ...spec.store?.population,
     },
   };
 }
+
+/**
+ * Two data files one collection claims, validated with no store: each file extracted, checked and
+ * its one verdict computed once, and the one schema file read once. Filed under every counter it
+ * pins, so its act runs once.
+ */
+const VALIDATED_SEED: Seed = claimingSeed({
+  label: 'validated-claims-seed',
+  dataFiles: ['data/a.json', 'data/b.json'],
+  collections: { data: claimingCollection('data') },
+  validate: true,
+  matchersCompiled: 4,
+  verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2, 'dataSchema.verdicts.computed': 2 },
+});
 
 export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // A cold population: the one document, a git member, read once from git and
@@ -1520,23 +1567,94 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   'dataSchema.claimed': claimingSeed({ label: 'claimed-seed', dataFiles: ['data/a.json', 'data/b.json'], collections: { data: claimingCollection('data') }, validate: false, matchersCompiled: 4 }),
   // The same tree validated: each of the two claimed files extracted once and checked once. The
   // validation asks the registry's claim decider the crawl already built: no matcher compiles again.
-  'dataSchema.extracted': claimingSeed({
-    label: 'extracted-seed',
-    dataFiles: ['data/a.json', 'data/b.json'],
-    collections: { data: claimingCollection('data') },
-    validate: true,
-    matchersCompiled: 4,
-    verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2 },
-  }),
-  // One data file two collections claim, validated: extracted once however many claims ask, and a
-  // verdict computed for each claim. Each of the two collections' matchers compiles as above.
+  'dataSchema.extracted': VALIDATED_SEED,
+  // One data file two collections claim under one schema, validated: extracted once however many
+  // claims ask, and one verdict computed for the one (row set, schema set) pair. Each of the two
+  // collections' matchers compiles as above.
   'dataSchema.validated': claimingSeed({
     label: 'validated-seed',
     dataFiles: ['data/a.json'],
     collections: { first: claimingCollection('data'), second: claimingCollection('data') },
     validate: true,
     matchersCompiled: 2 * 4,
-    verdicts: { 'dataSchema.extracted': 1, 'dataSchema.validated': 2 },
+    verdicts: { 'dataSchema.extracted': 1, 'dataSchema.validated': 2, 'dataSchema.verdicts.computed': 1 },
+  }),
+  // The same act: with no store, every claim's verdict computed.
+  'dataSchema.verdicts.computed': VALIDATED_SEED,
+  // The same act: validating reads the one schema file the collections declare, once per run.
+  'schema.files.read': VALIDATED_SEED,
+  // The same tree in a run holding a store, cold: each verdict computed and filed.
+  'dataSchema.verdicts.written': claimingSeed({
+    label: 'written-seed',
+    dataFiles: ['data/a.json', 'data/b.json'],
+    collections: { data: claimingCollection('data') },
+    validate: true,
+    matchersCompiled: 4,
+    // The store-holding crawl derives the extent through the store: every member read and keyed
+    // (`keyedByCrawl`); the extent and the verdicts written; git asked once for the tree; one
+    // claim-decider build fewer than the store-off crawl.
+    store: {
+      warm: false,
+      population: {
+        'collection.matchers.compiled': 3,
+        'fs.lstat': 19,
+        'git.calls': 1,
+        'store.reads.blob': 1,
+        'store.reads.extent': 2,
+        'store.writes.persistent': 2,
+        'store.rows.written.persistent': 27,
+      },
+    },
+    verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2, 'dataSchema.verdicts.computed': 2, 'dataSchema.verdicts.written': 2 },
+  }),
+  // Again, after a run filed both: each verdict served, no file extracted.
+  'dataSchema.verdicts.served': claimingSeed({
+    label: 'served-seed',
+    dataFiles: ['data/a.json', 'data/b.json'],
+    collections: { data: claimingCollection('data') },
+    validate: true,
+    matchersCompiled: 4,
+    // The extent served whole: no file read, keyed (`keyedByCrawl`) or extracted; the claimed files
+    // statted for their realization; git asked once for the tree.
+    store: {
+      warm: true,
+      population: {
+        'collection.matchers.compiled': 3,
+        'extent.derived': 0,
+        'extent.served': 1,
+        'fs.lstat': 6,
+        'fs.stat': 4,
+        'git.calls': 1,
+        'store.reads.blob': 1,
+        'store.reads.extent': 1,
+        'store.rows.decoded.persistent': 11,
+      },
+    },
+    verdicts: { 'dataSchema.validated': 2, 'dataSchema.verdicts.served': 2 },
+  }),
+  // A schema whose error carries a number JSON cannot hold (`1e400` reads as Infinity), in a run
+  // holding a store: the verdict is computed and never filed. The crawl moves what the written
+  // seed's does, for one data file and this schema.
+  'dataSchema.verdicts.unstorable': claimingSeed({
+    label: 'unstorable-seed',
+    dataFiles: ['data/a.json'],
+    collections: { data: claimingCollection('data') },
+    validate: true,
+    matchersCompiled: 4,
+    schema: { text: '{"const": 1e400}\n', findingsPerFile: 1 },
+    store: {
+      warm: false,
+      population: {
+        'collection.matchers.compiled': 3,
+        'fs.lstat': 14,
+        'git.calls': 1,
+        'store.reads.blob': 1,
+        'store.reads.extent': 2,
+        'store.writes.persistent': 2,
+        'store.rows.written.persistent': 22,
+      },
+    },
+    verdicts: { 'dataSchema.extracted': 1, 'dataSchema.validated': 1, 'dataSchema.verdicts.computed': 1, 'dataSchema.verdicts.unstorable': 1 },
   }),
 };
 

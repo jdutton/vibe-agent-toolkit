@@ -77,8 +77,21 @@
  *
  * Synchronous on purpose: schema files are few and small, and `vat doctor` and
  * the packager are synchronous.
+ *
+ * ## The set digest
+ *
+ * A compiled closure carries {@link CompiledSchema.schemaSetDigest}: the compile
+ * options; for every file read, its location relative to the root's real folder
+ * and the digest of the text read ({@link SchemaFile.bytesDigest}); and for every
+ * `$ref` located by path, the referrer, the ref text and the file it reached. A
+ * stored verdict is keyed by it, so an edit to any file of the closure misses, as
+ * does a `$ref` that now reaches another file (a link retargeted, a package's
+ * `exports` remapped), and a schema folder moved whole, or a root named by another
+ * spelling, does not.
+ * Each file read is counted (`schema.files.read`).
  */
 
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -86,6 +99,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   ASSET_REFERENCE_UNREADABLE_CODE,
   ASSET_REFERENCE_UNRESOLVED_CODE,
+  compareCodeUnits,
+  countWork,
   fsFaultOf,
   isLinkChainRefusedError,
   isUnresolvableLinkError,
@@ -193,6 +208,19 @@ export interface SchemaFile {
   readonly shown: string;
   /** The parsed schema, as written. */
   readonly schema: SchemaBody;
+  /** SHA-256 of the text the loader parsed it from; of its JSON for a schema held in memory. */
+  readonly bytesDigest: string;
+}
+
+/** A schema as one read gave it: the parsed body and the digest of the text it was parsed from. */
+interface ReadSchema {
+  readonly schema: SchemaBody;
+  readonly bytesDigest: string;
+}
+
+/** SHA-256 of `text`, hex. */
+function textDigest(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
 /** A schema node a `$ref` resolved to, with the base in effect at it. */
@@ -244,6 +272,15 @@ export interface CompiledSchema {
   readonly options: SchemaCompileOptions;
   /** Ajv validator for the effective (mode-adjusted) root schema. */
   readonly validate: ValidateFunction;
+  /**
+   * SHA-256 over the options, the root's location, every file of the closure (its location relative
+   * to the root's real folder and its {@link SchemaFile.bytesDigest}) and every `$ref` located by
+   * path (referrer location, ref text, resolved location): equal exactly when the same options
+   * compile the same files from the same root, laid out and linked alike, wherever the folder sits.
+   * No absolute path is in it, except a file on another Windows drive than the root's, whose
+   * relative location is its absolute path (it costs sharing across checkouts, never a wrong verdict).
+   */
+  readonly schemaSetDigest: string;
 }
 
 /**
@@ -561,7 +598,7 @@ class SchemaReader {
    * parsed by the extension it was named by. A message about the root names no
    * file: the root's message already names it.
    */
-  readSchema(path: string, real: string, site: RefSite): SchemaBody {
+  readSchema(path: string, real: string, site: RefSite): ReadSchema {
     const at = { ...site, path };
     const file = site.referrer === undefined ? '' : `${this.shown(path)} `;
     const parse = SCHEMA_PARSERS.get(extname(path).toLowerCase());
@@ -581,6 +618,7 @@ class SchemaReader {
       }
       throw this.fail('unreadable', at, `cannot be read: ${messageOf(error)}`, error);
     }
+    countWork('schema.files.read', 1);
 
     let parsed: unknown;
     try {
@@ -589,7 +627,7 @@ class SchemaReader {
       throw this.fail('invalid', at, `${file}does not parse: ${messageOf(error)}`, error);
     }
     if (typeof parsed === 'boolean' || (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed))) {
-      return parsed;
+      return { schema: parsed, bytesDigest: textDigest(text) };
     }
     throw this.fail('invalid', at, `${file}must hold a schema object or boolean`);
   }
@@ -713,7 +751,8 @@ class ClosureCompile extends SchemaReader {
   enterMemory(schema: SchemaBody, key: string): LoadingFile {
     const shown = 'in-memory schema';
     const declared = declaredId(schema) === undefined ? undefined : key;
-    const file = { uri: undefined, path: undefined, real: undefined, shown, schema, effective: this.effective(schema), idKey: declared };
+    const bytesDigest = textDigest(JSON.stringify(schema));
+    const file = { uri: undefined, path: undefined, real: undefined, shown, schema, bytesDigest, effective: this.effective(schema), idKey: declared };
     return this.enter({ ...file, site: { ref: shown, referrer: undefined } }, key);
   }
 
@@ -722,10 +761,10 @@ class ClosureCompile extends SchemaReader {
    * the same file. `root` is the root as {@link loadSchema} already read it, so
    * one read both picks the Ajv build and enters the closure.
    */
-  admit(located: Located, site: RefSite, root?: { readonly schema: SchemaBody; readonly shown: string }): LoadingFile {
+  admit(located: Located, site: RefSite, root?: ReadSchema & { readonly shown: string }): LoadingFile {
     const known = this.byRealPath.get(located.real);
     if (known !== undefined) return known;
-    const schema = root?.schema ?? this.readSchema(located.path, located.real, site);
+    const { schema, bytesDigest } = root ?? this.readSchema(located.path, located.real, site);
     const shown = root?.shown;
     const uri = ajvKey(this.uri, pathToFileURL(located.real).href);
     const id = declaredId(schema);
@@ -737,7 +776,7 @@ class ClosureCompile extends SchemaReader {
     const opened = this.effective(schema);
     const effective = relativeId && typeof opened === 'object' ? { ...opened, $id: idKey } : opened;
     const file = this.enter(
-      { uri, path: located.path, real: located.real, shown: shown ?? this.shown(located.path), schema, effective, idKey, site },
+      { uri, path: located.path, real: located.real, shown: shown ?? this.shown(located.path), schema, bytesDigest, effective, idKey, site },
       idKey ?? uri,
     );
     this.byRealPath.set(located.real, file);
@@ -1141,9 +1180,50 @@ class ClosureCompile extends SchemaReader {
 
   /** The compiled schema, its closure listing every file it loaded. */
   result(rootKey: string, validate: ValidateFunction): CompiledSchema {
-    const [root, ...referenced] = this.files.map(({ path, shown, schema }): SchemaFile => ({ path, shown, schema }));
+    const [root, ...referenced] = this.files.map(({ path, shown, schema, bytesDigest }): SchemaFile => ({ path, shown, schema, bytesDigest }));
     if (root === undefined) throw new Error('a compiled closure has a root');
-    return { closure: { root, referenced, refs: this.refs(rootKey) }, options: this.options, validate };
+    return { closure: { root, referenced, refs: this.refs(rootKey) }, options: this.options, validate, schemaSetDigest: this.setDigest() };
+  }
+
+  /**
+   * {@link CompiledSchema.schemaSetDigest}: the canonical serialization of the whole compile input.
+   * Locations are relative to the root's real folder (forward slashes; empty for a schema held in
+   * memory), so the digest holds no absolute path but a file on another Windows drive than the
+   * root's. What the load reads, and where each is held:
+   *
+   * - `mode` and `strictSchema`: fields of their own. They pick the permissive clone and Ajv's
+   *   `strictSchema`. Ajv's other options (`strict: false`, `allErrors`, `allowUnionTypes`, the
+   *   URI resolver, the formats) are this build's constants: the cache namespace (the VAT version)
+   *   holds them.
+   * - Which file is the root: a field of its own, its location. Two schemas that `$ref` each other
+   *   load the same files and edges from either; only the root tells them apart.
+   * - Each file read: its location and the digest of the text parsed (`bytesDigest`), as `nodes`.
+   *   The bytes hold the root's `$schema` (which picks the Ajv build), every `$id`, anchor and `$ref`
+   *   text, so every key and every `$ref` resolved by key (a fragment, an absolute URI, a relative
+   *   `$ref` no path locates, met by an `$id`) is decided by the nodes' bytes and locations.
+   * - Each `$ref` a path located: (referrer location, ref text, resolved location), as `edges`. The
+   *   resolution reads what is in no file of the closure: a link's target (`realpath`), the
+   *   relative-path-first then npm-package rule, a package's `package.json` `exports` and the
+   *   `node_modules` folders above the referrer; the resolved location records what it decided.
+   * - Need not be in it: the configured specifier and base directory (they decide only which file
+   *   is the root, held by its location, and how messages show paths, rendered at report time);
+   *   the extension a file was reached by, which picks JSON or YAML. Locations are real paths, so
+   *   that name is not held: a root reached through a `.yaml` link to a `.json` file (YAML parsed
+   *   it) digests as the `.json` file reached directly (JSON parsed it). It need not be: where both
+   *   parsers read a file they read it to the same value, and a file only one reads, such as a
+   *   repeated key, fails the other's load, never a verdict. The absence of a file at a path no `$ref` located (a file
+   *   appearing there turns the load into a key conflict, a failure); the home folder (messages
+   *   only).
+   */
+  private setDigest(): string {
+    const rootReal = this.files[0]?.real;
+    const folder = rootReal === undefined ? undefined : dirname(rootReal);
+    const locationOf = (real: string | undefined): string => (real === undefined || folder === undefined ? '' : safePath.relative(folder, real));
+    const nodes = this.files.map(({ real, bytesDigest }) => [locationOf(real), bytesDigest]);
+    const edges = this.byPath.map(({ writer, site, file }) => [locationOf(writer.real), site.ref, locationOf(file.real)]);
+    const sorted = (rows: string[][]): string[] => [...new Set(rows.map((row) => JSON.stringify(row)))].toSorted(compareCodeUnits);
+    const set = JSON.stringify({ mode: this.options.mode, strictSchema: this.options.strictSchema, root: locationOf(rootReal), nodes: sorted(nodes), edges: sorted(edges) });
+    return createHash('sha256').update(`vat-data-schema-set\0${set}`).digest('hex');
   }
 }
 
@@ -1163,9 +1243,9 @@ export function loadSchema(specifier: string, baseDir: string, options: SchemaCo
   reader.refuseNetworkText(specifier, rootSite);
   const path = reader.resolveAsset(specifier, baseDir, rootSite);
   const located: Located = { path, real: reader.requireFile(path, rootSite) };
-  const rootSchema = reader.readSchema(located.path, located.real, rootSite);
-  const compile = new ClosureCompile(baseDir, options, rootSchema);
-  const key = compile.admit(located, rootSite, { schema: rootSchema, shown: specifier }).uri ?? '';
+  const rootRead = reader.readSchema(located.path, located.real, rootSite);
+  const compile = new ClosureCompile(baseDir, options, rootRead.schema);
+  const key = compile.admit(located, rootSite, { ...rootRead, shown: specifier }).uri ?? '';
   return compile.result(key, compile.compile(key));
 }
 

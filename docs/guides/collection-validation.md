@@ -504,6 +504,12 @@ Which files exist to be claimed is the crawl's population, not the collection's:
   then evaluated) closes an object. To keep a data file's objects closed, set `mode: strict`.
 - Two collections may claim the same file; each checks it against its own schema.
 - `dataSchema` takes the same paths, bare specifiers and cross-file `$ref` as `frontmatterSchema`.
+- With the projection store on, a run files each file's verdict under the file's bytes and the schema's
+  bytes (the schema file and every file its `$ref`s reach), and a later run serves it without reading
+  the data file when git tracks it (an untracked file is still read to key its bytes). Each run still reads and compiles every declared schema. Editing a data file checks that
+  file again; editing any file of a schema, or changing which file a `$ref` reaches (a link retargeted,
+  a package's `exports` remapped), checks every file claimed under it again. The findings are
+  the same with the store off, on a first run and on a later one.
 
 ### When a claimed file has no value to check
 

@@ -874,7 +874,8 @@ and the config of both are in
   version).
   Built, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
   tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
-  their recorded calls (I0, per its soundness enforcer). 🎯 Target: an adopter map's row sets keyed by their
+  their recorded calls (I0, per its soundness enforcer). A claimed data file's `dataSchema` verdict is
+  stored in the same tier, keyed by its row set and the schema set's digest. 🎯 Target: an adopter map's row sets keyed by their
   [row-set identity](./fact-extractors.md#row-set-identity).
 
 ## Related

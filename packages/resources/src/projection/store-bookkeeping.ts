@@ -158,7 +158,8 @@ const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
  *   never a hash of them), against its own budget. Presence is read from it;
  *   one ledger per tier, so a large data corpus never evicts blob facts.
  * - `reduce_keys` is the reduce tier's ledger: one row per stored subject answer, under the digest
- *   of its recorded calls (`reduceKey`), with the subject and the anchor that narrow a lookup and
+ *   of its reduce, subject, anchor and recorded calls (`reduceKey`, `reduceKeyOf`), with the subject
+ *   and the anchor that narrow a lookup and
  *   the logical bytes of its rows, document and calls. `reduce_documents` holds the calls and the
  *   document apart from it.
  */

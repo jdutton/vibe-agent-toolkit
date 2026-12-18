@@ -7,7 +7,7 @@
  *
  * The rule under test (`FactStore.writeReduces`): a write files each answer's rows, document and
  * ledger row together; a key already in the ledger is the same answer, so it inserts nothing and is
- * re-stamped; every held key is re-stamped and never evicted by the write; the tier is then evicted
+ * re-stamped, unless the write replaces it; every held key is re-stamped and never evicted by the write; the tier is then evicted
  * past its budget, oldest subject first and whole.
  *
  * Every case names the mutant it was proved red with: a writer that breaks the one rule the case pins.
@@ -105,6 +105,7 @@ export function contractReduceWrite(key: string, subject: ReduceSubjectId, tag =
     calls: `calls-${tag}`,
     document: JSON.stringify({ path: subject.subject, tag }),
     rows: contractReduceRows(subject.subject, tag),
+    replace: false,
   };
 }
 
@@ -223,6 +224,22 @@ export const REDUCE_WRITER_CONTRACT: readonly ReduceWriterContractCase[] = [
         deepStrictEqual(tracked(await ledgerBytes()), [one.key, three.key], 'the re-stamped key was not newer than the one written after it');
       });
     },
+  },
+  {
+    name: 'a write that replaces a held key files its own rows and document in place of the held ones, measured anew',
+    mutant: 'read replace as a re-stamp, or keep the held rows beside the new ones',
+    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, ledgerBytes, storedBytes }) => {
+      const subject = contractReduceSubject(CONFIG_A);
+      await store.writeReduces([contractReduceWrite('key-a', subject, 'held')], []);
+      const replacement = { ...contractReduceWrite('key-a', subject, 'replacement-of-another-size'), replace: true };
+      await store.writeReduces([replacement], []);
+
+      const candidates = (await store.readReduces([subject], 8)).get(reduceSubjectText(subject));
+      deepStrictEqual(candidates, [{ key: 'key-a', calls: replacement.calls, document: replacement.document }], 'the held answer was not replaced');
+      const files = (await store.readReducedRows(['key-a'], FILES)).get('key-a');
+      deepStrictEqual(files, { [FILES]: replacement.rows[FILES] }, 'the held rows were kept beside the replacement');
+      deepStrictEqual(await ledgerBytes(), await storedBytes(), 'the ledger does not measure the replacement');
+    }),
   },
   {
     name: 'a lookup returns the newest candidates of its own subject and anchor, newest first, to the limit',

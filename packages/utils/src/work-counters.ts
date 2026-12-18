@@ -130,8 +130,10 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * `rootDependent.absoluteInWrite` split `recomputed.rootDependent` by its first reason and sum to it (the resolve step has no
  * `outsideQuestion`: its outside questions are answered by rule and decide nothing);
  * `callsValidated` the recorded calls re-checked against the tree before a stored subject served.
- * `reduce.restampFailed` counts a run that served every subject and whose write to re-stamp the served
- * keys failed: the run still answers, and the failure does not fail it.
+ * `reduce.restampFailed` counts each reduce write that filed nothing and whose re-stamp of the keys
+ * the run held did not land: the run still answers, and the failure does not fail it. A run writes
+ * once per filing (the data stage's, and each validation's data-schema verdicts), so one run can
+ * count it more than once.
  *
  * `checks.gate.rows.read` counts the tier rows the admission request reads for the checks overlap
  * gate, summed per member (resource-scanning-and-caching.md 3.7b).
@@ -148,6 +150,14 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * defective or refused; `rowSet.rows.decoded` the row-set rows decoded into JavaScript from the
  * store, head rows included. A copy counts in `hydration.rows.copied`, a repeat decode in
  * `store.rows.decoded.repeated`.
+ *
+ * `dataSchema.verdicts.*` counts the validate lane's data-schema verdicts, one per distinct (row
+ * set, schema set) pair asked, with the store on or off: `served` from the store, `computed` from
+ * the rows. A pair the run refused (a parse limit, a changed file, a dead worker) is neither: its
+ * refusal is no verdict. `written` counts the computed ones handed to the store to file, once the
+ * write resolved: writes requested, not rows inserted (a verdict another writer filed first is
+ * re-stamped and still counted); `unstorable` the computed ones never filed because their stored
+ * form would not read back equal. `schema.files.read` counts each schema file the loader read.
  */
 export const WORK_COUNTER_NAMES = [
   'store.rows.decoded.persistent',
@@ -230,6 +240,11 @@ export const WORK_COUNTER_NAMES = [
   'dataSchema.claimed',
   'dataSchema.extracted',
   'dataSchema.validated',
+  'dataSchema.verdicts.served',
+  'dataSchema.verdicts.computed',
+  'dataSchema.verdicts.written',
+  'dataSchema.verdicts.unstorable',
+  'schema.files.read',
 ] as const;
 
 /**

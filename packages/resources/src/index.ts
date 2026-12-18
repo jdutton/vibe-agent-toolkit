@@ -467,6 +467,7 @@ export {
   type ReduceName,
   type ReduceSubjectId,
   type ReduceWrite,
+  type StoredReduceName,
   type StoredReduceSpec,
   isProjectionStoreDirectoryName,
   projectionShapeDigest,
