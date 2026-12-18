@@ -663,13 +663,15 @@ Validate frontmatter against JSON Schema to enforce required fields and data typ
 
 ```typescript
 import {
-  compileFrontmatterSchema,
-  validateCompiledFrontmatter,
+  compileSchema,
   parseMarkdown,
+  validateCompiledFrontmatter,
 } from '@vibe-agent-toolkit/resources';
 
-// Compile once per (schema, mode); reuse across every document
-const compiled = compileFrontmatterSchema({
+// Compile once per (schema, mode); reuse across every document.
+// For a schema file (and every file its $refs reach), use
+// loadSchema('schemas/doc.json', projectRoot, { mode: 'permissive', strictSchema: false })
+const compiled = compileSchema({
   type: 'object',
   required: ['title', 'description'],
   properties: {
@@ -678,7 +680,7 @@ const compiled = compileFrontmatterSchema({
     category: { enum: ['guide', 'reference', 'tutorial', 'api'] },
     tags: { type: 'array', items: { type: 'string' } }
   }
-}, 'permissive');
+}, { mode: 'permissive', strictSchema: false });
 
 // Validate a document: issues are ValidationIssue[] with registry codes
 // (FRONTMATTER_MISSING, FRONTMATTER_SCHEMA_ERROR, ...); empty means valid

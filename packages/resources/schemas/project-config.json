@@ -562,7 +562,7 @@
                     "properties": {
                       "frontmatterSchema": {
                         "type": "string",
-                        "description": "Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json)"
+                        "description": "Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json). Cross-file $refs resolve relative to the file holding them, then as an npm package path; VAT never fetches a remote $ref."
                       },
                       "mode": {
                         "type": "string",
@@ -570,7 +570,11 @@
                           "strict",
                           "permissive"
                         ],
-                        "description": "Validation mode (default: strict)"
+                        "description": "Validation mode (default: permissive)"
+                      },
+                      "strictSchema": {
+                        "type": "boolean",
+                        "description": "Compile this collection's schemas with Ajv's strictSchema option, so an unknown keyword or format is a schema error (default: false)"
                       },
                       "checkUrlLinks": {
                         "type": "boolean",

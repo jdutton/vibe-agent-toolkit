@@ -9,20 +9,21 @@
 
 import { readFileSync } from 'node:fs';
 
-
+import {
+  collectionCompileOptions,
+  isSchemaLoadError,
+  loadSchema,
+  type CollectionValidation,
+  type SchemaLoadFailure,
+} from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type FindingsReport, type Gate, type OkReport, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import {
-  ASSET_REFERENCE_UNREADABLE_CODE,
-  ASSET_REFERENCE_UNRESOLVED_CODE,
   everywhere,
   findConfigFile,
   followedKindSync,
   fsFaultOf,
-  isFsFaultError,
   isPathAbsentError,
-  isVatError,
   pathPresent,
-  resolveAssetReference,
   safePath,
 } from '@vibe-agent-toolkit/utils';
 import {
@@ -341,68 +342,90 @@ export function checkConfigFile(): DoctorCheckResult {
   }
 }
 
+/** Each configured schema reference, sorted by whether its whole `$ref` closure loads. */
+interface SchemaFileCheck {
+  schemaFiles: string[];
+  missingSchemas: string[];
+  unreadableSchemas: string[];
+  invalidSchemas: string[];
+}
+
 /**
- * Check if schema files referenced in collections exist
+ * Load every collection schema, with every file its `$ref`s reach, through the
+ * one schema loader, and compile it as the collection's validation will.
  */
 function checkSchemaFiles(
-  collections: Record<string, { validation?: { frontmatterSchema?: string | undefined } | undefined }>,
+  collections: Record<string, { validation?: CollectionValidation | undefined }>,
   configDir: string
-): { schemaFiles: string[]; missingSchemas: string[]; unreadableSchemas: string[] } {
-  const schemaFiles: string[] = [];
-  const missingSchemas: string[] = [];
-  const unreadableSchemas: string[] = [];
+): SchemaFileCheck {
+  const check: SchemaFileCheck = { schemaFiles: [], missingSchemas: [], unreadableSchemas: [], invalidSchemas: [] };
 
   for (const collectionConfig of Object.values(collections)) {
-    const schemaPath = collectionConfig.validation?.frontmatterSchema;
-    if (schemaPath) {
-      schemaFiles.push(schemaPath);
-      const state = schemaFileState(schemaPath, configDir);
-      if (state === 'missing') missingSchemas.push(schemaPath);
-      if (state === 'unreadable') unreadableSchemas.push(schemaPath);
+    const validation = collectionConfig.validation;
+    const schemaPath = validation?.frontmatterSchema;
+    if (validation && schemaPath) {
+      check.schemaFiles.push(schemaPath);
+      const failure = schemaClosureFailure(validation, schemaPath, configDir);
+      if (failure !== undefined) failureList(check, failure.reason).push(failure.entry);
     }
   }
 
-  return { schemaFiles, missingSchemas, unreadableSchemas };
+  return check;
 }
 
-/** Whether one configured schema reference resolves to a file doctor can examine. */
-function schemaFileState(schemaPath: string, configDir: string): 'present' | 'missing' | 'unreadable' {
+/** The list a schema that failed for `reason` is reported in. */
+function failureList(check: SchemaFileCheck, reason: SchemaLoadFailure): string[] {
+  if (reason === 'unresolved') return check.missingSchemas;
+  if (reason === 'unreadable') return check.unreadableSchemas;
+  return check.invalidSchemas;
+}
+
+/**
+ * Why one configured schema's closure does not load, or undefined when it does.
+ *
+ * A bare specifier that names nothing installed, a file that is not there, or a
+ * `$ref` that names nothing is missing; a package Node cannot read, a file the
+ * OS refuses, or a network path (refused unopened) is unreadable; a file that
+ * does not parse, or a closure that does not compile under the collection's
+ * `mode` and `strictSchema`, is invalid. A failure in
+ * the closure rather than the root names the ref and its file after the
+ * reference. Any other throw is not about the schema and reaches the caller's
+ * own catch.
+ */
+function schemaClosureFailure(
+  validation: CollectionValidation,
+  schemaPath: string,
+  configDir: string,
+): { reason: SchemaLoadFailure; entry: string } | undefined {
   try {
-    const absoluteSchemaPath = resolveAssetReference(schemaPath, configDir);
-    return pathPresent(absoluteSchemaPath, { follow: configDir }, everywhere('source'), 'probe') ? 'present' : 'missing';
+    loadSchema(schemaPath, configDir, collectionCompileOptions(validation));
+    return undefined;
   } catch (error) {
-    // A bare specifier that names nothing installed is coded
-    // ASSET_REFERENCE_UNRESOLVED: a missingSchemas entry. One whose package
-    // is installed but unreadable (a malformed package.json) is not missing,
-    // and is listed apart — as is a schema the OS will not let doctor examine (or
-    // whose link chain names a network path). Any other throw reaches the caller's own catch.
-    if (isVatError(error, ASSET_REFERENCE_UNREADABLE_CODE)) return 'unreadable';
-    if (isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE)) return 'missing';
-    if (isFsFaultError(error)) return 'unreadable';
-    throw error;
+    if (!isSchemaLoadError(error)) throw error;
+    const entry = error.referrer === undefined && error.reason !== 'invalid' ? schemaPath : `${schemaPath} (${error.withinSchema})`;
+    return { reason: error.reason, entry };
   }
 }
 
-/** The failed config check for schema references that are missing, or whose package cannot be read. */
-function schemaProblemResult(
-  collectionCount: number,
-  referenced: number,
-  missingSchemas: string[],
-  unreadableSchemas: string[],
-): DoctorCheckResult {
+/** The failed config check for schema references that are missing, unreadable or invalid. */
+function schemaProblemResult(collectionCount: number, check: SchemaFileCheck): DoctorCheckResult {
+  const { schemaFiles, missingSchemas, unreadableSchemas, invalidSchemas } = check;
   const counts = [
     missingSchemas.length > 0 ? `${missingSchemas.length} missing` : undefined,
     unreadableSchemas.length > 0 ? `${unreadableSchemas.length} unreadable` : undefined,
+    invalidSchemas.length > 0 ? `${invalidSchemas.length} invalid` : undefined,
   ].filter((part) => part !== undefined).join(', ');
   const details = [
     `Collections: ${collectionCount} defined`,
-    `Schema files: ${referenced} referenced, ${counts}`,
+    `Schema files: ${schemaFiles.length} referenced, ${counts}`,
     ...(missingSchemas.length > 0 ? [`Missing: ${missingSchemas.join(', ')}`] : []),
-    ...(unreadableSchemas.length > 0 ? [`Unreadable: ${unreadableSchemas.join(', ')} (the package is installed but its package.json cannot be read)`] : []),
+    ...(unreadableSchemas.length > 0 ? [`Unreadable: ${unreadableSchemas.join(', ')} (the package's package.json, or a schema file, cannot be read)`] : []),
+    ...(invalidSchemas.length > 0 ? [`Invalid: ${invalidSchemas.join(', ')}`] : []),
   ].join('\n   ');
   const suggestions = [
     ...(missingSchemas.length > 0 ? ['Create missing schema files or update collection config'] : []),
-    ...(unreadableSchemas.length > 0 ? ['fix or reinstall the package whose package.json cannot be read'] : []),
+    ...(unreadableSchemas.length > 0 ? ['fix or reinstall the package whose package.json cannot be read, or make the schema file readable'] : []),
+    ...(invalidSchemas.length > 0 ? ['fix the schema file so it parses as a JSON or YAML schema and compiles'] : []),
   ];
   return {
     name: CHECK_NAME_CONFIG_VALID,
@@ -445,17 +468,18 @@ export function checkConfigValid(): DoctorCheckResult {
 
       // Check if schema files exist
       const collectionCount = Object.keys(collections).length;
-      const { schemaFiles, missingSchemas, unreadableSchemas } = checkSchemaFiles(collections, configDir);
+      const schemaCheck = checkSchemaFiles(collections, configDir);
+      const { schemaFiles } = schemaCheck;
 
       // Build message with details
-      if (missingSchemas.length > 0 || unreadableSchemas.length > 0) {
-        return schemaProblemResult(collectionCount, schemaFiles.length, missingSchemas, unreadableSchemas);
+      if (schemaCheck.missingSchemas.length > 0 || schemaCheck.unreadableSchemas.length > 0 || schemaCheck.invalidSchemas.length > 0) {
+        return schemaProblemResult(collectionCount, schemaCheck);
       }
 
       // All good - build success message with details
       const details = [
         `Collections: ${collectionCount} defined`,
-        `Schema files: ${schemaFiles.length} referenced, all exist`,
+        `Schema files: ${schemaFiles.length} referenced, all load with every file they $ref`,
       ].join('\n   ');
 
       return {

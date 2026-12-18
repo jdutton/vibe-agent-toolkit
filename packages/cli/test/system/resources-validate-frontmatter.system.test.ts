@@ -45,6 +45,25 @@ function validateWithTextFormat(dir: string, schemaFilename: string) {
   ]);
 }
 
+/** A root schema whose `title` is the given `$ref`. */
+function titleRefSchema(ref: string): object {
+  return { type: 'object', required: ['title'], properties: { title: { $ref: ref } } };
+}
+
+/** Write `schema` as JSON to `dir/name`. */
+function writeSchemaFile(dir: string, name: string, schema: object): void {
+  fs.writeFileSync(`${dir}/${name}`, JSON.stringify(schema));
+}
+
+/** One JSON run of `vat resources validate <target> --frontmatter-schema <schemaFile>` in `dir`. */
+function validateDocsWithSchema(dir: string, schemaFile: string, target = 'docs'): {
+  status: number | null;
+  report: { findings?: Array<{ code?: string }>; error?: { code?: string; message?: string } };
+} {
+  const result = executeCli(binPath, ['resources', 'validate', target, '--format', 'json', '--frontmatter-schema', schemaFile], { cwd: dir });
+  return { status: result.status, report: JSON.parse(result.stdout) as never };
+}
+
 /** A project holding one document and a package whose exported schema was never built. */
 function bareSpecifierProject(dir: string): void {
   fs.mkdirSync(`${dir}/docs`, { recursive: true });
@@ -170,6 +189,21 @@ describe('vat resources validate --frontmatter-schema (system test)', () => {
     );
 
     expectTextFindings(result.status, tempDir, ['No frontmatter found', 'title']);
+  });
+
+  describe('a --frontmatter-schema that $refs other files', () => {
+    // Which refusal each failure owes is unit-tested (validate-frontmatter-schema.test.ts);
+    // this pins the wiring: the schema is loaded before anything is crawled.
+    it('refuses an unusable schema before crawling: the path it would crawl does not exist', () => {
+      writeSchemaFile(tempDir, SCHEMA_JSON, titleRefSchema('./absent.json'));
+
+      const { status, report } = validateDocsWithSchema(tempDir, SCHEMA_JSON, 'no-such-dir');
+
+      expect(status).toBe(2);
+      expect(report.error?.code).toBe('INPUT_UNREADABLE');
+      expect(report.error?.message).toContain("$ref './absent.json'");
+      expect(report.error?.message).not.toContain(tempDir);
+    });
   });
 
   // A bare specifier that resolves to nothing is the operator's mistake, never INTERNAL_ERROR:

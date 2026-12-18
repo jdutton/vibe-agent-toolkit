@@ -13,10 +13,11 @@ import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 
 import { ResourceRegistry } from '../../src/resource-registry.js';
+import { compileSchema } from '../../src/schema-loader.js';
 import { testContentKey } from '../../src/testing.js';
 import type { ResourceMetadata } from '../../src/types.js';
 import { crawlInRun } from '../helpers/population-run.js';
-import { findPackageRoot, setupSubdirTestSuite } from '../test-helpers.js';
+import { findPackageRoot, setupSubdirTestSuite, STRICT } from '../test-helpers.js';
 
 // Get test fixtures directory
 const packageRoot = findPackageRoot(import.meta.dirname);
@@ -628,7 +629,7 @@ describe('ResourceRegistry - Integration Tests', () => {
         },
       };
 
-      const result = await registry.validate({ frontmatterSchema: schema });
+      const result = await registry.validate({ frontmatterSchema: compileSchema(schema, STRICT) });
 
       // Should have 1 error for the file without frontmatter
       expect(result.errorCount).toBe(1);

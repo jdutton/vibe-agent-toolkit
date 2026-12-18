@@ -64,6 +64,9 @@ vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
     resolveAssetReference: vi.fn(actual['resolveAssetReference'] as (...args: unknown[]) => unknown),
     followedKindSync: vi.fn((path: string) => (fakeFs.existsSync(path) ? 'directory' : 'absent')),
     pathPresent: vi.fn((path: string) => fakeFs.existsSync(path)),
+    // The schema loader takes the base directory's real path to strip it from messages; this
+    // fake filesystem has no links, so every path is its own real path.
+    realpathNativeSync: vi.fn((path: string) => path),
     // The config walk-up probes each level through utils' own link-chain walk, which this fake
     // filesystem cannot answer: it climbs the same `existsSync` script instead.
     findConfigFile: vi.fn((start: string): string | null => {

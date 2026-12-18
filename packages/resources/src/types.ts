@@ -102,13 +102,6 @@ export {
   assignSchemas,
 } from './schema-assignment.js';
 
-// Multi-schema validation
-export {
-  getAllSchemaErrors,
-  hasSchemaErrors,
-  validateFrontmatterMultiSchema,
-} from './multi-schema-validator.js';
-
 // Frontmatter link validation
 export type {
   FrontmatterExternalUrl,

@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as FrontmatterLinkValidator from '../src/frontmatter-link-validator.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
+import type * as SchemaLoader from '../src/schema-loader.js';
 import type { ProjectConfig } from '../src/schemas/project-config.js';
 import type { ValidationResult } from '../src/schemas/validation-result.js';
 
@@ -28,6 +29,20 @@ import { createSchemaFile, setupTempDirTestSuite } from './test-helpers.js';
 
 /** When set, the frontmatter link walk throws this instead of running. */
 const linkFailure = vi.hoisted(() => ({ error: undefined as Error | undefined }));
+
+/** When set, loading a schema throws this instead of loading. */
+const loadFailure = vi.hoisted(() => ({ error: undefined as Error | undefined }));
+
+vi.mock('../src/schema-loader.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof SchemaLoader>();
+  return {
+    ...actual,
+    loadSchema: vi.fn((...args: Parameters<typeof actual.loadSchema>) => {
+      if (loadFailure.error) throw loadFailure.error;
+      return actual.loadSchema(...args);
+    }),
+  };
+});
 
 vi.mock('../src/frontmatter-link-validator.js', async (importOriginal) => {
   const actual = await importOriginal<typeof FrontmatterLinkValidator>();
@@ -102,6 +117,7 @@ describe('collection schema error labelling', () => {
   beforeEach(async () => {
     await suite.beforeEach();
     linkFailure.error = undefined;
+    loadFailure.error = undefined;
   });
   afterEach(suite.afterEach);
 
@@ -123,8 +139,15 @@ describe('collection schema error labelling', () => {
     const schemaIssues = result.issues.filter((issue) => issue.code === 'FRONTMATTER_SCHEMA_ERROR');
     expect(schemaIssues).toHaveLength(1);
     expect(schemaIssues[0]?.message).toContain(
-      `Failed to load or parse frontmatter schema '${MISSING_SCHEMA_REF}'`,
+      `Failed to load or parse frontmatter schema '${MISSING_SCHEMA_REF}': names no file`,
     );
+  });
+
+  it('lets a throw out of the loader that is no schema load failure propagate', async () => {
+    await createSchemaFile(suite.tempDir, SCHEMA_FILE, COMPILES_CLEANLY);
+    loadFailure.error = new Error('a loader defect, not a schema fault');
+
+    await expect(validateDoc(suite.tempDir, SCHEMA_REF, 'title: "Doc"\n')).rejects.toThrow('a loader defect, not a schema fault');
   });
 
   it('keeps schema issues ahead of frontmatter link issues when the walk succeeds', async () => {

@@ -19,6 +19,7 @@ import { isNode } from 'yaml';
 
 import type { FrontmatterEditor } from './frontmatter-editor.js';
 import { jsonPointerToPath } from './json-pointer-path.js';
+import type { SchemaClosure } from './schema-loader.js';
 import { walkFrontmatterUriReferences } from './schema-uri-walker.js';
 
 /**
@@ -39,18 +40,20 @@ export type RewriteHref = (href: string) => string;
 
 /**
  * Apply `rewriteHref` to every frontmatter scalar whose schema position has
- * a URI-family `format`. Preserves comments via FrontmatterEditor.
+ * a URI-family `format`, in any file of the schema closure (from
+ * `loadSchema(...).closure`, or `compileSchema(...).closure` for a schema held in memory).
+ * Preserves comments via FrontmatterEditor.
  */
 export function rewriteFrontmatterUriReferencesFromSchema(
   editor: FrontmatterEditor,
-  schema: object,
+  closure: SchemaClosure,
   rewriteHref: RewriteHref,
 ): void {
   const frontmatter = editor.get([]);
   if (frontmatter === undefined || frontmatter === null) return;
   if (typeof frontmatter !== 'object') return;
 
-  const captures = walkFrontmatterUriReferences(frontmatter, schema);
+  const captures = walkFrontmatterUriReferences(frontmatter, closure);
   for (const capture of captures) {
     const path = jsonPointerToPath(capture.pointer);
     if (path.length === 0) continue;

@@ -4,8 +4,9 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import type { ResourceRegistry } from '../../src/resource-registry.js';
+import { compileSchema } from '../../src/schema-loader.js';
 import { crawlInRun } from '../helpers/population-run.js';
-import { setupResourceTestSuite } from '../test-helpers.js';
+import { setupResourceTestSuite, STRICT } from '../test-helpers.js';
 
 /**
  * Helper to create a SKILL.md file in the skills directory
@@ -24,7 +25,7 @@ async function createSkillFile(tempDir: string, content: string): Promise<string
 /** Crawl every markdown file under `dir` (a tree the test only reads) and validate it against `schema`. */
 async function crawlAndValidate(registry: ResourceRegistry, dir: string, schema: object): Promise<Awaited<ReturnType<ResourceRegistry['validate']>>> {
   await crawlInRun(registry, { ignoredRefusals: 'record', unreadable: 'refuse', outputs: [], baseDir: dir, include: ['**/*.md'] });
-  return registry.validate({ frontmatterSchema: schema });
+  return registry.validate({ frontmatterSchema: compileSchema(schema, STRICT) });
 }
 
 describe('Skills Collection Integration', () => {
@@ -253,7 +254,7 @@ See [missing file](../../docs/MISSING.md) for more.
       });
 
       // Validate with frontmatter schema (catches both link and frontmatter errors)
-      const result = await suite.registry.validate({ frontmatterSchema: schema });
+      const result = await suite.registry.validate({ frontmatterSchema: compileSchema(schema, STRICT) });
 
       // Should have errors for BOTH issues
       expect(result.errorCount).toBeGreaterThan(1); // At least 2 errors

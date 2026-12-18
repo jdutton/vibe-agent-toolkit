@@ -8,7 +8,6 @@
  * - Query capabilities (by path, ID, or glob pattern)
  */
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { CODE_REGISTRY, createRegistryIssue, type IssueCode, runSingleUnitValidation, type ValidationConfig, type ValidationIssue, type ValidationIssueCode } from '@vibe-agent-toolkit/schema';
@@ -42,7 +41,6 @@ import {
   NEVER_CONTENT_GLOBS,
 } from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 
 import { vatLinkCacheDirectory } from './cache-root.js';
 import { compileCollectionMembership } from './collection-matcher.js';
@@ -52,11 +50,7 @@ import {
   validateFrontmatterLinks,
   type FrontmatterExternalUrl,
 } from './frontmatter-link-validator.js';
-import {
-  compileFrontmatterSchema,
-  validateCompiledFrontmatter,
-  type CompiledFrontmatterSchema,
-} from './frontmatter-validator.js';
+import { validateCompiledFrontmatter } from './frontmatter-validator.js';
 import { buildLinkAuthEngineConfig } from './link-auth-config-build.js';
 import { fillLinkFacts, fragmentIndex, judgeLink, resolveLinkEntries, unreadableTargetsFrom, type FragmentIndex, type JudgeLinkOptions, type LinkEntry, type ValidateLinkOptions } from './link-validator.js';
 import { type NotAdmittedLog, notAdmittedIssues, parseRefusal } from './not-admitted.js';
@@ -85,7 +79,15 @@ import type {
 import { type CollectionMimeResolver, parseRoutingFor, parserKindForResolvedPath } from './projection/router.js';
 import type { AdmittedFacts, AdmittedStat, RunPopulation } from './projection/run-population.js';
 import type { ResourceCollectionInterface } from './resource-collection-interface.js';
-import type { ProjectConfig, ValidationMode } from './schemas/project-config.js';
+import {
+  collectionCompileOptions,
+  isSchemaLoadError,
+  loadSchema,
+  type CompiledSchema,
+  type SchemaCompileOptions,
+  type SchemaLoadError,
+} from './schema-loader.js';
+import type { ProjectConfig } from './schemas/project-config.js';
 import type { RealizationConditionRow } from './schemas/projection-resources.js';
 import type { HeadingNode, ResourceLink, ResourceMetadata } from './schemas/resource-metadata.js';
 import type { ValidationResult } from './schemas/validation-result.js';
@@ -470,12 +472,14 @@ type ConstructionOptions = ResourceRegistryOptions & { readonly [VIEW_OF]?: { re
  * Options for validate method.
  */
 export interface ValidateOptions {
-  /** Optional JSON Schema to validate frontmatter against */
-  frontmatterSchema?: object;
+  /**
+   * Optional schema to validate every resource's frontmatter against, compiled
+   * already (and so carrying its mode): from `loadSchema` (its cross-file `$ref`s
+   * resolve), or `compileSchema` for a schema held in memory.
+   */
+  frontmatterSchema?: CompiledSchema;
   /** Skip git-ignore checks (default: false) */
   skipGitIgnoreCheck?: boolean;
-  /** Validation mode for schemas: strict (default) or permissive */
-  validationMode?: 'strict' | 'permissive';
   /** Check external URLs for validity (default: false) */
   checkExternalUrls?: boolean;
   /** Strictly validate HTML fragment anchors against element ids (default: false; HTML fragments are often runtime-defined by JS). */
@@ -556,8 +560,8 @@ function hasUnparseableFrontmatter(resource: ResourceMetadata): boolean {
  * resource — the exact N+1 this cache exists to remove, on the slowest path.
  */
 type LoadedCollectionSchema =
-  | { readonly ok: true; readonly compiled: CompiledFrontmatterSchema }
-  | { readonly ok: false; readonly error: unknown };
+  | { readonly ok: true; readonly compiled: CompiledSchema }
+  | { readonly ok: false; readonly error: SchemaLoadError };
 
 /**
  * Cache key for a compiled collection schema.
@@ -565,33 +569,32 @@ type LoadedCollectionSchema =
  * Keyed on the RESOLVED schema path, not the configured specifier: two
  * collections may reference one schema file by different specifiers (a
  * relative path in one, an npm bare specifier in another) and must share the
- * compiled validator. The mode is part of the key because permissive mode
- * compiles a rewritten clone of the schema.
+ * compiled validator. The mode and `strictSchema` are part of the key because
+ * each changes what Ajv compiles.
  *
- * The mode leads the key: it is a closed two-value enum, so no (path, mode)
- * pair can spell the same key as a different one however the path is written.
+ * The mode and strictness lead the key: each is a closed enum, so no
+ * (path, mode, strictness) triple can spell the same key as a different one
+ * however the path is written.
  */
-function collectionSchemaCacheKey(resolvedSchemaPath: string, mode: ValidationMode): string {
-  return `${mode}:${resolvedSchemaPath}`;
+function collectionSchemaCacheKey(resolvedSchemaPath: string, { mode, strictSchema }: SchemaCompileOptions): string {
+  return `${mode}:${strictSchema ? 'strict-schema' : 'lax-schema'}:${resolvedSchemaPath}`;
 }
 
 /**
- * Read a schema file and compile it for the given mode, capturing any failure
- * as a value so it can be cached and replayed per resource.
+ * Load a schema and its `$ref` closure and compile it, capturing a schema load
+ * failure as a value so it can be cached and replayed per resource. Any other
+ * throw is no fact about the schema and propagates.
  */
-async function readAndCompileSchema(
-  resolvedSchemaPath: string,
-  mode: ValidationMode,
-  fsModule: typeof fs,
-): Promise<LoadedCollectionSchema> {
+function loadAndCompileSchema(
+  schema: { readonly specifier: string; readonly baseDir: string },
+  options: SchemaCompileOptions,
+): LoadedCollectionSchema {
   try {
-    // Bytes from the injected fs, characters from the one decoder. Reading
-    // `'utf-8'` here would hand `JSON.parse` a leading BOM — which throws — on
-    // an adopter schema written by a Windows editor.
-    const schemaBytes = await fsModule.readFile(resolvedSchemaPath);
-    const schema = JSON.parse(decodeTextContent(schemaBytes).text) as object;
-    return { ok: true, compiled: compileFrontmatterSchema(schema, mode) };
+    // Loaded by the configured specifier, so every message names the schema as
+    // config does and shows each file relative to the project, never absolute.
+    return { ok: true, compiled: loadSchema(schema.specifier, schema.baseDir, options) };
   } catch (error) {
+    if (!isSchemaLoadError(error)) throw error;
     return { ok: false, error };
   }
 }
@@ -763,7 +766,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * registry and therefore a fresh read, never a stale validator. {@link clear}
    * drops it for the same reason.
    */
-  private readonly compiledCollectionSchemas: Map<string, Promise<LoadedCollectionSchema>> = new Map();
+  private readonly compiledCollectionSchemas: Map<string, LoadedCollectionSchema> = new Map();
 
   /**
    * Collisions recorded by addResources() when two files produce the same resource id.
@@ -1793,14 +1796,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * Validate frontmatter against a JSON Schema.
    * @private
    */
-  private validateAllFrontmatter(
-    schema: object,
-    mode: 'strict' | 'permissive' = 'strict'
-  ): ValidationIssue[] {
+  private validateAllFrontmatter(compiled: CompiledSchema): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
-    // One compile for the whole corpus — the schema and mode are the same for
-    // every resource, so compiling inside the loop was pure repetition.
-    const compiled = compileFrontmatterSchema(schema, mode);
     for (const resource of this.resourcesByPath.values()) {
       if (hasUnparseableFrontmatter(resource)) {
         continue;
@@ -1842,7 +1839,6 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       // Validate against each collection's schema
       const collectionIssues = await this.validateResourceCollectionSchemas(
         resource,
-        fs,
         fragmentsByFile,
         skipGitIgnoreCheck,
       );
@@ -1858,7 +1854,6 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    */
   private async validateResourceCollectionSchemas(
     resource: ResourceMetadata,
-    fsModule: typeof fs,
     fragmentsByFile: FragmentIndex,
     skipGitIgnoreCheck: boolean,
   ): Promise<ValidationIssue[]> {
@@ -1881,7 +1876,6 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       const collectionIssues = await this.validateAgainstCollectionSchema(
         resource,
         collection.validation,
-        fsModule,
         fragmentsByFile,
         skipGitIgnoreCheck,
       );
@@ -1898,7 +1892,6 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   private async validateAgainstCollectionSchema(
     resource: ResourceMetadata,
     validation: NonNullable<NonNullable<ProjectConfig['resources']>['collections']>[string]['validation'],
-    fsModule: typeof fs,
     fragmentsByFile: FragmentIndex,
     skipGitIgnoreCheck: boolean,
   ): Promise<ValidationIssue[]> {
@@ -1915,38 +1908,35 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     }
 
     const schemaSpecifier = validation.frontmatterSchema;
-    const schemaFailure = (error: unknown): ValidationIssue[] => [
+    const schemaFailure = (error: SchemaLoadError): ValidationIssue[] => [
       createRegistryIssue(
         'FRONTMATTER_SCHEMA_ERROR',
-        `Failed to load or parse frontmatter schema '${schemaSpecifier}': ${error instanceof Error ? error.message : String(error)}`,
+        `Failed to load or parse frontmatter schema '${schemaSpecifier}': ${error.withinSchema}`,
         { location: issueLocation(resource.filePath, locationRoot(this.baseDir)), line: 1 },
       ),
     ];
 
-    // A bare specifier that resolves to nothing (package not installed, or its
-    // `exports` target not on disk) — or to a package Node cannot read (a
-    // malformed package.json) — is the config's schema not loading, the same
-    // finding as a schema path naming no file. Only those codes: any other
-    // throw is not about the schema reference.
-    let schemaPath: string;
+    // The cache key is the RESOLVED schema path. A bare specifier that resolves
+    // to nothing (package not installed, or its `exports` target not on disk) —
+    // or to a package Node cannot read — keys on the specifier instead, and the
+    // loader reports it, its message shown relative to the project. Only those
+    // codes: any other throw is not about the schema reference.
+    let schemaKey: string;
     try {
-      schemaPath = resolveAssetReference(schemaSpecifier, this.baseDir ?? process.cwd());
+      schemaKey = resolveAssetReference(schemaSpecifier, this.baseDir ?? process.cwd());
     } catch (error) {
       if (!isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE) && !isVatError(error, ASSET_REFERENCE_UNREADABLE_CODE)) throw error;
-      return schemaFailure(error);
+      schemaKey = `unresolved:${schemaSpecifier}`;
     }
 
-    // Determine validation mode (default to permissive)
-    const mode = validation.mode ?? 'permissive';
-
-    // This `try` covers the schema load/compile and NOTHING else. Its `catch`
-    // blames the schema by name, so everything it can catch must genuinely be a
-    // failure to read, parse or compile that schema file.
+    // Only a schema load failure (`isSchemaLoadError`, captured by
+    // `loadAndCompileSchema`) becomes a finding that blames the schema by name;
+    // any other throw out of the loader propagates.
     //
-    // `validateCompiledFrontmatter` sits OUTSIDE it, argued from that message:
+    // `validateCompiledFrontmatter` is never covered by that, argued from the message:
     // running an already-compiled validator over a document is neither loading
     // nor parsing a schema, and by that point the schema is proven good —
-    // `readAndCompileSchema` has read the file, `JSON.parse`d it and put it
+    // `loadAndCompileSchema` has loaded its `$ref` closure and put it
     // through `ajv.compile()`. A throw from the compiled validator is an Ajv
     // runtime fault, and "Failed to load or parse frontmatter schema" would be a
     // false statement about it. The same reasoning applies more sharply to
@@ -1966,27 +1956,19 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // schema, and reporting them as one sends the reader to edit a file that is
     // fine. A crash that names the real fault beats N findings that name the
     // wrong one. Anything here that SHOULD become a finding must be caught at
-    // its own call site with its own code — never by widening this `try` back.
-    let compiled: CompiledFrontmatterSchema;
-    try {
-      const loaded = await this.loadCollectionSchema(schemaPath, mode, fsModule);
-      if (!loaded.ok) {
-        // Rethrow the cached load/compile failure so every resource in the
-        // collection reports it identically, without re-reading the file.
-        throw loaded.error;
-      }
-      compiled = loaded.compiled;
-    } catch (error) {
-      // Handle missing or invalid schema files gracefully
-      return schemaFailure(error);
-    }
+    // its own call site with its own code — never by catching around these calls.
+    const loaded = this.loadCollectionSchema(schemaKey, schemaSpecifier, collectionCompileOptions(validation));
+    // The cached load failure, so every resource in the collection reports it
+    // identically, without re-reading the file.
+    if (!loaded.ok) return schemaFailure(loaded.error);
+    const { compiled } = loaded;
 
     // Validate frontmatter against JSON Schema
     const issues = validateCompiledFrontmatter(
       resource.frontmatter,
       compiled,
       resource.filePath,
-      schemaPath,
+      schemaSpecifier,
       this.baseDir,
     );
 
@@ -2007,7 +1989,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
 
       const { issues: linkIssues, externalUrls } = await validateFrontmatterLinks(
         resource.frontmatter,
-        compiled.schema,
+        compiled.closure,
         resource.filePath,
         fragmentsByFile,
         linkOptions,
@@ -2024,28 +2006,25 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   }
 
   /**
-   * Read, parse and compile a collection schema — at most once per
-   * (resolved path, mode) for this registry.
-   *
-   * The in-flight promise is what gets cached, so concurrent callers share one
-   * read and one compile rather than racing to populate the entry.
+   * Load and compile a collection schema — at most once per
+   * (resolved path, mode, strictSchema) for this registry.
    *
    * @private
    */
   private loadCollectionSchema(
     schemaPath: string,
-    mode: ValidationMode,
-    fsModule: typeof fs,
-  ): Promise<LoadedCollectionSchema> {
-    const key = collectionSchemaCacheKey(schemaPath, mode);
+    schemaSpecifier: string,
+    options: SchemaCompileOptions,
+  ): LoadedCollectionSchema {
+    const key = collectionSchemaCacheKey(schemaPath, options);
     const cached = this.compiledCollectionSchemas.get(key);
     if (cached) {
       return cached;
     }
 
-    const pending = readAndCompileSchema(schemaPath, mode, fsModule);
-    this.compiledCollectionSchemas.set(key, pending);
-    return pending;
+    const loaded = loadAndCompileSchema({ specifier: schemaSpecifier, baseDir: this.baseDir ?? process.cwd() }, options);
+    this.compiledCollectionSchemas.set(key, loaded);
+    return loaded;
   }
 
   /**
@@ -2068,7 +2047,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * const result = await registry.validate();
    *
    * // Validate links and frontmatter
-   * const schema = { type: 'object', required: ['title'] };
+   * const schema = compileSchema({ type: 'object', required: ['title'] }, { mode: 'strict', strictSchema: false });
    * const result = await registry.validate({ frontmatterSchema: schema });
    *
    * console.log(`Passed: ${result.passed}`);
@@ -2125,8 +2104,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
 
     // Global frontmatter validation (if schema provided)
     if (options?.frontmatterSchema) {
-      const mode = options.validationMode ?? 'strict';
-      appendAll(issues, this.validateAllFrontmatter(options.frontmatterSchema, mode));
+      appendAll(issues, this.validateAllFrontmatter(options.frontmatterSchema));
     }
 
     // External URL validation (if enabled)

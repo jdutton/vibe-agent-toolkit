@@ -714,15 +714,29 @@ export {
 export type { HtmlParseError } from './schemas/resource-metadata.js';
 export { rewriteHtmlLinks, type UnappliedRewrite } from './html-transform.js';
 
-// Export frontmatter validation. `compileFrontmatterSchema` +
-// `validateCompiledFrontmatter` is the form to use when validating many
-// documents against one schema — `validateFrontmatter` compiles per call.
+// Export frontmatter validation: `validateCompiledFrontmatter` against a schema
+// compiled once (the form for many documents); `validateFrontmatter` compiles per call.
+export { validateCompiledFrontmatter, validateFrontmatter } from './frontmatter-validator.js';
+
+// The one loader and compiler for config-supplied JSON Schemas and their
+// cross-file `$ref`s. Every schema path an adopter names (collection
+// `frontmatterSchema`, the CLI's `--frontmatter-schema`, the packager's
+// rewriter, `vat doctor`) loads through `loadSchema`; a collection's compile
+// options come from `collectionCompileOptions`. A closure lists every file it
+// read (`SchemaFile`: its absolute `path`, how messages show it, and its
+// schema). A load failure is recognised by `isSchemaLoadError`, never by its class.
 export {
-  compileFrontmatterSchema,
-  validateCompiledFrontmatter,
-  validateFrontmatter,
-  type CompiledFrontmatterSchema,
-} from './frontmatter-validator.js';
+  collectionCompileOptions,
+  compileSchema,
+  isSchemaLoadError,
+  loadSchema,
+  type CompiledSchema,
+  type SchemaClosure,
+  type SchemaCompileOptions,
+  type SchemaFile,
+  type SchemaLoadError,
+  type SchemaLoadFailure,
+} from './schema-loader.js';
 
 // Public Ajv factory for adopters consuming VAT-generated schemas. Registers
 // URI-family formats (uri, uri-reference, iri, iri-reference) so schemas

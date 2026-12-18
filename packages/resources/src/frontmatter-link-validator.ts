@@ -32,6 +32,7 @@ import {
   type ResolvedLinkEntry,
   type ValidateLinkOptions,
 } from './link-validator.js';
+import type { SchemaClosure } from './schema-loader.js';
 import { walkFrontmatterUriReferences } from './schema-uri-walker.js';
 import type { ValidationIssue } from './types.js';
 import { locationRoot } from './utils.js';
@@ -82,21 +83,21 @@ interface FrontmatterLinkEntry {
  * single-pass version did.
  *
  * @param frontmatter - Parsed frontmatter (or undefined)
- * @param schema - JSON Schema for the collection
+ * @param closure - The collection's loaded schema closure: a URI field defined in any file of it is walked
  * @param sourceFilePath - Absolute path to the source file
  * @param fragmentsByFile - Fragment index (file path → set of valid fragments) for anchor validation
  * @param options - Same shape as validateLink (fsCache, projectRoot, gitTracker, ...)
  */
 export async function validateFrontmatterLinks(
   frontmatter: Record<string, unknown> | undefined,
-  schema: object,
+  closure: SchemaClosure,
   sourceFilePath: string,
   fragmentsByFile: FragmentIndex,
   options?: ValidateLinkOptions,
 ): Promise<FrontmatterLinkValidationResult> {
   if (!frontmatter) return { issues: [], externalUrls: [] };
 
-  const captures = walkFrontmatterUriReferences(frontmatter, schema);
+  const captures = walkFrontmatterUriReferences(frontmatter, closure);
   if (captures.length === 0) return { issues: [], externalUrls: [] };
 
   const issues: ValidationIssue[] = [];
