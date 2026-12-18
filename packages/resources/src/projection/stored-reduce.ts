@@ -14,7 +14,7 @@
 import { countWork, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { callsDigest, decodeCalls, firstChangedCall, type CallAnswer, type CallAnswers, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
-import type { ZodType } from 'zod';
+import type { ZodType, ZodTypeDef } from 'zod';
 
 import type { RootDependence, SubjectOutcome } from '../schemas/reduce-outcomes.js';
 import type { RootlessRows } from '../schemas/stored-reduce.js';
@@ -74,6 +74,8 @@ interface ServeReduceInput<Kind extends string, Doc> {
   readonly kinds: readonly Kind[];
   /** Undefined: the store is off. */
   readonly reads: StoreReads | undefined;
+  /** The run's {@link ReduceStage.unreadable}: every candidate this lookup cannot read is added to it. */
+  readonly unreadable: Set<string>;
   /** One root's demanded subjects; called once per root. */
   readonly subjects: readonly ReduceSubjectId[];
   /**
@@ -93,10 +95,27 @@ interface Replayable<Kind extends string, Doc> {
 
 /**
  * The key a computed answer is stored under: 128-bit base64url sha256 over `[reduce, subject,
- * callsDigest]`. Equal keys are the same answer, so a second writer inserts nothing and re-stamps.
+ * anchor, callsDigest]`, everything the answer is filed under. Equal keys are the same answer, so
+ * a second writer inserts nothing and re-stamps. Every stored reduce keys through this one function.
+ *
+ * @param id - The subject the answer is filed under
+ * @param calls - Its recorded calls, encoded (empty for a reduce that records none)
  */
-function reduceKeyOf(reduce: ReduceName, subject: string, calls: string): string {
-  return callsDigest(JSON.stringify([reduce, subject, callsDigest(calls)]));
+export function reduceKeyOf(id: ReduceSubjectId, calls: string): string {
+  return callsDigest(JSON.stringify([id.reduce, id.subject, id.anchor, callsDigest(calls)]));
+}
+
+/**
+ * Whether a stored candidate is readable under its key: its key is the key of the calls it holds for
+ * `id`. A candidate altered since it was filed is not, and serves nothing. Every stored reduce's
+ * lookup asks this one predicate.
+ *
+ * @param id - The subject the candidate was found under
+ * @param candidate - The stored candidate
+ * @returns Whether the candidate's key is `reduceKeyOf(id, candidate.calls)`
+ */
+export function isKeyedByItsCalls(id: ReduceSubjectId, candidate: ReduceCandidate): boolean {
+  return candidate.key === reduceKeyOf(id, candidate.calls);
 }
 
 /** @returns A candidate's decoded calls and parsed document, or undefined when either is unreadable (a corrupt candidate serves nothing) */
@@ -116,8 +135,14 @@ function decodedCalls<Kind extends string>(text: string, kinds: readonly Kind[])
   }
 }
 
-/** @returns The document, or undefined when the text is not JSON the schema accepts */
-function parsedDocument<Doc>(text: string, schema: ZodType<Doc>): Doc | undefined {
+/**
+ * A stored document read back: every stored reduce's one read of its document text.
+ *
+ * @param text - The document as stored
+ * @param schema - Its strict schema; its input may differ from what it reads to
+ * @returns The document, or undefined when the text is not JSON the schema accepts
+ */
+export function parsedDocument<Doc>(text: string, schema: ZodType<Doc, ZodTypeDef, unknown>): Doc | undefined {
   try {
     const parsed = schema.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : undefined;
@@ -155,12 +180,15 @@ export async function serveReduce<Kind extends string, Doc>(input: ServeReduceIn
   }
   const found = input.subjects.length === 0 ? new Map<string, readonly ReduceCandidate[]>() : await reads.reduces(input.subjects, REDUCE_CANDIDATE_LIMIT);
   const settled = await mapInOrder(input.subjects, async (id) => {
-    // The key covers the reduce, the subject and the digest of the calls, and nothing else: a candidate whose key is not
-    // the key of its calls was altered since it was filed and serves nothing. The document and the rows are not under the
-    // key; `replayable` validates them by strict decoding.
-    const candidates = (found.get(reduceSubjectText(id)) ?? [])
-      .filter((candidate) => candidate.key === reduceKeyOf(reduce, id.subject, candidate.calls))
-      .flatMap((candidate) => replayable(candidate, kinds, input.document) ?? []);
+    // The key covers the reduce, the subject, the anchor and the digest of the calls, and nothing else: a candidate whose
+    // key is not the key of its calls was altered since it was filed and serves nothing. The document and the rows are not
+    // under the key; `replayable` validates them by strict decoding.
+    const candidates = (found.get(reduceSubjectText(id)) ?? []).flatMap((candidate) => {
+      const read = isKeyedByItsCalls(id, candidate) ? replayable(candidate, kinds, input.document) : undefined;
+      // Unreadable: a recomputed answer under its key replaces it rather than re-stamping it.
+      if (read === undefined) input.unreadable.add(candidate.key);
+      return read ?? [];
+    });
     const answers = typeof input.answers === 'function' ? input.answers(id.subject) : input.answers;
     await answers.prepare(candidates.flatMap((each) => each.calls.calls));
     const tally = { calls: 0 };
@@ -216,8 +244,10 @@ export interface RootReport {
 }
 
 /**
- * One run's reduce tier, shared by both steps: the reader (undefined with the store off or the tier
- * off), the write scan, what each step reported, and the answers to file once both steps ran.
+ * One filing of the reduce tier: the reader (undefined with the store off or the tier off), the
+ * write scan, what each step reported, and the answers to file in one write ({@link flushReduces}).
+ * The data stage holds one for both TypeScript steps; a validation's data-schema verdicts hold one
+ * of their own.
  */
 export interface ReduceStage {
   readonly reads: StoreReads | undefined;
@@ -228,8 +258,14 @@ export interface ReduceStage {
   readonly reports: Readonly<Record<ReduceName, RootReport[]>>;
   /** Answers computed this run and storable, in the order the steps made them. */
   readonly writes: ReduceWrite[];
-  /** Every key served or written this run: the keys a write may never evict. */
+  /**
+   * Every key this stage served or wrote. Its write hands them to the run's reads, which hold them
+   * with every key any stage of the run held before (`StoreReads.writeReduceSubjects`), so no write
+   * of the run evicts an answer the run already served or wrote.
+   */
   readonly held: Set<string>;
+  /** Every stored candidate's key a lookup could not read (altered, or calls or document unreadable): a write under one replaces it. */
+  readonly unreadable: Set<string>;
 }
 
 /** A run's reduce tier. */
@@ -241,6 +277,7 @@ export function reduceStageOf(options: { readonly reads?: StoreReads | undefined
     reports: { tsconfig: [], tsResolve: [] },
     writes: [],
     held: new Set(),
+    unreadable: new Set(),
   };
 }
 
@@ -338,21 +375,34 @@ export function fileComputed(stage: ReduceStage, scan: WriteScan | undefined, an
   const reasons = [...answer.rootDependent];
   if (reasons.length === 0 && scan?.({ reduce: answer.reduce, document: answer.document, rows: answer.rows }) !== undefined) reasons.push('absolute-in-write');
   if (reasons.length > 0) return reasons;
-  const key = reduceKeyOf(answer.reduce, answer.subject, answer.calls);
-  stage.writes.push({ reduce: answer.reduce, subject: answer.subject, anchor: answer.anchor, key, calls: answer.calls, document: answer.documentText, rows: answer.rows });
-  stage.held.add(key);
+  fileAnswer(stage, { reduce: answer.reduce, subject: answer.subject, anchor: answer.anchor, calls: answer.calls, document: answer.documentText, rows: answer.rows });
   return reasons;
 }
 
 /**
- * File the run's computed answers in one write, holding every key served or written this run. A run
- * that served every subject writes nothing, and still re-stamps the keys it served, so a live set
- * served every run is never the oldest in the ledger when another run's write evicts past the budget.
+ * Queue one answer to file, the one filer of every stored reduce: keyed by {@link reduceKeyOf},
+ * replacing what the store holds under its key when a lookup this stage made could not read it
+ * ({@link ReduceStage.unreadable}), and held.
+ *
+ * @param stage - The filing it joins
+ * @param answer - The answer, as filed but for its key and whether it replaces
+ */
+export function fileAnswer(stage: ReduceStage, answer: Omit<ReduceWrite, 'key' | 'replace'>): void {
+  const key = reduceKeyOf(answer, answer.calls);
+  stage.writes.push({ ...answer, key, replace: stage.unreadable.has(key) });
+  stage.held.add(key);
+}
+
+/**
+ * File a stage's computed answers in one write, holding every key the run served or wrote so far
+ * (the stage's, and through the run's reads every earlier stage's). A stage that served every
+ * subject writes nothing, and still re-stamps the keys it served, so a live set served every run is
+ * never the oldest in the ledger when another run's write evicts past the budget.
  *
  * A write that files nothing, only the re-stamp of the keys a run served, is a courtesy to the ledger
  * and the backend makes it best-effort: when it reports that the re-stamp did not land the run still
- * holds a complete answer, so it is counted (`reduce.restampFailed`) and does not fail the run. A
- * write that files answers fails loudly.
+ * holds a complete answer, so it is counted (`reduce.restampFailed`, once per such write: a run makes
+ * one per stage) and does not fail the run. A write that files answers fails loudly.
  *
  * @throws Whatever the store's write throws when it files an answer
  */

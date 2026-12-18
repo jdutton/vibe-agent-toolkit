@@ -68,13 +68,13 @@ import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } fro
 import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_UNREADABLE } from './blob-condition-codes.js';
 import { isSizeRefusal, readKeyedContent, type RunContentCache } from './content-cache.js';
 import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js';
-import type { DataDefectCode } from './data-extractor.js';
 import { dataValueRows } from './data-values.js';
 import { declaredReadsOver, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor } from './declared-reads.js';
 import { allDerivedSpecs, DERIVED_TABLES, emptyRowSetRows, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
 import { contentRoute } from './document-facts.js';
 import { compareRows } from './export.js';
 import type { Position } from './line-index.js';
+import { type NoRowsCause, PAIR_FAILURE_WORDS, type PairFailureCode } from './pair-failure-codes.js';
 import { StoredRowsEvictedError, type QueryProjection } from './query-projection.js';
 import { recordReduceOutcomes } from './reduce-outcomes-dump.js';
 import { dataCredentialFileFindings, parserKindForMime, routingEmptiness } from './router.js';
@@ -95,7 +95,6 @@ import { rowSetCoverage } from './store-hydration.js';
 import type { FactStore, RowSetRequest } from './store.js';
 import type { StoreReads } from './stored-reads.js';
 import { flushReduces, reduceStageOf, type ReduceStage, type SubjectOutcomes } from './stored-reduce.js';
-import type { TsDefectCode } from './ts-extractor.js';
 import { tsImportsRows } from './ts-imports.js';
 import { resolveTsImports, writeScanFactory, type TsResolveAnswer } from './ts-resolve-step.js';
 import type { TsconfigJobAnswer, TsconfigJobInput, TsconfigTextLimits } from './tsconfig-parse.js';
@@ -116,15 +115,6 @@ const TS_RESOLVE_RELATIONS: ReadonlySet<string> = new Set(allDerivedSpecs().filt
 const ROW_SET_TABLE_BY_NAME: ReadonlyMap<string, RowSetTableName> = new Map(
   storedRelationSpecs().filter(isRowSetTable).map((spec) => [spec.name, spec.key] as const),
 );
-
-/**
- * Why a pair has no rows, as far as what helps: the bytes are malformed (`malformed`), past a cap the
- * bytes decide (`bytes-cap`), past the time cap (`time-cap`) or the heap or stack cap (`memory-cap`),
- * changed or gone under the run (`changed`), their parse worker died (`worker-died`), the run
- * already holds as many bytes of rows as it may with no store to write them to (`held-cap`), or a
- * filesystem fault with its own fix (`fs`).
- */
-export type NoRowsCause = 'malformed' | 'bytes-cap' | 'time-cap' | 'memory-cap' | 'changed' | 'worker-died' | 'held-cap' | 'fs';
 
 /**
  * What each limit's breach is. A cap the bytes decide is `defective`; every other is `refused`. The
@@ -148,19 +138,13 @@ const LIMIT_CAUSES: Readonly<Record<ParseLimitName, Extract<NoRowsCause, 'bytes-
 const HELD_CAP_FIX = 'run with the projection store on, inside a git repository, so each row set is written as it is extracted instead of held';
 
 /**
- * What one cause of a pair with no rows means: who decided it, whether a rerun may answer it, and its
- * remedy, for a root input of the workspace step (never routing it away, which refuses the root
- * instead) and for any other pair (whose remedy may route it away). A filesystem fault reads its
- * remedy and its retryability off the failure itself (its fault table's fix and state).
+ * What one cause of a pair with no rows means past who decided it (`CAUSE_DECIDED_BY`, in a leaf
+ * the stored verdict schema reads too): whether a rerun may answer it, and its remedy, for a root
+ * input of the workspace step (never routing it away, which refuses the root instead) and for any
+ * other pair (whose remedy may route it away). A filesystem fault reads its remedy and its
+ * retryability off the failure itself (its fault table's fix and state).
  */
 interface CauseRule {
-  /**
-   * `bytes`: every run over the same bytes fails the same way, so the failure is a property of the
-   * row set. `run`: this run decided it (a clock, a configured cap, the machine's heap or stack, a
-   * held-bytes cap, a file changed or unreadable under the run, a worker that died), so it is never
-   * stored as the row set's, though not every one is retryable.
-   */
-  readonly decidedBy: 'bytes' | 'run';
   readonly retryable: (failure: PairFailure) => boolean;
   readonly rootRemedy: (failure: PairFailure) => string;
   readonly remedy: (failure: PairFailure, routeAway: string) => string;
@@ -188,33 +172,29 @@ const always = <Value>(value: Value) => (): Value => value;
 
 /**
  * Every cause's rule, keyed by the cause list, so a cause the stage adds fails the typecheck here:
- * the one table {@link failureDecidedBy} and {@link noRowsRemedy} read.
+ * the one table {@link noRowsRemedy} reads.
  */
 const CAUSE_RULES: Readonly<Record<NoRowsCause, CauseRule>> = {
-  'malformed': { decidedBy: 'bytes', retryable: always(false), rootRemedy: always('fix the file'), remedy: defectiveRemedy },
+  'malformed': { retryable: always(false), rootRemedy: always('fix the file'), remedy: defectiveRemedy },
   'bytes-cap': {
-    decidedBy: 'run',
     retryable: always(false),
     rootRemedy: always('make the file smaller or simpler; its bytes reach the same cap on every run'),
     remedy: defectiveRemedy,
   },
   'time-cap': {
-    decidedBy: 'run',
     retryable: always(true),
     rootRemedy: always('run again; if the file is refused on every run, its parse runs out of time on it, so make the file smaller or simpler'),
     remedy: refusedRemedy,
   },
   'memory-cap': {
-    decidedBy: 'run',
     retryable: always(false),
     rootRemedy: always(`make the file smaller or simpler; ${MEMORY_CAP_WORDS}`),
     remedy: (_failure, routeAway) => `${MEMORY_CAP_WORDS}: make the file smaller or simpler, or ${routeAway}`,
   },
-  'changed': { decidedBy: 'run', retryable: always(true), rootRemedy: always('run again, after stopping whatever is writing the file'), remedy: refusedRemedy },
-  'worker-died': { decidedBy: 'run', retryable: always(true), rootRemedy: always('run again'), remedy: refusedRemedy },
-  'held-cap': { decidedBy: 'run', retryable: always(false), rootRemedy: always(HELD_CAP_FIX), remedy: (_failure, routeAway) => `${HELD_CAP_FIX}, or ${routeAway}` },
+  'changed': { retryable: always(true), rootRemedy: always('run again, after stopping whatever is writing the file'), remedy: refusedRemedy },
+  'worker-died': { retryable: always(true), rootRemedy: always('run again'), remedy: refusedRemedy },
+  'held-cap': { retryable: always(false), rootRemedy: always(HELD_CAP_FIX), remedy: (_failure, routeAway) => `${HELD_CAP_FIX}, or ${routeAway}` },
   'fs': {
-    decidedBy: 'run',
     retryable: (failure) => failure.state === 'refused',
     rootRemedy: faultFix,
     remedy: (failure, routeAway) => (failure.state === 'defective' ? `${faultFix(failure)}, or ${routeAway}` : faultFix(failure)),
@@ -224,16 +204,6 @@ const CAUSE_RULES: Readonly<Record<NoRowsCause, CauseRule>> = {
 /** A filesystem fault's own fix ({@link ROUTED_FAULTS}); nothing for a failure that is no fault. */
 function faultFix({ fault }: Pick<PairFailure, 'fault'>): string {
   return fault === undefined ? '' : ROUTED_FAULTS[fault].fix;
-}
-
-/**
- * Whether a failed extraction is the bytes' or the run's ({@link CAUSE_RULES}).
- *
- * @param failure - The failure {@link extractOne} answered
- * @returns `bytes` when every run over the same bytes fails the same way, else `run`
- */
-export function failureDecidedBy(failure: Pick<PairFailure, 'cause'>): 'bytes' | 'run' {
-  return CAUSE_RULES[failure.cause].decidedBy;
 }
 
 /** A filesystem fault a routed file can meet: every class but absence, which is the file vanishing under the run. */
@@ -595,33 +565,6 @@ interface Route {
   readonly contentFaultClass: FsFaultClass | null;
   readonly mime: string | null;
 }
-
-/** Every code a pair with no rows carries: an extractor's document defect, or one the stage raises itself. */
-export type PairFailureCode =
-  | DataDefectCode
-  | TsDefectCode
-  | 'PARSE_LIMIT_EXCEEDED'
-  | 'PARSE_WORKER_DIED'
-  | typeof BLOB_NOT_TEXT
-  | typeof BLOB_UNREADABLE
-  | typeof BLOB_CONTENT_CHANGED;
-
-/**
- * What each pair failure code says about the file, in words, never a value from it: keyed by the
- * code list, so a code the stage or an extractor adds fails the typecheck here. A filesystem fault
- * adds its own words and fix ({@link pairFailureWords}).
- */
-export const PAIR_FAILURE_WORDS: Readonly<Record<PairFailureCode, string>> = {
-  DATA_PARSE_ERROR: 'it does not parse as its format',
-  DATA_YAML_VERSION: 'its %YAML directive names a YAML version VAT does not read',
-  DATA_LONE_SURROGATE: 'it holds a lone UTF-16 surrogate',
-  TS_PARSE_ERROR: 'it does not parse as TypeScript',
-  PARSE_LIMIT_EXCEEDED: 'it is past a parse limit',
-  PARSE_WORKER_DIED: 'the worker extracting it died',
-  BLOB_NOT_TEXT: 'its bytes are not text',
-  BLOB_UNREADABLE: 'it could not be read',
-  BLOB_CONTENT_CHANGED: 'it changed after this run first read it',
-};
 
 /** Which limit a pair past a parse limit is past, by its cause, in words. */
 const PARSE_LIMIT_WORDS: Readonly<Record<Extract<NoRowsCause, 'bytes-cap' | 'time-cap' | 'memory-cap' | 'held-cap'>, string>> = {

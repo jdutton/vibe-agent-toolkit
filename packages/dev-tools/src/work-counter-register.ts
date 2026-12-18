@@ -50,6 +50,7 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
   133: ['hydration.rows.written', 'hydration.rows.copied'],
   137: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
   146: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
+  190: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
 };
 
 /** I10's own term for the store's write side, which no counted row restates. */
@@ -113,6 +114,10 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "row sets the validate lane extracted for a dataSchema collection, one per claimed file from the run's one read of it; zero for a project with no `dataSchema`; enforced by `collection-data-schema.integration.test.ts`, `collection-data-validation.test.ts` and the work-counter seeds; no cost row",
   'dataSchema.validated':
     "file-and-claim verdicts computed; zero for a project with no `dataSchema`; enforced by `collection-data-schema.integration.test.ts`, `collection-data-validation.test.ts` and the work-counter seeds; no cost row",
+  'dataSchema.verdicts.written':
+    "verdicts a run computed and handed to its store's reduce tier to file, one per distinct (row set, schema set) pair, counted once the write resolved: writes requested, not rows inserted (a key another writer filed first is re-stamped and still counted); zero with the store off; enforced by `stored-data-verdicts.test.ts`, `collection-data-schema.integration.test.ts` and `data-schema-verdicts.system.test.ts`; no cost row, since each is a computed verdict the cost row already counts",
+  'dataSchema.verdicts.unstorable':
+    "computed verdicts never filed because their stored form would not read back equal (a non-finite param), so they compute every run; enforced by `stored-data-verdicts.test.ts`; no cost row, since each is a computed verdict the cost row already counts",
 };
 
 /** A counted cost row whose counter waits on its mechanism. */

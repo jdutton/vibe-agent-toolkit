@@ -73,11 +73,13 @@
 import { createHash } from 'node:crypto';
 
 import { deepFreeze } from '@vibe-agent-toolkit/utils';
+import type { ZodTypeAny } from 'zod';
 
 import type { ContentKey } from '../content-key.js';
 import { schemaShapeSource } from '../schemas/parse-facts.js';
 import type { ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
-import type { RootlessRows } from '../schemas/stored-reduce.js';
+import { StoredDataVerdictSchema } from '../schemas/stored-data-verdict.js';
+import { ResolveDocumentSchema, TsconfigDocumentSchema, type RootlessRows } from '../schemas/stored-reduce.js';
 
 import { projectionColumnTypes, type ProjectionColumnTypeSource } from './column-kinds.js';
 import { allDerivedSpecs, isProjectionTable, storedRelationSpecs, type DerivedTableSpec, type StoredRelationSpec } from './derived-table-registry.js';
@@ -231,6 +233,12 @@ export interface RowSetWrite {
 export type ReduceName = 'tsconfig' | 'tsResolve';
 
 /**
+ * Every answer the reduce tier keeps: the two reduces, and the validate lane's data-schema verdicts
+ * (one document per row set and schema set, no rows and no recorded calls).
+ */
+export type StoredReduceName = ReduceName | 'dataSchemaVerdict';
+
+/**
  * The derived relations each reduce stores, by SQL name. The tier keeps one `stored_<relation>`
  * table for each, holding the relation's rows without `root`, so no stored answer depends on the
  * root it was computed under. The tsconfig reduce stores none: it keeps its document, and a served
@@ -239,7 +247,18 @@ export type ReduceName = 'tsconfig' | 'tsResolve';
 export const STORED_REDUCE_RELATIONS = {
   tsconfig: [],
   tsResolve: ['ts_import_targets', 'ts_program_files', 'ts_import_conditions'],
-} as const satisfies Readonly<Record<ReduceName, readonly string[]>>;
+  dataSchemaVerdict: [],
+} as const satisfies Readonly<Record<StoredReduceName, readonly string[]>>;
+
+/**
+ * The schema each stored answer's document is read back through, strict: part of the store's shape
+ * ({@link shapeDigestOf}), so a document schema that changes cools the store.
+ */
+export const STORED_REDUCE_DOCUMENTS: Readonly<Record<StoredReduceName, ZodTypeAny>> = {
+  tsconfig: TsconfigDocumentSchema,
+  tsResolve: ResolveDocumentSchema,
+  dataSchemaVerdict: StoredDataVerdictSchema,
+};
 
 /** The column a stored reduce row set is filed under. */
 export const REDUCE_KEY_COLUMN = 'reduceKey';
@@ -255,7 +274,7 @@ const REDUCE_ROOT_COLUMN = 'root';
 
 /** One stored reduce relation: the derived relation it holds and the table that holds it. */
 export interface StoredReduceSpec extends ProjectionColumnTypeSource {
-  readonly reduce: ReduceName;
+  readonly reduce: StoredReduceName;
   /** The derived relation's SQL name, as {@link STORED_REDUCE_RELATIONS} lists it. */
   readonly relation: string;
   /** The stored table: `stored_<relation>`. */
@@ -275,7 +294,7 @@ export interface StoredReduceSpec extends ProjectionColumnTypeSource {
  */
 export function storedReduceSpecs(): readonly StoredReduceSpec[] {
   const derivedByName = new Map<string, DerivedTableSpec>(allDerivedSpecs().map((spec) => [spec.name, spec]));
-  return (Object.entries(STORED_REDUCE_RELATIONS) as [ReduceName, readonly string[]][]).flatMap(([reduce, relations]) => relations.map((relation): StoredReduceSpec => {
+  return (Object.entries(STORED_REDUCE_RELATIONS) as [StoredReduceName, readonly string[]][]).flatMap(([reduce, relations]) => relations.map((relation): StoredReduceSpec => {
     const derived = derivedByName.get(relation);
     if (derived === undefined) throw new TypeError(`${relation} is not a derived relation`);
     if (!derived.columns.includes(REDUCE_ROOT_COLUMN)) throw new TypeError(`${relation} has no root column to leave out`);
@@ -295,8 +314,8 @@ export function storedReduceSpecs(): readonly StoredReduceSpec[] {
 
 /** One subject of one reduce: what a stored answer is looked up under, and no root. */
 export interface ReduceSubjectId {
-  readonly reduce: ReduceName;
-  /** The subject, as its reduce names it (a config path). */
+  readonly reduce: StoredReduceName;
+  /** The subject, as its reduce names it (a config path; a data verdict's row set). */
   readonly subject: string;
   /** The subject's own config identity, so another repository's subject at the same path is never read. */
   readonly anchor: string;
@@ -316,6 +335,12 @@ export interface ReduceWrite extends ReduceSubjectId {
   readonly document: string;
   /** Already in `compareRows` order; the index becomes `rowOrdinal`. */
   readonly rows: RootlessRows<string>;
+  /**
+   * Whether the writer read the answer the ledger holds under this key and refused it (its document
+   * did not read back): `true` forgets that answer and files this one in its place; `false` reads a
+   * held key as the same answer, re-stamped and not inserted.
+   */
+  readonly replace: boolean;
 }
 
 /** The text a subject is keyed by in a {@link FactStore.readReduces} answer: its three fields. */
@@ -552,7 +577,8 @@ export interface FactStore {
   /**
    * Record reduce answers, in one transaction: each write's rows, document and ledger row, or none
    * of them. A key already in the ledger is the same answer, so it inserts nothing and is
-   * re-stamped. Every key in `held` is re-stamped too and never evicted by this write; the tier is
+   * re-stamped, unless the write `replace`s it: then the held answer is forgotten and the write's
+   * filed in its place. Every key in `held` is re-stamped too and never evicted by this write; the tier is
    * then evicted past its budget, oldest first. Only successes are stored.
    *
    * With no `writes` it files nothing and only re-stamps `held`: a courtesy to the ledger, so the
@@ -680,6 +706,8 @@ export interface FactStore {
  *   rather than adopted;
  * - the reduce tier's **stored relations** (`storedReduceSpecs()`): each derived relation's columns
  *   but `root`, their kinds and the row schema's shape, under the tier's own key;
+ * - each stored answer's **document schema** (`STORED_REDUCE_DOCUMENTS`), which a served document is
+ *   read back through;
  * - the **byte measure** (`BLOB_BYTE_MEASURE`), the unit `blob_keys.bytes` and
  *   `row_set_keys.bytes` are recorded in: a store recorded under one measure and budgeted under another
  *   would sum two units.
@@ -695,7 +723,7 @@ export interface FactStore {
  * safePath.join(vatCacheNamespaceRoot(), projectionStoreDirectoryName())
  */
 export function projectionShapeDigest(): string {
-  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs());
+  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
   return memoizedShapeDigest;
 }
 
@@ -709,6 +737,7 @@ export function shapeDigestOf(
   bookkeeping: StoreBookkeepingTables,
   measure: BlobByteMeasure,
   reduceSpecs: readonly StoredReduceSpec[],
+  documents: Readonly<Record<StoredReduceName, ZodTypeAny>>,
 ): string {
   const hash = createHash('sha256').update('vat-projection-shape');
   // Registry declaration order, which is `Projection`'s own field order — a
@@ -726,6 +755,9 @@ export function shapeDigestOf(
     hash.update(`\0reduce\0${spec.name}\0${spec.reduce}\0${spec.primaryKey.join(',')}`
       + `\0${JSON.stringify(projectionColumnTypes(spec))}\0${schemaShapeSource(spec.schema)}`);
   }
+  // Each stored answer's document schema: a document is read back through it, so a field it gains
+  // or loses must cool the store rather than refuse every stored answer as corrupt.
+  for (const [reduce, schema] of Object.entries(documents)) hash.update(`\0document\0${reduce}\0${schemaShapeSource(schema)}`);
   // Every field, so a constant added to the measure is digested with no edit here.
   hash.update(`\0measure\0${JSON.stringify(measure)}`);
   return hash.digest('hex').slice(0, SHAPE_DIGEST_LENGTH);

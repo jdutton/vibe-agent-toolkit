@@ -1733,7 +1733,8 @@ function forgetReduces(tables: StoreTables, keys: readonly string[]): void {
  * Write reduce answers: the writer behind `FactStore.writeReduces`. Inside one `BEGIN IMMEDIATE`
  * transaction, in write order:
  *
- * 1. an answer whose key the ledger holds is the same answer: it inserts nothing and is re-stamped;
+ * 1. an answer whose key the ledger holds is the same answer: it inserts nothing and is re-stamped,
+ *    unless it `replace`s that answer, which is then forgotten and the write filed as in 2;
  * 2. any other has its rows inserted into every relation it carries (`rowOrdinal` the row's index),
  *    then, in the same transaction, its document and its ledger row, with the `storedRowBytes` of
  *    its rows, calls and document;
@@ -1757,8 +1758,11 @@ function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], hel
     const writtenAt = new Date().toISOString();
     for (const write of writes) {
       if (tables.reduceKeyPresent.get(write.key) !== undefined) {
-        tables.restampReduceKey.run(writtenAt, write.key);
-        continue;
+        if (!write.replace) {
+          tables.restampReduceKey.run(writtenAt, write.key);
+          continue;
+        }
+        forgetReduces(tables, [write.key]);
       }
       const inserted = insertReduceRows(tables, write);
       hooks.afterRows?.();

@@ -216,8 +216,8 @@ adopter maps.
   - **The guarantee** is I0, enforced as stated in
     [soundness](#soundness-a-served-answer-equals-a-cold-recompute).
   - **What enters the key.** A subject's key is the reduce identity, which is the cache namespace
-    (the VAT version, covering the reduce's code and the vendored TypeScript), the subject, and the
-    digest of its recorded calls. Every input arrives as a recorded call through the subject's sole
+    (the VAT version, covering the reduce's code and the vendored TypeScript), the subject, its
+    anchor, and the digest of its recorded calls. Every input arrives as a recorded call through the subject's sole
     handle. A recorded call keeps its question and the answer it returned (a boolean, a listing
     digest, a spelling, an object ID, a digest of gated text or a defect, a row set with its route
     state), and validation matches on that answer, never on the content of the file asked about. The tsconfig subject's output digest (options, `fileNames`, references) is an explicit
@@ -397,6 +397,17 @@ adopter maps and code reduces.
   ledger, budget and eviction. Built, with a stored-reduce tier beside them (`reduce_keys`), immutable per key
   and evicted by its own ledger and budget (`DEFAULT_REDUCE_TIER_BUDGET_BYTES`, `projection-sqlite`), its shape covered by the store's shape digest;
   a run that finds rows evicted, of any tier, before the copy retries once with the reduce tier off, never refused.
+  The same tier holds each claimed data file's `dataSchema` verdict (reduce `dataSchemaVerdict`,
+  `stored-data-verdicts.ts`): keyed by the row set's identity and the compiled schema's set digest, its
+  document read back through a strict schema that joins the shape digest, so a warm `vat validate`
+  serves the verdict without loading a row and computes only the pairs an edit moved. Every write of
+  a run holds every reduce key the run served or wrote, whichever reduce filed it, so within one
+  process one reduce's write never evicts what another served. Across processes it can: a write
+  holds nothing another process served, such as `vat validate`'s checks child, which reads the
+  store on its own; that child then finds the rows gone and retries once with the reduce tier off
+  (the hazard register's row). Planned: once adopter maps land, a verdict moves out of
+  this tier to its own [row-set identity](#row-set-identity), the schema set as a parameter in its
+  key, like any map's rows.
   Planned: adopter map tables, keyed by their own declaration digests instead (the map section above).
 - **The run database** is in memory and rebuilt every run with only the relations the run's
   statements name. Map tables reach it by a copy inside SQLite: the store is attached read-only and
@@ -425,7 +436,7 @@ calls.
 | Grain | Key | Holds | Who builds it |
 |---|---|---|---|
 | Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built for the built-in instances; planned for adopter maps |
-| Per-subject stored reduce | the recorded calls of one subject over git content | derived relations: the resolved import graph, the tsconfig relations, package entry points | VAT: built for the import graph and the tsconfig relations; planned for package entry points |
+| Per-subject stored reduce | the recorded calls of one subject over git content, or for a data-schema verdict its row set and schema-set digest | derived relations: the resolved import graph, the tsconfig relations, package entry points; a claimed data file's verdict | VAT: built for the import graph, the tsconfig relations and data-schema verdicts; planned for package entry points |
 | Per-program checker memo | the recorded calls of one type-checked program's host, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
 | Whole-computation memo | the recorded read set of a whole run (modules loaded plus every read) | guards that run code | the adopter, with VAT's recorder as a library |
 

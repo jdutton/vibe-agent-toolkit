@@ -10,7 +10,9 @@
  * The verdict seam ({@link VerdictsFor}) is asked by row set id, before anything is extracted, with
  * a lazy loader of the row set's rows: everything that is a property of the row set (its errors, a
  * parse defect, a repeated YAML key) is answered behind it, so a store of verdicts can wrap it and
- * answer without loading a row. Everything else is decided in front of it: routing (config-dependent),
+ * answer without loading a row. A {@link VerdictSource} opens the seam once per validation, told
+ * every (row set, schema) pair it will be asked first, so a store reads all of them at once and
+ * files what it computed when the validation settles. Everything else is decided in front of it: routing (config-dependent),
  * a path no file was admitted for, and the run's refusals (a file gone or changed under the run, a
  * worker that died), which the loader raises rather than answers, so nothing wrapping the seam can
  * store one.
@@ -25,10 +27,11 @@ import type { ContentKey } from './content-key.js';
 import { type DataSchemaError, validateDataDocuments } from './data-schema-validator.js';
 import type { DataClaim } from './projection/data-claims.js';
 import { type DataDocumentValue, type ReassemblyNode, reassembleDocuments } from './projection/data-reassembly.js';
-import { type NoRowsCause, pairFailureWords, type PairFailureCode, type RoutedFaultClass } from './projection/data-stage.js';
+import { pairFailureWords, type RoutedFaultClass } from './projection/data-stage.js';
 import type { Position } from './projection/line-index.js';
+import type { BytesDecidedCause, NoRowsCause, PairFailureCode } from './projection/pair-failure-codes.js';
 import { type DataRouting, dataRouteDecision } from './projection/router.js';
-import { type RowSetId, rowSetIdOf } from './projection/row-set-id.js';
+import { type RowSetId, rowSetIdOf, rowSetIdText } from './projection/row-set-id.js';
 import { schemaErrorMessage } from './schema-error-message.js';
 import type { CompiledSchema, LoadedSchema } from './schema-loader.js';
 import type { DataConditionRow, DataDocumentRow } from './schemas/projection-data.js';
@@ -54,21 +57,41 @@ export interface UnadmittedClaimedPath extends ClaimedPath {
   readonly reason: UnadmittedReason;
 }
 
-/**
- * Why extracting a claimed file gave no rows: the data stage's state and code, the line and column a
- * document defect was placed at, the filesystem fault a read met, and whether the file's bytes or
- * the run decided it. Never the stage's prose, which can quote the file.
- */
-interface ExtractionFailure {
-  readonly state: 'defective' | 'refused';
+/** What every failed extraction of a claimed file carries: the data stage's code, and the line and column a document defect was placed at. */
+interface FailureCore {
   readonly code: PairFailureCode;
   readonly at?: Position;
+}
+
+/**
+ * A failure the file's bytes decided (`CAUSE_DECIDED_BY`): every run over the same bytes fails
+ * the same way, so it is the row set's own defect, and may be stored as its verdict.
+ */
+interface BytesDecidedFailure extends FailureCore {
+  readonly decidedBy: 'bytes';
+  readonly state: 'defective';
+  readonly cause: BytesDecidedCause;
+}
+
+/** A failure this run decided: a rerun may not meet it, so it is never the row set's and never stored. */
+interface RunDecidedFailure extends FailureCore {
+  readonly decidedBy: 'run';
+  readonly state: 'defective' | 'refused';
   /** The filesystem fault, when the read met one: rendered with its own words and fix. */
   readonly fault?: RoutedFaultClass;
   /** Why it has no rows: for a parse limit, which limit it is past. */
   readonly cause: NoRowsCause;
-  /** `bytes`: every run over the same bytes fails the same way. `run`: a rerun may not. */
-  readonly decidedBy: 'bytes' | 'run';
+}
+
+/**
+ * Why extracting a claimed file gave no rows, and whether the file's bytes or the run decided it.
+ * Never the stage's prose, which can quote the file.
+ */
+type ExtractionFailure = BytesDecidedFailure | RunDecidedFailure;
+
+/** @returns The failure without who decided it: what a defect or a refusal carries */
+function withoutDecider<Failure extends ExtractionFailure>({ decidedBy: _decidedBy, ...rest }: Failure): Omit<Failure, 'decidedBy'> {
+  return rest;
 }
 
 /** The condition columns a row set's key repeats are read from. */
@@ -93,8 +116,11 @@ interface KeyRepeat {
 /** What extracting one claimed file answers: its rows, or the stage's failure. */
 export type ClaimExtraction = { readonly rows: ClaimRows } | { readonly failure: ExtractionFailure };
 
-/** A defect in a row set's bytes that left it no rows: its state, code and position. */
-type RowSetDefect = Omit<ExtractionFailure, 'decidedBy'>;
+/** A defect in a row set's bytes that left it no rows: its state, code, position and cause. */
+type RowSetDefect = Omit<BytesDecidedFailure, 'decidedBy'>;
+
+/** A failure the run decided, as its refusal carries it. */
+type RunDefect = Omit<RunDecidedFailure, 'decidedBy'>;
 
 /** Why a row set has no value to validate: a property of its bytes alone. */
 export type RowSetReason = KeyRepeat | ({ readonly kind: RowSetDefect['state'] } & Omit<RowSetDefect, 'state'>);
@@ -102,6 +128,7 @@ export type RowSetReason = KeyRepeat | ({ readonly kind: RowSetDefect['state'] }
 /** Why a claimed path has no value to validate: a code and a position, never prose or a value from the file. */
 export type UnvalidatedReason =
   | RowSetReason
+  | ({ readonly kind: RunDefect['state'] } & Omit<RunDefect, 'state'>)
   | UnadmittedReason
   | { readonly kind: 'excluded' }
   | { readonly kind: 'credentials' }
@@ -130,6 +157,22 @@ export type RowSetLoad = { readonly rows: ClaimRows } | { readonly defect: RowSe
  * id and the schema alone.
  */
 export type VerdictsFor = (rowSetId: RowSetId, compiled: CompiledSchema, loadRows: () => Promise<RowSetLoad>) => Promise<RowSetVerdict>;
+
+/** One (row set, compiled schema) pair a validation will ask its verdict seam about. */
+export interface PlannedVerdict {
+  readonly rowSetId: RowSetId;
+  readonly compiled: CompiledSchema;
+}
+
+/**
+ * Where a validation's verdicts come from: `open` is told every pair it will be asked about, once,
+ * before any is asked, and answers the seam; `settle` runs once the validation's verdicts are all
+ * asked (best-effort after a throw), so a store can file what it computed in one write.
+ */
+export interface VerdictSource {
+  open(planned: readonly PlannedVerdict[]): Promise<VerdictsFor>;
+  settle(): Promise<void>;
+}
 
 /** A row set with a value: its reassembled documents. Memoized per loaded rows, so claims sharing a file reassemble it once. */
 type RowSetValue = { readonly documents: readonly DataDocumentValue[] } | { readonly reason: RowSetReason };
@@ -165,9 +208,19 @@ function valueOfRows(rows: ClaimRows, variant: RowSetId['variant']): RowSetValue
   return value;
 }
 
-/** The seam computed: load the rows, answer a defect or a repeated key, else validate the reassembled documents. */
+/**
+ * The seam computed: load the rows, answer a defect or a repeated key, else validate the reassembled
+ * documents. The one count of `dataSchema.verdicts.computed`, whichever source asks: each verdict
+ * it answers is counted; a run refusal it lets through is not.
+ */
 export const validateRowSet: VerdictsFor = async (rowSetId, compiled, loadRows) => {
-  const loaded = await loadRows();
+  const verdict = computedVerdictOf(rowSetId, compiled, await loadRows());
+  countWork('dataSchema.verdicts.computed', 1);
+  return verdict;
+};
+
+/** @returns The verdict of a row set's loaded rows, or of the defect that left it none, against `compiled` */
+function computedVerdictOf(rowSetId: RowSetId, compiled: CompiledSchema, loaded: RowSetLoad): RowSetVerdict {
   if ('defect' in loaded) {
     const { state, ...defect } = loaded.defect;
     return { kind: 'unvalidated', reason: { kind: state, ...defect } };
@@ -175,10 +228,31 @@ export const validateRowSet: VerdictsFor = async (rowSetId, compiled, loadRows) 
   const value = valueOfRows(loaded.rows, rowSetId.variant);
   if ('reason' in value) return { kind: 'unvalidated', reason: value.reason };
   return { kind: 'checked', documents: value.documents.length, errors: validateDataDocuments(value.documents, compiled) };
+}
+
+/** Every verdict computed, none stored: the source of a registry of its own, or a run with no store. */
+export const COMPUTED_VERDICTS: VerdictSource = {
+  open: () => Promise.resolve(validateRowSet),
+  settle: () => Promise.resolve(),
 };
 
 /** One claim's verdict on one claimed file, against the claim's compiled schema. */
 export type ClaimVerdictOf = (file: ClaimedFile, compiled: CompiledSchema) => Promise<ClaimVerdict>;
+
+/** One (claimed file, compiled schema) pair a validation will ask a verdict of. */
+export interface PlannedClaim {
+  readonly file: ClaimedFile;
+  readonly compiled: CompiledSchema;
+}
+
+/**
+ * A validation's claim verdicts: `open` is told every pair before any is asked and answers the
+ * per-claim verdict function; `settle` runs once they are all asked.
+ */
+export interface ClaimVerdicts {
+  open(planned: readonly PlannedClaim[]): Promise<ClaimVerdictOf>;
+  settle(): Promise<void>;
+}
 
 /** The variants the extraction seam reads a whole value from. */
 type ExtractedVariant = 'json' | 'jsonc' | 'jsonl' | 'yaml';
@@ -187,7 +261,7 @@ type ExtractedVariant = 'json' | 'jsonc' | 'jsonl' | 'yaml';
 interface ClaimSeams {
   readonly routing: DataRouting;
   readonly extract: (file: ClaimedFile, rowSetId: RowSetId) => Promise<ClaimExtraction>;
-  readonly verdictsFor: VerdictsFor;
+  readonly source: VerdictSource;
 }
 
 /** The code of a row loader's rejection when the run, not the bytes, refused the file. */
@@ -197,7 +271,7 @@ const DATA_CLAIM_RUN_REFUSED = 'DATA_CLAIM_RUN_REFUSED';
 class RunRefusal extends VatError {
   readonly reason: UnvalidatedReason;
 
-  constructor(path: string, { state, ...defect }: RowSetDefect) {
+  constructor(path: string, { state, ...defect }: RunDefect) {
     super(DATA_CLAIM_RUN_REFUSED, `'${path}' was refused by the run (${defect.code}), not by its bytes`);
     this.name = 'RunRefusal';
     this.reason = { kind: state, ...defect };
@@ -226,25 +300,49 @@ function routeOf(file: ClaimedFile, routing: DataRouting): { readonly variant: E
   }
 }
 
+/** Where a claimed file is routed: its row set, or why it has none. */
+type ClaimRoute = { readonly rowSetId: RowSetId } | { readonly reason: UnvalidatedReason };
+
+/** A (row set, schema set) pair's verdict as first asked, and the path that asked it. */
+interface PairVerdict {
+  readonly path: string;
+  readonly verdict: Promise<RowSetVerdict>;
+}
+
 /**
- * Build the per-claim verdict function. A file is routed ({@link routeOf}) per claim, by config
- * alone; a routed file's verdict is asked of {@link ClaimSeams.verdictsFor} by its row set id with a
- * loader that extracts it at most once however many claims load it (memoized by absolute path,
- * counted as `dataSchema.extracted`). A run refusal the loader raises becomes the claim's verdict
- * here. Every call is one verdict, counted as `dataSchema.validated`.
+ * Build a validation's claim verdicts. A file is routed ({@link routeOf}) once, by config alone;
+ * `open` routes every planned pair and opens {@link ClaimSeams.source} with each routed pair's row
+ * set id. A routed file's verdict is asked of the seam the source answered, by its row set id, with
+ * a loader that extracts it at most once however many claims load it (memoized by absolute path,
+ * counted as `dataSchema.extracted`). The seam is asked once per (row set, schema set) pair: a
+ * completed verdict is shared by every claim and every path of that pair, whatever the source. A
+ * load and a run refusal stay their path's own: another path meeting one asks the seam again with
+ * its own loader. A run refusal the loader raises becomes the claim's verdict here. Every call is
+ * one verdict, counted as `dataSchema.validated`.
  *
- * @throws From a verdict: an `Error` naming the path when routing answers `unrouted` for a claimed file
+ * @throws From `open`: an `Error` naming the path when routing answers `unrouted` for a claimed file
  */
-export function createClaimVerdicts(seams: ClaimSeams): ClaimVerdictOf {
+export function createClaimVerdicts(seams: ClaimSeams): ClaimVerdicts {
   const loads = new Map<string, Promise<RowSetLoad>>();
+  const routes = new Map<string, ClaimRoute>();
+
+  const routed = (file: ClaimedFile): ClaimRoute => {
+    let route = routes.get(file.absolutePath);
+    if (route === undefined) {
+      const decision = routeOf(file, seams.routing);
+      route = 'reason' in decision ? decision : { rowSetId: rowSetIdOf(file.contentKey, 'data', decision.variant) };
+      routes.set(file.absolutePath, route);
+    }
+    return route;
+  };
 
   const extractOnce = async (file: ClaimedFile, rowSetId: RowSetId): Promise<RowSetLoad> => {
     countWork('dataSchema.extracted', 1);
     const extraction = await seams.extract(file, rowSetId);
     if (!('failure' in extraction)) return extraction;
-    const { decidedBy, ...defect } = extraction.failure;
-    if (decidedBy === 'run') throw new RunRefusal(file.relativePath, defect);
-    return { defect };
+    const { failure } = extraction;
+    if (failure.decidedBy === 'run') throw new RunRefusal(file.relativePath, withoutDecider(failure));
+    return { defect: withoutDecider(failure) };
   };
 
   const loaderOf = (file: ClaimedFile, rowSetId: RowSetId) => (): Promise<RowSetLoad> => {
@@ -256,17 +354,49 @@ export function createClaimVerdicts(seams: ClaimSeams): ClaimVerdictOf {
     return load;
   };
 
-  return async (file, compiled) => {
-    const route = routeOf(file, seams.routing);
-    countWork('dataSchema.validated', 1);
-    if ('reason' in route) return { kind: 'unvalidated', reason: route.reason };
-    const rowSetId = rowSetIdOf(file.contentKey, 'data', route.variant);
-    try {
-      return await seams.verdictsFor(rowSetId, compiled, loaderOf(file, rowSetId));
-    } catch (error) {
-      if (error instanceof RunRefusal) return { kind: 'unvalidated', reason: error.reason };
-      throw error;
+  const pairs = new Map<string, PairVerdict>();
+
+  /** The pair's verdict: shared when another claim asked it, unless that was another path's refusal. */
+  const pairVerdict = async (verdictsFor: VerdictsFor, file: ClaimedFile, rowSetId: RowSetId, compiled: CompiledSchema): Promise<RowSetVerdict> => {
+    const key = `${rowSetIdText(rowSetId)}\0${compiled.schemaSetDigest}`;
+    const shared = pairs.get(key);
+    if (shared?.path === file.absolutePath) return shared.verdict;
+    if (shared !== undefined) {
+      try {
+        return await shared.verdict;
+      } catch (error) {
+        if (!(error instanceof RunRefusal)) throw error;
+      }
     }
+    const verdict = verdictsFor(rowSetId, compiled, loaderOf(file, rowSetId));
+    pairs.set(key, { path: file.absolutePath, verdict });
+    // A refusal is its path's own: forgotten, so another path holding the same bytes asks again.
+    verdict.catch(() => {
+      if (pairs.get(key)?.verdict === verdict) pairs.delete(key);
+    });
+    return verdict;
+  };
+
+  return {
+    async open(planned) {
+      const keys = planned.flatMap(({ file, compiled }) => {
+        const route = routed(file);
+        return 'rowSetId' in route ? [{ rowSetId: route.rowSetId, compiled }] : [];
+      });
+      const verdictsFor = await seams.source.open(keys);
+      return async (file, compiled) => {
+        const route = routed(file);
+        countWork('dataSchema.validated', 1);
+        if ('reason' in route) return { kind: 'unvalidated', reason: route.reason };
+        try {
+          return await pairVerdict(verdictsFor, file, route.rowSetId, compiled);
+        } catch (error) {
+          if (error instanceof RunRefusal) return { kind: 'unvalidated', reason: error.reason };
+          throw error;
+        }
+      };
+    },
+    settle: () => seams.source.settle(),
   };
 }
 
@@ -334,7 +464,8 @@ interface ClaimedDataInput {
   readonly unadmitted: readonly UnadmittedClaimedPath[];
   /** The collections declaring `validation.dataSchema`, in config order. */
   readonly declared: readonly string[];
-  readonly verdictOf: ClaimVerdictOf;
+  /** Opened once, told every claim whose schema loaded, only when there is one; settled after. */
+  readonly verdicts: ClaimVerdicts;
   readonly schemaFor: (claim: DataClaim) => LoadedSchema;
   /** Whether a declared collection no path's claims name is reported (`DATA_SCHEMA_INERT`). */
   readonly inert: 'report' | 'skip';
@@ -342,12 +473,45 @@ interface ClaimedDataInput {
   readonly baseDir: string;
 }
 
+/** One claim of one claimed file, with its schema as loaded. */
+interface ClaimPair {
+  readonly file: ClaimedFile;
+  readonly claim: DataClaim;
+  readonly loaded: LoadedSchema;
+}
+
 /** One claim's issues on one file: its schema's load failure at line 1, else its rendered verdict. */
-async function claimIssues(file: ClaimedFile, claim: DataClaim, input: ClaimedDataInput): Promise<ValidationIssue[]> {
-  const loaded = input.schemaFor(claim);
-  if (loaded.ok) return renderClaimVerdict(file, claim, await input.verdictOf(file, loaded.compiled), input.baseDir);
+async function claimIssues({ file, claim, loaded }: ClaimPair, verdictOf: ClaimVerdictOf, baseDir: string): Promise<ValidationIssue[]> {
+  if (loaded.ok) return renderClaimVerdict(file, claim, await verdictOf(file, loaded.compiled), baseDir);
   const message = `Failed to load or parse data schema '${claim.dataSchema}': ${loaded.error.withinSchema}`;
-  return [createRegistryIssue('DATA_SCHEMA_ERROR', message, { location: issueLocation(file.absolutePath, input.baseDir), line: 1 })];
+  return [createRegistryIssue('DATA_SCHEMA_ERROR', message, { location: issueLocation(file.absolutePath, baseDir), line: 1 })];
+}
+
+/** Never asked: a validation whose every claim's schema failed to load asks no verdict. */
+const NO_VERDICT: ClaimVerdictOf = (file) => Promise.reject(new Error(`'${file.relativePath}' asked for a verdict no planned claim needs`));
+
+/**
+ * Every claimed file's issues, files in order and claims in collection order, at most
+ * `FS_CONCURRENCY` verdicts in flight at once. The verdicts are opened once with every claim whose
+ * schema loaded, and settled after the last is asked; after a throw, settled best-effort, the
+ * throw kept. With no such claim nothing is opened or settled.
+ */
+async function claimedFileIssues(input: ClaimedDataInput): Promise<ValidationIssue[][]> {
+  const pairs: ClaimPair[] = input.files.flatMap((file) => file.claims.map((claim) => ({ file, claim, loaded: input.schemaFor(claim) })));
+  const planned = pairs.flatMap(({ file, loaded }) => (loaded.ok ? [{ file, compiled: loaded.compiled }] : []));
+  // Bounded: a project can claim thousands of files, and each extraction reads its file whole.
+  const issuesOf = (verdictOf: ClaimVerdictOf) => mapWithConcurrency(pairs, (pair) => claimIssues(pair, verdictOf, input.baseDir));
+  if (planned.length === 0) return issuesOf(NO_VERDICT);
+  const verdictOf = await input.verdicts.open(planned);
+  let perClaim: ValidationIssue[][];
+  try {
+    perClaim = await issuesOf(verdictOf);
+  } catch (error) {
+    await input.verdicts.settle().catch(() => undefined);
+    throw error;
+  }
+  await input.verdicts.settle();
+  return perClaim;
 }
 
 /**
@@ -358,9 +522,7 @@ async function claimIssues(file: ClaimedFile, claim: DataClaim, input: ClaimedDa
  * `DATA_SCHEMA_INERT` per declared collection no path's claims name.
  */
 export async function validateClaimedData(input: ClaimedDataInput): Promise<ValidationIssue[]> {
-  const pairs = input.files.flatMap((file) => file.claims.map((claim) => ({ file, claim })));
-  // Bounded: a project can claim thousands of files, and each extraction reads its file whole.
-  const perClaim = await mapWithConcurrency(pairs, ({ file, claim }) => claimIssues(file, claim, input));
+  const perClaim = await claimedFileIssues(input);
   const issues: ValidationIssue[] = [];
   for (const claimed of perClaim) appendAll(issues, claimed);
   for (const path of input.unadmitted) {

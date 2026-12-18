@@ -22,6 +22,7 @@ import { populate } from '../../src/projection/merge.js';
 import type { Projection } from '../../src/projection/projection.js';
 import type { StoredDocumentFacts } from '../../src/projection/resource-population.js';
 import { IGNORE_HOME_SETTLEMENT, type PopulationRun, type RunPopulation, withPopulationRun, withRunPopulation } from '../../src/projection/run-population.js';
+import type { FactStore } from '../../src/projection/store.js';
 import { type CrawlOptions, type RegistryCrawl, ResourceRegistry, type ResourceRegistryOptions } from '../../src/resource-registry.js';
 import type { CollectionConfig } from '../../src/schemas/project-config.js';
 
@@ -73,16 +74,18 @@ export function noStoredDocument(): Promise<StoredDocumentFacts | undefined> {
 /** What a test run population is built over, past its root. */
 export interface TestPopulationOptions {
   /** The root's `resources.collections`, so a declared `mimeType` routes its files. */
-  readonly collections?: Readonly<Record<string, CollectionConfig>>;
+  readonly collections?: Readonly<Record<string, CollectionConfig>> | undefined;
+  /** The projection store the run holds, its tree always unchanged; absent, the run holds none. */
+  readonly store?: FactStore | undefined;
 }
 
 /**
  * Run `work` with a run population homed at `root`: the root's own ignore
- * oracle, no projection store.
+ * oracle, and the projection store `options` names, if any.
  *
  * @param root - The run's home root
  * @param work - The run
- * @param options - The root's collections, if any
+ * @param options - The root's collections and the run's store, if any
  * @returns Whatever `work` returned
  */
 export function withTestPopulation<R>(
@@ -90,15 +93,16 @@ export function withTestPopulation<R>(
   work: (population: RunPopulation) => Promise<R>,
   options: TestPopulationOptions = {},
 ): Promise<R> {
+  const { store } = options;
   return withRunPopulation(
     {
       root,
       outputs: [],
       membersOf: NO_GIT_MEMBERS,
       gitTracker: new GitTracker(root),
-      cacheOf: () => Promise.resolve(undefined),
+      cacheOf: () => Promise.resolve(store === undefined ? undefined : { store, treeHash: 'tree', treeUnchanged: () => true }),
       questionCacheOf: () => Promise.resolve(undefined),
-      holdsStore: false,
+      holdsStore: store !== undefined,
       collectionsFor: () => Promise.resolve(options.collections),
       onHomeSettled: IGNORE_HOME_SETTLEMENT,
     },

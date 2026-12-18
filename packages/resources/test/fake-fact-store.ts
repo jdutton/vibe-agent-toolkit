@@ -682,10 +682,12 @@ export class FakeFactStore implements FactStore {
       // one is filed there, so the stamp order is the one the real store's rowids give.
       for (const write of writes) {
         const recorded = this.#reduceLedger.get(write.key);
-        if (recorded !== undefined) {
+        if (recorded !== undefined && !write.replace) {
           stamp(this.#reduceLedger, write.key, recorded);
           continue;
         }
+        // A replaced answer is forgotten first, so the new one is stamped newest, as a fresh rowid is.
+        if (recorded !== undefined) this.forgetReduce(write.key);
         const { reduce, subject, anchor, calls, document, rows } = write;
         const entry: HeldReduce = { id: { reduce, subject, anchor }, calls, document, rows };
         this.#reduces.set(write.key, entry);

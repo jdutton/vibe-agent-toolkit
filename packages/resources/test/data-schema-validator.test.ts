@@ -199,6 +199,23 @@ describe('validateDataDocuments: a stored error holds no value from the file', (
     const serialized = JSON.stringify(errors);
     expect(FILE_VALUES.filter((value) => serialized.includes(value))).toEqual([]);
   });
+
+  it('keeps only the params the message renders: none for a keyword it has no phrase for', () => {
+    const keyed = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      properties: { obj: { dependentRequired: { a: ['zz'] } }, list: { contains: { const: 'zz-absent' } } },
+    };
+    const errors = validateDataDocuments(
+      reassembleDocuments(rowsOf('{\n  "obj": {\n    "a": 1\n  },\n  "list": [\n    "zz-item-value"\n  ]\n}\n')),
+      compileSchema(keyed, { mode: 'strict', strictSchema: false }),
+    );
+    // Ajv's own params add `depsCount` and `deps` to dependentRequired, and `minContains` to contains.
+    expect(errors.map(({ keyword, params }) => ({ keyword, params }))).toStrictEqual([
+      { keyword: 'dependentRequired', params: { property: 'a', missingProperty: 'zz' } },
+      { keyword: 'const', params: { allowedValue: 'zz-absent' } },
+      { keyword: 'contains', params: {} },
+    ]);
+  });
 });
 
 describe('lineOfError', () => {

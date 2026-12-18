@@ -249,7 +249,9 @@ export interface StoreReads {
    */
   reduces(subjects: readonly ReduceSubjectId[], limit: number): Promise<ReadonlyMap<string, readonly ReduceCandidate[]>>;
   /**
-   * {@link FactStore.writeReduces} through the reader. Not named `writeReduces`: the access
+   * {@link FactStore.writeReduces} through the reader, holding `held`, the writes' own keys and every
+   * key an earlier write of the run held or filed, whichever stored reduce it came from: so no write
+   * of the run evicts an answer the run served or wrote. Not named `writeReduces`: the access
    * boundary matches port members by spelling, and this is the reader's member, not the port's.
    */
   writeReduceSubjects(writes: readonly ReduceWrite[], held: readonly string[]): Promise<boolean>;
@@ -654,6 +656,8 @@ function storeReads(store: FactStore): StoreReads {
   const rowSetUnits = heldReads(ROW_SET_TIER, store);
   const extents = new Map<string, HeldExtent>();
   const extentId = (key: ExtentKey): string => `${key.rootId}\0${key.treeHash}`;
+  // Every reduce key the run served or wrote, across every stored reduce: each write holds them all.
+  const reducesHeld = new Set<string>();
   return {
     blobs: async <Table extends BlobScopedTableName>(contentKeys: readonly ContentKey[], request: BlobRequest<Table>) => {
       const keyRows = await blobUnits.rowsOf(contentKeys, request);
@@ -691,7 +695,10 @@ function storeReads(store: FactStore): StoreReads {
       extents.delete(extentId(key));
     },
     reduces: (subjects, limit) => reduceRead(() => store.readReduces(subjects, limit)),
-    writeReduceSubjects: (writes, held) => store.writeReduces(writes, held),
+    writeReduceSubjects: (writes, held) => {
+      for (const key of [...held, ...writes.map((write) => write.key)]) reducesHeld.add(key);
+      return store.writeReduces(writes, [...reducesHeld]);
+    },
     reducedRows: (keys, relation) => reduceRead(() => store.readReducedRows(keys, relation)),
   };
 }

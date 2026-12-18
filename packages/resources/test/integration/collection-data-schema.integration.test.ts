@@ -12,7 +12,7 @@
  */
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { createSymlink, mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, symlinkCapability, toForwardSlash, WORK_COUNTER_NAMES } from '@vibe-agent-toolkit/utils';
 import { __resetWorkCountersForTest, CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -21,8 +21,9 @@ import { type CrawlDataClaims, ResourceRegistry } from '../../src/resource-regis
 import { compileSchema } from '../../src/schema-loader.js';
 import type { CollectionConfig, ProjectConfig } from '../../src/schemas/project-config.js';
 import type { ValidationResult } from '../../src/schemas/validation-result.js';
+import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { git } from '../helpers/git-fixture.js';
-import { crawlInRun, fromCrawlInRun } from '../helpers/population-run.js';
+import { crawlInRun, fromCrawlInRun, withTestPopulation } from '../helpers/population-run.js';
 import { writeSchemaFiles } from '../test-helpers.js';
 
 const FM_SCHEMA = 'schemas/fm.json';
@@ -451,5 +452,229 @@ describe('collection dataSchema scoped to one collection (integration)', () => {
     const { issues } = await registry.validate({ skipGitIgnoreCheck: true, dataSchemaCollection: collection });
 
     expect(sortedRows(dataFindings(issues))).toEqual(expected);
+  });
+});
+
+describe('collection dataSchema verdicts served from a run\'s store (integration)', () => {
+  const VERDICT_CONFIG: ProjectConfig = {
+    resources: { collections: { cfg: { include: ['config/**/*.json'], validation: { dataSchema: DATA_SCHEMA } } } },
+  };
+  const NO_SCHEMA_CONFIG: ProjectConfig = { resources: { collections: { cfg: { include: ['config/**/*.json'] } } } };
+  const FILES = ['config/a.json', 'config/b.json'];
+  let trees: string;
+  let own: string;
+
+  beforeAll(() => {
+    trees = mkdtempSync(safePath.join(normalizedTmpdir(), 'collection-data-schema-store-'));
+    own = treeUnder(trees, 'stored', { 'config/a.json': '{"spec": {}}\n', 'config/b.json': '{"other": 1}\n' });
+  });
+
+  afterAll(() => {
+    rmSync(trees, { recursive: true, force: true });
+  });
+
+  /** Validate the claimed `files` of the tree at `at` in a run of their own over `store` (none: the run holds no store), and the run's counters. */
+  const validateInRun = (store: FakeFactStore | undefined, config: ProjectConfig, at = own, files = FILES) => withTestPopulation(
+    at,
+    async (population) => {
+      const registry = ResourceRegistry.forRun(population, { baseDir: at, config });
+      await registry.addResources(files.map((path) => safePath.join(at, path)));
+      __resetWorkCountersForTest();
+      const { issues } = await registry.validate({ skipGitIgnoreCheck: true });
+      return { findings: dataFindings(issues), counters: readWorkCounters() };
+    },
+    { collections: config.resources?.collections, store },
+  );
+
+  it('computes every verdict on every validate of a registry of its own, storing none', async () => {
+    const registry = new ResourceRegistry({ baseDir: own, config: VERDICT_CONFIG });
+    await registry.addResources(FILES.map((path) => safePath.join(own, path)));
+    for (let validate = 0; validate < 2; validate += 1) {
+      __resetWorkCountersForTest();
+      const { issues } = await registry.validate({ skipGitIgnoreCheck: true });
+      const counters = readWorkCounters();
+      expect(sortedRows(dataFindings(issues))).toEqual([schemaError('config/b.json', 1)]);
+      expect([counters['dataSchema.verdicts.computed'], counters['dataSchema.verdicts.served'], counters['dataSchema.verdicts.written']]).toEqual([2, 0, 0]);
+    }
+  });
+
+  it('serves every verdict a run filed in the next run over the store, extracting no file', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const cold = await validateInRun(store, VERDICT_CONFIG);
+    expect([cold.counters['dataSchema.verdicts.computed'], cold.counters['dataSchema.verdicts.written']]).toEqual([2, 2]);
+    const warm = await validateInRun(store, VERDICT_CONFIG);
+    expect(warm.findings).toEqual(cold.findings);
+    expect(sortedRows(warm.findings)).toEqual([schemaError('config/b.json', 1)]);
+    expect([warm.counters['dataSchema.verdicts.served'], warm.counters['dataSchema.verdicts.computed'], warm.counters['dataSchema.extracted']]).toEqual([2, 0, 0]);
+    expect([store.readReducesCalls, store.writeReducesCalls]).toEqual([2, 2]);
+  });
+
+  describe('an edit recomputes only the verdicts it can move', () => {
+    // Two collections share one schema (one `$ref`s a sibling), a third has its own: four
+    // (row set, schema set) pairs among six claims. One store, four runs in order: cold, warm, the
+    // `$ref`'d sibling edited, then one data file edited.
+    const SHARED = 'schemas/settings.json';
+    const EDIT_CONFIG: ProjectConfig = {
+      resources: {
+        collections: {
+          settings: { include: ['config/**/*.json'], validation: { dataSchema: SHARED } },
+          twin: { include: ['config/**/*.json'], validation: { dataSchema: SHARED } },
+          records: { include: ['data/**/*.yaml'], validation: { dataSchema: 'schemas/record.json' } },
+        },
+      },
+    };
+    const EDIT_FILES = ['config/pass.json', 'config/errors.json', 'data/pass.yaml', 'data/other.yaml'];
+    type Run = Awaited<ReturnType<typeof validateInRun>>;
+    const runs: Record<'cold' | 'warm' | 'schemaEdited' | 'dataEdited', Run> = {} as never;
+    const counts = (run: Run) => ({
+      served: run.counters['dataSchema.verdicts.served'],
+      computed: run.counters['dataSchema.verdicts.computed'],
+      extracted: run.counters['dataSchema.extracted'],
+    });
+    const located = (run: Run): string[] => run.findings.map(({ location }) => toForwardSlash(location ?? ''));
+
+    beforeAll(async () => {
+      const edits = treeUnder(trees, 'edits', {
+        [SHARED]: '{"type": "object", "properties": {"spec": {"$ref": "./spec.json"}}, "required": ["spec"]}\n',
+        'schemas/spec.json': '{"type": "object", "properties": {"size": {"type": "integer"}}}\n',
+        'schemas/record.json': '{"type": "object", "required": ["name"]}\n',
+        'config/pass.json': '{"spec": {"size": 1}}\n',
+        'config/errors.json': '{"spec": {"size": "large"}}\n',
+        'data/pass.yaml': 'name: one\n',
+        'data/other.yaml': 'name: two\n',
+      });
+      const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+      const run = () => validateInRun(store, EDIT_CONFIG, edits, EDIT_FILES);
+      runs.cold = await run();
+      runs.warm = await run();
+      writeFileSync(safePath.join(edits, 'schemas/spec.json'), '{"type": "object", "properties": {"size": {"type": "string"}}}\n');
+      runs.schemaEdited = await run();
+      writeFileSync(safePath.join(edits, 'data/pass.yaml'), 'title: none\n');
+      runs.dataEdited = await run();
+    });
+
+    it('computes each pair once cold, and serves each once warm, the pair two collections share included', () => {
+      expect(counts(runs.cold)).toEqual({ served: 0, computed: 4, extracted: 4 });
+      expect(runs.cold.counters['dataSchema.verdicts.written']).toBe(4);
+      expect(counts(runs.warm)).toEqual({ served: 4, computed: 0, extracted: 0 });
+      expect(runs.warm.findings).toEqual(runs.cold.findings);
+      expect(located(runs.cold)).toEqual(['config/errors.json', 'config/errors.json']);
+    });
+
+    it('recomputes every claim under a schema whose $ref\'d file was edited, and serves the other collection', () => {
+      expect(counts(runs.schemaEdited)).toEqual({ served: 2, computed: 2, extracted: 2 });
+      expect(located(runs.schemaEdited)).toEqual(['config/pass.json', 'config/pass.json']);
+    });
+
+    it('recomputes only the verdict of an edited data file', () => {
+      expect(counts(runs.dataEdited)).toEqual({ served: 3, computed: 1, extracted: 1 });
+      expect(located(runs.dataEdited)).toEqual(['config/pass.json', 'config/pass.json', 'data/pass.yaml']);
+    });
+  });
+
+  describe('a $ref that reaches another file misses the stored verdict', () => {
+    // Two trees over one store: a verdict's key holds no path, so the second tree is asked under the
+    // first's key unless the schema set's digest moved. Its `$ref`s reach the same two files, swapped.
+    const REF_CONFIG: ProjectConfig = { resources: { collections: { cfg: { include: ['config/**/*.json'], validation: { dataSchema: 'schemas/root.json' } } } } };
+    const DATA = ['config/d.json'];
+    const reachedBy = (refA: string, refB: string): Record<string, string> => ({
+      'schemas/root.json': JSON.stringify({ type: 'object', properties: { a: { $ref: refA }, b: { $ref: refB } } }),
+      // Valid when `a` reaches the integer schema and `b` the string one; two errors when swapped.
+      'config/d.json': '{"a": 1, "b": "x"}\n',
+    });
+    const INTEGER = '{"type": "integer"}\n';
+    const STRING = '{"type": "string"}\n';
+
+    /** A tree whose `a` and `b` links reach `one` and `two`, or the reverse. */
+    const linkedTree = (name: string, swapped: boolean): string => {
+      const capability = symlinkCapability();
+      if (capability === null) throw new Error('gated by skipIf');
+      const tree = treeUnder(trees, name, { ...reachedBy('./a.json', './b.json'), 'schemas/one.json': INTEGER, 'schemas/two.json': STRING });
+      createSymlink(capability, swapped ? 'two.json' : 'one.json', safePath.join(tree, 'schemas/a.json'), 'file');
+      createSymlink(capability, swapped ? 'one.json' : 'two.json', safePath.join(tree, 'schemas/b.json'), 'file');
+      return tree;
+    };
+
+    /** A tree whose package exports `a` and `b` as `one` and `two`, or the reverse. */
+    const exportingTree = (name: string, swapped: boolean): string => treeUnder(trees, name, {
+      ...reachedBy('pkg/a', 'pkg/b'),
+      'node_modules/pkg/one.json': INTEGER,
+      'node_modules/pkg/two.json': STRING,
+      'node_modules/pkg/package.json': JSON.stringify({ name: 'pkg', exports: { './a': swapped ? './two.json' : './one.json', './b': swapped ? './one.json' : './two.json' } }),
+    });
+
+    /**
+     * Validate the tree `treeOf` builds unswapped, a copy of it, then a swapped one, over one store:
+     * the copy is served (so only the swap can make the last compute), the swapped one computes and
+     * finds both errors.
+     */
+    const expectRecomputedOnceSwapped = async (name: string, treeOf: (name: string, swapped: boolean) => string): Promise<void> => {
+      const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+      const before = await validateInRun(store, REF_CONFIG, treeOf(`${name}-before`, false), DATA);
+      expect(before.findings).toEqual([]);
+      const copy = await validateInRun(store, REF_CONFIG, treeOf(`${name}-copy`, false), DATA);
+      expect([copy.counters['dataSchema.verdicts.served'], copy.counters['dataSchema.verdicts.computed']]).toEqual([1, 0]);
+      const after = await validateInRun(store, REF_CONFIG, treeOf(`${name}-after`, true), DATA);
+      expect([after.counters['dataSchema.verdicts.served'], after.counters['dataSchema.verdicts.computed']]).toEqual([0, 1]);
+      expect(sortedRows(after.findings)).toEqual([schemaError('config/d.json', 1, '/a'), schemaError('config/d.json', 1, '/b')]);
+    };
+
+    it.skipIf(symlinkCapability() === null)('recomputes after two links swap their targets', () => expectRecomputedOnceSwapped('linked', linkedTree));
+
+    it('recomputes after a package remaps its exports', () => expectRecomputedOnceSwapped('exporting', exportingTree));
+  });
+
+  // Red seen: both roots' closures are the same two files and edges, so one verdict answered both
+  // collections' claims of the same bytes, store off within a run and served across runs.
+  it('gives each of two schemas that $ref each other its own verdicts, store off, cold and warm', async () => {
+    const mutual = treeUnder(trees, 'mutual', {
+      'schemas/order.json': JSON.stringify({ type: 'object', required: ['orderId'], properties: { customer: { $ref: './customer.json' } }, definitions: { id: { type: 'string' } } }),
+      'schemas/customer.json': JSON.stringify({ type: 'object', required: ['customerName'], properties: { lastOrder: { $ref: './order.json#/definitions/id' } } }),
+      'o/x.json': '{"orderId": "o1"}\n',
+      'c/x.json': '{"orderId": "o1"}\n',
+    });
+    const config: ProjectConfig = {
+      resources: {
+        collections: {
+          orders: { include: ['o/**/*.json'], validation: { dataSchema: 'schemas/order.json' } },
+          customers: { include: ['c/**/*.json'], validation: { dataSchema: 'schemas/customer.json' } },
+        },
+      },
+    };
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const runs = [await validateInRun(undefined, config, mutual, ['o/x.json', 'c/x.json'])];
+    for (let run = 0; run < 2; run += 1) runs.push(await validateInRun(store, config, mutual, ['o/x.json', 'c/x.json']));
+    const expected = [schemaError('c/x.json', 1, undefined, expect.stringContaining('customerName') as unknown as string)];
+    expect(runs.map((run) => sortedRows(run.findings))).toEqual([expected, expected, expected]);
+    expect(runs.map((run) => [run.counters['dataSchema.verdicts.served'], run.counters['dataSchema.verdicts.computed']])).toEqual([[0, 2], [0, 2], [2, 0]]);
+  });
+
+  it('files the verdicts through the run\'s one reads of its store, holding every reduce key the run held before', async () => {
+    // The production wiring: a key another stored reduce served through the run's reads (as the
+    // tsconfig step does) must be held by the verdict write, so it cannot evict it.
+    const held: string[][] = [];
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const writeReduces = store.writeReduces.bind(store);
+    store.writeReduces = (writes, keys) => {
+      held.push([...keys]);
+      return writeReduces(writes, keys);
+    };
+    await withTestPopulation(own, async (population) => {
+      await population.stored.of(store).writeReduceSubjects([], ['served-by-another-reduce']);
+      const registry = ResourceRegistry.forRun(population, { baseDir: own, config: VERDICT_CONFIG });
+      await registry.addResources(FILES.map((path) => safePath.join(own, path)));
+      await registry.validate({ skipGitIgnoreCheck: true });
+    }, { collections: VERDICT_CONFIG.resources?.collections, store });
+    expect(held).toHaveLength(2);
+    expect(held.at(-1)).toContain('served-by-another-reduce');
+  });
+
+  it('opens no verdict read and counts no data-schema work for a project declaring no dataSchema', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const { findings, counters } = await validateInRun(store, NO_SCHEMA_CONFIG);
+    expect(findings).toEqual([]);
+    expect(store.readReducesCalls).toBe(0);
+    const dataSchemaCounters = WORK_COUNTER_NAMES.filter((name) => name.startsWith('dataSchema.') || name.startsWith('schema.'));
+    expect(dataSchemaCounters.filter((name) => counters[name] !== 0)).toEqual([]);
   });
 });

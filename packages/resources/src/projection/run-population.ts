@@ -77,7 +77,7 @@ import {
   type StoredDocumentFacts,
 } from './resource-population.js';
 import { hydratesUnder, readRoute, respelledContent, storedRoute, type StoredMember } from './stored-admission.js';
-import { runStoredReads, type RunStoredReads } from './stored-reads.js';
+import { runStoredReads, type RunStoredReads, type StoreReads } from './stored-reads.js';
 
 /**
  * One file's admission facts: what a registry admitting it reads, keys and
@@ -448,6 +448,18 @@ export class RunPopulation implements PopulationRun {
     if (read.kind === 'compute' || (await this.#readable(absolutePath, stored)) !== null) return compute();
     if (read.admitted.kind === 'facts') countWork('registry.admitted', 1);
     return read.admitted;
+  }
+
+  /**
+   * The run's reads of its store, or `undefined` when the run has no store it may use (the store
+   * is off, or the run parses under other limits than its facts were filed under): the store the
+   * run's enumerations read, through the run's one reads of it.
+   *
+   * @returns The reads, or `undefined`
+   */
+  async storeReads(): Promise<StoreReads | undefined> {
+    const cache = await this.#options.cacheOf();
+    return cache === undefined ? undefined : this.stored.of(cache.store);
   }
 
   /**

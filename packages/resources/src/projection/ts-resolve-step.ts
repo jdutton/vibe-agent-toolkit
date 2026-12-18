@@ -426,6 +426,7 @@ class RootResolution {
       reduce: 'tsResolve',
       kinds: RESOLVE_KINDS,
       reads: stage.reads,
+      unreadable: stage.unreadable,
       subjects: lookups.map((subject) => ({ reduce: 'tsResolve', subject, anchor: this.#anchorOf(subject) })),
       answers: (subject) => this.#replayAnswers(run, state, subject),
       document: ResolveDocumentSchema,

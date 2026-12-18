@@ -11,7 +11,8 @@ import { keyContent, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError, type ParseLimitName, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import { extractDataRows } from '../src/projection/data-extractor.js';
-import { failureDecidedBy, instanceDemanded, type NoRowsCause, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS, type DataStageSeams } from '../src/projection/data-stage.js';
+import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS, type DataStageSeams } from '../src/projection/data-stage.js';
+import { CAUSE_DECIDED_BY, isBytesDecided, type NoRowsCause } from '../src/projection/pair-failure-codes.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { collectRealization } from '../src/projection/realizations.js';
 import { dataRoutingFor } from '../src/projection/router.js';
@@ -34,7 +35,7 @@ const BUSY_REMEDY = 'wait for whatever holds the file to release it, then run ag
 const PACKAGE = '{\n  "name": "a",\n  "name": "b",\n  "version": "1.0.0"\n}\n';
 const TSCONFIG = '{\n  // comment\n  "compilerOptions": { "strict": true, },\n}\n';
 
-describe('failureDecidedBy', () => {
+describe('CAUSE_DECIDED_BY', () => {
   // A failure the bytes alone decide is a property of the row set (a stored verdict may hold it). Any
   // other is the run's: a cap is configurable and the heap and stack are the machine's, so neither
   // the byte caps nor the memory caps are the bytes' alone. Keyed by every cause, so one the stage
@@ -50,7 +51,8 @@ describe('failureDecidedBy', () => {
     'fs': 'run',
   };
   it.each(Object.entries(DECIDED_BY) as [NoRowsCause, 'bytes' | 'run'][])('%s is decided by the %s', (cause, decidedBy) => {
-    expect(failureDecidedBy({ cause })).toBe(decidedBy);
+    expect(CAUSE_DECIDED_BY[cause]).toBe(decidedBy);
+    expect(isBytesDecided(cause)).toBe(decidedBy === 'bytes');
   });
 });
 
