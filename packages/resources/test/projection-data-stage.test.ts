@@ -4,7 +4,7 @@
  * reader and extraction runs the real extractor in-thread; the store is the in-memory fake.
  */
 
-import { safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { keyContent, type KeyedContent } from '../src/content-key.js';
@@ -18,6 +18,7 @@ import { collectRealization } from '../src/projection/realizations.js';
 import { dataRoutingFor } from '../src/projection/router.js';
 import type { RowSetId } from '../src/projection/row-set-id.js';
 import type { RowSetWrite } from '../src/projection/store.js';
+import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
@@ -463,8 +464,8 @@ describe('runDataStage: a row set gone from the store refuses the attempt by tie
 });
 
 /** The tsconfig step's inputs over `held`, parsed in-process. */
-async function tsconfigInput(held: readonly Realized[]): Promise<NonNullable<Parameters<typeof stage>[1]>['tsconfig']> {
-  return { gitContent: held.map((file) => ({ root: 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse: inProcessTsconfigParse(await loadVendoredTypeScript()) };
+async function tsconfigInput(held: readonly Realized[]): Promise<NonNullable<NonNullable<Parameters<typeof stage>[1]>['tsconfig']>> {
+  return { gitContent: held.map((file) => ({ root: 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: inProcessTsconfigParse(await loadVendoredTypeScript()) };
 }
 describe('runDataStage: the tsconfig step', () => {
   const files: Realized[] = [
@@ -481,6 +482,7 @@ describe('runDataStage: the tsconfig step', () => {
       tsconfig: {
         gitContent: files.map((file) => ({ root: 'root-1', repository: '', path: file.path })),
         compilers: DEFAULT_TSCONFIG_COMPILERS,
+        declaredConfigs: () => [],
         parse: inProcessTsconfigParse(typescript, jobs),
       },
     }));
@@ -513,6 +515,20 @@ describe('runDataStage: the tsconfig step', () => {
   it('does not run when the family is not demanded', async () => {
     const result = staged(await stage(files, { demand: { tables: [], dataRoutes: true, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false } }));
     expect(result).not.toHaveProperty('tsconfig');
+  });
+
+  it('a run naming no TypeScript relation never asks for the declared configs; one running the step asks once', async () => {
+    let asked = 0;
+    const counting = { ...await tsconfigInput(files), declaredConfigs: (): readonly DeclaredTsconfig[] => {
+      asked += 1;
+      return [];
+    } };
+    const before = readWorkCounters()['resolve.tsconfig.declared'];
+    const result = staged(await stage(files, { demand: { tables: [], dataRoutes: true, dataValues: false, tsRoutes: false, tsImports: false, workspace: true, tsconfig: false, tsResolve: false }, tsconfig: counting }));
+    expect(result.workspace).toMatchObject({ outcome: 'rows' });
+    expect([asked, readWorkCounters()['resolve.tsconfig.declared'] - before]).toStrictEqual([0, 0]);
+    expect(staged(await stage(files, { demand: TSCONFIG_ONLY, tsconfig: counting })).tsconfig).toMatchObject({ outcome: 'rows' });
+    expect(asked).toBe(1);
   });
 
   it('a demand without the step\'s inputs is a defect of the caller', async () => {

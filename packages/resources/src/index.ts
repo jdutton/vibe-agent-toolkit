@@ -625,6 +625,8 @@ export type { TsconfigAnswer } from './projection/tsconfig-step.js';
 // The TypeScript resolve step's answer (`DataStageResult.tsResolve`): `ts_import_targets`, `ts_program_files`, `ts_import_conditions`.
 export type { TsResolveAnswer } from './projection/ts-resolve-step.js';
 export { compilersFromConfig } from './projection/tsconfig-invocations.js';
+// The project's declared configs (`resources.typescript.configs`) placed under a run's roots: the data stage's `declaredConfigs`.
+export { declaredTsconfigsOf } from './projection/tsconfig-declared.js';
 // The run's git content (`git_content`), from the snapshot the git crawl is built on, and whether the
 // statements demand it.
 export { gitContentDemanded, gitContentListing } from './projection/git-content.js';

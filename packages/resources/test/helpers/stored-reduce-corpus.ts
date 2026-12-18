@@ -37,6 +37,7 @@ import type { ReduceWrite } from '../../src/projection/store.js';
 import type * as StoredReduce from '../../src/projection/stored-reduce.js';
 import type { ResolveCall, TsconfigCall } from '../../src/projection/subject-handle.js';
 import type * as TsImports from '../../src/projection/ts-imports.js';
+import { declaredTsconfigsOf } from '../../src/projection/tsconfig-declared.js';
 import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput, type TsconfigTextLimits } from '../../src/projection/tsconfig-parse.js';
 import * as WorkspaceLinks from '../../src/projection/workspace-links.js';
 import type * as WorkspacePackages from '../../src/projection/workspace-packages.js';
@@ -85,7 +86,8 @@ export type Files = Readonly<Record<string, string>>;
 /** The one root every run is over. */
 export const ROOT_ID = 'root-1';
 
-const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+/** @returns `value` as the pretty JSON text a fixture file holds */
+export const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const NODENEXT = { module: 'nodenext', moduleResolution: 'nodenext' } as const;
 const NO_EMIT = { ...NODENEXT, noEmit: true } as const;
 
@@ -723,6 +725,8 @@ interface RunInput {
   readonly mutation?: Mutation | undefined;
   /** Where the root lives on this machine, as the stage is told; `/repo` unless the case relocates the tree. */
   readonly rootPath?: string;
+  /** The directory the project config's `resources.typescript.configs` entries resolve from; the root path unless given. */
+  readonly configDir?: string;
   readonly observe?: boolean;
   /** Replace this kind's answers of this step by the recorded ones. */
   readonly blank?: { readonly step: StepName; readonly kinds: readonly string[] } | undefined;
@@ -799,13 +803,20 @@ export async function runStage(input: RunInput): Promise<RunResult> {
     const limits = limitsOf(mutated);
     const config = projectConfigOf(input.files);
     const parse = (job: TsconfigJobInput): Promise<TsconfigJobAnswer> => Promise.resolve(parseTsconfigs(facade, { ...job, limits }));
+    const configDir = input.configDir ?? input.rootPath ?? FIXTURE_ROOT_PATH;
     const built = stageInput(realized, {
       demand: DEMANDS[input.demand],
       ...(input.store === undefined ? {} : { store: input.store }),
       extractor: { ...extractorOf(), limits: resolveParseLimits({ inputBytes: limits.inputBytes }) },
       routing: dataRoutingFor(config),
       tsRouting: tsRoutingFor(config),
-      tsconfig: { gitContent: paths.map((path) => ({ root: ROOT_ID, repository: '', path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse, foldsCase: () => mutated.facts.foldsCase },
+      tsconfig: {
+        gitContent: paths.map((path) => ({ root: ROOT_ID, repository: '', path })),
+        compilers: DEFAULT_TSCONFIG_COMPILERS,
+        declaredConfigs: (roots) => declaredTsconfigsOf(config.resources?.typescript?.configs ?? [], configDir, roots),
+        parse,
+        foldsCase: () => mutated.facts.foldsCase,
+      },
     });
     const result = staged(await runDataStage(relocated(built, input.rootPath ?? FIXTURE_ROOT_PATH)));
     return {

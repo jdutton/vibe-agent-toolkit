@@ -75,9 +75,8 @@ export class ConfigLoadError extends VatError {
  * ```
  */
 export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectConfig | undefined {
-  // Override for testing: VAT_TEST_CONFIG provides explicit config path
   const override = process.env['VAT_TEST_CONFIG'];
-  const configPath = override ?? safePath.join(projectRoot, CONFIG_FILENAME);
+  const configPath = configPathFor(projectRoot);
   // The override is the operator's own path (its own `within`); the config sits beneath the project root.
   // A probe the OS refuses is a fault, never "no config here".
   const within = override ?? projectRoot;
@@ -149,6 +148,18 @@ function configPresent(configPath: string, within: string, projectSide: FsSide):
     requireConfirmedAbsent(configPath, error, ctx, { follows: true, sideOf });
     return false;
   }
+}
+
+/**
+ * The config file {@link loadConfig} reads for a project: `VAT_TEST_CONFIG` when set (an absolute
+ * path, for tests), else the project root's `vibe-agent-toolkit.config.yaml`. What a config value
+ * written relative to the config file resolves from.
+ *
+ * @param projectRoot - Project root directory
+ * @returns The config file's absolute path, forward-slashed
+ */
+export function configPathFor(projectRoot: string): string {
+  return process.env['VAT_TEST_CONFIG'] ?? safePath.join(projectRoot, CONFIG_FILENAME);
 }
 
 /**

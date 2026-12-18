@@ -112,8 +112,12 @@ import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from
  * `resolve.tsconfig.*` counts the tsconfig resolve step's work, per run: `configs` the demanded
  * configs of each root's final answer, served from the store or computed (a served run counts them too);
  * `waves` the parse jobs dispatched (one per root per wave, the final one included; zero when the store
- * served every subject); `entriesListed` the git-content entries the step listed, once per root with
- * invocations, whether or not a job is dispatched (a fully served run still counts the listing); `reachesOutsideGit` the `TSCONFIG_REACHES_OUTSIDE_GIT` rows answered.
+ * served every subject); `entriesListed` the git-content entries the step listed, once per root with a
+ * demanded config (invoked or declared), whether or not a job is dispatched (a fully served run still
+ * counts the listing); `reachesOutsideGit` the `TSCONFIG_REACHES_OUTSIDE_GIT` rows answered; `declared` every
+ * `resources.typescript.configs` entry the data stage placed, under a root or outside every root,
+ * once per run that runs the tsconfig step (zero for a run naming no TypeScript relation, which never
+ * resolves an entry).
  *
  * `resolve.ts.*` counts the resolved import graph's step, per run: `configs` every demanded
  * config, served from the store or walked; `files` the config-file pairs walked (one per file per config); `references`
@@ -204,6 +208,7 @@ export const WORK_COUNTER_NAMES = [
   'resolve.tsconfig.waves',
   'resolve.tsconfig.entriesListed',
   'resolve.tsconfig.reachesOutsideGit',
+  'resolve.tsconfig.declared',
   'resolve.ts.configs',
   'resolve.ts.files',
   'resolve.ts.references',

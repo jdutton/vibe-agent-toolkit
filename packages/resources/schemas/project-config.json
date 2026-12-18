@@ -1016,6 +1016,25 @@
                     "minLength": 1
                   },
                   "description": "Command names (basenames) a `package.json` script segment is read as invoking the TypeScript compiler, for `tsconfig_invocations`. Default: `tsc`, `tsc-native`, `ngc`. A list replaces the default."
+                },
+                "configs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "allOf": [
+                      {
+                        "pattern": "^(?![/\\\\]|[a-zA-Z]:)"
+                      },
+                      {
+                        "pattern": "^(?!(?:@[^/]+\\/[^/]+|[a-zA-Z0-9][\\w.-]*)\\/.)"
+                      },
+                      {
+                        "pattern": "^[^\\\\]*$"
+                      }
+                    ]
+                  },
+                  "description": "tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file's directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file's directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation."
                 }
               },
               "additionalProperties": false,

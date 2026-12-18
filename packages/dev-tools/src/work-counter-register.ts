@@ -51,6 +51,7 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
   137: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
   146: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
   190: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
+  193: ['resolve.tsconfig.declared'],
 };
 
 /** I10's own term for the store's write side, which no counted row restates. */

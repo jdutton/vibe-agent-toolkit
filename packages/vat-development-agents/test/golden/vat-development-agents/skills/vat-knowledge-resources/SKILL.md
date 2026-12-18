@@ -358,7 +358,10 @@ Computed per run, never stored, only when a statement names one. `git_content` (
 rule covers. The `tsconfig_*` relations are `tsconfig_invocations`, `tsconfig_references`,
 `tsconfig_closure`, `tsconfig_configs`, `tsconfig_extends`, `tsconfig_files`, `tsconfig_paths` and
 `tsconfig_conditions`: which configs the `package.json` scripts compile (compilers from
-`resources.typescript.compilers`, default `tsc`, `tsc-native`, `ngc`), and what TypeScript's own
+`resources.typescript.compilers`, default `tsc`, `tsc-native`, `ngc`), plus the configs no script
+compiles that `resources.typescript.configs` lists (paths relative to the config file written with
+`/`, `./...`, `../...` or a file name, each read as a `tsc -p` argument; an absolute path, a package
+name or a backslash is `CONFIG_INVALID`), and what TypeScript's own
 config parser makes of them, over `git_content` only, so a gitignored or generated file is never a
 member. Under `node_modules` only a declared workspace member exists, linked as an isolated (pnpm)
 install links it and answered by its git-content path. One refusal refuses all eight (`TSCONFIG_*`);

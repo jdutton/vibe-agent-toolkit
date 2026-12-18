@@ -1,5 +1,5 @@
 import { ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
-import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment } from '@vibe-agent-toolkit/utils';
+import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment, NON_ABSOLUTE_ANY_PLATFORM_RE, NON_BARE_SPECIFIER_RE } from '@vibe-agent-toolkit/utils';
 import { z } from 'zod';
 
 import {
@@ -315,10 +315,30 @@ const ExtractorsConfigSchema = z.object({
     .describe('The ts instance (TypeScript and JavaScript syntax). Absent: every git-content file with a routed extension outside `**/node_modules/**` still routes, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.'),
 }).strict().describe('Structured-row extractors over the projection\'s files');
 
-/** TypeScript module-resolution inputs: which commands in a script are read as the compiler. */
+/**
+ * Why a declared tsconfig entry must be a path: a package name resolves through what is installed,
+ * so the configs a run demands would change with install state (`resolveAssetReference` silently
+ * falls back to a path for an unscoped name Node cannot find).
+ */
+const DECLARED_TSCONFIG_RELATIVE_ONLY = 'a `resources.typescript.configs` entry is a path relative to this config file (`./...`, `../...` or a file name) written with `/`, never absolute, a package name or written with a backslash: the config is committed, so an absolute path holds on one machine only, a package name would make the demanded configs depend on what is installed, and a backslash separates only on Windows';
+
+/**
+ * No backslash anywhere: a separator on Windows only, so the entry would name another file on POSIX.
+ * With `NON_ABSOLUTE_ANY_PLATFORM_RE` and {@link NON_BARE_SPECIFIER_RE} (the predicate
+ * `resolveAssetReference` itself uses), the three parts of the one `resources.typescript.configs`
+ * rule, under one message. No flags, so each JSON Schema `pattern` means the same.
+ */
+const NO_BACKSLASH_RE = /^[^\\]*$/;
+
+/**
+ * TypeScript module-resolution inputs: which commands in a script are read as the compiler, and the
+ * configs demanded beside the ones the scripts compile.
+ */
 const TypeScriptConfigSchema = z.object({
   compilers: z.array(z.string().min(1)).optional()
     .describe(`Command names (basenames) a \`package.json\` script segment is read as invoking the TypeScript compiler, for \`tsconfig_invocations\`. Default: ${DEFAULT_TSCONFIG_COMPILERS.map((name) => '`' + name + '`').join(', ')}. A list replaces the default.`),
+  configs: z.array(z.string().min(1).regex(NON_ABSOLUTE_ANY_PLATFORM_RE, DECLARED_TSCONFIG_RELATIVE_ONLY).regex(NON_BARE_SPECIFIER_RE, DECLARED_TSCONFIG_RELATIVE_ONLY).regex(NO_BACKSLASH_RE, DECLARED_TSCONFIG_RELATIVE_ONLY)).optional()
+    .describe('tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file\'s directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file\'s directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation.'),
 }).strict().describe('TypeScript module-resolution inputs');
 
 /**

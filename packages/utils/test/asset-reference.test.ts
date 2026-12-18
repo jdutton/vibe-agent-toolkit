@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { win32 } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { ASSET_REFERENCE_UNREADABLE_CODE, ASSET_REFERENCE_UNRESOLVED_CODE, isVatError, mkdirSyncReal, normalizedTmpdir, resolveAssetReference, safePath, toForwardSlash } from '../src/index.js';
+import { ASSET_REFERENCE_UNREADABLE_CODE, ASSET_REFERENCE_UNRESOLVED_CODE, isAbsoluteAnyPlatform, isVatError, mkdirSyncReal, NON_ABSOLUTE_ANY_PLATFORM_RE, NON_BARE_SPECIFIER_RE, normalizedTmpdir, resolveAssetReference, safePath, toForwardSlash } from '../src/index.js';
 
 const REPO_ROOT = safePath.resolve(import.meta.dirname, '..', '..', '..');
 const PACKAGE_JSON = 'package.json';
@@ -186,6 +187,35 @@ describe('resolveAssetReference', () => {
       expect(toForwardSlash(resolveAssetReference(PACKAGE_JSON, REPO_ROOT))).toBe(
         toForwardSlash(safePath.resolve(REPO_ROOT, PACKAGE_JSON)),
       );
+    });
+
+    it.each([
+      ['./a/tsconfig.json', true],
+      ['../a/tsconfig.json', true],
+      ['/abs/tsconfig.json', true],
+      ['C:/abs/tsconfig.json', true],
+      ['tsconfig.json', true],
+      [String.raw`a\b.json`, true],
+      ['pkg/tsconfig.json', false],
+      ['Pkg_1.x/tsconfig.json', false],
+      ['@s/p/tsconfig.json', false],
+    ])('NON_BARE_SPECIFIER_RE takes %s as a path: %s, as resolveAssetReference does', (specifier, isPath) => {
+      expect(NON_BARE_SPECIFIER_RE.test(specifier)).toBe(isPath);
+      // A path resolves by a join alone; a bare one asks Node first (the unscoped one here falls back after it).
+      if (isPath) expect(toForwardSlash(resolveAssetReference(specifier, REPO_ROOT))).toBe(toForwardSlash(safePath.resolve(REPO_ROOT, specifier)));
+    });
+
+    it('NON_ABSOLUTE_ANY_PLATFORM_RE refuses exactly what isAbsoluteAnyPlatform calls absolute, plus a drive-relative spelling', () => {
+      const samples = [
+        '', 'a', 'a/b', './a', '../a', String.raw`a\b`, String.raw`..\a`, '@s/p/x.json', '~/x', ':x', '1:x', 'CC:x', '.',
+        '/', '/a', String.raw`\a`, String.raw`\\host\share\x`, '//host/share/x', 'C:', 'C:/x', String.raw`C:\x`, 'c:x', 'z:',
+      ];
+      // The oracle: absolute on either platform, or a win32 root that is only a drive (`C:x`, relative to that drive's cwd).
+      const absoluteInAnyForm = (value: string): boolean => isAbsoluteAnyPlatform(value) || win32.parse(value).root !== '';
+      const disagreeing = samples.filter((value) => NON_ABSOLUTE_ANY_PLATFORM_RE.test(value) === absoluteInAnyForm(value));
+      expect(disagreeing).toEqual([]);
+      // Both answers are reached: the sweep is not all one side.
+      expect(samples.filter((value) => absoluteInAnyForm(value))).toHaveLength(10);
     });
 
     it('falls back to path resolution for an unscoped bare specifier that does not resolve', () => {

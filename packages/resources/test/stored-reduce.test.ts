@@ -35,6 +35,7 @@ import { __resetReduceOutcomesDumpForTest, installReduceOutcomesDump, writeReduc
 import { dataRoutingFor } from '../src/projection/router.js';
 import type { ReduceCandidate, ReduceSubjectId, ReduceWrite } from '../src/projection/store.js';
 import { reduceKeyOf } from '../src/projection/stored-reduce.js';
+import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { ReduceOutcomesDumpSchema } from '../src/schemas/reduce-outcomes.js';
@@ -101,6 +102,8 @@ interface RunOptions {
   inputBytes?: number;
   routing?: ReturnType<typeof dataRoutingFor>;
   seams?: DataStageSeams;
+  /** The project's declared configs, as `declaredTsconfigsOf` places them; none unless given. */
+  declaredConfigs?: readonly DeclaredTsconfig[];
 }
 
 /** Stage `files` over `store` (none: store off) with the in-process tsconfig parse. */
@@ -118,7 +121,7 @@ async function run(files: readonly Realized[], options: RunOptions = {}): Promis
     ...(options.routing === undefined ? {} : { routing: options.routing }),
     ...(options.store === undefined ? {} : { store: options.store }),
     ...(options.reduceTier === undefined ? {} : { reduceTier: options.reduceTier }),
-    tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, parse },
+    tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => options.declaredConfigs ?? [], parse },
   }));
   const after = readWorkCounters();
   const moved: Partial<Record<WorkCounter, number>> = {};
@@ -710,5 +713,43 @@ describe('the outcomes dump', () => {
     }
     expect(dump.runs[1]?.tsResolve[0]?.subjects[0]).toMatchObject({ outcome: 'served', walkedFiles: null });
     expect(dump.runs[0]?.tsResolve[0]?.subjects[0]?.walkedFiles).toBeGreaterThan(0);
+  });
+});
+
+describe('a declared config (resources.typescript.configs)', () => {
+  const LIB_BUILD = 'packages/lib/tsconfig.build.json';
+  const declaredConfigs: readonly DeclaredTsconfig[] = [{ entry: `./${LIB_BUILD}`, root: 'root-1', project: LIB_BUILD }];
+
+  it('is served warm like an invoked one, with its resolve subject, and store on equals store off', async () => {
+    const files = project({ [LIB_BUILD]: '{"files": ["src/index.ts"]}\n', 'packages/lib/src/index.ts': 'export const lib = 1;\n' });
+    const off = await run(files, { declaredConfigs });
+    expect(off.moved['resolve.tsconfig.declared']).toBe(1);
+    expect(outcomeOf(off.result, 'tsResolve', LIB_BUILD)).toBe('storeOff');
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    expect(rowsOf((await run(files, { store, declaredConfigs })).result)).toStrictEqual(rowsOf(off.result));
+    const warm = await run(files, { store, declaredConfigs, parse: () => { throw new Error('the parse must not run when every config is served'); } });
+    expect([outcomeOf(warm.result, 'tsconfig', LIB_BUILD), outcomeOf(warm.result, 'tsResolve', LIB_BUILD)]).toEqual(['served', 'served']);
+    expect(warm.moved['reduce.tsconfig.subjectsServed']).toBe(2);
+    expect(warm.moved['reduce.tsconfig.subjectsRecomputed']).toBeUndefined();
+    expect(rowsOf(warm.result)).toStrictEqual(rowsOf(off.result));
+  });
+
+  it('added to a warm-served run, recomputes the resolve subject whose import it redirects to a member, and warm equals cold', async () => {
+    const files = project({
+      'package.json': '{"name": "root", "workspaces": ["packages/*"], "dependencies": {"lib": "workspace:*"}, "scripts": {"build": "tsc -p tsconfig.json"}}\n',
+      'packages/lib/package.json': '{"name": "lib", "version": "1.0.0", "types": "./dist/index.d.ts"}\n',
+      [LIB_BUILD]: '{"compilerOptions": {"outDir": "dist", "rootDir": "src", "declaration": true}, "files": ["src/index.ts"]}\n',
+      'packages/lib/src/index.ts': 'export const lib = 1;\n',
+      'src/a.ts': "import { b } from './b';\nimport { lib } from 'lib';\nexport const a = b + lib;\n",
+    });
+    const targetKind = (result: Run['result']): unknown => (result.tsResolve?.outcome === 'rows' ? result.tsResolve.rows.targets.find((row) => row.config === 'tsconfig.json' && row.specifier === 'lib')?.targetKind : undefined);
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const before = await run(files, { store });
+    await run(files, { store });
+    const warm = await run(files, { store, declaredConfigs });
+    const off = await run(files, { declaredConfigs });
+    expect([targetKind(before.result), targetKind(warm.result)]).toEqual(['unresolved', 'member']);
+    expect(outcomeOf(warm.result, 'tsResolve', 'tsconfig.json')).toBe('changed');
+    expect(rowsOf(warm.result)).toStrictEqual(rowsOf(off.result));
   });
 });

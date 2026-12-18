@@ -725,9 +725,35 @@ answer is over `git_content` only:
   file by its extension, after skipping the values of the common value-taking options; a package
   manager runner that changes the working directory other than by those flags (`yarn workspace x tsc`,
   `pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
-- **Which configs are parsed.** Only demanded ones: the configs the invocations name and their
-  `references` closure. A config reached only through `extends` is parsed as part of its chain and
+- **Which configs are parsed.** Only demanded ones: the configs the invocations name, the configs
+  `resources.typescript.configs` declares, and their `references` closure. A config reached only through `extends` is parsed as part of its chain and
   has no `tsconfig_configs` row. Path columns are relative to the root, `.` for the root itself.
+- **Declared configs.** `resources.typescript.configs` lists configs no script compiles (a build
+  config run another way), each a path relative to the directory of the config file, written with
+  `/` (`./...`, `../...` or a file name). An absolute path (POSIX, Windows drive or UNC), a package
+  name (`pkg/tsconfig.json`, `@s/p/tsconfig.json`) or a backslash is `CONFIG_INVALID` at config
+  load, which fails every command that loads the config: the config is committed, so an absolute
+  path holds on one machine only, a package name would change with what is installed, and a
+  backslash separates only on Windows. An entry is spelled as a `tsc -p` argument is: one ending in
+  `.json` or naming a git-content file is that file, anything else a directory holding
+  `tsconfig.json` (`.` is `./tsconfig.json`). Only the analysis root and the config file's
+  directory are compared by real path, so a root reached through a symlink still holds its entries;
+  the rest of the entry is kept as written, so a committed symlink is read by its own name (and is
+  the same config as a script's `-p` of that name), a case-only misspelling names no git content on
+  any volume, and an entry through a `node_modules` link is under `node_modules`. Each entry joins
+  the walk of the analysis root that holds it (the deepest), after the invoked configs, once, in
+  list order. One under no analysis root
+  refuses `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under
+  `node_modules`) refuses `TSCONFIG_DECLARED_MISSING`. The data instance must read it as `jsonc`: a
+  name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob,
+  or the family refuses `DATA_REQUEST_UNROUTED`. A run naming no `tsconfig_*` or resolved import
+  graph relation never reads the list.
+
+  ```yaml
+  resources:
+    typescript:
+      configs: [./packages/lib/tsconfig.build.json]
+  ```
 - **As TypeScript parses it, over git content.** Array `extends`, `${configDir}`, default and
   implicit excludes, extension priority and dot directories behave as in tsc. A file exists only
   when it is git content. Under `node_modules` only a declared workspace member exists, as an
@@ -750,7 +776,8 @@ answer is over `git_content` only:
   `DATA_REQUEST_UNROUTED`; a file with no rows: its own code), that TypeScript parses with an error
   (`TSCONFIG_PARSE_ERRORS`, TS18003 included), or that reaches outside the analysis root
   (`TSCONFIG_EXTENDS_OUTSIDE_ROOT`, `TSCONFIG_INPUTS_OUTSIDE_ROOT`, `TSCONFIG_REFERENCE_OUTSIDE_ROOT`,
-  `TSCONFIG_INVOKED_OUTSIDE_ROOT`) refuses all eight relations, the code leading the message:
+  `TSCONFIG_INVOKED_OUTSIDE_ROOT`), or a declared config under no root or not git content
+  (`TSCONFIG_DECLARED_OUTSIDE_ROOT`, `TSCONFIG_DECLARED_MISSING`) refuses all eight relations, the code leading the message:
   `RUN_INCOMPLETE` when a file was refused this run or the parse was stopped by a limit of the run
   (time, heap) or its worker died, `INPUT_UNREADABLE` otherwise. `git_content`
   and the `data__*` relations still answer. Every code:

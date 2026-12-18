@@ -24,11 +24,27 @@ export const ASSET_REFERENCE_UNREADABLE_CODE = 'ASSET_REFERENCE_UNREADABLE';
 /** Node's codes for "this specifier names nothing it can reach" — everything else is the package's fault. */
 const NAMES_NOTHING_CODES: ReadonlySet<string> = new Set(['MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED']);
 
-// First segment must be a valid npm package name (scoped or unscoped),
-// followed by `/` and at least one subpath segment. Paths starting with
-// `.`, `/`, or a Windows drive letter are filesystem paths, never bare
-// specifiers.
-const BARE_SPECIFIER_RE = /^(?:@[^/]+\/[^/]+|[a-z0-9][a-z0-9._-]*)\/.+/i;
+/**
+ * Matches every asset reference {@link resolveAssetReference} takes as a filesystem path, and no
+ * bare specifier: the one predicate for both, so a config key that accepts only paths (a Zod
+ * `.regex()`, exported to JSON Schema as its `pattern`) narrows the resolver's input rather than
+ * deciding "path or package" a second way.
+ *
+ * A bare specifier's first segment is an npm package name (scoped or unscoped), followed by `/` and
+ * at least one subpath segment. A value starting with `.`, `/` or a Windows drive letter, or with no
+ * `/` after its first segment (`tsconfig.json`), is a path. No flags, so the JSON Schema `pattern`
+ * means the same.
+ */
+export const NON_BARE_SPECIFIER_RE = /^(?!(?:@[^/]+\/[^/]+|[a-zA-Z0-9][\w.-]*)\/.)/;
+
+/**
+ * Matches every value that is not filesystem-absolute in any platform's form: it refuses what
+ * `isAbsoluteAnyPlatform` calls absolute (`/...`, `\...`, `C:/...`, `C:\...`, UNC in either slash)
+ * and a drive-relative `C:x` (relative to that drive's working directory, so never portable). With
+ * {@link NON_BARE_SPECIFIER_RE}, what a config key that accepts relative paths only narrows
+ * {@link resolveAssetReference}'s input by. No flags, so the JSON Schema `pattern` means the same.
+ */
+export const NON_ABSOLUTE_ANY_PLATFORM_RE = /^(?![/\\]|[a-zA-Z]:)/;
 
 /**
  * Resolve a VAT "asset reference" to an absolute filesystem path.
@@ -157,7 +173,7 @@ function extractMissingModulePath(cause: unknown): string | undefined {
 }
 
 function isBareSpecifier(value: string): boolean {
-  return BARE_SPECIFIER_RE.test(value);
+  return !NON_BARE_SPECIFIER_RE.test(value);
 }
 
 function errorCodeOf(err: unknown): string | undefined {

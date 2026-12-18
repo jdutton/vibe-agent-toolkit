@@ -12,7 +12,13 @@
  *    one with rows gives its `tsconfig_invocations` (`tsconfig-invocations.ts`); one with none
  *    gives none (its `DATA_FILE_NO_ROWS` finding already fails the run). A project the tokeniser
  *    places outside the root refuses `TSCONFIG_INVOKED_OUTSIDE_ROOT` before anything else.
- * 2. The demanded configs are the invoked ones that are git content. Then the waves, per root: read
+ * 2. The configs the project declares (`resources.typescript.configs`, placed under the roots by
+ *    `tsconfig-declared.ts` before the step runs; the step reads no disk for them), each root taking
+ *    its own, each config named from its project as a `-p` argument is (`configOfProject`): one under
+ *    no root refuses `TSCONFIG_DECLARED_OUTSIDE_ROOT` in the step of the root holding the project
+ *    config, one that is not git content (or is under `node_modules`) refuses `TSCONFIG_DECLARED_MISSING`.
+ * 3. The demanded configs are level 0: the invoked ones that are git content, then the declared ones,
+ *    each once, in invocation then config order. Then the waves, per root: read
  *    (one read through a handle over the declared set so far) the `jsonc` pairs of the demanded
  *    configs and of each path the last job requested that the step does not hold; rebuild each
  *    one's JSON from its `data__nodes` rows ({@link jsonTextOf}: shadowed nodes too, a repeated key
@@ -20,7 +26,7 @@
  *    config. A job that requests paths starts another wave. A parsed answer whose `references`
  *    name an in-root config not yet demanded adds it and starts another wave (the `references`
  *    closure). Only the final job's parse is read.
- * 3. A request for a `package.json` (TypeScript's package scope lookup while it resolves a
+ * 4. A request for a `package.json` (TypeScript's package scope lookup while it resolves a
  *    package-name `extends`) is served from the rows step 1 already read, rebuilt the same way, with
  *    no second read; one the step holds no rows for refuses as a config would. Every request is
  *    either served or refused, and a path is read at most once, so the waves end: the listing is
@@ -38,9 +44,13 @@
  *
  * ## Refusals: one per family, the first met
  *
- * Any refusal refuses every `tsconfig_*` relation. In order:
+ * Any refusal refuses every `tsconfig_*` relation. In order, per root (roots run in order, so the
+ * first root to refuse names the family's refusal):
  *
  * - `TSCONFIG_INVOKED_OUTSIDE_ROOT`: a `-p` or build-mode project outside the root.
+ * - `TSCONFIG_DECLARED_OUTSIDE_ROOT`: a declared config under no analysis root, at the entry as
+ *   written; then `TSCONFIG_DECLARED_MISSING`: a declared config that is not git content, at its
+ *   root-relative path. Both before anything is read for a config.
  * - A `references` target that is not git content (absent, or ignored): `TSCONFIG_PARSE_ERRORS`
  *   naming it at the referencing config, before any read; an ignored config is never parsed.
  * - A demanded config, or a path a chain or a scope lookup reads, the handle answers `absent`:
@@ -103,10 +113,11 @@ import {
 import type { TsconfigCall, TsconfigStepAnswer } from './subject-handle.js';
 import { joinedWithoutTypeScript, parentDirectoryWithoutTypeScript, recordedFoldsCase } from './synthetic-root.js';
 import { combineOutputMaps } from './ts-output-map.js';
-import { invocationsOf } from './tsconfig-invocations.js';
+import type { DeclaredTsconfig } from './tsconfig-declared.js';
+import { configOfProject, invocationsOf } from './tsconfig-invocations.js';
 import type { TsconfigJobAnswer, TsconfigJobInput, TsconfigOptions, TsconfigSubjectAnswer, TsconfigTextDefect, TsconfigTextLimits } from './tsconfig-parse.js';
 import { tsconfigLimitsText } from './tsconfig-subject.js';
-import { isHeldPackageJson, isPackageJsonPath, NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
+import { inNodeModules, isHeldPackageJson, isPackageJsonPath, NO_WORKSPACE_LINKS, type WorkspaceLinkTable } from './workspace-links.js';
 
 
 const PACKAGE_JSON = 'package.json';
@@ -124,7 +135,9 @@ type TsconfigRefusalCode =
   | 'TSCONFIG_EXTENDS_OUTSIDE_ROOT'
   | 'TSCONFIG_INPUTS_OUTSIDE_ROOT'
   | 'TSCONFIG_REFERENCE_OUTSIDE_ROOT'
-  | 'TSCONFIG_INVOKED_OUTSIDE_ROOT';
+  | 'TSCONFIG_INVOKED_OUTSIDE_ROOT'
+  | 'TSCONFIG_DECLARED_OUTSIDE_ROOT'
+  | 'TSCONFIG_DECLARED_MISSING';
 
 /** Why the family has no rows this run. */
 export interface TsconfigRefusal {
@@ -132,7 +145,11 @@ export interface TsconfigRefusal {
   readonly code: string;
   /** The root id of the file. */
   readonly root: string;
-  /** The file the refusal is about (the config or package.json that needs what failed), relative to its root. */
+  /**
+   * The file the refusal is about (the config or package.json that needs what failed), relative to its
+   * root; for `TSCONFIG_DECLARED_OUTSIDE_ROOT`, which names no file under a root, the
+   * `resources.typescript.configs` entry as written.
+   */
   readonly path: string;
   readonly message: string;
   readonly remedy: string;
@@ -190,6 +207,8 @@ interface TsconfigStepInput {
   readonly gitContent: readonly GitContentRow[];
   /** The compiler basenames a script segment is read as invoking. */
   readonly compilers: readonly string[];
+  /** The configs the project declares, each placed under a root (or outside every root) by `declaredTsconfigsOf`. */
+  readonly declaredConfigs: readonly DeclaredTsconfig[];
   /** Dispatch one parse job: the parse dispatcher's `tsconfig` (which adds the limits), or the job in-process in a test. */
   readonly parse: (job: TsconfigJobInput) => Promise<TsconfigJobAnswer>;
   /** Each root's recorded case rule (`foldsCase` of its disk), by root id: the data stage probes once per root. */
@@ -211,6 +230,12 @@ class Refused extends VatError {
 
 /** The remedy for a path outside the analysis root (spec 7.1). */
 const OUTSIDE_ROOT_REMEDY = 'the analysis root is the directory of the nearest vibe-agent-toolkit.config.yaml at or above the command\'s [path], else the git root; declare the config at the repository root, or remove the sub-root\'s own vibe-agent-toolkit.config.yaml, so the analysis root holds every file the config reaches';
+
+/** The remedy for a declared config under no analysis root. */
+const DECLARED_OUTSIDE_REMEDY = 'move the config under the analysis root or remove it from resources.typescript.configs';
+
+/** The remedy for a declared config that is not git content. */
+const DECLARED_MISSING_REMEDY = 'commit the config, or fix the path in resources.typescript.configs';
 
 /** The remedy for a parse error. */
 const PARSE_ERRORS_REMEDY = 'fix the config so TypeScript parses it without error; every file it extends or includes must be git content (tracked, or untracked and not ignored) under the analysis root, and the only node_modules path that exists is a workspace member\'s link, where a package.json at or above the config declares that member';
@@ -357,8 +382,8 @@ class RootStep {
   readonly #packages = new Map<string, readonly DataNodeRow[] | Absent>();
   /** Who needs a path: the package.json invoking a config, the config referencing or extending one. */
   readonly #requesters = new Map<string, string>();
-  /** The configs the manifests invoke, in invocation order: level 0 of the walk. */
-  readonly #invoked: string[] = [];
+  /** Level 0 of the walk: the configs the manifests invoke, in invocation order, then the declared ones, in config order, each once. */
+  readonly #levelZero: string[] = [];
   /** The first reference of each config that names a file that is not git content: refused once the closure is final, so what is served never changes which refusal is named. */
   readonly #unlisted = new Map<string, string>();
   /** Subjects a stored answer served, by subject. */
@@ -391,7 +416,8 @@ class RootStep {
   async resolve(): Promise<ResolvedRoot> {
     const rows = emptyRows();
     await this.#readInvocations(rows);
-    if (this.#invoked.length === 0) return { rows, answer: emptyAnswer() };
+    this.#addDeclaredConfigs();
+    if (this.#levelZero.length === 0) return { rows, answer: emptyAnswer() };
     // The vendored copy answers (or would have) whether or not the store served it: the version never depends on the store.
     this.#version.value ??= vendoredTypeScriptVersion();
     countWork('resolve.tsconfig.entriesListed', this.#listing.length);
@@ -406,7 +432,7 @@ class RootStep {
 
   /**
    * The one walk over the configs: breadth-first, level by level, in canonical order. Level 0 is the
-   * invoked configs in invocation order; each level serves what the store answers, computes the rest
+   * invoked configs in invocation order, then the declared ones in config order; each level serves what the store answers, computes the rest
    * as one job, refuses the canonically first config of the level that cannot answer, then names the
    * next level from every config's references in written order, each config once. A cold run is this
    * walk with nothing served, so a warm run reaches the same configs in the same order, reads the
@@ -417,7 +443,7 @@ class RootStep {
    */
   async #walk(): Promise<TsconfigSubjectAnswer[]> {
     const final: TsconfigSubjectAnswer[] = [];
-    await this.#walkFrom(this.#invoked, new Set(this.#invoked), final);
+    await this.#walkFrom(this.#levelZero, new Set(this.#levelZero), final);
     return final;
   }
 
@@ -476,12 +502,39 @@ class RootStep {
     if (leaving !== undefined) {
       throw this.#refused('TSCONFIG_INVOKED_OUTSIDE_ROOT', leaving.path, `script "${leaving.script}" in '${leaving.path}' compiles the project '${leaving.project}', which is outside the analysis root, so the tsconfig relations cannot answer for it.`, OUTSIDE_ROOT_REMEDY);
     }
-    // An invoked config is its own subject: a refusal about it names it, not the script.
-    for (const row of rows.invocations) {
-      if (row.config === null || this.#invoked.includes(row.config)) continue;
-      this.#invoked.push(row.config);
-      this.#requesters.set(row.config, row.config);
+    for (const row of rows.invocations) if (row.config !== null) this.#demand(row.config);
+  }
+
+  /**
+   * Step 2: the declared configs of this root join level 0 after the invoked ones, each named from its
+   * project as a `-p` argument is ({@link configOfProject}). One under no root (charged to this root)
+   * refuses first, then one that is not git content; nothing is read for either.
+   *
+   * @throws Refused `TSCONFIG_DECLARED_OUTSIDE_ROOT` or `TSCONFIG_DECLARED_MISSING`
+   */
+  #addDeclaredConfigs(): void {
+    const mine = this.#input.declaredConfigs.filter((declared) => declared.root === this.#id);
+    const outside = mine.find((declared) => 'outside' in declared);
+    if (outside !== undefined) {
+      throw this.#refused('TSCONFIG_DECLARED_OUTSIDE_ROOT', outside.entry, `'${outside.entry}' in resources.typescript.configs is under no analysis root, so the tsconfig relations cannot answer for it.`, DECLARED_OUTSIDE_REMEDY);
     }
+    const listed = this.#listed;
+    for (const declared of mine) {
+      if ('outside' in declared) continue;
+      const config = configOfProject(declared.project, (path) => listed.has(path));
+      // Under `node_modules` only a workspace link exists, never a file of its own: not git content, whatever the listing says.
+      if (inNodeModules(config) || !listed.has(config)) {
+        throw this.#refused('TSCONFIG_DECLARED_MISSING', config, `'${declared.entry}' in resources.typescript.configs names '${config}', which is not git content under the analysis root (absent, gitignored or under node_modules), so it is not read.`, DECLARED_MISSING_REMEDY);
+      }
+      this.#demand(config);
+    }
+  }
+
+  /** Add a config to level 0 once: it is its own subject, so a refusal about it names it. */
+  #demand(config: string): void {
+    if (this.#levelZero.includes(config)) return;
+    this.#levelZero.push(config);
+    this.#requesters.set(config, config);
   }
 
   /**

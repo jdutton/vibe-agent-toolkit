@@ -245,7 +245,10 @@ adopter maps.
     served candidate's texts, and what a computed subject reads, are declared (a served config's texts are registered when it is served, so a fully served run reports them though no later read builds a handle), so a stale candidate
     that named a broken file the tree no longer extends adds no defect to a warm run.
   - **One walk.** A run reaches its configs by one breadth-first walk, level by level: level 0 is the
-    configs a manifest invokes, in invocation order; each level serves what the store answers,
+    configs a manifest invokes, in invocation order, then the configs `resources.typescript.configs`
+    declares under that root, in list order, each once, each named from its entry as a `tsc -p`
+    argument is (a declared config under no root, or not git content, refuses the family before
+    anything is read); each level serves what the store answers,
     computes the rest as one parse job (in the level's order), and names the next level from the
     references of every config of the level, served or computed, in written order. A cold run is the
     same walk with nothing served, so warm and cold reach the same configs in the same order and read
