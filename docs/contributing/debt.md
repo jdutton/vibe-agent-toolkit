@@ -22,7 +22,7 @@ companies. Line numbers drift: search for the symbol.
   content cache, realizations and the link-chain walk count what they do. Child processes other
   than git, network calls and Node module resolution are not counted anywhere.
 - **Survives:** one I/O module in `utils` that counts every operation.
-- **Removed by:** the one-I/O-path migration (design in progress).
+- **Removed by:** the one-I/O-path migration (`utils/io`).
 - **Effort:** L.
 
 ### Real-path containment is computed in several places
@@ -45,13 +45,6 @@ companies. Line numbers drift: search for the symbol.
   `resetProjectRootCaches`) lives for the process; the git snapshot and link-chain memos are scoped.
 - **Survives:** a per-run scope.
 - **Removed by:** moving the memo into the run scope and deleting the reset. **Effort:** M.
-
-### Three names import from two places
-- **Where:** `fsFaultOf`, `isPathAbsentError` (`utils/src/errors/errno-table.ts`) and
-  `TextTooLargeError` (`utils/src/text-content.ts`) are exported by the `utils` root and again by
-  `utils/io`, as they were by the old `./fs`.
-- **Survives:** one home per name, decided when the I/O module takes over error mapping.
-- **Removed by:** dropping the second export and moving its importers. **Effort:** S.
 
 ## Caching
 

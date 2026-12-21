@@ -1,6 +1,6 @@
 /**
  * The environment variable naming VAT's persistable cache directory. Declared here, in the layer-0
- * package, so the cache root that reads it (`vatCacheRoot` in `@vibe-agent-toolkit/resources`) and
+ * package, so the cache root that reads it (`vatCacheRoot` in `@vibe-agent-toolkit/utils/io`) and
  * the test scratch that unsets it (`scratchTmpdirEnv` in `@vibe-agent-toolkit/utils/testing`)
  * spell it once.
  */
@@ -131,3 +131,11 @@ export const EXTENT_SOURCE_ENV = 'VAT_EXTENT_SOURCE';
 
 /** The variable that turns the parse-timing split probe on and picks its order (`before` or `after`). */
 export const PARSE_TIMING_SPLIT_ENV = 'VAT_PARSE_TIMING_SPLIT';
+
+/**
+ * The variable a test process sets to the tree its user state may be in: the OS temp directory, in
+ * each spelling it has (`path.delimiter`-separated — on macOS `/var/…` and the `/private/var/…` it
+ * links to). The repo's shared vitest setup arms it in every tier, and every `vat` child a test
+ * spawns inherits it.
+ */
+export const TEST_USER_STATE_UNDER = 'VAT_TEST_USER_STATE_UNDER';

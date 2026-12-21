@@ -496,15 +496,11 @@ const localRulesConfig = {
   // to the directory today's phases happen to live in would reintroduce the
   // stale list the naming convention exists to replace.
   'local/no-process-exit-in-phase': 'error',
-  // `exemptFiles` IS load-bearing now, and was not when this rule landed.
-  // The rule covered only test files then, so `packages/utils/src/io/fs/symlink.ts`
-  // — which holds the one sanctioned `symlinkSync`/`fs.symlink` pair — was
-  // excluded for free by `isTestFile()`, and the original comment here recorded
-  // that an entry "could never activate". The rule now covers shipped code too
-  // (adopters get it from `@vibe-agent-toolkit/utils/eslint`, and their
-  // production symlinks face the same Windows privilege hazard with none of the
-  // test lane's ability to skip), so the implementation file needs a real
-  // exemption or the rule fires on the very helper it points everyone at.
+  // `exemptFiles` is load-bearing: the rule covers shipped code as well as tests (adopters get it
+  // from `@vibe-agent-toolkit/utils/eslint`, and their production symlinks face the same Windows
+  // privilege hazard with none of the test lane's ability to skip). `packages/utils/src/io/fs/symlink.ts`
+  // holds the one sanctioned `symlinkSync`/`fs.symlink` pair, so it needs a real exemption or the rule
+  // fires on the very helper it points everyone at.
   'local/no-bare-symlink-in-tests': ['error', {
     exemptFiles: [
       'packages/utils/src/io/fs/symlink.ts',

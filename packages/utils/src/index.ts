@@ -88,10 +88,6 @@ export type { FsFaultContext, FsSide, SideOfPath, SourceOrigin } from './errors/
 export { foldedSegment } from './name-fold.js';
 // Faults raised while a failure was being handled, recorded beside it (never on its cause chain).
 export { recordSuppressedFault, suppressedFaultsOf } from './errors/suppressed-faults.js';
-// The git-environment detachment every child process needs. Named rather than `export *` because
-// the SAME module also holds the fs-refusal fakes (`refuseSyncFs` and siblings), which are test
-// scaffolding and reach adopters on the `./testing` subpath only.
-export { detachGitEnv, errnoError, INHERITED_GIT_ENV } from './test-helpers.js';
 
 // Zod type introspection (version-agnostic)
 export * from './zod-introspection.js';

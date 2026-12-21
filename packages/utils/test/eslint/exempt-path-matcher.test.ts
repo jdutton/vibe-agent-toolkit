@@ -1,10 +1,10 @@
 /**
  * Tests for the shared exemption matcher used by the local ESLint rule factories.
  *
- * Both factories previously exempted files with `filename.includes('path-utils.ts')`.
+ * Both factories previously exempted files with `filename.includes('path-io.ts')`.
  * A bare substring means ANY file in this repo — or in a consumer repo running a
  * fork of these rules — whose path merely CONTAINS the string silently opts out.
- * A private `tools/hooks/path-utils.ts` calling raw `tmpdir()` linted clean.
+ * A private `tools/hooks/path-io.ts` calling raw `tmpdir()` linted clean.
  *
  * The matcher must therefore anchor at a path-segment boundary, and must do so on
  * forward slashes: a rule pack whose entire purpose is cross-platform path handling
@@ -38,15 +38,15 @@ const {
 } = loadLocalRuleModule<ExemptPathMatcherModule>('exempt-path-matcher.cjs');
 
 const PATH_CORE = 'packages/utils/src/path-core.ts';
-const PATH_UTILS = 'packages/utils/src/path-utils.ts';
-const EXEMPT_PATHS = [PATH_CORE, PATH_UTILS];
+const PATH_IO = 'packages/utils/src/io/fs/path-io.ts';
+const EXEMPT_PATHS = [PATH_CORE, PATH_IO];
 
 describe('createExemptPathMatcher', () => {
   const isExempt = createExemptPathMatcher(EXEMPT_PATHS);
 
   it('matches an exact repo-relative path', () => {
     expect(isExempt(PATH_CORE)).toBe(true);
-    expect(isExempt(PATH_UTILS)).toBe(true);
+    expect(isExempt(PATH_IO)).toBe(true);
   });
 
   it('matches an absolute path ending at a segment boundary', () => {
@@ -54,7 +54,7 @@ describe('createExemptPathMatcher', () => {
   });
 
   it('matches a backslash-separated (Windows) path', () => {
-    expect(isExempt(String.raw`C:\work\vat\packages\utils\src\path-utils.ts`)).toBe(true);
+    expect(isExempt(String.raw`C:\work\vat\packages\utils\src\io\fs\path-io.ts`)).toBe(true);
   });
 
   it('tolerates a leading ./ on either side', () => {
@@ -65,24 +65,24 @@ describe('createExemptPathMatcher', () => {
   it('does NOT match a decoy with the same basename in another directory', () => {
     // The exact shape that shipped a raw-tmpdir() file past the linter in a
     // consumer repo running a fork of these rules.
-    expect(isExempt('tools/hooks/path-utils.ts')).toBe(false);
+    expect(isExempt('tools/hooks/path-io.ts')).toBe(false);
     expect(isExempt('packages/other/src/path-core.ts')).toBe(false);
     expect(isExempt('packages/utils/dist/path-core.ts')).toBe(false);
-    expect(isExempt('/Users/dev/work/vat/tools/hooks/path-utils.ts')).toBe(false);
+    expect(isExempt('/Users/dev/work/vat/tools/hooks/path-io.ts')).toBe(false);
   });
 
   it('does NOT match when the exempt string appears mid-segment', () => {
-    expect(isExempt('packages/utils/src/my-path-utils.ts')).toBe(false);
-    expect(isExempt('packages/resources/src/types/resource-path-utils.ts')).toBe(false);
+    expect(isExempt('packages/utils/src/io/fs/my-path-io.ts')).toBe(false);
+    expect(isExempt('packages/resources/src/types/resource-path-io.ts')).toBe(false);
   });
 
   it('does NOT match when the exempt path is only a prefix of the filename', () => {
-    expect(isExempt(`${PATH_UTILS}.bak`)).toBe(false);
+    expect(isExempt(`${PATH_IO}.bak`)).toBe(false);
     expect(isExempt(`${PATH_CORE}/index.ts`)).toBe(false);
   });
 
   it('does NOT match a directory boundary faked by a longer segment name', () => {
-    expect(isExempt('vendor/copy-packages/utils/src/path-utils.ts')).toBe(false);
+    expect(isExempt('vendor/copy-packages/utils/src/io/fs/path-io.ts')).toBe(false);
   });
 
   it('does NOT match ESLint placeholder or empty filenames', () => {
@@ -113,14 +113,14 @@ describe('createConfigurableExemptPathMatcher', () => {
     const isExempt = matcherFor(context([{ exemptFiles: [PATH_CORE] }]));
     expect(isExempt(PATH_CORE)).toBe(true);
     expect(isExempt(`/Users/dev/work/vat/${PATH_CORE}`)).toBe(true);
-    expect(isExempt(PATH_UTILS)).toBe(false);
+    expect(isExempt(PATH_IO)).toBe(false);
   });
 
   it('keeps the anchoring guarantee for configured paths', () => {
     const matcherFor = createConfigurableExemptPathMatcher();
-    const isExempt = matcherFor(context([{ exemptFiles: [PATH_UTILS] }]));
-    expect(isExempt('tools/hooks/path-utils.ts')).toBe(false);
-    expect(isExempt('packages/utils/src/my-path-utils.ts')).toBe(false);
+    const isExempt = matcherFor(context([{ exemptFiles: [PATH_IO] }]));
+    expect(isExempt('tools/hooks/path-io.ts')).toBe(false);
+    expect(isExempt('packages/utils/src/io/fs/my-path-io.ts')).toBe(false);
   });
 
   it('REPLACES the fallback rather than merging with it', () => {
@@ -128,7 +128,7 @@ describe('createConfigurableExemptPathMatcher', () => {
     // consumer could add exemptions but never drop one it disagrees with.
     const matcherFor = createConfigurableExemptPathMatcher([PATH_CORE]);
     expect(matcherFor(context([]))(PATH_CORE)).toBe(true);
-    expect(matcherFor(context([{ exemptFiles: [PATH_UTILS] }]))(PATH_CORE)).toBe(false);
+    expect(matcherFor(context([{ exemptFiles: [PATH_IO] }]))(PATH_CORE)).toBe(false);
   });
 
   it('returns independent matchers for different option lists', () => {
@@ -136,10 +136,10 @@ describe('createConfigurableExemptPathMatcher', () => {
     // file's config into another file's lint run.
     const matcherFor = createConfigurableExemptPathMatcher();
     const a = matcherFor(context([{ exemptFiles: [PATH_CORE] }]));
-    const b = matcherFor(context([{ exemptFiles: [PATH_UTILS] }]));
+    const b = matcherFor(context([{ exemptFiles: [PATH_IO] }]));
     expect(a(PATH_CORE)).toBe(true);
-    expect(a(PATH_UTILS)).toBe(false);
-    expect(b(PATH_UTILS)).toBe(true);
+    expect(a(PATH_IO)).toBe(false);
+    expect(b(PATH_IO)).toBe(true);
     expect(b(PATH_CORE)).toBe(false);
   });
 

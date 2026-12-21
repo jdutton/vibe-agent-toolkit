@@ -5,10 +5,11 @@
  * remedy on each side of the test boundary:
  *
  * - **test files** → route through `createSymlink()` / `createSymlinkAsync()`
- *   from `@vibe-agent-toolkit/utils`, which require a probed capability token.
+ *   from `@vibe-agent-toolkit/utils/io`, which require a probed capability token.
  * - **shipped code** → there is no wrapper to route through, and there must not
- *   be: `createSymlink()` lives on the `utils/testing` subpath, so pointing
- *   production code at it would be worse advice than the bare call. Prefer a
+ *   be: `createSymlink()` needs a probed capability token and only a test can
+ *   `skip()` on its absence, so pointing production code at it would be worse
+ *   advice than the bare call. Prefer a
  *   junction for a directory link on win32, or catch the failure and name the
  *   missing privilege. An `eslint-disable` justification is the sanctioned way
  *   to say "this is the guarded form" — see `dev-tools/src/link-workspace-packages.ts`,
@@ -75,12 +76,12 @@ module.exports = {
     messages: {
       noBareSymlink:
         'Bare {{fn}}() in a test file can throw EPERM on Windows without Developer Mode. ' +
-        'Probe with symlinkCapability() and call {{safeFn}}(cap, ...) from @vibe-agent-toolkit/utils, ' +
+        'Probe with symlinkCapability() and call {{safeFn}}(cap, ...) from @vibe-agent-toolkit/utils/io, ' +
         "routing a missing capability through vitest's skip() rather than a silent return.",
       // Deliberately a different remedy, not a reworded version of the same one.
-      // Production code cannot `skip()`, and `createSymlink()` lives on the
-      // `@vibe-agent-toolkit/utils/testing` subpath — telling shipped code to
-      // import a test helper would be worse advice than the bare call.
+      // Production code cannot `skip()`, and `createSymlink()` needs a probed capability token
+      // whose absence only a test can route to `skip()` — telling shipped code to
+      // use it would be worse advice than the bare call.
       unguardedSymlink:
         'Unguarded {{fn}}() will throw EPERM on Windows unless the process holds ' +
         'SeCreateSymbolicLinkPrivilege (Developer Mode or an elevated shell) — most user machines ' +
@@ -116,7 +117,7 @@ module.exports = {
     // none of the test lane's ability to skip.
     //
     // ⚠️ Extending it is what MAKES `exemptFiles` load-bearing:
-    // `packages/utils/src/test-helpers.ts` holds the one sanctioned
+    // `packages/utils/src/io/fs/symlink.ts` holds the one sanctioned
     // `symlinkSync` call and is not a test file, so it was previously excluded
     // for free. It now needs a real exemption entry in eslint.config.js.
     const messageId = isTestFile(filename) ? 'noBareSymlink' : 'unguardedSymlink';

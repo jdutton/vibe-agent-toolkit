@@ -28,7 +28,7 @@
  * spelling for "this arm sets nothing" — still stripped of the arm-owned keys.
  */
 
-import { INHERITED_GIT_ENV } from '@vibe-agent-toolkit/utils';
+import { INHERITED_GIT_ENV } from '@vibe-agent-toolkit/utils/testing';
 
 import { compareByCodeUnit } from './fingerprint.js';
 

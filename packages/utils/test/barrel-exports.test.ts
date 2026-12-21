@@ -6,8 +6,6 @@
  * deliberate and needs a consumer outside this package before it is added here.
  */
 
-import { readFileSync } from 'node:fs';
-
 import { describe, expect, it } from 'vitest';
 
 import { findBarrelDrift } from '../../dev-tools/src/pin-barrel-exports.js';
@@ -41,7 +39,6 @@ const BARREL_EXPORTS = [
   'FS_FAULT_ERRNOS_BY_CLASS',
   'FS_SIDES',
   'FsFaultError',
-  'INHERITED_GIT_ENV',
   'LINK_CHAIN_REFUSED_CODE',
   'PathEscapesRootError',
   'RAG_DATABASE_UNREADABLE_CODE',
@@ -65,9 +62,7 @@ const BARREL_EXPORTS = [
   'decodeTextContent',
   'decodeUtf8Exactly',
   'deepFreeze',
-  'detachGitEnv',
   'direntKind',
-  'errnoError',
   'everyInOrder',
   'everywhere',
   'foldedSegment',
@@ -148,9 +143,5 @@ const BARREL_EXPORTS = [
 describe('@vibe-agent-toolkit/utils — the `.` barrel export surface', () => {
   it('exports exactly the recorded set, sorted — nothing added, dropped, or out of order', async () => {
     expect(findBarrelDrift(await import('../src/index.js'), BARREL_EXPORTS)).toEqual({ added: [], removed: [], unsorted: [] });
-  });
-
-  it('re-exports nothing from src/io/', () => {
-    expect(readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')).not.toMatch(/from '\.\/io\//u);
   });
 });

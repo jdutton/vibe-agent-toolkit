@@ -8,7 +8,7 @@ import { promises as fs } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { VAT_CACHE_DIR_ENV } from '../../src/io/env.js';
+import { TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '../../src/io/env.js';
 import {
   VAT_CACHE_TAG_FILE,
   markVatCacheRoot,
@@ -17,7 +17,6 @@ import {
   vatLinkCacheDirectory,
 } from '../../src/io/fs/cache-root.js';
 import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
-import { TEST_USER_STATE_UNDER } from '../../src/io/fs/test-scratch-guard.js';
 import { safePath, toForwardSlash } from '../../src/path.js';
 import { removeScratchDir } from '../../src/testing.js';
 

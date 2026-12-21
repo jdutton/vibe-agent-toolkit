@@ -65,7 +65,7 @@ export type {
 } from './io/fs/fs-utils.js';
 export * from './io/fs/project-utils.js';
 export { createSymlink, createSymlinkAsync, symlinkCapability, type SymlinkCapability } from './io/fs/symlink.js';
-export { refuseSharedTempState, requireTestScratch, TEST_USER_STATE_UNDER } from './io/fs/test-scratch-guard.js';
+export { refuseSharedTempState, requireTestScratch } from './io/fs/test-scratch-guard.js';
 export * from './io/fs/file-hash.js';
 export {
   applyTreePlan,
@@ -153,10 +153,7 @@ export {
 export { foldsCase } from './io/fs/case-rule.js';
 export { contentAnswer } from './io/fs/content-answer.js';
 
-// The content-decoding limits and error; the DECISION about what the bytes say is pure and lives on `./text`.
-export { TextTooLargeError } from './text-content.js';
-export type { DecodedText, EncodingSource, TextEncoding, TextProvenance } from './text-content.js';
-export { fsFaultOf, isPathAbsentError } from './errors/errno-table.js';
+// The content-decoding limits; the DECISION about what the bytes say, its error and its types are pure and live on `./text`.
 export {
   markVatCacheRoot,
   recogniseVatCacheRoot,

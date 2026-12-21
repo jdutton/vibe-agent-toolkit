@@ -111,13 +111,13 @@ describe('whole-module subpath entries', () => {
     expect('readTextContentSync' in mod).toBe(false);
   });
 
-  it('./fs exposes the file-reading half of the same seam', async () => {
+  it('./io exposes the file-reading half of the same seam', async () => {
     const mod = await import('../src/io.js');
     expect(typeof mod.readTextContent).toBe('function');
     expect(typeof mod.readTextContentSync).toBe('function');
   });
 
-  it('./fs exposes the case probe and the content-hash identity; ./recorded-calls and ./text the pure halves', async () => {
+  it('./io exposes the case probe and the content-hash identity; ./recorded-calls and ./text the pure halves', async () => {
     const fsMod = await import('../src/io.js');
     expect(typeof fsMod.foldsCase).toBe('function');
     expect(typeof fsMod.contentAnswer).toBe('function');
@@ -158,14 +158,14 @@ describe('whole-module subpath entries', () => {
   });
 
   /**
-   * `./skill-test` carries no dependency of its own; it is a subpath because of
+   * The headless-agent harness is on `./process`; it is there because of
    * what it REACHES — spawning a headless agent goes through `./process`, which
    * costs `which` and `@vibe-validate/git`. Left on the `.` barrel it charged
    * every path-helper importer for both, which is the entire reason the entry
    * exists. `subpath-purity.test.ts` pins that reachability; this pins the
    * surface, so a consumer moved onto the entry cannot silently lose half of it.
    */
-  it('./skill-test exposes the headless-agent harness surface', async () => {
+  it('./process exposes the headless-agent harness surface', async () => {
     const mod = await import('../src/process.js');
     expect(typeof mod.spawnHeadlessClaude).toBe('function');
     expect(typeof mod.assembleClaudeArgs).toBe('function');
@@ -223,7 +223,7 @@ describe('whole-module subpath entries', () => {
     expect(new Set(vocabulary.filter((name) => name in barrel))).toEqual(new Set(['INJECTED_ERRNOS', 'faultFsSpecOf', 'faultRuleOf', 'injectedErrnoError']));
   });
 
-  it('./asset exposes asset reference resolution', async () => {
+  it('./io exposes asset reference resolution', async () => {
     const mod = await import('../src/io.js');
     expect(typeof mod.resolveAssetReference).toBe('function');
   });

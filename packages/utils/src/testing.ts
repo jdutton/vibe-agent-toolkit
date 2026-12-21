@@ -25,10 +25,10 @@ import { normalizedTmpdir } from './io/fs/path-io.js';
 import type { UnreadablePolicy } from './listing-refusal.js';
 import { safePath } from './path-core.js';
 
-// The rest of the testing surface. ⚠️ This re-export is the ENTIRETY of what
-// `./testing` used to be, and dropping it silently removed `detachGitEnv`,
-// `setupSyncTempDirSuite` and every sibling from a published subpath. A module
-// that is both a definition site and a barrel loses the barrel first.
+// The test-helpers module's surface: the git-environment detachment (`detachGitEnv`,
+// `INHERITED_GIT_ENV`), the fs-refusal fakes (`refuseSyncFs` and siblings) and `errnoError`. This
+// subpath is their ONE home; the `.` barrel does not carry them. Symlink creation
+// (`createSymlink`, `symlinkCapability`) lives on `./io`, not here.
 export * from './test-helpers.js';
 // The crawl-timing recorder's test seams: read the snapshot, point it at a
 // directory, flush a dump. Test scaffolding, so they live on this subpath and

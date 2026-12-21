@@ -14,7 +14,7 @@ import { safePath } from '../../path-core.js';
  *
  * @example
  * ```typescript
- * import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+ * import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
  *
  * const fixturePath = resolveFromImportMeta(import.meta.url, '../fixtures/data.yaml');
  * readFileSync(fixturePath, 'utf8');
@@ -38,7 +38,7 @@ export function resolveFromImportMeta(importMetaUrl: string, ...segments: string
  *
  * @example
  * ```typescript
- * import { dynamicImportPath } from '@vibe-agent-toolkit/utils';
+ * import { dynamicImportPath } from '@vibe-agent-toolkit/utils/io';
  *
  * const mod = await dynamicImportPath<{ default: Config }>(absConfigPath);
  * ```

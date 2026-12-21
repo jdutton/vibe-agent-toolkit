@@ -405,7 +405,9 @@ function publishedEntries(manifest: { name: string; exports?: Record<string, Exp
     const types = typeof target === 'object' ? target.types : undefined;
     if (key.includes('*') || types === undefined || !types.startsWith('./dist/') || !types.endsWith('.d.ts')) return [];
     const source = safePath.join(pkgDir, 'src', `${types.slice('./dist/'.length, -'.d.ts'.length)}.ts`);
-    return existsSync(source) ? [{ specifier: key === '.' ? manifest.name : `${manifest.name}${key.slice(1)}`, source }] : [];
+    // An entry that ships a `dist` type with no source behind it would otherwise drop out of the registry check unseen.
+    if (!existsSync(source)) throw new Error(`${manifest.name} exports "${key}" with types ${types}, but ${source} does not exist`);
+    return [{ specifier: key === '.' ? manifest.name : `${manifest.name}${key.slice(1)}`, source }];
   });
 }
 

@@ -15,14 +15,7 @@
 import { delimiter } from 'node:path';
 
 import { relativeEscapesRoot, safePath } from '../../path-core.js';
-
-/**
- * The variable a test process sets to the tree its user state may be in: the OS temp directory, in
- * each spelling it has (`path.delimiter`-separated — on macOS `/var/…` and the `/private/var/…` it
- * links to). The repo's shared vitest setup arms it in every tier, and every `vat` child a test
- * spawns inherits it.
- */
-export const TEST_USER_STATE_UNDER = 'VAT_TEST_USER_STATE_UNDER';
+import { TEST_USER_STATE_UNDER } from '../env.js';
 
 /**
  * `root` — a directory of user state VAT is about to hand out — unless a test process named the tree

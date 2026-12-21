@@ -552,7 +552,7 @@ export { classifyLink, isLocalFileLink } from './link-classify.js';
 
 // The content-decoding seam is NOT re-exported here. It is a `utils` primitive
 // (`@vibe-agent-toolkit/utils/text` for `decodeTextContent`,
-// `@vibe-agent-toolkit/utils/fs` for `readTextContent`), and an adopter who
+// `@vibe-agent-toolkit/utils/io` for `readTextContent`), and an adopter who
 // wants "read a file, decode it" should not have to depend on the projection
 // layer to get it. `readContentWithKey` below is what this package adds: the
 // decode COMPOSED with a raw-bytes content key.
