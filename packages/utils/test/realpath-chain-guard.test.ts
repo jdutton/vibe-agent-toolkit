@@ -9,21 +9,22 @@
  */
 import fs from 'node:fs';
 
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
 import { linkResolutionFault } from '../src/errors/fs-fault.js';
-import { FsLookupCache } from '../src/fs-utils.js';
-import { assertLocalChain, followedKindSync, followedStatSync, realpathNative, realpathNativeSync } from '../src/link-following.js';
-import { canonicalPath } from '../src/path-containment.js';
-import { normalizePath, safePath, toForwardSlash } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
+import { FsLookupCache } from '../src/io/fs/fs-utils.js';
+import { assertLocalChain, followedKindSync, followedStatSync, realpathNative, realpathNativeSync } from '../src/io/fs/link-following.js';
+import { canonicalPath } from '../src/io/fs/path-containment.js';
+import { normalizePath } from '../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { installFaultFs } from '../src/testing/fault-fs.js';
 
 import { useCanonicalTempRoot } from './test-helpers.js';
 
-vi.mock('../src/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const UNC = String.raw`\\attacker\share`;
 

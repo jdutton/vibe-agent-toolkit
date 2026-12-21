@@ -29,8 +29,8 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveFromImportMeta } from '../../src/fs.js';
-import { runGit } from '../../src/git-run.js';
+import { runGit } from '../../src/io/git/git-run.js';
+import { resolveFromImportMeta } from '../../src/io.js';
 import { safePath } from '../../src/path.js';
 
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..');

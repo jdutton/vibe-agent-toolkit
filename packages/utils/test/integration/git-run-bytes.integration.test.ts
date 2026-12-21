@@ -8,8 +8,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { runGit, runGitBytes } from '../../src/git-run.js';
-import { normalizedTmpdir, safePath } from '../../src/path-utils.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { runGit, runGitBytes } from '../../src/io/git/git-run.js';
+import { safePath } from '../../src/path-core.js';
 
 describe('runGitBytes reads the object store byte for byte', () => {
   let dir: string;

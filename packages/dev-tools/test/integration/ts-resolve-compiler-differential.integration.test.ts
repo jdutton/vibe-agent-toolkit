@@ -19,8 +19,8 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
-import { canonicalPath, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, canonicalPath } from '@vibe-agent-toolkit/utils/io';
 import { atLeastTierTimeout, gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import type ts from 'typescript';
 import { beforeAll, describe, expect, inject, it } from 'vitest';

@@ -8,7 +8,8 @@
 
 import { utimesSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { expect, vi } from 'vitest';
 
 import { armDirectoriesAt, openArmsRoot, PREPARED_CLONE_NAME } from '../src/harness/arm-dirs.js';

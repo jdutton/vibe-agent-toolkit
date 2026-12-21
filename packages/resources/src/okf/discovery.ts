@@ -32,7 +32,8 @@
 import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 
-import { compareCodeUnits, forEachInOrder, fsFaultOf, isPathAbsentError, requireFollowedStat, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, forEachInOrder, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
 
 import { isWithinProject } from '../utils.js';
 

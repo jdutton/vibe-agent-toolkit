@@ -14,13 +14,13 @@ import { writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
+import { applyTreePlan } from '../../src/io/fs/tree-change/apply.js';
+import { renameFileAtomic } from '../../src/io/fs/tree-change/files.js';
+import { planTreeChanges } from '../../src/io/fs/tree-change/plan.js';
 import { safePath } from '../../src/path-core.js';
 import type { FaultFsSession } from '../../src/testing/fault-fs.js';
 import type { FaultRule } from '../../src/testing/fault-spec.js';
 import { snapshotTree } from '../../src/testing/tree-snapshot.js';
-import { applyTreePlan } from '../../src/tree-change/apply.js';
-import { renameFileAtomic } from '../../src/tree-change/files.js';
-import { planTreeChanges } from '../../src/tree-change/plan.js';
 
 import { backoffWaits } from './tree-change-no-backoff.js';
 import { expectUnchanged, isStaged, nthRename, plant, present, readText, rejectionOf, replaceWith, treeChangeSuite } from './tree-change-test-kit.js';

@@ -18,7 +18,8 @@
 
 import fs from 'node:fs/promises';
 
-import { forEachInOrder, FsFaultError, isPathAbsentError, mapInOrder, replaceFile, TreeRollbackIncompleteError, type TreeRollbackStranded, withFsFault } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, FsFaultError, isPathAbsentError, mapInOrder, withFsFault } from '@vibe-agent-toolkit/utils';
+import { replaceFile, TreeRollbackIncompleteError, type TreeRollbackStranded } from '@vibe-agent-toolkit/utils/io';
 
 /** One registry file: what it held when read (`undefined`: no file), and what it is to hold. */
 export interface RegistryFileChange {

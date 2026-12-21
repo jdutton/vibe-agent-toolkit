@@ -34,7 +34,8 @@ import {
   resolveFindings,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, followedKindSync, forEachInOrder, isPathAbsentError, pathPresent, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, isPathAbsentError, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { marksOperandRefusalByHand } from '../command-tree.js';

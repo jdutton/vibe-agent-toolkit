@@ -12,7 +12,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability, mkdirSyncReal, createSymlink } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +21,7 @@ import { extractClaudePluginInventory } from '../../src/inventory/extract-plugin
 import { NO_GIT_TRACKER } from '../../src/inventory/extract-skill.js';
 import { walkFollowingLinks } from '../../src/walk-following-links.js';
 
-vi.mock('../../../utils/dist/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../../../utils/dist/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const CAPABILITY = symlinkCapability();
 const UNC = String.raw`\\attacker\share\hooks`;

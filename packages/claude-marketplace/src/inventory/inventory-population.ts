@@ -69,24 +69,13 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { compareCodeUnits, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { INVENTORY_CRAWL_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import {
   InventorySkillExtentContributor,
   inventoryExtentContributorId,
   inventoryExtentDeclaration,
 } from './inventory-extent.js';
-
-/**
- * The env var that selects `vat inventory`'s crawler.
- *
- * An environment switch rather than a config field, for the same reason
- * `VAT_CRAWL_TIMING` is one: this selects which INSTRUMENT runs, not what the
- * project means. It is also what makes the choice reachable from the lab, which
- * spawns the binary and controls its environment — a config field would put the
- * A and B arms in the subject's own tree, where a measurement would be editing
- * the thing it measures.
- */
-export const INVENTORY_CRAWL_ENV = 'VAT_INVENTORY_CRAWL';
 
 /**
  * {@link INVENTORY_CRAWL_ENV}'s value that selects the projection lane.

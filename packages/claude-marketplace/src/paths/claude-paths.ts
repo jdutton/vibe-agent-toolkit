@@ -6,7 +6,8 @@
 
 import { homedir } from 'node:os';
 
-import { requireTestScratch, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { requireTestScratch } from '@vibe-agent-toolkit/utils/io';
 
 export interface ClaudeUserPaths {
   /** ~/.claude directory */

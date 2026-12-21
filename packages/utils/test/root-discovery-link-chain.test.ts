@@ -15,19 +15,20 @@
 import fs from 'node:fs';
 import type * as NodeFs from 'node:fs';
 
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
-import { gitFindRoot } from '../src/git-utils.js';
-import { normalizePath, safePath, toForwardSlash } from '../src/path-utils.js';
-import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/project-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
+import { normalizePath } from '../src/io/fs/path-io.js';
+import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { gitFindRoot } from '../src/io/git/git-utils.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 const named = vi.hoisted(() => ({ asked: [] as string[] }));
 
-vi.mock('../src/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof NodeFs & { default: typeof NodeFs }>();
   const { toForwardSlash: forward } = await import('../src/path-core.js');

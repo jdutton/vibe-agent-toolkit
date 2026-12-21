@@ -12,8 +12,8 @@ import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 
-import { isPathAbsentError, renameFileAtomic, requireFollowedStat, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { readTextContent } from '@vibe-agent-toolkit/utils/fs';
+import { isPathAbsentError, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { readTextContent, renameFileAtomic, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
 
 // ---------------------------------------------------------------------------
 // WordPiece Tokenizer

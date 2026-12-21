@@ -34,19 +34,9 @@ import {
   resolveLocalHref,
 } from '@vibe-agent-toolkit/resources';
 import type { DeferredArtifacts, ResourceLink, ResourceMetadata } from '@vibe-agent-toolkit/resources';
-import {
-  CRAWL_PASS_INSIDE,
-  CRAWL_WALKER_GITIGNORE_ID,
-  CRAWL_WALKER_ID,
-  crawlTimingStart,
-  FsLookupCache,
-  recordCrawlPass,
-  relativeEscapesRoot,
-  toForwardSlash,
-  safePath,
-  withWalkPlaceKindSnapshot,
-} from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, crawlTimingStart, recordCrawlPass, relativeEscapesRoot, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
 import { type GitTracker, isGitIgnored } from '@vibe-agent-toolkit/utils/git';
+import { withWalkPlaceKindSnapshot, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { isAgentInstructionBasename, isNavigationBasename } from './validators/validation-rules.js';

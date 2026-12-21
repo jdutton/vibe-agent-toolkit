@@ -1,19 +1,8 @@
 import { chmodSync, lstatSync, readdirSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 
-import {
-  forEachInOrder,
-  type FsBoundary,
-  fsBoundary,
-  followedStatSync,
-  mkdirSyncReal,
-  readRegularFile,
-  safePath,
-  shownName,
-  toForwardSlash,
-  VatError,
-  withFsFault,
-} from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath, shownName, toForwardSlash, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
+import { followedStatSync, type FsBoundary, fsBoundary, readRegularFile, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import { SkillStagingNotOwnedError } from './source-errors.js';
 import type { ResolveSkillSourceContext } from './types.js';

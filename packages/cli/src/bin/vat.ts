@@ -34,13 +34,8 @@ import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
-import {
-  findNodeWorkspaceRoot,
-  followedKindSync,
-  installWorkCounterDump,
-  isPathAbsentError,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { installWorkCounterDump, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, findNodeWorkspaceRoot } from '@vibe-agent-toolkit/utils/io';
 import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
 
 import { superviseCli } from './supervise-cli.js';

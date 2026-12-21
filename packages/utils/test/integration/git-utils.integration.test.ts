@@ -2,12 +2,12 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
-import { gitFindRoot, gitLsFiles, isGitIgnored } from '../../src/git-utils.js';
-import { normalizedTmpdir } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { gitFindRoot, gitLsFiles, isGitIgnored } from '../../src/io/git/git-utils.js';
 import { gitExecutable } from '../../src/testing/executables.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 import { refuseUnreadableFixture } from '../../src/testing.js';

@@ -5,7 +5,7 @@ import {
   parseStreamJsonTranscript,
   protectedEnvNames,
   type ParsedTranscript,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 import { z } from 'zod';
 
 import { sanitizeGraderText } from './grader-text.js';

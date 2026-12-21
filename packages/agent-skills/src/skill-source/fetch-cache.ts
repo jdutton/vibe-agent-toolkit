@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, readdirSync } from 'node:fs';
 
-import { applyTreePlan, applyTreePlanOrLeftover, isParkedTreeEntry, mkdirSyncReal, planTreeChanges, safePath, toForwardSlash, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { applyTreePlan, isParkedTreeEntry, applyTreePlanOrLeftover, planTreeChanges, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 /** A fetch-cache root or entry that another user owns: VAT will not read, replace or verify it. */
 export const FETCH_CACHE_NOT_OWNED_CODE = 'FETCH_CACHE_NOT_OWNED';

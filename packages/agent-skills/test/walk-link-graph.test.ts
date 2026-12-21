@@ -4,19 +4,8 @@ import { dirname } from 'node:path';
 import { DeferredArtifacts } from '@vibe-agent-toolkit/resources';
 import type { ResourceLink, ResourceMetadata, SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
-import {
-  createSymlink,
-  CRAWL_PASS_INSIDE,
-  CRAWL_WALKER_GITIGNORE_ID,
-  CRAWL_WALKER_ID,
-  mkdirSyncReal,
-  readWorkCounters,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-  withoutPlaceKindSnapshot,
-  withPlaceKindSnapshot,
-} from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { withPlaceKindSnapshot, createSymlink, mkdirSyncReal, symlinkCapability, withoutPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 import { __readCrawlTimingSnapshot, __setCrawlTimingForTest, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

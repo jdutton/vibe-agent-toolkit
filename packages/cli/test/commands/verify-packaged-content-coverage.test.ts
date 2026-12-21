@@ -22,7 +22,7 @@
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
 import { exitCodeForReport } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import { phaseVerdict } from '../../src/commands/phase-utils.js';

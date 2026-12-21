@@ -15,7 +15,7 @@ import {
   NODE_FS,
   PATH_NAMESPACE_IMPORT,
   RULE,
-  SAFE_FS_MODULE,
+  SAFE_IO_MODULE,
   SAFE_PATH_MODULE,
   SAFE_PROCESS_MODULE,
 } from './fixtures.js';
@@ -42,15 +42,15 @@ const REWRITING_RULES: RewritingRule[] = [
     site: (b) => `export const ${b} = path.join('a', 'b');`, rewrite: 'fix',
   },
   {
-    name: RULE.tmpdir, safeName: 'normalizedTmpdir', safeModule: SAFE_FS_MODULE, unsafeImport: namedImport('tmpdir', 'node:os'),
+    name: RULE.tmpdir, safeName: 'normalizedTmpdir', safeModule: SAFE_IO_MODULE, unsafeImport: namedImport('tmpdir', 'node:os'),
     site: (b) => `export const ${b} = tmpdir();`, rewrite: 'fix',
   },
   {
-    name: RULE.mkdir, safeName: 'mkdirSyncReal', safeModule: SAFE_FS_MODULE, unsafeImport: namedImport('mkdirSync', NODE_FS),
+    name: RULE.mkdir, safeName: 'mkdirSyncReal', safeModule: SAFE_IO_MODULE, unsafeImport: namedImport('mkdirSync', NODE_FS),
     site: (b) => `mkdirSync('${b}');`, rewrite: 'fix',
   },
   {
-    name: RULE.realpath, safeName: 'normalizePath', safeModule: SAFE_FS_MODULE, unsafeImport: namedImport('realpathSync', NODE_FS),
+    name: RULE.realpath, safeName: 'normalizePath', safeModule: SAFE_IO_MODULE, unsafeImport: namedImport('realpathSync', NODE_FS),
     site: (b) => `export const ${b} = realpathSync('${b}');`, rewrite: 'suggest',
   },
   {
@@ -143,7 +143,7 @@ describe('removing a dead binding never changes what the statements around it me
   // A removed statement takes its `;` with it. If the statement BEFORE it has no `;` of its own,
   // whatever follows continues it: `const a = require("a")` then `[1, 2]…` is `require("a")[1, 2]`,
   // and under TypeScript `const a = b` then `<any>c` is `b < any > c`.
-  const SAFE = `import { normalizedTmpdir } from '${SAFE_FS_MODULE}';`;
+  const SAFE = `import { normalizedTmpdir } from '${SAFE_IO_MODULE}';`;
   it.each([
     ['a require() before `[`', 'const a = require("a")\nconst { tmpdir } = require("node:os")\n;[1, 2].forEach(go)\nexport const t = tmpdir()', '[1, 2].forEach(go)'],
     ['a require() before `(`', 'const a = require("a")\nconst { tmpdir } = require("node:os")\n;(async () => go())()\nexport const t = tmpdir()', '(async () => go())()'],

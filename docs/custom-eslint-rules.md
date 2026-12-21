@@ -33,7 +33,7 @@ same test pins that to exactly those two builtins.)
 
 Two things follow from being published:
 
-- **No rule may bake in a repo-specific exemption path.** `packages/utils/src/path-utils.ts` is a
+- **No rule may bake in a repo-specific exemption path.** `packages/utils/src/io/fs/path-io.ts` is a
   fact about *this* repo; as a default it would be a silent hole at that path in every other one.
   Exemptions are a rule **option** (`{ exemptFiles: [...] }`), and this repo passes its own in
   `eslint.config.js`.
@@ -155,19 +155,19 @@ use the factory:
 ```javascript
 // no-fs-unlinkSync.cjs
 const factory = require('./eslint-rule-factory.cjs');
-const { SAFE_FS_MODULE } = require('./safe-import.cjs');
+const { SAFE_IO_MODULE } = require('./safe-import.cjs');
 
 module.exports = factory({
   unsafeFn: 'unlinkSync',
   unsafeModule: 'node:fs',
   safeFn: 'safeUnlinkSync',
-  safeModule: SAFE_FS_MODULE,  // from './safe-import.cjs' — the NARROW subpath
+  safeModule: SAFE_IO_MODULE,  // from './safe-import.cjs' — the NARROW subpath
   message: 'Use safeUnlinkSync() from {{safeModule}} for better error handling and cross-platform compatibility',
   docs: {
     category: 'Filesystem and process',
     bans: '`fs.unlinkSync()`',
     useInstead: '`safeUnlinkSync()`',
-    subpath: '/fs',
+    subpath: '/io',
     recommended: true,
     recommendedSeverity: 'error',
   },
@@ -192,7 +192,7 @@ driven by an option table.
 
 | Question the rule is asking | Helper | Substring bug it replaces |
 |---|---|---|
-| "Is this THAT file?" | `createExemptPathMatcher(['packages/utils/src/path-utils.ts'])` | `includes('path-utils.ts')` also exempted `tools/hooks/path-utils.ts` |
+| "Is this THAT file?" | `createExemptPathMatcher(['packages/utils/src/io/fs/path-io.ts'])` | `includes('path-utils.ts')` also exempted `tools/hooks/path-utils.ts` |
 | "Is this file INSIDE that package?" | `createExemptDirectoryMatcher(['packages/git/'])` | `includes('packages/git/')` also exempted `vendor/copy-packages/git/` |
 | "Is this a test file?" | `isTestFile(filename)` | `includes('.test.ts')` also exempted `x.test.ts.bak` and `tsconfig.test.json` |
 
@@ -212,7 +212,7 @@ register: `index.cjs` found the file the moment it existed, and `configs.recomme
 
 ```javascript
 rules: {
-  'local/no-child-process-execSync': ['error', { exemptFiles: ['packages/utils/src/safe-exec.ts'] }],
+  'local/no-child-process-execSync': ['error', { exemptFiles: ['packages/utils/src/io/process/safe-exec.ts'] }],
   'local/no-fs-unlinkSync': ['error', { exemptFiles: ['packages/dev-tools/src/common.ts'] }], // New rule
 }
 ```
@@ -231,7 +231,7 @@ listed file with the exemption lifted and requires the entries to be sorted sour
 `no-existssync` (`NO_EXISTSSYNC_RATCHET`, the product files still asking `existsSync` instead of
 `pathPresent`) and `no-io-in-unit-tier` are the shape. A permanent allowlist registers the same way:
 `no-link-following-fs` (`LINK_FOLLOWING_FS_CALLS`) lists the one guarded module,
-`utils/src/link-following.ts`, and the files whose every link-following call acts on the operator's
+`utils/src/io/fs/link-following.ts`, and the files whose every link-following call acts on the operator's
 own path, each with its reason — never a ratchet of offenders, and asserted both ways all the same.
 A file-level exemption cannot see a new call in a file already listed, so this list pins the EXACT
 number of calls the rule flags in each file, and the ratchet test fails on one more or one fewer.

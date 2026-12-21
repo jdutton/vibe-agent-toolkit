@@ -59,8 +59,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 
-import { everywhere, isPathAbsentError, isUnderRoot, pathPresent, safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { normalizePath } from '@vibe-agent-toolkit/utils/fs';
+import { everywhere, isPathAbsentError, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { normalizePath, pathPresent, isUnderRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { type InstrumentVersion, sameInstrument } from '../envelope/coordinate.js';
 

@@ -7,9 +7,9 @@
  * `isRenameContentionError`, …) live in the leaf `errno-table.ts`. This module
  * imports only that table, `vat-error.ts`, the escaping owner (`shown-text.ts`) and the
  * link-chain refusal (`tree-change/host-chain.ts`, which imports neither this module nor
- * `path-utils.ts`), so the path helpers below it (`path-utils.ts`:
+ * `path-io.ts`), so the path helpers below it (`path-io.ts`:
  * `normalizedTmpdir`) can classify their own faults. Deciding a
- * side by containment needs `path-containment.ts`, which imports `path-utils.ts`:
+ * side by containment needs `path-containment.ts`, which imports `path-io.ts`:
  * that is `fs-boundary.ts`, one level up, never imported back.
  *
  * `RefusalCode` lives in `schema`, so nothing here names one. The side × class →
@@ -17,9 +17,9 @@
  * produces the facts.
  */
 
+import { isLinkChainRefusedError } from '../io/fs/tree-change/host-chain.js';
 import { relativeEscapesRoot, safePath, toForwardSlash } from '../path-core.js';
 import { visibleText } from '../shown-text.js';
-import { isLinkChainRefusedError } from '../tree-change/host-chain.js';
 
 import { type FsFaultClass, type FsFaultFacts, fsFaultOf, isFileInTheWayError, isUnresolvableLinkError, LINK_CHAIN_REFUSED_CODE, movedFromOf, pathsActedOn } from './errno-table.js';
 import { isVatError, VatError } from './vat-error.js';

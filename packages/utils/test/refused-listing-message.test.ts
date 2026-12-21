@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { refusedListingMessage, type DirectoryRefusal } from '../src/file-crawler.js';
+import { refusedListingMessage, type DirectoryRefusal } from '../src/io/fs/file-crawler.js';
 
 const ROOT = '/corpus';
 const REMEDY = 'Fix the permissions on that directory, or gitignore it.';

@@ -6,7 +6,8 @@
 import { chmodSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 

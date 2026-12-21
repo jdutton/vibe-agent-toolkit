@@ -5,7 +5,8 @@ import { writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { CommandExecutionError, safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 

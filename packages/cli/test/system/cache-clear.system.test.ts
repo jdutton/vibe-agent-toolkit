@@ -14,7 +14,8 @@ import { chmodSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 
 import { projectionStoreDirectoryName } from '@vibe-agent-toolkit/resources';
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, type FaultFsSpec } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';

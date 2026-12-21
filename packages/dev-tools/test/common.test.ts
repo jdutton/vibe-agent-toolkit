@@ -3,13 +3,8 @@
  */
 import { mkdtempSync } from 'node:fs';
 
-import {
-  createSymlink,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-  type SymlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, type SymlinkCapability, symlinkCapability, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import {

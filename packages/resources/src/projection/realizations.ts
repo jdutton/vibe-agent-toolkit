@@ -9,16 +9,9 @@
 
 import { lstatSync } from 'node:fs';
 
-import {
-  countWork,
-  followedStatSync,
-  type FsFaultFacts,
-  fsFaultOf,
-  isLinkChainRefusedError,
-  linkResolutionFault,
-  realpathNativeSync,
-} from '@vibe-agent-toolkit/utils';
+import { countWork, type FsFaultFacts, fsFaultOf, linkResolutionFault } from '@vibe-agent-toolkit/utils';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { realpathNativeSync, isLinkChainRefusedError, followedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import {
   CONDITION_WITHOUT_REFERENCE,

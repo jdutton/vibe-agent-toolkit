@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 
-import { countWork, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { countWork, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

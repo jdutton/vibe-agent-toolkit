@@ -96,23 +96,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import {
-  ASSET_REFERENCE_UNREADABLE_CODE,
-  ASSET_REFERENCE_UNRESOLVED_CODE,
-  compareCodeUnits,
-  countWork,
-  fsFaultOf,
-  isLinkChainRefusedError,
-  isUnresolvableLinkError,
-  isVatError,
-  realpathNativeSync,
-  resolveAssetReference,
-  safePath,
-  toForwardSlash,
-  untrustedTextRefusal,
-  VatError,
-} from '@vibe-agent-toolkit/utils';
-import { readTextContentSync } from '@vibe-agent-toolkit/utils/fs';
+import { compareCodeUnits, countWork, fsFaultOf, isUnresolvableLinkError, isVatError, safePath, toForwardSlash, VatError } from '@vibe-agent-toolkit/utils';
+import { readTextContentSync, isLinkChainRefusedError, realpathNativeSync, untrustedTextRefusal, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
 import { Ajv, type Options as AjvOptions, type ValidateFunction } from 'ajv';
 import { parse as parseYaml } from 'yaml';
 

@@ -17,7 +17,7 @@ Four declared lanes:
 
 | Lane | Entry point | Defined in |
 |---|---|---|
-| `crawl` | `crawlDirectory` / `crawlDirectorySync` | `packages/utils/src/file-crawler.ts` |
+| `crawl` | `crawlDirectory` / `crawlDirectorySync` | `packages/utils/src/io/fs/file-crawler.ts` |
 | `registry-md` | `RunSkillRegistries.packagingRegistry` (include `**/*.md`), a view of the run registry | `packages/agent-skills/src/validators/run-skill-registries.ts` |
 | `registry-md-html` | `RunSkillRegistries.forRoot` (include md **+ html**), a view of the run registry | `packages/agent-skills/src/validators/run-skill-registries.ts` |
 | `okf-bundle-walk` | `discoverOkfBundle` — bare recursive `readdir` | `packages/resources/src/okf/discovery.ts` |

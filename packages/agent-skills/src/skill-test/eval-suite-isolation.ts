@@ -36,19 +36,8 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import {
-  applyTreePlan,
-  copyRegularFile,
-  copyTree,
-  everywhere,
-  forEachInOrder,
-  isVatError,
-  PathEscapesRootError,
-  pathPresent,
-  planTreeChanges,
-  safePath,
-  withFsFault,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, isVatError, PathEscapesRootError, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { pathPresent, applyTreePlan, copyRegularFile, copyTree, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import { makeWorkspaceDir } from './eval-inputs.js';
 

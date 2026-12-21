@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
 import { readWorkCounters, safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { callsDigest } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

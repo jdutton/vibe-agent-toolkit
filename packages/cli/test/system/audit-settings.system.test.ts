@@ -11,8 +11,8 @@
 
 import * as fs from 'node:fs';
 
-import { isAbsoluteAnyPlatform, normalizePath, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { isAbsoluteAnyPlatform, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 

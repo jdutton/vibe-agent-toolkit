@@ -232,7 +232,7 @@ import {
   readTimingProcess,
   type TimingProcess,
   writeTimingDump,
-} from './timing-dump.js';
+} from './io/fs/timing-dump.js';
 
 /**
  * Which layer a recorded bracket belongs to.

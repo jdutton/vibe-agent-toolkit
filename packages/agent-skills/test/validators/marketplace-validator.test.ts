@@ -1,5 +1,5 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { validateMarketplace } from '../../src/validators/marketplace-validator.js';

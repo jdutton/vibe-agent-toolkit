@@ -2,7 +2,7 @@
  * The errno table and every single-errno question — the leaf of the fs-fault
  * family.
  *
- * ⚠️ This module imports nothing but `win32-namespace.ts`, a leaf that itself imports nothing. `path-containment.ts`, `path-utils.ts`,
+ * ⚠️ This module imports nothing but `win32-namespace.ts`, a leaf that itself imports nothing. `path-containment.ts`, `path-io.ts`,
  * `dirent-kind.ts` and `fs-utils.ts` ask "is there nothing at this path?", and
  * `fs-fault.ts` needs `path-containment.ts` to decide a side by containment, so
  * the table cannot live in `fs-fault.ts` without an import cycle

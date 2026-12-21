@@ -7,9 +7,9 @@ import { statSync } from 'node:fs';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { type CaseProbeDisk, probeCaseFolding } from '../src/case-rule.js';
 import { isPathAbsentError } from '../src/errors/errno-table.js';
-import { foldsCase, mkdirSyncReal } from '../src/fs.js';
+import { type CaseProbeDisk, probeCaseFolding } from '../src/io/fs/case-rule.js';
+import { foldsCase, mkdirSyncReal } from '../src/io.js';
 import { safePath } from '../src/path-core.js';
 import { tempDirTracker } from '../src/testing/temp-dir.js';
 

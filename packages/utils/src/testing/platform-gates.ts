@@ -10,7 +10,8 @@
 
 import { existsSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '../path-utils.js';
+import { mkdirSyncReal } from '../io/fs/path-io.js';
+import { safePath } from '../path-core.js';
 
 import { createTempDir, removeTempDir } from './temp-dir.js';
 

@@ -14,7 +14,8 @@ import {
   skillTextFactsOf,
   type StoredDocumentFacts,
 } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import type { SkillTextRun } from '../../src/skill-text-lane.js';

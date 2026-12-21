@@ -927,10 +927,10 @@ number is removing the smell at its cause.
 
 ### A subpath module's re-exports flap by platform under knip
 
-A package that publishes subpaths (`./fs`, `./path`, `./testing`) but names only `src/index.ts` as a
+A package that publishes subpaths (`./io`, `./path`, `./testing`) but names only `src/index.ts` as a
 knip entry has every other subpath module judged as an ordinary file. A symbol that module re-exports
 is then attributed through the re-export chain in a walk order that differs by platform: the same
-tree reported `fs.ts › isPathAbsentError` unused on macOS and used on Linux, and a both-ways
+tree reported `io.ts › isPathAbsentError` unused on macOS and used on Linux, and a both-ways
 allowlist made the disagreement a red on whichever side did not seed the entry. Breaking an import
 cycle in the package did not change the answer.
 **Tell:** an unused-exports STALE/NEW pair on CI only, naming a re-export in a file that is a

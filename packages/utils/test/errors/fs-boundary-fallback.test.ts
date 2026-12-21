@@ -7,8 +7,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { fsBoundary } from '../../src/errors/fs-boundary.js';
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
+import { fsBoundary } from '../../src/io/fs/fs-boundary.js';
 
 const errno = (code: string, extra: Record<string, unknown> = {}): Error => Object.assign(new Error(`${code}: refused`), { code, ...extra });
 const caught = (work: () => unknown): unknown => {

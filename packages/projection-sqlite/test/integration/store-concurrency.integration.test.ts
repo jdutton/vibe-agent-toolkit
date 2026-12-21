@@ -36,8 +36,8 @@ import {
   uncoveredBlobWrite,
   uncoveredRowSetWrite,
 } from '@vibe-agent-toolkit/resources/testing';
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';

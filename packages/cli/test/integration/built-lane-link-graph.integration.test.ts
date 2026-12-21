@@ -37,7 +37,8 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { BUNDLING_SKILL_FILES } from '../../src/pipeline-oracles/index.js';

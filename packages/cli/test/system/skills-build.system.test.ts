@@ -8,7 +8,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it, afterEach, beforeAll } from 'vitest';
 

@@ -5,8 +5,8 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { okfValidateCommand } from '../../src/commands/okf/validate.js';

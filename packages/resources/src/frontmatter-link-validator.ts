@@ -19,7 +19,7 @@
  */
 
 import { createRegistryIssue, type IssueCode } from '@vibe-agent-toolkit/schema';
-import { FsLookupCache } from '@vibe-agent-toolkit/utils';
+import { FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 
 import { classifyLink } from './link-classify.js';
 import {

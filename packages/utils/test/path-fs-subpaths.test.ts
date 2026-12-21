@@ -21,9 +21,9 @@ describe('./path subpath entry', () => {
   });
 });
 
-describe('./fs subpath entry', () => {
+describe('./io subpath entry', () => {
   it('exports the fs-touching helpers', async () => {
-    const mod = await import('../src/fs.js');
+    const mod = await import('../src/io.js');
     expect(typeof mod.normalizePath).toBe('function');
     expect(typeof mod.normalizedTmpdir).toBe('function');
     expect(typeof mod.mkdirSyncReal).toBe('function');
@@ -34,15 +34,17 @@ describe('./fs subpath entry', () => {
     expect(typeof mod.fillPathSpellings).toBe('function');
     expect(typeof mod.pathSpellingFrom).toBe('function');
     expect(typeof mod.FsLookupCache).toBe('function');
-    // The CHANGELOG advertises this on `./fs` specifically, not only on the `.`
-    // barrel, so the subpath is what has to be pinned — the barrel guard would
-    // stay green if the `./fs` re-export were dropped.
-    expect(typeof mod.fsFaultOf).toBe('function');
   });
 
   it('does NOT re-export the pure path helpers', async () => {
-    const mod: Record<string, unknown> = await import('../src/fs.js');
+    const mod: Record<string, unknown> = await import('../src/io.js');
     expect(mod['safePath']).toBeUndefined();
     expect(mod['toForwardSlash']).toBeUndefined();
+  });
+
+  it('does NOT re-export the error vocabulary, whose home is the root barrel', async () => {
+    const mod: Record<string, unknown> = await import('../src/io.js');
+    expect(mod['fsFaultOf']).toBeUndefined();
+    expect(mod['isPathAbsentError']).toBeUndefined();
   });
 });

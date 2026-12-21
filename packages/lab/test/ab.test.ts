@@ -23,7 +23,8 @@
 
 import { mkdtemp, readdir } from 'node:fs/promises';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { currentHost, ReportEnvelope, ReportHost } from '../src/envelope/envelope.js';

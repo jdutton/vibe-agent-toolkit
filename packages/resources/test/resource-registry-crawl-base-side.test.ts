@@ -5,7 +5,7 @@
  * derived from that one declaration: the registry must neither drop it nor decide it.
  */
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import type { ResourcePopulationSource } from '../src/projection/resource-population.js';

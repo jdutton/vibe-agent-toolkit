@@ -7,7 +7,8 @@
  * versa. It is source-level only and never inspects built dist artifacts.
  */
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as YAML from 'yaml';
 

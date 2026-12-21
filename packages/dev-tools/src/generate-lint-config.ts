@@ -43,7 +43,8 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { ExitCode, type ExitCodeValue } from '@vibe-agent-toolkit/schema';
-import { followedKindSync, relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import { ESLint } from 'eslint';
 import picomatch from 'picomatch';
 import ts from 'typescript';

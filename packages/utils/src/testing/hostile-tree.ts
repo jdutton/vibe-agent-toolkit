@@ -19,8 +19,9 @@
 import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 
 import { fsFaultOf, isNameTooLongError } from '../errors/errno-table.js';
-import { mkdirSyncReal, safePath } from '../path-utils.js';
-import { createSymlink, symlinkCapability, type SymlinkCapability } from '../test-helpers.js';
+import { mkdirSyncReal } from '../io/fs/path-io.js';
+import { createSymlink, symlinkCapability, type SymlinkCapability } from '../io/fs/symlink.js';
+import { safePath } from '../path-core.js';
 
 import { CANNOT_DENY_READS } from './platform-gates.js';
 import { createTempDir, removeTempDir } from './temp-dir.js';

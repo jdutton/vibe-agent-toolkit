@@ -22,8 +22,8 @@ import {
   gitSnapshotFailureOf,
   snapshotAttemptCause,
 } from '../src/git-no-answer.js';
-import { gitTreeSnapshot, type GitSnapshotFailure } from '../src/git-snapshot.js';
-import { normalizedTmpdir } from '../src/path-utils.js';
+import { normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { gitTreeSnapshot, type GitSnapshotFailure } from '../src/io/git/git-snapshot.js';
 
 import { gitSpawnFailure, withoutGit } from './test-helpers.js';
 

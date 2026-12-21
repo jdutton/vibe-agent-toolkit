@@ -40,28 +40,14 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import {
-  classifyFsFault,
-  findProjectRoot,
-  followedKindSync,
-  type FsSide,
-  isNotARegularFileError,
-  issueLocation,
-  mapWithConcurrency,
-  normalizedTmpdir,
-  toForwardSlash,
-  toForwardSlashAnyPlatform,
-  safePath,
-  withFsFaultSync,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, type FsSide, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import {
   BUILD_OUTPUT_GLOBS,
   crawlDirectory,
   crawlPathFilter,
 } from '@vibe-agent-toolkit/utils/crawl';
-import { readTextContent } from '@vibe-agent-toolkit/utils/fs';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
 import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues } from '../files-config.js';

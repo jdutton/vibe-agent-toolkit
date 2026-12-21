@@ -6,7 +6,8 @@
  * Idempotent: a key not found is reported, never refused.
  */
 
-import { applyTreePlanOrLeftover, entryIdentities, isVatError, type Ownership, type OwnershipVerdict, type PlannedChange, planTreeChanges, safePath, type TreeChange, type TreePlan, VatError } from '@vibe-agent-toolkit/utils';
+import { isVatError, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { type TreePlan, type PlannedChange, applyTreePlanOrLeftover, type Ownership, type TreeChange, entryIdentities, type OwnershipVerdict, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 

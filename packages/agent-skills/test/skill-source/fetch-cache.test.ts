@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 
-import { isVatError, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FETCH_CACHE_NOT_OWNED_CODE, withCachedFetch } from '../../src/skill-source/fetch-cache.js';

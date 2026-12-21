@@ -14,4 +14,4 @@
  * — and file-crawler would break both halves of that guarantee.
  */
 
-export * from './file-crawler.js';
+export * from './io/fs/file-crawler.js';

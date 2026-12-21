@@ -79,7 +79,8 @@ import { type Dirent, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 
-import { everywhere, isUnderRoot, mkdirSyncReal, pathPresent, safePath, type VatError } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, type VatError } from '@vibe-agent-toolkit/utils';
+import { pathPresent, isUnderRoot, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import { distinctSlug } from '../store.js';
 

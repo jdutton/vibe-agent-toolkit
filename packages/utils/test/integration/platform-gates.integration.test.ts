@@ -11,7 +11,8 @@ import { chmodSync, readdirSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { fsFaultOf } from '../../src/errors/errno-table.js';
-import { mkdirSyncReal, safePath } from '../../src/path-utils.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { safePath } from '../../src/path-core.js';
 import { CANNOT_DENY_READS, PERMISSIONS_ENFORCED } from '../../src/testing/platform-gates.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
 

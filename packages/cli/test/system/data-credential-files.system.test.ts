@@ -13,7 +13,8 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseAllDocuments, stringify } from 'yaml';
 

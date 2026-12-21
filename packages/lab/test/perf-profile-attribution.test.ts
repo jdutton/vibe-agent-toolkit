@@ -7,7 +7,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { parseProfileName, selectVatProfiles } from '../src/facets/perf/cpu-profiles.js';
@@ -222,20 +223,20 @@ function isVatModulePattern(url: UrlPattern | undefined): url is VatModulePatter
 
 describe('VALIDATE_PHASE_BUCKETS', () => {
   it.each([
-    ['a sync git spawn', [frame('takeSnapshot', dist('utils', 'git-snapshot')), frame('spawnSync', 'node:child_process')], 'git spawns'],
-    ['git output parsing', [frame('initializeNow', dist('utils', 'git-tracker'))], 'git output handling'],
+    ['a sync git spawn', [frame('takeSnapshot', dist('utils', 'io/git/git-snapshot')), frame('spawnSync', 'node:child_process')], 'git spawns'],
+    ['git output parsing', [frame('initializeNow', dist('utils', 'io/git/git-tracker'))], 'git output handling'],
     ['the extent read, through the shared decode', [frame('readExtentRows', dist('projection-sqlite', 'store')), frame('decodeRows', dist('projection-sqlite', 'store'))], 'extent read'],
     ['the blob read, through the shared decode', [frame('readBlobRows', installed('projection-sqlite', 'store')), frame('decodeRows', installed('projection-sqlite', 'store'))], 'blob read and decode'],
     ['a freeze inside the reader', [frame('factsOf', dist('resources', 'projection/blob-resource-facts')), frame('deepFreeze', dist('utils', 'deep-freeze'))], 'deep-freeze and copies'],
     ['the reader itself', [frame('linksOf', dist('resources', 'projection/blob-resource-facts'))], 'reader rebuild'],
-    ['an lstat under the chain walk', [frame('followedRealpathSync', dist('utils', 'link-following')), frame('lstatSync', 'node:fs')], 'chain-walk lstats'],
+    ['an lstat under the chain walk', [frame('followedRealpathSync', dist('utils', 'io/fs/link-following')), frame('lstatSync', 'node:fs')], 'chain-walk lstats'],
     ['a bare stat', [frame('stat', 'node:internal/fs/promises')], 'probes and stats'],
     ['a skills detector', [frame('detect', installed('agent-skills', 'validators/kebab-case-detection'))], 'skills detectors'],
     ['rendering the report', [frame('renderYamlDocument', dist('cli', 'utils/output'))], 'report'],
     ['waiting', [frame('(idle)')], 'idle'],
     ['a module named by a Windows path', [frame('linksOf', String.raw`C:\repo\packages\resources\dist\projection\blob-resource-facts.js`)], 'reader rebuild'],
     ['a dependency', [frame('validate', pathToFileURL('/app/node_modules/ajv/dist/core.js').href)], 'frontmatter schema validation'],
-    ['a module whose name only starts like a listed one', [frame('helper', dist('utils', 'git-snapshot-extra'))], 'other'],
+    ['a module whose name only starts like a listed one', [frame('helper', dist('utils', 'io/git/git-snapshot-extra'))], 'other'],
   ] as const)('puts %s in its bucket', (_label, stack, bucket) => {
     expect(bucketFor(stack)).toBe(bucket);
   });

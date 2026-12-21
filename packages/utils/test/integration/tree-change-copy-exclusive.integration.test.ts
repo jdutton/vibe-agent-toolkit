@@ -15,12 +15,12 @@ import fs from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FS_FAULT_CODE } from '../../src/errors/fs-fault.js';
+import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { copyTree, copyVisitor } from '../../src/io/fs/tree-change/copy-tree.js';
 import { safePath } from '../../src/path-core.js';
-import { createSymlinkAsync, symlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import { tmpdirFoldsCase } from '../../src/testing/platform-gates.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
-import { copyTree, copyVisitor } from '../../src/tree-change/copy-tree.js';
 
 const scratch = tempDirTracker('tree-change-copy-exclusive-');
 let session: FaultFsSession | undefined;

@@ -19,9 +19,10 @@
 import { existsSync } from 'node:fs';
 import { sep } from 'node:path';
 
-import { resetProjectRootCaches, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, gitTreeSnapshot, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { CLAUDE_RULE_GLOB_INERT_CHECK } from '../../src/projection/builtin-checks.js';

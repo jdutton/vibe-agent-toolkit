@@ -78,9 +78,9 @@ What is built:
   member from the snapshot with no read and no hash; its size and bytes come from one long-lived
   `git cat-file --batch-command` per repository (`info` and `contents`; on a git before 2.36, a
   `--batch-check` child and a `--batch` child) (`openGitObjectReaders`,
-  `packages/utils/src/git-object-reader.ts`), only for a member a parse asks about, each object
-  sized once (`gitMembersOf`, `packages/utils/src/git-members.ts`). Every object read runs with
-  `GIT_NO_REPLACE_OBJECTS=1` (`OBJECT_READ_ENV`, `packages/utils/src/git-run.ts`), so a replace
+  `packages/utils/src/io/git/git-object-reader.ts`), only for a member a parse asks about, each object
+  sized once (`gitMembersOf`, `packages/utils/src/io/git/git-members.ts`). Every object read runs with
+  `GIT_NO_REPLACE_OBJECTS=1` (`OBJECT_READ_ENV`, `packages/utils/src/io/git/git-run.ts`), so a replace
   ref never answers for an object id. A missing object (`GitObjectMissingError`, a pruned loose
   object or one a partial clone never fetched) refuses the run `INPUT_UNREADABLE` on every route
   that meets it, eager keying, a deferred read or an extraction alike, and the message names the
@@ -433,7 +433,7 @@ the pointer's facts from the store: `git lfs pull` refreshes the index stat and 
 ### 7.1 The key reads which entries are pointers and whether each is pulled
 
 `gitTreeKey` (`packages/utils/src/git-tree-key.ts`), after the index-flag pass, runs the LFS pass
-`readLfsState` (`packages/utils/src/git-lfs.ts`) over the snapshot's regular-file entries (modes
+`readLfsState` (`packages/utils/src/io/git/git-lfs.ts`) over the snapshot's regular-file entries (modes
 `100644` and `100755`, absent skip-worktree entries excluded). It hashes nothing, and reads a
 working-tree file only in step 4's one case:
 

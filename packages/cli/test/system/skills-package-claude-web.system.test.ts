@@ -15,8 +15,9 @@ import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 
 
 import { exitCodeForReport } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, listArchive } from '@vibe-agent-toolkit/utils/archive';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';

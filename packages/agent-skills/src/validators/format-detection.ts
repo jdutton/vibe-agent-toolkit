@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { followedKindSync, followedStatSync, promised, safePath } from '@vibe-agent-toolkit/utils';
-
+import { promised, safePath } from '@vibe-agent-toolkit/utils';
+import { followedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { ResourceFormat, Surface } from './types.js';
 

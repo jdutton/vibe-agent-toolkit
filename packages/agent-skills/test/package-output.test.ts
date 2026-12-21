@@ -10,7 +10,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-import { FS_FAULT_CODE, safePath, TREE_DEST_HOLDS_SOURCE_CODE, TREE_DEST_NOT_OWNED_CODE, TREE_DEST_OCCUPIED_CODE } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { TREE_DEST_OCCUPIED_CODE, TREE_DEST_NOT_OWNED_CODE, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, installFaultFs, withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

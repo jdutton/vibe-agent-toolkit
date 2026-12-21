@@ -18,10 +18,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { normalizedTmpdir } from '../src/path-utils.js';
+import { normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { readTextContent, readTextContentSync } from '../src/io/fs/text-file.js';
 import { safePath } from '../src/path.js';
 import { decodeTextContent, decodeUtf8Exactly, type TextEncoding } from '../src/text-content.js';
-import { readTextContent, readTextContentSync } from '../src/text-file.js';
 
 /** One heading and one link — enough that a wrong decode cannot parse as markdown. */
 const DOC = '# Doc\n\n[b](./b.md)\n';

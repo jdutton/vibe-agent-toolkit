@@ -18,8 +18,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { storedReduceSpecs } from '@vibe-agent-toolkit/resources';
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { runWriterChild } from './run-writer-child.js';

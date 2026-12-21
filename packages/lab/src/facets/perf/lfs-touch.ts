@@ -38,7 +38,8 @@
 
 import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, mapInOrder, resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mapInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import { armRefusal } from '../../harness/arm-dirs.js';
 import { exactExit, MEASURABLE_COMMANDS } from '../../harness/commands.js';

@@ -1,5 +1,6 @@
 import type { CrawlPopulation } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Shape returned by `importOriginal` — spread-only, so the keys stay opaque. */
@@ -129,7 +130,7 @@ vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => ({
 // eslint-disable-next-line import/first -- must come after vi.mock calls
 import type { Logger } from '../../src/utils/logger.js';
 // eslint-disable-next-line import/first -- must come after vi.mock calls
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 // eslint-disable-next-line import/first -- must come after vi.mock calls
 import { crawlDataClaims, isRunRefusal, loadResourcesWithConfig, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../src/utils/resource-loader.js';
 // eslint-disable-next-line import/first -- must come after vi.mock calls

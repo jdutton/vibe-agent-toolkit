@@ -7,7 +7,8 @@
 import { accessSync, constants, readdirSync, type Stats } from 'node:fs';
 
 import { foreignDatabaseEntries, linkedDatabasePath, type DatabaseDirectoryEntry } from '@vibe-agent-toolkit/rag-lancedb';
-import { classifyFsFault, type FsFaultContext, type FsSide, isFileInTheWayError, isPathAbsentError, isVatError, mkdirSyncReal, RAG_INDEX_EMPTY_CODE, requireFollowedStatSync, TREE_DEST_NOT_OWNED_CODE, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, type FsFaultContext, type FsSide, isFileInTheWayError, isPathAbsentError, isVatError, RAG_INDEX_EMPTY_CODE, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { TREE_DEST_NOT_OWNED_CODE, mkdirSyncReal, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 

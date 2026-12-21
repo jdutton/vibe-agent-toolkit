@@ -36,8 +36,9 @@
  * {@link forbidWorkCounting}.
  */
 
+import { GIT_SPAWNS_ENV, WORK_COUNTERS_ENV } from './io/env.js';
+import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from './io/fs/timing-dump.js';
 import { toForwardSlash } from './path-core.js';
-import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from './timing-dump.js';
 
 /**
  * Every work counter, in dump order. Closed: a new counter is a new entry here,
@@ -281,24 +282,6 @@ export interface WorkCounterDump {
    */
   readonly phases: Readonly<Record<string, Readonly<Record<WorkCounter, number>>>>;
 }
-
-/** The variable naming the directory a process writes its dump to. Counting does not depend on it. */
-export const WORK_COUNTERS_ENV = 'VAT_WORK_COUNTERS';
-
-/**
- * The variable naming the directory a process writes its git spawn log to: every git process the
- * process started, in order, with its arguments, working directory and phase. Counting `git.calls`
- * does not depend on it, as counting does not depend on {@link WORK_COUNTERS_ENV}; recording each
- * spawn's details does, so a process with no log holds none.
- */
-export const GIT_SPAWNS_ENV = 'VAT_GIT_SPAWNS';
-
-/**
- * The variable naming the directory a process writes its stored-reduce outcomes dump to. Named here, beside
- * {@link WORK_COUNTERS_ENV}, so the CLI's startup check, which must not load the
- * resources package to read it, and the dump that obeys it spell it once.
- */
-export const REDUCE_OUTCOMES_ENV = 'VAT_REDUCE_OUTCOMES';
 
 /**
  * One git process a VAT process started, counted as one `git.calls` ({@link countGitSpawn}).

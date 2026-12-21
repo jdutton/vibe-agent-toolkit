@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { applyTreePlan, openForReading, planTreeChanges, safePath, withFsFault, withTempDir } from '@vibe-agent-toolkit/utils';
+import { safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
+import { applyTreePlan, planTreeChanges, withTempDir, openForReading } from '@vibe-agent-toolkit/utils/io';
 
 import { withCachedFetch } from '../fetch-cache.js';
 import { cloneGitSource } from '../git-clone.js';

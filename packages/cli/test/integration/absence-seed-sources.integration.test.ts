@@ -17,7 +17,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import * as resources from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { DATA_PAIR_CAUSE_KEYS, DATA_PAIR_CAUSES, type ABSENCE_MEMBER_KEYS } from '../helpers/absence-causes.js';

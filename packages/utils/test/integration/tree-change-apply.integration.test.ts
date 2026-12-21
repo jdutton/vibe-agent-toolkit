@@ -12,14 +12,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
 import { isVatError } from '../../src/errors/vat-error.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { symlinkCapability } from '../../src/io/fs/symlink.js';
+import { applyTreePlan, applyTreePlanOrLeftover, TREE_CLEANUP_INCOMPLETE_CODE } from '../../src/io/fs/tree-change/apply.js';
+import { planTreeChanges, TREE_DEST_OCCUPIED_CODE, type TreeChange } from '../../src/io/fs/tree-change/plan.js';
+import { TREE_ROLLBACK_INCOMPLETE_CODE } from '../../src/io/fs/tree-change/rollback-error.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
-import { symlinkCapability } from '../../src/test-helpers.js';
 import { PERMISSIONS_ENFORCED, tmpdirFoldsCase } from '../../src/testing/platform-gates.js';
 import { type SnapshotEntry, snapshotTree, subtree } from '../../src/testing/tree-snapshot.js';
-import { applyTreePlan, applyTreePlanOrLeftover, TREE_CLEANUP_INCOMPLETE_CODE } from '../../src/tree-change/apply.js';
-import { planTreeChanges, TREE_DEST_OCCUPIED_CODE, type TreeChange } from '../../src/tree-change/plan.js';
-import { TREE_ROLLBACK_INCOMPLETE_CODE } from '../../src/tree-change/rollback-error.js';
 
 import {
   expectUnchanged,

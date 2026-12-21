@@ -55,11 +55,11 @@ extension of this one:
 | non-git entirely (SharePoint, OneDrive, iCloud, `~/.claude/*`, ...) | no | yes, via filesystem crawl — no git shortcut available |
 
 **The untracked row used to read "depends on the caller", and that inconsistency is what §2.1
-resolves.** `gitLsFiles()` (`packages/utils/src/git-utils.ts`) spawns `git ls-files -z` by
+resolves.** `gitLsFiles()` (`packages/utils/src/io/git/git-utils.ts`) spawns `git ls-files -z` by
 default — tracked files only. Passing `includeUntracked: true` adds `--cached --others
 --exclude-standard`, pulling in untracked-but-not-ignored files too, and *keeping* the fast path,
 unlike `respectGitignore: false` which costs the whole walk and also admits ignored files.
-`crawlDirectorySync()` (`packages/utils/src/file-crawler.ts`) still defaults
+`crawlDirectorySync()` (`packages/utils/src/io/fs/file-crawler.ts`) still defaults
 `includeUntracked` to `false` — it is a general-purpose crawler with callers that are not scanning a
 corpus — so each scanning lane sets it: `ResourceRegistry.crawl()`
 (`packages/resources/src/resource-registry.ts`) and `crawlOneBase()`
@@ -460,7 +460,7 @@ projection layer.
 `./text` is deliberately **pure** — it reaches no `node:*` builtin and no third-party package, pinned
 by `subpath-purity.test.ts` — so bytes from a git blob, an HTTP body or a zip entry decode through the
 same function as bytes from disk. `readTextContent` / `readTextContentSync`, which are that plus a
-`readFile`, live on `./fs` with everything else that touches the filesystem.
+`readFile`, live on `./io` with everything else that touches the filesystem.
 
 #### The defect it replaces
 
@@ -629,7 +629,7 @@ index, so the class is navigable from any one of them:
 |---|---|---|
 | `ResourceRegistry.resourcesByPath` — `packages/resources/src/resource-registry.ts` | index filled from enumerated paths, queried with a link-derived path | no `resolvedId`, and then order-dependent bundling at packaging time |
 | `fragmentIndex()` / `checkAnchor()` — `packages/resources/src/link-validator.ts` | index filled from enumerated paths, queried from link text | a miss answers `'skip'`, so the anchor is silently never checked |
-| `DirectorySpellingIndex` — `packages/utils/src/fs-utils.ts` | a `readdir` listing, indexed, judged against every component of a path taken from link text | an accented file that plainly exists reported flatly missing |
+| `DirectorySpellingIndex` — `packages/utils/src/io/fs/fs-utils.ts` | a `readdir` listing, indexed, judged against every component of a path taken from link text | an accented file that plainly exists reported flatly missing |
 
 **The prohibition that bounds all three is stated once, at `toNfc` in
 `packages/utils/src/path-core.ts`:** folding produces a comparison key and never a path to open,
@@ -740,7 +740,7 @@ alternative to offer. The day a second exists is the day that variable becomes a
 
 ### 3.7a ✅ Where the caches live, and persisting them between CI runs
 
-One resolver, `vatCacheRoot()` in `packages/resources/src/cache-root.ts`, names the **persistable
+One resolver, `vatCacheRoot()` in `packages/utils/src/io/fs/cache-root.ts`, names the **persistable
 cache root**: `VAT_CACHE_DIR` when set and non-empty (a relative value resolves against the current
 directory), else `<normalizedTmpdir()>/.vat-cache`. It holds exactly the parse cache and the
 projection store, both under the release namespace:
@@ -1101,7 +1101,7 @@ per machine kind.
   into the ignored territory a lens actually wants (`dist/`) while skipping `.turbo/cache`
   (418,518 of those paths) by name without ever entering it.
 
-  Built as `gitLsOthers()` (`packages/utils/src/git-utils.ts`) and consumed by `GitCrawlSource`
+  Built as `gitLsOthers()` (`packages/utils/src/io/git/git-utils.ts`) and consumed by `GitCrawlSource`
   (§3.3). ⚠️ **What shipped descends into every ignored directory the prune list names**, because the
   extent's contract is to report `gitignored: true` rows and dropping them would delete the
   capability. `NEVER_CRAWL_GLOBS` is applied to the *collapsed* entry, so a pruned directory is

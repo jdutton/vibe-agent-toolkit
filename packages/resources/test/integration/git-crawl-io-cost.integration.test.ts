@@ -72,15 +72,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import {
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 

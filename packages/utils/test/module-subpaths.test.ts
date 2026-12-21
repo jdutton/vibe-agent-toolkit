@@ -78,31 +78,31 @@ describe('whole-module subpath entries', () => {
   });
 
   /**
-   * `./project` exists so these four are reachable WITHOUT the barrel.
+   * `./io` exists so these four are reachable WITHOUT the barrel.
    *
    * They were briefly barrel-only, which made a capability whose own code imports
    * nothing but `node:fs` and `node:path` cost five third-party packages to reach.
-   * Both routes are asserted: the subpath, because that is the point, and the
-   * barrel, because removing them from it would be a separate breaking change.
+   * Both halves are asserted: the subpath, because that is the point, and the
+   * barrel, which no longer carries them: one subpath per name.
    */
-  it('./project exposes project-root discovery, and the barrel still agrees', async () => {
-    const mod = await import('../src/project.js');
+  it('./io exposes project-root discovery, and the barrel no longer does', async () => {
+    const mod = await import('../src/io.js');
     expect(typeof mod.findProjectRoot).toBe('function');
     expect(typeof mod.findConfigFile).toBe('function');
     expect(typeof mod.findNodeWorkspaceRoot).toBe('function');
     expect(typeof mod.resetProjectRootCaches).toBe('function');
 
     const barrel: Record<string, unknown> = await import('../src/index.js');
-    expect(typeof barrel['findProjectRoot']).toBe('function');
-    expect(typeof barrel['findConfigFile']).toBe('function');
-    expect(typeof barrel['findNodeWorkspaceRoot']).toBe('function');
-    expect(typeof barrel['resetProjectRootCaches']).toBe('function');
+    expect(barrel['findProjectRoot']).toBeUndefined();
+    expect(barrel['findConfigFile']).toBeUndefined();
+    expect(barrel['findNodeWorkspaceRoot']).toBeUndefined();
+    expect(barrel['resetProjectRootCaches']).toBeUndefined();
   });
 
   /**
    * `./text` exists so the one bytes-to-text seam can be reached without
    * `node:fs` — see `subpath-purity.test.ts` for the assertion that it stays
-   * pure. The file-reading half is asserted on `./fs`, deliberately not here.
+   * pure. The file-reading half is asserted on `./io`, deliberately not here.
    */
   it('./text exposes the content-decoding seam, and only the pure half', async () => {
     const mod: Record<string, unknown> = await import('../src/text.js');
@@ -111,14 +111,14 @@ describe('whole-module subpath entries', () => {
     expect('readTextContentSync' in mod).toBe(false);
   });
 
-  it('./fs exposes the file-reading half of the same seam', async () => {
-    const mod = await import('../src/fs.js');
+  it('./io exposes the file-reading half of the same seam', async () => {
+    const mod = await import('../src/io.js');
     expect(typeof mod.readTextContent).toBe('function');
     expect(typeof mod.readTextContentSync).toBe('function');
   });
 
-  it('./fs exposes the case probe and the content-hash identity; ./recorded-calls and ./text the pure halves', async () => {
-    const fsMod = await import('../src/fs.js');
+  it('./io exposes the case probe and the content-hash identity; ./recorded-calls and ./text the pure halves', async () => {
+    const fsMod = await import('../src/io.js');
     expect(typeof fsMod.foldsCase).toBe('function');
     expect(typeof fsMod.contentAnswer).toBe('function');
 
@@ -158,15 +158,15 @@ describe('whole-module subpath entries', () => {
   });
 
   /**
-   * `./skill-test` carries no dependency of its own; it is a subpath because of
+   * The headless-agent harness is on `./process`; it is there because of
    * what it REACHES — spawning a headless agent goes through `./process`, which
    * costs `which` and `@vibe-validate/git`. Left on the `.` barrel it charged
    * every path-helper importer for both, which is the entire reason the entry
    * exists. `subpath-purity.test.ts` pins that reachability; this pins the
    * surface, so a consumer moved onto the entry cannot silently lose half of it.
    */
-  it('./skill-test exposes the headless-agent harness surface', async () => {
-    const mod = await import('../src/skill-test/index.js');
+  it('./process exposes the headless-agent harness surface', async () => {
+    const mod = await import('../src/process.js');
     expect(typeof mod.spawnHeadlessClaude).toBe('function');
     expect(typeof mod.assembleClaudeArgs).toBe('function');
     expect(typeof mod.killAllActiveClaudeChildren).toBe('function');
@@ -223,8 +223,8 @@ describe('whole-module subpath entries', () => {
     expect(new Set(vocabulary.filter((name) => name in barrel))).toEqual(new Set(['INJECTED_ERRNOS', 'faultFsSpecOf', 'faultRuleOf', 'injectedErrnoError']));
   });
 
-  it('./asset exposes asset reference resolution', async () => {
-    const mod = await import('../src/asset.js');
+  it('./io exposes asset reference resolution', async () => {
+    const mod = await import('../src/io.js');
     expect(typeof mod.resolveAssetReference).toBe('function');
   });
 

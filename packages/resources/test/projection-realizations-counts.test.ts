@@ -7,7 +7,8 @@
  */
 import { writeFileSync } from 'node:fs';
 
-import { createSymlink, readWorkCounters, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 

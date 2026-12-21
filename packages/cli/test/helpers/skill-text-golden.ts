@@ -8,8 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import { resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 
 import { skillDirs } from './skill-text-golden-capture.js';

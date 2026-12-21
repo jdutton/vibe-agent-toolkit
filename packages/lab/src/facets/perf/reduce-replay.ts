@@ -30,7 +30,8 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { mapInOrder, mkdirSyncReal, REDUCE_OUTCOMES_ENV, safePath, WORK_COUNTERS_ENV, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { mapInOrder, safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { WORK_COUNTERS_ENV, REDUCE_OUTCOMES_ENV, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import { z } from 'zod';
 

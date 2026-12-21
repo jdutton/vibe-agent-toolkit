@@ -13,7 +13,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import type * as resources from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { claudeContextCommand } from '../../src/commands/claude/context.js';

@@ -33,18 +33,12 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   GitTracker,
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { NO_GIT_MEMBERS, RunContentCache } from '../../src/projection/content-cache.js';

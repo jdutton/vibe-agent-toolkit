@@ -20,8 +20,9 @@ import type {
   PluginSkillExclusion,
 } from '@vibe-agent-toolkit/agent-skills';
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
 import type { DiscoveredSkill } from '../../src/commands/skills/command-helpers.js';

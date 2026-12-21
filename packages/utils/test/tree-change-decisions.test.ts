@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { FS_FAULT_CODE } from '../src/errors/fs-fault.js';
-import { relativeEscapesRoot, safePath } from '../src/path-core.js';
 import {
   changedDestinationFault,
   changedSincePlan,
@@ -17,9 +16,10 @@ import {
   renameRetryDelay,
   TEMP_DIR_OUTSIDE_TMPDIR_CODE,
   tempDirRefusal,
-} from '../src/tree-change/apply-decisions.js';
-import { aliasFault, foldedNameIsTwin, mayTakeOver, nameOf, parentOf, sameNameWhereFolded } from '../src/tree-change/copy-decisions.js';
-import type { EntryKind, Ownership, PlannedChange } from '../src/tree-change/plan.js';
+} from '../src/io/fs/tree-change/apply-decisions.js';
+import { aliasFault, foldedNameIsTwin, mayTakeOver, nameOf, parentOf, sameNameWhereFolded } from '../src/io/fs/tree-change/copy-decisions.js';
+import type { EntryKind, Ownership, PlannedChange } from '../src/io/fs/tree-change/plan.js';
+import { relativeEscapesRoot, safePath } from '../src/path-core.js';
 import { withoutWin32Namespace } from '../src/win32-namespace.js';
 
 const at = (...segments: string[]): string => safePath.resolve('/vat-decisions', ...segments);

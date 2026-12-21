@@ -10,8 +10,8 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { normalizePath } from './io/fs/path-io.js';
 import { safePath, toForwardSlash } from './path-core.js';
-import { normalizePath } from './path-utils.js';
 
 /**
  * Was this module invoked as the process entrypoint, rather than imported?

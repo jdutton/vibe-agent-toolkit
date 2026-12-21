@@ -4,7 +4,8 @@
  * pin or be named as an exception. The check holds both to `bun.lock`, both ways.
  */
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { runRegisterCheck } from '../src/osv-ignore-register.js';

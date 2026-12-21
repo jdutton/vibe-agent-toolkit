@@ -3,7 +3,8 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 
 import { computeContentKey, parseContentKey, ResourceRegistry, type ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import { allowUnusedIssues, createAllowUsageLedger, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { FS_FAULT_CODE, toForwardSlash, safePath, TREE_DEST_HOLDS_SOURCE_CODE, TREE_DEST_NOT_OWNED_CODE } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
+import { TREE_DEST_NOT_OWNED_CODE, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { buildHostileTree, CANNOT_DENY_READS, diffSnapshots, HOSTILE_NAMES, installFaultFs, snapshotTree, underTemp } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

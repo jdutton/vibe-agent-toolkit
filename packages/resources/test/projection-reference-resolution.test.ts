@@ -4,7 +4,7 @@
  */
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { isNonLocalRef, resolveReferencePath } from '../src/projection/reference-resolution.js';

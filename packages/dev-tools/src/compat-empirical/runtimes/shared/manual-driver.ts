@@ -8,17 +8,11 @@
 
 import { existsSync, writeFileSync } from 'node:fs';
 
-import {
-  copyTree,
-  disposeTempDir,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { disposeTempDir, copyTree, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import {
   detectInvocationFromTranscript,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 
 import { promptForManualOutcome } from '../../cli/prompt-user.js';
 import type { StagedSkill } from '../../corpus/fetch-sources.js';

@@ -8,7 +8,8 @@
 
 import { readFileSync } from 'node:fs';
 
-import { isVatError, NON_ABSOLUTE_ANY_PLATFORM_RE, NON_BARE_SPECIFIER_RE, normalizedTmpdir, resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, resolveFromImportMeta, NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { createAjvWithUriFormats } from '../src/ajv-factory.js';

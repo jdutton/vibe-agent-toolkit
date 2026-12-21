@@ -18,14 +18,10 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
 import { GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE, GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { refuseUnreadableFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

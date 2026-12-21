@@ -18,8 +18,8 @@ import fs from 'node:fs';
 import type { SkillPackagingConfig, ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import type { CompatibilityResult } from '@vibe-agent-toolkit/claude-marketplace';
 import { withParseDispatcher } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runCompatAnalysis, type VATProjectContext } from '../../src/commands/audit.js';

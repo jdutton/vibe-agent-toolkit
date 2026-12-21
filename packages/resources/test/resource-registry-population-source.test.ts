@@ -15,7 +15,8 @@
  */
 import { writeFile } from 'node:fs/promises';
 
-import { compareCodeUnits, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 

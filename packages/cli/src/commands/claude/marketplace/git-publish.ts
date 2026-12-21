@@ -8,8 +8,9 @@
 import { readdirSync } from 'node:fs';
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
-import { copyTree, disposeTempDir, disposeTempDirAfterFailure, isTimedOutError, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { isTimedOutError, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import type { Logger } from '../../../utils/logger.js';

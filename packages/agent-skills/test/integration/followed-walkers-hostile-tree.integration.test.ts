@@ -8,8 +8,8 @@
  */
 import { writeFileSync } from 'node:fs';
 
-import { createSymlink, DirectoryWalkRevisitedError, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, symlinkCapability, createSymlink, DirectoryWalkRevisitedError } from '@vibe-agent-toolkit/utils/io';
 import { type HostileTree, hostileTreePerTest, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

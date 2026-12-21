@@ -18,8 +18,9 @@
  * tests of its own.
  */
 
-import { findProjectRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
+import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { loadConfig } from '../../utils/config-loader.js';

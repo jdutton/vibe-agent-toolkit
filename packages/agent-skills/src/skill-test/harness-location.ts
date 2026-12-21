@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync } from 'node:fs';
 
-import { everywhere, mkdirSyncReal, normalizedTmpdir, pathPresent, relativeEscapesRoot, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { everywhere, relativeEscapesRoot, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { pathPresent, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 /** Harness-location failure — maps to exit code 2. */
 export class HarnessLocationError extends VatError {

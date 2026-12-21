@@ -6,9 +6,9 @@
 import { expect } from 'vitest';
 
 import { gitSnapshotFailureOf } from '../../src/git-no-answer.js';
-import { runGit } from '../../src/git-run.js';
-import { type GitTreeKey } from '../../src/git-snapshot.js';
 import { gitTreeKey } from '../../src/git-tree-key.js';
+import { runGit } from '../../src/io/git/git-run.js';
+import { type GitTreeKey } from '../../src/io/git/git-snapshot.js';
 
 /**
  * Run git in `cwd` with a throwaway identity, failing the test on a refusal.

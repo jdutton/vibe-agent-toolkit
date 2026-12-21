@@ -12,27 +12,8 @@ import { lstat } from 'node:fs/promises';
 
 import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  classifyFsFault,
-  fileContentHash,
-  followedKind,
-  followedStatSync,
-  fsFaultOf,
-  globMagicRemainder,
-  hasParentTraversalSegment,
-  isGlob,
-  isLinkChainRefusedError,
-  forEachInOrder,
-  issueLocation,
-  mapWithConcurrency,
-  safePath,
-  staticGlobBase,
-  toForwardSlash,
-  toForwardSlashAnyPlatform,
-  withFsFault,
-  withFsFaultSync,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, fsFaultOf, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { followedStatSync, isLinkChainRefusedError, followedKind, fileContentHash } from '@vibe-agent-toolkit/utils/io';
 import { glob } from 'glob';
 import picomatch from 'picomatch';
 

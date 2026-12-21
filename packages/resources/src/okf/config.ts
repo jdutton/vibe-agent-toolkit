@@ -7,7 +7,8 @@
  * restating them.
  */
 
-import { compareCodeUnits, resolveAssetReference, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import type { OkfConfig } from '../schemas/project-config.js';
 

@@ -41,17 +41,8 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import {
-  applyTreePlan,
-  forEachInOrder,
-  isFsFaultError,
-  planTreeChanges,
-  safePath,
-  toForwardSlash,
-  TreeRollbackIncompleteError,
-  VatError,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, isFsFaultError, safePath, toForwardSlash, VatError, appendAll } from '@vibe-agent-toolkit/utils';
+import { planTreeChanges, applyTreePlan, TreeRollbackIncompleteError } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { errorMessageOf, refusalCodeOf, withFsFaultRemedy } from '../../utils/command-refusal.js';

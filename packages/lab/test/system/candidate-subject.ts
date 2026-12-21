@@ -3,7 +3,8 @@
  * by the system files that check the candidate exits as the lab commits it will.
  */
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
 import type { InstrumentSource, ResolvedInstrument } from '../../src/harness/types.js';
 import { PROBE_VERSION } from '../command-probe.js';

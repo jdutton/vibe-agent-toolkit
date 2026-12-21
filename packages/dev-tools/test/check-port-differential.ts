@@ -15,7 +15,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, gitExecutable, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { ESLint, type Linter } from 'eslint';
 import { afterAll, beforeAll, expect } from 'vitest';

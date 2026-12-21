@@ -1,7 +1,8 @@
 import { dirname } from 'node:path';
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
-import { followedKindSync, linkResolutionFault, appendAll } from '@vibe-agent-toolkit/utils';
+import { linkResolutionFault, appendAll } from '@vibe-agent-toolkit/utils';
+import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import {
   AuthPreflightError,
   resolveAuth,
@@ -9,7 +10,7 @@ import {
   type AuthMode,
   type AuthStatusProbe,
   type ResolvedAuth,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 
 /**
  * One preflight check. A FAILED check names the refusal the run publishes when it

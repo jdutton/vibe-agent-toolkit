@@ -348,7 +348,7 @@
   rejects),
   `INPUT_UNREADABLE`, `RUN_INCOMPLETE` (the write failed). `vat skill test run`'s invalid
   `--auth` / `--require-auth` values are now coded `USAGE_INVALID` too (same helper).
-- **`@vibe-agent-toolkit/utils` `updateYamlIn` input-shape throws are coded** (library-only): input
+- **`@vibe-agent-toolkit/utils/yaml` `updateYamlIn` input-shape throws are coded** (library-only): input
   that is not YAML, a collection at the path, or a scalar ancestor throws a `VatError` coded
   `YAML_EDIT_INPUT_REFUSED_CODE` (was a plain `Error`; message unchanged). An empty path stays uncoded.
 - **`@vibe-agent-toolkit/agent-skills` packaging refusals of a skill's content are coded**
@@ -720,7 +720,7 @@
   `configs.recommended` at `error`, so a config or an `eslint-disable` that names it now reports an
   unknown rule: delete the reference. `no-destructive-fs` subsumes it inside VAT and is not in
   `configs.recommended`.
-- **`copyDirectory` is removed from `@vibe-agent-toolkit/utils`** (and from the `./fs` subpath); use
+- **`copyDirectory` is removed from `@vibe-agent-toolkit/utils`** (and from the `@vibe-agent-toolkit/utils/io` subpath); use
   `copyTree(source, root, relative, { links, side, onto, filter? })`. `copyDirectory(src, dest)` is
   `copyTree(src, dest, '', { links: 'follow-contained', side: 'source', onto: 'merge' })`, which is
   the nearest call and not the same behaviour. Among the places `copyDirectory` differed: a `dest` that is
@@ -864,11 +864,11 @@
     returns a required `outputPath`;
   - a ZIP's size is judged in memory, before anything lands, and a refused artifact write no longer
     leaves a partial file to remove.
-- **`@vibe-agent-toolkit/utils`:** a `replace-file` change's `contents` may be a function, called when
+- **`@vibe-agent-toolkit/utils/io`:** a `replace-file` change's `contents` may be a function, called when
   the file is staged (after every earlier change of the plan has staged); new `copyRegularFile`
   (one file, judged by `fstat` on the handle it is read from, created exclusively under a root
-  and never through a link); `onCrawlOutput` on the `./crawl`
-  subpath.
+  and never through a link); on the `./crawl`
+  subpath, `onCrawlOutput`.
 
 - **`vat rag clear` and `vat cache clear` move what they remove off its path
   whole, then delete it.** A deletion the OS stops never leaves part of a database or a
@@ -897,7 +897,7 @@
   transaction** — a refresh whose fetch fails keeps the previous entry — and a cache root or entry
   another user owns is refused `FETCH_CACHE_NOT_OWNED` (a `VatError`; `vat skill test run` maps it to
   `RUN_INCOMPLETE`), where it was a plain `Error` (`INTERNAL_ERROR`).
-- **`@vibe-agent-toolkit/utils`: `applyTreePlanOrLeftover`** (with `ApplyOutcome`) — `applyTreePlan`
+- **`@vibe-agent-toolkit/utils/io`: `applyTreePlanOrLeftover`** (with `ApplyOutcome`) — `applyTreePlan`
   for a verb that reports a change it finished even when what it parked could not then be deleted.
 
 - **A temporary directory VAT could not remove once a verb's work was DONE is one
@@ -985,7 +985,7 @@
 - **New finding code `PLUGIN_NOT_INSTALLED_BY_VAT`** (warning, `vat claude plugin uninstall`),
   documented in `docs/validation-codes.md`.
 
-- **`@vibe-agent-toolkit/utils`: `pathPresent(path, mode, side, absence)`**, the one presence
+- **`@vibe-agent-toolkit/utils/io`: `pathPresent(path, mode, side, absence)`**, the one presence
   predicate: only an absence answers `false` (and, with `absence: 'confirmed'`, only once the parent's
   listing agrees); a probe the OS refuses is a classified fault, never "not there". `isParkedTreeEntry(name)`
   says whether a directory entry is a previous tree a change moved aside (`….vat-staged-*.previous`).
@@ -1058,10 +1058,10 @@
   `@vibe-agent-toolkit/agent-skills`: what `resolveSkillSource` throws for a source tree that holds
   a symlink, for every source kind (path, npm, vendored, workspace, url). An absent or unreadable
   source tree is a classified `FsFaultError`.
-- `openForReading` (`@vibe-agent-toolkit/utils/fs`): open a file for reading without ever blocking on
-  it — a named pipe, socket or device is refused (`EFTYPE`, which `fsFaultOf` classifies).
+- `openForReading` (`@vibe-agent-toolkit/utils/io`): open a file for reading without ever blocking on
+  it — a named pipe, socket or device is refused (`EFTYPE`, which `@vibe-agent-toolkit/utils` `fsFaultOf` classifies).
 - `readDecodableBytes(path, refuseBySize)`, `readTextContent` and `readTextContentSync`
-  (`@vibe-agent-toolkit/utils/fs`) read through it. `refuseBySize` is required: it is called with the
+  (`@vibe-agent-toolkit/utils/io`) read through it. `refuseBySize` is required: it is called with the
   file's `fstat` size before a byte is read — throw from it to refuse the file, `() => undefined` for
   no bound beyond the decodable one.
 
@@ -1070,41 +1070,41 @@
   the source names nothing installed, and `SKILL_SOURCE_SPEC_INVALID` (now also thrown by
   `resolveSkillSource`) for an npm spec with no version pin.
 
-- **`ASSET_REFERENCE_UNREADABLE_CODE` (`@vibe-agent-toolkit/utils`).** `resolveAssetReference`
+- **`ASSET_REFERENCE_UNREADABLE_CODE` (`@vibe-agent-toolkit/utils/io`).** `resolveAssetReference`
   now throws it when a bare specifier's package is installed but Node cannot read it: a malformed
   or unreadable `package.json`, or an invalid `exports` map. `ASSET_REFERENCE_UNRESOLVED` is now
   only for a specifier that names nothing Node can reach.
 
 - `@vibe-agent-toolkit/utils`: `isCapacityFault({ faultClass })`, `isTimedOutError(error)`, and
-  `FsBoundary.classify(error, action, fallback)` for a catch that already holds the error.
+  `@vibe-agent-toolkit/utils/io` `FsBoundary.classify(error, action, fallback)` for a catch that already holds the error.
 
 - `@vibe-agent-toolkit/utils`: `FS_FAULT_ERRNOS_BY_CLASS`, the classifier's own table (class to
   errnos), for anything that must list them the same on every host.
 
-- `@vibe-agent-toolkit/utils`: `writeFileUnder(root, relative, contents, { existing, writing })` and
+- `@vibe-agent-toolkit/utils/io`: `writeFileUnder(root, relative, contents, { existing, writing })` and
   `makeDirectoryUnder(root, relative, writing)` — how VAT writes a file, or makes a directory, in a
   tree it copied with links kept: every directory component must be a real directory, the file is
   created exclusively, and a link (or, for `existing: 'refuse'`, anything) in the way is a `source`
   fault naming it. `copyRegularFile` makes its copy the same way, through the same code.
-- `@vibe-agent-toolkit/utils`: `requireTestScratch(root, what)` and `TEST_USER_STATE_UNDER`. A test
+- `@vibe-agent-toolkit/utils/io`: `requireTestScratch(root, what)` and `TEST_USER_STATE_UNDER`. A test
   process that sets `VAT_TEST_USER_STATE_UNDER` to its temp tree gets an error, instead of a path,
   from every VAT resolver of user state that lands outside it: the Claude directory, a user-scope
   skills directory of any target, `FileSessionStore`'s default `~/.vat-sessions`. Unset — as it is
   for every user — nothing changes.
 
-- `@vibe-agent-toolkit/utils`: `proveTreeReadable`, `copyTree` and `readRegularFile`, one walk with
+- `@vibe-agent-toolkit/utils/io`: `proveTreeReadable`, `copyTree` and `readRegularFile`, one walk with
   one link policy (`follow-contained` or `preserve`) and one special-file policy, so the proof a
   verb runs before writing and the copy it then makes cannot disagree. `copyTree` gives each
   directory its source's mode with the owner's `rwx` kept, so a read-only source never becomes a
   copy nothing can remove.
 
-- `@vibe-agent-toolkit/utils`: `requireConfirmedAbsent(entry, absentError, ctx)` — a probe's "nothing there"
+- `@vibe-agent-toolkit/utils/io`: `requireConfirmedAbsent(entry, absentError, ctx)` — a probe's "nothing there"
   is believed only when the parent's listing agrees.
 
 - **`@vibe-agent-toolkit/utils`:**
-  - `disposeTempDirAfterFailure(dir, failure)` disposes of a temp directory handed back on
+  - `@vibe-agent-toolkit/utils/io` `disposeTempDirAfterFailure(dir, failure)` disposes of a temp directory handed back on
     success and removed only when the work failed. It records a disposal fault beside the
-    failure (`suppressedFaultsOf`), never thrown in its place.
+    failure (`@vibe-agent-toolkit/utils` `suppressedFaultsOf`), never thrown in its place.
   - `recordSuppressedFault(error, fault)`.
   - On the `./testing` subpath: `scratchTmpdirEnv()` / `registerScratchTmpdir()` make a scratch
     directory THE temp directory for one test, spawned children included.
@@ -1125,7 +1125,7 @@
   - On Windows, a filesystem refusal names its path with forward slashes — in the message and in
     `FsFaultError.path` — as every other path VAT prints. An rc's refusal built from the OS's own
     error carried the backslash spelling there, one built from VAT's own path the forward one.
-  - `@vibe-agent-toolkit/utils` `copyTree` requires `onto`: `'fresh'` for a new destination —
+  - `@vibe-agent-toolkit/utils/io` `copyTree` requires `onto`: `'fresh'` for a new destination —
     anything already at a name it creates is `EEXIST`, never adopted or written through — or
     `'merge'` for an output directory written again (a file or link there is replaced, a real
     directory adopted). Two source entries that are one name at the destination (letter case,
@@ -1142,17 +1142,17 @@
     write at any file the user could write (`../../../settings.json`). The marker, and every file
     VAT composes into a tree copied with its links kept (`marketplace.json`, `plugin.json`, a
     publish tree's `README.md` / `LICENSE` / `CHANGELOG.md`), is now created exclusively and never
-    through a link (`writeFileUnder`); such a package is refused `INPUT_UNREADABLE` naming the
+    through a link (`@vibe-agent-toolkit/utils/io` `writeFileUnder`); such a package is refused `INPUT_UNREADABLE` naming the
     entry, nothing installed. 0.1.42 wrote no marker. (The files a plugin build COPIES into such a
     tree are made the same way — see Security.)
-  - `@vibe-agent-toolkit/utils` `copyRegularFile(source, root, relative, { side, reading, existing,
+  - `@vibe-agent-toolkit/utils/io` `copyRegularFile(source, root, relative, { side, reading, existing,
     writing })` replaces `copyRegularFile(source, dest, { side, reading })`: the copy goes to
     `relative` under `root` as `writeFileUnder` writes a file (it is the same primitive) — real
     directories only, made when absent; an exclusive create; bytes and mode set on that handle.
     `existing: 'replace'` removes a regular file there first; a link or a directory in the way is a
     `source` fault (`occupied`) naming it. It no longer needs its directory made first, and no
     longer overwrites through whatever is at `dest`.
-  - `@vibe-agent-toolkit/utils` `copyTree(source, root, relative, options)` replaces
+  - `@vibe-agent-toolkit/utils/io` `copyTree(source, root, relative, options)` replaces
     `copyTree(source, dest, options)`. `root` is a directory the caller made or its user named: an
     absent one is made with its parents, a real directory adopted, and a symbolic link (or a file)
     standing AT it is `EEXIST`, raw, under `fresh` and `merge` alike. What is above `root` is the
@@ -1170,16 +1170,15 @@
     or settings file that is not JSON (or the wrong shape).
   - `SKILL_PACKAGING_OUTPUT_OCCUPIED_CODE`, `checkPackageOutput`, `PackageOutputCheck` and
     `PackageSkillOptions.sourceGeneratedInOutput` are gone: an occupied output is `TREE_DEST_NOT_OWNED`.
-  - `@vibe-agent-toolkit/utils`:
+  - `@vibe-agent-toolkit/utils/io`:
     `openEachFileForReading` → `proveTreeReadable(root, { links, filter?, side })`; `copyTree` and a
     `copy` fill (`TreeFill`) take a required `side`; `new FollowedWalk(side)` takes the side its tree
     is on, and a directory it cannot resolve is an `FsFaultError` there; `requireConfirmedAbsent` takes
     `{ follows }`; `TreeRollbackIncompleteError` (with `stranded`) and `TreeRollbackStranded` are
     exported; `withTempDir()` returns `TempDirOutcome { value, leftover }` and no longer throws when
     only the disposal failed, and `disposeTempDir()` answers the leftover fault (or `undefined`), not
-    a message string; a `{ refuse }` listing policy's `side` (`RefuseListingContext`) is required;
-    `fsBoundary` and its `FsBoundary` / `FsRoots` types live in their own module (barrel names
-    unchanged).
+    a message string; a `{ refuse }` listing policy's `side` is required (on
+    `@vibe-agent-toolkit/utils/crawl`, `RefuseListingContext`); `@vibe-agent-toolkit/utils/io` `fsBoundary` and its `FsBoundary` / `FsRoots` types live in their own module; the root barrel's own names are unchanged.
   - `@vibe-agent-toolkit/utils/crawl` and `@vibe-agent-toolkit/resources`: the crawl's `baseSide` and
     `ListingSides` are replaced by the required `outputs` — `settleCrawlRefusal(policy, refusal, outputs)`,
     `crawlSourceFor(root, outputs)`, the `FilesystemCrawlSource` / `GitCrawlSource` constructors,
@@ -1189,7 +1188,7 @@
   - `@vibe-agent-toolkit/claude-marketplace`: `codedUserStateWrite` → `writeUserState(action, mutate)`;
     `requirePluginSource` → `proveTreeReadable(dir, { links: 'preserve', side })`; `replaceDirectory`,
     `replaceDirectoryWith`, `planPluginInstall`, `PluginRegistryPlan` are gone (the install is
-    `planPackageInstall`); `isStagedReplaceLeftover` → `isTreeChangeResidue` from `@vibe-agent-toolkit/utils`;
+    `planPackageInstall`); `isStagedReplaceLeftover` → `isTreeChangeResidue` from `@vibe-agent-toolkit/utils/io`;
     a tree plan's `PlannedChange` gains `unexaminedSibling`.
   - `@vibe-agent-toolkit/rag-lancedb`: `foreignDatabaseEntries(dbPath, entries)` takes the directory
     first and a typed listing (`readdirSync(dir, { withFileTypes: true })`, the `DatabaseDirectoryEntry`
@@ -1273,7 +1272,7 @@
 - **`vat corpus scan` declares `[seed-file]` once**: it registered it twice, so a second operand
   was silently ignored, exit 0, and `--help` printed `[seed-file] [seed-file]`.
 
-- **`resolveAssetReference` (`@vibe-agent-toolkit/utils`) throws a `VatError` coded
+- **`resolveAssetReference` (`@vibe-agent-toolkit/utils/io`) throws a `VatError` coded
   `ASSET_REFERENCE_UNRESOLVED`** when a bare specifier does not resolve. Node's error is kept as
   `cause`. Callers can now classify the failure by code instead of by message.
 
@@ -1694,7 +1693,7 @@
   listing `dist/skills`, or examining the database to clear.
 
 - **A temporary directory the OS refuses to resolve is refused `RUN_INCOMPLETE`, not `INTERNAL_ERROR`.**
-  `normalizedTmpdir()` (`@vibe-agent-toolkit/utils`) raises the refusal as an `FsFaultError` on side
+  `normalizedTmpdir()` (`@vibe-agent-toolkit/utils/io`) raises the refusal as an `FsFaultError` on side
   `environment`; every verb that keeps scratch, staging or a cache under `$TMPDIR` reported it as a defect.
 - **`vat claude plugin install` and the skill test harness refuse a named pipe, socket or device
   in a plugin, skill or `.claude-plugin/` tree as `INPUT_UNREADABLE`** instead of passing it to a copy that could block on it.
@@ -1746,7 +1745,7 @@
   registry, or left a directory the uninstall said it removed).
 - **A removal never takes a kept directory with it**: a `remove` that holds a directory the plan keeps
   is kept too.
-- **`replaceFile` (`@vibe-agent-toolkit/utils`) refuses a file a write in place would be refused on** (a
+- **`replaceFile` (`@vibe-agent-toolkit/utils/io`) refuses a file a write in place would be refused on** (a
   read-only `settings.json`), before writing anything, instead of renaming a new file over it. A
   registry file the user locked is refused `RUN_INCOMPLETE`, as it was before writes became atomic.
 - **Removing a read-only tree no longer fails on an entry the first removal pass had just taken**
@@ -1775,7 +1774,7 @@
 - **`vat skills install` of a `.zip` names a `$TMPDIR` staging directory it could not remove once the
   install was complete** as a `TREE_CLEANUP_INCOMPLETE` warning (exit 0), where it was a log line only.
 - **A tree-change `write` fill lands with the mode any new directory gets, not a temporary
-  directory's 0700** (`@vibe-agent-toolkit/utils` `applyTreePlan`): a marketplace that
+  directory's 0700** (`@vibe-agent-toolkit/utils/io` `applyTreePlan`): a marketplace that
   `vat claude plugin install` builds in staging is no longer owner-only.
 
 - A failed `vat claude plugin build` no longer destroys the previous marketplace tree (registered

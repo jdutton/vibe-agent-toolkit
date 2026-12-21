@@ -20,8 +20,9 @@ import {
   type ProjectConfig,
   type RunPopulation,
 } from '@vibe-agent-toolkit/resources';
-import { relativeEscapesRoot, safePath, toForwardSlash, withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { GitTracker, gitTreeSnapshot } from '@vibe-agent-toolkit/utils/git';
+import { withPlaceKindSnapshot, withoutPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 import { loadConfig } from './config-loader.js';

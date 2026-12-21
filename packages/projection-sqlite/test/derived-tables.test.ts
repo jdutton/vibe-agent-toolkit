@@ -13,7 +13,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { DERIVED_TABLES, EXTENT_KEY_COLUMNS, allDerivedSpecs, isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createDerivedTableSql, insertDerivedSql } from '../src/schema-sql.js';

@@ -7,8 +7,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { relativeEscapesRoot, safePath } from '../../src/path-utils.js';
-import { symlinkCapability } from '../../src/test-helpers.js';
+import { symlinkCapability } from '../../src/io/fs/symlink.js';
+import { relativeEscapesRoot, safePath } from '../../src/path-core.js';
 import { HOSTILE_NAMES, type HostileTree, type HostileTreePerTest, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
 import { CANNOT_DENY_READS } from '../../src/testing/platform-gates.js';
 

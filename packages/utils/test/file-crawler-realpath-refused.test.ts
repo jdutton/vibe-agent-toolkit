@@ -22,8 +22,8 @@ import {
   DirectoryListingRefusedError,
   type DirectoryRefusal,
   type UnreadablePolicy,
-} from '../src/file-crawler.js';
-import { toForwardSlash } from '../src/path-utils.js';
+} from '../src/io/fs/file-crawler.js';
+import { toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { plantOpenAndLockedTree, refuseOnSource } from './test-helpers.js';

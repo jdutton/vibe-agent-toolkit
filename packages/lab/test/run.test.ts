@@ -14,7 +14,8 @@
  * that exercises `leadingArgs` concatenation on the way through.
  */
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EMPTY_ARM_ENVIRONMENT } from '../src/harness/arm-env.js';

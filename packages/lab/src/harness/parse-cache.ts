@@ -23,7 +23,8 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { isAbsolutePath, isUnderRoot, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { isAbsolutePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { isUnderRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { type ArmDirectories, armStepEnvironment } from './arm-dirs.js';
 import { EMPTY_ARM_ENVIRONMENT } from './arm-env.js';

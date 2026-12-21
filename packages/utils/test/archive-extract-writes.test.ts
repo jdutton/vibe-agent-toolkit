@@ -48,7 +48,7 @@ function fakeHandle(path: string): FakeHandle {
   return handle;
 }
 
-vi.mock('../src/tree-change/files.js', () => ({
+vi.mock('../src/io/fs/tree-change/files.js', () => ({
   makeDirectoryUnder: vi.fn(async (_root: string, relative: string) => {
     calls.push(`mkdir ${relative}`);
     return relative;
@@ -60,7 +60,7 @@ vi.mock('../src/tree-change/files.js', () => ({
   }),
 }));
 
-vi.mock('../src/text-file.js', () => ({
+vi.mock('../src/io/fs/text-file.js', () => ({
   openForReading: vi.fn(async (file: string) => {
     if (faults.read !== undefined) throw faults.read;
     calls.push(`read ${file}`);
@@ -68,7 +68,7 @@ vi.mock('../src/text-file.js', () => ({
   }),
 }));
 
-const { extractArchive } = await import('../src/archive/archive.js');
+const { extractArchive } = await import('../src/io/archive/archive.js');
 const { ARCHIVE_REFUSED_CODE } = await import('../src/archive/entries.js');
 const { isFsFaultError } = await import('../src/errors/fs-fault.js');
 const { isVatError } = await import('../src/errors/vat-error.js');

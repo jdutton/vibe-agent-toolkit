@@ -7,13 +7,13 @@ import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 
 import { describe, expect, it } from 'vitest';
 
-import { extractArchive, listArchive } from '../../src/archive/archive.js';
 import { ARCHIVE_REFUSED_CODE, type ArchiveLimits } from '../../src/archive/entries.js';
-import { zipOfDirectory } from '../../src/archive/zip-reader.js';
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
 import { isVatError } from '../../src/errors/vat-error.js';
+import { extractArchive, listArchive } from '../../src/io/archive/archive.js';
+import { zipOfDirectory } from '../../src/io/archive/zip-reader.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
 import { archiveFixture, type ArchiveFixtureEntry, hostileArchive, hostileArchiveRows, tarFixture, zipFixture } from '../../src/testing/archive-fixtures.js';
 import { PERMISSIONS_ENFORCED } from '../../src/testing/platform-gates.js';
 import { diffSnapshots, snapshotTree } from '../../src/testing/tree-snapshot.js';

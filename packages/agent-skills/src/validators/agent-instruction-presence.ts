@@ -16,8 +16,9 @@
  */
 
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { everywhere, issueLocation, pathPresent, safePath, transientRefusalClause } from '@vibe-agent-toolkit/utils';
+import { everywhere, issueLocation, safePath } from '@vibe-agent-toolkit/utils';
 import { crawlDirectorySync, type DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
+import { pathPresent, transientRefusalClause } from '@vibe-agent-toolkit/utils/io';
 
 import { normalizeRelPath } from '../files-config.js';
 

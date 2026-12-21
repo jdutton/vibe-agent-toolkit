@@ -5,7 +5,7 @@ import { basename } from 'node:path';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, it, expect } from 'vitest';
 
-import { normalizedTmpdir } from '../../src/path-utils.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import {
   safeExecSync,
   safeExecResult,
@@ -14,7 +14,7 @@ import {
   getToolVersion,
   hasShellSyntax,
   CommandExecutionError,
-} from '../../src/safe-exec.js';
+} from '../../src/io/process/safe-exec.js';
 
 // Resolve the portable-echo fixture once at module load. The fixture replaces
 // the system `echo` binary (whose presence on Windows depends on which shell

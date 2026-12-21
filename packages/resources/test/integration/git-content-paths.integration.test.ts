@@ -10,11 +10,12 @@
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 
-import { isVatError, normalizedTmpdir, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { GIT_NO_ANSWER_CODE } from '@vibe-agent-toolkit/utils/git';
+import { EXTENT_SOURCE_ENV, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { EXTENT_SOURCE_ENV, EXTENT_SOURCE_FILESYSTEM } from '../../src/projection/crawl-source.js';
+import { EXTENT_SOURCE_FILESYSTEM } from '../../src/projection/crawl-source.js';
 import { gitContentPathsOf } from '../../src/projection/data-stage.js';
 import { createCommittedRepo, writeFileIn } from '../test-helpers.js';
 

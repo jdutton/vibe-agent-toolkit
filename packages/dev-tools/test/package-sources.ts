@@ -5,8 +5,9 @@
 
 import { readFileSync } from 'node:fs';
 
-import { isPathAbsentError, resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectorySync } from '@vibe-agent-toolkit/utils/crawl';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
 /** The repository root. */
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..');

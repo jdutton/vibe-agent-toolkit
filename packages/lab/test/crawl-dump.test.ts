@@ -42,13 +42,8 @@
 
 import { mkdtemp } from 'node:fs/promises';
 
-import {
-  CRAWL_PASS_INSIDE,
-  crawlTimingStart,
-  normalizedTmpdir,
-  recordCrawlPass,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, crawlTimingStart, recordCrawlPass, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __setCrawlTimingForTest, __writeCrawlTimingDumpForTest } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 

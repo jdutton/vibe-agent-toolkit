@@ -10,13 +10,15 @@ import realFs from 'node:fs';
 import type * as Fs from 'node:fs';
 
 import type * as RagLancedb from '@vibe-agent-toolkit/rag-lancedb';
-import type * as Utils from '@vibe-agent-toolkit/utils';
-import { TREE_DEST_NOT_OWNED_CODE, VatError } from '@vibe-agent-toolkit/utils';
+import { VatError } from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
+import { TREE_DEST_NOT_OWNED_CODE } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { notRemovableRefusal, requireExistingDatabase, requireWritableDatabase } from '../../src/utils/rag-database.js';
 import { errno } from '../helpers/refusal-doubles.js';
+
 
 const fakeFs = vi.hoisted(() => ({
   accessSync: vi.fn(),
@@ -26,7 +28,7 @@ const fakeFs = vi.hoisted(() => ({
 vi.mock('node:fs', async (importOriginal) => ({ ...(await importOriginal<typeof Fs>()), ...fakeFs }));
 
 const fakeUtils = vi.hoisted(() => ({ mkdirSyncReal: vi.fn() }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => ({ ...(await importOriginal<typeof Utils>()), ...fakeUtils }));
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({ ...(await importOriginal<typeof Utils>()), ...fakeUtils }));
 
 const fakeRag = vi.hoisted(() => ({ linkedDatabasePath: vi.fn() }));
 vi.mock('@vibe-agent-toolkit/rag-lancedb', async (importOriginal) => ({ ...(await importOriginal<typeof RagLancedb>()), ...fakeRag }));

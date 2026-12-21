@@ -12,7 +12,7 @@ import { refusalCodeOf } from '../../../src/utils/command-refusal.js';
 import { thrownBy } from '../../helpers/refusal-doubles.js';
 
 const doubles = vi.hoisted(() => ({ findConfigFile: vi.fn(), loadConfig: vi.fn() }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => ({
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   findConfigFile: doubles.findConfigFile,
 }));

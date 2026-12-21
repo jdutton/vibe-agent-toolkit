@@ -44,7 +44,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, safePath, toForwardSlash, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {

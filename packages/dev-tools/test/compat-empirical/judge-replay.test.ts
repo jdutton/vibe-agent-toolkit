@@ -11,7 +11,8 @@
 
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ClaudeRunner } from '../../src/compat-empirical/judge/llm-judge.js';

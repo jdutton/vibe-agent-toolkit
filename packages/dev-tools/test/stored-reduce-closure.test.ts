@@ -40,7 +40,8 @@
 import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 
-import { isPathAbsentError, resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -281,9 +282,9 @@ function closureAgainst(entry: string, inputs: ClosureInputs, allowed: readonly 
   return { unlisted: modules.filter((file) => !allowed.includes(file)), stale: allowed.filter((file) => !modules.includes(file)) };
 }
 
-/** A planted tree: `files` by repo path, one utils package with `text` and `fs` subpaths. */
+/** A planted tree: `files` by repo path, one utils package with `text` and `io` subpaths. */
 function planted(files: Readonly<Record<string, string>>): ClosureInputs {
-  const utilsExports = new Map([['./text', 'packages/utils/src/text.ts'], ['./fs', 'packages/utils/src/fs.ts'], ['./recorded-calls', 'packages/utils/src/recorded-calls.ts'], ['./path', 'packages/utils/src/path.ts']]);
+  const utilsExports = new Map([['./text', 'packages/utils/src/text.ts'], ['./io', 'packages/utils/src/io.ts'], ['./recorded-calls', 'packages/utils/src/recorded-calls.ts'], ['./path', 'packages/utils/src/path.ts']]);
   return {
     sources: new Map(Object.entries(files)),
     exportsOf: (packageName) => (packageName === 'utils' ? utilsExports : undefined),
@@ -338,7 +339,7 @@ describe('the stored-reduce closure check, over planted modules', () => {
     const inputs = planted({
       [SUBJECT]: "import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';\nexport const subject = () => compareCodeUnits;",
       'packages/utils/src/text.ts': "import { readFileSync } from 'node:fs';\nexport const compareCodeUnits = readFileSync;",
-      'packages/utils/src/fs.ts': "import { writeFileSync } from 'node:fs';\nexport const write = writeFileSync;",
+      'packages/utils/src/io.ts': "import { writeFileSync } from 'node:fs';\nexport const write = writeFileSync;",
     });
     expect(closureViolations([SUBJECT], inputs)).toEqual(['packages/utils/src/text.ts: value-imports the I/O built-in \'node:fs\'']);
   });
@@ -387,7 +388,7 @@ describe('the closure check, over the real utils subpaths a subject may import',
     const inputs = withSubject("import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';\nimport { recordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';\nexport const subject = () => [compareCodeUnits, recordedCalls];");
     const { modules } = closureOf(SUBJECT, inputs);
     expect(modules).toEqual(expect.arrayContaining(['packages/utils/src/text.ts', 'packages/utils/src/compare-code-units.ts', 'packages/utils/src/recorded-calls.ts']));
-    expect(modules).not.toContain('packages/utils/src/text-file.ts');
+    expect(modules).not.toContain('packages/utils/src/io/fs/text-file.ts');
     expect(closureViolations([SUBJECT], inputs)).toEqual([]);
   });
 

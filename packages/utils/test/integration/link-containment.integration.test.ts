@@ -10,14 +10,14 @@ import { describe, expect, it } from 'vitest';
 
 import { FS_FAULT_CODE } from '../../src/errors/fs-fault.js';
 import { isVatError } from '../../src/errors/vat-error.js';
-import { canonicalPath } from '../../src/path-containment.js';
+import { canonicalPath } from '../../src/io/fs/path-containment.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability, type SymlinkCapability } from '../../src/io/fs/symlink.js';
+import { COPY_LINK_ESCAPES_SOURCE_CODE } from '../../src/io/fs/tree-change/followed-walk.js';
+import { HOST_PATH_FLAVOR } from '../../src/io/fs/tree-change/link-chain.js';
+import { kernelRefusal, refuseEscapingLinks } from '../../src/io/fs/tree-change/link-containment.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability, type SymlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs } from '../../src/testing/fault-fs.js';
-import { COPY_LINK_ESCAPES_SOURCE_CODE } from '../../src/tree-change/followed-walk.js';
-import { HOST_PATH_FLAVOR } from '../../src/tree-change/link-chain.js';
-import { kernelRefusal, refuseEscapingLinks } from '../../src/tree-change/link-containment.js';
 
 import { plant, treeChangeSuite } from './tree-change-test-kit.js';
 

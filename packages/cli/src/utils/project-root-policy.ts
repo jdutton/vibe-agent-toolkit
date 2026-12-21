@@ -16,7 +16,8 @@
 import { accessSync, constants, readFileSync, type Stats } from 'node:fs';
 
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, findProjectRoot, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, requireFollowedStatSync, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 import type { Logger } from './logger.js';

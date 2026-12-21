@@ -29,7 +29,8 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { direntKindFollowingSync, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 /** `packages/cli/src`, from this test file. */

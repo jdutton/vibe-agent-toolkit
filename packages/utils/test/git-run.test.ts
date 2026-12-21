@@ -9,13 +9,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { gitIsMissing, runGit, runGitBytes, runGitOrThrow } from '../src/git-run.js';
+import { gitIsMissing, runGit, runGitBytes, runGitOrThrow } from '../src/io/git/git-run.js';
 import {
   getToolVersion,
   isToolAvailable,
   safeExecResult,
   safeExecSync,
-} from '../src/safe-exec.js';
+} from '../src/io/process/safe-exec.js';
 
 describe('safeExec* refuse git', () => {
   it.each([

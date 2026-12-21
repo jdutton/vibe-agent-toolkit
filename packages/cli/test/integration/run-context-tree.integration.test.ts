@@ -5,7 +5,8 @@
  */
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 
-import { assertLocalChain, HOST_PATH_FLAVOR, isVatError, mkdirSyncReal, readWorkCounters, safePath, VAT_CACHE_DIR_ENV, withPlaceKindSnapshot, withTempDir, WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE, writeFileUnder } from '@vibe-agent-toolkit/utils';
+import { isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE, withPlaceKindSnapshot, mkdirSyncReal, writeFileUnder, withTempDir, HOST_PATH_FLAVOR, VAT_CACHE_DIR_ENV, assertLocalChain } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../src/utils/resource-loader.js';

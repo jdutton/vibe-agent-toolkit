@@ -13,15 +13,8 @@
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import {
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  normalizePath,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, normalizePath, symlinkCapability, createSymlink, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {

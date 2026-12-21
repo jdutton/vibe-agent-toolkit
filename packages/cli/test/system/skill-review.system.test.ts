@@ -5,7 +5,8 @@
  * and exits with the expected code for clean vs. problematic fixtures.
  */
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {

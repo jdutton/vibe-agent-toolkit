@@ -70,7 +70,7 @@ process.env.VAT_TEST_USER_STATE_UNDER = [...new Set([tmpdir(), realpathSync.nati
 // The link-verdict cache (`<tmpdir>/.vat-link-cache`) is NOT moved by VAT_CACHE_DIR, by
 // design; only a test that checks external URLs reaches it.
 // (enforced by: packages/dev-tools/test/vitest-setup-env.test.ts; the refusal by
-// packages/resources/test/integration/cache-root.integration.test.ts)
+// packages/utils/test/integration/cache-root.integration.test.ts)
 const fileCacheDir = mkdtempSync(join(tmpdir(), 'vat-test-file-cache-'));
 
 // Every test file observes its work counts from its first line (`workCountsObserved` in

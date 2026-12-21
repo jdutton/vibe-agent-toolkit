@@ -1,4 +1,5 @@
-import { everywhere, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Resolve the per-plugin CHANGELOG file path for a marketplace publish.

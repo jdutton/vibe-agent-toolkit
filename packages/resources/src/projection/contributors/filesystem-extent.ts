@@ -117,25 +117,10 @@
 import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 
-import {
-  assertUnresolvableLink,
-  followedKindSync,
-  forEachInOrder,
-  type FsFaultFacts,
-  fsFaultOf,
-  isAbsoluteAnyPlatform,
-  isInvalidArgumentError,
-  isPathAbsentError,
-  linkResolutionFault,
-  realpathNativeSync,
-  relativeEscapesRoot,
-  safePath,
-  toForwardSlash,
-  toNfc,
-  transientRefusalClause,
-} from '@vibe-agent-toolkit/utils';
+import { assertUnresolvableLink, forEachInOrder, type FsFaultFacts, fsFaultOf, isAbsoluteAnyPlatform, isInvalidArgumentError, isPathAbsentError, linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { followedKindSync, realpathNativeSync, transientRefusalClause } from '@vibe-agent-toolkit/utils/io';
 
 import {
   CONDITION_WITHOUT_REFERENCE,

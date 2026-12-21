@@ -10,10 +10,10 @@ import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
+import { proveTreeReadable } from '../../src/io/fs/tree-change/readable-tree.js';
 import { safePath } from '../../src/path-core.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
-import { copyTree } from '../../src/tree-change/copy-tree.js';
-import { proveTreeReadable } from '../../src/tree-change/readable-tree.js';
 
 import { plant, present, readText, rejectionOf, treeChangeSuite } from './tree-change-test-kit.js';
 

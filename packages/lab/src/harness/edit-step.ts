@@ -36,7 +36,8 @@
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import { isPathAbsentError, isUnderRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { isUnderRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { armRefusal } from './arm-dirs.js';
 import { armTrackedPaths, type PreparationGit } from './arm-git.js';

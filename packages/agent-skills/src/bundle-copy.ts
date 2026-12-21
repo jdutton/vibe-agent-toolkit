@@ -14,8 +14,8 @@
  * the OS named.
  */
 
-import { copyRegularFile, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
-import { openForReading } from '@vibe-agent-toolkit/utils/fs';
+import { safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { openForReading, copyRegularFile } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Prove `path` readable by opening it for reading and closing it.

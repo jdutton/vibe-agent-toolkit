@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveFromImportMeta } from '../src/fs.js';
+import { resolveFromImportMeta } from '../src/io.js';
 import { safePath } from '../src/path.js';
 import {
   buildWindowsShellLine,
@@ -459,7 +459,7 @@ describe('resolveShellCommandToken', () => {
   it('is the only token-selection path in both spawn wrappers', () => {
     const srcDir = resolveFromImportMeta(import.meta.url, '..', 'src');
 
-    for (const file of ['safe-exec.ts', 'spawn-hardened.ts']) {
+    for (const file of ['io/process/safe-exec.ts', 'io/process/spawn-hardened.ts']) {
       const source = readFileSync(safePath.join(srcDir, file), 'utf8');
       expect(source, `${file} must select its shell command token via the shared helper`).toContain(
         'resolveShellCommandToken(command,',

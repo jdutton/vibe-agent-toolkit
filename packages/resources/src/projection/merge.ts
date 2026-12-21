@@ -984,7 +984,7 @@ function recordMimeConflicts(builder: ProjectionBuilder, routing: CollectionMime
  * | input | reaches it via | what it changes |
  * |---|---|---|
  * | a {@link GitTracker} | {@link ProjectionBase.gitTracker} | every realization's `gitignored`; with no tracker the whole column is `false` |
- * | {@link EXTENT_SOURCE_ENV} | {@link crawlSourceFor} at construction | which enumerator produces the extent at all |
+ * | `EXTENT_SOURCE_ENV` | {@link crawlSourceFor} at construction | which enumerator produces the extent at all |
  *
  * — so without this, `VAT_EXTENT_SOURCE=git vat inventory` followed by a plain
  * `vat inventory` over an unchanged tree is a **false hit**: same key, same

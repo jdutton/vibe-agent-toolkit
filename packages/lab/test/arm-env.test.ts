@@ -10,7 +10,9 @@
 
 import { readFileSync } from 'node:fs';
 
-import { INHERITED_GIT_ENV, resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
+import { INHERITED_GIT_ENV } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import {

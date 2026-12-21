@@ -14,10 +14,10 @@
  * binding would make every assertion in this file unfalsifiable, since the value
  * would have been captured before any of them ran.
  */
+import { INVENTORY_CRAWL_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
-  INVENTORY_CRAWL_ENV,
   INVENTORY_CRAWL_PROJECTION,
   INVENTORY_CRAWL_WALKER,
   projectionCrawlSelected,

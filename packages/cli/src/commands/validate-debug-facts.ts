@@ -27,17 +27,10 @@
  * throw, and the name is claimed per pid.
  */
 
-import {
-  ensureTimingDirectory,
-  normalizeTimingDirectory,
-  writeTimingDump,
-  type WorkCounter,
-} from '@vibe-agent-toolkit/utils';
+import { type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { VALIDATE_DEBUG_FACTS_ENV, ensureTimingDirectory, writeTimingDump, normalizeTimingDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { GateDecline } from './checks-overlap-gate.js';
-
-/** The variable naming the directory the dump is written to. */
-export const VALIDATE_DEBUG_FACTS_ENV = 'VAT_VALIDATE_DEBUG_FACTS';
 
 /** What the seam is called in a failure line. */
 const DUMP_NOUN = 'validate debug-facts';

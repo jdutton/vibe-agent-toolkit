@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { GIT_SPAWNS_ENV, WORK_COUNTERS_ENV } from '../src/io/env.js';
 import { safePath } from '../src/path-core.js';
 import {
   __readWorkCounterDumpForTest,
@@ -21,14 +22,12 @@ import {
   countWork,
   forbidWorkCounting,
   forbiddenWorkCountPolicy,
-  GIT_SPAWNS_ENV,
   installWorkCounterDump,
   readGitSpawns,
   readWorkCounters,
   withWorkPhase,
   WORK_COUNTER_NAMES,
   WORK_COUNTER_ROLES,
-  WORK_COUNTERS_ENV,
   type WorkCounter,
 } from '../src/work-counters.js';
 
@@ -223,8 +222,8 @@ describe('workCountsObserved', () => {
   it('is false in a process that installed no counts dump', async () => {
     vi.resetModules();
     const fresh = await import('../src/work-counters.js');
-    vi.stubEnv(fresh.WORK_COUNTERS_ENV, '');
-    vi.stubEnv(fresh.GIT_SPAWNS_ENV, '');
+    vi.stubEnv(WORK_COUNTERS_ENV, '');
+    vi.stubEnv(GIT_SPAWNS_ENV, '');
     fresh.installWorkCounterDump('cli');
 
     expect(fresh.workCountsObserved(), 'no dump: the decode ledger costs nothing').toBe(false);
@@ -242,8 +241,8 @@ describe('workCountsObserved', () => {
     vi.resetModules();
     const fresh = await import('../src/work-counters.js');
     const freshTesting = await import('../src/testing.js');
-    vi.stubEnv(fresh.GIT_SPAWNS_ENV, '');
-    vi.stubEnv(fresh.WORK_COUNTERS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
+    vi.stubEnv(GIT_SPAWNS_ENV, '');
+    vi.stubEnv(WORK_COUNTERS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
     try {
       fresh.installWorkCounterDump('cli');
       expect(fresh.workCountsObserved()).toBe(true);

@@ -17,15 +17,8 @@ import {
   type SchemaLoadFailure,
 } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type FindingsReport, type Gate, type OkReport, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  everywhere,
-  findConfigFile,
-  followedKindSync,
-  fsFaultOf,
-  isPathAbsentError,
-  pathPresent,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { findConfigFile, followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import {
   getToolVersion,
 } from '@vibe-agent-toolkit/utils/process';

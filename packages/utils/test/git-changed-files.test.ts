@@ -14,7 +14,7 @@ import {
   hiddenEditEntriesOf,
   mergeBaseOf,
   parseNameStatusZ,
-} from '../src/git-changed-files.js';
+} from '../src/io/git/git-changed-files.js';
 
 import { gitSpawnFailure, withoutGit } from './test-helpers.js';
 

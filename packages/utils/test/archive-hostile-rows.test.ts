@@ -6,9 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { listArchive } from '../src/archive/archive.js';
 import { type ArchiveFormat, type ArchiveLimits, archiveEntryRefusal } from '../src/archive/entries.js';
 import { isVatError } from '../src/errors/vat-error.js';
+import { listArchive } from '../src/io/archive/archive.js';
 import { archiveFixture, type ArchiveFixtureEntry, hostileArchive, hostileArchiveRows } from '../src/testing/archive-fixtures.js';
 
 /** Small enough that the two limit rows are a handful of entries. */

@@ -44,7 +44,8 @@
 import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 
-import { FsLookupCache, type PathSpelling, type RealpathRow, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { type RealpathRow, type PathSpelling, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 import { setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 

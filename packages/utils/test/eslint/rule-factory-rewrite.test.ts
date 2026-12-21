@@ -18,7 +18,7 @@ const BASE = {
   unsafeFn: 'mkdirSync',
   unsafeModule: 'node:fs',
   safeFn: 'mkdirSyncReal',
-  safeModule: '@vibe-agent-toolkit/utils/fs',
+  safeModule: '@vibe-agent-toolkit/utils/io',
   message: 'Use mkdirSyncReal()',
   docs: { category: 'Filesystem and process', bans: 'x', useInstead: 'y', recommended: false },
 };
@@ -75,7 +75,7 @@ describe('an import-inserting rule in a CommonJS file', () => {
   });
 
   it('rewrites the call when the replacement is already bound in the file', () => {
-    const code = "const { normalizedTmpdir } = require('@vibe-agent-toolkit/utils/fs');\nconst os = require('os');\nmodule.exports = os.tmpdir();\n";
+    const code = "const { normalizedTmpdir } = require('@vibe-agent-toolkit/utils/io');\nconst os = require('os');\nmodule.exports = os.tmpdir();\n";
     const fixed = new Linter().verifyAndFix(code, script(RULE.tmpdir), { filename: 'file.ts' });
 
     expect(fixed.output).toContain('module.exports = normalizedTmpdir();');

@@ -22,7 +22,8 @@
  */
 
 import type { Severity } from '@vibe-agent-toolkit/schema';
-import { forEachInOrder, FsLookupCache, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 
 import type { ParseResult } from '../link-parser.js';
 import { parseRefusedEntry } from '../not-admitted.js';

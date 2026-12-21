@@ -13,7 +13,8 @@
 
 import { appendFileSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from 'node:fs';
 
-import { createSymlink, normalizedTmpdir, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { TreeOrigin } from '../../src/harness/arm-git.js';

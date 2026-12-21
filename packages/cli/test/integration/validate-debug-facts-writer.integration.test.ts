@@ -6,12 +6,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { VALIDATE_DEBUG_FACTS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   openDebugFacts,
   validateDebugFacts,
-  VALIDATE_DEBUG_FACTS_ENV,
   writeDebugFacts,
   type ChecksPhaseObservation,
 } from '../../src/commands/validate-debug-facts.js';

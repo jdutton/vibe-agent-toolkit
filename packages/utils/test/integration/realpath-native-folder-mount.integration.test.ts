@@ -21,8 +21,9 @@ import path from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { realpathNative, realpathNativeSync } from '../../src/link-following.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath, toForwardSlash } from '../../src/path-utils.js';
+import { realpathNative, realpathNativeSync } from '../../src/io/fs/link-following.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { safePath, toForwardSlash } from '../../src/path-core.js';
 
 /** Run a `diskpart` script; true when every command in it succeeded. */
 function diskpart(scriptDir: string, lines: readonly string[]): boolean {

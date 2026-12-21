@@ -8,7 +8,7 @@
  *
  * Filesystem-touching path helpers (`normalizePath`, `normalizedTmpdir`,
  * `mkdirSyncReal`, `resolveFromImportMeta`, `dynamicImportPath`) live in
- * `./path-utils.ts` and are exposed via the `./fs` entry.
+ * `./io/fs/path-io.ts` and `./io/resolve/module-path.ts` and are exposed via the `./io` entry.
  */
 
 import path from 'node:path';
@@ -111,7 +111,7 @@ export function hasParentTraversalSegment(p: string): boolean {
  * points outside reads as inside here. That is the right answer for the
  * callers that own no root to ask about — a projection identity, a permission
  * pattern, a report relativizer — and the WRONG one for a delete or copy sink,
- * which must ask {@link isUnderRoot} from `@vibe-agent-toolkit/utils` instead.
+ * which must ask {@link isUnderRoot} from `@vibe-agent-toolkit/utils/io` instead.
  * The empty relative (the root itself) is not an escape; whether equality is
  * acceptable is the caller's question and is asked beside this one.
  *

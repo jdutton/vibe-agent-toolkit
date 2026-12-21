@@ -16,13 +16,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 
 import type { EmbeddingProvider } from '@vibe-agent-toolkit/rag';
 import type * as RagLancedb from '@vibe-agent-toolkit/rag-lancedb';
-import { mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, VAT_CACHE_DIR_ENV, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as YAML from 'yaml';
 
 import { indexCommand } from '../../src/commands/rag/index-command.js';
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_SQLITE } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_SQLITE } from '../../src/utils/projection-store.js';
 import { captureCommand } from '../helpers/stdout-capture.js';
 import { commitTestFixture } from '../test-helpers.js';
 

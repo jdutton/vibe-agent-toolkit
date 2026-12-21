@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { assembleClaudeArgs } from '../../src/skill-test/spawn-claude.js';
+import { assembleClaudeArgs } from '../../src/io/process/skill-test/spawn-claude.js';
 
 describe('assembleClaudeArgs', () => {
   // eslint-disable sonarjs/publicly-writable-directories -- test fixtures

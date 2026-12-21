@@ -19,12 +19,14 @@ import type * as FsPromises from 'node:fs/promises';
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureModelFiles, onnxModelFiles } from '../../src/embedding-providers/onnx-utils.js';
+
 
 const fsCalls = vi.hoisted(() => ({
   writeFilePaths: [] as string[],
@@ -43,7 +45,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 // The publish is `renameFileAtomic` (the one file rename, with its Windows retry): recorded at that seam.
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<typeof Utils>();
   return {
     ...actual,

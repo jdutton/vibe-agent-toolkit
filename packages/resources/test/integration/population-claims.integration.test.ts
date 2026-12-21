@@ -14,8 +14,9 @@
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 
-import { mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 

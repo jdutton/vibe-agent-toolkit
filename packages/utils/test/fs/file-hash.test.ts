@@ -3,7 +3,8 @@ import { writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { fileContentHash, safePath } from '../../src/index.js';
+import { safePath } from '../../src/index.js';
+import { fileContentHash } from '../../src/io.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 
 describe('fileContentHash', () => {

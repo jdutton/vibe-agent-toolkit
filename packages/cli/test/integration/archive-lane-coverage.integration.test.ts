@@ -20,7 +20,8 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { direntKind, everywhere, pathPresent, resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { direntKind, everywhere, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { ARCHIVE_LANE_NAMES, ARCHIVE_READ_SITES } from '../helpers/archive-lane-registry.js';
@@ -29,7 +30,7 @@ import { ARCHIVE_SPECIFIER, laneRegistrations, scanReadSites } from '../helpers/
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..');
 
 /** The archive module: where the four readers every site leads to are defined. */
-const ARCHIVE_MODULE = 'packages/utils/src/archive';
+const ARCHIVE_MODULE = 'packages/utils/src/io/archive';
 
 /** Every `.ts` file under `packages/<each>/<sub>`, repo-relative → its text, links not followed. */
 function filesOfEveryPackage(sub: 'src' | 'test'): Map<string, string> {

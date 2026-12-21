@@ -17,24 +17,20 @@
  *
  * The relative-link case is the control: it always worked, and must keep working.
  */
-import { writeFileSync } from 'node:fs';
-
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { packageSkillInRun } from '../test-helpers.js';
+import { createSkillContent, packageDemoSkillTree } from '../test-helpers.js';
 
-const SKILL_MD = `---
-name: demo
-description: Fixture skill linking a project doc by root-relative and relative href.
----
-
+const SKILL_MD = createSkillContent(
+  { name: 'demo', description: 'Fixture skill linking a project doc by root-relative and relative href.' },
+  `
 # demo
 
 - root-relative: [the ADR](/docs/adrs/boundary.md)
 - relative: [the guide](../../docs/guides/guide.md)
-`;
+`,
+);
 
 interface PackagedFixture {
   body: string;
@@ -44,28 +40,16 @@ interface PackagedFixture {
 
 /** Write a project tree with a skill that links docs both ways, then package it. */
 async function packageFixture(tempDir: string): Promise<PackagedFixture> {
-  // A config marker pins findProjectRoot() to tempDir, so `/docs/...` resolves
-  // against the fixture project rather than whatever encloses the temp dir.
-  writeFileSync(safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml'), '{}\n');
-
-  const skillDir = safePath.join(tempDir, 'skills', 'demo');
-  mkdirSyncReal(skillDir, { recursive: true });
-  mkdirSyncReal(safePath.join(tempDir, 'docs', 'adrs'), { recursive: true });
-  mkdirSyncReal(safePath.join(tempDir, 'docs', 'guides'), { recursive: true });
-
-  writeFileSync(safePath.join(skillDir, 'SKILL.md'), SKILL_MD);
-  writeFileSync(safePath.join(tempDir, 'docs', 'adrs', 'boundary.md'), '# Boundary ADR\n');
-  writeFileSync(safePath.join(tempDir, 'docs', 'guides', 'guide.md'), '# Guide\n');
-
-  const outputPath = safePath.join(tempDir, 'dist', 'demo');
-  const result = await packageSkillInRun(safePath.join(skillDir, 'SKILL.md'), {
-    outputPath,
-    formats: ['directory'],
+  const { body, result } = await packageDemoSkillTree(tempDir, {
+    // A config marker pins findProjectRoot() to tempDir, so `/docs/...` resolves
+    // against the fixture project rather than whatever encloses the temp dir.
+    'vibe-agent-toolkit.config.yaml': '{}\n',
+    'skills/demo/SKILL.md': SKILL_MD,
+    'docs/adrs/boundary.md': '# Boundary ADR\n',
+    'docs/guides/guide.md': '# Guide\n',
   });
-
-  const { readFile } = await import('node:fs/promises');
   return {
-    body: await readFile(safePath.join(outputPath, 'SKILL.md'), 'utf-8'),
+    body,
     hasErrors: result.hasErrors,
     unreferenced: (result.postBuildIssues ?? [])
       .filter((issue) => issue.code === 'PACKAGED_UNREFERENCED_FILE')

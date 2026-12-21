@@ -1,6 +1,6 @@
 ---
 paths:
-  - "packages/utils/src/asset-reference.ts"
+  - "packages/utils/src/io/resolve/asset-reference.ts"
   - "packages/*/src/**/*config*.ts"
   - "packages/cli/src/commands/**"
   - "packages/resources/src/okf/**"
@@ -12,7 +12,7 @@ paths:
 # A config-supplied file reference resolves through `resolveAssetReference` — never a parallel resolver
 
 Every config-supplied "where is this file?" value — a schema path, a template path — resolves
-through `resolveAssetReference(specifier, baseDir)` from `@vibe-agent-toolkit/utils` from day one.
+through `resolveAssetReference(specifier, baseDir)` from `@vibe-agent-toolkit/utils/io` from day one.
 It accepts filesystem paths (relative to `baseDir` or absolute) and npm bare specifiers
 (`@scope/pkg/subpath`, honouring `exports`). Writing a path-only resolver beside it gives the same
 config key two behaviours, one of which cannot see a package. (not enforced)

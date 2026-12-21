@@ -13,7 +13,8 @@
 import fs from 'node:fs';
 
 import { activeWarningsOf, type SkillPackagingConfig } from '@vibe-agent-toolkit/agent-skills';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { applyConfigVerdicts } from '../../src/utils/verdict-helpers.js';

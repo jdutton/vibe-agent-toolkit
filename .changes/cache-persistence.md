@@ -17,7 +17,7 @@
   the filesystem root, the home directory, the temp directory itself and any directory containing
   the current directory. Point `VAT_CACHE_DIR` at a directory used only by VAT; VAT tags it on
   first use if it is new or empty.
-- **Library: `vatCacheRoot()` (`@vibe-agent-toolkit/resources`) honours `VAT_CACHE_DIR`, and the
+- **Library: `vatCacheRoot()` (`@vibe-agent-toolkit/utils/io`) honours `VAT_CACHE_DIR`, and the
   root no longer holds the link cache** (now `vatLinkCacheDirectory()`). Code that joined
   `external-links.json` onto `vatCacheRoot()` must use `vatLinkCacheDirectory()`.
 - **Library: `openSqliteFactStore()` (`@vibe-agent-toolkit/projection-sqlite`) throws
@@ -42,8 +42,8 @@
   `vat-adoption-and-configuration` skill carries a GitHub Actions example. A run warns when the cache root is inside the scanned tree.
 - **Library exports.** `@vibe-agent-toolkit/projection-sqlite`: `discardStoreDatabase`,
   `isStoreInUse`, `isStoreUnopenableError` and the `StoreUnopenableError` type.
-  `@vibe-agent-toolkit/resources`: `vatLinkCacheDirectory`, `recogniseVatCacheRoot`,
-  `markVatCacheRoot`, `isVatCacheRootEntryName`, `projectionStoreDirectoryName`,
+  `@vibe-agent-toolkit/utils/io`: `vatLinkCacheDirectory`, `recogniseVatCacheRoot`, `markVatCacheRoot`.
+  `@vibe-agent-toolkit/resources`: `isVatCacheRootEntryName`, `projectionStoreDirectoryName`,
   `isProjectionStoreDirectoryName`.
 
 ### Fixed

@@ -49,7 +49,8 @@ import { accessSync, constants } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
-import { followedStatSync, fsFaultOf, safePath } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, safePath } from '@vibe-agent-toolkit/utils';
+import { followedStatSync } from '@vibe-agent-toolkit/utils/io';
 import {
   buildWindowsShellLine,
   isPathLike,

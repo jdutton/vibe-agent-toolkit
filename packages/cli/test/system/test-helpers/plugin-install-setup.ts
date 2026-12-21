@@ -6,7 +6,8 @@
 import * as fs from 'node:fs';
 import { chmodSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { expect } from 'vitest';
 
 import { PLUGIN_INSTALL_REPORT_SCHEMA } from '../../../src/commands/claude/plugin/install-schema.js';

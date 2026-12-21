@@ -9,7 +9,8 @@
  */
 import { cpSync, rmSync, writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, readWorkCounters, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

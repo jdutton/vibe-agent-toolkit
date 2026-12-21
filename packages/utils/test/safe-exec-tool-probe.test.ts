@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import which from 'which';
 
-import { getToolVersion, isToolAvailable } from '../src/safe-exec.js';
+import { getToolVersion, isToolAvailable } from '../src/io/process/safe-exec.js';
 
 import { errnoOf } from './test-helpers.js';
 

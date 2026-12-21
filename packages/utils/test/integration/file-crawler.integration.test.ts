@@ -5,9 +5,10 @@ import path from 'node:path';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { crawlDirectory, crawlDirectorySync } from '../../src/file-crawler.js';
-import { mkdirSyncReal, toForwardSlash } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
+import { crawlDirectory, crawlDirectorySync } from '../../src/io/fs/file-crawler.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { toForwardSlash } from '../../src/path-core.js';
 import { gitExecutable } from '../../src/testing/executables.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 import { refuseUnreadableFixture } from '../../src/testing.js';

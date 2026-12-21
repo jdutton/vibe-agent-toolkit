@@ -24,15 +24,15 @@ export {
   getToolVersion,
   hasShellSyntax,
   safeExecFromString,
-} from './safe-exec.js';
+} from './io/process/safe-exec.js';
 
-export { spawnHardened } from './spawn-hardened.js';
+export { spawnHardened } from './io/process/spawn-hardened.js';
 
 export {
   type KillableChild,
   type KillProcessTreeOptions,
   killProcessTree,
-} from './kill-process-tree.js';
+} from './io/process/kill-process-tree.js';
 
 export {
   type TerminatingSignal,
@@ -61,3 +61,39 @@ export {
   isPathLike,
   resolveShellCommandToken,
 } from './windows-shell.js';
+
+// The skill-test child-process plumbing (auth resolution, env scrubbing, headless claude, transcripts).
+export {
+  applyDeclaredEnv,
+  buildForwardedEnv,
+  formatForwardedEnvLine,
+  isProtectedName,
+  protectedEnvNames,
+  type DeclaredEnvInput,
+  type DeclaredEnvResult,
+  type ForwardEnvOptions,
+} from './io/process/skill-test/env-scrub.js';
+export {
+  AuthPreflightError,
+  probeAuthStatus,
+  resolveAuth,
+  type AuthMechanism,
+  type AuthMode,
+  type AuthStatusProbe,
+  type AuthStatusResult,
+  type ResolveAuthOptions,
+  type ResolvedAuth,
+} from './io/process/skill-test/auth-resolver.js';
+export {
+  assembleClaudeArgs,
+  killAllActiveClaudeChildren,
+  spawnHeadlessClaude,
+  type ClaudeSpawnArgs,
+  type SpawnHeadlessOptions,
+  type SpawnResult,
+} from './io/process/skill-test/spawn-claude.js';
+export {
+  detectInvocationFromTranscript,
+  parseStreamJsonTranscript,
+  type ParsedTranscript,
+} from './io/process/skill-test/transcript.js';

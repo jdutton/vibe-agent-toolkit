@@ -33,7 +33,8 @@
 
 import { readdir, readFile } from 'node:fs/promises';
 
-import { safePath, withTempDir } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { withTempDir } from '@vibe-agent-toolkit/utils/io';
 import type { z } from 'zod';
 
 /** Extension a dump is written with. Anything else in the directory is ignored. */

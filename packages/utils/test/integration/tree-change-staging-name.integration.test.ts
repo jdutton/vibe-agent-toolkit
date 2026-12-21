@@ -7,9 +7,9 @@ import type * as Crypto from 'node:crypto';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { applyTreePlan } from '../../src/io/fs/tree-change/apply.js';
+import { planTreeChanges } from '../../src/io/fs/tree-change/plan.js';
 import { safePath } from '../../src/path-core.js';
-import { applyTreePlan } from '../../src/tree-change/apply.js';
-import { planTreeChanges } from '../../src/tree-change/plan.js';
 
 import { plant, readText, replaceWith, treeChangeSuite } from './tree-change-test-kit.js';
 

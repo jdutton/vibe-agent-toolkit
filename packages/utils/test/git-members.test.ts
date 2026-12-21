@@ -7,15 +7,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isVatError } from '../src/errors/vat-error.js';
-import { type GitMember, type GitMembers, gitMembersOf } from '../src/git-members.js';
-import { GitObjectMissingError, GitObjectReadError, type GitObjectReaders } from '../src/git-object-reader.js';
-import type * as GitRunModule from '../src/git-run.js';
-import type { GitSnapshotEntry, GitTreeKey } from '../src/git-snapshot.js';
+import { type GitMember, type GitMembers, gitMembersOf } from '../src/io/git/git-members.js';
+import { GitObjectMissingError, GitObjectReadError, type GitObjectReaders } from '../src/io/git/git-object-reader.js';
+import type * as GitRunModule from '../src/io/git/git-run.js';
+import type { GitSnapshotEntry, GitTreeKey } from '../src/io/git/git-snapshot.js';
 
 /** What the partial-clone probe's `git config` answers, by its second argument (`--get`, `--get-regexp`). */
 const config = vi.hoisted(() => ({ answers: new Map<string, GitRunModule.GitRunResult>() }));
 
-vi.mock('../src/git-run.js', async (importOriginal) => {
+vi.mock('../src/io/git/git-run.js', async (importOriginal) => {
   const actual = await importOriginal<typeof GitRunModule>();
   return {
     ...actual,

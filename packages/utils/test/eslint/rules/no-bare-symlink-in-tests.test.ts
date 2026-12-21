@@ -46,9 +46,9 @@ const CASES: RuleCases = {
     // DECOY — same basename as the exempt entry, different directory: must still fire.
     { code: SYMLINK_SYNC_NAMED, filename: 'packages/other/test/resolve-local-href.test.ts', options: [{ exemptFiles: [SYMLINK_EXEMPT] }], errors: [{ messageId: 'noBareSymlink' }] },
     // Shipped code is covered too, with the OTHER message. It cannot `skip()`,
-    // and `createSymlink()` lives on the `utils/testing` subpath, so pointing
-    // production code at a test helper would be worse advice than the bare
-    // call — hence a distinct messageId rather than a reworded one.
+    // and `createSymlink()` needs a probed capability token only a test can
+    // `skip()` on, so pointing production code at it would be worse advice
+    // than the bare call — hence a distinct messageId rather than a reworded one.
     // Asserting the id, not just "it errors", is what stops the two remedies
     // silently collapsing into one.
     { code: SYMLINK_SYNC_NAMED, filename: LINTED_FILE, options: [{ exemptFiles: [SYMLINK_EXEMPT] }], errors: [{ messageId: 'unguardedSymlink' }] },

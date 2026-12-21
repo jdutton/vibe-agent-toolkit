@@ -2,13 +2,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveFromImportMeta } from '../src/fs.js';
+import { resolveFromImportMeta } from '../src/io.js';
 import { safePath, toForwardSlash } from '../src/path.js';
 
 /**
  * A value in the `exports` map: either a bare target, or conditions.
  *
- * The fifteen compiled entries use `{types, import}` (ESM, emitted by `tsc`).
+ * The compiled entries use `{types, import}` (ESM, emitted by `tsc`).
  * `./eslint` uses `{types, default}` — it is hand-written CommonJS, and `default`
  * rather than `import` is what lets both `require()` and `import` reach it.
  */
@@ -74,7 +74,7 @@ describe('utils package manifest', () => {
   it.each([
     ['.', 'index'],
     ['./path', 'path'],
-    ['./fs', 'fs'],
+    ['./io', 'io'],
     ['./text', 'text'],
     ['./process', 'process'],
     ['./git', 'git'],
@@ -83,9 +83,7 @@ describe('utils package manifest', () => {
     ['./yaml', 'yaml'],
     ['./testing', 'testing'],
     ['./archive', 'archive'],
-    ['./asset', 'asset'],
     ['./crawl', 'crawl'],
-    ['./project', 'project'],
     ['./recorded-calls', 'recorded-calls'],
     ['./reduce-outcomes', 'reduce-outcomes'],
   ])('exports %s from the %s entry module', (key, base) => {
@@ -94,6 +92,10 @@ describe('utils package manifest', () => {
     const conditions = asConditions(entry);
     expect(conditions.import).toBe(`./dist/${base}.js`);
     expect(conditions.types).toBe(`./dist/${base}.d.ts`);
+  });
+
+  it('no longer publishes the deleted subpaths', () => {
+    for (const gone of ['./fs', './project', './asset', './skill-test']) expect(manifest.exports[gone]).toBeUndefined();
   });
 
   /**
@@ -125,10 +127,9 @@ describe('utils package manifest', () => {
    * ESLint is a peer, and an OPTIONAL one.
    *
    * Optional because an ESLint plugin is data rather than code that runs: the rule
-   * modules export plain objects and never `require('eslint')`, so all fifteen
-   * other code entries resolve fine with no ESLint anywhere in the tree. (Fifteen,
-   * not sixteen: the map has 17 keys, and `./package.json` is a data file rather
-   * than an entry point.) Without
+   * modules export plain objects and never `require('eslint')`, so every
+   * other code entry resolves fine with no ESLint anywhere in the tree. (`./package.json`
+   * is a data file rather than an entry point.) Without
    * `peerDependenciesMeta`, every consumer taking this package for `safePath.join()`
    * would get an unmet-peer warning for a package it will never load.
    */
@@ -184,19 +185,16 @@ describe('utils package manifest', () => {
     expect(Object.keys(manifest.exports).sort((a, b) => a.localeCompare(b))).toEqual([
       '.',
       './archive',
-      './asset',
       './crawl',
       './eslint',
-      './fs',
       './git',
       './glob',
+      './io',
       './package.json',
       './path',
       './process',
-      './project',
       './recorded-calls',
       './reduce-outcomes',
-      './skill-test',
       './testing',
       './text',
       './yaml',

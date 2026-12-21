@@ -13,11 +13,11 @@ import { fsFaultOf } from '../../src/errors/errno-table.js';
 import { classifyFsFault, isFsFaultError } from '../../src/errors/fs-fault.js';
 import { suppressedFaultsOf } from '../../src/errors/suppressed-faults.js';
 import { isVatError, VatError } from '../../src/errors/vat-error.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { disposeTempDir, disposeTempDirAfterFailure, disposeTempDirSync, makeDirectoryUnder, replaceFile, TEMP_DIR_OUTSIDE_TMPDIR_CODE, withTempDir, writeFileUnder } from '../../src/io/fs/tree-change/files.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
-import { normalizedTmpdir } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
 import { PERMISSIONS_ENFORCED } from '../../src/testing/platform-gates.js';
-import { disposeTempDir, disposeTempDirAfterFailure, disposeTempDirSync, makeDirectoryUnder, replaceFile, TEMP_DIR_OUTSIDE_TMPDIR_CODE, withTempDir, writeFileUnder } from '../../src/tree-change/files.js';
 
 import { plant, present, readText, rejectionOf, residueIn, treeChangeSuite } from './tree-change-test-kit.js';
 

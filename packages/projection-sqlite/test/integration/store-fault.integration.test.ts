@@ -19,7 +19,8 @@ import { closeSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, writeS
 import { DatabaseSync } from 'node:sqlite';
 
 import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/resources';
-import { isVatError, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { RunDatabase } from '../../src/run-database.js';

@@ -16,8 +16,9 @@
 
 import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 
-import { isVatError, normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { MAX_DECODABLE_BYTES, TextTooLargeError } from '@vibe-agent-toolkit/utils/fs';
+import { isVatError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { MAX_DECODABLE_BYTES, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { TextTooLargeError } from '@vibe-agent-toolkit/utils/text';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { readContentWithKey } from '../../src/content-key.js';

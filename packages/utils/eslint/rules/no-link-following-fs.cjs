@@ -10,7 +10,7 @@
  * and offers the operator's NTLM credentials to that host before any answer comes
  * back. So the kernel may be asked to follow a link only once the chain to it has
  * been read by its text, hop by hop, and shown local — which the one guarded module
- * does (`@vibe-agent-toolkit/utils` `followedStatSync`, `followedKindSync`,
+ * does (`@vibe-agent-toolkit/utils/io` `followedStatSync`, `followedKindSync`,
  * `realpathNativeSync`, `pathPresent(path, { follow: within }, …)`). Three rounds of
  * hand sweeps for "the sites that resolve links" each missed sites; this rule is
  * the sweep.
@@ -53,7 +53,7 @@ module.exports = productSourceFsBan({
   message:
     '`{{name}}` follows a symbolic link with no walk of its chain first: on Windows a link to \\\\host\\share ' +
     'sends the operator\'s credentials to that host. Use followedStatSync / followedKindSync / ' +
-    'realpathNativeSync(path, within) or pathPresent(path, { follow: within }, …) from @vibe-agent-toolkit/utils.',
+    'realpathNativeSync(path, within) or pathPresent(path, { follow: within }, …) from @vibe-agent-toolkit/utils/io.',
   modules: new Set(['node:fs', 'fs', 'node:fs/promises', 'fs/promises']),
   banned: new Set(['stat', 'statSync', 'existsSync', 'realpath', 'realpathSync']),
   untyped: {

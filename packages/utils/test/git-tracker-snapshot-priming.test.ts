@@ -28,9 +28,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { gitTreeSnapshot, withGitSnapshotCache } from '../src/git-snapshot.js';
-import { GitTracker } from '../src/git-tracker.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../src/path-utils.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { gitTreeSnapshot, withGitSnapshotCache } from '../src/io/git/git-snapshot.js';
+import { GitTracker } from '../src/io/git/git-tracker.js';
+import { safePath } from '../src/path-core.js';
 import { gitExecutable } from '../src/testing/executables.js';
 
 /** A path that exists on disk but was created AFTER the snapshot was taken. */

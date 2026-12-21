@@ -7,7 +7,8 @@
  */
 
 
-import { copyTree, safePath, sideWithin, withFsFault, writeFileUnder } from '@vibe-agent-toolkit/utils';
+import { safePath, sideWithin, withFsFault } from '@vibe-agent-toolkit/utils';
+import { copyTree, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import { configNamedFileAbsent, readInputFile, requireInputPath } from '../../../utils/project-root-policy.js';

@@ -11,8 +11,8 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { GIT_NO_ANSWER_CODE, GIT_SNAPSHOT_UNREADABLE_CODE, gitSnapshotFailureOf } from '../../src/git-no-answer.js';
-import { gitTreeSnapshot, type GitSnapshotOutcome, unreadableSnapshotReason } from '../../src/git-snapshot.js';
-import { safePath } from '../../src/path-utils.js';
+import { gitTreeSnapshot, type GitSnapshotOutcome, unreadableSnapshotReason } from '../../src/io/git/git-snapshot.js';
+import { safePath } from '../../src/path-core.js';
 import { CANNOT_DENY_READS } from '../../src/testing/platform-gates.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 import { createGitRepo } from '../test-helpers.js';

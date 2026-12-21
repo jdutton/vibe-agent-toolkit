@@ -11,7 +11,8 @@
 import { mkdtempSync } from 'node:fs';
 import type * as NodeOs from 'node:os';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ExternalLinkValidator } from '../src/external-link-validator.js';

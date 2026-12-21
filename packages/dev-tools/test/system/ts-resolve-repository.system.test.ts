@@ -22,7 +22,7 @@
 import { mkdtempSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir, REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
 import { removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -31,7 +31,7 @@ import { REPO_ROOT, repositoryCacheDir } from '../check-port-differential.js';
 import { compareWithOracle, loadOracleTypeScript, oracleOf, relationOf, type Comparison, type RelationAnswer } from '../ts-resolve-oracle.js';
 
 /** The dump variable of the stored-reduce outcomes, which the built `vat` reads from its environment. */
-const OUTCOMES_ENV = 'VAT_REDUCE_OUTCOMES';
+const OUTCOMES_ENV = REDUCE_OUTCOMES_ENV;
 
 describe('the resolved import graph agrees with the compiler: this repository', () => {
   const subject: { comparison?: Comparison; warmComparison?: Comparison; cold?: RelationAnswer; warm?: RelationAnswer; memberUndeclaredRows?: number; dumps?: string } = {};

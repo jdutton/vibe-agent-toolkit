@@ -30,7 +30,8 @@
 
 import type { ChildProcess } from 'node:child_process';
 
-import type { TempDirOutcome } from '@vibe-agent-toolkit/utils';
+
+import { type TempDirOutcome } from '@vibe-agent-toolkit/utils/io';
 
 import { errorMessageOf } from '../../utils/command-refusal.js';
 

@@ -27,7 +27,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { applyTreePlan, followedKindSync, forEachInOrder, planTreeChanges, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, planTreeChanges, applyTreePlan } from '@vibe-agent-toolkit/utils/io';
 
 import {
   MANIFEST_FILENAME,

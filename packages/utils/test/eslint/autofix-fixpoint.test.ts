@@ -33,7 +33,7 @@ import {
   PATH_NAMESPACE_IMPORT,
   QUOTED_NODE_PATH,
   RULE,
-  SAFE_FS_MODULE,
+  SAFE_IO_MODULE,
   SAFE_IMPORT,
   SAFE_PATH_MODULE,
   SAFE_PROCESS_MODULE,
@@ -69,7 +69,7 @@ const MULTI_SITE_REWRITES: Array<[string, string, string, CallShape?]> = [
 const SUGGESTED_THEN_DEAD: Array<[string, string]> = [
   [
     RULE.realpath,
-    `${namedImport('realpathSync', NODE_FS)}\nimport { normalizePath } from '${SAFE_FS_MODULE}';\nexport const p = normalizePath('a', { within: 'a' });`,
+    `${namedImport('realpathSync', NODE_FS)}\nimport { normalizePath } from '${SAFE_IO_MODULE}';\nexport const p = normalizePath('a', { within: 'a' });`,
   ],
   [
     RULE.execSync,
@@ -345,7 +345,7 @@ describe('--fix removes the import binding it just orphaned', () => {
     [
       RULE.tmpdir,
       'node:os',
-      `import { normalizedTmpdir } from '${SAFE_FS_MODULE}';\nimport os from 'node:os';\nexport const x = normalizedTmpdir;`,
+      `import { normalizedTmpdir } from '${SAFE_IO_MODULE}';\nimport os from 'node:os';\nexport const x = normalizedTmpdir;`,
     ],
     [
       RULE.normalize,

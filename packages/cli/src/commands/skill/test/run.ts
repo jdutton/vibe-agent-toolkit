@@ -32,22 +32,8 @@ import {
 } from '@vibe-agent-toolkit/agent-skills';
 import type { ProjectConfig, SkillSourceDescriptor, TestConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, ExitCode, toFindings, type Gate, type RefusalCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  ASSET_REFERENCE_UNRESOLVED_CODE,
-  everywhere,
-  findProjectRoot,
-  followedKindSync,
-  forEachInOrder,
-  fsFaultOf,
-  issueLocation,
-  isVatError,
-  pathPresent,
-  prefixMessageOnce,
-  resolveAssetReference,
-  safePath,
-  toForwardSlash,
-  toForwardSlashAnyPlatform,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, fsFaultOf, issueLocation, isVatError, prefixMessageOnce, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, pathPresent, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { parseSourceSpec } from '../../../skill-resolution/classify.js';

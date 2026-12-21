@@ -7,7 +7,8 @@
 
 import { sep } from 'node:path';
 
-import { normalizedTmpdir, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

@@ -19,13 +19,8 @@
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 
-import {
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {

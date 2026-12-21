@@ -33,7 +33,8 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 
-import { everyInOrder, safePath, withTempDir, appendAll } from '@vibe-agent-toolkit/utils';
+import { everyInOrder, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { withTempDir } from '@vibe-agent-toolkit/utils/io';
 import { type NormalizeContext, normalizeCommandOutput } from '@vibe-agent-toolkit/utils/testing';
 
 import { currentHost, type ReportEnvelope } from '../../envelope/envelope.js';

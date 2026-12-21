@@ -4,8 +4,8 @@
  * Discovers and parses project configuration files with directory tree walk-up.
  */
 
-import { findConfigFile, type FsFaultContext, type FsSide, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { readTextContent, readTextContentSync } from '@vibe-agent-toolkit/utils/fs';
+import { type FsFaultContext, type FsSide, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { readTextContent, readTextContentSync, findConfigFile } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
 import { CONFIG_LOAD_CODE, parseConfigAllowingUnknownKeys } from './config-issues.js';

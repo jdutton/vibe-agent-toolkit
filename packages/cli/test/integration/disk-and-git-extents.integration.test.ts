@@ -8,7 +8,7 @@
  * from the extent its own kind stored.
  */
 
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runWithWorkCounters, soleProcessCounters } from '../helpers/work-counter-run.js';

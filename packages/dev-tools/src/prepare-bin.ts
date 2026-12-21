@@ -5,7 +5,8 @@
 
 import { chmodSync, existsSync } from 'node:fs';
 
-import { copyRegularFile, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { copyRegularFile } from '@vibe-agent-toolkit/utils/io';
 
 import { isEntrypoint } from './common.js';
 

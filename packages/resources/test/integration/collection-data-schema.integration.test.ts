@@ -12,7 +12,8 @@
  */
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, symlinkCapability, toForwardSlash, WORK_COUNTER_NAMES } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

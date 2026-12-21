@@ -34,7 +34,8 @@ import {
   resolveFindings,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowingSync, everywhere, findProjectRoot, followedKindSync, forEachInOrder, fsFaultOf, isLinkChainRefusedError, isPathAbsentError, issueLocation, isVatError, mapInOrder, normalizePath, PathEscapesRootError, pathPresent, relativeEscapesRoot, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, isVatError, mapInOrder, PathEscapesRootError, relativeEscapesRoot, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, pathPresent, normalizePath, findProjectRoot, direntKindFollowingSync, isLinkChainRefusedError } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { refusalCodeOf } from '../../../utils/command-refusal.js';

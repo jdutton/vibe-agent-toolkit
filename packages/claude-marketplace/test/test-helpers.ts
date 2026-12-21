@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 
 
 import { ParseCache, ParseDispatcher } from '@vibe-agent-toolkit/resources';
-import { applyTreePlan, type ApplyResult, copyTree, mkdirSyncReal, normalizedTmpdir, planTreeChanges, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, applyTreePlan, planTreeChanges, type ApplyResult, normalizedTmpdir, copyTree } from '@vibe-agent-toolkit/utils/io';
 import { type FaultFsSession, type FaultRule, installFaultFs, registerScratchTmpdir, type StatRewrite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 

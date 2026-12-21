@@ -20,7 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // changes without a rebuild. Every sibling behaviour test imports from `../src/`
 // for exactly this reason; only the barrel/subpath tests use the package name,
 // because the resolution IS what they assert.
-import { normalizedTmpdir, safePath } from '../src/path-utils.js';
+import { normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { safePath } from '../src/path-core.js';
 import { removeScratchDir } from '../src/testing/temp-dir.js';
 
 let scratch: string;

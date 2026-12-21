@@ -5,12 +5,12 @@
  */
 
 import { WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { VALIDATE_DEBUG_FACTS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import {
   debugFactsDirectory,
   validateDebugFacts,
-  VALIDATE_DEBUG_FACTS_ENV,
 } from '../src/commands/validate-debug-facts.js';
 
 /** A counter snapshot: every counter at `base`, with `overrides` on top. */

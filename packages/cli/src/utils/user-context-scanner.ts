@@ -6,8 +6,9 @@
 
 import { getClaudeUserPaths } from '@vibe-agent-toolkit/claude-marketplace';
 import { scan, type ScanResult } from '@vibe-agent-toolkit/discovery';
-import { requireFollowedStatSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { appendAll } from '@vibe-agent-toolkit/utils';
 import { rootListingRefusal, type DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
+import { requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Whether a scan root is there to scan. Absent is `false` (scanned and empty);

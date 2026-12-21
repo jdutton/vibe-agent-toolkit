@@ -13,14 +13,9 @@
  */
 
 import { parseEnvBoolean } from '@vibe-agent-toolkit/utils';
+import { CACHE_ENV, PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import { type ArmEnvironment, envNameSpelling } from './arm-env.js';
-
-/** vat's switch for every disk cache; only an explicit false vetoes. */
-const CACHE_ENV = 'VAT_CACHE';
-
-/** vat's projection-store selector; unset is on, empty is off. */
-const PROJECTION_STORE_ENV = 'VAT_PROJECTION_STORE';
 
 /** What a populating run must write — and, when false, must NOT write. */
 export interface PopulationExpectation {

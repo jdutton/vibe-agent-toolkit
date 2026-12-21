@@ -10,8 +10,8 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { normalizePath } from '@vibe-agent-toolkit/utils/fs';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizePath, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type * as NpxInstallModule from '../../src/harness/npx-install.js';

@@ -11,7 +11,7 @@ import type * as FsPromises from 'node:fs/promises';
 
 import type * as Resources from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 /** A read of one path: the shape both mocked reads are driven through. */

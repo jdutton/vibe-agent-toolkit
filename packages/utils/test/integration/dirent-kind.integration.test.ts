@@ -9,7 +9,8 @@ import { readdir } from 'node:fs/promises';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { direntKind, direntKindFollowing, direntKindFollowingSync } from '../../src/dirent-kind.js';
+import { direntKind } from '../../src/dirent-kind.js';
+import { direntKindFollowing, direntKindFollowingSync } from '../../src/io/fs/dirent-following.js';
 import { type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
 
 describe('dirent-kind', () => {

@@ -12,7 +12,8 @@
 import { homedir } from 'node:os';
 import { delimiter } from 'node:path';
 
-import { canonicalPath, normalizedTmpdir, relativeEscapesRoot, resolveSkillTarget, safePath, TEST_USER_STATE_UNDER, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, resolveSkillTarget, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, TEST_USER_STATE_UNDER, canonicalPath } from '@vibe-agent-toolkit/utils/io';
 import { expect, vi } from 'vitest';
 
 import { getClaudeUserPaths } from '../src/paths/claude-paths.js';

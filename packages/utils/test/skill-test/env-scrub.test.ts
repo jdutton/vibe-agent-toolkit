@@ -6,7 +6,7 @@ import {
   formatForwardedEnvLine,
   isProtectedName,
   protectedEnvNames,
-} from '../../src/skill-test/env-scrub.js';
+} from '../../src/io/process/skill-test/env-scrub.js';
 
 const HOME_DIR = '/home/u';
 const BASE = {

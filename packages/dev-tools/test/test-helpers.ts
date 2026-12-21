@@ -5,8 +5,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 
 export interface TestTempDirOptions {

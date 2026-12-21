@@ -2,8 +2,9 @@ import { rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { resolveAssetReference } from '../../src/asset-reference.js';
-import { mkdirSyncReal, safePath, toForwardSlash } from '../../src/path-utils.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { resolveAssetReference } from '../../src/io/resolve/asset-reference.js';
+import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 
 /**

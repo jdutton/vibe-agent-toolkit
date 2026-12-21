@@ -34,25 +34,7 @@ import {
   PROJECTION_STORE_READ_FAILED_CODE,
 } from '@vibe-agent-toolkit/resources';
 import { fsFaultRefusal, type RefusalCode } from '@vibe-agent-toolkit/schema';
-import {
-  ARCHIVE_ENTRY_UNREADABLE_CODE,
-  ARCHIVE_REFUSED_CODE,
-  ASSET_REFERENCE_UNREADABLE_CODE,
-  COPY_LINK_ESCAPES_SOURCE_CODE,
-  DIRECTORY_WALK_REVISITED_CODE,
-  FS_FAULT_CODE,
-  type FsFaultError,
-  isFsFaultError,
-  isVatError,
-  RAG_DATABASE_UNREADABLE_CODE,
-  RAG_INDEX_EMPTY_CODE,
-  TREE_DEST_HOLDS_SOURCE_CODE,
-  TREE_DEST_NOT_OWNED_CODE,
-  TREE_DEST_OCCUPIED_CODE,
-  TREE_ROLLBACK_INCOMPLETE_CODE,
-  TREE_SOURCE_HOLDS_DEST_CODE,
-  VatError,
-} from '@vibe-agent-toolkit/utils';
+import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, FS_FAULT_CODE, type FsFaultError, isFsFaultError, isVatError, RAG_DATABASE_UNREADABLE_CODE, RAG_INDEX_EMPTY_CODE, VatError } from '@vibe-agent-toolkit/utils';
 import {
   GIT_FAILED_CODE,
   GIT_NO_ANSWER_CODE,
@@ -63,6 +45,7 @@ import {
   GitObjectMissingError,
   GitObjectReadError,
 } from '@vibe-agent-toolkit/utils/git';
+import { TREE_DEST_OCCUPIED_CODE, COPY_LINK_ESCAPES_SOURCE_CODE, ASSET_REFERENCE_UNREADABLE_CODE, TREE_ROLLBACK_INCOMPLETE_CODE, TREE_DEST_NOT_OWNED_CODE, TREE_SOURCE_HOLDS_DEST_CODE, DIRECTORY_WALK_REVISITED_CODE, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { YAML_EDIT_INPUT_REFUSED_CODE } from '@vibe-agent-toolkit/utils/yaml';
 
 import { PLUGIN_SYMLINK_REFUSED_CODE } from './command-error-codes.js';

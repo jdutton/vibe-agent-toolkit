@@ -11,10 +11,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
 import { suppressedFaultsOf } from '../../src/errors/suppressed-faults.js';
 import { isVatError } from '../../src/errors/vat-error.js';
+import { planTreeChanges } from '../../src/io/fs/tree-change/plan.js';
+import { TREE_ROLLBACK_INCOMPLETE_CODE } from '../../src/io/fs/tree-change/rollback-error.js';
 import { safePath } from '../../src/path-core.js';
 import { snapshotTree } from '../../src/testing/tree-snapshot.js';
-import { planTreeChanges } from '../../src/tree-change/plan.js';
-import { TREE_ROLLBACK_INCOMPLETE_CODE } from '../../src/tree-change/rollback-error.js';
 
 import { expectUnchanged, plant, replaceWith, residueIn, treeChangeSuite } from './tree-change-test-kit.js';
 

@@ -2,17 +2,8 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import {
-  ASSET_REFERENCE_UNRESOLVED_CODE,
-  everywhere,
-  followedKindSync,
-  isUnderRoot,
-  pathPresent,
-  resolveAssetReference,
-  safePath,
-  VatError,
-  withFsFaultSync,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { pathPresent, followedKindSync, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, isUnderRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from '../content-hash.js';
 import { stageDirInto } from '../stage.js';

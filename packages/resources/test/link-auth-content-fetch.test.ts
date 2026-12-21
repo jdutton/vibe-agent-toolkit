@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 
-import { direntKindFollowingSync, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

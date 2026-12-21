@@ -2,7 +2,8 @@ import { readdir } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 import type { MarketplaceInventory, PluginInventory } from '@vibe-agent-toolkit/agent-skills';
-import { direntKindFollowing, direntKindFollowingSync, forEachInOrder, isTreeChangeResidue, safePath } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { isTreeChangeResidue, direntKindFollowing, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 import { buildClaudeUserPaths, getClaudeUserPaths } from '../paths/claude-paths.js';

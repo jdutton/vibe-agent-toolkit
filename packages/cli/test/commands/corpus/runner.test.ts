@@ -1,8 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { countBySeverity, resultStatus, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, normalizedTmpdir, recordSuppressedFault, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import type * as Utils from '@vibe-agent-toolkit/utils';
+import { recordSuppressedFault, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 import * as yaml from 'yaml';
 
@@ -29,7 +30,7 @@ vi.mock('../../../src/commands/audit.js', async (importOriginal) => {
 
 /** The local-source probe, replaced only where a test makes it throw; every other call runs the real one. */
 const { pathPresent } = vi.hoisted(() => ({ pathPresent: vi.fn() }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<typeof Utils>();
   pathPresent.mockImplementation(actual.pathPresent);
   return { ...actual, pathPresent };

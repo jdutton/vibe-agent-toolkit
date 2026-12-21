@@ -10,8 +10,9 @@
 
 import { mkdir, readFile } from 'node:fs/promises';
 
-import { everywhere, type FsSide, pathPresent, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { everywhere, type FsSide, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';

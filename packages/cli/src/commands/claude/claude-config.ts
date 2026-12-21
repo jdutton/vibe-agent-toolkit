@@ -5,7 +5,7 @@
 import { dirname } from 'node:path';
 
 import type { ClaudeConfig, ProjectConfig } from '@vibe-agent-toolkit/resources';
-import { findConfigFile } from '@vibe-agent-toolkit/utils';
+import { findConfigFile } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../utils/command-refusal.js';
 import { loadConfig } from '../../utils/config-loader.js';

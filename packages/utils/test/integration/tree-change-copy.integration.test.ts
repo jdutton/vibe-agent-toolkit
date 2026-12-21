@@ -10,16 +10,16 @@ import fs from 'node:fs/promises';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fsBoundary } from '../../src/errors/fs-boundary.js';
 import { FS_FAULT_CODE, isFsFaultError } from '../../src/errors/fs-fault.js';
+import { fsBoundary } from '../../src/io/fs/fs-boundary.js';
+import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { copyRegularFile, copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
+import { CopyLinkEscapesSourceError } from '../../src/io/fs/tree-change/followed-walk.js';
+import { proveTreeReadable, readRegularFile } from '../../src/io/fs/tree-change/readable-tree.js';
 import { relativeEscapesRoot, safePath } from '../../src/path-core.js';
-import { createSymlinkAsync, symlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import { PERMISSIONS_ENFORCED } from '../../src/testing/platform-gates.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
-import { copyRegularFile, copyTree } from '../../src/tree-change/copy-tree.js';
-import { CopyLinkEscapesSourceError } from '../../src/tree-change/followed-walk.js';
-import { proveTreeReadable, readRegularFile } from '../../src/tree-change/readable-tree.js';
 import { setupNestedDirectory } from '../test-helpers.js';
 
 const scratch = tempDirTracker('tree-change-copy-');

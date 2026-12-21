@@ -379,7 +379,7 @@ The rule is the target, not the state. Measured cold import cost on this Mac, th
 | `handlebars` | 28 / 28 / 26 |
 | `ajv` | 15 |
 | **`parse5`** | **9 / 10 / 10** |
-| `utils` `./project` subpath | 19 / 18 / 13 |
+| `utils` `./project` subpath (folded into `./io`) | 19 / 18 / 13 |
 
 Two things follow, and neither is comfortable:
 
@@ -387,7 +387,7 @@ Two things follow, and neither is comfortable:
   those numbers were taken it pulled `handlebars`, `yaml`, `@vibe-validate/git`, `which`, `picomatch`
   and `ignore`; the last row shows what a pure subpath cost by comparison, ~10× less. **It now pulls
   none of them** — every domain carrying a dependency moved to a subpath (`./crawl`, `./git`,
-  `./process`, `./skill-test`, `./yaml`), `handlebars` left the package altogether with
+  `./process`, `./yaml`), `handlebars` left the package altogether with
   `renderHandlebarsTemplate` moving to its one caller in `resources`, and
   `subpath-purity.test.ts` asserts the
   barrel's third-party set is `[]` by equality. ⚠️ The 93/153/169 ms row is therefore a

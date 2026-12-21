@@ -14,7 +14,7 @@
  * pack over 4,670 files reported 4,719 such sites.
  */
 export const SAFE_PATH_MODULE = '@vibe-agent-toolkit/utils/path';
-export const SAFE_FS_MODULE = '@vibe-agent-toolkit/utils/fs';
+export const SAFE_IO_MODULE = '@vibe-agent-toolkit/utils/io';
 export const SAFE_PROCESS_MODULE = '@vibe-agent-toolkit/utils/process';
 export const BARREL = '@vibe-agent-toolkit/utils';
 export const SAFE_IMPORT = `import { safePath } from '${SAFE_PATH_MODULE}';`;
@@ -30,9 +30,9 @@ export const QUOTED_NODE_PATH = "'node:path'";
 export const NODE_CHILD_PROCESS = 'node:child_process';
 
 export const PATH_CORE_IMPL = 'packages/utils/src/path-core.ts';
-export const PATH_UTILS_IMPL = 'packages/utils/src/path-utils.ts';
+export const PATH_UTILS_IMPL = 'packages/utils/src/io/fs/path-io.ts';
 export const PATH_UTILS_SPEC = 'packages/utils/test/path-utils.test.ts';
-export const SAFE_EXEC_IMPL = 'packages/utils/src/safe-exec.ts';
+export const SAFE_EXEC_IMPL = 'packages/utils/src/io/process/safe-exec.ts';
 
 /** The exempt-file list VAT itself passes for `no-raw-node-path`. */
 export const PATH_EXEMPT_OPTIONS = [{ exemptFiles: [PATH_CORE_IMPL, PATH_UTILS_IMPL, PATH_UTILS_SPEC] }];

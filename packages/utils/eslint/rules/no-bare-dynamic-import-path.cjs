@@ -6,7 +6,7 @@
  * URL. Observed bug: `await import('D:\\a\\repo\\config.js')` throws.
  *
  * Fix: `await import(pathToFileURL(p).href)` from `node:url`, or
- * `await dynamicImportPath(p)` from `@vibe-agent-toolkit/utils/fs`.
+ * `await dynamicImportPath(p)` from `@vibe-agent-toolkit/utils/io`.
  *
  * Heuristic (intentionally narrow — some false positives are preferable to
  * false negatives for a shift-left lint rule, but the user can suppress per line):
@@ -26,7 +26,7 @@
 'use strict';
 
 const {
-  SAFE_FS_MODULE,
+  SAFE_IO_MODULE,
   SAFE_MODULE_ONLY_SCHEMA,
   resolveSafeModule,
 } = require('./safe-import.cjs');
@@ -117,7 +117,7 @@ module.exports = {
       category: 'URLs and dynamic imports',
       bans: '`await import(absolutePath)`',
       useInstead: '`dynamicImportPath()` / `pathToFileURL(p).href`',
-      subpath: '/fs',
+      subpath: '/io',
       recommended: true,
       recommendedSeverity: 'error',
     },
@@ -137,7 +137,7 @@ module.exports = {
           context.report({
             node,
             messageId: 'useFileUrl',
-            data: { safeModule: resolveSafeModule(context, SAFE_FS_MODULE) },
+            data: { safeModule: resolveSafeModule(context, SAFE_IO_MODULE) },
           });
         }
       },

@@ -7,11 +7,12 @@
 import type { SpawnSyncReturns } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { safePath, toForwardSlash, WORK_COUNTERS_ENV, type WorkCounter, type WorkCounterDump, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV, VALIDATE_DEBUG_FACTS_ENV, VAT_CACHE_DIR_ENV, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { expect } from 'vitest';
 
-import { VALIDATE_DEBUG_FACTS_ENV, type ValidateDebugFacts } from '../../src/commands/validate-debug-facts.js';
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
+import { type ValidateDebugFacts } from '../../src/commands/validate-debug-facts.js';
+import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { executeCli } from '../system/test-common.js';
 import { preload } from '../system/test-helpers/checks-phase.js';
 

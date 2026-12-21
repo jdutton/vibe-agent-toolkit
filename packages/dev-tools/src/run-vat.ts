@@ -23,7 +23,8 @@
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-import { normalizedTmpdir, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { VAT_CACHE_DIR_ENV, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import { isEntrypoint, PROJECT_ROOT } from './common.js';
 

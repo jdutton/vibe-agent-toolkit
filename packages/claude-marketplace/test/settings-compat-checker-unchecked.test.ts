@@ -23,7 +23,8 @@
 
 import * as fs from 'node:fs/promises';
 
-import { safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { refuseAsyncFs , CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

@@ -8,7 +8,7 @@
  */
 
 import type * as AgentSkills from '@vibe-agent-toolkit/agent-skills';
-import type * as Utils from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fakes = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ vi.mock('@vibe-agent-toolkit/agent-skills', async (importOriginal) => ({
     throw new Error('clone failed');
   },
 }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => ({
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({
   ...(await importOriginal<typeof Utils>()),
   disposeTempDirAfterFailure: fakes.afterFailure,
 }));

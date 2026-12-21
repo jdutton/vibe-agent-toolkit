@@ -9,8 +9,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { gitLinksCheckedOutAsFiles } from '../../src/git-index-links.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../../src/path-utils.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { gitLinksCheckedOutAsFiles } from '../../src/io/git/git-index-links.js';
+import { safePath } from '../../src/path-core.js';
 
 import { git } from './git-test-kit.js';
 

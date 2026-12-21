@@ -48,7 +48,8 @@ import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowingSync, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import semver from 'semver';
 

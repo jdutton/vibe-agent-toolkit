@@ -16,8 +16,9 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync } from 'node:fs';
 
-import { copyTree, fsFaultOf, isPathAbsentError, isTreeChangeResidue, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
+import { isTreeChangeResidue, copyTree, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import type { PreparationGit, TreeOrigin } from './arm-git.js';
 import { runGit } from './git-state.js';

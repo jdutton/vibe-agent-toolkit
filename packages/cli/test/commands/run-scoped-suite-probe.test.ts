@@ -38,8 +38,9 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Forward-slash suite path → how many times the run asked the filesystem about it. */
@@ -52,12 +53,12 @@ const { probeCounts } = vi.hoisted(() => ({ probeCounts: new Map<string, number>
  */
 const EVALS_SUBPATH = 'evals/evals.json';
 
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const real = await importOriginal<typeof Utils>();
   return {
     ...real,
     pathPresent(...args: Parameters<typeof Utils.pathPresent>): boolean {
-      const probed = real.toForwardSlash(String(args[0]));
+      const probed = toForwardSlash(String(args[0]));
       if (probed.endsWith(EVALS_SUBPATH)) probeCounts.set(probed, (probeCounts.get(probed) ?? 0) + 1);
       return real.pathPresent(...args);
     },

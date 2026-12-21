@@ -40,15 +40,9 @@ import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import {
-  direntKindFollowingSync,
-  forEachInOrder,
-  isPathAbsentError,
-  safePath,
-  toForwardSlash,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, isPathAbsentError, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { isEntrypoint } from './common.js';
 import {

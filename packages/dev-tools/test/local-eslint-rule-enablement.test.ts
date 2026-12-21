@@ -55,8 +55,8 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
 import localRules from '@vibe-agent-toolkit/utils/eslint';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { toForwardSlash } from '@vibe-agent-toolkit/utils/path';
 import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, inject, it } from 'vitest';
@@ -94,7 +94,7 @@ const PROBE_FILES: Readonly<Record<string, string>> = {
   // Scoped to the subject modules; the first of the two it names (`tsconfig-subject.ts`) is the probe.
   'sole-recording-handle': 'packages/resources/src/projection/tsconfig-subject.ts',
   // Deliberately scoped to the skill-test staging code, so it needs its own.
-  'no-unsafe-root-join': 'packages/utils/src/skill-test/spawn-claude.ts',
+  'no-unsafe-root-join': 'packages/utils/src/io/process/skill-test/spawn-claude.ts',
   'require-justified-skip': REPO_WIDE_PROBE,
   // The two test-tier ratchets are declared in the repo-wide block too; a unit
   // spec file is the surface they govern.

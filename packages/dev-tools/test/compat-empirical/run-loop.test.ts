@@ -14,7 +14,8 @@
 
 import { mkdtempSync } from 'node:fs';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 
 import type { StagedSkill } from '../../src/compat-empirical/corpus/fetch-sources.js';

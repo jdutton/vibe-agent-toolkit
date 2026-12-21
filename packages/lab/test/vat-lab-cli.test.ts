@@ -18,7 +18,8 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { InvalidArgumentError, type Option } from 'commander';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 

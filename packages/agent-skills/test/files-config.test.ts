@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import type { SymlinkCapability } from '@vibe-agent-toolkit/utils';
-import { createSymlink, FS_FAULT_CODE, mkdirSyncReal, normalizedTmpdir, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, installFaultFs, refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 

@@ -4,7 +4,8 @@
  * run too), and the file is written once at process exit, so a command that refuses still leaves it.
  */
 
-import { ensureTimingDirectory, normalizeTimingDirectory, REDUCE_OUTCOMES_ENV, writeTimingDump } from '@vibe-agent-toolkit/utils';
+
+import { normalizeTimingDirectory, ensureTimingDirectory, writeTimingDump, REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import type { ReduceOutcomesDump } from '../schemas/reduce-outcomes.js';
 

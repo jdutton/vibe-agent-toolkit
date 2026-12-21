@@ -22,7 +22,8 @@
  * wrote would vanish from the proof while every arm still saw it.
  */
 
-import { everywhere, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { armDirectories, armPlacementRefusal, PREPARED_CLONE_NAME, prepareArmDirectories } from './arm-dirs.js';
 import { type PreparationGit, preparationGit } from './arm-git.js';

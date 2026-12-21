@@ -18,7 +18,7 @@
  *
  * The sweep behind this rule verified sinks — a delete, a copy, an uninstall —
  * guarded by exactly these tests. The answer is one helper that asks the
- * filesystem: `isUnderRoot(root, candidate)` from `@vibe-agent-toolkit/utils`,
+ * filesystem: `isUnderRoot(root, candidate)` from `@vibe-agent-toolkit/utils/io`,
  * realpath-based, and honest about a candidate that does not exist yet.
  *
  * ## Scope
@@ -139,7 +139,7 @@ module.exports = {
         'A `..` string test is not a containment check: it misses a symlink that points outside, ' +
         'refuses a name that merely starts with two dots, and is blind to a Windows drive letter ' +
         'or UNC prefix. Ask the filesystem: isUnderRoot(root, candidate) from ' +
-        '@vibe-agent-toolkit/utils.',
+        '@vibe-agent-toolkit/utils/io.',
     },
   },
 

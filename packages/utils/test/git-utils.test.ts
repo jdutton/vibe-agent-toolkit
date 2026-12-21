@@ -6,8 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { GitRunResult } from '../src/git-run.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../src/path-utils.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
+import type { GitRunResult } from '../src/io/git/git-run.js';
+import { safePath } from '../src/path-core.js';
 
 /**
  * The seam is `runGit`, not `spawnSync`.
@@ -20,13 +21,13 @@ import { mkdirSyncReal, normalizedTmpdir, safePath } from '../src/path-utils.js'
  * anyway: what these tests pin is this module's ancestor-walk logic and its
  * short-circuit, not how a child process gets started.
  */
-vi.mock('../src/git-run.js', () => ({
+vi.mock('../src/io/git/git-run.js', () => ({
   runGit: vi.fn(),
 }));
 
 // Import after mocks are set up
-const { runGit } = await import('../src/git-run.js');
-const { isGitIgnored } = await import('../src/git-utils.js');
+const { runGit } = await import('../src/io/git/git-run.js');
+const { isGitIgnored } = await import('../src/io/git/git-utils.js');
 
 /** Helper to build a {@link GitRunResult} from an exit status. */
 function makeRunResult(status: number, stdout = ''): GitRunResult {
@@ -190,8 +191,8 @@ describe('isGitIgnored', () => {
 // the code under test in after the `vi.mock` factories above are registered.
 // `gitFindRoot` touches neither mock — it is pure `existsSync` — but sharing one
 // module instance with `isGitIgnored` matters: they share the memo.
-const { gitFindRoot } = await import('../src/git-utils.js');
-const { resetProjectRootCaches } = await import('../src/project-utils.js');
+const { gitFindRoot } = await import('../src/io/git/git-utils.js');
+const { resetProjectRootCaches } = await import('../src/io/fs/project-utils.js');
 
 /** Fixture roots created by the memoization suite, torn down together. */
 const memoFixtures: string[] = [];

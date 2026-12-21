@@ -5,7 +5,8 @@
  * the run with the detector's message — beside a control that passes, so a run that fails for any
  * other reason cannot pass for the detector firing.
  */
-import { safePath, resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { safeExecResult } from '../../src/common.js';

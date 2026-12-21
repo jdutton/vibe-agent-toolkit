@@ -38,11 +38,12 @@
 import { writeFileSync } from 'node:fs';
 
 import { type PopulationCache } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 // Type-only, purely so the mock factory can spread the real module without an
 // inline `typeof import()` annotation, which this repo's lint forbids.
 import type * as UtilsGitModule from '@vibe-agent-toolkit/utils/git';
+import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { backend, captureStderr, isolateProjectionStoreTests } from '../projection-store-test-doubles.js';
@@ -83,10 +84,8 @@ vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
 });
 
 const {
-  CACHE_ENV,
   nodeSqliteFloorFailure,
   openPopulationCache,
-  PROJECTION_STORE_ENV,
   PROJECTION_STORE_OFF,
   PROJECTION_STORE_SQLITE,
   projectionStoreSelected,

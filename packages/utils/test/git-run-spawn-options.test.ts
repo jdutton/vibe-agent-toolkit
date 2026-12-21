@@ -12,7 +12,7 @@ import { constants } from 'node:buffer';
 import { executeGitCommand } from '@vibe-validate/git';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { runGit, runGitBytes } from '../src/git-run.js';
+import { runGit, runGitBytes } from '../src/io/git/git-run.js';
 
 vi.mock('@vibe-validate/git', () => ({
   executeGitCommand: vi.fn(() => ({ success: true, exitCode: 0, stdout: '', stderr: '' })),

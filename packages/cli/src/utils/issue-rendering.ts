@@ -23,7 +23,8 @@ import {
   type SeverityCounts,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { TREE_CLEANUP_INCOMPLETE_CODE, appendAll } from '@vibe-agent-toolkit/utils';
+import { appendAll } from '@vibe-agent-toolkit/utils';
+import { TREE_CLEANUP_INCOMPLETE_CODE } from '@vibe-agent-toolkit/utils/io';
 
 import { formatIssueAnchor, formatIssuePosition } from './issue-anchor.js';
 

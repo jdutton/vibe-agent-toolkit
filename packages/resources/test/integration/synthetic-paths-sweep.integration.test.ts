@@ -43,7 +43,8 @@ import { randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { compareCodeUnits, mkdirSyncReal, normalizedTmpdir, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { isBelowWithoutTypeScript, joinedKeepingClimbs, joinedWithoutTypeScript, leavesRootWithoutTypeScript, parentDirectoryWithoutTypeScript, rootEdgeOf, SYNTHETIC_ROOT, syntheticPathsOf, type SyntheticPaths, type TsPathFunctions } from '../../src/projection/synthetic-root.js';

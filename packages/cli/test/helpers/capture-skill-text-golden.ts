@@ -28,7 +28,7 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable, resolveExecutable } from '@vibe-agent-toolkit/utils/testing';
 
 import { captureSkillTextGolden, type SkillsLane, type SkillsLaneRun } from './skill-text-golden-capture.js';

@@ -10,7 +10,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
-import { followedKindSync, requireFollowedStatSync, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { requireFollowedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 // ---------------------------------------------------------------------------

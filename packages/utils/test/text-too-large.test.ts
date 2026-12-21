@@ -12,8 +12,8 @@ import { constants } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 
 import { isVatError } from '../src/errors/vat-error.js';
+import { exceedsDecodableLength, MAX_DECODABLE_BYTES } from '../src/io/fs/text-file.js';
 import { TextTooLargeError } from '../src/text-content.js';
-import { exceedsDecodableLength, MAX_DECODABLE_BYTES } from '../src/text-file.js';
 
 describe('exceedsDecodableLength', () => {
   it('is the engine\'s own string-length limit, not a chosen number', () => {

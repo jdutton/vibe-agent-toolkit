@@ -14,7 +14,7 @@ import { chmodSync, rmSync, truncateSync } from 'node:fs';
 
 import { DEFAULT_PARSE_LIMITS, ParseLimitError, parseRefusal } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { MAX_DECODABLE_BYTES } from '@vibe-agent-toolkit/utils/fs';
+import { MAX_DECODABLE_BYTES } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

@@ -9,7 +9,7 @@
  *
  * Its own file because the mock is module-wide.
  */
-import type * as VatUtils from '@vibe-agent-toolkit/utils';
+import type * as VatUtils from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSchemaLoadError, loadSchema } from '../src/schema-loader.js';
@@ -18,7 +18,7 @@ import { setupTempDirTestSuite, STRICT, titleRefSchema, writeSchemaFiles } from 
 
 const seam = vi.hoisted(() => ({ answer: undefined as string | undefined, realpathAsked: [] as string[] }));
 
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<typeof VatUtils>();
   const resolveAssetReference: typeof actual.resolveAssetReference = (specifier, baseDir) =>
     seam.answer !== undefined && specifier.startsWith('@share/') ? seam.answer : actual.resolveAssetReference(specifier, baseDir);

@@ -81,16 +81,8 @@
  * VAT calls broken in one command and fine in the other.
  */
 
-import {
-  type AbsenceCause,
-  DirectorySpellingIndex,
-  type FsLookupCache,
-  type PathSpelling,
-  safePath,
-  toForwardSlash,
-  transientRefusalClause,
-  type VerifiedPrefix,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { type PathSpelling, type VerifiedPrefix, type AbsenceCause, DirectorySpellingIndex, transientRefusalClause, type FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 
 import type { ResourceLink } from '../types.js';
 import { isWithinProject, resolveLocalHref, splitHrefAnchor } from '../utils.js';

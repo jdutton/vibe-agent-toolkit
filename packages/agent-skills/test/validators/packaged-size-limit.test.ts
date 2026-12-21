@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 
 import { applyAllowFilter, CODE_REGISTRY } from '@vibe-agent-toolkit/schema';
-import { createSymlink, safePath, symlinkCapability, type SymlinkCapability } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir, symlinkCapability, createSymlink, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {

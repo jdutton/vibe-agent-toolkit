@@ -16,7 +16,8 @@
  * unmeasured run before it.
  */
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
 import { buildArmEnv } from '../../harness/arm-env.js';

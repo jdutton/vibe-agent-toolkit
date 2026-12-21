@@ -3,8 +3,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 // `safePath`, which has no `dirname` because it never needed one.
 import { dirname } from 'node:path';
 
-import { compareCodeUnits, createSymlink, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { computeContentKey } from '../src/content-key.js';

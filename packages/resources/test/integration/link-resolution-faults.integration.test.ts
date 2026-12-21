@@ -18,7 +18,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { createSymlink, FS_FAULT_CODE, FsLookupCache, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, FsLookupCache, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

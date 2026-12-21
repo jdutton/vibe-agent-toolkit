@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 import { BLOB_PARSE_FAILED, describeBlobRefusals } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
-import { normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { ReportEnvelope } from '../../src/envelope/envelope.js';

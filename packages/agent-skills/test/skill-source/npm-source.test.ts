@@ -1,6 +1,7 @@
 import { statSync, writeFileSync } from 'node:fs';
 
-import { ASSET_REFERENCE_UNRESOLVED_CODE, mkdirSyncReal, normalizePath, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { ASSET_REFERENCE_UNRESOLVED_CODE, normalizePath, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {

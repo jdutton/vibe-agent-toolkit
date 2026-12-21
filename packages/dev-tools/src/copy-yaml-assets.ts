@@ -15,7 +15,8 @@
 
 import { readdirSync, statSync } from 'node:fs';
 
-import { copyRegularFile, forEachInOrder, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { copyRegularFile, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 const pkgRoot = process.cwd();
 const srcDir = safePath.join(pkgRoot, 'src');

@@ -12,8 +12,9 @@
 
 import { createHash } from 'node:crypto';
 
-import { fileContentHash, isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectorySync } from '@vibe-agent-toolkit/utils/crawl';
+import { fileContentHash } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Separates the fields of one manifest record from the next.

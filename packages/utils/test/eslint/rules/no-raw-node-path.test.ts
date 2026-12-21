@@ -284,9 +284,9 @@ function pathFunctionRuleCases(fn: WrappedPathFunction): RuleCases {
         errors,
       },
       // DECOY basenames — same file name, different directory. MUST still fire.
-      decoy('tools/hooks/path-utils.ts'),
+      decoy('tools/hooks/path-io.ts'),
       decoy('packages/other/src/path-core.ts'),
-      decoy('packages/cli/src/my-path-utils.ts'),
+      decoy('packages/cli/src/my-path-io.ts'),
       // UNCONFIGURED: the paths that used to be hardcoded into the rule are
       // exempt only because the config above named them. With no options they
       // are ordinary files and MUST fire — otherwise publishing this pack would

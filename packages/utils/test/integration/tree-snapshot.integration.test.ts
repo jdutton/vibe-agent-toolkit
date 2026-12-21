@@ -8,8 +8,9 @@ import { createServer } from 'node:net';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { mkdirSyncReal, safePath } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { safePath } from '../../src/path-core.js';
 import { PERMISSIONS_ENFORCED } from '../../src/testing/platform-gates.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
 import { diffSnapshots, snapshotTree, subtree } from '../../src/testing/tree-snapshot.js';

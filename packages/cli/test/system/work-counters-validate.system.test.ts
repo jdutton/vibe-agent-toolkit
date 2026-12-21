@@ -37,8 +37,9 @@
 import { writeFileSync } from 'node:fs';
 
 import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, toForwardSlash, type WorkCounter } from '@vibe-agent-toolkit/utils';
-import { createSymlink, parseLookupsIn, symlinkCapability } from '@vibe-agent-toolkit/utils/testing';
+import { toForwardSlash, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
+import { parseLookupsIn } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import {

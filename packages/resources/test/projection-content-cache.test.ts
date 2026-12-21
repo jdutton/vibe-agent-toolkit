@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 
-import { normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { MAX_DECODABLE_BYTES, mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { MAX_DECODABLE_BYTES, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { readContentWithKey } from '../src/content-key.js';

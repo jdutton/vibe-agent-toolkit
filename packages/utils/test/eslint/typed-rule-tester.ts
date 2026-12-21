@@ -16,8 +16,8 @@ import * as tsParser from '@typescript-eslint/parser';
 import { RuleTester } from 'eslint';
 import { expect } from 'vitest';
 
-import { resolveFromImportMeta } from '../../src/fs.js';
-import { safePath } from '../../src/path-utils.js';
+import { resolveFromImportMeta } from '../../src/io.js';
+import { safePath } from '../../src/path-core.js';
 
 import { loadLocalRule, type RuleCases } from './rule-tester.js';
 

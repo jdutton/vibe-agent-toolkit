@@ -7,7 +7,8 @@ import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, normalizedTmpdir, normalizePath, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizePath, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';

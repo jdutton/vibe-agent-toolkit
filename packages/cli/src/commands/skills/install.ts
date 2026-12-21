@@ -26,27 +26,8 @@
 
 import { validateSkill } from '@vibe-agent-toolkit/agent-skills';
 import { buildReport, toFindings, withDurationMs, type Finding, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  applyTreePlan,
-  direntKindFollowingSync,
-  everywhere,
-  type FsBoundary,
-  fsBoundary,
-  type FsSide,
-  isSingleFsSegment,
-  isTreeChangeResidue,
-  mapConcurrentFailingInOrder,
-  planTreeChanges,
-  resolveSkillTarget,
-  safePath,
-  SKILL_SCOPE_NAMES,
-  SKILL_TARGET_NAMES,
-  type SkillScope,
-  type SkillTarget,
-  toForwardSlash,
-  type TreePlan,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, type FsSide, isSingleFsSegment, mapConcurrentFailingInOrder, resolveSkillTarget, safePath, SKILL_SCOPE_NAMES, SKILL_TARGET_NAMES, type SkillScope, type SkillTarget, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { planTreeChanges, isTreeChangeResidue, type TreePlan, type FsBoundary, direntKindFollowingSync, applyTreePlan, fsBoundary } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';

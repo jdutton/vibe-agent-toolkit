@@ -1,4 +1,5 @@
-import { resolveAssetReference } from '@vibe-agent-toolkit/utils';
+
+import { resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from '../content-hash.js';
 import { stageDirInto } from '../stage.js';

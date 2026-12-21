@@ -3,7 +3,8 @@ import { win32 } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { ASSET_REFERENCE_UNREADABLE_CODE, ASSET_REFERENCE_UNRESOLVED_CODE, isAbsoluteAnyPlatform, isVatError, mkdirSyncReal, NON_ABSOLUTE_ANY_PLATFORM_RE, NON_BARE_SPECIFIER_RE, normalizedTmpdir, resolveAssetReference, safePath, toForwardSlash } from '../src/index.js';
+import { isAbsoluteAnyPlatform, isVatError, safePath, toForwardSlash } from '../src/index.js';
+import { ASSET_REFERENCE_UNREADABLE_CODE, ASSET_REFERENCE_UNRESOLVED_CODE, mkdirSyncReal, NON_ABSOLUTE_ANY_PLATFORM_RE, NON_BARE_SPECIFIER_RE, normalizedTmpdir, resolveAssetReference } from '../src/io.js';
 
 const REPO_ROOT = safePath.resolve(import.meta.dirname, '..', '..', '..');
 const PACKAGE_JSON = 'package.json';

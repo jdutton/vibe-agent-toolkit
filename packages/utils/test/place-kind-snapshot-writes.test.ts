@@ -9,18 +9,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { zipOfEntries } from '../src/archive/zip-reader.js';
 import { extractArchive } from '../src/archive.js';
 import { isVatError } from '../src/errors/vat-error.js';
-import { WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE } from '../src/index.js';
-import { withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/link-following.js';
+import { zipOfEntries } from '../src/io/archive/zip-reader.js';
+import { withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/io/fs/link-following.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { applyTreePlan } from '../src/io/fs/tree-change/apply.js';
+import { copyRegularFile, copyTree } from '../src/io/fs/tree-change/copy-tree.js';
+import { makeDirectoryUnder, openFileUnder, removeEntry, renameFileAtomic, replaceFile, writeFileUnder } from '../src/io/fs/tree-change/files.js';
+import { planTreeChanges } from '../src/io/fs/tree-change/plan.js';
+import { WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE } from '../src/io.js';
 import { safePath } from '../src/path-core.js';
-import { mkdirSyncReal } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
-import { applyTreePlan } from '../src/tree-change/apply.js';
-import { copyRegularFile, copyTree } from '../src/tree-change/copy-tree.js';
-import { makeDirectoryUnder, openFileUnder, removeEntry, renameFileAtomic, replaceFile, writeFileUnder } from '../src/tree-change/files.js';
-import { planTreeChanges } from '../src/tree-change/plan.js';
 
 import { useCanonicalTempRoot } from './test-helpers.js';
 

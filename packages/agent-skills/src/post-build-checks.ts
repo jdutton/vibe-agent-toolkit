@@ -11,19 +11,8 @@ import { dirname } from 'node:path';
 
 import { parseFileCached, type ParseRoute, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  appendAll,
-  direntKindFollowingSync,
-  FollowedWalk,
-  followedKindSync,
-  forEachInOrder,
-  type FsFaultContext,
-  mapConcurrentFailingInOrder,
-  safePath,
-  toForwardSlash,
-  withFsFault,
-  withFsFaultSync,
-} from '@vibe-agent-toolkit/utils';
+import { appendAll, forEachInOrder, type FsFaultContext, mapConcurrentFailingInOrder, safePath, toForwardSlash, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { FollowedWalk, followedKindSync, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { type PackagingTarget } from './content-type-routing.js';
 import { normalizeRelPath } from './files-config.js';

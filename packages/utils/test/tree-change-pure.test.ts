@@ -8,9 +8,9 @@ import { describe, expect, it } from 'vitest';
 
 import { classifyFsFault } from '../src/errors/fs-fault.js';
 import { isVatError } from '../src/errors/vat-error.js';
-import { identityOf, identityOracleOver, insideBy, type PhysicalSpellings, sameBy, type Examiner, type Identity } from '../src/tree-change/identity-compare.js';
-import { TREE_ROLLBACK_INCOMPLETE_CODE, TreeRollbackIncompleteError } from '../src/tree-change/rollback-error.js';
-import { isParkedTreeEntry, isTreeChangeResidue, PARKED_SUFFIX, stagingName, stagingPrefix } from '../src/tree-change/staging-names.js';
+import { identityOf, identityOracleOver, insideBy, type PhysicalSpellings, sameBy, type Examiner, type Identity } from '../src/io/fs/tree-change/identity-compare.js';
+import { TREE_ROLLBACK_INCOMPLETE_CODE, TreeRollbackIncompleteError } from '../src/io/fs/tree-change/rollback-error.js';
+import { isParkedTreeEntry, isTreeChangeResidue, PARKED_SUFFIX, stagingName, stagingPrefix } from '../src/io/fs/tree-change/staging-names.js';
 
 /** An entry that is physically exactly where its spelling says: no link on the way. */
 const NOWHERE_ELSE: PhysicalSpellings = () => [];

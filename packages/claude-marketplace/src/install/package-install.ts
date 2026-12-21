@@ -6,7 +6,8 @@
  * the new plugins registered, the replaced ones gone — or changes nothing.
  */
 
-import { everywhere, type Ownership, pathPresent, safePath, TREE_DEST_NOT_OWNED_CODE, type TreeChange, type TreeFill, VatError, writeFileUnder } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { type TreeFill, TREE_DEST_NOT_OWNED_CODE, writeFileUnder, type Ownership, pathPresent, type TreeChange } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 

@@ -9,18 +9,8 @@
 import nodeFs, { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import {
-  createSymlink,
-  fillRealpaths,
-  FsLookupCache,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  normalizePath,
-  realpathRowFrom,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, FsLookupCache, realpathRowFrom, normalizePath, fillRealpaths, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {

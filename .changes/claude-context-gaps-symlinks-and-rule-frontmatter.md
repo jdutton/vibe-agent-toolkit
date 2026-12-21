@@ -9,5 +9,5 @@
   file counts in no size, chain or rule-pattern row; a SQL query about declined links must ask for
   all three codes.
 
-- **`@vibe-agent-toolkit/utils`: `crawlDirectory` takes `onSymlinkNotFollowed`**, called once per
+- **`@vibe-agent-toolkit/utils/crawl`: `crawlDirectory` takes `onSymlinkNotFollowed`**, called once per
   link the walk declines. It requires `respectGitignore: false` and throws otherwise.

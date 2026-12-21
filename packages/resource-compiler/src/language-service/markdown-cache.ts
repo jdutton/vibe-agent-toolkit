@@ -3,7 +3,8 @@
  * Prevents re-parsing markdown files on every IDE operation
  */
 
-import { followedStatSync } from '@vibe-agent-toolkit/utils';
+
+import { followedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { MarkdownResource } from '../compiler/types.js';
 

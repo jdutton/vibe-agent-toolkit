@@ -12,7 +12,8 @@
 import { chmodSync, writeFileSync } from 'node:fs';
 
 import type { InventoryParseError } from '@vibe-agent-toolkit/agent-skills';
-import { createSymlink, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability, mkdirSyncReal, createSymlink } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, registerScratchTmpdir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

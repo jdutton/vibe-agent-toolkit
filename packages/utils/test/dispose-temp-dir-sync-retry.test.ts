@@ -13,8 +13,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { rmSyncMock } = vi.hoisted(() => ({ rmSyncMock: vi.fn() }));
 vi.mock('node:fs', async (original) => ({ ...(await original<typeof Fs>()), rmSync: rmSyncMock }));
 
-const { disposeTempDirSync } = await import('../src/tree-change/files.js');
-const { normalizedTmpdir, safePath } = await import('../src/index.js');
+const { disposeTempDirSync } = await import('../src/io/fs/tree-change/files.js');
+const { safePath } = await import('../src/index.js');
+const { normalizedTmpdir } = await import('../src/io.js');
 
 describe('disposeTempDirSync — a transient refusal', () => {
   afterEach(() => {

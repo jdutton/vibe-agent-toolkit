@@ -13,7 +13,7 @@
  * path the OS would not let VAT look at reads as "absent", and the run goes on
  * as if it were: a LICENSE is skipped, a manifest is "not found", a plugin
  * directory is missing. The replacement asks the one errno classifier:
- * `pathPresent(path, mode, sideOf, absence)` from `@vibe-agent-toolkit/utils` answers
+ * `pathPresent(path, mode, sideOf, absence)` from `@vibe-agent-toolkit/utils/io` answers
  * `false` only for an absence, and throws every other errno as a classified
  * `FS_FAULT` on the caller's side.
  *
@@ -63,7 +63,7 @@ module.exports = productSourceFsBan({
   message:
     'existsSync answers false for a path it could not look at (EACCES, ELOOP) exactly as for one that is ' +
     'not there, so "could not look" goes on as "absent". Use pathPresent(path, mode, sideOf, absence) from ' +
-    '@vibe-agent-toolkit/utils: false only for an absence, every other errno a classified FS_FAULT.',
+    '@vibe-agent-toolkit/utils/io: false only for an absence, every other errno a classified FS_FAULT.',
   modules: new Set(['node:fs', 'fs']),
   banned: new Set(['existsSync']),
   untyped: null,

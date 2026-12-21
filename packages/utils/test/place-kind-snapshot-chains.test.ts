@@ -6,18 +6,18 @@
  */
 import { writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { assertLocalChain, withPlaceKindSnapshot } from '../src/link-following.js';
-import { safePath } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
-import type * as LinkChainModule from '../src/tree-change/link-chain.js';
-import { HOST_PATH_FLAVOR, walkLinkChain } from '../src/tree-change/link-chain.js';
+import { assertLocalChain, withPlaceKindSnapshot } from '../src/io/fs/link-following.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import type * as LinkChainModule from '../src/io/fs/tree-change/link-chain.js';
+import { HOST_PATH_FLAVOR, walkLinkChain } from '../src/io/fs/tree-change/link-chain.js';
+import { safePath } from '../src/path-core.js';
 
 import { useCanonicalTempRoot } from './test-helpers.js';
 
-vi.mock('../src/tree-change/link-chain.js', async (importOriginal) => {
+vi.mock('../src/io/fs/tree-change/link-chain.js', async (importOriginal) => {
   const actual = await importOriginal<typeof LinkChainModule>();
   return { ...actual, walkLinkChain: vi.fn(actual.walkLinkChain) };
 });

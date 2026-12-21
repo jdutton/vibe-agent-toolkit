@@ -1,4 +1,4 @@
-import type { SpawnResult } from '@vibe-agent-toolkit/utils/skill-test';
+import type { SpawnResult } from '@vibe-agent-toolkit/utils/process';
 import { describe, expect, it } from 'vitest';
 
 import { runExecutorForEval, type RunExecutorInput } from '../../src/skill-test/eval-executor.js';

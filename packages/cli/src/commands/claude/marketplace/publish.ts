@@ -8,7 +8,8 @@
 
 import type { ClaudeMarketplaceConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Finding, type Gate } from '@vibe-agent-toolkit/schema';
-import { forEachInOrder, withTempDir, appendAll } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, appendAll } from '@vibe-agent-toolkit/utils';
+import { withTempDir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { refusalCodeOf } from '../../../utils/command-refusal.js';

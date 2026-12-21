@@ -9,7 +9,8 @@ import * as fs from 'node:fs';
 import { chmodSync } from 'node:fs';
 
 
-import { createSymlink, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { archiveEntriesOfDirectory, CANNOT_DENY_READS, resolveExecutable, tarFixture, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 

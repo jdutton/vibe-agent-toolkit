@@ -12,7 +12,7 @@
 import { ResolutionContextRowSchema, type Projection, type QueryProjection } from '@vibe-agent-toolkit/resources';
 import { queryProjectionOf, testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { authoredLensId, evaluateAuthoredLenses } from '../src/utils/edge-lens-evaluation.js';

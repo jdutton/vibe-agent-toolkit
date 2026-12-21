@@ -12,7 +12,8 @@
 
 import { pathToFileURL } from 'node:url';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { populationExpectation } from '../../src/harness/population-expectation.js';

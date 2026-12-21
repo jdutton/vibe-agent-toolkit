@@ -70,22 +70,8 @@ import {
 import { userInfo } from 'node:os';
 import { dirname } from 'node:path';
 
-import {
-  applyTreePlan,
-  canonicalPath,
-  isAbsolutePath,
-  isPathAbsentError,
-  isUnderRoot,
-  isVatError,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  type Ownership,
-  planTreeChanges,
-  renameFileAtomic,
-  safePath,
-  type TreeChange,
-  VatError,
-} from '@vibe-agent-toolkit/utils';
+import { isAbsolutePath, isPathAbsentError, isVatError, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, applyTreePlan, type Ownership, isUnderRoot, type TreeChange, planTreeChanges, normalizedTmpdir, canonicalPath, renameFileAtomic } from '@vibe-agent-toolkit/utils/io';
 
 import type { InstrumentVersion } from '../envelope/coordinate.js';
 

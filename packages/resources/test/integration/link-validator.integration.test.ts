@@ -14,7 +14,8 @@ import { writeFile } from 'node:fs/promises';
 
 
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { issueLocation, mkdirSyncReal, normalizedTmpdir, normalizePath, safePath } from '@vibe-agent-toolkit/utils';
+import { issueLocation, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 
 import { fragmentIndex, validateLink, type FragmentIndex } from '../../src/link-validator.js';

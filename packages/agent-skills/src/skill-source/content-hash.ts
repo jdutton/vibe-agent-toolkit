@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 
-import { appendAll, direntKindFollowing, FollowedWalk, forEachInOrder, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
+import { appendAll, forEachInOrder, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
+import { FollowedWalk, direntKindFollowing } from '@vibe-agent-toolkit/utils/io';
 
 /** A refusal while hashing is a fault of the skill source's content, naming the path read. */
 const SKILL_SOURCE = { side: 'source', origin: 'content' } as const;

@@ -24,15 +24,8 @@
 
 import { mkdtempSync, rmSync } from 'node:fs';
 
-import {
-  compareCodeUnits,
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  resetProjectRootCaches,
-  safePath,
-  symlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, resetProjectRootCaches, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { classifyPath, pluginRootsFrom } from '../../src/projection/agentic-tags.js';

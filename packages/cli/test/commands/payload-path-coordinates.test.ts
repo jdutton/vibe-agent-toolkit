@@ -28,7 +28,8 @@ import { fileURLToPath } from 'node:url';
 
 import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { MarketplaceValidateReport } from '../../src/commands/claude/marketplace/validate-schema.js';

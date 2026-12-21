@@ -11,8 +11,8 @@
  *
  * `spawnSync` is mocked: nothing here touches the filesystem or the network.
  */
-import { COPY_LINK_ESCAPES_SOURCE_CODE, type HOST_PATH_FLAVOR } from '@vibe-agent-toolkit/utils';
 import { parseGitUrl } from '@vibe-agent-toolkit/utils/git';
+import { type HOST_PATH_FLAVOR, COPY_LINK_ESCAPES_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cloneGitSource, GIT_CLONE_FAILED_CODE, GIT_SUBPATH_INVALID_CODE } from '../../src/skill-source/git-clone.js';
@@ -25,7 +25,7 @@ const host = vi.hoisted(() => ({ flavor: 'posix' as PathFlavor }));
 /** The one spawn every git call goes through, replaced before any module loads: no process can start. */
 const spawnSyncMock = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => ({
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // Read at each use, so one test can bind the edge to win32 on any host.
   get HOST_PATH_FLAVOR(): PathFlavor {

@@ -15,7 +15,8 @@
 import { readFileSync, type Dirent } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 
-import { classifyFsFault, direntKindFollowing, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowing } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 

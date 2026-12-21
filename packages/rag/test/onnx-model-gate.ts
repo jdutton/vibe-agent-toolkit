@@ -6,7 +6,8 @@
  * ⛔ Nothing here touches the filesystem at import; the probe runs when a gated suite asks.
  */
 
-import { everywhere, pathPresent } from '@vibe-agent-toolkit/utils';
+import { everywhere } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   DEFAULT_ONNX_MODEL,

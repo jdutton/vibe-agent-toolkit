@@ -34,9 +34,9 @@
 
 import * as fs from 'node:fs';
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
-import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_EVALS_SUBPATH } from '../../src/skill-test/eval-suite-isolation.js';
@@ -45,10 +45,10 @@ import { createSkillContent, setupTempDir , validateForPackagingInRun } from '..
 
 const { suiteProbes } = vi.hoisted(() => ({ suiteProbes: [] as string[] }));
 
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const real = await importOriginal<typeof Utils>();
   const collect: typeof real.pathPresent = (target, mode, side, absence) => {
-    if (real.toForwardSlash(target).endsWith(DEFAULT_EVALS_SUBPATH)) suiteProbes.push(target);
+    if (toForwardSlash(target).endsWith(DEFAULT_EVALS_SUBPATH)) suiteProbes.push(target);
     return real.pathPresent(target, mode, side, absence);
   };
   return { ...real, pathPresent: collect };

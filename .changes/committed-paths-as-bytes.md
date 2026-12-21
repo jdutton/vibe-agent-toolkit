@@ -21,7 +21,7 @@
 
 - **(library) `runGitBytes()` and its `GitBytesRunResult` on `@vibe-agent-toolkit/utils/git`** —
   `runGit()` with stdout as the bytes git wrote, for reads of the object store — and
-  **`decodeUtf8Exactly()`, `shownName()` and `visibleText()`** on the barrel. The opt-in rule
+  On `@vibe-agent-toolkit/utils`: **`decodeUtf8Exactly()`, `shownName()` and `visibleText()`**. The opt-in rule
   `@vibe-agent-toolkit/no-text-git-object-read` reports an `ls-tree`, `cat-file`, `diff-tree`,
   `rev-list` or `show` argv literal that reaches a call other than as `runGitBytes()`'s first
   argument, written there inline — unless the call is a spawner naming another program first

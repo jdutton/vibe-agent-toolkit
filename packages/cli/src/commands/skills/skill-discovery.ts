@@ -16,8 +16,9 @@ import {
   type ParseRoute,
   type SkillsConfig,
 } from '@vibe-agent-toolkit/resources';
-import { followedKindSync, forEachInOrder, fsFaultOf, issueLocation, mapConcurrentFailingInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, fsFaultOf, issueLocation, mapConcurrentFailingInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type UnreadablePolicy } from '@vibe-agent-toolkit/utils/crawl';
+import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { CommandRefusalError } from '../../utils/command-refusal.js';

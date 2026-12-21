@@ -11,8 +11,9 @@ import { basename, dirname } from 'node:path';
 import type { PluginLocalSkillIndex, PluginSkillExclusion, SkillPackagingConfig } from '@vibe-agent-toolkit/agent-skills';
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
 import type { Severity } from '@vibe-agent-toolkit/schema';
-import { everywhere, pathPresent, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { readPackageJsonOrAbsent } from '../utils/package-json.js';
 import { isSkillPublished, mergeSkillPackagingConfig, publishScope } from '../utils/skill-packaging-config.js';

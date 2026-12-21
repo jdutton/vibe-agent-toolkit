@@ -14,14 +14,16 @@
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type ArmsRootHandle, underArmsRoot } from '../../src/harness/arm-dirs.js';
 
+
 const { renameFileAtomic, applyTreePlan } = vi.hoisted(() => ({ renameFileAtomic: vi.fn(), applyTreePlan: vi.fn() }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const real = await importOriginal<typeof Utils>();
   renameFileAtomic.mockImplementation(real.renameFileAtomic);
   applyTreePlan.mockImplementation(real.applyTreePlan);

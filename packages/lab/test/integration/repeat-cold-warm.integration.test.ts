@@ -15,7 +15,8 @@
  * Integration-tier: every case spawns real child processes.
  */
 
-import { everywhere, pathPresent } from '@vibe-agent-toolkit/utils';
+import { everywhere } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { runRepeats } from '../../src/harness/repeat.js';

@@ -28,38 +28,11 @@ import {
   type RelationSource,
   type RunDatabase,
 } from '@vibe-agent-toolkit/projection-sqlite';
-import { NO_GIT_MEMBERS,
-  ALL_BLOB_REQUEST,
-  ALL_EXTENT_REQUEST,
-  blobFactsReader,
-  type CollectionConfig,
-  type ProjectConfig,
-  type BlobScopedRows,
-  computeContentKey,
-  createCollectionMimeResolver,
-  type ExtentScopedRows,
-  GitCrawlSource,
-  IGNORE_HOME_SETTLEMENT,
-  isProjectionTable,
-  ParseCache,
-  markVatCacheRoot,
-  ParseDispatcher,
-  parseContentCached,
-  ProjectConfigSchema,
-  parseRoutingFor,
-  type ParsePoolPolicy,
-  type PopulationCache,
-  type Projection,
-  readContentWithKey,
-  ResourceRegistry,
-  RunContentCache,
-  StoreQuestionUnavailableError,
-  storedRelationSpecs,
-  withRunPopulation,
-} from '@vibe-agent-toolkit/resources';
+import { NO_GIT_MEMBERS, ALL_BLOB_REQUEST, ALL_EXTENT_REQUEST, blobFactsReader, type CollectionConfig, type ProjectConfig, type BlobScopedRows, computeContentKey, createCollectionMimeResolver, type ExtentScopedRows, GitCrawlSource, IGNORE_HOME_SETTLEMENT, isProjectionTable, ParseCache, ParseDispatcher, parseContentCached, ProjectConfigSchema, parseRoutingFor, type ParsePoolPolicy, type PopulationCache, type Projection, readContentWithKey, ResourceRegistry, RunContentCache, StoreQuestionUnavailableError, storedRelationSpecs, withRunPopulation } from '@vibe-agent-toolkit/resources';
 import { testContentKey, uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
-import { mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { type GitObjectReaders, gitFindRoot, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
+import { PROJECTION_STORE_ENV, TEST_FAIL_REDUCE_WRITE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir , markVatCacheRoot } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir, scratchTmpdirEnv } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, expect, vi } from 'vitest';
 
@@ -67,10 +40,11 @@ import { createChecksOverlapGate } from '../../src/commands/checks-overlap-gate.
 import { checkGitInstalled } from '../../src/commands/doctor.js';
 import type { Logger } from '../../src/utils/logger.js';
 import { RelationRefusedError, withQueriedProjection } from '../../src/utils/projection-query.js';
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF, TEST_FAIL_REDUCE_WRITE_ENV } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { gitAtLeast } from '../helpers/installed-git.js';
 import { HOME_KEY, hit, keyed as keyedRealization, ROOT } from '../helpers/overlap-gate-fixtures.js';
 import { commitTestFixture } from '../test-helpers.js';
+
 
 /** The fact store's counters. */
 type StoreLaneCounter = Extract<WorkCounter, `store.${'rows' | 'reads' | 'writes'}.${string}`>;

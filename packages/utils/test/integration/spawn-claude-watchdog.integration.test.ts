@@ -4,8 +4,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { normalizedTmpdir } from '../../src/path-utils.js';
-import { spawnHeadlessClaude, type SpawnResult } from '../../src/skill-test/spawn-claude.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { spawnHeadlessClaude, type SpawnResult } from '../../src/io/process/skill-test/spawn-claude.js';
 
 /**
  * Integration coverage for the wall-timeout + stall watchdog in

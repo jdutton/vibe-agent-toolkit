@@ -45,9 +45,9 @@
 
 - `@vibe-agent-toolkit/resources`: the `PopulationMembers`, `PopulationUnreadablePolicy` and
   `IgnoredRefusals` types.
-- `@vibe-agent-toolkit/utils`: `GitTracker.listing()`: the names the tracker's `ls-files` listed
+- `@vibe-agent-toolkit/utils/git`: `GitTracker.listing()`: the names the tracker's `ls-files` listed
   (or its open snapshot held).
-- `@vibe-agent-toolkit/utils`: `gitLinksCheckedOutAsFiles`: the tracked links a `core.symlinks=false`
+- `@vibe-agent-toolkit/utils/git`: `gitLinksCheckedOutAsFiles`: the tracked links a `core.symlinks=false`
   checkout wrote as plain files, read from the index under one root only when `core.symlinks` is
   false (unset is false on Windows, as Git for Windows reads it), or `null` when git did not answer,
   as `gitLsFiles` and `gitLsOthers` return it.

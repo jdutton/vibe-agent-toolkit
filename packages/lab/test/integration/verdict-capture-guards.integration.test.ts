@@ -16,7 +16,8 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { EXTENT_SOURCE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { captureVerdict, type VerdictCaptureResult } from '../../src/facets/verdict/capture.js';
@@ -27,12 +28,12 @@ import { PROBE_ECHO_ENV, PROBE_NO_LOG_ENV, PROBE_STAT_ENV, setupProbe } from '..
 
 import { cleanupVerdictFixtures, FIXTURE_ALIAS, fixtureSubject, tempDir } from './verdict-fixtures.js';
 
-const STORE_ENV = 'VAT_CACHE_DIR';
+const STORE_ENV = VAT_CACHE_DIR_ENV;
 const CLAUDE_ENV = 'CLAUDE_CONFIG_DIR';
 const CALLER_ENV = 'LAB_VERDICT_CALLER';
 const PLANTED_ENV = 'VAT_LAB_VERDICT_PLANTED';
 /** A real VAT_* name the caller sets explicitly: only the INHERITED VAT_* is cleared. */
-const CALLER_VAT_ENV = 'VAT_EXTENT_SOURCE';
+const CALLER_VAT_ENV = EXTENT_SOURCE_ENV;
 const ECHOED = [STORE_ENV, CLAUDE_ENV, CALLER_ENV, CALLER_VAT_ENV, PLANTED_ENV, 'TMPDIR', 'TEMP', 'TMP', 'HOME'];
 
 afterEach(() => {

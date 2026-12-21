@@ -53,7 +53,8 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ExitCode, REPORT_STATUSES, type Finding } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { exitCodeForExternal, PUBLISHED_SHAPES, type ExternalOutcome } from '../../src/report-schemas.js';

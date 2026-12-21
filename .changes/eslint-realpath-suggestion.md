@@ -81,7 +81,7 @@
   of one (the first rewrites one call and adds the import, the second the rest); one `eslint --fix`
   run still finishes it.
 - **An aliased import of the replacement (`import { normalizedTmpdir as nt } from
-  '@vibe-agent-toolkit/utils/fs'`) no longer makes the call rules write an unbound call.**
+  '@vibe-agent-toolkit/utils/io'`) no longer makes the call rules write an unbound call.**
   `no-os-tmpdir`, `no-fs-mkdirSync`, `no-fs-realpathSync` and `no-child-process-execSync` counted the
   alias as importing the replacement and rewrote `tmpdir()` to `normalizedTmpdir()` with no import.
   The fix now appends the replacement to that import: `import { normalizedTmpdir as nt,
@@ -103,7 +103,7 @@
   import at all. The shapes this resolution newly reports are under Breaking.
 - **The same four rules add the replacement's import correctly beside any import of the safe module.**
   An existing `import type { … }`, `import * as u` or side-effect `import '…'` of
-  `@vibe-agent-toolkit/utils/fs` had the replacement appended to it: the value landed in a type-only
+  `@vibe-agent-toolkit/utils/io` had the replacement appended to it: the value landed in a type-only
   import, the output did not parse, or ESLint crashed (`Cannot read properties of undefined (reading
   'range')`). The replacement now gets its own declaration. A call where an inner binding shadows the
   replacement's name (a parameter `normalizedTmpdir`) is reported with no fix: the rewritten call

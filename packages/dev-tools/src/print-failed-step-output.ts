@@ -15,8 +15,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowingSync, safePath } from '@vibe-agent-toolkit/utils';
-import { isPathAbsentError, normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { isEntrypoint, log } from './common.js';
 

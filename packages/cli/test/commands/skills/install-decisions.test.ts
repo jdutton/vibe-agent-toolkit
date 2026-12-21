@@ -3,7 +3,8 @@
  * publishes per skill — and the plan pieces every flat-skill install shares (`install-plan.ts`).
  */
 
-import { TREE_DEST_OCCUPIED_CODE, VatError } from '@vibe-agent-toolkit/utils';
+import { VatError } from '@vibe-agent-toolkit/utils';
+import { TREE_DEST_OCCUPIED_CODE } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { __internal } from '../../../src/commands/skills/install.js';

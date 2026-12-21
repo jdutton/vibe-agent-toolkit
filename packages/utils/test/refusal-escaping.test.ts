@@ -8,9 +8,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { FsFaultError } from '../src/errors/fs-fault.js';
-import { CopyLinkEscapesSourceError, DirectoryWalkRevisitedError } from '../src/tree-change/followed-walk.js';
-import { LinkChainRefusedError } from '../src/tree-change/host-chain.js';
-import type { ChainRefusal } from '../src/tree-change/link-chain.js';
+import { CopyLinkEscapesSourceError, DirectoryWalkRevisitedError } from '../src/io/fs/tree-change/followed-walk.js';
+import { LinkChainRefusedError } from '../src/io/fs/tree-change/host-chain.js';
+import type { ChainRefusal } from '../src/io/fs/tree-change/link-chain.js';
 
 const bs = '\\';
 const ESC = String.fromCodePoint(0x1b);

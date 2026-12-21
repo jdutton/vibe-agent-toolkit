@@ -1,5 +1,6 @@
 import type { InventoryParseError } from '@vibe-agent-toolkit/agent-skills';
-import { everywhere, fsFaultOf, isFsFaultError, isLinkChainRefusedError, pathPresent } from '@vibe-agent-toolkit/utils';
+import { everywhere, fsFaultOf, isFsFaultError } from '@vibe-agent-toolkit/utils';
+import { isLinkChainRefusedError, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * One `parseErrors[]` row, marked `unreadable` when the OS refused the path, or a

@@ -9,10 +9,10 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { everywhere, FS_FAULT_CODE, FS_SIDES, sideWithin } from '../../src/errors/fs-fault.js';
-import { pathPresent, type PresenceMode } from '../../src/errors/path-present.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { pathPresent, type PresenceMode } from '../../src/io/fs/path-present.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import { CANNOT_DENY_READS } from '../../src/testing/platform-gates.js';
 import { registerScratchTmpdir } from '../../src/testing/temp-dir.js';

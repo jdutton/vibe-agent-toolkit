@@ -8,7 +8,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 
-import { applyTreePlan, createSymlink, FS_FAULT_CODE, mkdirSyncReal, planTreeChanges, safePath, symlinkCapability, TREE_DEST_NOT_OWNED_CODE, type TreeFill } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { type TreeFill, mkdirSyncReal, applyTreePlan, planTreeChanges, createSymlink, symlinkCapability, TREE_DEST_NOT_OWNED_CODE } from '@vibe-agent-toolkit/utils/io';
 import { diffSnapshots, snapshotTree } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

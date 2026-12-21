@@ -74,23 +74,7 @@ import {
   type ValidationIssue,
   withAddedFindings,
 } from '@vibe-agent-toolkit/schema';
-import {
-  everywhere,
-  findProjectRoot,
-  followedKind,
-  followedKindSync,
-  forEachInOrder,
-  fsFaultOf,
-  isPathAbsentError,
-  issueLocation,
-  mapInOrder,
-  pathPresent,
-  relativeEscapesRoot,
-  resetProjectRootCaches,
-  safePath,
-  toForwardSlash,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, mapInOrder, relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import {
   gitFindRoot,
@@ -98,6 +82,7 @@ import {
   isGitUrl,
   parseGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
+import { followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import {

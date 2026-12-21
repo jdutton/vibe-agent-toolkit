@@ -1,10 +1,10 @@
-import type * as UtilsModule from '@vibe-agent-toolkit/utils';
+import type * as UtilsModule from '@vibe-agent-toolkit/utils/io';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import type { Logger } from '../src/utils/logger.js';
 
 // Mock the utils module so we can control findProjectRoot's return value.
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<typeof UtilsModule>();
   return {
     ...actual,
@@ -13,7 +13,7 @@ vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
 });
 
 // Import AFTER vi.mock so the mocked findProjectRoot is in effect.
-const { findProjectRoot } = await import('@vibe-agent-toolkit/utils');
+const { findProjectRoot } = await import('@vibe-agent-toolkit/utils/io');
 const { requireProjectRoot, projectRootOrLoudCwd, projectRootOrNull } = await import(
   '../src/utils/project-root-policy.js'
 );

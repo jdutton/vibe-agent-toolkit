@@ -9,17 +9,19 @@
  * Its own file because the mock is module-wide.
  */
 
-import type * as VatUtils from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import type * as VatUtils from '@vibe-agent-toolkit/utils/io';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import { okfBundleRuns } from '../../src/okf/config.js';
+
 
 type ResolveBehaviour = 'real' | { readonly throws: unknown };
 
 const resolver = vi.hoisted(() => ({ behaviour: 'real' as ResolveBehaviour }));
 
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<typeof VatUtils>();
   const resolveAssetReference: typeof actual.resolveAssetReference = (specifier, baseDir) => {
     if (resolver.behaviour !== 'real') throw resolver.behaviour.throws;

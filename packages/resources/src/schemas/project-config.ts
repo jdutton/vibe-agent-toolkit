@@ -1,5 +1,6 @@
 import { ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
-import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment, NON_ABSOLUTE_ANY_PLATFORM_RE, NON_BARE_SPECIFIER_RE } from '@vibe-agent-toolkit/utils';
+import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment } from '@vibe-agent-toolkit/utils';
+import { NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 import {

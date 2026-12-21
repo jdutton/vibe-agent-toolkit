@@ -14,8 +14,8 @@ import {
   GitObjectReadError,
   type GitObjectReaders,
   openGitObjectReaders,
-} from '../../src/git-object-reader.js';
-import { safePath } from '../../src/path-utils.js';
+} from '../../src/io/git/git-object-reader.js';
+import { safePath } from '../../src/path-core.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
 import { readWorkCounters } from '../../src/work-counters.js';
 

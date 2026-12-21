@@ -8,8 +8,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectorySync } from '@vibe-agent-toolkit/utils/crawl';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { ESLint, type Linter } from 'eslint';
 import picomatch from 'picomatch';
 

@@ -27,7 +27,8 @@ import {
   type RealizedContent,
   type RealizedContentKeys,
 } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, resolveFromImportMeta, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { CACHE_ENV, PROJECTION_STORE_ENV, resolveFromImportMeta, VAT_CACHE_DIR_ENV, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { createLfsFixtureRepo, type LfsFixtureRepo, lfsOidOf, lfsPointerOf } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -36,7 +37,7 @@ import { captureStderr, isolateProjectionStoreTests } from '../projection-store-
 vi.mock('@vibe-agent-toolkit/projection-sqlite', async () =>
   (await import('../projection-store-test-doubles.js')).backend.moduleExports());
 
-const { CACHE_ENV, openPopulationCache, PROJECTION_STORE_ENV, PROJECTION_STORE_SQLITE, withPopulationCache } =
+const { openPopulationCache, PROJECTION_STORE_SQLITE, withPopulationCache } =
   await import('../../src/utils/projection-store.js');
 const { resetUnscopedNoticeLedger } = await import('../../src/utils/operator-notices.js');
 

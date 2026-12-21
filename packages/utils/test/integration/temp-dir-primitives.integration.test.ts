@@ -9,8 +9,9 @@ import { existsSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { isUnderRoot } from '../../src/path-containment.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../../src/path-utils.js';
+import { isUnderRoot } from '../../src/io/fs/path-containment.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { safePath } from '../../src/path-core.js';
 import { createTempDir, createTempDirAsync, registerScratchTmpdir, removeTempDir, scratchTmpdirEnv, tempDirTracker } from '../../src/testing/temp-dir.js';
 
 describe('temp-dir primitives', () => {

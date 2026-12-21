@@ -18,7 +18,8 @@
  */
 
 import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
-import { compareCodeUnits, createSymlink, safePath, symlinkCapability, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 

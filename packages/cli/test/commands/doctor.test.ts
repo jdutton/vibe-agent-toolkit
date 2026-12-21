@@ -4,7 +4,8 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 
-import { ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, VatError } from '@vibe-agent-toolkit/utils';
+import { VatError } from '@vibe-agent-toolkit/utils';
+import { ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -53,7 +54,7 @@ vi.mock('node:fs', () => ({
   existsSync: vi.fn(),
   readFileSync: vi.fn(),
 }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   // doctor's presence probes go through utils' link-following; in this fake filesystem they answer
   // from the same `existsSync` script as every other presence question the tests stage.

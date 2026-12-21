@@ -14,7 +14,7 @@
 
 import { spawnSync } from 'node:child_process';
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

@@ -10,14 +10,14 @@
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { safePath } from '../../src/path-utils.js';
+import { safePath } from '../../src/path-core.js';
 
 const UTILS_SRC = safePath.resolve(import.meta.dirname, '..', '..', 'src');
 const PROBE = safePath.join(UTILS_SRC, '__normalize-path-probe__.ts');
 
 /** Semantic diagnostics of `body` (after the import line), keyed by the probe's 1-based line. */
 function diagnosticsOf(body: readonly string[]): Map<number, number[]> {
-  const text = ["import { normalizePath } from './path-utils.js';", ...body].join('\n');
+  const text = ["import { normalizePath } from './io/fs/path-io.js';", ...body].join('\n');
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
     target: ts.ScriptTarget.ES2022, strict: true, exactOptionalPropertyTypes: true,

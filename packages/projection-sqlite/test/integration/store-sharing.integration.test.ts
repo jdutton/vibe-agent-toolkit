@@ -64,8 +64,8 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, inject, it } from 'vitest';
 

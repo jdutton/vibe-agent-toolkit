@@ -25,7 +25,8 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { ExitCode, type ExitCodeValue } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowingSync, isPathAbsentError, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
 import { eslintRulesTable } from './eslint-rules-table.js';

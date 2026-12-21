@@ -22,9 +22,9 @@
  * disposable by construction.
  */
 
-import { vatLinkCacheDirectory } from '@vibe-agent-toolkit/resources';
 import { buildReport, type Gate } from '@vibe-agent-toolkit/schema';
-import { applyTreePlanOrLeftover, isFsFaultError, planTreeChanges } from '@vibe-agent-toolkit/utils';
+import { isFsFaultError } from '@vibe-agent-toolkit/utils';
+import { vatLinkCacheDirectory, applyTreePlanOrLeftover, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithLeftoverRefusal, endWithRefusal, endWithReport, type FinishedWork, NOTHING_FINISHED } from '../../utils/document-writer.js';

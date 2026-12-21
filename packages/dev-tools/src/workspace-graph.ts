@@ -15,7 +15,8 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
-import { direntKindFollowingSync, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DEPENDENCY_FIELDS } from './resolve-workspace-deps.js';
 

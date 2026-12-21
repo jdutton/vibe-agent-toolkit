@@ -8,8 +8,9 @@
 
 import { createHash } from 'node:crypto';
 
-import { linkResolutionFault, realpathNativeSync, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
 /** Hex characters kept from a SHA-256 digest. 128 bits — collision-free at any corpus size. */
 const ID_HEX_LENGTH = 32;
@@ -108,7 +109,7 @@ export interface CanonicalPathContext {
  * `realPathOrSelf` fallback is never reached for a path git listed. That map is
  * filled from `gitLsFiles({ includeUntracked: true })` — i.e.
  * `git ls-files --cached --others --exclude-standard`, see `initialize` in
- * `packages/utils/src/git-tracker.ts` — so it covers untracked-but-unignored
+ * `packages/utils/src/io/git/git-tracker.ts` — so it covers untracked-but-unignored
  * paths too. The link and its target therefore hash two different spellings and
  * mint two different ids **whether the link is committed or merely present**.
  * Pinned as `distinctResourceIds() === 3` by

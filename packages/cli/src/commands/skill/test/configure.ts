@@ -12,7 +12,8 @@ import { dirname } from 'node:path';
 import { upsertTestConfig } from '@vibe-agent-toolkit/agent-skills';
 import { parseConfigAllowingUnknownKeys, type ProjectConfig, ProjectConfigSchema, readConfigText } from '@vibe-agent-toolkit/resources';
 import { buildReport, type Gate } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, isFsFaultError, replaceFile, requireFollowedStatSync, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, isFsFaultError, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
+import { replaceFile, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 import * as yaml from 'yaml';
 

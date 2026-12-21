@@ -51,7 +51,7 @@ export default defineConfig({
         // logic; and 79 unit files under packages/cli/test import from src/commands/,
         // reaching 73 of its 111 modules — the code was unit-tested and simply not
         // counted. Together they hid 35 % of src (72k of 205k lines) from the number.
-        'packages/utils/src/fs.ts', // Re-export barrel (no logic)
+        'packages/utils/src/io.ts', // Re-export barrel (no logic)
         'packages/utils/src/process.ts', // Re-export barrel (no logic)
         '**/types.ts', // Type definitions
         'packages/dev-tools/**', // Exclude dev-tools (infrastructure)
@@ -93,13 +93,13 @@ export default defineConfig({
         // the plan, thrown-versus-warning at finalize, the made-parents bound, the rename retry
         // policy, the temp-directory guard) and `copy-decisions.ts` (fresh / merge, the two-names
         // refusal). A decision added to an excluded file belongs in one of those two instead.
-        'packages/utils/src/tree-change/apply.ts', // stage / park / swap / rollback: mkdir, rename, rm — its decisions are apply-decisions.ts's
-        'packages/utils/src/tree-change/files.ts', // rename with retry, removal, whole-file replace, temp-dir disposal — its decisions are apply-decisions.ts's
-        'packages/utils/src/tree-change/identity.ts', // lstat / stat / realpath of an entry; what it decides from them is in identity-compare.ts
-        'packages/utils/src/tree-change/tree-walk.ts', // opendir / open / fstat over a tree
-        'packages/utils/src/tree-change/copy-tree.ts', // Reads and writes every file of a tree
-        'packages/utils/src/tree-change/readable-tree.ts', // Opens every file of a tree
-        'packages/utils/src/errors/path-present.ts', // One stat / lstat wrapper; its tests need a real path and a refused one
+        'packages/utils/src/io/fs/tree-change/apply.ts', // stage / park / swap / rollback: mkdir, rename, rm — its decisions are apply-decisions.ts's
+        'packages/utils/src/io/fs/tree-change/files.ts', // rename with retry, removal, whole-file replace, temp-dir disposal — its decisions are apply-decisions.ts's
+        'packages/utils/src/io/fs/tree-change/identity.ts', // lstat / stat / realpath of an entry; what it decides from them is in identity-compare.ts
+        'packages/utils/src/io/fs/tree-change/tree-walk.ts', // opendir / open / fstat over a tree
+        'packages/utils/src/io/fs/tree-change/copy-tree.ts', // Reads and writes every file of a tree
+        'packages/utils/src/io/fs/tree-change/readable-tree.ts', // Opens every file of a tree
+        'packages/utils/src/io/fs/path-present.ts', // One stat / lstat wrapper; its tests need a real path and a refused one
         'packages/lab/src/bin/**', // CLI entry point — same category as packages/cli/src/bin/**
         'packages/resource-compiler/src/cli/**', // CLI commands (integration test only)
         'packages/resource-compiler/src/language-service/**', // VSCode integration (not unit testable)

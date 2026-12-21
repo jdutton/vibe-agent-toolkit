@@ -60,9 +60,8 @@
 
 import { readFileSync } from 'node:fs';
 
-import { isPathAbsentError, resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
-
-import { vatCacheRoot } from './cache-root.js';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { vatCacheRoot, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
 /** Resolved once: the version does not change mid-process. */
 let cached: string | undefined;

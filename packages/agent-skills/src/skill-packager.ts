@@ -58,34 +58,9 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import {
-  applyTreePlan,
-  classifyFsFault,
-  direntKindFollowingSync,
-  everywhere,
-  findProjectRoot,
-  followedKindSync,
-  forEachInOrder,
-  type FsFaultContext,
-  isGlob,
-  isSingleFsSegment,
-  issueLocation,
-  mapInOrder,
-  type Ownership,
-  type OwnershipVerdict,
-  pathPresent,
-  planTreeChanges,
-  safePath,
-  toForwardSlash,
-  toForwardSlashAnyPlatform,
-  type TreeChange,
-  type TreeChangeWarning,
-  VatError,
-  withFsFault,
-  withFsFaultSync,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { pathPresent, applyTreePlan, type Ownership, followedKindSync, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, direntKindFollowingSync, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { copyIntoBundle } from './bundle-copy.js';
 import { getResourceSubdirForFile, type PackagingTarget } from './content-type-routing.js';

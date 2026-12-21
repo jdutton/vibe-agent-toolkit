@@ -20,7 +20,8 @@ import {
 } from '@vibe-agent-toolkit/agent-skills';
 import type { ParseResult } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Gate, type Report, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { everywhere, findProjectRoot, followedStatSync, issueLocation, isVatError, requireFollowedStatSync, safePath, toForwardSlash, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, issueLocation, isVatError, safePath, toForwardSlash, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot, followedStatSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';

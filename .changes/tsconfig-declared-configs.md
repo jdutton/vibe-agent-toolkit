@@ -6,7 +6,7 @@
 - **Refusal codes `TSCONFIG_DECLARED_OUTSIDE_ROOT` and `TSCONFIG_DECLARED_MISSING`** for an entry
   under no analysis root, or one that is not git content (absent, gitignored, under `node_modules`).
 - Work counter `resolve.tsconfig.declared`; `NON_BARE_SPECIFIER_RE` and
-  `NON_ABSOLUTE_ANY_PLATFORM_RE` from `@vibe-agent-toolkit/utils`.
+  `NON_ABSOLUTE_ANY_PLATFORM_RE` from `@vibe-agent-toolkit/utils/io`.
 
 ### Breaking
 

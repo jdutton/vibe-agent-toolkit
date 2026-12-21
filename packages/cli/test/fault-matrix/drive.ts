@@ -6,7 +6,8 @@
  */
 
 import { CODE_REGISTRY } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { snapshotTree, type SnapshotEntry, type SnapshotRewrite, type StatRewrite, type TreeSnapshot } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
 import { vi } from 'vitest';

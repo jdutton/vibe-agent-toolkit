@@ -1,9 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { followedKindSync, fsFaultOf, isPathAbsentError, requireFollowedStatSync, safePath } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot, GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { followedKindSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { detectFormat } from '../detectors/format-detector.js';
 import { createPatternFilter } from '../filters/pattern-filter.js';

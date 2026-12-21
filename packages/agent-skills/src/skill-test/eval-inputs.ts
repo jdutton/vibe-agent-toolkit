@@ -1,17 +1,5 @@
-import {
-  classifyFsFault,
-  copyRegularFile,
-  copyTree,
-  type FollowedPathKind,
-  followedKindSync,
-  forEachInOrder,
-  FsFaultError,
-  isFsFaultError,
-  mkdirSyncReal,
-  safePath,
-  VatError,
-  withFsFaultSync,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, forEachInOrder, FsFaultError, isFsFaultError, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, copyRegularFile, copyTree, type FollowedPathKind, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 import { sanitizeGraderText, sanitizeTextPreservingLines } from './grader-text.js';

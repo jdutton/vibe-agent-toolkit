@@ -10,8 +10,8 @@ import { existsSync, promises as fs } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
-import { markVatCacheRoot, VAT_CACHE_TAG_FILE, vatCacheRoot } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { markVatCacheRoot, mkdirSyncReal, VAT_CACHE_DIR_ENV, VAT_CACHE_TAG_FILE, vatCacheRoot } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { recognisedCacheRoot } from '../../src/commands/cache/cache-measure.js';

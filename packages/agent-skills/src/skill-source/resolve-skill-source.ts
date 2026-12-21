@@ -1,4 +1,5 @@
-import { resolveAssetReference } from '@vibe-agent-toolkit/utils';
+
+import { resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import { locateNpmSource, resolveNpmSource } from './sources/npm-source.js';
 import { resolvePathSource } from './sources/path-source.js';

@@ -149,11 +149,10 @@ import {
   projectionColumnTypes,
   projectionStoreDirectoryName,
   quoteIdentifier,
-  markVatCacheRoot,
   vatCacheNamespaceRoot,
 } from '@vibe-agent-toolkit/resources';
-import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isPathAbsentError, isVatError, pathPresent, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isPathAbsentError, isVatError, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
+import { markVatCacheRoot, mkdirSyncReal, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   BLOB_KEYS_TABLE,

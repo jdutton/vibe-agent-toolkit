@@ -18,9 +18,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV } from '../../src/utils/projection-store.js';
 import { answeredRows, countedQuery, countersOf, DATA_CONFIG, freshDataArm, type CountedQuery, type DataArm } from '../helpers/data-rows.js';
 import { probedReads, readProbeEnv } from '../helpers/fs-read-probe.js';
 import { layoutFiles, NPMRC_ON, PNPM, routedPairsOf } from '../helpers/workspace-rows.js';

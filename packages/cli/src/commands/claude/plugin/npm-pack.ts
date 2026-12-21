@@ -4,7 +4,8 @@
  * and everything after it, extraction included, is the real code.
  */
 
-import { everywhere, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';

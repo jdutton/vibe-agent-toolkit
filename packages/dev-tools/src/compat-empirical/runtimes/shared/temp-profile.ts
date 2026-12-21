@@ -6,16 +6,8 @@
 
 import { mkdtempSync, writeFileSync } from 'node:fs';
 
-import {
-  applyTreePlan,
-  copyTree,
-  disposeTempDir,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  planTreeChanges,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { planTreeChanges, mkdirSyncReal, normalizedTmpdir, disposeTempDir, copyTree, applyTreePlan } from '@vibe-agent-toolkit/utils/io';
 
 import type { StagedSkill } from '../../corpus/fetch-sources.js';
 

@@ -17,8 +17,8 @@
  * fallback on the following line is never reached for a path git listed. That
  * map is filled from `gitLsFiles({ includeUntracked: true })` — i.e.
  * `git ls-files --cached --others --exclude-standard`, see `initialize` in
- * `packages/utils/src/git-tracker.ts` and `gitLsFiles` in
- * `packages/utils/src/git-utils.ts` — so it covers untracked-but-unignored paths
+ * `packages/utils/src/io/git/git-tracker.ts` and `gitLsFiles` in
+ * `packages/utils/src/io/git/git-utils.ts` — so it covers untracked-but-unignored paths
  * too, and link and target hash two different spellings whether the link is
  * committed or merely present. `distinctResourceIds() === 3` below is that pin.
  * The collapse is real only on the non-git branch, where `realPathOrSelf` does
@@ -63,7 +63,7 @@
  * is the hypothesis each assertion rules out, not a claim about behaviour.
  */
 
-import { symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { ExtentContribution } from '../src/projection/contributor.js';

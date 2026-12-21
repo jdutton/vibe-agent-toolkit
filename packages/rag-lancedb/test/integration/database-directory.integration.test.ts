@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import { createSymlink, FS_FAULT_CODE, isVatError, mkdirSyncReal, realpathNativeSync, safePath, symlinkCapability, TREE_DEST_NOT_OWNED_CODE } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { TREE_DEST_NOT_OWNED_CODE, symlinkCapability, createSymlink, realpathNativeSync, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, installFaultFs, registerScratchTmpdir, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

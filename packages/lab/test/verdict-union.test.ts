@@ -5,7 +5,7 @@
  * union is in the other — bar 3's `union(B) ⊆ findings(C)`.
  */
 
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import type { InstrumentVersion } from '../src/envelope/coordinate.js';

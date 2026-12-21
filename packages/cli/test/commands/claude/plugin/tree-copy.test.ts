@@ -1,16 +1,10 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-import {
-  createSymlink,
-  FS_FAULT_CODE,
-  mkdirSyncReal,
-  realpathNative,
-  safePath,
-  symlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal, realpathNative, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { withReaddirSyncRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +21,7 @@ import { createTempDirTracker } from '../../../system/test-common.js';
 // The copy resolves every link through `realpathNative` (the native realpath with its one
 // fallback), so the refused-resolution cases inject at that module seam. Every other case
 // resolves for real through it.
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) =>
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) =>
   (await import('../../../helpers/refusal-doubles.js')).spiedModule(importOriginal, ['realpathNative']));
 
 /**

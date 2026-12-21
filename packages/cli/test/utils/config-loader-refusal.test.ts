@@ -6,7 +6,7 @@
  */
 
 import type * as Resources from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';

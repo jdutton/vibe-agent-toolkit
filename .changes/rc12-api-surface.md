@@ -1,6 +1,6 @@
 ### Breaking
 
-- **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** (`@vibe-agent-toolkit/utils`,
+- **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** (`@vibe-agent-toolkit/utils/io`,
   library-only). A relative `target` resolves against cwd; `within` is the tree being crawled (pass `target`
   itself for the operator's own path). No old spelling compiles.
   - **From 0.2.0-rc.12**, which shipped `normalizePath(target, within: string)`:
@@ -14,7 +14,7 @@
       returned `__dirname`, not the `bin.js` it meant, so this faithful port keeps a call that never worked.
       If the call meant the joined path, write `normalizePath(safePath.resolve(a, b), { within: a })`.
     - `normalizePath(a, b, c, …)` — three or more resolved left to right → `normalizePath(safePath.resolve(a, b, c, …), { within: a })`,
-      or plain `safePath.resolve(a, b, c, …)` where the caller never needed the real path.
+      or plain `@vibe-agent-toolkit/utils` `safePath.resolve(a, b, c, …)` where the caller never needed the real path.
     - `normalizePath(rel)` with a relative path → `path.normalize(rel)`. The old one-path form returned a
       relative path and touched no filesystem; `normalizePath` now always returns an absolute,
       filesystem-resolved one.
@@ -24,7 +24,7 @@
   own output — a target under it is never reported as a gitignored leak — or `undefined` for a walk of
   source. Add `ownOutputDir: undefined` to an existing call over source.
 - **`new FsLookupCache(within)` and `crawlDirectorySync({ outputs, … })` take required arguments**
-  (`@vibe-agent-toolkit/utils`, library-only): the cache names the tree its paths are crawled in, and
+  (on `@vibe-agent-toolkit/utils/io`, `FsLookupCache`; on `@vibe-agent-toolkit/utils/crawl`, `crawlDirectorySync`; library-only): the cache names the tree its paths are crawled in, and
   `crawlDirectorySync` requires `outputs` exactly as `crawlDirectory` does (`[]` for a read-only caller).
 - **`@vibe-agent-toolkit/resource-compiler/language-service`: `loadMarkdownResource(filePath, within)` and
   `getMarkdownResource(filePath, within, loader)` take a required `within`** (library-only) — the
@@ -39,7 +39,7 @@
     `loadGitignoreRules`, `isGitUrl`, `parseGitUrl`, `ParsedGitUrl`, `nonInteractiveGitOverrides`,
     `NonInteractiveGitOverrides`.
   - `./crawl`: `crawlDirectory`, `crawlDirectorySync`, `CrawlOptions`, `NEVER_CRAWL_GLOBS`, `BUILD_OUTPUT_GLOBS`.
-  - `./skill-test` (new subpath): `spawnHeadlessClaude`, `SpawnHeadlessOptions`, `SpawnResult`,
+  - `./process` (the skill-test helpers too): `spawnHeadlessClaude`, `SpawnHeadlessOptions`, `SpawnResult`,
     `ClaudeSpawnArgs`, `assembleClaudeArgs`, `killAllActiveClaudeChildren`, `resolveAuth`, `ResolveAuthOptions`,
     `ResolvedAuth`, `AuthMode`, `AuthMechanism`, `AuthPreflightError`, `probeAuthStatus`, `AuthStatusProbe`,
     `AuthStatusResult`, `applyDeclaredEnv`, `DeclaredEnvInput`, `DeclaredEnvResult`, `buildForwardedEnv`,

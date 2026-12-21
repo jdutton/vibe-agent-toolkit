@@ -9,8 +9,8 @@ import type * as FsModule from 'node:fs';
 import { existsSync, fstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import type * as UtilsModule from '@vibe-agent-toolkit/utils';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import type * as UtilsModule from '@vibe-agent-toolkit/utils/io';
 import type * as ProcessModule from '@vibe-agent-toolkit/utils/process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -81,7 +81,7 @@ vi.mock('@vibe-agent-toolkit/utils/process', async (original) => {
     },
   };
 });
-vi.mock('@vibe-agent-toolkit/utils', async (original) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (original) => {
   const actual = await original<typeof UtilsModule>();
   return {
     ...actual,

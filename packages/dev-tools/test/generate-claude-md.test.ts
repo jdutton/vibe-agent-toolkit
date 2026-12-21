@@ -108,6 +108,6 @@ describe('the real generated documents', () => {
       expect(source).toContain('resolveAssetReference(');
       expect(source).not.toContain('function resolveAssetReference(');
     }
-    expect(lines.some((line) => line.includes('packages/utils/src/asset-reference.ts'))).toBe(false);
+    expect(lines.some((line) => line.includes('packages/utils/src/io/resolve/asset-reference.ts'))).toBe(false);
   });
 });

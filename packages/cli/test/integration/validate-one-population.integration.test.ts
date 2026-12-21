@@ -41,7 +41,7 @@
  * for this test to go green while proving nothing.
  */
 
-import { mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { chargedCalls, storeFilesUnder } from '../helpers/projection-store-probe.js';

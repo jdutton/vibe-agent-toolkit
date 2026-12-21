@@ -8,10 +8,11 @@
 
 import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import { GIT_NO_ANSWER_CODE, GitTracker, gitTreeKey, gitTreeSnapshot, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
-import { CANNOT_DENY_READS, createSymlink, plantFiles, symlinkCapability } from '@vibe-agent-toolkit/utils/testing';
+import { normalizedTmpdir, mkdirSyncReal, symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
+import { CANNOT_DENY_READS, plantFiles } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {

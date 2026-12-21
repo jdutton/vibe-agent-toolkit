@@ -22,7 +22,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { deleteBlobFactsSql } from '@vibe-agent-toolkit/projection-sqlite';
 import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { createSymlink, CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { overOutputRowsMarkdown } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

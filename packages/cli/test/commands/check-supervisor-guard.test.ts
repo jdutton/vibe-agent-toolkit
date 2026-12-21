@@ -16,7 +16,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { __internal, isStillRunning, type ProgressLog, superviseRun, withProgressLog } from '../../src/commands/resources/check-supervisor.js';
@@ -27,7 +27,7 @@ const { spawnMock, spawnSyncMock, statMock } = vi.hoisted(() => ({ spawnMock: vi
 // pid is never handed to a real taskkill. The stand-in's own `kill` stays what each case asserts.
 vi.mock('node:child_process', () => ({ spawn: spawnMock, spawnSync: spawnSyncMock }));
 vi.mock('../../src/utils/vat-bin-path.js', () => ({ resolveVatBinPath: () => 'vat-bin.js' }));
-vi.mock('@vibe-agent-toolkit/utils', async (original) => ({
+vi.mock('@vibe-agent-toolkit/utils/io', async (original) => ({
   ...(await original<typeof Utils>()),
   requireFollowedStatSync: statMock,
 }));

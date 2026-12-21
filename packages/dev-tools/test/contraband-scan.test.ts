@@ -8,7 +8,7 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {

@@ -59,8 +59,8 @@
 import { open } from 'node:fs/promises';
 
 import { countWork, decodeTextContent, isVatError, memoized, relativeEscapesRoot, safePath, TextTooLargeError, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { readTextContent } from '@vibe-agent-toolkit/utils/fs';
 import type { GitMember, GitMembers } from '@vibe-agent-toolkit/utils/git';
+import { readTextContent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   type ContentKey,

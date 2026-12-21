@@ -16,7 +16,8 @@
 
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 
-import { compareCodeUnits, isPathAbsentError, replaceFile, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { replaceFile } from '@vibe-agent-toolkit/utils/io';
 
 import { messageOf } from '../../harness/dumps.js';
 
