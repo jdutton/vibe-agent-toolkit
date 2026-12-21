@@ -29,7 +29,9 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'rag': 48.9,
   'rag-lancedb': 47.3,
   'resource-compiler': 38.6,
-  'resources': 54.7,
+  // 54.7 -> 54.8 when `cache-root.ts` moved to utils (`io/fs/cache-root.ts`): the ratio rose
+  // with no prose added, as for `dev-tools` above.
+  'resources': 54.8,
   'schema': 42,
   'utils': 53.3,
 };

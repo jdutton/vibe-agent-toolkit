@@ -10,8 +10,9 @@
 import { writeFileSync } from 'node:fs';
 
 import { MEMBERSHIP_EXTENT_REQUEST } from '@vibe-agent-toolkit/resources';
-import { createSymlink, type GitSpawn, normalizePath, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { type GitSpawn, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { createSymlink, normalizePath, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type GitSpawnRun, runWithGitSpawns } from '../helpers/git-spawn-run.js';

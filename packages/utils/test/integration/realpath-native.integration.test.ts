@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { crawlDirectorySync } from '../../src/file-crawler.js';
-import { realpathNative, realpathNativeSync } from '../../src/link-following.js';
-import { normalizedTmpdir, normalizePath, safePath, toForwardSlash } from '../../src/path-utils.js';
+import { crawlDirectorySync } from '../../src/io/fs/file-crawler.js';
+import { realpathNative, realpathNativeSync } from '../../src/io/fs/link-following.js';
+import { normalizedTmpdir, normalizePath } from '../../src/io/fs/path-io.js';
+import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { refuseUnreadableFixture } from '../../src/testing.js';
 
 function errno(code: string): NodeJS.ErrnoException {

@@ -19,13 +19,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { EXTENT_SOURCE_ENV, normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   crawlSourceFor,
-  EXTENT_SOURCE_ENV,
   EXTENT_SOURCE_FILESYSTEM,
   EXTENT_SOURCE_GIT,
   gitExtentSelected,

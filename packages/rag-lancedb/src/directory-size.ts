@@ -4,7 +4,8 @@
 
 import fs from 'node:fs';
 
-import { isPathAbsentError, requireFollowedStatSync, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Total size of every file under `dirPath`, recursively.

@@ -5,20 +5,8 @@
 
 import path from 'node:path';
 
-import {
-  followedRealpathSync,
-  type FsFaultContext,
-  isLinkChainRefusedError,
-  LINK_CHAIN_REFUSED_CODE,
-  linkResolutionFault,
-  normalizePath,
-  realpathRowFrom,
-  type RealpathTable,
-  safePath,
-  toForwardSlash,
-  toForwardSlashAnyPlatform,
-  toNfc,
-} from '@vibe-agent-toolkit/utils';
+import { type FsFaultContext, LINK_CHAIN_REFUSED_CODE, linkResolutionFault, safePath, toForwardSlash, toForwardSlashAnyPlatform, toNfc } from '@vibe-agent-toolkit/utils';
+import { type RealpathTable, realpathRowFrom, isLinkChainRefusedError, followedRealpathSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 /**
@@ -361,7 +349,7 @@ function onDiskSpelling(resolvedPath: string): string {
  * lexical answer keeps the link's spelling while the root gains the target's, and
  * the comparison is nonsense. It was user-visible: a merely BROKEN root-absolute
  * markdown link came back as *escaping the project*. `FsLookupCache.realpath` in
- * `packages/utils/src/fs-utils.ts` carries the measured truth table; this is its
+ * `packages/utils/src/io/fs/fs-utils.ts` carries the measured truth table; this is its
  * synchronous twin.
  *
  * The walk widens containment nowhere, because the deepest existing ancestor is
@@ -391,7 +379,7 @@ function onDiskSpelling(resolvedPath: string): string {
  * route flips containment verdicts against this function and emits findings the
  * un-refactored code never emitted. `FsLookupCache.realpath` therefore
  * canonicalizes with `promisify(nodeFs.realpath)` **on purpose**; its docblock in
- * `packages/utils/src/fs-utils.ts` carries the measured three-way comparison and
+ * `packages/utils/src/io/fs/fs-utils.ts` carries the measured three-way comparison and
  * names the test that pins it.
  *
  * Secondary observation, and explicitly NOT the argument: the *fallback*

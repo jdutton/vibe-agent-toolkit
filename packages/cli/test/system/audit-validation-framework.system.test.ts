@@ -7,7 +7,8 @@
  * 3. Audit respects validation.severity: 'ignore' — ignored codes are hidden.
  */
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {

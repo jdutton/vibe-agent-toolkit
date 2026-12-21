@@ -6,9 +6,10 @@ import { writeFile } from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { EXTENT_SOURCE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { EXTENT_SOURCE_ENV, EXTENT_SOURCE_GIT, type CrawlSourceKind } from '../../src/projection/crawl-source.js';
+import { EXTENT_SOURCE_GIT, type CrawlSourceKind } from '../../src/projection/crawl-source.js';
 import { buildResourcePopulation } from '../../src/projection/resource-population.js';
 import { inOwnRun } from '../helpers/population-run.js';
 import { setupSubdirTestSuite } from '../test-helpers.js';

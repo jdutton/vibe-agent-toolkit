@@ -24,19 +24,15 @@
  * what `PACKAGED_TEST_INPUT` has always claimed ("the link is removed from the
  * packaged output") while being true for only one spelling out of three.
  */
-import { writeFileSync } from 'node:fs';
-
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { packageSkillInRun } from '../test-helpers.js';
+import { createSkillContent, packageDemoSkillTree } from '../test-helpers.js';
 
-const SKILL_MD = `---
-name: demo
-description: Fixture skill covering every spelling of a link whose target may not ship.
----
-
+const SKILL_MD = createSkillContent(
+  { name: 'demo', description: 'Fixture skill covering every spelling of a link whose target may not ship.' },
+  `
 # demo
 
 - excluded-md: [a](evals/sub/note.md)
@@ -51,33 +47,25 @@ description: Fixture skill covering every spelling of a link whose target may no
 - dup-href: see [\`evals/sub/note.md\`](evals/sub/note.md) for the cached copy
 
 ## A heading
-`;
+`,
+);
 
 /** Write the skill tree and package it; returns the packaged SKILL.md body. */
 async function packageFixture(tempDir: string): Promise<{ body: string; hasErrors: boolean }> {
-  const skillDir = safePath.join(tempDir, 'skills', 'demo');
-  mkdirSyncReal(safePath.join(skillDir, 'evals', 'sub'), { recursive: true });
-  mkdirSyncReal(safePath.join(skillDir, 'refs'), { recursive: true });
-  writeFileSync(safePath.join(skillDir, 'SKILL.md'), SKILL_MD);
-  writeFileSync(safePath.join(skillDir, 'evals', 'evals.json'), '{"expected_output":"KEY"}');
-  writeFileSync(safePath.join(skillDir, 'evals', 'sub', 'note.md'), '# note\n');
-  // A DISTINCT target, so the stray-bracket line exercises over-matching alone and
-  // not the duplicate-href case `dup-href` covers.
-  writeFileSync(safePath.join(skillDir, 'evals', 'sub', 'other.md'), '# other\n');
-  writeFileSync(safePath.join(skillDir, 'refs', 'guide.md'), '# guide\n');
-
-  const outputPath = safePath.join(tempDir, 'dist', 'demo');
-  const result = await packageSkillInRun(safePath.join(skillDir, 'SKILL.md'), {
-    outputPath,
-    formats: ['directory'],
-    testInputDirs: [safePath.join(skillDir, 'evals')],
-  });
-
-  const { readFile } = await import('node:fs/promises');
-  return {
-    body: await readFile(safePath.join(outputPath, 'SKILL.md'), 'utf-8'),
-    hasErrors: result.hasErrors,
-  };
+  const { body, result } = await packageDemoSkillTree(
+    tempDir,
+    {
+      'skills/demo/SKILL.md': SKILL_MD,
+      'skills/demo/evals/evals.json': '{"expected_output":"KEY"}',
+      'skills/demo/evals/sub/note.md': '# note\n',
+      // A DISTINCT target, so the stray-bracket line exercises over-matching alone and
+      // not the duplicate-href case `dup-href` covers.
+      'skills/demo/evals/sub/other.md': '# other\n',
+      'skills/demo/refs/guide.md': '# guide\n',
+    },
+    { testInputDirs: [safePath.join(tempDir, 'skills', 'demo', 'evals')] },
+  );
+  return { body, hasErrors: result.hasErrors };
 }
 
 describe('packaging a link whose target does not ship (integration)', () => {

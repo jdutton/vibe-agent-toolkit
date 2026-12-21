@@ -33,7 +33,8 @@
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import { isPathAbsentError, mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import type { InstrumentVersion } from '../src/envelope/coordinate.js';
 import type { ArmEnvironment } from '../src/harness/arm-env.js';

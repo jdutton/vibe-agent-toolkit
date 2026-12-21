@@ -11,19 +11,8 @@
 
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 
-import {
-  classifyFsFault,
-  everywhere,
-  type FsSide,
-  isPathAbsentError,
-  isSingleFsSegment,
-  type OwnershipVerdict,
-  requireConfirmedAbsent,
-  safePath,
-  VatError,
-  withFsFault,
-  withFsFaultSync,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, everywhere, type FsSide, isPathAbsentError, isSingleFsSegment, safePath, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { requireConfirmedAbsent, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 

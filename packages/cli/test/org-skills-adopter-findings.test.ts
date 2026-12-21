@@ -20,8 +20,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 import { API_SKILL_MAX_UPLOAD_BYTES } from '@vibe-agent-toolkit/agent-skills';
 import { ParseLimitError, withParseDispatcher } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import type * as ArchiveModule from '@vibe-agent-toolkit/utils/archive';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 

@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { fsFaultOf } from '../../src/errors/errno-table.js';
-import { readDecodableBytes, readTextContent, readTextContentSync } from '../../src/text-file.js';
+import { readDecodableBytes, readTextContent, readTextContentSync } from '../../src/io/fs/text-file.js';
 
 import { outcomeOrHang, setupFifoSuite } from './fifo-race.js';
 

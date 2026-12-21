@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, resetProjectRootCaches, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, resetProjectRootCaches, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { validateForPackagingInRun } from '../test-helpers.js';

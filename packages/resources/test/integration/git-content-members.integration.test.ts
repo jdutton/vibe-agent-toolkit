@@ -22,21 +22,14 @@
  */
 import { chmodSync, lstatSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  FS_FAULT_CODE,
-  mkdirSyncReal,
-  readWorkCounters,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import {
   gitSnapshotAbsentEntries,
   gitTreeSnapshot,
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 

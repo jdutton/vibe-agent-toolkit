@@ -9,7 +9,7 @@
  * @param {string} config.unsafeModule - Module containing unsafe function (e.g., 'node:os', 'node:fs')
  * @param {string} config.safeFn - Name of safe replacement function (e.g., 'normalizedTmpdir')
  * @param {string} config.safeModule - Module containing safe function. Pass the
- *   NARROW subpath that owns the symbol (`@vibe-agent-toolkit/utils/fs`), never
+ *   NARROW subpath that owns the symbol (`@vibe-agent-toolkit/utils/io`), never
  *   the barrel — see `safe-import.cjs` for why.
  * @param {string} config.message - Error message to display
  * @param {readonly string[]} [config.exemptFiles] - FALLBACK repo-relative paths
@@ -44,7 +44,7 @@
  *   unsafeFn: 'tmpdir',
  *   unsafeModule: 'node:os',
  *   safeFn: 'normalizedTmpdir',
- *   safeModule: SAFE_FS_MODULE,
+ *   safeModule: SAFE_IO_MODULE,
  *   message: 'Use normalizedTmpdir() for Windows compatibility',
  * });
  *

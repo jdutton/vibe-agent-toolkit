@@ -20,7 +20,8 @@
 
 import { promises as fs } from 'node:fs';
 
-import { FS_FAULT_CODE, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { ParseResult } from '../../src/link-parser.js';

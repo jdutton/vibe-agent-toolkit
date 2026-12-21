@@ -13,7 +13,8 @@
 import { appendFileSync } from 'node:fs';
 
 import { parserKindForPath, type ParserKind } from '@vibe-agent-toolkit/resources';
-import { safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, expect } from 'vitest';
 
 import {

@@ -6,7 +6,8 @@
  * counts for unit tests.
  */
 
-import { issueLocation, type RealpathTable } from '@vibe-agent-toolkit/utils';
+import { issueLocation } from '@vibe-agent-toolkit/utils';
+import { type RealpathTable } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { DeferredArtifacts } from '../src/deferred-artifacts.js';

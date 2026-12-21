@@ -9,13 +9,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { entryIdentities, isInsideByIdentity, sameEntry } from '../../src/io/fs/tree-change/identity.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs, type FaultFsSession, type StatRewrite } from '../../src/testing/fault-fs.js';
 import { tmpdirFoldsCase } from '../../src/testing/platform-gates.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
-import { entryIdentities, isInsideByIdentity, sameEntry } from '../../src/tree-change/identity.js';
 
 const scratch = tempDirTracker('tree-change-identity-');
 let session: FaultFsSession | undefined;

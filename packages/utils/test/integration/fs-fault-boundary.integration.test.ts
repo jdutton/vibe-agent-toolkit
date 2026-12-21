@@ -6,9 +6,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { fsBoundary, type FsRoots } from '../../src/errors/fs-boundary.js';
 import type { FsSide } from '../../src/errors/fs-fault.js';
-import { mkdirSyncReal } from '../../src/fs.js';
+import { fsBoundary, type FsRoots } from '../../src/io/fs/fs-boundary.js';
+import { mkdirSyncReal } from '../../src/io.js';
 import { safePath } from '../../src/path-core.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
 

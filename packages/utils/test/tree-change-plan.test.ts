@@ -17,7 +17,7 @@ import {
   TREE_DESTS_OVERLAP_CODE,
   TREE_SOURCE_HOLDS_DEST_CODE,
   type TreeChange,
-} from '../src/tree-change/plan.js';
+} from '../src/io/fs/tree-change/plan.js';
 
 /**
  * A fake world: what is at each path, and the identity each answers to. Two paths

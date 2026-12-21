@@ -20,7 +20,8 @@ import type {
   StageItem,
 } from '@vibe-agent-toolkit/agent-skills';
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, normalizedTmpdir, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it } from 'vitest';
 

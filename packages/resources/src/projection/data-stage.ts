@@ -54,9 +54,9 @@
  */
 
 import { anchoredAt, fsFaultRefusal, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { appendAll, countWork, fsFaultOf, isVatError, realpathNativeSync, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
-import { foldsCase as diskFoldsCase } from '@vibe-agent-toolkit/utils/fs';
+import { appendAll, countWork, fsFaultOf, isVatError, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { gitFindRoot, GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
+import { foldsCase as diskFoldsCase, realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { ContentKey, KeyedContent, ParserKind } from '../content-key.js';
 import type { ParseDispatcher } from '../parse-dispatcher.js';

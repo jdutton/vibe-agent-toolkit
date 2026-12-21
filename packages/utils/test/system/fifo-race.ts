@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 
 import { afterEach, beforeEach } from 'vitest';
 
-import { normalizedTmpdir } from '../../src/path-utils.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { safePath } from '../../src/path.js';
 import { resolveExecutable } from '../../src/testing/executables.js';
 

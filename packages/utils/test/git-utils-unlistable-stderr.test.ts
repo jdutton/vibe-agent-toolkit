@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { unlistableDirectoriesIn } from '../src/git-utils.js';
+import { unlistableDirectoriesIn } from '../src/io/git/git-utils.js';
 
 const LOCKED_WARNING = "warning: could not open directory 'docs/locked/': Permission denied";
 const LOCKED_REFUSAL = { directory: 'docs/locked', code: 'EACCES' };

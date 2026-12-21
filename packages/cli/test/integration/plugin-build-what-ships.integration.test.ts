@@ -27,7 +27,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { countBySeverity } from '@vibe-agent-toolkit/schema';
-import { createSymlink, direntKindFollowingSync, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, symlinkCapability, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { runClaudePluginBuild } from '../../src/commands/claude/plugin/build.js';

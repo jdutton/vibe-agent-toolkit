@@ -25,7 +25,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { mkdirSyncReal, normalizedTmpdir, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {

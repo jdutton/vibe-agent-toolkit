@@ -123,21 +123,10 @@
 import { promises as fs, type Stats } from 'node:fs';
 import { threadId } from 'node:worker_threads';
 
-import {
-  applyTreePlan,
-  countWork,
-  fsFaultOf,
-  isPathAbsentError,
-  isVatError,
-  parseEnvBoolean,
-  planTreeChanges,
-  renameFileAtomic,
-  safePath,
-  VatError,
-} from '@vibe-agent-toolkit/utils';
+import { countWork, fsFaultOf, isPathAbsentError, isVatError, parseEnvBoolean, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { markVatCacheRoot, renameFileAtomic, applyTreePlan, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import { parseCacheDirectory } from './cache-namespace.js';
-import { markVatCacheRoot } from './cache-root.js';
 import { type ContentKey, contentKeyParts, type KeyedContent, parseContentKey } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue, FRONTMATTER_VALUE_MALFORMED } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
@@ -255,7 +244,6 @@ export interface ParseCacheOptions {
 }
 
 export { isVatCacheRootEntryName, parseCacheDirectory, vatCacheNamespace, vatCacheNamespaceRoot } from './cache-namespace.js';
-
 
 /**
  * Reduce a parse result to the facts an entry may hold.

@@ -18,7 +18,8 @@ import {
 } from '@vibe-agent-toolkit/claude-marketplace';
 import { type PopulationCache, withPopulationRun } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { everywhere, findProjectRoot, pathPresent, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { everywhere, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js';

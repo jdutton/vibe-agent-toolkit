@@ -67,16 +67,7 @@
 
 import { lstatSync } from 'node:fs';
 
-import {
-  countWork,
-  followedKindSync,
-  forEachInOrder,
-  fsFaultOf,
-  isLinkChainRefusedError,
-  readTextContentSync,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { countWork, forEachInOrder, fsFaultOf, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   crawlDirectory,
   crawlPathFilter,
@@ -96,6 +87,7 @@ import {
   gitTreeSnapshot,
   isGitIgnored,
 } from '@vibe-agent-toolkit/utils/git';
+import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { populationMemberFilter, type MemberAdmission, type PopulationMembers } from './population-members.js';
 import type { PathShape } from './realizations.js';
@@ -1074,16 +1066,6 @@ function isPathUnderRoot(absolutePath: string, root: string): boolean {
 function relativeToRoot(absolutePath: string, root: string): string {
   return toForwardSlash(safePath.relative(root, absolutePath));
 }
-
-/**
- * The env var selecting which implementation enumerates the `filesystem` extent.
- *
- * An environment switch rather than a config field: it selects which INSTRUMENT
- * runs, not what the project means, and it has to be reachable from the lab, which spawns the binary
- * and controls its environment. A config field would put the A and B arms inside
- * the subject's own tree, where a measurement edits the thing it measures.
- */
-export const EXTENT_SOURCE_ENV = 'VAT_EXTENT_SOURCE';
 
 /** {@link EXTENT_SOURCE_ENV}'s value that selects {@link GitCrawlSource}. */
 export const EXTENT_SOURCE_GIT = 'git';

@@ -2,7 +2,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { NO_GIT_MEMBERS, ParseCache, ParseDispatcher, type ParseRoute, RunContentCache } from '@vibe-agent-toolkit/resources';
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, safePath, type SymlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, createSymlink, mkdirSyncReal, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { registerScratchTmpdir, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from 'vitest';
 import type { z } from 'zod';
@@ -89,6 +90,34 @@ export type TestPackageSkillOptions = Omit<PackageSkillOptions, 'registries'>;
  */
 export function packageSkillInRun(skillPath: string, options: TestPackageSkillOptions): Promise<PackageSkillResult> {
   return withSkillRegistries(path.dirname(skillPath), (registries) => packageSkill(skillPath, { ...options, registries }));
+}
+
+/**
+ * Write a project tree under `root`, then package its `skills/demo/SKILL.md` as a directory
+ * into `dist/demo`.
+ *
+ * @param root - The project directory
+ * @param files - Each file's path relative to `root`, and its text
+ * @param options - Packaging options beyond the output path and format
+ * @returns The packaged SKILL.md text and the package result
+ */
+export async function packageDemoSkillTree(
+  root: string,
+  files: Readonly<Record<string, string>>,
+  options: Omit<TestPackageSkillOptions, 'outputPath' | 'formats'> = {},
+): Promise<{ body: string; result: PackageSkillResult }> {
+  for (const [relative, text] of Object.entries(files)) {
+    const filePath = safePath.join(root, relative);
+    mkdirSyncReal(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, text);
+  }
+  const outputPath = safePath.join(root, 'dist', 'demo');
+  const result = await packageSkillInRun(safePath.join(root, 'skills', 'demo', 'SKILL.md'), {
+    ...options,
+    outputPath,
+    formats: ['directory'],
+  });
+  return { body: fs.readFileSync(safePath.join(outputPath, 'SKILL.md'), 'utf-8'), result };
 }
 
 /**

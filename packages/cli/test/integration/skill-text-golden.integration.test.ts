@@ -47,7 +47,8 @@
 import { readFileSync, rmSync } from 'node:fs';
 
 import { validateSkill, validateSkillForPackaging } from '@vibe-agent-toolkit/agent-skills';
-import { readWorkCounters, resolveFromImportMeta, safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { discoverSkillsFromConfig, readPluginLocalSkillName } from '../../src/commands/skills/skill-discovery.js';

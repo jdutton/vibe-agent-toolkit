@@ -10,8 +10,8 @@ import type * as fsPromises from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
+import { removeEntry } from '../../src/io/fs/tree-change/files.js';
 import { safePath } from '../../src/path-core.js';
-import { removeEntry } from '../../src/tree-change/files.js';
 
 import { plant, present, treeChangeSuite } from './tree-change-test-kit.js';
 

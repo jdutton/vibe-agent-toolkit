@@ -14,8 +14,9 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 
-import { resetProjectRootCaches, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { TreePopulationOptions } from '../../src/projection/merge.js';

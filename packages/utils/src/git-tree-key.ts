@@ -47,10 +47,10 @@
 import { createHash } from 'node:crypto';
 
 import { compareCodeUnits } from './compare-code-units.js';
-import { caseCollisionOf, lstatIdentity } from './git-case-collision.js';
-import { type FlaggedEntry, hiddenEditEntriesOf, indexHidesFailure, judgeIndexFlags } from './git-changed-files.js';
-import { lfsFilterConfigured, lfsMembersOf, type LfsPointerEntry, readLfsState } from './git-lfs.js';
-import { runGitBytes } from './git-run.js';
+import { caseCollisionOf, lstatIdentity } from './io/git/git-case-collision.js';
+import { type FlaggedEntry, hiddenEditEntriesOf, indexHidesFailure, judgeIndexFlags } from './io/git/git-changed-files.js';
+import { lfsFilterConfigured, lfsMembersOf, type LfsPointerEntry, readLfsState } from './io/git/git-lfs.js';
+import { runGitBytes } from './io/git/git-run.js';
 import {
   freshGitTreeSnapshot,
   type GitSnapshotOutcome,
@@ -60,8 +60,8 @@ import {
   type GitTreeSnapshot,
   gitTreeSnapshot,
   type LfsReading,
-} from './git-snapshot.js';
-import { safePath } from './path-utils.js';
+} from './io/git/git-snapshot.js';
+import { safePath } from './path-core.js';
 import { shownName } from './shown-text.js';
 
 /** How many paths a declined key names; the rest are counted. */

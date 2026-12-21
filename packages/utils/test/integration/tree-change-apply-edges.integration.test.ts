@@ -12,12 +12,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
 import { suppressedFaultsOf } from '../../src/errors/suppressed-faults.js';
 import { isVatError } from '../../src/errors/vat-error.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { applyTreePlan } from '../../src/io/fs/tree-change/apply.js';
+import { planTreeChanges, TREE_DESTS_OVERLAP_CODE, type TreeChange, type TreePlan } from '../../src/io/fs/tree-change/plan.js';
+import { TREE_ROLLBACK_INCOMPLETE_CODE } from '../../src/io/fs/tree-change/rollback-error.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
 import { snapshotTree } from '../../src/testing/tree-snapshot.js';
-import { applyTreePlan } from '../../src/tree-change/apply.js';
-import { planTreeChanges, TREE_DESTS_OVERLAP_CODE, type TreeChange, type TreePlan } from '../../src/tree-change/plan.js';
-import { TREE_ROLLBACK_INCOMPLETE_CODE } from '../../src/tree-change/rollback-error.js';
 
 import { expectUnchanged, isStaged, plant, present, readText, rejectionOf, replaceWith, residueIn, treeChangeSuite } from './tree-change-test-kit.js';
 

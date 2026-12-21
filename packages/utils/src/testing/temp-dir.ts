@@ -18,9 +18,10 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import fs, { mkdtemp } from 'node:fs/promises';
 
-import { isUnderRoot } from '../path-containment.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../path-utils.js';
-import { VAT_CACHE_DIR_ENV } from '../vat-cache-env.js';
+import { VAT_CACHE_DIR_ENV } from '../io/env.js';
+import { isUnderRoot } from '../io/fs/path-containment.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../io/fs/path-io.js';
+import { safePath } from '../path-core.js';
 
 /**
  * Mint a fresh temp directory under the host's (short-name-resolved) tmpdir.

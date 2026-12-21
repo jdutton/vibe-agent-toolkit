@@ -15,9 +15,9 @@ import { lstatSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { GIT_SNAPSHOT_INDEX_HIDES_CODE, gitSnapshotFailureOf } from '../../src/git-no-answer.js';
-import { type GitTreeKey, gitTreeSnapshot, withGitSnapshotCache } from '../../src/git-snapshot.js';
 import { gitTreeKey } from '../../src/git-tree-key.js';
-import { safePath } from '../../src/path-utils.js';
+import { type GitTreeKey, gitTreeSnapshot, withGitSnapshotCache } from '../../src/io/git/git-snapshot.js';
+import { safePath } from '../../src/path-core.js';
 import { plantFiles } from '../../src/testing/plant-files.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
 import { readWorkCounters } from '../../src/work-counters.js';

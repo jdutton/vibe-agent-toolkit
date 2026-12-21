@@ -1,17 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  findProjectRoot,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 // The two namespace types are type-only, purely so each mock factory can spread
 // its real module without an inline `typeof import()` annotation, which this
 // repo's lint forbids.
 import type * as UtilsCrawlModule from '@vibe-agent-toolkit/utils/crawl';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import type * as UtilsGitModule from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**

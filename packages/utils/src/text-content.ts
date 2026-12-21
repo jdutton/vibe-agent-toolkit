@@ -25,7 +25,7 @@
  *
  * `./text` is also deliberately **pure** — no `node:*` import at all — so bytes
  * from a git blob, an HTTP body or a zip entry decode through the same function
- * as bytes from disk. The file-reading half is in `./fs` (`readTextContent`),
+ * as bytes from disk. The file-reading half is in `./io` (`readTextContent`),
  * where everything that touches `node:fs` lives.
  *
  * ## The defect this exists for
@@ -143,7 +143,7 @@ import { VatError } from './errors/vat-error.js';
  * whole projection population on that throw.
  *
  * Two places raise it, and they agree by construction rather than by a shared
- * literal. The `./fs` read path (`readDecodableBytes` in `text-file.ts`) refuses
+ * literal. The `./io` read path (`readDecodableBytes` in `text-file.ts`) refuses
  * by `stat` BEFORE reading, against `MAX_DECODABLE_BYTES`, so half a gigabyte is
  * never pulled into memory only to be refused. {@link decodeTextContent} — pure,
  * so it cannot ask `node:buffer` for the limit (`subpath-purity.test.ts`) —
@@ -415,7 +415,7 @@ function countReplacementCharacters(text: string): number {
  * `@vibe-agent-toolkit/resources` is that caller, and its key must stay over the
  * raw byte preimage whatever this function decides the characters are. For the
  * ordinary "read a file, give me its text" case use `readTextContent` from
- * `@vibe-agent-toolkit/utils/fs`.
+ * `@vibe-agent-toolkit/utils/io`.
  *
  * @param bytes - The exact bytes read from disk
  * @returns The decoded text, the encoding used, whether that was a fact, and how

@@ -14,7 +14,8 @@
  */
 import { writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import type { RunHarnessOptions } from '../../src/skill-test/run-harness.js';
 

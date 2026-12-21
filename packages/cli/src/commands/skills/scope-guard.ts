@@ -15,7 +15,8 @@
  */
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
-import { everywhere, isFsFaultError, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
 import { readableDirectoryRefusal } from '../../utils/project-root-policy.js';

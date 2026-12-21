@@ -39,7 +39,8 @@
 
 import { readdir } from 'node:fs/promises';
 
-import { isPathAbsentError, resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { VALIDATE_DEBUG_FACTS_ENV, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
 import { buildArmEnv } from '../../harness/arm-env.js';
@@ -68,9 +69,6 @@ import {
  * probe's own value by `test/integration/perf-probe.integration.test.ts`.
  */
 const PERF_LOG_DIR_ENV = 'VAT_LAB_PERF_LOG';
-
-/** The variable that makes `vat validate` write its debug-facts dump into the directory it names. */
-const DEBUG_FACTS_ENV = 'VAT_VALIDATE_DEBUG_FACTS';
 
 /** The debug-facts directory's name inside a repeat's dump directory: beside the probe's records, never among them. */
 const DEBUG_FACTS_DIRECTORY = 'debug-facts';
@@ -300,7 +298,7 @@ export async function capturePerf(options: CapturePerfOptions): Promise<ReportEn
     DUMP_DIR_PREFIX,
     (directory) => ({
       [PERF_LOG_DIR_ENV]: directory,
-      [DEBUG_FACTS_ENV]: safePath.join(directory, DEBUG_FACTS_DIRECTORY),
+      [VALIDATE_DEBUG_FACTS_ENV]: safePath.join(directory, DEBUG_FACTS_DIRECTORY),
       NODE_OPTIONS:
         cpuProfileDir === undefined
           ? nodeOptions

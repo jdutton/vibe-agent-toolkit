@@ -26,11 +26,12 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
-import { runGitOrThrow } from '../src/git-run.js';
-import { GitTracker } from '../src/git-tracker.js';
-import * as gitUtils from '../src/git-utils.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { runGitOrThrow } from '../src/io/git/git-run.js';
+import { GitTracker } from '../src/io/git/git-tracker.js';
+import * as gitUtils from '../src/io/git/git-utils.js';
 import { settleRefusal } from '../src/listing-refusal.js';
-import { mkdirSyncReal, safePath, toForwardSlash } from '../src/path-utils.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { CANNOT_DENY_READS } from '../src/testing/platform-gates.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 

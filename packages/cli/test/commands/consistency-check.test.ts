@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { PluginLocalSkillIndex, PluginSkillExclusion } from '@vibe-agent-toolkit/agent-skills';
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {

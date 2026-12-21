@@ -15,8 +15,9 @@
 import { copyFileSync, readdirSync, writeFileSync } from 'node:fs';
 
 import type { OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { type ArchiveFixtureEntry, diffSnapshots, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, type HostileArchiveRow, snapshotTree, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';

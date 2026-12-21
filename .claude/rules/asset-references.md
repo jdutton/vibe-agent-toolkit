@@ -1,6 +1,6 @@
 ---
 paths:
-  - "packages/utils/src/asset-reference.ts"
+  - "packages/utils/src/io/resolve/asset-reference.ts"
   - "packages/*/src/**/*config*.ts"
   - "packages/cli/src/commands/**"
   - "packages/resources/src/okf/**"

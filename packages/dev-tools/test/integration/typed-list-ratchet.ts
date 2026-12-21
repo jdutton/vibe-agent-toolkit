@@ -6,7 +6,8 @@
  * are held this way; the syntactic lists are in `../eslint-allowlist-ratchets.test.ts`.
  */
 
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { ESLint, type Linter } from 'eslint';
 import ts from 'typescript';
 

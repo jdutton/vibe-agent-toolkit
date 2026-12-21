@@ -19,7 +19,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { forEachInOrder, mapInOrder, mkdirSyncReal, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, mapInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { PROJECT_ROOT, colors, getDirname, log } from '../common.js';

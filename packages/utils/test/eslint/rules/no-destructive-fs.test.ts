@@ -9,7 +9,7 @@ import { expectRulePasses, RULE_TESTER_CASES, type RuleCases } from '../rule-tes
  * exempt directory but live elsewhere, so they prove the exemption is anchored.
  */
 const SRC_FILE = 'packages/cli/src/example.ts';
-const PRIMITIVE_DIR = 'packages/utils/src/tree-change/';
+const PRIMITIVE_DIR = 'packages/utils/src/io/fs/tree-change/';
 const TESTING_DIR = 'packages/utils/src/testing/';
 const TEST_HELPERS = 'packages/utils/src/test-helpers.ts';
 const OPTIONS = [{ exemptFiles: [PRIMITIVE_DIR, TESTING_DIR, TEST_HELPERS] }];
@@ -157,7 +157,7 @@ const CASES: RuleCases = {
     // DECOYS: the exempt directory's name under another root, and a same-named file.
     bad(`${NAMED('renameSync')}renameSync(a, b);`, 'rename', 'other/tree-change/x.ts'),
     bad(`${NAMED('renameSync')}renameSync(a, b);`, 'rename', 'packages/other/src/tree-change/x.ts'),
-    bad(`${NAMED('renameSync')}renameSync(a, b);`, 'rename', 'packages/utils/src/tree-change-extras/x.ts'),
+    bad(`${NAMED('renameSync')}renameSync(a, b);`, 'rename', 'packages/utils/src/io/fs/tree-change-extras/x.ts'),
     bad(`${NAMED('cpSync')}cpSync(a, b);`, 'cp', 'packages/other/src/testing/fault-fs.ts'),
     bad(`${NAMED('rmSync')}rmSync(a, { recursive: true });`, 'recursiveRm', 'packages/other/src/test-helpers.ts'),
     // A file merely NAMED like a test is not one.

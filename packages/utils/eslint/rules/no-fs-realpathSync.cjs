@@ -1,7 +1,7 @@
 /**
  * ESLint rule: no-fs-realpathSync
  *
- * Prevents usage of fs.realpathSync() in favor of normalizePath() from `@vibe-agent-toolkit/utils/fs`
+ * Prevents usage of fs.realpathSync() in favor of normalizePath() from `@vibe-agent-toolkit/utils/io`
  *
  * Why: realpathSync() doesn't consistently resolve Windows 8.3 short paths across Node versions.
  * normalizePath() resolves short names and links, reads every link beneath `within` by its text first
@@ -15,13 +15,13 @@
  */
 
 const factory = require('./eslint-rule-factory.cjs');
-const { SAFE_FS_MODULE } = require('./safe-import.cjs');
+const { SAFE_IO_MODULE } = require('./safe-import.cjs');
 
 module.exports = factory({
   unsafeFn: 'realpathSync',
   unsafeModule: 'node:fs',
   safeFn: 'normalizePath',
-  safeModule: SAFE_FS_MODULE,
+  safeModule: SAFE_IO_MODULE,
   rewrite: {
     appendArgument: '{ within: TREE_CRAWLED_IN }',
     suggestion:
@@ -40,7 +40,7 @@ module.exports = factory({
     category: 'Filesystem and process',
     bans: '`fs.realpathSync()`',
     useInstead: '`normalizePath(target, { within })`',
-    subpath: '/fs',
+    subpath: '/io',
     recommended: true,
     recommendedSeverity: 'error',
   },

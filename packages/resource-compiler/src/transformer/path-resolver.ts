@@ -5,7 +5,8 @@
 
 import { dirname, isAbsolute } from 'node:path';
 
-import { followedKindSync, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 
 /** Whether `candidate` resolves, its link chain read beneath the importing file's directory (a refusal throws). */

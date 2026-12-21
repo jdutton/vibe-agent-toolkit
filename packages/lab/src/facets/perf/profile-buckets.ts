@@ -76,12 +76,12 @@ export const VALIDATE_PHASE_BUCKETS: readonly BucketRule[] = [
   // Narrow first: each of these runs inside one of the broad buckets below.
   { bucket: 'deep-freeze and copies', url: vatModule('utils', 'deep-freeze') },
   { bucket: 'deep-freeze and copies', functionName: /^structuredClone$/u },
-  { bucket: 'chain-walk lstats', url: vatModule('utils', 'link-following') },
+  { bucket: 'chain-walk lstats', url: vatModule('utils', 'io/fs/link-following') },
   // A synchronous spawn blocks the thread, so the sampler sees its whole wait in the spawn frame.
   { bucket: 'git spawns', functionName: /^(?:spawnSync|execFileSync|execSync|spawn)$/u, url: /^node:child_process$/u },
   {
     bucket: 'git output handling',
-    url: vatModule('utils', 'git|git-run|git-snapshot|git-tracker|git-tree-key|git-utils|git-root-cache|git-changed-files|git-index-links|spawn-hardened|safe-exec'),
+    url: vatModule('utils', 'git|git-tree-key|io/git/git-run|io/git/git-snapshot|io/git/git-tracker|io/git/git-utils|io/git/git-root-cache|io/git/git-changed-files|io/git/git-index-links|io/process/spawn-hardened|io/process/safe-exec'),
   },
   {
     bucket: 'store open',
@@ -99,7 +99,7 @@ export const VALIDATE_PHASE_BUCKETS: readonly BucketRule[] = [
   { bucket: 'blob read and decode', url: vatModule('projection-sqlite', 'store|values|run-database') },
   { bucket: 'blob read and decode', url: vatModule('resources', 'projection/stored-admission|projection/blob-facts') },
   { bucket: 'reader rebuild', url: vatModule('resources', 'projection/blob-resource-facts|projection/blob-references|projection/blob-sections') },
-  { bucket: PROBES_AND_STATS, url: vatModule('utils', 'text-file|special-file') },
+  { bucket: PROBES_AND_STATS, url: vatModule('utils', 'io/fs/text-file|special-file') },
   { bucket: PROBES_AND_STATS, functionName: /^stat$/u, url: vatModule('resources', 'resource-registry') },
   {
     bucket: PROBES_AND_STATS,

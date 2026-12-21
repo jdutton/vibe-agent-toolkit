@@ -14,9 +14,9 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { TEST_TREE_HASH_FILE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { TEST_TREE_HASH_FILE_ENV } from '../../src/utils/projection-store.js';
 import { heldSnapshotHashes, seedSuite, seedTitle, type ArmDirs, type I0Seed } from '../helpers/cache-differential.js';
 
 /** The tracked file the seed edits after the prime. */

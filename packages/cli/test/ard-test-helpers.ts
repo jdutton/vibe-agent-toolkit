@@ -10,7 +10,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 
 import type { ArdEntryOverrides, ProjectConfig } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 /** The config file every fixture project declares its surfaces in. */
 const CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';

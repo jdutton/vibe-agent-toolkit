@@ -21,8 +21,9 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
+import { normalizedTmpdir } from './io/fs/path-io.js';
 import type { UnreadablePolicy } from './listing-refusal.js';
-import { normalizedTmpdir, safePath } from './path-utils.js';
+import { safePath } from './path-core.js';
 
 // The rest of the testing surface. ⚠️ This re-export is the ENTIRETY of what
 // `./testing` used to be, and dropping it silently removed `detachGitEnv`,

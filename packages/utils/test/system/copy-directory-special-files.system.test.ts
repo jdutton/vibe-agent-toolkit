@@ -13,11 +13,11 @@ import fs, { mkdir } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 
 import { FS_FAULT_CODE } from '../../src/errors/fs-fault.js';
+import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
+import { proveTreeReadable } from '../../src/io/fs/tree-change/readable-tree.js';
 import { safePath } from '../../src/path.js';
-import { createSymlinkAsync, symlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs } from '../../src/testing/fault-fs.js';
-import { copyTree } from '../../src/tree-change/copy-tree.js';
-import { proveTreeReadable } from '../../src/tree-change/readable-tree.js';
 
 import { outcomeOrHang, setupFifoSuite } from './fifo-race.js';
 

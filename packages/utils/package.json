@@ -30,9 +30,9 @@
       "types": "./dist/path.d.ts",
       "import": "./dist/path.js"
     },
-    "./fs": {
-      "types": "./dist/fs.d.ts",
-      "import": "./dist/fs.js"
+    "./io": {
+      "types": "./dist/io.d.ts",
+      "import": "./dist/io.js"
     },
     "./text": {
       "types": "./dist/text.d.ts",
@@ -62,10 +62,6 @@
       "types": "./dist/zod.d.ts",
       "import": "./dist/zod.js"
     },
-    "./skill-test": {
-      "types": "./dist/skill-test/index.d.ts",
-      "import": "./dist/skill-test/index.js"
-    },
     "./yaml": {
       "types": "./dist/yaml.d.ts",
       "import": "./dist/yaml.js"
@@ -78,17 +74,9 @@
       "types": "./dist/archive.d.ts",
       "import": "./dist/archive.js"
     },
-    "./asset": {
-      "types": "./dist/asset.d.ts",
-      "import": "./dist/asset.js"
-    },
     "./crawl": {
       "types": "./dist/crawl.d.ts",
       "import": "./dist/crawl.js"
-    },
-    "./project": {
-      "types": "./dist/project.d.ts",
-      "import": "./dist/project.js"
     },
     "./eslint": {
       "types": "./eslint/index.d.cts",

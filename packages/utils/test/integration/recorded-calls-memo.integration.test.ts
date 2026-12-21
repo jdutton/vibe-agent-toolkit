@@ -17,8 +17,8 @@ import { rmSync, utimesSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { contentAnswer } from '../../src/content-answer.js';
-import { mkdirSyncReal } from '../../src/fs.js';
+import { contentAnswer } from '../../src/io/fs/content-answer.js';
+import { mkdirSyncReal } from '../../src/io.js';
 import { safePath } from '../../src/path-core.js';
 import {
   type CallAnswers,

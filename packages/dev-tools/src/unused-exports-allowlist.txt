@@ -377,7 +377,7 @@ packages/resources/src/types/resources.ts YamlResource dead
 packages/resources/src/unresolved-references.ts isRangeFullyMasked dead
 packages/resources/src/unresolved-references.ts ReferenceOccurrence dead
 packages/utils/src/crawl-timing.ts CRAWL_CHARGEABLE_IDS dead
-packages/utils/src/git-utils.ts GitListingOptions dead
+packages/utils/src/io/git/git-utils.ts GitListingOptions dead
 vitest.shared.ts integrationExecArgv dead
 vitest.shared.ts integrationPool dead
 vitest.shared.ts IntegrationTestConfigOverrides dead

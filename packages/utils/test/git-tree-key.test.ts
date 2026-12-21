@@ -8,8 +8,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type * as GitRunModule from '../src/git-run.js';
-import type * as GitSnapshotModule from '../src/git-snapshot.js';
+import type * as GitRunModule from '../src/io/git/git-run.js';
+import type * as GitSnapshotModule from '../src/io/git/git-snapshot.js';
 
 /** The flag listing's argv, and the sparse listing's. */
 const FLAGS = 'ls-files -v -z';
@@ -20,7 +20,7 @@ const seams = vi.hoisted(() => ({
   calls: [] as Array<{ args: string; options: unknown }>,
 }));
 
-vi.mock('../src/git-run.js', async (importOriginal) => {
+vi.mock('../src/io/git/git-run.js', async (importOriginal) => {
   const actual = await importOriginal<typeof GitRunModule>();
   return {
     ...actual,
@@ -37,14 +37,14 @@ vi.mock('../src/git-run.js', async (importOriginal) => {
 const ROOT = '/repo';
 const SNAPSHOT: GitSnapshotModule.GitTreeSnapshot = { ok: true, hash: 'a'.repeat(40), repositoryRoot: ROOT, entries: [] };
 
-vi.mock('../src/git-snapshot.js', async (importOriginal) => {
+vi.mock('../src/io/git/git-snapshot.js', async (importOriginal) => {
   const actual = await importOriginal<typeof GitSnapshotModule>();
   return { ...actual, gitTreeSnapshot: () => ({ ...SNAPSHOT }) };
 });
 
 const { GIT_FAILED_CODE, GIT_SNAPSHOT_INDEX_HIDES_CODE, gitSnapshotFailureOf } = await import('../src/git-no-answer.js');
 const { gitTreeKey } = await import('../src/git-tree-key.js');
-const { safePath } = await import('../src/path-utils.js');
+const { safePath } = await import('../src/path-core.js');
 
 /** A listing git wrote, exit 0. */
 function listed(bytes: Uint8Array): GitRunModule.GitBytesRunResult {

@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { safeModuleCases, unanchoredExemptCases, unsafeCallRuleCases } from '../factory-cases.js';
-import { PATH_UTILS_IMPL, RULE, SAFE_FS_MODULE, SEAM } from '../fixtures.js';
+import { PATH_UTILS_IMPL, RULE, SAFE_IO_MODULE, SEAM } from '../fixtures.js';
 import { fix, lint, ruleConfig } from '../linter-harness.js';
 import { expectRulePasses, RULE_TESTER_CASES } from '../rule-tester.js';
 
@@ -19,7 +19,7 @@ describe(NAME, () => {
   it(RULE_TESTER_CASES, () => {
     expectRulePasses(NAME, unsafeCallRuleCases({
       unsafeFn: 'tmpdir', unsafeModule: 'node:os', safeFn: 'normalizedTmpdir',
-      safeModule: SAFE_FS_MODULE, exemptPath: PATH_UTILS_IMPL, rewrite: 'fix',
+      safeModule: SAFE_IO_MODULE, exemptPath: PATH_UTILS_IMPL, rewrite: 'fix',
     }));
   });
 
@@ -36,7 +36,7 @@ describe(NAME, () => {
   it('reports an unanchored exemptFiles entry', () => {
     expectRulePasses(NAME, unanchoredExemptCases(
       UNSAFE,
-      `import { normalizedTmpdir } from '${SAFE_FS_MODULE}';\nconst r = normalizedTmpdir();`,
+      `import { normalizedTmpdir } from '${SAFE_IO_MODULE}';\nconst r = normalizedTmpdir();`,
     ));
   });
 });
@@ -116,7 +116,7 @@ describe('os.tmpdir() is rewritten to a free call, however the namespace was bou
     ['for', 'for (;retry();) var os = require("node:os");'],
     ['a label', 'tag: var os = require("node:os");'],
   ])('a dead require() that is the unbraced body of %s is kept', (_label, declaration) => {
-    const source = `import { normalizedTmpdir } from '${SAFE_FS_MODULE}';\n${declaration}\nmain();\nexport const a = normalizedTmpdir();`;
+    const source = `import { normalizedTmpdir } from '${SAFE_IO_MODULE}';\n${declaration}\nmain();\nexport const a = normalizedTmpdir();`;
 
     expect(fix(source, cfg).output).toContain(declaration);
   });

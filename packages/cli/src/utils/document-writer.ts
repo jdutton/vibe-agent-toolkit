@@ -28,7 +28,8 @@ import {
   type Report,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { isBrokenPipeError, isFsFaultError, suppressedFaultsOf, TREE_CLEANUP_INCOMPLETE_CODE, type TreeChangeWarning } from '@vibe-agent-toolkit/utils';
+import { isBrokenPipeError, isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
+import { TREE_CLEANUP_INCOMPLETE_CODE, type TreeChangeWarning } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
 import {

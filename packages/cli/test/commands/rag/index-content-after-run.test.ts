@@ -6,8 +6,9 @@
  */
 
 import { NO_GIT_MEMBERS, RunContentCache } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import type { GitMembers } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { contentReadableAfterRun } from '../../../src/commands/rag/index-command.js';

@@ -23,7 +23,8 @@
 
 import { isProjectionStoreDirectoryName, isVatCacheRootEntryName, projectionStoreDirectoryName, vatCacheNamespace } from '@vibe-agent-toolkit/resources';
 import { buildReport, type Gate } from '@vibe-agent-toolkit/schema';
-import { applyTreePlanOrLeftover, direntKind, planTreeChanges, safePath } from '@vibe-agent-toolkit/utils';
+import { direntKind, safePath } from '@vibe-agent-toolkit/utils';
+import { applyTreePlanOrLeftover, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithLeftoverRefusal, endWithRefusal, endWithReport, NOTHING_FINISHED } from '../../utils/document-writer.js';

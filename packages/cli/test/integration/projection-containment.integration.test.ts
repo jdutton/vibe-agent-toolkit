@@ -21,15 +21,14 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, VAT_CACHE_DIR_ENV , PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir, scratchTmpdirEnv } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createLogger } from '../../src/utils/logger.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import {
-  PROJECTION_STORE_ENV,
   PROJECTION_STORE_OFF,
   PROJECTION_STORE_SQLITE,
 } from '../../src/utils/projection-store.js';

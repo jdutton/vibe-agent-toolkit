@@ -7,7 +7,8 @@
 
 
 import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
-import { installWorkCounterDump, REDUCE_OUTCOMES_ENV, safePath } from '@vibe-agent-toolkit/utils';
+import { installWorkCounterDump, safePath } from '@vibe-agent-toolkit/utils';
+import { REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
 import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
 import { Command, CommanderError } from 'commander';
 

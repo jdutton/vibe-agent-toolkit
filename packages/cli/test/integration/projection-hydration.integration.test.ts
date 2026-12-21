@@ -20,7 +20,7 @@ import {
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
 import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runProjectChecks } from '../../src/commands/resources/check.js';

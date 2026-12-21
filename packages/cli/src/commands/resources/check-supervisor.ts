@@ -141,14 +141,8 @@ import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { ExitCode, exitCodeForReport, type Report, toFindings, withAddedFindings } from '@vibe-agent-toolkit/schema';
-import {
-  disposeTempDirSync,
-  isPathAbsentError,
-  requireFollowedStatSync,
-  safePath,
-  type TempDirOutcome,
-  withTempDir,
-} from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { disposeTempDirSync, type TempDirOutcome, requireFollowedStatSync, withTempDir } from '@vibe-agent-toolkit/utils/io';
 import {
   handleTerminatingSignals,
   killProcessTree,

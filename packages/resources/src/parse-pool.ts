@@ -105,7 +105,8 @@ import { availableParallelism, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
-import { countWork, followedKindSync, forbiddenWorkCountPolicy, type ForbiddenWorkCountPolicy } from '@vibe-agent-toolkit/utils';
+import { countWork, forbiddenWorkCountPolicy, type ForbiddenWorkCountPolicy } from '@vibe-agent-toolkit/utils';
+import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { ContentKey } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue } from './frontmatter-codec.js';

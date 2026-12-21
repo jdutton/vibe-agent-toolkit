@@ -13,9 +13,9 @@
  */
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV } from '../../src/utils/projection-store.js';
 import {
   answeredRows,
   CLEAN_NODES,

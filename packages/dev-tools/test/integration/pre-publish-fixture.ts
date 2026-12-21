@@ -11,8 +11,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 
 import { cleanupTestTempDir, createTestTempDir } from '../test-helpers.js';

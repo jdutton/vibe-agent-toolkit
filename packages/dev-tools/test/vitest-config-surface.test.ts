@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 
-import { direntKindFollowingSync, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import {

@@ -12,7 +12,8 @@
 import { spawnSync } from 'node:child_process';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { createSymlink, gitExecutable, symlinkCapability } from '@vibe-agent-toolkit/utils/testing';
+import { symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
+import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { cleanupTestTempDir, createTestTempDir, executeCli, getBinPath, writeFileTree } from './test-common.js';

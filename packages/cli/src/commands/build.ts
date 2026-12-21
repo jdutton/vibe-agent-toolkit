@@ -17,7 +17,8 @@ import {
   type Report,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowing, everyInOrder, everywhere, findConfigFile, mapConcurrentFailingInOrder, mapInOrder, pathPresent, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everyInOrder, everywhere, mapConcurrentFailingInOrder, mapInOrder, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowing, findConfigFile, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { marksOperandRefusalByHand } from '../command-tree.js';

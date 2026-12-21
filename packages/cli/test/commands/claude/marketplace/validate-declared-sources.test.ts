@@ -28,15 +28,8 @@
 
 import nodeFs, { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 
-import type { SymlinkCapability } from '@vibe-agent-toolkit/utils';
-import {
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { MarketplaceValidateReport } from '../../../../src/commands/claude/marketplace/validate-schema.js';

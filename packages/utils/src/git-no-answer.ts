@@ -17,8 +17,8 @@
 
 import { isNoSuchEntryError, isOutputOverrunError, isTimedOutError } from './errors/errno-table.js';
 import { VatError } from './errors/vat-error.js';
-import { gitIsMissing } from './git-run.js';
-import { type GitSnapshotFailure, type GitTreeKeyFailure, unreadableSnapshotReason } from './git-snapshot.js';
+import { gitIsMissing } from './io/git/git-run.js';
+import { type GitSnapshotFailure, type GitTreeKeyFailure, unreadableSnapshotReason } from './io/git/git-snapshot.js';
 import { shownName } from './shown-text.js';
 
 /** git's silence was a git binary missing from PATH: the environment's, repaired by installing git. */

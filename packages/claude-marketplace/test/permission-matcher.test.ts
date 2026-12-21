@@ -6,7 +6,7 @@
 import path from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { compilePathPattern, matchesPathPattern } from '../src/settings/path-pattern.js';

@@ -5,7 +5,8 @@
 import nodeFs, { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-import { createSymlink, FS_FAULT_CODE, isVatError, mkdirSyncReal, relativeEscapesRoot, safePath, symlinkCapability, TREE_ROLLBACK_INCOMPLETE_CODE, TreeRollbackIncompleteError } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, isVatError, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, TREE_ROLLBACK_INCOMPLETE_CODE, TreeRollbackIncompleteError, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, diffSnapshots, type FaultRule, refuseSyncFs, snapshotTree, type StatRewrite, tmpdirFoldsCase } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

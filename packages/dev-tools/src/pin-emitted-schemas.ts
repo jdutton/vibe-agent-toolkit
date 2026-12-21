@@ -18,7 +18,8 @@
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-import { isPathAbsentError, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import type { ZodTypeAny } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 

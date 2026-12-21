@@ -7,7 +7,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '../path-utils.js';
+import { mkdirSyncReal } from '../io/fs/path-io.js';
+import { safePath } from '../path-core.js';
 
 /**
  * Write `files` under `root`, creating each file's parent directories.

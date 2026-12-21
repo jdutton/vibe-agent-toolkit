@@ -25,7 +25,6 @@ const BARREL_EXPORTS = [
   'ClaudePluginSchema',
   'ClaudeSkillInventory',
   'HooksConfigSchema',
-  'INVENTORY_CRAWL_ENV',
   'INVENTORY_CRAWL_PROJECTION',
   'INVENTORY_CRAWL_WALKER',
   'INVENTORY_EXTENT_CONTRIBUTOR_ID_PREFIX',

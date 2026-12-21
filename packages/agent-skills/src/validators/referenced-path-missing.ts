@@ -110,7 +110,8 @@
 
 import { parseFileCached, type ParseRoute, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { everywhere, mapConcurrentFailingInOrder, pathPresent, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { everywhere, mapConcurrentFailingInOrder, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   CLAUDE_WEB_REFERENCES_SUBDIR,

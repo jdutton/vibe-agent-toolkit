@@ -7,10 +7,10 @@
  * the path, or on whether git tracks the file, would file one key per copy.
  */
 
-import { mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_SQLITE } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_SQLITE } from '../../src/utils/projection-store.js';
 import { createSuiteContext, executeCli, join, writeTestFile } from '../system/test-common.js';
 import { commitTestFixture } from '../test-helpers.js';
 

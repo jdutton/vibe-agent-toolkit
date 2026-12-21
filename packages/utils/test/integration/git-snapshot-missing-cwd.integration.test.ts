@@ -8,8 +8,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_REMEDY, gitSnapshotFailureOf } from '../../src/git-no-answer.js';
-import { gitTreeSnapshot } from '../../src/git-snapshot.js';
-import { safePath } from '../../src/path-utils.js';
+import { gitTreeSnapshot } from '../../src/io/git/git-snapshot.js';
+import { safePath } from '../../src/path-core.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 import { createGitRepo } from '../test-helpers.js';
 

@@ -27,9 +27,9 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { DEFAULT_ROW_SET_TIER_BUDGET_BYTES } from '@vibe-agent-toolkit/projection-sqlite';
 import { safePath, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_ENV } from '../../src/utils/projection-store.js';
 import {
   answeredRows,
   countedQuery,

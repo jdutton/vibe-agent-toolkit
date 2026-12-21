@@ -27,7 +27,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { inMemoryContent, isPerRunParseRefusal, parseFileCached } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { parseFrontmatter } from '../../src/parsers/frontmatter-parser.js';

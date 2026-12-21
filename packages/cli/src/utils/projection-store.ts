@@ -73,19 +73,8 @@ import {
   type RowSetSource,
   type RowSetTableName,
   type StoredRelationSpec,
-  vatCacheRoot,
 } from '@vibe-agent-toolkit/resources';
-import {
-  fsFaultOf,
-  isPathAbsentError,
-  isReadOnlyFilesystemError,
-  parseEnvBoolean,
-  relativeEscapesRoot,
-  safePath,
-  TEST_USER_STATE_UNDER,
-  toForwardSlash,
-  VAT_CACHE_DIR_ENV,
-} from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isPathAbsentError, isReadOnlyFilesystemError, parseEnvBoolean, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   freshGitTreeKey,
   gitMembersOf,
@@ -95,38 +84,13 @@ import {
   type LfsPointer,
   withGitSnapshotCache,
 } from '@vibe-agent-toolkit/utils/git';
+import { CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
 import type { HydrationPlan } from './projection-lenses.js';
 import { RUN_MEMBER_BYTES, type RunVerb } from './run-lanes.js';
 import { installSqliteWarningFilter } from './sqlite-experimental-warning.js';
-
-/**
- * The env var that selects — or now, DESELECTS — a projection store for this
- * process.
- *
- * 🔑 **The store is on by default, so this is the escape hatch rather than the
- * selector.** Any value the
- * off-parser does not read as false leaves the store selected, including the
- * historical `sqlite`, so every script and lab arm that names it explicitly
- * keeps working and keeps MEANING the same thing. See
- * {@link PROJECTION_STORE_OFF} for the one way out.
- *
- * An environment switch rather than a config field, for the same reason
- * `VAT_INVENTORY_CRAWL` and `VAT_EXTENT_SOURCE` are: it selects which
- * INSTRUMENT runs, not what the project means, and it has to be reachable from
- * the lab, which spawns the binary and controls its environment. A config field
- * would put the A and B arms inside the subject's own tree, where a measurement
- * edits the thing it measures.
- *
- * 🔑 It is read from the environment, and **every phase now runs in the process
- * that read it**, so `vat validate`'s phases cannot fail to see the selection
- * their orchestrator did. Which lanes share a store within one verb and across
- * invocations, with the measurements, and the ⚠️ one packaging enumeration still
- * on the walk: `docs/architecture/resource-scanning-and-caching.md` §3.7.
- */
-export const PROJECTION_STORE_ENV = 'VAT_PROJECTION_STORE';
 
 /**
  * {@link PROJECTION_STORE_ENV}'s value that names the SQLite backend. Redundant
@@ -145,20 +109,9 @@ export const PROJECTION_STORE_SQLITE = 'sqlite';
  *
  * Where the store lives is not this module's question: it is
  * `<vatCacheRoot()>/<namespace>/projection-<shapeDigest>/`, and `VAT_CACHE_DIR`
- * moves the whole cache root — see `cache-root.ts` in `@vibe-agent-toolkit/resources`.
+ * moves the whole cache root — see `cache-root.ts` in `@vibe-agent-toolkit/utils`.
  */
 export const PROJECTION_STORE_OFF = 'off';
-
-/**
- * The env var that turns VAT's disk caches off for a run.
- *
- * Not this module's invention — `ParseCache` has read it since the parse cache
- * shipped, and `vat`'s root `--no-cache` exports it from a `preAction` hook so
- * the decision reaches every spawned phase. Named here rather than spelled
- * inline so the projection store is visibly the same tenant as the caches the
- * flag was written for.
- */
-export const CACHE_ENV = 'VAT_CACHE';
 
 
 /**
@@ -300,23 +253,6 @@ function noticeLfsFilterAbsent(key: GitTreeKey, root: string): void {
     `lfs-filter-absent:${root}`,
   );
 }
-
-/**
- * The variable a TEST names a file with: while the file exists, the store is keyed with the hash
- * it holds in place of the snapshot's. Honoured only in a test process ({@link TEST_USER_STATE_UNDER}
- * set); no user sets either.
- *
- * It exists for one proof, the edit oracle's red seed (`cache-differential.ts`): a run made to key
- * the pre-edit tree after an edit is served the pre-edit extent, and the oracle must name the
- * edited path. The stale key cannot come from the environment instead: `runGit` scrubs an inherited
- * `GIT_INDEX_FILE`, so a test cannot point the snapshot at another index. A file, not a value, so
- * one cell's environment can prime on the real key (no file yet) and measure on the primed one.
- *
- * ⚠️ Under the seam a run can be served but never file an extent: `treeUnchanged` compares a fresh
- * snapshot's hash with the seamed one, which never agree, so every miss is `skipped-tree-changed`.
- * No seed may rely on a write made under the seam. An empty (whitespace-only) file throws.
- */
-export const TEST_TREE_HASH_FILE_ENV = 'VAT_TEST_TREE_HASH_FILE';
 
 /**
  * `snapshot`, keyed by {@link TEST_TREE_HASH_FILE_ENV}'s file when a test process named one that
@@ -770,32 +706,6 @@ function relationSource(sources: RunHydrationSources, spec: StoredRelationSpec):
   if (spec.key !== 'blobReferences') return { rows: sources.projection[spec.key] };
   return sources.blobReferences;
 }
-
-/**
- * The variable a TEST names query attempts with (`1`, or `1,2`): at the data stage's write point of
- * each listed attempt, the run's first `facts` row set is evicted from the store, as the row-set
- * budget would, so the copy that follows finds it gone. Honoured only in a test process
- * ({@link TEST_USER_STATE_UNDER} set); no user sets it.
- */
-export const TEST_EVICT_ROW_SET_ENV = 'VAT_TEST_EVICT_ROW_SET';
-
-/** As {@link TEST_EVICT_ROW_SET_ENV}, at the point just before `data__values` reads its nodes. */
-export const TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFORE_VALUES';
-
-/** As {@link TEST_EVICT_ROW_SET_ENV}, at the point just before a resolve step's declared read reads the store. */
-export const TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ';
-
-/**
- * The test seam for a reduce-tier eviction between validation and copy: on each listed attempt, the first
- * stored answer a step is about to read the rows of is evicted from the store first, as the reduce budget would.
- */
-export const TEST_EVICT_REDUCE_BEFORE_COPY_ENV = 'VAT_TEST_EVICT_REDUCE_BEFORE_COPY';
-
-/**
- * The test seam for a failed reduce write: on each listed attempt, the run's write of reduce answers (and
- * its re-stamp of the keys it holds) throws before it reaches the store.
- */
-export const TEST_FAIL_REDUCE_WRITE_ENV = 'VAT_TEST_FAIL_REDUCE_WRITE';
 
 /**
  * The data stage's seams for one query attempt: {@link NO_DATA_STAGE_SEAMS} unless a test process

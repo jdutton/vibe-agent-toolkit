@@ -19,7 +19,8 @@
  * relation never resolves an entry.
  */
 
-import { relativeEscapesRoot, resolveAssetReference, safePath } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import { resolveRootPath } from './identity.js';
 

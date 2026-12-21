@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 
 
-import { normalizedTmpdir, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
+import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 import { getClaudeUserPaths, getClaudeProjectPaths } from '../src/paths/claude-paths.js';

@@ -24,7 +24,8 @@
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { API_SKILL_MAX_UPLOAD_BYTES } from '../../src/validators/packaged-size-limit.js';

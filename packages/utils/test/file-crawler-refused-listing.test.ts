@@ -30,9 +30,10 @@ import {
   type DirectoryRefusal,
   settleCrawlRefusal,
   type UnreadablePolicy,
-} from '../src/file-crawler.js';
-import { safePath, toForwardSlash } from '../src/path-utils.js';
-import { createSymlink, errnoError, symlinkCapability, withReaddirSyncRefused } from '../src/test-helpers.js';
+} from '../src/io/fs/file-crawler.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
+import { errnoError, withReaddirSyncRefused } from '../src/test-helpers.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { plantOpenAndLockedTree, refuseOnSource } from './test-helpers.js';

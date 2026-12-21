@@ -15,8 +15,8 @@
 
 import { cloneGitSource } from '@vibe-agent-toolkit/agent-skills';
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { disposeTempDir, disposeTempDirAfterFailure } from '@vibe-agent-toolkit/utils';
 import { type ParsedGitUrl } from '@vibe-agent-toolkit/utils/git';
+import { disposeTempDirAfterFailure, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 import { handleTerminatingSignals } from '@vibe-agent-toolkit/utils/process';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';

@@ -21,10 +21,9 @@
 import { filesystemErrnoClass, fsFaultOf } from './errors/errno-table.js';
 import { FS_FAULT_CODE, FsFaultError, type FsSide } from './errors/fs-fault.js';
 import { VatError } from './errors/vat-error.js';
-import { type DirectoryRefusal, transientRefusalClause } from './fs-utils.js';
-import { canonicalPath } from './path-containment.js';
-import { relativeEscapesRoot } from './path-core.js';
-import { safePath, toForwardSlash } from './path-utils.js';
+import { type DirectoryRefusal, transientRefusalClause } from './io/fs/fs-utils.js';
+import { canonicalPath } from './io/fs/path-containment.js';
+import { relativeEscapesRoot , safePath, toForwardSlash } from './path-core.js';
 import { visibleText } from './shown-text.js';
 
 /**

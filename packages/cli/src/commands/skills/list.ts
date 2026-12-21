@@ -13,8 +13,9 @@ import { getClaudeUserPaths } from '@vibe-agent-toolkit/claude-marketplace';
 import { scan, type ScanSummary } from '@vibe-agent-toolkit/discovery';
 import { notAdmittedFindings, type ParseDispatcher, type ParseRefusedResource, parseRefusedEntryFor, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type ValidationConfig, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowingSync, isTreeChangeResidue, mapInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mapInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
+import { isTreeChangeResidue, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { loadConfig } from '../../utils/config-loader.js';

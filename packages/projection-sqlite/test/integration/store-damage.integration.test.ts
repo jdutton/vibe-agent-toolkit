@@ -11,8 +11,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { DatabaseSync } from 'node:sqlite';
 
 import { ALL_EXTENT_REQUEST, type ExtentKey } from '@vibe-agent-toolkit/resources';
-import { isVatError, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {

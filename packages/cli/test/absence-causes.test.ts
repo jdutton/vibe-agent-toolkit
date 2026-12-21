@@ -17,7 +17,7 @@
 import * as agentSkills from '@vibe-agent-toolkit/agent-skills';
 import * as claudeMarketplace from '@vibe-agent-toolkit/claude-marketplace';
 import * as resources from '@vibe-agent-toolkit/resources';
-import { symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 

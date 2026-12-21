@@ -4,7 +4,7 @@
  * with it (the caller codes it `LAB_ARM_REFUSED`) rather than crashing.
  */
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PreparationGit } from '../src/harness/arm-git.js';
@@ -17,7 +17,7 @@ const NO_GIT: PreparationGit = () => {
 
 const { copyTree } = vi.hoisted(() => ({ copyTree: vi.fn<typeof Utils.copyTree>() }));
 
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const real = await importOriginal<typeof Utils>();
   return { ...real, copyTree };
 });

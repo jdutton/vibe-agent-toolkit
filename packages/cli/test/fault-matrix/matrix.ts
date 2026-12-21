@@ -16,7 +16,7 @@
  * file's duration all the same.
  */
 
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { diffSnapshots, installFaultFs, removeTempDir, tempDirTracker, type FaultFsSession, type FsCall } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, expect, it, vi } from 'vitest';
 

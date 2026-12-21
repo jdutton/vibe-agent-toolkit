@@ -31,16 +31,11 @@
 
 import { mkdtempSync, rmSync } from 'node:fs';
 
-import {
-  compareCodeUnits,
-  normalizedTmpdir,
-  resetProjectRootCaches,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ResourceRegistry } from '../../src/resource-registry.js';

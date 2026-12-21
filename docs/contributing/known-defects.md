@@ -164,7 +164,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Reproduce:** observed with an expired subscription login: `vat skill test run <skill>
   --i-understand-this-runs-skill-code` exits 2 `INTERNAL_ERROR`.
 - **Where:** [`eval-grader.ts:292-295`](../../packages/agent-skills/src/skill-test/eval-grader.ts),
-  [`auth-resolver.ts:46, 85`](../../packages/utils/src/skill-test/auth-resolver.ts),
+  [`auth-resolver.ts:46, 85`](../../packages/utils/src/io/process/skill-test/auth-resolver.ts),
   [`preflight.ts`](../../packages/agent-skills/src/skill-test/preflight.ts)
 - **Fix:** have preflight prove the credential with a cheap authenticated call, and code a spawn
   that fails on authentication as the preflight's auth refusal rather than a harness defect.
@@ -195,7 +195,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   program … re-run") rather than made to wait. Traced, not run.
 - **Where:** `requireUnchanged` in
   [`registry-edit.ts`](../../packages/claude-marketplace/src/install/registry-edit.ts),
-  `requireAsPlanned` in [`apply.ts`](../../packages/utils/src/tree-change/apply.ts)
+  `requireAsPlanned` in [`apply.ts`](../../packages/utils/src/io/fs/tree-change/apply.ts)
 - **Fix:** take a lock file under the Claude plugins directory for the plan-and-apply, as the
   skill-test harness lock does. It cannot cover Claude Code's own writes of `settings.json`, which
   is why the byte comparison stays.
@@ -239,7 +239,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   the inventory extractor). `vat verify`, `vat audit` and `npm pack` of a `dist/` holding a leftover
   were not checked. Traced.
 - **Where:** `isTreeChangeResidue` in
-  [`staging-names.ts`](../../packages/utils/src/tree-change/staging-names.ts) and its callers
+  [`staging-names.ts`](../../packages/utils/src/io/fs/tree-change/staging-names.ts) and its callers
 - **Fix:** one listing helper in `utils` that owns the filter, with a lint rule against a raw
   `readdir` of a directory a tree change stages in; and a sweep (or a signal handler) for the
   user-facing destinations, so a killed run leaves nothing to filter.
@@ -299,7 +299,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   source between the two can swap a judged link (or a judged file) for another link. It needs a
   local writer on the operator's own directory, who could change what is installed anyway.
 - **Where:** `installUnit` in [`install-plan.ts`](../../packages/cli/src/utils/install-plan.ts),
-  the `link` visitor in [`copy-tree.ts`](../../packages/utils/src/tree-change/copy-tree.ts)
+  the `link` visitor in [`copy-tree.ts`](../../packages/utils/src/io/fs/tree-change/copy-tree.ts)
 - **Fix:** judge each link's text in the copy's own visitor, on the `readlink` it is about to write.
 
 ### A refused rename is sided by its destination even when the SOURCE directory refused it
@@ -314,7 +314,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **What a user sees:** a refusal naming both ends, coded for the destination side
   (`RUN_INCOMPLETE`) where the source side's code (`INPUT_UNREADABLE`) would be right.
 - **Reproduce:** by reading; not run.
-- **Where:** `sidingPaths` in [`fs-boundary.ts`](../../packages/utils/src/errors/fs-boundary.ts)
+- **Where:** `sidingPaths` in [`fs-boundary.ts`](../../packages/utils/src/io/fs/fs-boundary.ts)
 - **Fix:** on a `refused` rename, retry the two halves the OS can tell apart (a probe create in
   each parent), and side by the one that fails.
 
@@ -327,7 +327,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   regular file holding the target text, and no lane forwards the operator's ZIP bytes (the org
   upload sends VAT's own re-zip, every entry `0644`/`0755`).
 - **Reproduce:** by reading; not run.
-- **Where:** `unixModeOf` in [`zip-reader.ts`](../../packages/utils/src/archive/zip-reader.ts)
+- **Where:** `unixModeOf` in [`zip-reader.ts`](../../packages/utils/src/io/archive/zip-reader.ts)
 - **Fix:** read the type bits whatever the host byte, and refuse a link type from any of them.
 
 ### Nothing enforces that a site resolving a link asks the one predicate
@@ -344,7 +344,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   asks `isUnresolvableLinkError` directly, so a listing that failed `ELOOP` is a missing target there
   as it is to the realpath beside it, and one that failed any other errno — Windows' ambiguous
   `EINVAL` / `ENAMETOOLONG` included — is a refusal. Two `realpath` catches answer a different, narrower question on
-  purpose and do not: `tree-change/files.ts` `writeTarget` and `path-utils.ts` `realpathOrSelf`
+  purpose and do not: `tree-change/files.ts` `writeTarget` and `path-io.ts` `realpathOrSelf`
   treat only an absent path as "nothing there" — `realpathOrSelf` after the one native fallback
   rule every native realpath site shares (`nativeAnswerNeedsJsWalk`: an unanswerable volume or a
   native "absent" is asked again of the JS walk). Nothing stops the next `realpath` catch from
@@ -421,8 +421,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   before checkout) and the tree walk all ask it. On POSIX a file may really be named
   `C:notes.md`, and a relative link to it is refused as drive-relative. Deliberate for now: the
   same commit cloned on Windows would resolve it against a per-drive working directory.
-- **Where:** `untrustedTextRefusal` in [`link-chain.ts`](../../packages/utils/src/tree-change/link-chain.ts),
-  `ABSOLUTE` in [`link-walk.ts`](../../packages/utils/src/tree-change/link-walk.ts)
+- **Where:** `untrustedTextRefusal` in [`link-chain.ts`](../../packages/utils/src/io/fs/tree-change/link-chain.ts),
+  `ABSOLUTE` in [`link-walk.ts`](../../packages/utils/src/io/fs/tree-change/link-walk.ts)
 - **Fix:** decide by the flavor the tree will be read under, if a tree read on one host only ever
   becomes a thing VAT can know.
 
@@ -448,7 +448,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** `fileBytes` sizes the archive by `fstat` on the handle, then reads the whole file
   through it. A file another process appends to between the two is read at its new length (a local
   race only; the parsed archive is still held to its entry and byte limits).
-- **Where:** `fileBytes` in [`archive.ts`](../../packages/utils/src/archive/archive.ts); the same
+- **Where:** `fileBytes` in [`archive.ts`](../../packages/utils/src/io/archive/archive.ts); the same
   shape in `boundedFile` in
   [`url-source.ts`](../../packages/agent-skills/src/skill-source/sources/url-source.ts)
 - **Fix:** read at most cap + 1 bytes and refuse when the extra byte arrives.
@@ -500,7 +500,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   sticky directory in a source tree is one in the destination.
 - **Reproduce:** by reading; not run.
 - **Where:** the directory `chmod` in
-  [`copy-tree.ts`](../../packages/utils/src/tree-change/copy-tree.ts)
+  [`copy-tree.ts`](../../packages/utils/src/io/fs/tree-change/copy-tree.ts)
 - **Fix:** mask to `0o777` as the file path does, with the red-first test beside the file one.
 
 ### An extracted archive is read whole into memory
@@ -945,7 +945,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   per deleted file ("was enumerated but could not be read … (ENOENT)"). Staging the deletion, or
   restoring the file, clears it.
 - **Where:** the `git ls-files` branch of `crawlDirectorySync` in
-  [`file-crawler.ts`](../../packages/utils/src/file-crawler.ts)
+  [`file-crawler.ts`](../../packages/utils/src/io/fs/file-crawler.ts)
 - **Fix:** subtract `git ls-files --deleted` from the tracked list (one more git call, no file
   read), with a test that deletes a tracked file unstaged.
 
@@ -978,9 +978,9 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   crawler's fallback to a manual walk, `GitTracker`'s `null`, and audit's distributed tree. On a
   huge repository those degrade today and would abort.
 - **Reproduce:** traced in code: a listing whose `runGit` result is `ETIMEDOUT` returns `null`
-  ([`git-utils.ts`](../../packages/utils/src/git-utils.ts) `runListing`).
-- **Where:** [`git-utils.ts`](../../packages/utils/src/git-utils.ts) (`runListing`),
-  [`git-index-links.ts`](../../packages/utils/src/git-index-links.ts) (`gitLinksCheckedOutAsFiles`),
+  ([`git-utils.ts`](../../packages/utils/src/io/git/git-utils.ts) `runListing`).
+- **Where:** [`git-utils.ts`](../../packages/utils/src/io/git/git-utils.ts) (`runListing`),
+  [`git-index-links.ts`](../../packages/utils/src/io/git/git-index-links.ts) (`gitLinksCheckedOutAsFiles`),
   [`git-no-answer.ts`](../../packages/utils/src/git-no-answer.ts) (`gitNoAnswerFor`)
 - **Fix:** one classified result type (`{ ok: true, paths } | { ok: false, cause }`, the cause
   from `gitRunFailureOf`) returned by all three, with every caller migrated to it in the same
@@ -1009,7 +1009,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   projection-store warning "…is not inside a readable git repository … Populating without a
   cache", which is false.
 - **Reproduce:** `chmod 000` any file in a git project, then run `vat skills validate`.
-- **Where:** [`git-snapshot.ts`](../../packages/utils/src/git-snapshot.ts) (child stderr
+- **Where:** [`git-snapshot.ts`](../../packages/utils/src/io/git/git-snapshot.ts) (child stderr
   inheritance), the projection-store open path in `resources`
 - **Fix:** capture git's stderr into the refusal, and make the store's warning name the real
   failure.
@@ -1033,8 +1033,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   Build lanes and `vat rag index` read the working tree, so they are not affected.
 - **Reproduce:** in a git-crypt repository, unlock, run `vat validate` with the store on: a
   broken link in an encrypted markdown file is not reported.
-- **Where:** [`git-members.ts`](../../packages/utils/src/git-members.ts) (membership),
-  [`git-lfs.ts`](../../packages/utils/src/git-lfs.ts) (the `check-attr filter` pass)
+- **Where:** [`git-members.ts`](../../packages/utils/src/io/git/git-members.ts) (membership),
+  [`git-lfs.ts`](../../packages/utils/src/io/git/git-lfs.ts) (the `check-attr filter` pass)
 - **Fix:** if it comes back into scope, exclude a path whose `filter` attribute is set (any value,
   not only `lfs`) from members, so it is read and keyed from disk.
 
@@ -1098,7 +1098,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   built, and on CI a mount that fails is a failure, not a skip; a developer host that cannot mount
   one skips); otherwise the fallback is pinned by mocking the native call
   (`realpath-native.integration.test.ts`). macOS/Linux have no 8.3 names.
-- **Where:** `nativeAnswerNeedsJsWalk` in [`path-utils.ts`](../../packages/utils/src/path-utils.ts)
+- **Where:** `nativeAnswerNeedsJsWalk` in [`link-following.ts`](../../packages/utils/src/io/fs/link-following.ts)
 - **Fix:** after a JS fallback, canonicalise each segment's case from its parent's `readdir`
   listing (the `DirectorySpellingIndex` approach), and expand a `~N` segment the same way.
 
@@ -1198,7 +1198,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **What a user sees:** nothing from the matrix. A remove that half-finishes on a refused child is
   the case whose report (`RUN_INCOMPLETE`, what is left) is unproven on the Node floor.
 - **Where:** `installFaultFs` in [`fault-fs.ts`](../../packages/utils/src/testing/fault-fs.ts);
-  `removeOnce` in [`files.ts`](../../packages/utils/src/tree-change/files.ts)
+  `removeOnce` in [`files.ts`](../../packages/utils/src/io/fs/tree-change/files.ts)
 - **Fix:** either remove with VAT's own walk (the harness header already says a verb that wants
   per-file fault coverage must not use a natively recursive call), or have `installFaultFs` make
   Node's capture happen under its wrappers before any removal runs. Both change which calls every

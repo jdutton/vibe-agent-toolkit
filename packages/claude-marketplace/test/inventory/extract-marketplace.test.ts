@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { detectMarketplacePluginSourceMissing } from '@vibe-agent-toolkit/agent-skills';
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, relativeEscapesRoot, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability, normalizedTmpdir, mkdirSyncReal, createSymlink } from '@vibe-agent-toolkit/utils/io';
 import { refuseSyncFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

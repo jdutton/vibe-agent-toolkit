@@ -73,18 +73,11 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  resetProjectRootCaches,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   GitTracker,
 } from '@vibe-agent-toolkit/utils/git';
+import { EXTENT_SOURCE_ENV, normalizedTmpdir, resetProjectRootCaches, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -95,7 +88,6 @@ import { DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor } from '../../src/p
 import { GitExtentContributor } from '../../src/projection/contributors/git-extent.js';
 import {
   crawlSourceFor,
-  EXTENT_SOURCE_ENV,
   EXTENT_SOURCE_FILESYSTEM,
   EXTENT_SOURCE_GIT,
   type CrawlSourceKind,

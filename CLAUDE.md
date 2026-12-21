@@ -55,7 +55,7 @@ factor or a TODO. Tells and fixes: [`docs/contributing/drift-classes.md`](docs/c
   list is owned by `noRestrictedImportsConfig` in `eslint.config.js`, not by any doc.
   (enforced by: `no-restricted-imports`)
 - Every config-supplied "where is this file?" value resolves through `resolveAssetReference` from
-  `@vibe-agent-toolkit/utils` — never a parallel path-only resolver. Scope, exclusions and the
+  `@vibe-agent-toolkit/utils/io` — never a parallel path-only resolver. Scope, exclusions and the
   call-site templates: [`.claude/rules/asset-references.md`](.claude/rules/asset-references.md).
   (not enforced)
 
@@ -225,10 +225,10 @@ directory's `CLAUDE.md`) and read the diff — it must be exactly your edit.
   failure that looks like something else goes in `traps.md`.
   <!-- gen:contributing-docs -->
   `baseline-control-adopter-response.md`, `command-lane-table.md`, `content-routing.md`,
-  `cowork-driver-spike.md`, `drift-classes.md`, `extending-the-monorepo.md`, `known-defects.md`,
-  `no-version-constants.md`, `plugin-distribution-findings.md`, `pull-request-checklist.md`,
-  `subagent-execution.md`, `traps.md`, `vat-debugging.md`, `vat-install-architecture.md`,
-  `vat-linkauth-contributing.md`
+  `cowork-driver-spike.md`, `debt.md`, `drift-classes.md`, `extending-the-monorepo.md`,
+  `known-defects.md`, `no-version-constants.md`, `plugin-distribution-findings.md`,
+  `pull-request-checklist.md`, `subagent-execution.md`, `traps.md`, `vat-debugging.md`,
+  `vat-install-architecture.md`, `vat-linkauth-contributing.md`
   <!-- /gen:contributing-docs -->
 - Subtree-scoped rules fire from `.claude/rules/*.md` (`paths:` globs).
 - External vendor guidance is cached under [`docs/external/`](docs/external/) with source URL and

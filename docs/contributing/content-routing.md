@@ -25,6 +25,7 @@ wrong one.
 | Working-on-VAT-itself material (debugging, install internals) | `docs/contributing/` | on demand | no |
 | A trap — a failure that looks like something else, with the tell and the remedy | [`docs/contributing/traps.md`](traps.md), one `###` per trap, the mechanism only (no session logistics, no adopter names, a number only when it is the tell) | on demand | no |
 | An open defect, reproduced or traced, that the change which found it does not fix | [`docs/contributing/known-defects.md`](known-defects.md), one `###` per defect: mechanism, reproduction (or "traced"), where, fix, severity, effort, user-visible. A deliberate exception to "status content is deleted, not committed": the entry is deleted in the commit that fixes it, never marked done | on demand | no |
+| A second way to do one thing, noticed and not removed by the change that found it | [`docs/contributing/debt.md`](debt.md), one `###` per duplicate: every place that does it, which survives, what removes the rest, effort. Deleted in the commit that removes the duplicate | on demand | no |
 | Deep mechanics, worked examples, long code samples for one package | `packages/<pkg>/docs/<topic>.md` | on demand | no |
 | Author-facing capability | the skill — `SKILL.md` + `resources/` | on demand | **yes** |
 | One-run metric, personal attribution, PR reference, commit SHA, status date, implementation plan, phase state | **delete** — git history holds it (in source comments, enforced by: `local/no-decaying-referent`) | n/a | n/a |

@@ -10,7 +10,8 @@
 
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
-import { direntKindFollowingSync, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { log } from './common.js';
 

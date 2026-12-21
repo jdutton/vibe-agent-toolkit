@@ -21,7 +21,8 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildAuditReport, resetAuditCaches } from '../../../src/commands/audit.js';

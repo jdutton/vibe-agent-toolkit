@@ -6,7 +6,7 @@
 import { ApiRequestError, ApiTransportError, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { LinkAuthConfigError, OKF_UNKNOWN_BUNDLE_CODE, okfBundleRuns, PROJECTION_STATEMENT_REFUSED_CODE, PROJECTION_STORE_READ_FAILED_CODE } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type ErrorReport } from '@vibe-agent-toolkit/schema';
-import { compareCodeUnits, COPY_LINK_ESCAPES_SOURCE_CODE, CopyLinkEscapesSourceError, DIRECTORY_WALK_REVISITED_CODE, DirectoryWalkRevisitedError, RAG_DATABASE_UNREADABLE_CODE, RAG_INDEX_EMPTY_CODE, classifyFsFault, FS_FAULT_CODE, TEMP_DIR_OUTSIDE_TMPDIR_CODE, TREE_DEST_HOLDS_SOURCE_CODE, TREE_DEST_NOT_OWNED_CODE, TREE_DEST_OCCUPIED_CODE, TREE_DESTS_OVERLAP_CODE, TREE_ROLLBACK_INCOMPLETE_CODE, TREE_SOURCE_HOLDS_DEST_CODE, VatError } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, RAG_DATABASE_UNREADABLE_CODE, RAG_INDEX_EMPTY_CODE, classifyFsFault, FS_FAULT_CODE, VatError } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import {
   GIT_CHANGED_FILES_KIND_BY_CODE,
@@ -19,6 +19,7 @@ import {
   GitObjectMissingError,
   GitObjectReadError,
 } from '@vibe-agent-toolkit/utils/git';
+import { DIRECTORY_WALK_REVISITED_CODE, TEMP_DIR_OUTSIDE_TMPDIR_CODE, COPY_LINK_ESCAPES_SOURCE_CODE, TREE_ROLLBACK_INCOMPLETE_CODE, DirectoryWalkRevisitedError, TREE_DESTS_OVERLAP_CODE, TREE_SOURCE_HOLDS_DEST_CODE, TREE_DEST_OCCUPIED_CODE, TREE_DEST_NOT_OWNED_CODE, TREE_DEST_HOLDS_SOURCE_CODE, CopyLinkEscapesSourceError } from '@vibe-agent-toolkit/utils/io';
 import { updateYamlIn } from '@vibe-agent-toolkit/utils/yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

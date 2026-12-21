@@ -22,9 +22,10 @@
 import { lstat, readdir } from 'node:fs/promises';
 
 import { AGENT_INSTRUCTION_FILE_PATTERNS, toAnyDepthGlobs } from '@vibe-agent-toolkit/agent-skills';
-import { assertUnresolvableLink, everywhere, forEachInOrder, type FsFaultContext, isGlob, mapConcurrentFailingInOrder, pathPresent, realpathNative, requireFollowedStat, safePath, toForwardSlash, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
+import { assertUnresolvableLink, everywhere, forEachInOrder, type FsFaultContext, isGlob, mapConcurrentFailingInOrder, safePath, toForwardSlash, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, crawlPathFilter } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot } from '@vibe-agent-toolkit/utils/git';
+import { requireFollowedStat, realpathNative, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { PLUGIN_SYMLINK_REFUSED_CODE } from '../../../utils/command-error-codes.js';

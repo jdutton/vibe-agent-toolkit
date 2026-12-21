@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { normalizePath } from '@vibe-agent-toolkit/utils/fs';
+import { normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { expect, inject } from 'vitest';
 

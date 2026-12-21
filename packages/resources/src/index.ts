@@ -686,14 +686,6 @@ export {
   type ParseCacheOptions,
   type ParseCacheStats,
 } from './parse-cache.js';
-export {
-  VAT_CACHE_TAG_FILE,
-  markVatCacheRoot,
-  recogniseVatCacheRoot,
-  vatCacheRoot,
-  vatLinkCacheDirectory,
-  type CacheRootRecognition,
-} from './cache-root.js';
 
 // Parse limits: what `ResourceRegistry.addResource` throws when one document's
 // parse is refused for this run — a `ParseLimitError` at a limit, a
@@ -1056,7 +1048,6 @@ export {
 // models — which is exactly what makes them differentially testable.
 export {
   crawlSourceFor,
-  EXTENT_SOURCE_ENV,
   EXTENT_SOURCE_FILESYSTEM,
   EXTENT_SOURCE_GIT,
   FilesystemCrawlSource,

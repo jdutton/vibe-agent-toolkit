@@ -15,9 +15,9 @@ import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { withTempDir } from '../../src/io/fs/tree-change/files.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal, normalizedTmpdir } from '../../src/path-utils.js';
-import { withTempDir } from '../../src/tree-change/files.js';
 
 import { treeChangeSuite } from './tree-change-test-kit.js';
 

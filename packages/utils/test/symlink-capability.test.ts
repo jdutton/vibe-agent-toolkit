@@ -37,7 +37,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 async function freshSymlinkCapability(): Promise<() => unknown> {
   vi.resetModules();
-  const mod = await import('../src/test-helpers.js');
+  const mod = await import('../src/io/fs/symlink.js');
   return mod.symlinkCapability;
 }
 

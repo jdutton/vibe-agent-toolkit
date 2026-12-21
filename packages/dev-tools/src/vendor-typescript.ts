@@ -31,7 +31,8 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { forEachInOrder, isNoSuchEntryError, mkdirSyncReal, replaceFile, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, isNoSuchEntryError, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, replaceFile } from '@vibe-agent-toolkit/utils/io';
 import semver from 'semver';
 
 import { isEntrypoint, log } from './common.js';

@@ -43,7 +43,8 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 
 import { DATA_CONFIG } from '../helpers/data-rows.js';

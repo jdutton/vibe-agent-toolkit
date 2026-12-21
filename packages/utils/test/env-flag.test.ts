@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { parseEnvBoolean } from '../src/env-flag.js';
-import { resolveFromImportMeta } from '../src/fs.js';
+import { resolveFromImportMeta } from '../src/io.js';
 import { safePath } from '../src/path.js';
 
 describe('parseEnvBoolean', () => {
@@ -53,6 +53,17 @@ const PARSER_MODULE = /^@vibe-agent-toolkit\/utils$|(?:^|\/)(?:env-flag|index)(?
 const ENV_NAME = /^VAT_[A-Z0-9_]+$/u;
 /** What a call whose argument no rule below can trace resolves to — never a table row. */
 const UNRESOLVED = '<unresolved>';
+
+/**
+ * The environment-variable names `@vibe-agent-toolkit/utils/io` declares, by constant. A caller imports
+ * one from there rather than spelling the literal, and the scanner follows an import no further than
+ * this table.
+ */
+const IO_ENV_CONSTANTS: ReadonlyMap<string, string> = new Map(
+  [...readFileSync(new URL('../src/io/env.ts', import.meta.url), 'utf8').matchAll(/^export const (\w+) = '(VAT_[A-Z0-9_]+)';/gmu)].map(
+    ([, constant = '', name = '']) => [constant, name],
+  ),
+);
 
 interface ParserBindings {
   /** Local names bound to the parser: `parseEnvBoolean`, or an alias of it. */
@@ -171,6 +182,8 @@ function envNamesOf(expr: ts.Node, source: ts.SourceFile, seen: Set<ts.Node>): S
   } else if (ts.isPropertyAccessExpression(expr) && ENV_NAME.test(expr.name.text)) {
     names.add(expr.name.text);
   } else if (ts.isIdentifier(expr)) {
+    const imported = IO_ENV_CONSTANTS.get(expr.text);
+    if (imported !== undefined) names.add(imported);
     for (const origin of identifierOrigins(expr.text, source)) add(origin);
   } else {
     ts.forEachChild(expr, add);

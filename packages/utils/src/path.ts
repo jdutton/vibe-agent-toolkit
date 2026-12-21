@@ -6,7 +6,7 @@
  * cross-platform helpers most consumers actually want.
  *
  * If you need `normalizedTmpdir`, `mkdirSyncReal`, or `normalizePath`, those
- * touch the filesystem — import them from `@vibe-agent-toolkit/utils/fs`.
+ * touch the filesystem — import them from `@vibe-agent-toolkit/utils/io`.
  */
 
 export {

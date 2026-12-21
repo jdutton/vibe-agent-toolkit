@@ -37,16 +37,8 @@
  */
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import {
-  everywhere,
-  forEachInOrder,
-  isAbsolutePath,
-  isInsideByIdentity,
-  mapInOrder,
-  pathPresent,
-  safePath,
-  sameEntry,
-} from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, isAbsolutePath, mapInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { isInsideByIdentity, sameEntry, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { handleTerminatingSignals } from '@vibe-agent-toolkit/utils/process';
 
 import {

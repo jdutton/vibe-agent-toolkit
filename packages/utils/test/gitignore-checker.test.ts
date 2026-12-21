@@ -4,9 +4,9 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
 
-import { gitFindRoot } from '../src/git-utils.js';
-import { loadGitignoreRules } from '../src/gitignore-checker.js';
-import { mkdirSyncReal, normalizedTmpdir } from '../src/path-utils.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { gitFindRoot } from '../src/io/git/git-utils.js';
+import { loadGitignoreRules } from '../src/io/git/gitignore-checker.js';
 import { CANNOT_DENY_READS } from '../src/testing/platform-gates.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 

@@ -47,6 +47,7 @@
  * one of the two bounds as if it were the value.
  */
 
+import { PARSE_TIMING_SPLIT_ENV } from '@vibe-agent-toolkit/utils/io';
 import { parse, postprocess, preprocess } from 'micromark';
 
 import { createMarkdownProcessor } from './markdown-processor.js';
@@ -54,9 +55,6 @@ import { ParsePass, parseTimingStart, recordParsePass } from './parse-timing.js'
 
 /** Where the probe's redundant tokenize sits relative to the measured parse. */
 export type TokenizeProbeOrder = 'before' | 'after';
-
-/** The environment variable that turns the probe on and picks its order. */
-const PROBE_ENV = 'VAT_PARSE_TIMING_SPLIT';
 
 /** Micromark's tokenizer options — just the extension list, as `parse` takes it. */
 type MicromarkParseOptions = NonNullable<Parameters<typeof parse>[0]>;
@@ -79,7 +77,7 @@ export type TokenizeEvents = ReturnType<typeof postprocess>;
 export function parseTokenizeProbeOrder(raw: string | undefined): TokenizeProbeOrder | null {
   if (raw === undefined || raw === '') return null;
   if (raw === 'before' || raw === 'after') return raw;
-  throw new Error(`${PROBE_ENV} must be 'before' or 'after', not ${JSON.stringify(raw)}`);
+  throw new Error(`${PARSE_TIMING_SPLIT_ENV} must be 'before' or 'after', not ${JSON.stringify(raw)}`);
 }
 
 /**
@@ -87,7 +85,7 @@ export function parseTokenizeProbeOrder(raw: string | undefined): TokenizeProbeO
  * `parse-timing.ts` reads its own gate there: this sits on a path taken 1,364+
  * times per command, and `process.env` access in Node is a native call.
  */
-let probeOrder: TokenizeProbeOrder | null = parseTokenizeProbeOrder(process.env[PROBE_ENV]);
+let probeOrder: TokenizeProbeOrder | null = parseTokenizeProbeOrder(process.env[PARSE_TIMING_SPLIT_ENV]);
 
 /**
  * The extension list the measured parse tokenizes with.

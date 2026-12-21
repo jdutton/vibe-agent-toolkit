@@ -15,7 +15,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { everywhere, mkdirSyncReal, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 /** Build the annotated evals.json template text for a given skill name. */
 export function buildEvalsTemplate(skillName: string): string {

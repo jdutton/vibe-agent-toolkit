@@ -9,7 +9,8 @@
 
 import { lstatSync, readdirSync } from 'node:fs';
 
-import { classifyFsFault, isPathAbsentError, isTreeChangeResidue, safePath } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { isTreeChangeResidue } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 

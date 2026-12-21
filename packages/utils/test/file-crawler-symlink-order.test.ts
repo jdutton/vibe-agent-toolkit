@@ -3,9 +3,10 @@ import { writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { crawlDirectorySync } from '../src/file-crawler.js';
-import { mkdirSyncReal, safePath, toForwardSlash } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
+import { crawlDirectorySync } from '../src/io/fs/file-crawler.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 import { refuseUnreadableFixture } from '../src/testing.js';
 

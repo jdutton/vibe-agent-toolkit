@@ -15,7 +15,8 @@ import '../refusal-observer.js';
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { VAT_MARKETPLACE_MARKER } from '@vibe-agent-toolkit/claude-marketplace';
-import { isPathAbsentError, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { type StatRewrite, tarFixture, tmpdirFoldsCase } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
 import { vi } from 'vitest';

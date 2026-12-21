@@ -22,8 +22,9 @@
 import { writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 /** Pinned so an assertion does not depend on the host's `init.defaultBranch`. */
 export const FIXTURE_BRANCH = 'lab-fixture';

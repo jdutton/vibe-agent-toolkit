@@ -24,7 +24,8 @@ import {
   type OkReport,
   type RefusalCode,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, pathPresent, safePath, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { loadConfig } from '../../utils/config-loader.js';

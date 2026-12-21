@@ -27,7 +27,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveFromImportMeta } from '../../src/fs.js';
+import { resolveFromImportMeta } from '../../src/io.js';
 import { safePath } from '../../src/path.js';
 import { stripCommentLines } from '../test-helpers.js';
 

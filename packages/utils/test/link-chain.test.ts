@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { type ChainRule, MAX_LINK_HOPS, type PathFlavor, type PlaceKind, untrustedTextRefusal, walkLinkChain } from '../src/io/fs/tree-change/link-chain.js';
 import { toForwardSlash } from '../src/path-core.js';
-import { type ChainRule, MAX_LINK_HOPS, type PathFlavor, type PlaceKind, untrustedTextRefusal, walkLinkChain } from '../src/tree-change/link-chain.js';
 
 /** A tree: `path -> text` for a link, `dir` or `file` for anything else. Paths are absolute, forward-slashed. */
 type FakeTree = Readonly<Record<string, string>>;

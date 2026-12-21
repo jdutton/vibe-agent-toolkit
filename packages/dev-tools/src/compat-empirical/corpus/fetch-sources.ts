@@ -13,17 +13,9 @@
 
 import { dirname } from 'node:path';
 
-import {
-  applyTreePlan,
-  followedKindSync,
-  isAbsolutePath,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  planTreeChanges,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { isAbsolutePath, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { planTreeChanges, followedKindSync, mkdirSyncReal, normalizedTmpdir, applyTreePlan } from '@vibe-agent-toolkit/utils/io';
 
 import type { CorpusEntry, SkillSource } from '../types.js';
 

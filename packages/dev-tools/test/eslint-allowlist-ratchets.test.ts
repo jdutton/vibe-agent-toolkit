@@ -23,8 +23,9 @@
  */
 
 import tsparser from '@typescript-eslint/parser';
-import { compareCodeUnits, resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import localRules from '@vibe-agent-toolkit/utils/eslint';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
 import { ESLint } from 'eslint';
 import { describe, expect, inject, it } from 'vitest';

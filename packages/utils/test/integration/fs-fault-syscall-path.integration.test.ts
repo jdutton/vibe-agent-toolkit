@@ -16,11 +16,11 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { fsBoundary } from '../../src/errors/fs-boundary.js';
 import { classifyFsFault, type FsFaultError, isFsFaultError } from '../../src/errors/fs-fault.js';
-import { mkdirSyncReal } from '../../src/fs.js';
+import { fsBoundary } from '../../src/io/fs/fs-boundary.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { mkdirSyncReal } from '../../src/io.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
 
 const scratch = tempDirTracker('fs-fault-syscall-path-');

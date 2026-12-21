@@ -7,7 +7,8 @@
 import { writeFileSync } from 'node:fs';
 
 import type { ResourceRealizationRow } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, installFaultFs, removeTempDir, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 

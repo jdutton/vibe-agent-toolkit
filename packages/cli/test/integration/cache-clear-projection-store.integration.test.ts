@@ -28,8 +28,9 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { vatCacheNamespace, vatCacheRoot } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { vatCacheNamespace } from '@vibe-agent-toolkit/resources';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir, vatCacheRoot } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { clearCacheDirectory } from '../../src/commands/cache/clear.js';

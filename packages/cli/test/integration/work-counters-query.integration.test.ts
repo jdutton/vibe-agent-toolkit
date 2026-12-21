@@ -11,7 +11,8 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { WORK_COUNTERS_ENV, type WorkCounterDump, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { type WorkCounterDump } from '@vibe-agent-toolkit/utils';
+import { VAT_CACHE_DIR_ENV, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createSuiteContext, executeCli, join, writeTestFile } from '../system/test-common.js';

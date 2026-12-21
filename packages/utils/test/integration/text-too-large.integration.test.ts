@@ -18,10 +18,10 @@ import { mkdtemp, open, rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { isVatError } from '../../src/errors/vat-error.js';
-import { normalizedTmpdir } from '../../src/path-utils.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { MAX_DECODABLE_BYTES, readDecodableBytes, readTextContent, readTextContentSync } from '../../src/io/fs/text-file.js';
 import { safePath } from '../../src/path.js';
 import { TextTooLargeError } from '../../src/text-content.js';
-import { MAX_DECODABLE_BYTES, readDecodableBytes, readTextContent, readTextContentSync } from '../../src/text-file.js';
 
 /** Past `readFile`'s own 2 GiB ceiling — see the module docstring. */
 const PAST_READFILE_LIMIT = 2 ** 31 + 1;

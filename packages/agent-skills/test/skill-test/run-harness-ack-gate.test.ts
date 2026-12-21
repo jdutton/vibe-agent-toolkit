@@ -15,7 +15,7 @@
  */
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { spawnHeadlessClaude } from '@vibe-agent-toolkit/utils/skill-test';
+import { spawnHeadlessClaude } from '@vibe-agent-toolkit/utils/process';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { runSkillTestHarness } from '../../src/skill-test/run-harness.js';
@@ -39,7 +39,7 @@ vi.mock('../../src/skill-test/staging.js', async (importOriginal) => {
 });
 
 // Replace the default executor/grader spawn with a spy: reaching it is a gate breach.
-vi.mock('@vibe-agent-toolkit/utils/skill-test', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/process', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, spawnHeadlessClaude: vi.fn() };
 });

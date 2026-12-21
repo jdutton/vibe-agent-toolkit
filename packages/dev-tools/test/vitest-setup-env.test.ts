@@ -8,8 +8,8 @@
 
 import { homedir } from 'node:os';
 
-import { vatCacheRoot } from '@vibe-agent-toolkit/resources';
-import { canonicalPath, normalizedTmpdir, relativeEscapesRoot, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, VAT_CACHE_DIR_ENV, vatCacheRoot, canonicalPath } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 // Both are the test process's own environment paths: each is its own edge.

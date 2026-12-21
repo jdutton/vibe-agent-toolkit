@@ -11,9 +11,10 @@
 
 import { unlinkSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { createSymlink, symlinkCapability, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { mkdirSyncReal, symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
+import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {

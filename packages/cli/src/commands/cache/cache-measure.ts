@@ -11,8 +11,9 @@
 
 import { type Dirent, promises as fs, lstatSync } from 'node:fs';
 
-import { parseCacheDirectory, recogniseVatCacheRoot, vatCacheRoot } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, direntKind, everywhere, type EntryKind, type FsFaultContext, isPathAbsentError, requireConfirmedAbsent, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { parseCacheDirectory } from '@vibe-agent-toolkit/resources';
+import { classifyFsFault, direntKind, everywhere, type FsFaultContext, isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { recogniseVatCacheRoot, vatCacheRoot, requireConfirmedAbsent, type EntryKind } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../utils/command-refusal.js';
 
@@ -30,7 +31,7 @@ const EMPTY_USAGE: TreeUsage = { entries: 0, bytes: 0 };
  *
  * `vatCacheRoot()` is `VAT_CACHE_DIR` when set, a directory of any name the
  * operator chose, so a name check cannot guard a recursive delete. The guard is
- * `recogniseVatCacheRoot()` (see `cache-root.ts` in `@vibe-agent-toolkit/resources`):
+ * `recogniseVatCacheRoot()` (see `cache-root.ts` in `@vibe-agent-toolkit/utils/io`):
  * the root must hold the `CACHEDIR.TAG` VAT writes into a root it created or
  * found empty — or be the default `<tmpdir>/.vat-cache`, which older releases
  * left untagged — and must never be the filesystem root, the home directory,

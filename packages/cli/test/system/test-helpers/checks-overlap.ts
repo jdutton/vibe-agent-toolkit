@@ -29,12 +29,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { PROJECTION_TABLES, quoteIdentifier } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, normalizePath, safePath, WORK_COUNTER_NAMES, WORK_COUNTERS_ENV, type WorkCounter, type WorkCounterDump, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath, WORK_COUNTER_NAMES, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
+import { VALIDATE_DEBUG_FACTS_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizePath, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { normalizeCommandOutput, type NormalizeContext } from '@vibe-agent-toolkit/utils/testing';
 import { expect } from 'vitest';
 
 import type { GateDecline } from '../../../src/commands/checks-overlap-gate.js';
-import { VALIDATE_DEBUG_FACTS_ENV, type ValidateDebugFacts } from '../../../src/commands/validate-debug-facts.js';
+import { type ValidateDebugFacts } from '../../../src/commands/validate-debug-facts.js';
 import { storeFilesUnder } from '../../helpers/projection-store-probe.js';
 import { commitTestFixture } from '../../test-helpers.js';
 import { createTestTempDir, writeFileTree } from '../test-common.js';

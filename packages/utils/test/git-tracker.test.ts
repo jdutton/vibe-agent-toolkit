@@ -6,9 +6,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GitTracker } from '../src/git-tracker.js';
-import * as gitUtils from '../src/git-utils.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../src/path-utils.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { GitTracker } from '../src/io/git/git-tracker.js';
+import * as gitUtils from '../src/io/git/git-utils.js';
+import { safePath } from '../src/path-core.js';
 
 describe('GitTracker', () => {
   const projectRoot = '/project';

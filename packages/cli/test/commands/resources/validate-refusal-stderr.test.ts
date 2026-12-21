@@ -19,7 +19,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import type { Report } from '@vibe-agent-toolkit/schema';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { validateCommand } from '../../../src/commands/resources/validate.js';

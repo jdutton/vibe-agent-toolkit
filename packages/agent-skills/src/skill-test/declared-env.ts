@@ -13,7 +13,7 @@
  */
 
 import { safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { applyDeclaredEnv, formatForwardedEnvLine } from '@vibe-agent-toolkit/utils/skill-test';
+import { applyDeclaredEnv, formatForwardedEnvLine } from '@vibe-agent-toolkit/utils/process';
 
 import { withPluginRootEnv } from './plugin-env.js';
 

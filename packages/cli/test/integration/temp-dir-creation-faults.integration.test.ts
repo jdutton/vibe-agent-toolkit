@@ -3,8 +3,9 @@
  * (`RUN_INCOMPLETE`: free space, or point TMPDIR elsewhere), in every lane that makes one. Two lanes
  * called `mkdtemp` raw, so the same condition there was an uncoded errno: `INTERNAL_ERROR` with a stack.
  */
-import { FS_FAULT_CODE, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { parseGitUrl } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { type FaultFsSession, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

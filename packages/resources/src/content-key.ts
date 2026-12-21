@@ -134,7 +134,7 @@
 import { createHash } from 'node:crypto';
 
 import { countWork } from '@vibe-agent-toolkit/utils';
-import { exceedsDecodableLength, readDecodableBytes, TextTooLargeError } from '@vibe-agent-toolkit/utils/fs';
+import { exceedsDecodableLength, readDecodableBytes, TextTooLargeError } from '@vibe-agent-toolkit/utils/io';
 import { decodeTextContent, type TextProvenance } from '@vibe-agent-toolkit/utils/text';
 import { z } from 'zod';
 

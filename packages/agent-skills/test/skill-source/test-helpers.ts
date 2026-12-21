@@ -17,14 +17,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import {
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach } from 'vitest';
 
 import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js';

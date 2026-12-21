@@ -2,7 +2,8 @@ import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileS
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 
 import { ExitCode, type RefusalCode } from '@vibe-agent-toolkit/schema';
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { archiveEntriesOfDirectory, CANNOT_DENY_READS, installFaultFs, tarFixture, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import yaml from 'yaml';

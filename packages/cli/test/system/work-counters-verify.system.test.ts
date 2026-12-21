@@ -12,10 +12,10 @@
  * built first, without the probe, so the counts are `vat verify`'s alone.
  */
 
-import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { probedReads, readProbeEnv } from '../helpers/fs-read-probe.js';
 import { commitTestFixture } from '../test-helpers.js';
 

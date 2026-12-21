@@ -25,7 +25,8 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { normalizedTmpdir, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { LANES } from '../../src/pipeline-oracles/lanes.js';

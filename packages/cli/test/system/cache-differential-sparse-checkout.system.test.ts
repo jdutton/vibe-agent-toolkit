@@ -16,7 +16,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Git, type I0Seed, type RecordedRuns, seedSuite, seedTitle } from '../helpers/cache-differential.js';

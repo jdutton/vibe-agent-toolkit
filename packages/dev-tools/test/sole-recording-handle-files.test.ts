@@ -7,7 +7,8 @@
  */
 import { existsSync } from 'node:fs';
 
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { importRootEslintConfig } from './eslint-clean-files.js';

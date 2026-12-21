@@ -10,7 +10,8 @@
 import { chmodSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { createSymlink, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { validateCompiledFrontmatter } from '../src/frontmatter-validator.js';

@@ -11,7 +11,8 @@
 
 import fs from 'node:fs';
 
-import { applyTreePlanOrLeftover, assertUnresolvableLink, fsFaultOf, isPathAbsentError, type OwnershipVerdict, planTreeChanges, realpathNativeSync, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { assertUnresolvableLink, fsFaultOf, isPathAbsentError, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { realpathNativeSync, planTreeChanges, applyTreePlanOrLeftover, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
 
 /** The chunk table: every indexed chunk and its embedding. */
 export const TABLE_NAME = 'rag_chunks';

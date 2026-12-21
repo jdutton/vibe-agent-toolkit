@@ -1,4 +1,4 @@
-import { assembleClaudeArgs } from '@vibe-agent-toolkit/utils/skill-test';
+import { assembleClaudeArgs } from '@vibe-agent-toolkit/utils/process';
 import { describe, expect, it } from 'vitest';
 
 import { preflightRefusal, runPreflight, type PreflightInput } from '../../src/skill-test/preflight.js';

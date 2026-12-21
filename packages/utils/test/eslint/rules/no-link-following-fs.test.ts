@@ -15,7 +15,7 @@ const RULE = 'no-link-following-fs';
 const SRC = '/repo/packages/cli/src/commands/build.ts';
 const TEST_FILE = '/repo/packages/cli/test/commands/build.test.ts';
 const OUTSIDE = '/repo/scripts/release.ts';
-const ALLOWED = 'packages/utils/src/link-following.ts';
+const ALLOWED = 'packages/utils/src/io/fs/link-following.ts';
 const ERR: CaseError[] = [{ messageId: 'follows' }];
 const UNTYPED: CaseError[] = [{ messageId: 'untypedLink' }];
 

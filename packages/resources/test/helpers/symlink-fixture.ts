@@ -49,18 +49,11 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-  type SymlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, symlinkCapability, createSymlink, mkdirSyncReal, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Git's mode for a symlink in `git ls-files -s`. Its blob holds the TARGET

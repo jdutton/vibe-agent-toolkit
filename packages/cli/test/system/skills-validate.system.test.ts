@@ -5,7 +5,8 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { NODE_EXECUTABLE, gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import * as yaml from 'yaml';

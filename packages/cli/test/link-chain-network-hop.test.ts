@@ -10,7 +10,8 @@
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 
-import { createSymlink, mkdirSyncReal, normalizePath, relativeEscapesRoot, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, normalizePath, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MarketplaceValidateReport } from '../src/commands/claude/marketplace/validate-schema.js';
@@ -22,7 +23,7 @@ import { publishedPhase } from './helpers/published-phase.js';
 import { createTempDirTracker } from './system/test-common.js';
 
 // utils is inlined by vitest, so its own link-chain module is the seam the host flavor is bound at.
-vi.mock('../../utils/dist/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../../utils/dist/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const UNC = String.raw`\\attacker\share`;
 const SYMLINK_CAP = symlinkCapability();

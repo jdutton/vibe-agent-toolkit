@@ -2,11 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { everywhere, mkdirSyncReal, pathPresent, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { pathPresent, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import {
   parseStreamJsonTranscript,
   spawnHeadlessClaude,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 
 import { parseEvalFragment, type EvalFragment } from './eval-fragment.js';
 import type { ToolExpectations } from './eval-inputs.js';

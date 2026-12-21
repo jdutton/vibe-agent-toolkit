@@ -16,11 +16,12 @@
 
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, resolveFromImportMeta, safePath, VAT_CACHE_DIR_ENV, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV, resolveFromImportMeta, mkdirSyncReal, VAT_CACHE_DIR_ENV, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createLfsFixtureRepo, type LfsFixtureRepo, lfsOidOf, lfsPointerOf } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { cliDumps } from '../helpers/work-counter-run.js';
 
 import { createIsolatedScratch, executeCli, getBinPath, isolatedScratchEnv } from './test-common.js';

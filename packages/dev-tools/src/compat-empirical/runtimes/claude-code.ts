@@ -30,11 +30,9 @@ import {
 import {
   isToolAvailable,
   safeExecResult,
-} from '@vibe-agent-toolkit/utils/process';
-import {
+
   detectInvocationFromTranscript,
-  parseStreamJsonTranscript,
-} from '@vibe-agent-toolkit/utils/skill-test';
+  parseStreamJsonTranscript} from '@vibe-agent-toolkit/utils/process';
 
 import type { StagedSkill } from '../corpus/fetch-sources.js';
 import type {

@@ -19,30 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type RefusalCode } from '@vibe-agent-toolkit/schema';
-import {
-  applyTreePlan,
-  ASSET_REFERENCE_UNRESOLVED_CODE,
-  classifyFsFault,
-  direntKind,
-  disposeTempDir,
-  everyInOrder,
-  everywhere,
-  isPathAbsentError,
-  isVatError,
-  mapInOrder,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  pathPresent,
-  planTreeChanges,
-  prefixMessageOnce,
-  recordSuppressedFault,
-  renameFileAtomic,
-  resolveAssetReference,
-  safePath,
-  toForwardSlashAnyPlatform,
-  withFsFaultSync,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, direntKind, everyInOrder, everywhere, isPathAbsentError, isVatError, mapInOrder, prefixMessageOnce, recordSuppressedFault, safePath, toForwardSlashAnyPlatform, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { pathPresent, applyTreePlan, disposeTempDir, renameFileAtomic, planTreeChanges, mkdirSyncReal, ASSET_REFERENCE_UNRESOLVED_CODE, normalizedTmpdir, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 import {
   getToolVersion,
   safeExecResult,
@@ -52,7 +30,7 @@ import {
   probeAuthStatus,
   type spawnHeadlessClaude,
   type ResolvedAuth,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 
 import { resolveSkillSource } from '../skill-source/resolve-skill-source.js';
 import type { ResolvedSkillSource, ResolveSkillSourceContext, SkillSource } from '../skill-source/types.js';

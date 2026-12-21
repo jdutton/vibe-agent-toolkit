@@ -9,7 +9,8 @@
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { diffSnapshots, installFaultFs, snapshotTree, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as YAML from 'yaml';

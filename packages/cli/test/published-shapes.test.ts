@@ -9,7 +9,7 @@
  * - every committed JSON Schema under `packages/*` is registered, and every
  *   registered one exists (and, for an artifact, is what its Zod renders);
  * - every exported `*Result` / `*Report` / `*Document` type of a published
- *   package barrel is registered, and every registered export exists;
+ *   package entry (the root barrel and every `exports` subpath) is registered, and every registered export exists;
  * - every report entry is the union envelope and declares its denominator.
  *
  * A registry asserted only one way is a hand-kept list; this file is what makes
@@ -21,7 +21,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { queryableRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { ExitCode, REPORT_ENVELOPE_KEYS } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/fs';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -393,21 +393,36 @@ function exportedTypeNames(file: string, seen: Set<string> = new Set()): string[
   return [...ownTypeNames(flat), ...reexported];
 }
 
-/** `<package name>:<type>` for every published barrel's `*Result|*Report|*Document` type. */
+type ExportsEntry = string | { types?: string; import?: string; default?: string };
+
+/**
+ * Every published entry of a package: its `exports` map, each key naming the `.d.ts` it ships
+ * (`./dist/x.d.ts`), and the `src/x.ts` that file is compiled from. A key with a wildcard or a
+ * non-`dist` target (`./schemas/*`, `./package.json`, the hand-written `./eslint`) ships no type.
+ */
+function publishedEntries(manifest: { name: string; exports?: Record<string, ExportsEntry> }, pkgDir: string): Array<{ specifier: string; source: string }> {
+  return Object.entries(manifest.exports ?? {}).flatMap(([key, target]) => {
+    const types = typeof target === 'object' ? target.types : undefined;
+    if (key.includes('*') || types === undefined || !types.startsWith('./dist/') || !types.endsWith('.d.ts')) return [];
+    const source = safePath.join(pkgDir, 'src', `${types.slice('./dist/'.length, -'.d.ts'.length)}.ts`);
+    return existsSync(source) ? [{ specifier: key === '.' ? manifest.name : `${manifest.name}${key.slice(1)}`, source }] : [];
+  });
+}
+
+/** `<package name>[/<subpath>]:<type>` for every published entry's `*Result|*Report|*Document` type. */
 function exportedPublishedTypes(): string[] {
   return packageNames().flatMap((pkg) => {
     const manifestPath = safePath.join(PACKAGES_DIR, pkg, 'package.json');
-    const barrel = safePath.join(PACKAGES_DIR, pkg, 'src', 'index.ts');
-    if (!existsSync(manifestPath) || !existsSync(barrel)) return [];
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as { name: string; private?: boolean };
+    if (!existsSync(manifestPath)) return [];
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as { name: string; private?: boolean; exports?: Record<string, ExportsEntry> };
     if (manifest.private === true) return [];
-    return [...new Set(exportedTypeNames(barrel).filter(isPublishedTypeName))]
-      .map((name) => `${manifest.name}:${name}`);
+    return publishedEntries(manifest, safePath.join(PACKAGES_DIR, pkg)).flatMap(({ specifier, source }) =>
+      [...new Set(exportedTypeNames(source).filter(isPublishedTypeName))].map((name) => `${specifier}:${name}`));
   });
 }
 
 describe('exported library types ↔ registry', () => {
-  it('every exported *Result/*Report/*Document type in a package barrel is registered, and every registered export exists', () => {
+  it('every exported *Result/*Report/*Document type in a published package entry is registered, and every registered export exists', () => {
     const exported = exportedPublishedTypes().sort(byName);
     expect(exported.length).toBeGreaterThan(0);
     const registered = exportEntries.map((entry) => `${entry.package}:${entry.typeName}`);

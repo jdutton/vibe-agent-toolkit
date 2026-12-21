@@ -6,7 +6,8 @@
 
 import fs from 'node:fs/promises';
 
-import { createSymlink, FS_FAULT_CODE, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 

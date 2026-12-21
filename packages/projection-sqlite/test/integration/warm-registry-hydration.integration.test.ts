@@ -21,8 +21,9 @@ import { NO_GIT_MEMBERS,
   ResourceRegistry,
   withRunPopulation,
 } from '@vibe-agent-toolkit/resources';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { plantFiles, type WorkSpent, workSpentNow, workSpentSince } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 

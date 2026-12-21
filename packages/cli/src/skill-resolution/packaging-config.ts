@@ -11,7 +11,8 @@
  */
 import type { DeclaredEvalSuite, SkillPackagingConfig, SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationConfig } from '@vibe-agent-toolkit/schema';
-import { findProjectRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { type DiscoveryUnreadablePolicy, discoverSkillsFromConfig, namedSkillsOrRefuse } from '../commands/skills/skill-discovery.js';
 import { ConfigLoadError, type loadConfig, loadConfigCached } from '../utils/config-loader.js';

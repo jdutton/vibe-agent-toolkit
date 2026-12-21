@@ -15,7 +15,8 @@
  * so it arrives here as the measurement's `failure` and no dump is read.
  */
 
-import { WORK_COUNTERS_ENV, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
 import { captureCommandRows } from '../../harness/dump-capture.js';

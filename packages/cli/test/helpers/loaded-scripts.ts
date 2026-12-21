@@ -11,7 +11,8 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 
 /** One process the run started, and every script URL it (or a thread of it) loaded. */

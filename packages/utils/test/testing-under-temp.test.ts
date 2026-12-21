@@ -6,7 +6,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { normalizedTmpdir, safePath } from '../src/index.js';
+import { safePath } from '../src/index.js';
+import { normalizedTmpdir } from '../src/io.js';
 import { createTempDir, removeTempDir, underTemp } from '../src/testing.js';
 
 describe('underTemp', () => {

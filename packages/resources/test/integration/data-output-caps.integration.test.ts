@@ -8,7 +8,8 @@
 
 import * as fs from 'node:fs/promises';
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, isParseLimitError, type ParseLimits, resolveDataOutputCaps } from '../../src/parse-limits.js';

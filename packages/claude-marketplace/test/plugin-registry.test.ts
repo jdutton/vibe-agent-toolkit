@@ -9,7 +9,8 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, readlink
 import { dirname } from 'node:path';
 
 
-import { createSymlink, FS_FAULT_CODE, isVatError, mkdirSyncReal, normalizedTmpdir, safePath, symlinkCapability, toForwardSlash, TREE_CLEANUP_INCOMPLETE_CODE, TREE_DEST_HOLDS_SOURCE_CODE, TREE_ROLLBACK_INCOMPLETE_CODE } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, isVatError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, TREE_ROLLBACK_INCOMPLETE_CODE, TREE_CLEANUP_INCOMPLETE_CODE, createSymlink, symlinkCapability, normalizedTmpdir, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, diffSnapshots, type FaultRule, snapshotTree } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

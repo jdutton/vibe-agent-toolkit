@@ -14,7 +14,8 @@ import { writeFileSync } from 'node:fs';
 
 import { ALL_EXTENT_REQUEST, emptyBlobRows, StoreQuestionUnavailableError } from '@vibe-agent-toolkit/resources';
 import { uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
-import { mkdirSyncReal, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { backend, captureStderr, FAKE_BLOB_TIER_BUDGET_BYTES, FAKE_REDUCE_TIER_BUDGET_BYTES, FAKE_ROW_SET_TIER_BUDGET_BYTES, FakeUnavailableNowError, isolateProjectionStoreTests } from '../projection-store-test-doubles.js';
@@ -24,7 +25,7 @@ import { gitAddAll, initTestGitRepo } from '../test-helpers.js';
 vi.mock('@vibe-agent-toolkit/projection-sqlite', async () =>
   (await import('../projection-store-test-doubles.js')).backend.moduleExports());
 
-const { CACHE_ENV, openQuestionCache, PROJECTION_STORE_ENV, PROJECTION_STORE_SQLITE } = await import('../../src/utils/projection-store.js');
+const { openQuestionCache, PROJECTION_STORE_SQLITE } = await import('../../src/utils/projection-store.js');
 const { NO_HOME_SETTLED_LISTENER, withRunContext } = await import('../../src/utils/resource-loader.js');
 const { resetUnscopedNoticeLedger } = await import('../../src/utils/operator-notices.js');
 

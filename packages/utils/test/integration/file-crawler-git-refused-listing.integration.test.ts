@@ -28,9 +28,10 @@ import {
   DirectoryListingRefusedError,
   type DirectoryRefusal,
   type UnreadablePolicy,
-} from '../../src/file-crawler.js';
-import { runGitOrThrow } from '../../src/git-run.js';
-import { mkdirSyncReal, safePath, toForwardSlash } from '../../src/path-utils.js';
+} from '../../src/io/fs/file-crawler.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { runGitOrThrow } from '../../src/io/git/git-run.js';
+import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { CANNOT_DENY_READS } from '../../src/testing/platform-gates.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 import { createGitRepo } from '../test-helpers.js';

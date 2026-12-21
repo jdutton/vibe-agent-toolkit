@@ -11,7 +11,8 @@ import { dirname } from 'node:path';
 
 import { computeTreeCopiedSkillLocations } from '@vibe-agent-toolkit/agent-skills';
 import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
 import { createTestTempDir } from '../system/test-common.js';

@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, isFsFaultError, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { type ArchiveFixtureEntry, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 

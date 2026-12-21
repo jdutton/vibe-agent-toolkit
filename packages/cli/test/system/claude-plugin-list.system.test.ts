@@ -4,7 +4,8 @@
 
 
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { PLUGIN_LIST_REPORT_SCHEMA } from '../../src/commands/claude/plugin/list-schema.js';

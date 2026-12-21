@@ -15,13 +15,13 @@ import fsPromises from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LINK_CHAIN_REFUSED_CODE } from '../../src/errors/errno-table.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
-import { copyTree } from '../../src/tree-change/copy-tree.js';
 
 import { plant, present, treeChangeSuite } from './tree-change-test-kit.js';
 
-vi.mock('../../src/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const suite = treeChangeSuite('copy-tree-link-type-');
 const UNC = String.raw`\\attacker\share\y`;

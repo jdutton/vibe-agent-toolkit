@@ -26,7 +26,8 @@ import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { mkdirSyncReal, resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { answeredRows, countedQuery, countersOf, DATA_CONFIG, freshDataArm, refusalOf, type CountedQuery } from '../helpers/data-rows.js';

@@ -1,11 +1,11 @@
 import { promises as fs } from 'node:fs';
 
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
-import { describe, expect, it } from 'vitest';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, VAT_CACHE_DIR_ENV, vatCacheRoot, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { isVatCacheRootEntryName, parseCacheDirectory, vatCacheNamespace, vatCacheNamespaceRoot } from '../src/cache-namespace.js';
-import { vatCacheRoot } from '../src/cache-root.js';
 import { isProjectionStoreDirectoryName, projectionShapeDigest, projectionStoreDirectoryName } from '../src/projection/store.js';
 import { ParseFactsSchema, parseFactsShapeSource, schemaShapeSource } from '../src/schemas/parse-facts.js';
 
@@ -106,5 +106,24 @@ describe('the names prune may remove', () => {
     expect(isProjectionStoreDirectoryName(projectionStoreDirectoryName())).toBe(true);
     expect(isProjectionStoreDirectoryName('projection-000000000000')).toBe(true);
     expect(isProjectionStoreDirectoryName('parse')).toBe(false);
+  });
+});
+
+describe('the namespace root under VAT_CACHE_DIR', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  // The shared setup arms the test-process guard and gives every test file its own VAT_CACHE_DIR.
+  it.each([undefined, ''])('refuses the machine-wide default in a test process when VAT_CACHE_DIR is %j', (value) => {
+    vi.stubEnv(VAT_CACHE_DIR_ENV, value);
+    expect(() => vatCacheNamespaceRoot()).toThrow(`Set ${VAT_CACHE_DIR_ENV}`);
+  });
+
+  it('moves the parse cache and the namespace root with it', () => {
+    const chosen = safePath.join(normalizedTmpdir(), 'ci-cache');
+    vi.stubEnv(VAT_CACHE_DIR_ENV, chosen);
+    expect(vatCacheNamespaceRoot()).toBe(safePath.join(chosen, vatCacheNamespace()));
+    expect(parseCacheDirectory()).toBe(safePath.join(chosen, vatCacheNamespace(), 'parse'));
   });
 });

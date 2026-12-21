@@ -8,7 +8,8 @@
 
 import { readFileSync } from 'node:fs';
 
-import { compareCodeUnits, resolveFromImportMeta, WORK_COUNTER_NAMES } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, WORK_COUNTER_NAMES } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import {

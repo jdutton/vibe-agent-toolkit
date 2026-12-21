@@ -14,8 +14,8 @@ import { dirname } from 'node:path';
 
 import * as harness from '@vibe-agent-toolkit/agent-skills';
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, findProjectRoot, mkdirSyncReal, safePath, toForwardSlash, VatError } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/fs';
+import { classifyFsFault, safePath, toForwardSlash, VatError } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as yaml from 'yaml';

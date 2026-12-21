@@ -103,7 +103,8 @@ import {
   type ExitDeterminingDocument,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { findProjectRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { Command, Option } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';

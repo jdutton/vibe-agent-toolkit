@@ -33,7 +33,7 @@
  */
 
 import { toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { normalizePath } from '@vibe-agent-toolkit/utils/fs';
+import { normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { newComponentsBelowRoot, runWithWorkCounters } from '../helpers/work-counter-run.js';

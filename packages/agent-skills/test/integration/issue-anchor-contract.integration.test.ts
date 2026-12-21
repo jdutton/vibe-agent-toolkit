@@ -15,13 +15,9 @@
 import * as fs from 'node:fs';
 
 import { ValidationIssueSchema, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  isAbsoluteAnyPlatform,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { isAbsoluteAnyPlatform, safePath } from '@vibe-agent-toolkit/utils';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { validateSkill } from '../../src/validators/skill-validator.js';

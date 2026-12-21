@@ -8,7 +8,8 @@ import { chmodSync, existsSync, readFileSync } from 'node:fs';
 
 
 import { VAT_MARKETPLACE_MARKER } from '@vibe-agent-toolkit/claude-marketplace';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 

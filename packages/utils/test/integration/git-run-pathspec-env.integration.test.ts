@@ -8,8 +8,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { runGit, runGitOrThrow } from '../../src/git-run.js';
-import { normalizedTmpdir, safePath } from '../../src/path-utils.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { runGit, runGitOrThrow } from '../../src/io/git/git-run.js';
+import { safePath } from '../../src/path-core.js';
 import { detachGitEnv } from '../../src/test-helpers.js';
 
 /** The tracked file; the pattern below differs from it only in case. */

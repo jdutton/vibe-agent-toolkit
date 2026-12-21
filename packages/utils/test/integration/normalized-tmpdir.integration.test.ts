@@ -6,8 +6,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { safePath } from '../../src/path-core.js';
-import { normalizedTmpdir } from '../../src/path-utils.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import type { InjectedErrno } from '../../src/testing/fault-spec.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';

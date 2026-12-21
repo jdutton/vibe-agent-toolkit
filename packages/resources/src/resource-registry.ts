@@ -11,34 +11,10 @@
 import path from 'node:path';
 
 import { CODE_REGISTRY, createRegistryIssue, type IssueCode, runSingleUnitValidation, type ValidationConfig, type ValidationIssue, type ValidationIssueCode } from '@vibe-agent-toolkit/schema';
-import {
-  ASSET_REFERENCE_UNREADABLE_CODE,
-  ASSET_REFERENCE_UNRESOLVED_CODE,
-  CRAWL_REGISTRY_ADMIT_ID,
-  CRAWL_REGISTRY_ENUMERATE_ID,
-  classifyFsFault,
-  compareCodeUnits,
-  CRAWL_REGISTRY_RESOLVE_LINKS_ID,
-  countWork,
-  crawlTimingStart,
-  forEachInOrder,
-  FsLookupCache,
-  issueLocation,
-  isVatError,
-  recordRegistryPass,
-  relativeEscapesRoot,
-  requireFollowedStat,
-  resolveAssetReference,
-  safePath,
-  toForwardSlash,
-  toNfc,
-  VatError,
-  withOuterBracket,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, forEachInOrder, issueLocation, isVatError, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { vatLinkCacheDirectory, requireFollowedStat, FsLookupCache, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
 
-import { vatLinkCacheDirectory } from './cache-root.js';
 import {
   type ClaimedFile,
   type ClaimedPath,

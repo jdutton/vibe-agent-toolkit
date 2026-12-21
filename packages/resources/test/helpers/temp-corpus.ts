@@ -21,7 +21,8 @@
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 
-import { forEachInOrder, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { replantableCorpus } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach } from 'vitest';
 

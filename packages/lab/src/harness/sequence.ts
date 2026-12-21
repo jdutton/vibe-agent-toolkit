@@ -41,7 +41,8 @@
 import { mkdtempSync } from 'node:fs';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, safePath, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { WORK_COUNTERS_ENV, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import { type ArmDirectories, armRefusal, entriesOf, resetArmHome, resetColdArm } from './arm-dirs.js';
 import { type ArmEnvironment, mergeArmEnvironments } from './arm-env.js';

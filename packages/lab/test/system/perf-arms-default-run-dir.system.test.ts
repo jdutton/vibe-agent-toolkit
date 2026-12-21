@@ -9,7 +9,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import { everywhere, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createProgram } from '../../src/bin/vat-lab.js';

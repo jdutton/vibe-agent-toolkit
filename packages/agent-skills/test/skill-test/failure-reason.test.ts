@@ -11,7 +11,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { classifyFsFault, isVatError, safePath } from '@vibe-agent-toolkit/utils';
-import { AuthPreflightError } from '@vibe-agent-toolkit/utils/skill-test';
+import { AuthPreflightError } from '@vibe-agent-toolkit/utils/process';
 import { describe, expect, it } from 'vitest';
 
 import { FETCH_CACHE_NOT_OWNED_CODE } from '../../src/skill-source/fetch-cache.js';
@@ -128,7 +128,7 @@ describe('skillTestFailureReason', () => {
  */
 function declaredOperatorFixableClasses(): string[] {
   const here = dirname(fileURLToPath(import.meta.url));
-  const dirs = [safePath.resolve(here, '../../src/skill-test'), safePath.resolve(here, '../../src/skill-source'), safePath.resolve(here, '../../../utils/src/skill-test')];
+  const dirs = [safePath.resolve(here, '../../src/skill-test'), safePath.resolve(here, '../../src/skill-source'), safePath.resolve(here, '../../../utils/src/io/process/skill-test')];
   const declaration = /export class (\w+) extends VatError \{\s*readonly reason = '(?:preflight|bootstrap)' as const;/g;
   return dirs
     .flatMap((dir) => readdirSync(dir).filter((file) => file.endsWith('.ts')).map((file) => readFileSync(safePath.join(dir, file), 'utf-8')))

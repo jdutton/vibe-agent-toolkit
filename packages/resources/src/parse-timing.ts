@@ -118,14 +118,8 @@
 
 import { isMainThread, threadId } from 'node:worker_threads';
 
-import {
-  ensureTimingDirectory,
-  normalizeTimingDirectory,
-  readTimingProcess,
-  readWorkCounters,
-  type TimingProcess,
-  writeTimingDump,
-} from '@vibe-agent-toolkit/utils';
+import { readWorkCounters } from '@vibe-agent-toolkit/utils';
+import { ensureTimingDirectory, writeTimingDump, readTimingProcess, type TimingProcess, normalizeTimingDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { DocumentParserKind } from './mime-type.js';
 import { OUTPUT_LIMIT_NAMES, type OutputLimitName, type ReuseCheck } from './parse-limits.js';

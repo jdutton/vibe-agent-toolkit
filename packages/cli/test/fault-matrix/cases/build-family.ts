@@ -14,7 +14,8 @@
 // Before anything that loads a command: the refusal path's seam for invariant I8.
 import '../refusal-observer.js';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import type { SnapshotRewrite } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
 import * as YAML from 'yaml';

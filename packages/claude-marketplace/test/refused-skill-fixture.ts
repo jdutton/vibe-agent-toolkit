@@ -14,7 +14,8 @@
 import * as fs from 'node:fs/promises';
 
 import { ParseCache, ParseDispatcher } from '@vibe-agent-toolkit/resources';
-import { createSymlinkAsync, forEachInOrder, normalizedTmpdir, safePath, type SymlinkCapability } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlinkAsync, normalizedTmpdir, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll } from 'vitest';
 
 import type { EffectiveSettings } from '../src/settings/settings-merger.js';

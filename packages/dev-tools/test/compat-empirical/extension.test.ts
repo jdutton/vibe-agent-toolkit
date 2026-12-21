@@ -7,7 +7,8 @@
  * phase. These tests pin the 4 ambiguity criteria and the 3 skip conditions.
  */
 
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { evaluateExtensionDecision } from '../../src/compat-empirical/run/extension.js';

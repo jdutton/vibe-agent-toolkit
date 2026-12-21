@@ -25,15 +25,11 @@
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 
-import {
-  normalizedTmpdir,
-  resolveFromImportMeta,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { removeScratchDir , CANNOT_DENY_READS, underTemp } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

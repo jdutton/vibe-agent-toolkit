@@ -51,8 +51,9 @@ import {
   withPopulationRun,
   withRunPopulation,
 } from '@vibe-agent-toolkit/resources';
-import { compareCodeUnits, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { crawlWholeTree, teardownTreeSuite } from '../fixtures.js';

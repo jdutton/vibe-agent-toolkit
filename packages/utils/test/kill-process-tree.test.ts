@@ -14,7 +14,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 const { killProcessTree } = await import('../src/process.js');
-const { windowsTaskkillPath } = await import('../src/kill-process-tree.js');
+const { windowsTaskkillPath } = await import('../src/io/process/kill-process-tree.js');
 
 const onPosix = process.platform !== 'win32';
 const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { caseCollisionOf, type FileIdentity } from '../src/git-case-collision.js';
+import { caseCollisionOf, type FileIdentity } from '../src/io/git/git-case-collision.js';
 
 const ROOT = '/repo';
 

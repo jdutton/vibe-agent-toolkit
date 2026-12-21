@@ -10,8 +10,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 
 import type { ResourceMetadata, UnreadableResource } from '@vibe-agent-toolkit/resources';
 import type { Report } from '@vibe-agent-toolkit/schema';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as YAML from 'yaml';
 

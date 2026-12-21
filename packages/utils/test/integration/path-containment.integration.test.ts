@@ -8,11 +8,11 @@
  * sinks' own suites and this one are refusing the same fixture.
  */
 
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { canonicalPath, isUnderRoot } from '../../src/path-containment.js';
-import { safePath } from '../../src/path-utils.js';
+import { canonicalPath, isUnderRoot } from '../../src/io/fs/path-containment.js';
+import { safePath } from '../../src/path-core.js';
 import { HOSTILE_NAMES, type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
 
 describe('isUnderRoot', () => {

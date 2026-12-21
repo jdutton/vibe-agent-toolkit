@@ -17,7 +17,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 
 import type { ValidationConfig } from '@vibe-agent-toolkit/schema';
-import { isVatError, mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, overOutputRowsMarkdown, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

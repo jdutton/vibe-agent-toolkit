@@ -33,7 +33,7 @@ export {
   type GitBytesRunResult,
   type GitRunOptions,
   type GitRunResult,
-} from './git-run.js';
+} from './io/git/git-run.js';
 export {
   GIT_CHANGED_FILES_KIND_BY_CODE,
   gitChangedFiles,
@@ -41,10 +41,10 @@ export {
   type GitChangedFilesRefusalKind,
   type GitChangedFilesResult,
   type GitChangeKind,
-} from './git-changed-files.js';
+} from './io/git/git-changed-files.js';
 export { batchCheckOf, frameBatchRecord, parseBatchHeader, type BatchFrame, type BatchHeader } from './git-cat-file.js';
-export { gitFindRoot, gitLsFiles, gitLsOthers, isGitIgnored } from './git-utils.js';
-export { gitLinksCheckedOutAsFiles } from './git-index-links.js';
+export { gitFindRoot, gitLsFiles, gitLsOthers, isGitIgnored } from './io/git/git-utils.js';
+export { gitLinksCheckedOutAsFiles } from './io/git/git-index-links.js';
 export {
   GIT_FAILED_CODE,
   GIT_NO_ANSWER_CODE,
@@ -78,7 +78,7 @@ export {
   type GitTreeSnapshot,
   type LfsPointer,
   type LfsReading,
-} from './git-snapshot.js';
+} from './io/git/git-snapshot.js';
 export { freshGitTreeKey, gitSnapshotAbsentEntries, gitTreeKey } from './git-tree-key.js';
 export {
   GitObjectMissingError,
@@ -87,10 +87,10 @@ export {
   type GitObjectReaders,
   type GitObjectReadersOptions,
   type GitVersion,
-} from './git-object-reader.js';
-export { gitMembersOf, type GitMember, type GitMemberKeyKind, type GitMembers } from './git-members.js';
-export { loadGitignoreRules } from './gitignore-checker.js';
-export { GitTracker, type GitTrackerInitOptions } from './git-tracker.js';
+} from './io/git/git-object-reader.js';
+export { gitMembersOf, type GitMember, type GitMemberKeyKind, type GitMembers } from './io/git/git-members.js';
+export { loadGitignoreRules } from './io/git/gitignore-checker.js';
+export { GitTracker, type GitTrackerInitOptions } from './io/git/git-tracker.js';
 export {
   isGitUrl,
   nonInteractiveGitOverrides,

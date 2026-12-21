@@ -4,20 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  dynamicImportPath,
-  getRelativePath,
-  hasParentTraversalSegment,
-  isAbsoluteAnyPlatform,
-  isAbsolutePath,
-  isSingleFsSegment,
-  relativeEscapesRoot,
-  resolveFromImportMeta,
-  safePath,
-  toAbsolutePath,
-  toForwardSlash,
-  toForwardSlashAnyPlatform,
-} from '../src/path-utils.js';
+import { dynamicImportPath, resolveFromImportMeta } from '../src/io/resolve/module-path.js';
+import { getRelativePath, hasParentTraversalSegment, isAbsoluteAnyPlatform, isAbsolutePath, isSingleFsSegment, relativeEscapesRoot, safePath, toAbsolutePath, toForwardSlash, toForwardSlashAnyPlatform } from '../src/path-core.js';
 
 /**
  * `\\` is a separator only where the host says so. On POSIX it is an ordinary
@@ -411,7 +399,7 @@ describe('path-utils', () => {
   });
 
   describe('resolveFromImportMeta', () => {
-    const SIBLING_SOURCE = '../src/path-utils.ts';
+    const SIBLING_SOURCE = '../src/io/resolve/module-path.ts';
 
     it('returns the absolute path of the current test file when called with no segments', () => {
       const result = resolveFromImportMeta(import.meta.url);
@@ -425,11 +413,11 @@ describe('path-utils', () => {
       const result = resolveFromImportMeta(import.meta.url, SIBLING_SOURCE);
       expect(path.isAbsolute(result)).toBe(true);
       expect(existsSync(result)).toBe(true);
-      expect(result.endsWith('path-utils.ts')).toBe(true);
+      expect(result.endsWith('module-path.ts')).toBe(true);
     });
 
     it('composes multiple segments portably', () => {
-      const result = resolveFromImportMeta(import.meta.url, '..', 'src', 'path-utils.ts');
+      const result = resolveFromImportMeta(import.meta.url, '..', 'src', 'io', 'resolve', 'module-path.ts');
       expect(path.isAbsolute(result)).toBe(true);
       expect(existsSync(result)).toBe(true);
     });
@@ -443,7 +431,7 @@ describe('path-utils', () => {
 
   describe('dynamicImportPath', () => {
     it('loads a real module from an absolute path', async () => {
-      const absPath = fileURLToPath(new URL('../src/path-utils.ts', import.meta.url));
+      const absPath = fileURLToPath(new URL('../src/io/resolve/module-path.ts', import.meta.url));
       const mod = await dynamicImportPath<{
         resolveFromImportMeta: typeof resolveFromImportMeta;
         dynamicImportPath: typeof dynamicImportPath;

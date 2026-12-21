@@ -1,6 +1,7 @@
 import { dirname } from 'node:path';
 
-import { findProjectRoot, safePath, withTempDir } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { withTempDir, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { packageSkill } from '../../skill-packager.js';
 import { withSkillRegistries } from '../../validators/run-skill-registries.js';

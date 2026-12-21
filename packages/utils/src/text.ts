@@ -9,7 +9,7 @@
  * Pure: this entry reaches no `node:*` builtin and no third-party package, so
  * bytes from a git blob, an HTTP response or a zip entry decode through exactly
  * the same function as bytes from disk. For the read-a-file case, import
- * `readTextContent` from `@vibe-agent-toolkit/utils/fs`, which is this plus a
+ * `readTextContent` from `@vibe-agent-toolkit/utils/io`, which is this plus a
  * `readFile`.
  */
 

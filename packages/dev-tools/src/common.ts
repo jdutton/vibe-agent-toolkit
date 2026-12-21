@@ -11,7 +11,8 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { direntKindFollowingSync, isPathAbsentError, isSingleFsSegment, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, isSingleFsSegment, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { CommandExecutionError, safeExecSync } from '@vibe-agent-toolkit/utils/process';
 
 export { safeExecSync, safeExecResult } from '@vibe-agent-toolkit/utils/process';

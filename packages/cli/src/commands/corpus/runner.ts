@@ -18,9 +18,10 @@ import { dirname } from 'node:path';
 import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { scan } from '@vibe-agent-toolkit/discovery';
 import { ExitCode, exitCodeOfChild } from '@vibe-agent-toolkit/schema';
-import { everywhere, fsFaultOf, pathPresent, safePath, suppressedFaultsOf, toForwardSlash, transientRefusalClause, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, fsFaultOf, safePath, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
+import { transientRefusalClause, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
 import { errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';

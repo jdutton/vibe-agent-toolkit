@@ -11,18 +11,9 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-import {
-  forEachInOrder,
-  FsLookupCache,
-  isPathAbsentError,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  resetProjectRootCaches,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
-import { readDecodableBytes } from '@vibe-agent-toolkit/utils/fs';
+import { forEachInOrder, isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { readDecodableBytes, normalizedTmpdir, FsLookupCache, mkdirSyncReal, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, gitExecutable, removeScratchDir, removeTempDir, setupAsyncTempDirSuite, type FaultFsSession } from '@vibe-agent-toolkit/utils/testing';
 import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi, type Assertion } from 'vitest';

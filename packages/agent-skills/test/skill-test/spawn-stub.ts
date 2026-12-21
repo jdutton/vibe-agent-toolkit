@@ -5,7 +5,7 @@ import {
   type SpawnHeadlessOptions,
   type spawnHeadlessClaude,
   type SpawnResult,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 import { expect, vi } from 'vitest';
 
 import { InternalHarnessError } from '../../src/skill-test/failure-reason.js';

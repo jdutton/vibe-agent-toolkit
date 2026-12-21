@@ -9,8 +9,9 @@ import {
   crawlPathFilter,
   NEVER_CONTENT_GLOBS,
   NEVER_CRAWL_GLOBS,
-} from '../src/file-crawler.js';
-import { mkdirSyncReal, safePath, toForwardSlash } from '../src/path-utils.js';
+} from '../src/io/fs/file-crawler.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 import { refuseUnreadableFixture } from '../src/testing.js';
 

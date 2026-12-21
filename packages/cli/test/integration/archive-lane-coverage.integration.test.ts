@@ -20,7 +20,8 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 
-import { direntKind, everywhere, pathPresent, resolveFromImportMeta, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { direntKind, everywhere, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { ARCHIVE_LANE_NAMES, ARCHIVE_READ_SITES } from '../helpers/archive-lane-registry.js';

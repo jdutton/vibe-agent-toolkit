@@ -44,13 +44,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { isEntrypoint } from '../src/entrypoint.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { createSymlink, type SymlinkCapability, symlinkCapability } from '../src/io/fs/symlink.js';
 import { safePath } from '../src/path-core.js';
-import { mkdirSyncReal, normalizedTmpdir } from '../src/path-utils.js';
-import {
-  createSymlink,
-  type SymlinkCapability,
-  symlinkCapability,
-} from '../src/test-helpers.js';
 import { removeScratchDir } from '../src/testing/temp-dir.js';
 
 /** This module's own location, in both spaces the function deals in. */

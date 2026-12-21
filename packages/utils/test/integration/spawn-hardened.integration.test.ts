@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import which from 'which';
 
-import { spawnHardened } from '../../src/spawn-hardened.js';
+import { spawnHardened } from '../../src/io/process/spawn-hardened.js';
 import { shouldUseShell } from '../../src/windows-shell.js';
 
 const onWindows = process.platform === 'win32';

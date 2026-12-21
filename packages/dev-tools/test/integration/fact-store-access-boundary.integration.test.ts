@@ -11,7 +11,7 @@
  * Integration tier: it loads the repo's whole ESLint config and parses the tree.
  */
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { exemptionDrift, filesTheRuleReports, importRootEslintConfig, syntaxRuleLinter } from '../eslint-clean-files.js';

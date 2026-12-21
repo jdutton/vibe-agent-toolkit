@@ -3,7 +3,7 @@
  *
  * These rules enforce the safe helpers published by the rest of this package
  * (`safePath.*` on `/path`, `normalizedTmpdir()`, `mkdirSyncReal()`,
- * `normalizePath()` on `/fs`, `safeExecSync()` on `/process`). The helpers exist
+ * `normalizePath()` on `/io`, `safeExecSync()` on `/process`). The helpers exist
  * because the raw primitives they wrap have platform potholes; the rules exist so
  * a call to the raw primitive fails at lint time on the author's machine rather
  * than in CI on a different OS.

@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 
 import type { PluginInventory, PluginRef } from '@vibe-agent-toolkit/agent-skills';
 import { MarketplaceManifestSchema } from '@vibe-agent-toolkit/agent-skills';
-import { forEachInOrder, hasParentTraversalSegment, isPathAbsentError, isVatError, normalizePath, PathEscapesRootError, requireFollowedStatSync, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, hasParentTraversalSegment, isPathAbsentError, isVatError, PathEscapesRootError, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { requireFollowedStatSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
 
 import { extractClaudePluginInventory } from './extract-plugin.js';
 import type { GitTrackerSource } from './extract-skill.js';

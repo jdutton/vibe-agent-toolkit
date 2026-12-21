@@ -24,13 +24,9 @@
 
 import { writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  mkdirSyncReal,
-  safePath,
-  symlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 
 /** A regular file in the corpus: forward-slashed relative path → contents. */
 export type CorpusFiles = Readonly<Record<string, string>>;

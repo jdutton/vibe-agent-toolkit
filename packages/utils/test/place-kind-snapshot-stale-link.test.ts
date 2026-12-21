@@ -12,11 +12,12 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { linkResolutionFault } from '../src/errors/fs-fault.js';
-import { FsLookupCache } from '../src/fs-utils.js';
-import { assertLocalChain, withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/link-following.js';
-import { mkdirSyncReal, safePath, toForwardSlash } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
-import { HOST_PATH_FLAVOR } from '../src/tree-change/link-chain.js';
+import { FsLookupCache } from '../src/io/fs/fs-utils.js';
+import { assertLocalChain, withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/io/fs/link-following.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { HOST_PATH_FLAVOR } from '../src/io/fs/tree-change/link-chain.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 
 import { useCanonicalTempRoot } from './test-helpers.js';
 

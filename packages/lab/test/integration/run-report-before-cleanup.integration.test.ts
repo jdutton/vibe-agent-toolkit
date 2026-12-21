@@ -15,7 +15,8 @@
 
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, normalizedTmpdir, normalizePath, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import { builtLabProgram } from './probe-fixtures.js';

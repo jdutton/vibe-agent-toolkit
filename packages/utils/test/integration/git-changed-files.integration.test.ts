@@ -15,10 +15,11 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { compareCodeUnits } from '../../src/compare-code-units.js';
-import { changedFilesUnderPrefix, gitChangedFiles, gitDidNotRun, parseNameStatusZ } from '../../src/git-changed-files.js';
-import { runGit, runGitOrThrow } from '../../src/git-run.js';
-import { mkdirSyncReal, safePath } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { changedFilesUnderPrefix, gitChangedFiles, gitDidNotRun, parseNameStatusZ } from '../../src/io/git/git-changed-files.js';
+import { runGit, runGitOrThrow } from '../../src/io/git/git-run.js';
+import { safePath } from '../../src/path-core.js';
 import { gitExecutable } from '../../src/testing/executables.js';
 import { CANNOT_DENY_READS, tmpdirFoldsCase } from '../../src/testing/platform-gates.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';

@@ -11,7 +11,8 @@
 import { writeFileSync } from 'node:fs';
 
 import { inMemoryContent, parseContentCached, type StoredDocumentFacts } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { parseFrontmatter } from '../../src/parsers/frontmatter-parser.js';

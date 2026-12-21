@@ -20,16 +20,9 @@
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  isTreeChangeResidue,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
+import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability, isTreeChangeResidue } from '@vibe-agent-toolkit/utils/io';
 import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

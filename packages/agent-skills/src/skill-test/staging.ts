@@ -3,22 +3,8 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import {
-  applyTreePlan,
-  copyTree,
-  followedKindSync,
-  forEachInOrder,
-  planTreeChanges,
-  proveTreeReadable,
-  recordSuppressedFault,
-  requireFollowedStatSync,
-  safePath,
-  suppressedFaultsOf,
-  toForwardSlashAnyPlatform,
-  withFsFault,
-  withFsFaultSync,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { applyTreePlan, followedKindSync, copyTree, requireFollowedStatSync, planTreeChanges, proveTreeReadable } from '@vibe-agent-toolkit/utils/io';
 import { ZodError } from 'zod';
 
 import type {

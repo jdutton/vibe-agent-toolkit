@@ -73,21 +73,9 @@ import {
   uncoveredContentKeys,
 } from '@vibe-agent-toolkit/resources';
 import { FindingSchema, reportSchema } from '@vibe-agent-toolkit/schema';
-import {
-  CRAWL_STORE_READ_ID,
-  CRAWL_STORE_WRITE_ID,
-  isPathAbsentError,
-  isUnderRoot,
-  mkdirSyncReal,
-  relativeEscapesRoot,
-  safePath,
-  toForwardSlash,
-  WORK_COUNTERS_ENV,
-  type WorkCounter,
-  type WorkCounterDump,
-  VAT_CACHE_DIR_ENV,
-} from '@vibe-agent-toolkit/utils';
+import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, isPathAbsentError, relativeEscapesRoot, safePath, toForwardSlash, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { frameBatchRecord, runGitBytes, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { PROJECTION_STORE_ENV, isUnderRoot, mkdirSyncReal, VAT_CACHE_DIR_ENV, WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { expectAbsenceCause, parseLookupsIn, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { parse as parseYaml } from 'yaml';
@@ -95,7 +83,7 @@ import { z } from 'zod';
 
 import { StatedLimitSchema } from '../../src/commands/resources/check-schema.js';
 import { reportShapeFor } from '../../src/report-schemas.js';
-import { PROJECTION_STORE_ENV, PROJECTION_STORE_OFF, PROJECTION_STORE_SQLITE } from '../../src/utils/projection-store.js';
+import { PROJECTION_STORE_OFF, PROJECTION_STORE_SQLITE } from '../../src/utils/projection-store.js';
 import { createIsolatedScratch, createSuiteContext, executeCli, isolatedScratchEnv, writeFileTree } from '../system/test-common.js';
 
 import {

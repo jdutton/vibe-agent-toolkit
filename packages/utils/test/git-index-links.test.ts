@@ -5,15 +5,15 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { GitRunResult } from '../src/git-run.js';
-import { safePath } from '../src/path-utils.js';
+import type { GitRunResult } from '../src/io/git/git-run.js';
+import { safePath } from '../src/path-core.js';
 
-vi.mock('../src/git-run.js', () => ({
+vi.mock('../src/io/git/git-run.js', () => ({
   runGit: vi.fn(),
 }));
 
-const { runGit } = await import('../src/git-run.js');
-const { gitLinksCheckedOutAsFiles } = await import('../src/git-index-links.js');
+const { runGit } = await import('../src/io/git/git-run.js');
+const { gitLinksCheckedOutAsFiles } = await import('../src/io/git/git-index-links.js');
 
 const CWD = '/repo/docs';
 const OID = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';

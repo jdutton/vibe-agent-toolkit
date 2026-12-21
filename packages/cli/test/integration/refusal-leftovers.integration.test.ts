@@ -7,7 +7,8 @@
  */
 
 import { GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/agent-skills';
-import { disposeTempDir, normalizedTmpdir, recordSuppressedFault, suppressedFaultsOf, TREE_ROLLBACK_INCOMPLETE_CODE, VatError, withTempDir } from '@vibe-agent-toolkit/utils';
+import { recordSuppressedFault, suppressedFaultsOf, VatError } from '@vibe-agent-toolkit/utils';
+import { withTempDir, TREE_ROLLBACK_INCOMPLETE_CODE, normalizedTmpdir, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, installFaultFs, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

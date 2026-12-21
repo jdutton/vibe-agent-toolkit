@@ -23,7 +23,8 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-import { isProcessGoneError, normalizedTmpdir } from '@vibe-agent-toolkit/utils';
+import { isProcessGoneError } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 

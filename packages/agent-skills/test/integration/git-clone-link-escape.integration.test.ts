@@ -15,16 +15,9 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import {
-  COPY_LINK_ESCAPES_SOURCE_CODE,
-  createSymlink,
-  FS_FAULT_CODE,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { parseGitUrl, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir, COPY_LINK_ESCAPES_SOURCE_CODE, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

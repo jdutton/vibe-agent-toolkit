@@ -6,7 +6,8 @@
 import { writeFileSync, unlinkSync } from 'node:fs';
 
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 import { describe, it, expect, beforeEach } from 'vitest';
 

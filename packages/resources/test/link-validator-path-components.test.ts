@@ -32,12 +32,8 @@
  */
 import nodeFsPromises from 'node:fs/promises';
 
-import {
-  FsLookupCache,
-  issueLocation,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { issueLocation, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 import { setupAsyncTempDirSuite , PERMISSIONS_ENFORCED } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 

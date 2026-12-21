@@ -1,11 +1,11 @@
 import { promises as fs } from 'node:fs';
 
-import { isPathAbsentError, normalizedTmpdir, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { recogniseVatCacheRoot, vatCacheRoot, normalizedTmpdir, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { recogniseVatCacheRoot, vatCacheRoot } from '../src/cache-root.js';
 import { computeContentKey, contentKeyParts, type KeyedContent, type ParserKind } from '../src/content-key.js';
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';

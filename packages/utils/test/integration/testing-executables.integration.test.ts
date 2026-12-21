@@ -11,7 +11,8 @@ import { delimiter } from 'node:path';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { mkdirSyncReal, safePath } from '../../src/path-utils.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { safePath } from '../../src/path-core.js';
 import { resolveExecutable } from '../../src/testing/executables.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 

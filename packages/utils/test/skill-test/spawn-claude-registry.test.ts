@@ -23,9 +23,9 @@ vi.mock('node:child_process', () => ({
   spawnSync: vi.fn(),
 }));
 
-const { killAllActiveClaudeChildren, spawnHeadlessClaude } = await import('../../src/skill-test/spawn-claude.js');
-const { windowsTaskkillPath } = await import('../../src/kill-process-tree.js');
-const { parseStreamJsonTranscript } = await import('../../src/skill-test/transcript.js');
+const { killAllActiveClaudeChildren, spawnHeadlessClaude } = await import('../../src/io/process/skill-test/spawn-claude.js');
+const { windowsTaskkillPath } = await import('../../src/io/process/kill-process-tree.js');
+const { parseStreamJsonTranscript } = await import('../../src/io/process/skill-test/transcript.js');
 
 /** Minimal fake ChildProcess: an EventEmitter with the stdio surface spawnHeadlessClaude touches. */
 class FakeChild extends EventEmitter {

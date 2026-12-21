@@ -45,31 +45,12 @@
  */
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  type AbsenceCause,
-  classifyFsFault,
-  type FilenameMatch,
-  fillPathSpellings,
-  fillRealpaths,
-  FsLookupCache,
-  issueLocation,
-  pathSpellingFrom,
-  type PathSpellingRequest,
-  type PathSpellingTable,
-  type RealpathFault,
-  realpathRowFrom,
-  type RealpathTable,
-  safePath,
-  spellingWalkRoot,
-  toForwardSlash,
-  toNfc,
-  transientRefusalClause,
-  type VerifiedPrefix,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, issueLocation, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
 import {
   isGitIgnored,
   type GitTracker,
 } from '@vibe-agent-toolkit/utils/git';
+import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 
 import type { DeferredArtifacts } from './deferred-artifacts.js';
 import type { NotAdmittedLog } from './not-admitted.js';

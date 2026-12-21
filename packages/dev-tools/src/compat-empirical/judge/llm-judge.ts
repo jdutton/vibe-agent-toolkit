@@ -8,7 +8,8 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import { getDirname } from '../../common.js';
 import { runClaudeSubscription, type ClaudeSpawnResult } from '../runtimes/shared/claude-cli.js';

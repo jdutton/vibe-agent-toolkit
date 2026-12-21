@@ -18,8 +18,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { gitLsFiles, isGitIgnored } from '../../src/git-utils.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../../src/path-utils.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { gitLsFiles, isGitIgnored } from '../../src/io/git/git-utils.js';
+import { safePath } from '../../src/path-core.js';
 import { detachGitEnv } from '../../src/test-helpers.js';
 import { refuseUnreadableFixture } from '../../src/testing.js';
 import { createGitRepo } from '../test-helpers.js';

@@ -11,9 +11,10 @@
 import { dirname } from 'node:path';
 
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
-import { everywhere, pathPresent, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectorySync } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot, isGitIgnored } from '@vibe-agent-toolkit/utils/git';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Absolute path to a built marketplace: `<configDir>/dist/.claude/plugins/marketplaces/<mp>/`.

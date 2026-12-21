@@ -33,7 +33,8 @@ import {
   type RefusalCode,
   type ReportStatus,
 } from '@vibe-agent-toolkit/schema';
-import { createSymlink, isPathAbsentError, mkdirSyncReal, safePath, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, VAT_CACHE_DIR_ENV, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { buildWindowsShellLine, shouldUseShell } from '@vibe-agent-toolkit/utils/process';
 import { CANNOT_DENY_READS, findExecutable, gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, expect, type TestContext } from 'vitest';

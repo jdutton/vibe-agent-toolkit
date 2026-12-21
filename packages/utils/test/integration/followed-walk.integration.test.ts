@@ -13,12 +13,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
-import { safePath } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
+import { CopyLinkEscapesSourceError, DirectoryWalkRevisitedError, FollowedWalk } from '../../src/io/fs/tree-change/followed-walk.js';
+import { safePath } from '../../src/path-core.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import { type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
-import { copyTree } from '../../src/tree-change/copy-tree.js';
-import { CopyLinkEscapesSourceError, DirectoryWalkRevisitedError, FollowedWalk } from '../../src/tree-change/followed-walk.js';
 
 const FOLLOW = { links: 'follow-contained', side: 'source', onto: 'fresh' } as const;
 

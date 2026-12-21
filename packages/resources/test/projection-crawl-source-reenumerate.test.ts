@@ -6,7 +6,8 @@
 
 import { rmSync } from 'node:fs';
 
-import { createSymlink, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FilesystemCrawlSource, GitCrawlSource } from '../src/projection/crawl-source.js';

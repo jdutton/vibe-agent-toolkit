@@ -28,7 +28,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { resetSkillDiscoveryCache } from '../../../src/skill-resolution/packaging-config.js';

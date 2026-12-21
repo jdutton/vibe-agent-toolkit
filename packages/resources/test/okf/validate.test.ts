@@ -10,7 +10,8 @@
 
 import { chmodSync } from 'node:fs';
 
-import { FsLookupCache, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { BundleDirectoryIndex, linkFindings } from '../../src/okf/links.js';

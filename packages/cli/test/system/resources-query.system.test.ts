@@ -45,8 +45,8 @@
  * the failure the field exists to catch.
  */
 
-import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 

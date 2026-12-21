@@ -24,9 +24,10 @@ import { writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { crawlDirectorySync } from '../src/file-crawler.js';
-import { gitLsFiles, gitLsOthers } from '../src/git-utils.js';
-import { mkdirSyncReal, safePath } from '../src/path-utils.js';
+import { crawlDirectorySync } from '../src/io/fs/file-crawler.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { gitLsFiles, gitLsOthers } from '../src/io/git/git-utils.js';
+import { safePath } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { createGitRepo } from './test-helpers.js';

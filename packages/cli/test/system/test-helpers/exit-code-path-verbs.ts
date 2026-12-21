@@ -13,7 +13,8 @@
 import { chmodSync, existsSync } from 'node:fs';
 
 import { ExitCode, type RefusalCode } from '@vibe-agent-toolkit/schema';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { expect } from 'vitest';
 
 import { executeCli } from './cli-runner.js';

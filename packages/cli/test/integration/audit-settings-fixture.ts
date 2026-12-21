@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
 import { runAuditCli } from '../test-helpers.js';

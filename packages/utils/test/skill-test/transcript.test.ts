@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   detectInvocationFromTranscript,
   parseStreamJsonTranscript,
-} from '../../src/skill-test/transcript.js';
+} from '../../src/io/process/skill-test/transcript.js';
 
 /** Builds a one-JSON-object-per-line stream-json fixture from event objects. */
 function stream(...events: unknown[]): string {

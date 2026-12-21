@@ -8,10 +8,10 @@ import { chmodSync, copyFileSync, utimesSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { gitMembersOf } from '../../src/git-members.js';
-import { type GitObjectReaders, openGitObjectReaders } from '../../src/git-object-reader.js';
-import { runGit } from '../../src/git-run.js';
-import { safePath } from '../../src/path-utils.js';
+import { gitMembersOf } from '../../src/io/git/git-members.js';
+import { type GitObjectReaders, openGitObjectReaders } from '../../src/io/git/git-object-reader.js';
+import { runGit } from '../../src/io/git/git-run.js';
+import { safePath } from '../../src/path-core.js';
 import { plantFiles } from '../../src/testing/plant-files.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
 

@@ -15,7 +15,7 @@ const CENTRAL_SIGNATURE = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
 // Only what the library stamps changes: every entry it builds says "made on Windows", as it does there.
 vi.mock('adm-zip', async (importOriginal) => (await import('./adm-zip-as-on-windows.js')).admZipAsOnWindows(importOriginal));
 
-const { zipOfEntries } = await import('../src/archive/zip-reader.js');
+const { zipOfEntries } = await import('../src/io/archive/zip-reader.js');
 
 /** The host byte of `version made by` in every central-directory record of `zip`. */
 function madeOnHosts(zip: Buffer): number[] {

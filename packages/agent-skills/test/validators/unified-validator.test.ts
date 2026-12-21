@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { type UnifiedValidateOptions, validate } from '../../src/validators/unified-validator.js';

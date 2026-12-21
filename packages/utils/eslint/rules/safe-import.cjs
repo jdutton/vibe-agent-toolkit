@@ -37,7 +37,7 @@ const PACKAGE_NAME = '@vibe-agent-toolkit/utils';
 /** `safePath`, `toForwardSlash`. */
 const SAFE_PATH_MODULE = `${PACKAGE_NAME}/path`;
 /** `normalizePath`, `normalizedTmpdir`, `mkdirSyncReal`, `resolveFromImportMeta`, `dynamicImportPath`. */
-const SAFE_FS_MODULE = `${PACKAGE_NAME}/fs`;
+const SAFE_IO_MODULE = `${PACKAGE_NAME}/io`;
 /** `safeExecSync`. */
 const SAFE_PROCESS_MODULE = `${PACKAGE_NAME}/process`;
 
@@ -352,7 +352,7 @@ module.exports = {
   EXEMPT_AND_SAFE_MODULE_SCHEMA,
   isPackageModule,
   PACKAGE_NAME,
-  SAFE_FS_MODULE,
+  SAFE_IO_MODULE,
   SAFE_MODULE_ONLY_SCHEMA,
   SAFE_PATH_MODULE,
   SAFE_PROCESS_MODULE,

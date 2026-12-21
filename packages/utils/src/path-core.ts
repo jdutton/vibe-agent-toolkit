@@ -8,7 +8,7 @@
  *
  * Filesystem-touching path helpers (`normalizePath`, `normalizedTmpdir`,
  * `mkdirSyncReal`, `resolveFromImportMeta`, `dynamicImportPath`) live in
- * `./path-utils.ts` and are exposed via the `./fs` entry.
+ * `./io/fs/path-io.ts` and `./io/resolve/module-path.ts` and are exposed via the `./io` entry.
  */
 
 import path from 'node:path';

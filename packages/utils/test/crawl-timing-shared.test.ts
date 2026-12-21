@@ -37,9 +37,10 @@ import {
   type CrawlTimingEntry,
   withContributorStratum,
 } from '../src/crawl-timing.js';
-import { GitTracker } from '../src/git-tracker.js';
-import * as gitUtils from '../src/git-utils.js';
-import { normalizedTmpdir, safePath } from '../src/path-utils.js';
+import { normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { GitTracker } from '../src/io/git/git-tracker.js';
+import * as gitUtils from '../src/io/git/git-utils.js';
+import { safePath } from '../src/path-core.js';
 
 /** What `gitLsFiles` returns when git answered. Content is irrelevant here. */
 const GIT_ANSWERED: readonly string[] = ['README.md', 'src/index.ts'];

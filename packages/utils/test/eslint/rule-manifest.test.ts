@@ -15,7 +15,7 @@ import { readdirSync } from 'node:fs';
 import type { Rule } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
-import { resolveFromImportMeta } from '../../src/fs.js';
+import { resolveFromImportMeta } from '../../src/io.js';
 
 import { loadEslintModule, loadLocalRuleModule } from './rule-tester.js';
 

@@ -1,16 +1,16 @@
 import fs from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { gitFindRoot } from '../src/git-utils.js';
 import {
   findConfigFile,
   findNodeWorkspaceRoot,
   findProjectRoot,
   resetProjectRootCaches,
-} from '../src/project-utils.js';
+} from '../src/io/fs/project-utils.js';
+import { gitFindRoot } from '../src/io/git/git-utils.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { createGitRepo } from './test-helpers.js';

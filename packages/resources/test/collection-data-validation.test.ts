@@ -7,7 +7,8 @@
  */
 
 import type { DataSchemaUnvalidatedKind, ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { FS_CONCURRENCY, normalizedTmpdir, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { FS_CONCURRENCY, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 

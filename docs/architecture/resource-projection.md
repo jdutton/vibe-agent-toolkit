@@ -440,7 +440,7 @@ move or restore clears leases.
   See *Eviction and cache lifecycle* below for the 🔷 proposed design and the five defects a review
   found in the obvious version of it.
 - **Location:** `<cache root>/<namespace>/parse/`, the cache root being `VAT_CACHE_DIR` or `normalizedTmpdir()/.vat-cache` (`vatCacheRoot()`). Uses `normalizedTmpdir()` from
-  `packages/utils/src/path-utils.ts`, never raw `tmpdir()` — on Windows CI the latter returns 8.3
+  `packages/utils/src/io/fs/path-io.ts`, never raw `tmpdir()` — on Windows CI the latter returns 8.3
   short names. `$XDG_CACHE_HOME` is deliberately not used: `~/.cache` on Linux is not OS-purged
   either, so moving there would surrender the one platform that purges for free without gaining
   eviction on any platform that does not — while promoting a cache with no lifecycle into a

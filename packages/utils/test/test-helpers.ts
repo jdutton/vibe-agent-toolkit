@@ -9,9 +9,10 @@ import fs from 'node:fs/promises';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, beforeEach } from 'vitest';
 
+import { mkdirSyncReal, normalizePath } from '../src/io/fs/path-io.js';
+import { resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import type { UnreadablePolicy } from '../src/listing-refusal.js';
-import { mkdirSyncReal, normalizePath, toForwardSlash } from '../src/path-utils.js';
-import { resetProjectRootCaches } from '../src/project-utils.js';
+import { toForwardSlash } from '../src/path-core.js';
 import { gitExecutable } from '../src/testing/executables.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 

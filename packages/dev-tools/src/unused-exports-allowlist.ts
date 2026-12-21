@@ -14,7 +14,8 @@
 
 import { readFileSync } from 'node:fs';
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
+
 
 export type UnusedExportReason = 'test-only' | 'dead';
 

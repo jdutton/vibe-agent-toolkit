@@ -24,15 +24,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { API_SKILL_MAX_UPLOAD_BYTES } from '@vibe-agent-toolkit/agent-skills';
 import { ApiRequestError, ApiTransportError, buildMultipartFormData } from '@vibe-agent-toolkit/claude-marketplace';
 import type { MultipartFile, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
-import type { SymlinkCapability } from '@vibe-agent-toolkit/utils';
-import {
-  classifyFsFault,
-  createSymlink,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, safePath } from '@vibe-agent-toolkit/utils';
+import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildOrgCommandEnding } from '../src/commands/claude/org/helpers.js';

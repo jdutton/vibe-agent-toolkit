@@ -16,8 +16,8 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { utimesSync, writeFileSync } from 'node:fs';
 
-import { toForwardSlash } from '../path-core.js';
-import { mkdirSyncReal, safePath } from '../path-utils.js';
+import { mkdirSyncReal } from '../io/fs/path-io.js';
+import { toForwardSlash , safePath } from '../path-core.js';
 
 import { gitExecutable } from './executables.js';
 import { plantFiles } from './plant-files.js';

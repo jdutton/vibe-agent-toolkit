@@ -6,11 +6,11 @@ import {
   SKILL_TARGETS,
   SKILL_TARGET_NAMES,
   SKILL_SCOPE_NAMES,
-  normalizedTmpdir,
   resolveSkillTarget,
   safePath,
   toForwardSlash,
 } from '../src/index.js';
+import { normalizedTmpdir } from '../src/io.js';
 
 /**
  * Where `os.homedir()` points for the code under test. An environment stub cannot do this: under

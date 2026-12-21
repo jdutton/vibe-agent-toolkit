@@ -14,7 +14,8 @@ import {
   readConfigTextSync,
   type ProjectConfig,
 } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, requireConfirmedAbsent, requireFollowedStatSync, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
+import { requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
 import { errorMessageOf } from './command-refusal.js';

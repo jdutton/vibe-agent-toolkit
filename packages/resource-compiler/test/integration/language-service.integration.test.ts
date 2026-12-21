@@ -7,7 +7,8 @@
 import { writeFileSync } from 'node:fs';
 
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import ts from 'typescript/lib/tsserverlibrary.js';
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';

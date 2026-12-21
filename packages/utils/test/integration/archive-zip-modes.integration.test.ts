@@ -11,7 +11,7 @@ import { chmodSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { zipOfDirectory } from '../../src/archive/zip-reader.js';
+import { zipOfDirectory } from '../../src/io/archive/zip-reader.js';
 import { safePath } from '../../src/path-core.js';
 import type { StatRewrite } from '../../src/testing/fault-fs.js';
 import { PERMISSIONS_ENFORCED } from '../../src/testing/platform-gates.js';

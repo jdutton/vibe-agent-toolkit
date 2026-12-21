@@ -13,8 +13,8 @@
 
 import * as fs from 'node:fs';
 
-import type * as utils from '@vibe-agent-toolkit/utils';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import type * as utils from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getResolvedMarkdownLinks } from '../../src/validators/packaging-validator.js';
@@ -22,7 +22,7 @@ import { setupTempDir } from '../test-helpers.js';
 
 const { probeCalls } = vi.hoisted(() => ({ probeCalls: [] as string[] }));
 
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => {
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
 	const actual = await importOriginal<typeof utils>();
 	return {
 		...actual,

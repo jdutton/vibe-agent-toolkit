@@ -31,7 +31,8 @@ import {
   EXTENT_SYMLINK_NOT_REALIZED,
   DEFAULT_PARSE_LIMITS,
 } from '@vibe-agent-toolkit/resources';
-import { createSymlink, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, overOutputRowsMarkdown } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, expect } from 'vitest';
 

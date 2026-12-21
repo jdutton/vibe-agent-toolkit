@@ -6,7 +6,7 @@
  * which breaks `fs` operations (ENOENT or `D:\D:\...`).
  *
  * Fix: use `fileURLToPath(new URL(...))` from `node:url`, or
- * `resolveFromImportMeta()` from `@vibe-agent-toolkit/utils/fs`.
+ * `resolveFromImportMeta()` from `@vibe-agent-toolkit/utils/io`.
  *
  * @example
  * // ❌ BAD — Windows-broken
@@ -20,7 +20,7 @@
 'use strict';
 
 const {
-  SAFE_FS_MODULE,
+  SAFE_IO_MODULE,
   SAFE_MODULE_ONLY_SCHEMA,
   resolveSafeModule,
 } = require('./safe-import.cjs');
@@ -80,7 +80,7 @@ module.exports = {
       category: 'URLs and dynamic imports',
       bans: '`new URL(x, import.meta.url).pathname` as a filesystem path',
       useInstead: '`resolveFromImportMeta()` / `fileURLToPath()`',
-      subpath: '/fs',
+      subpath: '/io',
       recommended: true,
       recommendedSeverity: 'error',
     },
@@ -102,7 +102,7 @@ module.exports = {
           context.report({
             node,
             messageId: 'useFileURLToPath',
-            data: { safeModule: resolveSafeModule(context, SAFE_FS_MODULE) },
+            data: { safeModule: resolveSafeModule(context, SAFE_IO_MODULE) },
           });
         }
       },

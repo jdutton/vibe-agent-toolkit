@@ -34,12 +34,8 @@ import {
   type InventoryPopulation,
 } from '@vibe-agent-toolkit/claude-marketplace';
 import { NO_GIT_MEMBERS, withPopulationRun } from '@vibe-agent-toolkit/resources';
-import {
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { overOutputRowsMarkdown } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

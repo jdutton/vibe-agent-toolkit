@@ -12,15 +12,15 @@ import nodeFs, { writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { crawlDirectorySync, type DirectoryRefusal, type UnreadablePolicy } from '../src/file-crawler.js';
-import { runGitOrThrow } from '../src/git-run.js';
-import { safePath, toForwardSlash } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
+import { crawlDirectorySync, type DirectoryRefusal, type UnreadablePolicy } from '../src/io/fs/file-crawler.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { runGitOrThrow } from '../src/io/git/git-run.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { createGitRepo } from './test-helpers.js';
 
-vi.mock('../src/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const UNC = String.raw`\\attacker\share\r.md`;
 

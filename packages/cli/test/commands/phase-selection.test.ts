@@ -32,7 +32,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, ExitCode, exitCodeForReport } from '@vibe-agent-toolkit/schema';
-import { findConfigFile, normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, findConfigFile } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
 
 import { type ConfiguredBuildSurfaces, selectBuildPhases, shippedLinksPhase } from '../../src/commands/build.js';

@@ -19,8 +19,9 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, writeFileSync } from 'node:fs';
 
 import { NO_GIT_MEMBERS, FilesystemCrawlSource, DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor, ProjectionBuilder, ResourceRegistry, RunContentCache } from '@vibe-agent-toolkit/resources';
-import { createSymlink, FS_FAULT_CODE, mkdirSyncReal, realpathNativeSync, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { realpathNativeSync, mkdirSyncReal, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, createTempDir, gitExecutable, installFaultFs, removeTempDir, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 

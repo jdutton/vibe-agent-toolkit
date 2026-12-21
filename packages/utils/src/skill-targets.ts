@@ -9,8 +9,8 @@
 
 import { homedir } from 'node:os';
 
-import { safePath } from './path-utils.js';
-import { requireTestScratch } from './test-scratch-guard.js';
+import { requireTestScratch } from './io/fs/test-scratch-guard.js';
+import { safePath } from './path-core.js';
 
 export const SKILL_TARGET_NAMES = [
   'claude',

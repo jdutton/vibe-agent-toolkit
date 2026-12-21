@@ -15,7 +15,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -26,7 +27,7 @@ import { collectRealization, resolveRealPath } from '../../src/projection/realiz
 import { canonicalizeSync, isWithinProject } from '../../src/utils.js';
 import { buildExtentContribution, faultFsScratch } from '../test-helpers.js';
 
-vi.mock('../../../utils/dist/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../../../utils/dist/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const CAPABILITY = symlinkCapability();
 const UNC = String.raw`\\attacker\share\x.md`;

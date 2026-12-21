@@ -137,7 +137,7 @@ interface PublishedArtifactShape {
   readonly reason: string;
 }
 
-/** A type a published package barrel exports. */
+/** A type a published package entry (its barrel or a subpath) exports. */
 interface ExportedTypeShape {
   readonly kind: 'artifact';
   readonly channel: 'export';
@@ -575,7 +575,7 @@ const ARTIFACTS: readonly PublishedArtifactShape[] = [
   ...PROJECTION_RELATIONS,
 ];
 
-/** A library result type an adopter's code receives. */
+/** A library result type an adopter's code receives, from the package barrel or (`pkg` = `name/subpath`) a published subpath. */
 function exported(pkg: string, typeNames: readonly string[], reason: string): ExportedTypeShape[] {
   return typeNames.map((typeName) => ({ kind: 'artifact', channel: 'export', package: `@vibe-agent-toolkit/${pkg}`, typeName, reason }));
 }
@@ -583,7 +583,7 @@ function exported(pkg: string, typeNames: readonly string[], reason: string): Ex
 const AGENT_SKILLS = 'agent-skills';
 const SCHEMA_PACKAGE = 'schema';
 
-const LIBRARY_RESULT = 'A result type the package barrel exports; its shape is the library API contract.';
+const LIBRARY_RESULT = 'A result type a published package entry exports; its shape is the library API contract.';
 
 const EXPORTS: readonly ExportedTypeShape[] = [
   ...exported(AGENT_SKILLS, [
@@ -604,7 +604,11 @@ const EXPORTS: readonly ExportedTypeShape[] = [
     'ParseResult', 'PopulateResult', 'ProjectionDocument', 'QueryPopulateResult', 'ResolveLocalHrefResult',
     'ValidationResult',
   ], LIBRARY_RESULT),
-  ...exported('utils', ['ApplyResult'], 'What `applyTreePlan` returns: the warnings of a tree change that is done.'),
+  ...exported('resource-compiler/compiler', ['CompileResult', 'ParseResult'], LIBRARY_RESULT),
+  ...exported('resources/parse-conformance', ['ConformanceDocument', 'ConformanceReport'], 'What the parser conformance suite builds and reports; a parser author reads it.'),
+  ...exported('utils/git', ['GitBytesRunResult', 'GitChangedFilesResult', 'GitRunResult'], LIBRARY_RESULT),
+  ...exported('utils/io', ['ApplyResult'], 'What `applyTreePlan` returns: the warnings of a tree change that is done.'),
+  ...exported('utils/process', ['AuthStatusResult', 'DeclaredEnvResult', 'SafeExecResult', 'SpawnResult', 'StdioBlockingResult'], LIBRARY_RESULT),
   ...exported(SCHEMA_PACKAGE, ['Report', 'OkReport', 'FindingsReport', 'ErrorReport'], 'The union report envelope every report verb publishes; its JSON Schemas are the `report` entries above.'),
   ...exported(SCHEMA_PACKAGE, ['ExitDeterminingDocument'], 'The envelope fields an exit code derives from.'),
   ...exported(SCHEMA_PACKAGE, ['AllowFilterResult', 'FrameworkResult'], LIBRARY_RESULT),

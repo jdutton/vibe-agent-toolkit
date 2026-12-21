@@ -11,7 +11,8 @@
  * tier because planting and walking a tree does not fit the unit budget.
  */
 
-import { createSymlink, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { CLAUDE_RULE_LINK_UNCHECKED_CHECK } from '../../src/projection/builtin-checks.js';

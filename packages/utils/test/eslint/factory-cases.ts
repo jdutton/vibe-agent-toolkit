@@ -70,17 +70,17 @@ export function unanchoredExemptCases(unsafeCode: string, safeCode: string): Rul
       {
         code: safeCode,
         filename: LINTED_FILE,
-        options: [{ exemptFiles: [String.raw`packages\utils\src\path-utils.ts`] }],
+        options: [{ exemptFiles: [String.raw`packages\utils\src\io\fs\path-io.ts`] }],
       },
     ],
     invalid: [
       // Fires on a file the entry does NOT match…
-      { code: safeCode, filename: LINTED_FILE, options: [{ exemptFiles: ['path-utils.ts'] }], errors: UNANCHORED_ERROR },
+      { code: safeCode, filename: LINTED_FILE, options: [{ exemptFiles: ['path-io.ts'] }], errors: UNANCHORED_ERROR },
       // …and on the file it DOES match, which is exempt only because of it.
-      { code: unsafeCode, filename: PATH_UTILS_IMPL, options: [{ exemptFiles: ['path-utils.ts'] }], errors: UNANCHORED_ERROR },
+      { code: unsafeCode, filename: PATH_UTILS_IMPL, options: [{ exemptFiles: ['path-io.ts'] }], errors: UNANCHORED_ERROR },
       // `./x` normalizes to the same hole — the spelling a schema `pattern`
       // would have waved through.
-      { code: safeCode, filename: LINTED_FILE, options: [{ exemptFiles: ['./path-utils.ts'] }], errors: UNANCHORED_ERROR },
+      { code: safeCode, filename: LINTED_FILE, options: [{ exemptFiles: ['./path-io.ts'] }], errors: UNANCHORED_ERROR },
     ],
   };
 }

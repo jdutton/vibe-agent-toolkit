@@ -40,7 +40,8 @@ import {
   skillNameToFsPath,
   type PluginLocalSkillIndex,
 } from '@vibe-agent-toolkit/agent-skills';
-import { everywhere, findProjectRoot, pathPresent, safePath } from '@vibe-agent-toolkit/utils';
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { loadConfigCached } from '../utils/config-loader.js';
 

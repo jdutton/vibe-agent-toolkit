@@ -24,6 +24,7 @@ Material for people working on VAT, not for people using it — [`contributing/`
 - **[Drift Classes](./contributing/drift-classes.md)** - The quality problems that grow under a green gate, the tell for each, and the class-level fix
 - **[Subagent Execution](./contributing/subagent-execution.md)** - Batch every task, validate once, commit once; the implementer contract and the wave pattern
 - **[Pull Request Checklist](./contributing/pull-request-checklist.md)** - Changelog fragment, version question, final gate, `pre-release`, tag
+- **[Debt](./contributing/debt.md)** - Second ways to do one thing, noticed and not yet removed; deleted when removed
 - **[Traps](./contributing/traps.md)** - Failures that look like something else: the tell and the remedy, one entry each
 - **[Extending the Monorepo](./contributing/extending-the-monorepo.md)** - Adding a package, a utility, a schema, a CLI command, a dev tool
 - **[No Version Constants](./contributing/no-version-constants.md)** - Why a hand-bumped integer never decides data validity, and what replaces it

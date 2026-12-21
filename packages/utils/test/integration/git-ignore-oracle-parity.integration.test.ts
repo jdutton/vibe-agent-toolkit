@@ -75,10 +75,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { GitTracker } from '../../src/git-tracker.js';
-import { isGitIgnored } from '../../src/git-utils.js';
-import { mkdirSyncReal, normalizedTmpdir, safePath } from '../../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../../src/test-helpers.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { GitTracker } from '../../src/io/git/git-tracker.js';
+import { isGitIgnored } from '../../src/io/git/git-utils.js';
+import { safePath } from '../../src/path-core.js';
 import { gitExecutable } from '../../src/testing/executables.js';
 import { createGitRepo } from '../test-helpers.js';
 

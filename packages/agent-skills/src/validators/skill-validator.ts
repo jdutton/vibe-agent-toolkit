@@ -17,22 +17,8 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import {
-  everywhere,
-  findProjectRoot,
-  followedKindSync,
-  type FollowedPathKind,
-  forEachInOrder,
-  type FsFaultFacts,
-  isPathAbsentError,
-  issueLocation,
-  linkResolutionFault,
-  pathPresent,
-  relativeEscapesRoot,
-  safePath,
-  appendAll,
-} from '@vibe-agent-toolkit/utils';
-
+import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord } from '../evidence/index.js';
 import { parseRefusalIssue } from '../parse-refusal-issues.js';

@@ -12,7 +12,8 @@
  */
 
 import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
-import { everywhere, foldedSegment, forEachInOrder, issueLocation, pathPresent, safePath, sideWithin, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { everywhere, foldedSegment, forEachInOrder, issueLocation, safePath, sideWithin, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import { copyFileIntoMarketplace } from '../../../utils/marketplace-io.js';

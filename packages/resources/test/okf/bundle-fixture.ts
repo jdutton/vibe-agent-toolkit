@@ -15,14 +15,8 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import {
-  createSymlink,
-  isAbsolutePath,
-  mkdirSyncReal,
-  normalizedTmpdir,
-  safePath,
-  symlinkCapability,
-} from '@vibe-agent-toolkit/utils';
+import { isAbsolutePath, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach } from 'vitest';
 
 /** Bundle-relative fixture path → file content, written verbatim as UTF-8. */

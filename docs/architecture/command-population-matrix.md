@@ -244,7 +244,7 @@ current read.
 **The non-git column is the one to read twice.** SharePoint, OneDrive, iCloud-synced folders and
 `~/.claude/*` are explicitly in scope for this tool, and outside a git working tree *no route
 consults `.gitignore` at all* — the manual fallback in
-`packages/utils/src/file-crawler.ts › crawlDirectorySync()` has no gitignore code, and the
+`packages/utils/src/io/fs/file-crawler.ts › crawlDirectorySync()` has no gitignore code, and the
 projection's filesystem extent has no oracle to ask. A `.gitignore` file sitting in a non-git
 directory is inert. Every distinction in the two right-hand columns collapses: the population is
 "everything the glob filters admit". That is coherent, and it is nowhere declared.

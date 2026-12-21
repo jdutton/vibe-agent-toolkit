@@ -12,7 +12,8 @@
 
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, normalizedTmpdir, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { armDirectories } from '../../src/harness/arm-dirs.js';

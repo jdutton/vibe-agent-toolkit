@@ -12,7 +12,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
 import { PROJECTION_STORE_ROWS_EVICTED_CODE, StoredRowsEvictedError } from '@vibe-agent-toolkit/resources';
-import { isVatError, readWorkCounters, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV, TEST_EVICT_ROW_SET_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,7 +40,6 @@ vi.mock('@vibe-agent-toolkit/projection-sqlite', async (importOriginal) => {
   };
 });
 
-const { PROJECTION_STORE_ENV, TEST_EVICT_ROW_SET_ENV } = await import('../../src/utils/projection-store.js');
 const { withQueriedProjection } = await import('../../src/utils/projection-query.js');
 
 /** Every reference row, in a fixed order: what the run database answers with. */

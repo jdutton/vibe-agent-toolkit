@@ -32,8 +32,9 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 
-import { createSymlink, safePath, symlinkCapability, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {

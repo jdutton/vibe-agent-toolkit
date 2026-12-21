@@ -19,7 +19,8 @@ import {
   type OkfFinding,
 } from '@vibe-agent-toolkit/resources';
 import { anchoredAt, buildReport, toFindings, withDurationMs, type Finding, type ValidationConfig } from '@vibe-agent-toolkit/schema';
-import { findConfigFile, issueLocation, mapConcurrentFailingInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { issueLocation, mapConcurrentFailingInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { findConfigFile } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, findingsGoToStderr, NOTHING_FINISHED, type FinishedWork } from '../../utils/document-writer.js';

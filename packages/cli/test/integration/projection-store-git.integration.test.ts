@@ -18,8 +18,9 @@
 import { rmSync, writeFileSync } from 'node:fs';
 
 import { ALL_EXTENT_REQUEST } from '@vibe-agent-toolkit/resources';
-import { mkdirSyncReal, safePath, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { gitTreeSnapshot } from '@vibe-agent-toolkit/utils/git';
+import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { backend, captureStderr, FAKE_BLOB_TIER_BUDGET_BYTES, FAKE_REDUCE_TIER_BUDGET_BYTES, FAKE_ROW_SET_TIER_BUDGET_BYTES, FakeUnopenableError, isolateProjectionStoreTests, lastStore } from '../projection-store-test-doubles.js';
@@ -40,9 +41,7 @@ function hashOf(outcome: ReturnType<typeof gitTreeSnapshot>): string | undefined
 }
 
 const {
-  CACHE_ENV,
   openPopulationCache,
-  PROJECTION_STORE_ENV,
   PROJECTION_STORE_SQLITE,
   withPopulationCache,
 } = await import('../../src/utils/projection-store.js');

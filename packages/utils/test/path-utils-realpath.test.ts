@@ -17,8 +17,9 @@ import fs from 'node:fs';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mkdirSyncReal, normalizedTmpdir, normalizePath, safePath, toForwardSlash } from '../src/path-utils.js';
-import { createSymlink, symlinkCapability } from '../src/test-helpers.js';
+import { mkdirSyncReal, normalizedTmpdir, normalizePath } from '../src/io/fs/path-io.js';
+import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { errnoOf } from './test-helpers.js';

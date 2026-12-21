@@ -20,11 +20,13 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GIT_FAILED_CODE, GIT_SNAPSHOT_INDEX_HIDES_CODE, GIT_SNAPSHOT_UNREADABLE_CODE, gitSnapshotFailureOf } from '../../src/git-no-answer.js';
-import type * as GitRunModule from '../../src/git-run.js';
-import { runGit } from '../../src/git-run.js';
-import { gitTreeSnapshot } from '../../src/git-snapshot.js';
 import { gitTreeKey } from '../../src/git-tree-key.js';
-import { normalizedTmpdir, resolveFromImportMeta, safePath } from '../../src/path-utils.js';
+import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import type * as GitRunModule from '../../src/io/git/git-run.js';
+import { runGit } from '../../src/io/git/git-run.js';
+import { gitTreeSnapshot } from '../../src/io/git/git-snapshot.js';
+import { resolveFromImportMeta } from '../../src/io/resolve/module-path.js';
+import { safePath } from '../../src/path-core.js';
 import { createLfsFixtureRepo, type LfsFixtureRepo, lfsPointerOf } from '../../src/testing/lfs-fixture.js';
 
 /**
@@ -43,7 +45,7 @@ const refused = vi.hoisted(() => ({ lstat: new Set<string>(), read: new Set<stri
 /** Absolute paths whose `lstat` answers another path's: a file replaced after the snapshot. */
 const replaced = vi.hoisted(() => new Map<string, string>());
 
-vi.mock('../../src/git-run.js', async (importOriginal) => {
+vi.mock('../../src/io/git/git-run.js', async (importOriginal) => {
   const actual = await importOriginal<typeof GitRunModule>();
   return {
     ...actual,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AuthPreflightError, parseAuthStatus, resolveAuth, type AuthStatusProbe } from '../../src/skill-test/auth-resolver.js';
+import { AuthPreflightError, parseAuthStatus, resolveAuth, type AuthStatusProbe } from '../../src/io/process/skill-test/auth-resolver.js';
 
 const SUB_ENV = { CLAUDE_CONFIG_DIR: '/c', ANTHROPIC_API_KEY: 'sk' } as NodeJS.ProcessEnv;
 

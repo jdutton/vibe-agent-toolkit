@@ -20,7 +20,8 @@
 
 import { readFileSync } from 'node:fs';
 
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { packageSources } from './package-sources.js';
@@ -35,12 +36,12 @@ const SPAWNING_NAMES: ReadonlySet<string> = new Set(['executeGitCommand', 'getGi
 const WHOLE_MODULE = '*';
 
 /** The modules that start git, each counting it. */
-const GIT_SPAWN_SITES = ['packages/utils/src/git-run.ts', 'packages/utils/src/git-snapshot.ts'];
+const GIT_SPAWN_SITES = ['packages/utils/src/io/git/git-run.ts', 'packages/utils/src/io/git/git-snapshot.ts'];
 
 /** Modules that import the package without starting git, with exactly the names they import. */
 const NON_SPAWNING_IMPORTERS: Readonly<Record<string, readonly string[]>> = {
   // git's index mode for a link, read off `ls-files -s`, which `runGit` spawns.
-  'packages/utils/src/git-index-links.ts': ['GIT_MODE_SYMLINK'],
+  'packages/utils/src/io/git/git-index-links.ts': ['GIT_MODE_SYMLINK'],
 };
 
 /** The count each spawn site must make: one named spawn (`countWork` refuses `git.calls`). */

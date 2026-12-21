@@ -5,7 +5,7 @@
  * temp-directory and presence primitives are replaced, so nothing here touches a disk.
  */
 
-import type * as Utils from '@vibe-agent-toolkit/utils';
+import type * as Utils from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { __internal } from '../../src/commands/claude/plugin/install.js';
@@ -15,7 +15,7 @@ import { inStaging } from '../../src/utils/install-plan.js';
 const { newInstallRun, planInstall, stagedIn } = __internal;
 
 const { withTempDir, disposeTempDir, disposeTempDirAfterFailure, pathPresent } = vi.hoisted(() => ({ withTempDir: vi.fn(), disposeTempDir: vi.fn(), disposeTempDirAfterFailure: vi.fn(), pathPresent: vi.fn() }));
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => ({ ...(await importOriginal<typeof Utils>()), withTempDir, disposeTempDir, disposeTempDirAfterFailure, pathPresent }));
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({ ...(await importOriginal<typeof Utils>()), withTempDir, disposeTempDir, disposeTempDirAfterFailure, pathPresent }));
 
 const STAGED = '/tmp/vat-install-abc123';
 /** `withTempDir` over the fixed directory: runs the work, then answers with `leftover`. */

@@ -6,7 +6,8 @@
 
 import type { SpawnSyncReturns } from 'node:child_process';
 
-import { GIT_SPAWNS_ENV, type GitSpawnDump, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
+import { type GitSpawnDump, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
+import { GIT_SPAWNS_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import { executeCli } from '../system/test-common.js';
 

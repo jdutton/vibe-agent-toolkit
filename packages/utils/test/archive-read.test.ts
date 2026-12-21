@@ -6,10 +6,10 @@ import { gzipSync } from 'node:zlib';
 
 import { describe, expect, it } from 'vitest';
 
-import { extractedFileMode, listArchive, openArchive, zipOfArchive } from '../src/archive/archive.js';
 import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, type ArchiveFormat, type ArchiveLimits, isArchiveEntryReadRefusal } from '../src/archive/entries.js';
-import { sameDirectory } from '../src/archive/zip-reader.js';
 import { isVatError } from '../src/errors/vat-error.js';
+import { extractedFileMode, listArchive, openArchive, zipOfArchive } from '../src/io/archive/archive.js';
+import { sameDirectory } from '../src/io/archive/zip-reader.js';
 import { type ArchiveFixtureEntry, paxRecord, tarFixture, withUnlistedLocalEntry, withZipStub, zipFixture } from '../src/testing/archive-fixtures.js';
 
 const LIMITS: ArchiveLimits = { maxEntries: 20, maxBytes: 1000 };

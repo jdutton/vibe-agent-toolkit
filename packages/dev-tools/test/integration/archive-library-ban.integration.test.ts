@@ -2,7 +2,7 @@
  * The archive-library ban (`ARCHIVE_LIBRARY_BAN` in `eslint.config.js`), fired on fixtures: `tar`
  * and `adm-zip` may be loaded — statically, with `import()`, with `require` or through
  * `createRequire`, by their bare name or by any subpath (`tar/extract` is the whole extractor) —
- * by the archive module (`packages/utils/src/archive/`) and by nothing else, product source and
+ * by the archive module (`packages/utils/src/io/archive/`) and by nothing else, product source and
  * tests alike.
  *
  * `bun run lint` proves the tree holds no such import today. This proves the rule that says so
@@ -14,7 +14,7 @@
  * ban are run, so no type information is needed and a fixture need not exist on disk.
  */
 
-import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { BAN_RULES, banLinter } from '../eslint-clean-files.js';
@@ -80,7 +80,7 @@ describe('the archive-library ban', () => {
   });
 
   it.each(OTHER_SHAPES)('lets the archive module use %s', async (_what, code) => {
-    expect(await banFindings('packages/utils/src/archive/tar-reader.ts', code)).toEqual([]);
+    expect(await banFindings('packages/utils/src/io/archive/tar-reader.ts', code)).toEqual([]);
   });
 
   // Every other rule of the file is off for the VatError base class (its one `extends Error`); the ban is not.
@@ -104,17 +104,17 @@ describe('the archive-library ban', () => {
   });
 
   it.each([
-    ['tar', 'packages/utils/src/archive/tar-reader.ts', STATIC_TAR],
-    ['adm-zip', 'packages/utils/src/archive/zip-reader.ts', STATIC_ZIP],
-    ['either, lazily', 'packages/utils/src/archive/lazy.ts', DYNAMIC_TAR],
+    ['tar', 'packages/utils/src/io/archive/tar-reader.ts', STATIC_TAR],
+    ['adm-zip', 'packages/utils/src/io/archive/zip-reader.ts', STATIC_ZIP],
+    ['either, lazily', 'packages/utils/src/io/archive/lazy.ts', DYNAMIC_TAR],
   ])('lets the archive module import %s', async (_what, file, code) => {
     expect(await banFindings(file, code)).toEqual([]);
   });
 
   // The exemption drops the archive ban and nothing else the two rules carry.
   it('still holds the archive module to every other restriction of the two rules', async () => {
-    expect(await banFindings('packages/utils/src/archive/tar-reader.ts', "import yaml from 'js-yaml';\nexport const load = yaml.load;\n")).toEqual([expect.stringContaining(`${STATIC_BAN}: `)]);
-    expect(await banFindings('packages/utils/src/archive/tar-reader.ts', 'export class Refused extends Error {}\n')).toEqual([expect.stringContaining(`${DYNAMIC_BAN}: `)]);
+    expect(await banFindings('packages/utils/src/io/archive/tar-reader.ts', "import yaml from 'js-yaml';\nexport const load = yaml.load;\n")).toEqual([expect.stringContaining(`${STATIC_BAN}: `)]);
+    expect(await banFindings('packages/utils/src/io/archive/tar-reader.ts', 'export class Refused extends Error {}\n')).toEqual([expect.stringContaining(`${DYNAMIC_BAN}: `)]);
   });
 
   // The control: the fixtures are otherwise clean, so every finding above is the ban's.

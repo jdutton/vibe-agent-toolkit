@@ -10,7 +10,8 @@
  * staged tree (see `buildMarketplace`): nothing here touches the built marketplace.
  */
 
-import { copyRegularFile, copyTree, type FsSide, proveTreeReadable, withFsFault } from '@vibe-agent-toolkit/utils';
+import { type FsSide, withFsFault } from '@vibe-agent-toolkit/utils';
+import { copyRegularFile, copyTree, proveTreeReadable } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * One write into the marketplace tree this build owns (`dist/.claude/plugins/…`, staged): a

@@ -5,7 +5,8 @@
 
 import { mkdtemp } from 'node:fs/promises';
 
-import { normalizedTmpdir, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 /** A fresh staging directory under the OS temp dir; one the OS will not create is an `environment` fault. */
 export function makeStagingDir(prefix: string): Promise<string> {

@@ -8,13 +8,8 @@
  * alone does almost nothing and would read as a command that did no work.
  */
 
-import {
-  WORK_COUNTER_NAMES,
-  WORK_COUNTER_ROLES,
-  WORK_COUNTERS_ENV,
-  type WorkCounter,
-  type WorkCounterRole,
-} from '@vibe-agent-toolkit/utils';
+import { WORK_COUNTER_NAMES, WORK_COUNTER_ROLES, type WorkCounter, type WorkCounterRole } from '@vibe-agent-toolkit/utils';
+import { WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 import { type DumpKind, type DumpsRefusal, readDumpFiles, refuseDumps } from '../../harness/dumps.js';

@@ -12,7 +12,8 @@
 import { readFileSync } from 'node:fs';
 
 import { REPORT_ENVELOPE_KEYS } from '@vibe-agent-toolkit/schema';
-import { resolveFromImportMeta, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { ENVELOPE_IDENTITY_KEYS, parseDocument } from '../src/harness/document-shape.js';

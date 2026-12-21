@@ -34,7 +34,7 @@
  *
  * A worker thread gets no help from vitest's transform pipeline. Node 24 strips
  * types but does NOT remap a `.js` specifier onto a `.ts` file, and
- * `timing-dump.ts` imports `./path-core.js` and `./path-utils.js` — so a worker
+ * `timing-dump.ts` imports `path-core.js` and `path-io.js` — so a worker
  * started on the TypeScript source dies on its first import. The built module is
  * therefore the subject, and {@link assertBuiltModuleIsCurrent} turns a stale or
  * missing `dist/` into a red with the command to fix it rather than into a pass
@@ -47,8 +47,9 @@ import { Worker } from 'node:worker_threads';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { normalizedTmpdir, safePath } from '../src/path-utils.js';
-import { MAX_DUMP_COLLISIONS, writeTimingDump } from '../src/timing-dump.js';
+import { normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { MAX_DUMP_COLLISIONS, writeTimingDump } from '../src/io/fs/timing-dump.js';
+import { safePath } from '../src/path-core.js';
 
 /** The seam name every dump here is filed under; only ever read back off stderr. */
 const NOUN = 'race-probe';
@@ -88,10 +89,10 @@ const GATE_CLOSED = 0;
 const GATE_OPEN = 1;
 
 /** The built module the worker threads load. */
-const BUILT_MODULE_URL = new URL('../dist/timing-dump.js', import.meta.url);
+const BUILT_MODULE_URL = new URL('../dist/io/fs/timing-dump.js', import.meta.url);
 
 /** The source the built module is compiled from, for the staleness check. */
-const SOURCE_MODULE_URL = new URL('../src/timing-dump.ts', import.meta.url);
+const SOURCE_MODULE_URL = new URL('../src/io/fs/timing-dump.ts', import.meta.url);
 
 /** One worker's report: the paths `writeTimingDump` handed back, in order. */
 interface WorkerReport {

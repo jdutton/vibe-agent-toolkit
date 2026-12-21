@@ -2,17 +2,10 @@ import { writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
-import {
-  CRAWL_PASS_INSIDE,
-  CRAWL_REGISTRY_ADMIT_ID,
-  CRAWL_REGISTRY_ENUMERATE_ID,
-  findProjectRoot,
-  mkdirSyncReal,
-  resetProjectRootCaches,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, safePath } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
+import { findProjectRoot, resetProjectRootCaches, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import {
   __readCrawlTimingSnapshot,
   __setCrawlTimingForTest,

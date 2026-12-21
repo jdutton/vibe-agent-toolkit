@@ -45,7 +45,7 @@ import { createRequire } from 'node:module';
 import { ESLint, type Linter } from 'eslint';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '../../src/fs.js';
+import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '../../src/io.js';
 import { safePath, toForwardSlash } from '../../src/path.js';
 import { safeExecResult, safeExecSync } from '../../src/process.js';
 

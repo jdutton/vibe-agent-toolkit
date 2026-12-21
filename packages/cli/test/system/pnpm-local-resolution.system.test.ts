@@ -23,7 +23,7 @@
  * against the unfixed wrapper.
  */
 
-import { createSymlink, type SymlinkCapability, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { type SymlinkCapability, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, it } from 'vitest';
 

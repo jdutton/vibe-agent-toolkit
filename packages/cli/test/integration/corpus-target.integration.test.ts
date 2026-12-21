@@ -13,7 +13,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { createSymlink, mkdirSyncReal, normalizePath, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, createSymlink, normalizePath, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { targetPathWithin } from '../../src/utils/corpus-target.js';

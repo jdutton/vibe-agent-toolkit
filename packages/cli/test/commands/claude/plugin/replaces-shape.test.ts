@@ -23,7 +23,7 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
 
 // `readPackageJson` asks whether the package.json is there before it reads it; the read is this
 // test's (mocked above), so the probe answers for it.
-vi.mock('@vibe-agent-toolkit/utils', async (importOriginal) => ({
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   pathPresent: vi.fn(() => true),
 }));

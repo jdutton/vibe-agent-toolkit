@@ -44,7 +44,7 @@ function normalizeForMatch(value) {
  * Build a predicate that reports whether a linted filename is one of `exemptPaths`.
  *
  * @param {readonly string[]} exemptPaths - Repo-relative paths, e.g.
- *   `['packages/utils/src/path-utils.ts']`. A bare basename is accepted by the
+ *   `['packages/utils/src/io/fs/path-io.ts']`. A bare basename is accepted by the
  *   matcher but matches that filename ANYWHERE in the tree (ESLint filenames are
  *   absolute, so the `endsWith('/' + target)` leg is what fires) — pass the full
  *   repo-relative path. Rules surface that mistake via
@@ -91,7 +91,7 @@ const EXEMPT_FILES_SCHEMA = Object.freeze({
  *
  * An exemption names the ONE file in a SPECIFIC repo that implements the safe
  * replacement, so it cannot be shipped as a useful default: a package publishing
- * `packages/utils/src/path-utils.ts` as a built-in exemption hands every consumer
+ * `packages/utils/src/io/fs/path-io.ts` as a built-in exemption hands every consumer
  * a hole at that path. Hence the empty default here, and hence REPLACE rather
  * than merge semantics — a consumer's list is the whole list.
  *
@@ -153,8 +153,8 @@ function isAllowListedFile(context) {
  * unanchored entry is reported through the normal lint channel.
  *
  * Not a JSON Schema `pattern` on the option, which would be the obvious place:
- * the schema sees the RAW string, and `./path-utils.ts` contains a `/` while
- * normalizing to exactly the same repo-wide exemption as `path-utils.ts`. A
+ * the schema sees the RAW string, and `./path-io.ts` contains a `/` while
+ * normalizing to exactly the same repo-wide exemption as `path-io.ts`. A
  * check that the wrong spelling slips past is worse than none. Not a
  * `process.emitWarning` either — a notice on stderr is not a reported finding
  * and gets scrolled past.

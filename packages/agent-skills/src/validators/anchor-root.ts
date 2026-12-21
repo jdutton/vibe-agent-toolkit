@@ -1,4 +1,4 @@
-import { findProjectRoot } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * The anchor base for a validation run: the ONE root every emitted

@@ -17,15 +17,15 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import { isPathAbsentError } from '../../src/errors/errno-table.js';
 import { promised } from '../../src/in-order.js';
+import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { applyTreePlan, type ApplyOptions } from '../../src/io/fs/tree-change/apply.js';
+import type { TreeChange, TreePlan } from '../../src/io/fs/tree-change/plan.js';
+import { isTreeChangeResidue } from '../../src/io/fs/tree-change/staging-names.js';
 import { safePath } from '../../src/path-core.js';
-import { mkdirSyncReal } from '../../src/path-utils.js';
 import { installFaultFs, type FaultFsSession, type StatRewrite } from '../../src/testing/fault-fs.js';
 import type { FaultRule } from '../../src/testing/fault-spec.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
 import { diffSnapshots, snapshotTree, type TreeSnapshot } from '../../src/testing/tree-snapshot.js';
-import { applyTreePlan, type ApplyOptions } from '../../src/tree-change/apply.js';
-import type { TreeChange, TreePlan } from '../../src/tree-change/plan.js';
-import { isTreeChangeResidue } from '../../src/tree-change/staging-names.js';
 
 /** Give every directory under `dir` its owner's rwx back, so a test that left a 0555 tree can still be cleaned up. */
 function grantOwner(dir: string): void {

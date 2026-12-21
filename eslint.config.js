@@ -36,20 +36,21 @@ import localRules from './packages/utils/eslint/index.cjs';
  * IMPLEMENT (or assert the native behavior of) the safe wrapper.
  *
  * These are passed as rule OPTIONS, not inherited from a default: the plugin
- * ships no built-in exemptions, because "packages/utils/src/path-utils.ts" is a
+ * ships no built-in exemptions, because "packages/utils/src/io/fs/path-io.ts" is a
  * claim about THIS repo's layout and would be a silent hole in anyone else's.
  */
 const PATH_IMPL_EXEMPT = { exemptFiles: [
   // Pure `safePath` definitions, the fs-touching ones, and the test that
   // asserts the platform-native behavior those wrap.
   'packages/utils/src/path-core.ts',
-  'packages/utils/src/path-utils.ts',
+  'packages/utils/src/io/fs/path-io.ts',
+  'packages/utils/src/io/resolve/module-path.ts',
   'packages/utils/test/path-utils.test.ts',
 ] };
 // `link-following.ts` is the one module that asks the kernel to follow a link (`realpathSync`
-// among it), each call only once the chain is read: it is the safe replacement, as path-utils is.
-const PATH_UTILS_EXEMPT = { exemptFiles: ['packages/utils/src/path-utils.ts', 'packages/utils/src/link-following.ts'] };
-const SAFE_EXEC_EXEMPT = { exemptFiles: ['packages/utils/src/safe-exec.ts'] };
+// among it), each call only once the chain is read: it is the safe replacement, as path-io is.
+const PATH_UTILS_EXEMPT = { exemptFiles: ['packages/utils/src/io/fs/path-io.ts', 'packages/utils/src/io/resolve/module-path.ts', 'packages/utils/src/io/fs/link-following.ts'] };
+const SAFE_EXEC_EXEMPT = { exemptFiles: ['packages/utils/src/io/process/safe-exec.ts'] };
 
 /**
  * Ratchet for `local/no-io-in-unit-tier`: the unit-tier test FILES that today
@@ -260,7 +261,7 @@ const NO_EXISTSSYNC_RATCHET = { allowFiles: [
   'packages/lab/src/facets/io/counter.cts',
   'packages/lab/src/facets/verdict/capture.ts',
   'packages/lab/src/harness/preload.ts',
-  'packages/utils/src/asset-reference.ts',
+  'packages/utils/src/io/resolve/asset-reference.ts',
   'packages/utils/src/testing/platform-gates.ts',
 ] };
 
@@ -324,10 +325,10 @@ export const LINK_FOLLOWING_FS_CALLS = {
   // The preload a facet injects: a lab-built file at the lab's own dist path, or a caller's override.
   'packages/lab/src/harness/preload.ts': 1,
   'packages/lab/src/harness/subject.ts': 1,
-  // Names the file Node's resolver computed inside an installed package, for an error message only.
-  'packages/utils/src/asset-reference.ts': 1,
   // The guarded module: every call here runs only after the chain is read, or on the operator's own root.
-  'packages/utils/src/link-following.ts': 12,
+  'packages/utils/src/io/fs/link-following.ts': 12,
+  // Names the file Node's resolver computed inside an installed package, for an error message only.
+  'packages/utils/src/io/resolve/asset-reference.ts': 1,
   // Test-support fixtures: each probes a path the test itself built or the test host's own tools.
   'packages/utils/src/testing/archive-fixtures.ts': 1,
   'packages/utils/src/testing/executables.ts': 1,
@@ -496,7 +497,7 @@ const localRulesConfig = {
   // stale list the naming convention exists to replace.
   'local/no-process-exit-in-phase': 'error',
   // `exemptFiles` IS load-bearing now, and was not when this rule landed.
-  // The rule covered only test files then, so `packages/utils/src/test-helpers.ts`
+  // The rule covered only test files then, so `packages/utils/src/io/fs/symlink.ts`
   // — which holds the one sanctioned `symlinkSync`/`fs.symlink` pair — was
   // excluded for free by `isTestFile()`, and the original comment here recorded
   // that an entry "could never activate". The rule now covers shipped code too
@@ -506,13 +507,13 @@ const localRulesConfig = {
   // exemption or the rule fires on the very helper it points everyone at.
   'local/no-bare-symlink-in-tests': ['error', {
     exemptFiles: [
-      'packages/utils/src/test-helpers.ts',
+      'packages/utils/src/io/fs/symlink.ts',
       // The tree-change primitive: `copyTree` under `links: 'preserve'` recreates the source's own links. A host
       // that cannot make one raises the raw errno, classified at the caller's boundary like every other write.
-      'packages/utils/src/tree-change/copy-tree.ts',
+      'packages/utils/src/io/fs/tree-change/copy-tree.ts',
       // The tree-change applier: a `link` fill stages the link a `--dev` lane installs. A host that cannot make
       // one raises the raw errno, classified `destination` with every other staging write.
-      'packages/utils/src/tree-change/apply.ts',
+      'packages/utils/src/io/fs/tree-change/apply.ts',
       // `linkDevSkills`, the one link `vat claude plugin install --dev` makes (each built skill, into the plugin tree it
       // stages). `--dev` is refused on win32 before anything is planned, so the privilege hazard is unreachable; a
       // refused link is a raw errno the applier classifies `destination` with every other staging write.
@@ -544,7 +545,7 @@ const localRulesConfig = {
   'local/no-destructive-fs': ['error', {
     exemptFiles: [
       // The tree-change primitive itself: the plan/apply, the copy, the file helpers.
-      'packages/utils/src/tree-change/',
+      'packages/utils/src/io/fs/tree-change/',
       // Test infrastructure that ships in `src` (scratch trees, hostile trees) and its barrel.
       'packages/utils/src/testing/',
       'packages/utils/src/testing.ts',
@@ -709,7 +710,7 @@ const YAML_LIBRARY_BAN = [
 ];
 
 // The ONE owner of "which code may open an archive". Every tarball and ZIP VAT
-// reads, extracts or writes goes through `packages/utils/src/archive/`
+// reads, extracts or writes goes through `packages/utils/src/io/archive/`
 // (`@vibe-agent-toolkit/utils/archive`): one entry policy, one set of limits,
 // one writer that never creates a link. Five extract lanes each with their own
 // rules is how a crafted tarball came to install a directory it did not hold,
@@ -717,7 +718,7 @@ const YAML_LIBRARY_BAN = [
 // alike. A test that needs an archive builds it with `tarFixture` / `zipFixture`
 // from `@vibe-agent-toolkit/utils/testing`, which are written byte by byte so
 // they can express the archives a library refuses to write.
-const ARCHIVE_MODULE_FILES = 'packages/utils/src/archive/**';
+const ARCHIVE_MODULE_FILES = 'packages/utils/src/io/archive/**';
 const ARCHIVE_LIBRARY_MESSAGE = 'Open an archive only through @vibe-agent-toolkit/utils/archive (listArchive / extractArchive / zipOfDirectory): the one entry policy and the one set of limits live there. A test builds one with tarFixture / zipFixture from @vibe-agent-toolkit/utils/testing.';
 const ARCHIVE_LIBRARY_BAN = [
   { name: 'adm-zip', message: ARCHIVE_LIBRARY_MESSAGE },
@@ -1318,7 +1319,7 @@ export default [
   {
     files: [
       'packages/agent-skills/src/skill-test/**/*.ts',
-      'packages/utils/src/skill-test/**/*.ts',
+      'packages/utils/src/io/process/skill-test/**/*.ts',
     ],
     plugins: {
       local: localRules,

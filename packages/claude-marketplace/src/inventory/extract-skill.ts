@@ -17,14 +17,7 @@ import {
 	readContentForParse,
 	ResourceRegistry,
 } from '@vibe-agent-toolkit/resources';
-import {
-  compareCodeUnits,
-  CRAWL_REGISTRY_ENUMERATE_ID,
-  crawlTimingStart,
-  findProjectRoot,
-  recordRegistryPass,
-  safePath,
-} from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, CRAWL_REGISTRY_ENUMERATE_ID, crawlTimingStart, recordRegistryPass, safePath } from '@vibe-agent-toolkit/utils';
 import {
   crawlDirectory,
   DirectoryListingRefusedError,
@@ -32,6 +25,7 @@ import {
 import {
   type GitTracker,
 } from '@vibe-agent-toolkit/utils/git';
+import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { type InventoryPopulation } from './inventory-population.js';
 import { recordedFailure } from './recorded-failure.js';

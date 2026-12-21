@@ -26,7 +26,8 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { stagedDirName } from '@vibe-agent-toolkit/agent-skills';
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 

@@ -22,7 +22,8 @@ import type { Dirent } from 'node:fs';
 import * as fs from 'node:fs/promises';
 
 import { isPerRunParseRefusal, parseRefusal } from '@vibe-agent-toolkit/resources';
-import { forEachInOrder, isPathAbsentError, realpathNative, requireFollowedStat, safePath } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { realpathNative, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
 
 /** A path the walk could not list, and the OS message for it. Absolute. */
 export interface WalkRefusal {

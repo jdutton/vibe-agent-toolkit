@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveFromImportMeta } from '../src/fs.js';
+import { resolveFromImportMeta } from '../src/io.js';
 import { safePath } from '../src/path.js';
 
 import { stripCommentLines } from './test-helpers.js';
@@ -118,7 +118,7 @@ function reachedFromEntry(entryFile: string): { builtins: string[]; thirdParty: 
 }
 
 describe('the recorded-calls entry reaches no filesystem and no os', () => {
-  // `node:crypto` is the digest and does no I/O. `contentAnswer` reads the disk and lives on `./fs`:
+  // `node:crypto` is the digest and does no I/O. `contentAnswer` reads the disk and lives on `./io`:
   // re-exporting it from `recorded-calls.ts` puts `node:fs` here and this goes red (observable:
   // the reached builtin list; a correct build reaches `node:crypto` alone).
   it('reaches node:crypto and nothing else', () => {
@@ -130,7 +130,7 @@ describe('pure subpath entries reach no Node builtin', () => {
   // `text.ts` is here BY DESIGN, not by accident: `decodeTextContent` decides
   // what bytes say and never fetches them, so bytes from a git blob, an HTTP
   // body or a zip entry decode through the same function as bytes from disk. The
-  // read-a-file half deliberately lives on `./fs` instead. If this row ever gains
+  // read-a-file half deliberately lives on `./io` instead. If this row ever gains
   // a builtin, that split has been undone.
   it.each(['zod.ts', 'yaml.ts', 'text.ts', 'reduce-outcomes.ts'])(
     '%s has an empty node: builtin set',
@@ -165,13 +165,8 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'recorded-calls.ts', thirdParty: [] },
     { entry: 'reduce-outcomes.ts', thirdParty: [] },
     { entry: 'glob.ts', thirdParty: [] },
-    { entry: 'fs.ts', thirdParty: [] },
+    { entry: 'io.ts', thirdParty: [] },
     { entry: 'testing.ts', thirdParty: [] },
-    { entry: 'asset.ts', thirdParty: [] },
-    // The reason this entry exists: dependency-free, unlike the `.` barrel that
-    // was briefly its only route. If this row ever gains a package, the entry has
-    // lost its purpose rather than merely gained a dependency.
-    { entry: 'project.ts', thirdParty: [] },
     { entry: 'yaml.ts', thirdParty: ['yaml'] },
     // The two archive libraries, and the ONLY entry that reaches either: every tarball and ZIP
     // VAT reads goes through this subpath (`no-restricted-imports` bans both everywhere else).
@@ -189,10 +184,6 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'process.ts', thirdParty: [VV_GIT, 'which'] },
     { entry: 'git.ts', thirdParty: [VV_GIT, 'ignore', 'which'] },
     { entry: 'crawl.ts', thirdParty: [VV_GIT, 'picomatch'] },
-    // Declares no dependency of its own — it inherits both by spawning through
-    // `./process`. That is why it is a subpath: reachability is the criterion,
-    // not the import a module happens to write.
-    { entry: 'skill-test/index.ts', thirdParty: [VV_GIT, 'which'] },
     // ⛔ THE ROW THAT MUST STAY EMPTY. Every other row above says "this entry
     // costs its consumer these packages"; this one says the entry with ~245
     // in-repo importers plus published adopters costs them NOTHING. A package
@@ -207,8 +198,8 @@ describe('every subpath entry reaches exactly the third-party packages the READM
 });
 
 describe('the walker actually detects what it claims to (negative controls)', () => {
-  it('finds node:fs and node:os reachable from fs.ts', () => {
-    const { builtins } = reachedFromEntry('fs.ts');
+  it('finds node:fs and node:os reachable from io.ts', () => {
+    const { builtins } = reachedFromEntry('io.ts');
     expect(builtins).toContain('node:fs');
     expect(builtins).toContain('node:os');
   });

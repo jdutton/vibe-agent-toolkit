@@ -14,13 +14,13 @@ import {
   pathSpellingFrom,
   realpathRowFrom,
   spellingWalkRoot,
-} from '../src/fs-utils.js';
-import type { DirectoryListing, RealpathTable } from '../src/fs-utils.js';
-import { withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/link-following.js';
+} from '../src/io/fs/fs-utils.js';
+import type { DirectoryListing, RealpathTable } from '../src/io/fs/fs-utils.js';
+import { withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/io/fs/link-following.js';
+import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import type { SymlinkCapability } from '../src/io/fs/symlink.js';
+import { createSymlinkAsync, symlinkCapability } from '../src/io/fs/symlink.js';
 import { toForwardSlash } from '../src/path-core.js';
-import { mkdirSyncReal } from '../src/path-utils.js';
-import type { SymlinkCapability } from '../src/test-helpers.js';
-import { createSymlinkAsync, symlinkCapability } from '../src/test-helpers.js';
 import { PERMISSIONS_ENFORCED } from '../src/testing/platform-gates.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
 import { __resetWorkCountersForTest, readWorkCounters } from '../src/work-counters.js';

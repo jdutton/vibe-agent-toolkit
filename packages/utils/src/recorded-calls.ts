@@ -9,14 +9,14 @@
  *
  * Pure: this entry reaches no `node:fs` and no `node:os`. `node:crypto` is reached for the digest
  * and does no I/O. Content identity for a file outside git content (`contentAnswer`) reads the disk
- * and is on `./fs`.
+ * and is on `./io`.
  *
  * Question spelling belongs to the caller, relative to the subject's root; adopter code may pass
  * absolute questions and the recorder does not interpret them.
  *
  * @example
  * ```ts
- * import { contentAnswer } from '@vibe-agent-toolkit/utils/fs';
+ * import { contentAnswer } from '@vibe-agent-toolkit/utils/io';
  * import {
  *   callsDigest, createCallRecorder, encodeCalls, firstChangedCall, type CallAnswers,
  * } from '@vibe-agent-toolkit/utils/recorded-calls';

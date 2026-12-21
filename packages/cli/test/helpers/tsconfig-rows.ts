@@ -31,7 +31,8 @@
 
 import { rmSync, utimesSync } from 'node:fs';
 
-import { createSymlink, safePath, symlinkCapability } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { expect } from 'vitest';
 
 import { writeCorpus } from '../test-helpers.js';

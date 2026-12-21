@@ -6,7 +6,8 @@
 import { dirname } from 'node:path';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { copyTree, followedKindSync, mkdirSyncReal, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, followedKindSync, copyTree } from '@vibe-agent-toolkit/utils/io';
 
 export interface CopyResourcesOptions {
   /** Source directory containing generated resources, e.g. 'generated' or 'generated/resources'. */

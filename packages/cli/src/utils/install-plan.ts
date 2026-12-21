@@ -7,25 +7,9 @@
 
 import { hostAddedToSkillZip, type SkillZipEntry, skillZipLayout } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  CopyLinkEscapesSourceError,
-  type FsSide,
-  HOST_PATH_FLAVOR,
-  isVatError,
-  type LinkPolicy,
-  normalizePath,
-  type Ownership,
-  refuseEscapingLinks,
-  safePath,
-  toForwardSlash,
-  TREE_DEST_OCCUPIED_CODE,
-  type TreeChange,
-  treeChain,
-  treeContainment,
-  withFsFaultSync,
-  withTempDir,
-} from '@vibe-agent-toolkit/utils';
+import { type FsSide, isVatError, safePath, toForwardSlash, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
+import { type LinkPolicy, refuseEscapingLinks, type Ownership, treeContainment, normalizePath, CopyLinkEscapesSourceError, type TreeChange, withTempDir, treeChain, TREE_DEST_OCCUPIED_CODE, HOST_PATH_FLAVOR } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, errorMessageOf } from './command-refusal.js';
 import { leftoverIssue } from './document-writer.js';

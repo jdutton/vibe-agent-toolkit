@@ -2,7 +2,8 @@ import { delimiter } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { normalizedTmpdir, refuseSharedTempState, requireTestScratch, safePath, TEST_USER_STATE_UNDER, toForwardSlash } from '../src/index.js';
+import { safePath, toForwardSlash } from '../src/index.js';
+import { normalizedTmpdir, refuseSharedTempState, requireTestScratch, TEST_USER_STATE_UNDER } from '../src/io.js';
 
 const TEMP = toForwardSlash(normalizedTmpdir());
 /** A sibling of the temp directory: absolute on every platform, and never inside it. */

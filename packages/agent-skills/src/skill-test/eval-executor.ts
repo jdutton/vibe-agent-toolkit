@@ -3,7 +3,7 @@ import {
   spawnHeadlessClaude,
   type ParsedTranscript,
   type SpawnResult,
-} from '@vibe-agent-toolkit/utils/skill-test';
+} from '@vibe-agent-toolkit/utils/process';
 
 import { assertExecutorPromptInvariants, buildExecutorPrompt } from './executor-prompt.js';
 import { InternalHarnessError } from './failure-reason.js';

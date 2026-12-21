@@ -93,16 +93,12 @@
 import { detectPackagedAgentInstructionFiles, materializeIssue } from '@vibe-agent-toolkit/agent-skills';
 import { getClaudeUserPaths, type GitTrackerSource } from '@vibe-agent-toolkit/claude-marketplace';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import {
-  issueLocation,
-  normalizePath,
-  safePath,
-  toForwardSlash,
-} from '@vibe-agent-toolkit/utils';
+import { issueLocation, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   gitFindRoot,
   GitTracker,
 } from '@vibe-agent-toolkit/utils/git';
+import { normalizePath } from '@vibe-agent-toolkit/utils/io';
 
 /** Cache of (gitRoot → initialized GitTracker) to avoid re-spawning ls-files. */
 const gitTrackerCache: Map<string, GitTracker> = new Map();

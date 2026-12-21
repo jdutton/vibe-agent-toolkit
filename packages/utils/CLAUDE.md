@@ -60,7 +60,7 @@ If you need forward slashes from these, wrap with `toForwardSlash()`.
 
 ### ESLint enforcement
 
-Raw `path.join()`, `path.resolve()`, and `path.relative()` are banned by the `local/no-raw-node-path` ESLint rule (its `functions` option table maps each to its `safePath.*` replacement and carries the autofix). Use `safePath.*` instead. `local/no-manual-path-normalize` autofixes `split(path.sep).join('/')` to `toForwardSlash()` and a literal-backslash `split('\\').join('/')` / `replaceAll('\\', '/')` / `replace(/\\/g, '/')` to `toForwardSlashAnyPlatform()` (behaviour-preserving; switch a native-path site to `toForwardSlash()` by hand). The implementation files are exempt: `path-core.ts` (which holds the pure `safePath` definitions) and `path-utils.ts` (the filesystem-touching helpers), plus `path-utils.test.ts`, which tests platform-native behavior.
+Raw `path.join()`, `path.resolve()`, and `path.relative()` are banned by the `local/no-raw-node-path` ESLint rule (its `functions` option table maps each to its `safePath.*` replacement and carries the autofix). Use `safePath.*` instead. `local/no-manual-path-normalize` autofixes `split(path.sep).join('/')` to `toForwardSlash()` and a literal-backslash `split('\\').join('/')` / `replaceAll('\\', '/')` / `replace(/\\/g, '/')` to `toForwardSlashAnyPlatform()` (behaviour-preserving; switch a native-path site to `toForwardSlash()` by hand). The implementation files are exempt: `path-core.ts` (which holds the pure `safePath` definitions) and `io/fs/path-io.ts` and `io/resolve/module-path.ts` (the filesystem-touching helpers), plus `path-utils.test.ts`, which tests platform-native behavior.
 
 ### When adding new path functions
 

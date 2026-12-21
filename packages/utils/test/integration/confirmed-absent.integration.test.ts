@@ -9,10 +9,10 @@ import fs from 'node:fs/promises';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { requireConfirmedAbsent } from '../../src/errors/confirmed-absent.js';
 import { everywhere, FS_FAULT_CODE, sideWithin } from '../../src/errors/fs-fault.js';
+import { requireConfirmedAbsent } from '../../src/io/fs/confirmed-absent.js';
+import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { safePath } from '../../src/path-core.js';
-import { createSymlinkAsync, symlinkCapability } from '../../src/test-helpers.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import { injectedErrnoError } from '../../src/testing/fault-spec.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';

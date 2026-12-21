@@ -12,7 +12,8 @@
 
 import { readdirSync, writeFileSync } from 'node:fs';
 
-import { mkdirSyncReal, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { type ArchiveFixtureEntry, tarFixture, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';

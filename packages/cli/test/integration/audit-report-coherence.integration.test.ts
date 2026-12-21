@@ -32,8 +32,8 @@ import fs from 'node:fs';
 
 
 import { countBySeverity, type SeverityCounts } from '@vibe-agent-toolkit/schema';
-import { normalizedTmpdir, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/fs';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AUDIT_REPORT_SCHEMA } from '../../src/commands/audit-schema.js';
