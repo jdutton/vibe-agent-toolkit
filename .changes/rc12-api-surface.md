@@ -1,6 +1,6 @@
 ### Breaking
 
-- **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** (`@vibe-agent-toolkit/utils`,
+- **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** (`@vibe-agent-toolkit/utils/io`,
   library-only). A relative `target` resolves against cwd; `within` is the tree being crawled (pass `target`
   itself for the operator's own path). No old spelling compiles.
   - **From 0.2.0-rc.12**, which shipped `normalizePath(target, within: string)`:
@@ -24,7 +24,7 @@
   own output — a target under it is never reported as a gitignored leak — or `undefined` for a walk of
   source. Add `ownOutputDir: undefined` to an existing call over source.
 - **`new FsLookupCache(within)` and `crawlDirectorySync({ outputs, … })` take required arguments**
-  (`@vibe-agent-toolkit/utils`, library-only): the cache names the tree its paths are crawled in, and
+  (on `@vibe-agent-toolkit/utils/io`, `FsLookupCache`; on `@vibe-agent-toolkit/utils/crawl`, `crawlDirectorySync`; library-only): the cache names the tree its paths are crawled in, and
   `crawlDirectorySync` requires `outputs` exactly as `crawlDirectory` does (`[]` for a read-only caller).
 - **`@vibe-agent-toolkit/resource-compiler/language-service`: `loadMarkdownResource(filePath, within)` and
   `getMarkdownResource(filePath, within, loader)` take a required `within`** (library-only) — the

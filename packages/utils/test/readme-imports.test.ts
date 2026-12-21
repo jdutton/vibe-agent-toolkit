@@ -9,12 +9,21 @@
  *    `\`./io\`` for a second entry): the identifier that leads each leading code span of the bullet. A name
  *    marked `(main barrel)` is checked against the root instead.
  *
+ * The pending `.changes/*.md` fragments make the same attributions in prose, so a fourth, positional shape
+ * reads them: a code span naming an entry (`@vibe-agent-toolkit/utils/io`, or `./io`) attributes the leading
+ * identifier of every later code span on that line, and a bullet's nested bullets inherit it. A name no utils
+ * entry exports is not checked (it is another package's, or a retired one), and a bullet that describes a
+ * removal is skipped: a bullet whose first line contains "removed", "left", "no longer", "deleted" or
+ * "moved from" is not read, because a name it says LEFT an entry must not be required to still be there.
+ *
  * The names come from the built declarations, the same source as `subpath-exports.test.ts`.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
+
+import { safePath } from '../src/path.js';
 
 import { declaredNamesByEntry, PACKAGE_DIR } from './declared-exports.js';
 
@@ -137,6 +146,72 @@ function bulletAttributions(text: string): Attribution[] {
   return found;
 }
 
+const REMOVAL_WORDS = /removed|\bleft\b|no longer|deleted|moved from/iu;
+const FRAGMENTS_DIR = safePath.join(PACKAGE_DIR, '../../.changes');
+
+/** The entry a code span names, `null` for another package's specifier, `undefined` for neither. */
+function entryOfSpan(span: string, entries: ReadonlySet<string>): string | null | undefined {
+  if (span === PACKAGE || span.startsWith(`${PACKAGE}/`)) return entryOfSpecifier(span);
+  if (span.startsWith('@vibe-agent-toolkit/')) return null;
+  return entries.has(span) ? span : undefined;
+}
+
+/** Each code span of a line, and whether an article ("a", "an", "the") introduces it as a mention. */
+function spansWithMention(row: string): { span: string; mention: boolean }[] {
+  return [...row.matchAll(/(\b(?:a|an|the) )?`([^`]+)`/giu)].map((match) => ({ span: match[2] ?? '', mention: match[1] !== undefined }));
+}
+
+/**
+ * Shape 4: the names a changelog fragment's prose attributes to a utils entry, by position. The entry a
+ * line's code spans name governs the identifiers after it (a line that opens with a name before any entry
+ * takes the line's first entry), and a nested bullet or a wrapped line inherits it. Not attributions: a
+ * span an article introduces ("throws a `VatError`" mentions a type), and any line of a bullet whose first
+ * line carries a removal word.
+ */
+function fragmentAttributions(text: string, exportedBy: Map<string, { all: ReadonlySet<string> }>): Attribution[] {
+  const everyName = new Set([...exportedBy.values()].flatMap(({ all }) => [...all]));
+  const entries = new Set(exportedBy.keys());
+  const found: Attribution[] = [];
+  const open: { indent: number; entry: string | null }[] = [];
+  let fenced = false;
+  let removalBullet = false;
+  for (const [index, row] of text.split('\n').entries()) {
+    if (row.trimStart().startsWith('```')) fenced = !fenced;
+    if (fenced || row.trim() === '') continue;
+    const indent = row.length - row.trimStart().length;
+    const startsBlock = row.trimStart().startsWith('- ') || !row.startsWith(' ');
+    if (startsBlock) {
+      while ((open.at(-1)?.indent ?? -1) >= indent) open.pop();
+      removalBullet = REMOVAL_WORDS.test(row);
+    }
+    const spans = spansWithMention(row);
+    const first = spans.map(({ span }) => entryOfSpan(span, entries)).find((entry) => entry !== undefined);
+    const current = walkLineSpans(spans, open.at(-1)?.entry ?? first ?? null, entries, (span, entry) => {
+      if (removalBullet) return;
+      for (const name of identifiersOf(span)) if (everyName.has(name)) found.push({ line: index + 1, name, entries: [entry] });
+    });
+    if (startsBlock) open.push({ indent, entry: current });
+    else if (open.length > 0) open[open.length - 1] = { indent: open.at(-1)?.indent ?? 0, entry: current };
+  }
+  return found;
+}
+
+/** Walks a line's spans in order, reporting each unintroduced non-entry span with the entry in force; returns the entry left in force. */
+function walkLineSpans(
+  spans: readonly { span: string; mention: boolean }[],
+  start: string | null,
+  entries: ReadonlySet<string>,
+  report: (span: string, entry: string) => void,
+): string | null {
+  let current = start;
+  for (const { span, mention } of spans) {
+    const named = entryOfSpan(span, entries);
+    if (named !== undefined) current = named;
+    else if (current !== null && !mention) report(span, current);
+  }
+  return current;
+}
+
 /** Each attribution that no entry it names exports, as `line: name (entries)`. */
 function misattributed(attributions: readonly Attribution[], exportedBy: Map<string, { all: ReadonlySet<string> }>): string[] {
   return attributions
@@ -164,6 +239,21 @@ describe('the README names each entry\'s exports truthfully', () => {
 
   it('every bullet under an entry heading is exported by one of that heading\'s entries', () => {
     expect(misattributed(bulletAttributions(README), exportedBy)).toEqual([]);
+  });
+
+  it('every pending changelog fragment names the entry that really exports each utils name it cites', () => {
+    const failures = readdirSync(FRAGMENTS_DIR)
+      .filter((file) => file.endsWith('.md') && file !== 'README.md')
+      .flatMap((file) => {
+        const attributions = fragmentAttributions(readFileSync(safePath.join(FRAGMENTS_DIR, file), 'utf8'), exportedBy);
+        return misattributed(attributions, exportedBy).map((failure) => `${file} ${failure}`);
+      });
+    expect(failures).toEqual([]);
+  });
+
+  it('reads fragment attributions, skips a removal line, and flags a misattributed name', () => {
+    const planted = '- `@vibe-agent-toolkit/utils`: `FsLookupCache` is new.\n- `FsLookupCache` is removed from `@vibe-agent-toolkit/utils`.\n';
+    expect(misattributed(fragmentAttributions(planted, exportedBy), exportedBy)).toEqual(['line 1: FsLookupCache is not exported by .']);
   });
 
   it('flags a name the entry does not export', () => {

@@ -150,8 +150,8 @@
   `{ kind: 'resolved', path }` or `{ kind: 'nowhere', fault }` and never throwing on a filesystem
   errno; `realpathFrom` is `realpathRowFrom` and `FsLookupCache.realpath` answers a `RealpathRow`
   (`{ path, fault }`) instead of rejecting (`@vibe-agent-toolkit/utils/io`); an archive member that does
-  not inflate is `ArchiveEntryReadError` with its own code `ARCHIVE_ENTRY_UNREADABLE` (was
-  `ARCHIVE_REFUSED`). The pipeline oracle's `targetInsideRoot` cell reads `fault:<errno>` for a target
+  not inflate is, on `@vibe-agent-toolkit/utils/archive`, an `ArchiveEntryReadError` with its own code `ARCHIVE_ENTRY_UNREADABLE` (was
+  `ARCHIVE_REFUSED`). On `@vibe-agent-toolkit/utils/io`: the pipeline oracle's `targetInsideRoot` cell reads `fault:<errno>` for a target
   that could not be resolved. `inPlaceEscape` is gone: `treeChain(root, path, flavor)`
   (`@vibe-agent-toolkit/utils/io`) is the one link-chain resolver, `refuseEscapingLinks` requires
   `flavor` (`HOST_PATH_FLAVOR` for a real tree) and reads `side`, and a realpath primitive throws

@@ -16,7 +16,7 @@
 - **`@vibe-agent-toolkit/utils`: `countWork`, `readWorkCounters`, `forbidWorkCounting`,
   `forbiddenWorkCountPolicy`, `installWorkCounterDump`, `WORK_COUNTER_NAMES`,
   `WORK_COUNTER_ROLES`** and their types, for code that counts or reads the
-  same counters; `WORK_COUNTERS_ENV` is on `@vibe-agent-toolkit/utils/io`. On `@vibe-agent-toolkit/utils/testing`: `__resetWorkCountersForTest`,
+  same counters; on `@vibe-agent-toolkit/utils/io`, `WORK_COUNTERS_ENV`. On `@vibe-agent-toolkit/utils/testing`: `__resetWorkCountersForTest`,
   `__readWorkCounterDumpForTest` and `__throwOnForbiddenWorkCountForTest`.
 
 ### Fixed

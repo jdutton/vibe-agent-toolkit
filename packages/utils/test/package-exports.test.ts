@@ -8,7 +8,7 @@ import { safePath, toForwardSlash } from '../src/path.js';
 /**
  * A value in the `exports` map: either a bare target, or conditions.
  *
- * The fifteen compiled entries use `{types, import}` (ESM, emitted by `tsc`).
+ * The compiled entries use `{types, import}` (ESM, emitted by `tsc`).
  * `./eslint` uses `{types, default}` — it is hand-written CommonJS, and `default`
  * rather than `import` is what lets both `require()` and `import` reach it.
  */
@@ -127,10 +127,9 @@ describe('utils package manifest', () => {
    * ESLint is a peer, and an OPTIONAL one.
    *
    * Optional because an ESLint plugin is data rather than code that runs: the rule
-   * modules export plain objects and never `require('eslint')`, so all fifteen
-   * other code entries resolve fine with no ESLint anywhere in the tree. (Fifteen,
-   * not sixteen: the map has 17 keys, and `./package.json` is a data file rather
-   * than an entry point.) Without
+   * modules export plain objects and never `require('eslint')`, so every
+   * other code entry resolves fine with no ESLint anywhere in the tree. (`./package.json`
+   * is a data file rather than an entry point.) Without
    * `peerDependenciesMeta`, every consumer taking this package for `safePath.join()`
    * would get an unmet-peer warning for a package it will never load.
    */
