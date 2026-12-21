@@ -12,9 +12,12 @@
  * The pending `.changes/*.md` fragments make the same attributions in prose, so a fourth, positional shape
  * reads them: a code span naming an entry (`@vibe-agent-toolkit/utils/io`, or `./io`) attributes the leading
  * identifier of every later code span on that line, and a bullet's nested bullets inherit it. A name no utils
- * entry exports is not checked (it is another package's, or a retired one), and a bullet that describes a
- * removal is skipped: a bullet whose first line contains "removed", "left", "no longer", "deleted" or
- * "moved from" is not read, because a name it says LEFT an entry must not be required to still be there.
+ * entry exports is not checked (it is another package's, or a retired one). A removal is exempt at the
+ * clause, not the bullet: a bullet whose first line says a name set LEFT an entry ("left the root barrel",
+ * "removed from `./x`", "deleted from `./x`", "moved from `./x`", "no longer on|in|from `./x`") does not
+ * require the names attributed to THAT source entry to still be there. Every other attribution in the bullet
+ * is still checked, a destination ("for `./io`", "to `./io`", "now on `./io`") above all. The phrase is
+ * matched as a phrase: "left to right" and "the read that left a" name no source, so exempt nothing.
  *
  * The names come from the built declarations, the same source as `subpath-exports.test.ts`.
  */
@@ -146,7 +149,8 @@ function bulletAttributions(text: string): Attribution[] {
   return found;
 }
 
-const REMOVAL_WORDS = /removed|\bleft\b|no longer|deleted|moved from/iu;
+/** A removal phrase followed by the entry it leaves: "left the root barrel", "removed from `./x`", "no longer on `./x`". */
+const REMOVAL_CLAUSE = /\b(?:left|(?:removed|deleted|moved) from|no longer (?:on|in|from|exported (?:by|from)))\s+(?:the )?(root barrel|`[^`]+`)/iu;
 const FRAGMENTS_DIR = safePath.join(PACKAGE_DIR, '../../.changes');
 
 /** The entry a code span names, `null` for another package's specifier, `undefined` for neither. */
@@ -154,6 +158,14 @@ function entryOfSpan(span: string, entries: ReadonlySet<string>): string | null 
   if (span === PACKAGE || span.startsWith(`${PACKAGE}/`)) return entryOfSpecifier(span);
   if (span.startsWith('@vibe-agent-toolkit/')) return null;
   return entries.has(span) ? span : undefined;
+}
+
+/** The entry a bullet's first line says names LEFT (its removal clause's source), `undefined` when it states none. */
+function removalSourceOf(row: string, entries: ReadonlySet<string>): string | undefined {
+  const named = REMOVAL_CLAUSE.exec(row)?.[1];
+  if (named === undefined) return undefined;
+  if (named.toLowerCase() === 'root barrel') return '.';
+  return entryOfSpan(named.slice(1, -1), entries) ?? undefined;
 }
 
 /** Each code span of a line, and whether an article ("a", "an", "the") introduces it as a mention. */
@@ -165,8 +177,8 @@ function spansWithMention(row: string): { span: string; mention: boolean }[] {
  * Shape 4: the names a changelog fragment's prose attributes to a utils entry, by position. The entry a
  * line's code spans name governs the identifiers after it (a line that opens with a name before any entry
  * takes the line's first entry), and a nested bullet or a wrapped line inherits it. Not attributions: a
- * span an article introduces ("throws a `VatError`" mentions a type), and any line of a bullet whose first
- * line carries a removal word.
+ * span an article introduces ("throws a `VatError`" mentions a type), and a name attributed to the source
+ * entry of the removal clause in its bullet's first line (see the header).
  */
 function fragmentAttributions(text: string, exportedBy: Map<string, { all: ReadonlySet<string> }>): Attribution[] {
   const everyName = new Set([...exportedBy.values()].flatMap(({ all }) => [...all]));
@@ -174,7 +186,7 @@ function fragmentAttributions(text: string, exportedBy: Map<string, { all: Reado
   const found: Attribution[] = [];
   const open: { indent: number; entry: string | null }[] = [];
   let fenced = false;
-  let removalBullet = false;
+  let removedFrom: string | undefined;
   for (const [index, row] of text.split('\n').entries()) {
     if (row.trimStart().startsWith('```')) fenced = !fenced;
     if (fenced || row.trim() === '') continue;
@@ -182,12 +194,12 @@ function fragmentAttributions(text: string, exportedBy: Map<string, { all: Reado
     const startsBlock = row.trimStart().startsWith('- ') || !row.startsWith(' ');
     if (startsBlock) {
       while ((open.at(-1)?.indent ?? -1) >= indent) open.pop();
-      removalBullet = REMOVAL_WORDS.test(row);
+      removedFrom = removalSourceOf(row, entries);
     }
     const spans = spansWithMention(row);
     const first = spans.map(({ span }) => entryOfSpan(span, entries)).find((entry) => entry !== undefined);
     const current = walkLineSpans(spans, open.at(-1)?.entry ?? first ?? null, entries, (span, entry) => {
-      if (removalBullet) return;
+      if (entry === removedFrom) return;
       for (const name of identifiersOf(span)) if (everyName.has(name)) found.push({ line: index + 1, name, entries: [entry] });
     });
     if (startsBlock) open.push({ indent, entry: current });
@@ -254,6 +266,21 @@ describe('the README names each entry\'s exports truthfully', () => {
   it('reads fragment attributions, skips a removal line, and flags a misattributed name', () => {
     const planted = '- `@vibe-agent-toolkit/utils`: `FsLookupCache` is new.\n- `FsLookupCache` is removed from `@vibe-agent-toolkit/utils`.\n';
     expect(misattributed(fragmentAttributions(planted, exportedBy), exportedBy)).toEqual(['line 1: FsLookupCache is not exported by .']);
+  });
+
+  it('flags a wrong destination inside a removal bullet', () => {
+    const planted = '- `TextTooLargeError` left the root barrel for `./io`.\n';
+    expect(misattributed(fragmentAttributions(planted, exportedBy), exportedBy)).toEqual(['line 1: TextTooLargeError is not exported by ./io']);
+  });
+
+  it('skips a name attributed to the source entry of a removal clause', () => {
+    const planted = '- Removed from `./io`: `FsLookupCache`. It is still on `.`.\n- `FsLookupCache` left the root barrel.\n';
+    expect(misattributed(fragmentAttributions(planted, exportedBy), exportedBy)).toEqual([]);
+  });
+
+  it('does not treat "left to right" prose as a removal', () => {
+    const planted = '- On `./io`, `safePath` reads left to right, and the read that left `safePath` behind.\n';
+    expect(misattributed(fragmentAttributions(planted, exportedBy), exportedBy)).toEqual(['line 1: safePath is not exported by ./io', 'line 1: safePath is not exported by ./io']);
   });
 
   it('flags a name the entry does not export', () => {

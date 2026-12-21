@@ -14,7 +14,7 @@
       returned `__dirname`, not the `bin.js` it meant, so this faithful port keeps a call that never worked.
       If the call meant the joined path, write `normalizePath(safePath.resolve(a, b), { within: a })`.
     - `normalizePath(a, b, c, …)` — three or more resolved left to right → `normalizePath(safePath.resolve(a, b, c, …), { within: a })`,
-      or plain `safePath.resolve(a, b, c, …)` where the caller never needed the real path.
+      or plain `@vibe-agent-toolkit/utils` `safePath.resolve(a, b, c, …)` where the caller never needed the real path.
     - `normalizePath(rel)` with a relative path → `path.normalize(rel)`. The old one-path form returned a
       relative path and touched no filesystem; `normalizePath` now always returns an absolute,
       filesystem-resolved one.

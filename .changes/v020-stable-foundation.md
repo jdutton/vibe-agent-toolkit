@@ -1178,8 +1178,7 @@
     exported; `withTempDir()` returns `TempDirOutcome { value, leftover }` and no longer throws when
     only the disposal failed, and `disposeTempDir()` answers the leftover fault (or `undefined`), not
     a message string; a `{ refuse }` listing policy's `side` is required (on
-    `@vibe-agent-toolkit/utils/crawl`, `RefuseListingContext`); `@vibe-agent-toolkit/utils/io` `fsBoundary` and its `FsBoundary` / `FsRoots` types live in their own module (barrel names
-    unchanged).
+    `@vibe-agent-toolkit/utils/crawl`, `RefuseListingContext`); `@vibe-agent-toolkit/utils/io` `fsBoundary` and its `FsBoundary` / `FsRoots` types live in their own module; the root barrel's own names are unchanged.
   - `@vibe-agent-toolkit/utils/crawl` and `@vibe-agent-toolkit/resources`: the crawl's `baseSide` and
     `ListingSides` are replaced by the required `outputs` — `settleCrawlRefusal(policy, refusal, outputs)`,
     `crawlSourceFor(root, outputs)`, the `FilesystemCrawlSource` / `GitCrawlSource` constructors,
