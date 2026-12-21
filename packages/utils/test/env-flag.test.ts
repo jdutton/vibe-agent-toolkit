@@ -245,6 +245,11 @@ function mayMentionParser(text: string): boolean {
 }
 
 describe('callerPairs — the scanner the caller-table test trusts', () => {
+  it('reads the constants table from ./io/env.ts: a reformat of the declarations cannot silently empty it', () => {
+    expect(IO_ENV_CONSTANTS.size).toBeGreaterThan(0);
+    expect(IO_ENV_CONSTANTS.get('WORK_COUNTERS_ENV')).toBe('VAT_WORK_COUNTERS');
+  });
+
   it('never lets the text prefilter skip a file the scanner would report', () => {
     const escaped = [
       String.raw`import { parse\u0045nvBoolean } from '@vibe-agent-toolkit/utils';`,

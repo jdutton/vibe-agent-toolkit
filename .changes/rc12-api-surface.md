@@ -39,7 +39,7 @@
     `loadGitignoreRules`, `isGitUrl`, `parseGitUrl`, `ParsedGitUrl`, `nonInteractiveGitOverrides`,
     `NonInteractiveGitOverrides`.
   - `./crawl`: `crawlDirectory`, `crawlDirectorySync`, `CrawlOptions`, `NEVER_CRAWL_GLOBS`, `BUILD_OUTPUT_GLOBS`.
-  - `./skill-test` (new subpath): `spawnHeadlessClaude`, `SpawnHeadlessOptions`, `SpawnResult`,
+  - `./process` (the skill-test helpers too): `spawnHeadlessClaude`, `SpawnHeadlessOptions`, `SpawnResult`,
     `ClaudeSpawnArgs`, `assembleClaudeArgs`, `killAllActiveClaudeChildren`, `resolveAuth`, `ResolveAuthOptions`,
     `ResolvedAuth`, `AuthMode`, `AuthMechanism`, `AuthPreflightError`, `probeAuthStatus`, `AuthStatusProbe`,
     `AuthStatusResult`, `applyDeclaredEnv`, `DeclaredEnvInput`, `DeclaredEnvResult`, `buildForwardedEnv`,

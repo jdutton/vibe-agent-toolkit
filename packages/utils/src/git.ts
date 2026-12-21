@@ -59,10 +59,8 @@ export {
   type GitNoAnswer,
   type GitNoAnswerCode,
 } from './git-no-answer.js';
-// The listings' REQUIRED `unreadable` option, typed here so a `./git`-only
-// consumer can spell its policy without reaching for `./crawl`. The class is
-// on `./crawl`, where every thrower and catcher of it already lives.
-export type { RefuseListingContext, UnreadablePolicy } from './listing-refusal.js';
+// The listings' REQUIRED `unreadable` option is typed on `./crawl` (`UnreadablePolicy`,
+// `RefuseListingContext`): one home per name, and the class and every settler live there.
 export {
   freshGitTreeSnapshot,
   gitTreeSnapshot,

@@ -2,7 +2,7 @@
  * Every published subpath's runtime export set: a ratchet, both ways, the same one
  * `barrel-exports.test.ts` applies to the `.` barrel (reaction rules: `findBarrelDrift` in
  * `packages/dev-tools/src/pin-barrel-exports.ts`), plus the rule that makes the entries one
- * namespace: no runtime name is exported by two entries, except the declared mirrors.
+ * namespace: no name, runtime or type, is exported by two entries, except the declared mirrors.
  */
 
 import { readFileSync } from 'node:fs';
@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest';
 
 import { findBarrelDrift } from '../../dev-tools/src/pin-barrel-exports.js';
 import { compareCodeUnits } from '../src/compare-code-units.js';
-import { resolveFromImportMeta } from '../src/io.js';
+
+import { declarationEntries, declaredNamesByEntry, PACKAGE_DIR } from './declared-exports.js';
 
 const IO_EXPORTS = [
   'ASSET_REFERENCE_UNREADABLE_CODE',
@@ -412,11 +413,230 @@ const PINNED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * The TYPE-only export set of every published entry, read from its built `.d.ts` (a name that is also
+ * a runtime value is pinned above). Same ratchet, both ways, and the same disjointness rule as the
+ * runtime names: one home per name, the declared mirrors excepted.
+ */
+const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
+  '.': [
+    'CrawlDriverStratum',
+    'CrawlStratum',
+    'CrawlTimingDump',
+    'CrawlTimingEntry',
+    'CrawlTimingProcess',
+    'DecodedText',
+    'DirentKind',
+    'EncodingSource',
+    'FollowedKind',
+    'ForbiddenWorkCountPolicy',
+    'FsFaultClass',
+    'FsFaultContext',
+    'FsFaultFacts',
+    'FsSide',
+    'GitSpawn',
+    'GitSpawnDump',
+    'LoggedGitSpawn',
+    'SideOfPath',
+    'SkillScope',
+    'SkillTarget',
+    'SourceOrigin',
+    'TextEncoding',
+    'TextProvenance',
+    'WorkCounter',
+    'WorkCounterDump',
+    'WorkCounterRole',
+    'ZodTypeName',
+  ],
+  './archive': [
+    'ArchiveEntry',
+    'ArchiveEntryKind',
+    'ArchiveExtractOptions',
+    'ArchiveFormat',
+    'ArchiveLimits',
+    'ArchiveReadOptions',
+    'ArchiveRefusalReason',
+    'ArchiveSource',
+    'EntryRefusal',
+    'OpenedArchive',
+  ],
+  './crawl': [
+    'CrawlOptions',
+    'DirectoryRefusal',
+    'RefuseListingContext',
+    'UnreadablePolicy',
+  ],
+  './git': [
+    'BatchFrame',
+    'BatchHeader',
+    'GitBytesRunResult',
+    'GitChangeKind',
+    'GitChangedFile',
+    'GitChangedFilesRefusalKind',
+    'GitChangedFilesResult',
+    'GitHiddenEntry',
+    'GitMember',
+    'GitMemberKeyKind',
+    'GitMembers',
+    'GitNoAnswer',
+    'GitNoAnswerCode',
+    'GitObjectReaders',
+    'GitObjectReadersOptions',
+    'GitRunOptions',
+    'GitRunResult',
+    'GitSnapshotEntry',
+    'GitSnapshotFailure',
+    'GitSnapshotOutcome',
+    'GitTrackerInitOptions',
+    'GitTreeKey',
+    'GitTreeKeyFailure',
+    'GitTreeKeyOutcome',
+    'GitTreeSnapshot',
+    'GitVersion',
+    'LfsPointer',
+    'LfsReading',
+    'NonInteractiveGitOverrides',
+    'ParsedGitUrl',
+  ],
+  './glob': [],
+  './io': [
+    'AbsenceCause',
+    'ApplyOptions',
+    'ApplyOutcome',
+    'ApplyResult',
+    'CacheRootRecognition',
+    'ComponentMatch',
+    'ConfirmationContext',
+    'ConfirmationProbe',
+    'Containment',
+    'CopyOnto',
+    'CopyRegularFileOptions',
+    'CopyTreeOptions',
+    'EntryContainment',
+    'EntryKind',
+    'EntrySameness',
+    'FileContents',
+    'FilenameMatch',
+    'FollowedPathKind',
+    'FsBoundary',
+    'FsRoots',
+    'Identity',
+    'LinkContainmentCheck',
+    'LinkPolicy',
+    'Ownership',
+    'OwnershipVerdict',
+    'PathProbe',
+    'PathSpelling',
+    'PathSpellingRequest',
+    'PathSpellingTable',
+    'PlannedAction',
+    'PlannedChange',
+    'PresenceMode',
+    'ProveTreeReadableOptions',
+    'RealpathFault',
+    'RealpathRow',
+    'RealpathTable',
+    'SymlinkCapability',
+    'TempDirOutcome',
+    'TimingProcess',
+    'TreeChange',
+    'TreeChangeWarning',
+    'TreeFill',
+    'TreePlan',
+    'TreeRollbackStranded',
+    'TreeWalkOptions',
+    'VerifiedPrefix',
+  ],
+  './path': [],
+  './process': [
+    'AuthMechanism',
+    'AuthMode',
+    'AuthStatusProbe',
+    'AuthStatusResult',
+    'ClaudeSpawnArgs',
+    'DeclaredEnvInput',
+    'DeclaredEnvResult',
+    'ForwardEnvOptions',
+    'KillProcessTreeOptions',
+    'KillableChild',
+    'ParsedTranscript',
+    'ResolveAuthOptions',
+    'ResolvedAuth',
+    'SafeExecOptions',
+    'SafeExecResult',
+    'SpawnHeadlessOptions',
+    'SpawnResult',
+    'StdioBlockingResult',
+    'TerminatingSignal',
+    'TerminatingSignalCleanup',
+    'TerminatingSignalGuard',
+  ],
+  './recorded-calls': [
+    'CallAnswer',
+    'CallAnswers',
+    'CallRecorder',
+    'RecordedCall',
+    'RecordedCalls',
+  ],
+  './reduce-outcomes': [],
+  './testing': [
+    'AbsenceObservation',
+    'AbsenceRows',
+    'AbsenceSignature',
+    'ArchiveFixtureEntry',
+    'EachTestHooks',
+    'FaultFsSession',
+    'FaultFsSpec',
+    'FaultRule',
+    'FaultSpec',
+    'FsApi',
+    'FsCall',
+    'FsOpFamily',
+    'HostileArchiveRow',
+    'HostileTree',
+    'HostileTreePerTest',
+    'InjectedErrno',
+    'LfsFixtureRepo',
+    'NormalizeContext',
+    'PathSubstitution',
+    'RefusableAsyncFsMethod',
+    'RefusableSyncFsMethod',
+    'RemoveScratchDirOptions',
+    'ReplantableCorpus',
+    'SnapshotEntry',
+    'SnapshotOptions',
+    'SnapshotRewrite',
+    'StatRewrite',
+    'TempCorpus',
+    'TreeSnapshot',
+    'WorkSpent',
+  ],
+  './text': [
+    'DecodedText',
+    'EncodingSource',
+    'TextEncoding',
+    'TextProvenance',
+  ],
+  './yaml': [
+    'YamlPath',
+    'YamlScalarValue',
+  ],
+  './zod': [
+    'ZodTypeName',
+  ],
+};
+
+/**
  * Names the root `.` deliberately exports as well as a subpath, each with the reason. The root
  * mirrors a pure subpath so a consumer that loads nothing else still has the name; every other
  * overlap is one name with two homes, and the disjointness test refuses it.
  */
-const MIRRORS: ReadonlyArray<{ readonly entries: readonly [string, string]; readonly names: readonly string[]; readonly reason: string }> = [
+const MIRRORS: ReadonlyArray<{
+  readonly entries: readonly [string, string];
+  readonly names: readonly string[];
+  /** The mirrored names that are TYPE-only, declared the same way (an empty list when there are none). */
+  readonly types: readonly string[];
+  readonly reason: string;
+}> = [
   {
     entries: ['.', './path'],
     names: [
@@ -434,11 +654,13 @@ const MIRRORS: ReadonlyArray<{ readonly entries: readonly [string, string]; read
       'toForwardSlashAnyPlatform',
       'toNfc'
     ],
+    types: [],
     reason: 'the root re-exports the whole pure path module: it reaches node:path only',
   },
   {
     entries: ['.', './text'],
     names: ['TextTooLargeError', 'compareCodeUnits', 'decodeTextContent'],
+    types: ['DecodedText', 'EncodingSource', 'TextEncoding', 'TextProvenance'],
     reason: 'the root mirrors the pure content-decoding seam: it reaches no I/O',
   },
   {
@@ -451,29 +673,26 @@ const MIRRORS: ReadonlyArray<{ readonly entries: readonly [string, string]; read
       'isZodType',
       'unwrapZodType'
     ],
+    types: ['ZodTypeName'],
     reason: 'the root re-exports the whole dependency-free zod introspection module',
   },
   {
     entries: ['.', './glob'],
     names: ['globMagicRemainder', 'isGlob', 'staticGlobBase'],
+    types: [],
     reason: 'the root re-exports the whole pure glob-pattern module: it reaches node:path only',
   },
   {
     entries: ['.', './archive'],
     names: ['ARCHIVE_ENTRY_UNREADABLE_CODE', 'ARCHIVE_REFUSED_CODE'],
+    types: [],
     reason: 'a consumer that loads no archive reader still names the two refusal codes (the readers stay behind ./archive)',
   },
 ];
 
-const PACKAGE_DIR = resolveFromImportMeta(import.meta.url, '..');
-
-/** The `exports` keys whose types path maps to a `src/<name>.ts`, root excluded. */
+/** The `exports` keys that map to a built module, root excluded. */
 function publishedSubpathsWithSource(): string[] {
-  const manifest = JSON.parse(readFileSync(`${PACKAGE_DIR}/package.json`, 'utf8')) as { exports: Record<string, { types?: string }> };
-  return Object.entries(manifest.exports)
-    .filter(([key, entry]) => key !== '.' && /^\.\/dist\/[\w-]+\.d\.ts$/u.test(entry.types ?? ''))
-    .map(([key]) => key)
-    .sort(compareCodeUnits);
+  return declarationEntries().filter(({ key }) => key !== '.').map(({ key }) => key);
 }
 
 /** Each published entry's module, loaded by its `exports` key (a literal specifier per entry: the bundler cannot resolve a computed one). */
@@ -536,5 +755,61 @@ describe('@vibe-agent-toolkit/utils entries are disjoint', () => {
     const pairs = MIRRORS.map((mirror) => mirror.entries.join(' + '));
     expect(new Set(pairs).size).toBe(pairs.length);
     for (const mirror of MIRRORS) expect(mirror.reason.length).toBeGreaterThan(0);
+  });
+});
+
+describe('@vibe-agent-toolkit/utils type exports, read from the built declarations', () => {
+  const declared = declaredNamesByEntry();
+
+  it('reads every published entry, the root included', () => {
+    expect([...declared.keys()].sort(compareCodeUnits)).toEqual(['.', ...Object.keys(PINNED)].sort(compareCodeUnits));
+  });
+
+  it.each(Object.keys(TYPE_PINNED))('%s exports exactly the recorded type set, sorted', (key) => {
+    const actual = declared.get(key)?.typeOnly ?? [];
+    const pinned = TYPE_PINNED[key] ?? [];
+    expect({
+      added: actual.filter((name) => !pinned.includes(name)),
+      removed: pinned.filter((name) => !actual.includes(name)),
+      unsorted: pinned.filter((name, index) => name !== [...pinned].sort(compareCodeUnits)[index]),
+    }).toEqual({ added: [], removed: [], unsorted: [] });
+  });
+
+  it('pins the types of every entry, and no other', () => {
+    expect(Object.keys(TYPE_PINNED).sort(compareCodeUnits)).toEqual([...declared.keys()].sort(compareCodeUnits));
+  });
+
+  it('no name, runtime or type, is exported by two entries except the declared mirrors', () => {
+    const homes = new Map<string, string[]>();
+    for (const [key, { all }] of declared) for (const name of all) homes.set(name, [...(homes.get(name) ?? []), key]);
+    const declaredMirrors = new Map<string, string>();
+    for (const mirror of MIRRORS) {
+      for (const name of [...mirror.names, ...mirror.types]) declaredMirrors.set(name, [...mirror.entries].sort(compareCodeUnits).join(' + '));
+    }
+    const pairOf = (name: string): string => [...(homes.get(name) ?? [])].sort(compareCodeUnits).join(' + ');
+    const undeclared = [...homes]
+      .filter(([, entries]) => entries.length > 1)
+      .filter(([name]) => declaredMirrors.get(name) !== pairOf(name))
+      .map(([name, entries]) => `${name}: ${entries.join(' + ')}`);
+    const stale = [...declaredMirrors].filter(([name, pair]) => pairOf(name) !== pair).map(([name]) => name);
+    expect({ undeclared, stale }).toEqual({ undeclared: [], stale: [] });
+  });
+
+  it('declares each mirrored type as type-only on both of its entries', () => {
+    for (const mirror of MIRRORS) {
+      for (const entry of mirror.entries) {
+        const typeOnly = declared.get(entry)?.typeOnly ?? [];
+        for (const name of mirror.types) expect(typeOnly, `${name} on ${entry}`).toContain(name);
+      }
+    }
+  });
+});
+
+describe('the root barrel carries no io names', () => {
+  it('src/index.ts names no ./io module in any export or import specifier', () => {
+    const source = readFileSync(`${PACKAGE_DIR}/src/index.ts`, 'utf8');
+    const specifiers = [...source.matchAll(/\bfrom\s+'([^']+)'|\bimport\s+'([^']+)'/gu)].map((match) => match[1] ?? match[2] ?? '');
+    expect(specifiers.length).toBeGreaterThan(0);
+    expect(specifiers.filter((specifier) => /^\.\/io(\/|\.js$)/u.test(specifier))).toEqual([]);
   });
 });

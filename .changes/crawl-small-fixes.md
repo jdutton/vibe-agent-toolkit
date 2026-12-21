@@ -25,7 +25,7 @@
 - **`withWalkPlaceKindSnapshot(root, run)` in `@vibe-agent-toolkit/utils`**, for a synchronous walk
   that writes nothing: it also reads each component outside `root` once for the walk. A skill's link
   walk is one, so a link target outside the project is read once however many links name it.
-- **`WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE` in `@vibe-agent-toolkit/utils`**: the shared write
+- **`WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE` in `@vibe-agent-toolkit/utils/io`**: the shared write
   primitives (`writeFileUnder`, `makeDirectoryUnder`, `replaceFile`, `removeEntry`,
   `renameFileAtomic`, `copyTree`, `copyRegularFile`, `applyTreePlan`, `extractArchive`,
   `mkdirSyncReal`) refuse a write beneath an open place-kind snapshot's root with a `VatError` of this

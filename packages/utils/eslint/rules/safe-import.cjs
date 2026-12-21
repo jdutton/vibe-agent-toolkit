@@ -3,9 +3,9 @@
  *
  * ## Why the autofix targets a SUBPATH and not the barrel
  *
- * `@vibe-agent-toolkit/utils` publishes fifteen entry points. `safePath` and
+ * `@vibe-agent-toolkit/utils` publishes a root barrel and a subpath per area (see its `exports`). `safePath` and
  * `toForwardSlash` are reachable from `./path`, which pulls in nothing but
- * `node:path`; the barrel drags five third-party dependencies behind it. Every
+ * `node:path`; the barrel reaches far more of the package. Every
  * rule in this pack used to autofix to the barrel while the README table shipped
  * beside it named the narrow subpath — so a release whose entire purpose was
  * narrow subpaths shipped lint rules that mechanically rewrote code AWAY from
