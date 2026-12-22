@@ -287,9 +287,7 @@ function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose:
  * @returns What `call` returned; what it throws is thrown
  */
 export function performSync<T>(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null, call: (place: TimedPlace) => T): T {
-  const place = countPlaced(entryPoint, op, path, purpose);
-  // Asked here too, though the timer would ask: a refusal's stack then keeps one more frame of its caller's.
-  return ioTimer.on ? ioTimer.sync(op, place, call) : call(place);
+  return ioTimer.sync(op, countPlaced(entryPoint, op, path, purpose), call);
 }
 
 /** {@link performSync} for a node call that answers a promise: its time is waiting, not blocking. */

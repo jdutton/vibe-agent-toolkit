@@ -78,6 +78,7 @@ describe('worker io', () => {
     ['counts without a time', { counts: { [READS]: 1 } }],
     ['a time without counts', { time: null }],
     ['good counts and a time that is none', { counts: { [READS]: 1 }, time: 'soon' }],
+    ['good counts and a negative time', { counts: { [READS]: 1 }, time: [{ op: READS, place: 'root', mode: 'sync', calls: 1, ms: -50 }] }],
   ])('refuses %s, and adds none of it', (_what, io) => {
     expect(() => settleWorkerIo(io)).toThrow(TypeError);
     expect(readWorkCounters()[READS]).toBe(0);

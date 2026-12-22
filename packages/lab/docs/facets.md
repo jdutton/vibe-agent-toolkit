@@ -196,9 +196,9 @@ on the sample's stack takes it, unmatched samples are `other` with their frame n
 is listed by the bucket that ran just before it.
 
 `perf breakdown <subject> --instrument <build>` says where one run's wall time went without a
-profiler. It takes every option `perf run` takes, runs each command with vat's io timing
-(`VAT_IO_TIMING`) and parse timing (`VAT_PARSE_TIMING`) on, and reports the repeat with the median
-wall whole, one block per vat process:
+profiler. It takes every option `perf run` takes but `--cpu-prof-dir`, runs each command with vat's
+io timing (`VAT_IO_TIMING`) and parse timing (`VAT_PARSE_TIMING`) on, and reports the repeat with
+the median wall whole, one block per vat process:
 
 - **MAIN THREAD** rows are disjoint. Blocking io is self time per operation and place; parser passes,
   startup (process start to the moment io timing began, once the entry point's modules had loaded)
@@ -221,9 +221,10 @@ wall whole, one block per vat process:
 
 A process with one of the two dumps and not the other is refused (the `vat` wrapper, which parses
 nothing, may have io times alone), and so is a parse pass the breakdown does not classify. The
-timings cost something themselves: the table estimates the clock reads' share, and parse timing also stops
-threads being reused between pools. It explains a run; `perf ab` judges speed. Its report's facet is
-`perf-breakdown`, which has no comparator.
+timings cost something themselves: the table estimates what the io clock pairs took (parse timing's
+own reads of the clock are not in that figure), and parse timing also stops threads being reused
+between pools. It explains a run; `perf ab` judges speed. Its report's facet is `perf-breakdown`,
+which has no comparator.
 
 Every shape uses the same coordinate header. The comparator knows which kind it is holding and
 diffs accordingly — multiset differences for findings, set differences for populations,

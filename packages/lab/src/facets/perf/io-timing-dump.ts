@@ -21,7 +21,6 @@ const IoTimeRowSchema = z
     mode: z.enum(['sync', 'async']),
     calls: wholeCount,
     ms: milliseconds,
-    longestMs: milliseconds,
   })
   .strict();
 

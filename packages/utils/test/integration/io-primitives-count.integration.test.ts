@@ -519,7 +519,7 @@ describe('PRIMITIVE_COUNTERS', () => {
         return listed;
       });
       expect(names).toEqual(['file.txt']);
-      expect(ioTimer.read().rows).toEqual([{ op: 'io.fs.readdir', place: 'root', mode: 'sync', calls: 1, ms: 0, longestMs: 0 }]);
+      expect(ioTimer.read().rows).toEqual([{ op: 'io.fs.readdir', place: 'root', mode: 'sync', calls: 1, ms: 0 }]);
     });
 
     it('a rename counts at its destination, never its source', async () => {

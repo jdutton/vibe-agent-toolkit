@@ -7,8 +7,9 @@
  * ({@link takeWorkerIo}), and the parent settles it ({@link settleWorkerIo}). Outside io, like
  * `exit-dumps.ts`, because it joins the counting core to the timing one.
  *
- * An entry of its own (`utils/worker-io`) and on no other: lint refuses it to every module but the
- * parse pool and its worker, the two ends of the reply.
+ * An entry of its own (`utils/worker-io`) and on no other: lint refuses an import of that entry to
+ * every file but the parse pool and its worker, the two ends of the reply, and those two may import
+ * it statically only.
  */
 
 import { checkedIoTime, ioTimer, type IoTimeRow } from './io/place/io-timing.js';

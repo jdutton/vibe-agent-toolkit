@@ -342,6 +342,8 @@ const TESTING_EXPORTS = [
   '__resetWorkCountersForTest',
   '__setCrawlTimingForTest',
   '__throwOnForbiddenWorkCountForTest',
+  '__timeIoForTest',
+  '__workerIoTimedForTest',
   '__writeCrawlTimingDumpForTest',
   'absenceObservations',
   'archiveEntriesOfDirectory',

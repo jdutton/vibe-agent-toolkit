@@ -180,13 +180,6 @@ describe('the reduce zones, over planted trees', () => {
       ]);
     });
 
-    it('Z4 refuses the io timer: a reduce step may not read a clock through it', () => {
-      const timer = 'packages/utils/src/io/place/io-timing.ts';
-      expectFindings(planted({ [TEXT]: `import { ioTimer } from './io/place/io-timing.js';\n${CLEAN[TEXT] ?? ''}`, [timer]: 'export const ioTimer = performance;\n' }), [
-        `${TEXT}: imports './io/place/io-timing.js', a utils/io module: counted I/O is still I/O`,
-      ]);
-    });
-
     it('Z11 holds root-answers.ts, which is in no zone, to the path rule, and to existing', () => {
       expectFindings(planted({ [ROOT_ANSWERS]: "import { resolve } from 'node:path';" }), [`${ROOT_ANSWERS}: value-imports 'node:path'; every synthetic path goes through synthetic-root.ts`]);
       expectFindings(without(ROOT_ANSWERS), [`${ROOT_ANSWERS}: is not a shipping source; renamed or moved?`]);

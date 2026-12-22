@@ -1,9 +1,11 @@
 /**
  * How long each counted io call takes: the timing half of the io primitives, off unless a process
  * entry point (or the thread that started this one) turned it on. INTERNAL to the io module, its
- * exit dump and the worker reply. The one elapsed value that leaves utils in a type is a worker reply's,
- * on `utils/worker-io`, which lint keeps to the parse pool and its worker and whose type shows no
- * number (`WorkerIo`): no VAT answer can read one.
+ * exit dump and the worker reply: lint refuses an import of this file to every other shipping module,
+ * so no VAT answer is built on an elapsed value. The one that leaves utils is a worker reply's, on
+ * `utils/worker-io`, which lint lets only the parse pool and its worker import and whose type shows
+ * no number (`WorkerIo`). Lint reads a specifier as written: one computed at run time, and a cast
+ * past that type, are left to review.
  *
  * What a row's time means depends on its mode:
  * - `sync`: the call blocked its thread. Self time: what a timed call made inside it took is
@@ -44,7 +46,6 @@ export interface IoTimeRow {
   readonly mode: 'sync' | 'async';
   readonly calls: number;
   readonly ms: number;
-  readonly longestMs: number;
 }
 
 /** The time with at least one async call open: of one op, or of any (`all`). These overlap too. */
@@ -72,8 +73,8 @@ type Mode = (typeof MODES)[number];
 
 const OP_INDEX: ReadonlyMap<string, number> = new Map(OPS.map((op, index) => [op, index]));
 
-/** Each row's three numbers: calls, summed ms, longest ms. */
-const FIELDS = 3;
+/** Each row's two numbers: calls and summed ms. */
+const FIELDS = 2;
 
 /** Every (op, place, mode) in dump order: the key of the slot at the same index. */
 const KEYS = OPS.flatMap((op) => PLACES.flatMap((place) => MODES.map((mode) => ({ op, place, mode }))));
@@ -82,22 +83,21 @@ const KEYS = OPS.flatMap((op) => PLACES.flatMap((place) => MODES.map((mode) => (
 class Totals {
   readonly #values = new Float64Array(KEYS.length * FIELDS);
 
-  add(op: TimedOp, place: TimedPlace, mode: Mode, calls: number, ms: number, longestMs: number): void {
+  add(op: TimedOp, place: TimedPlace, mode: Mode, calls: number, ms: number): void {
     const key = ((OP_INDEX.get(op) ?? 0) * PLACES.length + PLACE_INDEX[place]) * MODES.length + (mode === 'sync' ? 0 : 1);
     const at = key * FIELDS;
     this.#values[at] = (this.#values[at] ?? 0) + calls;
     this.#values[at + 1] = (this.#values[at + 1] ?? 0) + ms;
-    this.#values[at + 2] = Math.max(this.#values[at + 2] ?? 0, longestMs);
   }
 
   addAll(rows: readonly IoTimeRow[]): void {
-    for (const { op, place, mode, calls, ms, longestMs } of rows) this.add(op, place, mode, calls, ms, longestMs);
+    for (const { op, place, mode, calls, ms } of rows) this.add(op, place, mode, calls, ms);
   }
 
   rows(): IoTimeRow[] {
     return KEYS.map((key, index) => {
-      const [calls = 0, ms = 0, longestMs = 0] = this.#values.subarray(index * FIELDS, (index + 1) * FIELDS);
-      return { ...key, calls, ms, longestMs };
+      const [calls = 0, ms = 0] = this.#values.subarray(index * FIELDS, (index + 1) * FIELDS);
+      return { ...key, calls, ms };
     }).filter(({ calls }) => calls > 0);
   }
 
@@ -127,15 +127,21 @@ class InFlight {
   }
 }
 
-/** Whether `value` is one row another thread's {@link IoTimer.take} made. */
+/**
+ * Whether `value` is one row another thread's {@link IoTimer.take} made. As strict as the lab's reader of
+ * the dump these rows end in, which would refuse the whole dump for one that is not.
+ */
 function isRow(value: unknown): value is IoTimeRow {
   if (typeof value !== 'object' || value === null) return false;
   const row = value as Readonly<Record<string, unknown>>;
   return (
-    OP_INDEX.has(String(row['op'])) &&
-    Object.hasOwn(PLACE_INDEX, String(row['place'])) &&
+    typeof row['op'] === 'string' &&
+    OP_INDEX.has(row['op']) &&
+    typeof row['place'] === 'string' &&
+    Object.hasOwn(PLACE_INDEX, row['place']) &&
     (MODES as readonly unknown[]).includes(row['mode']) &&
-    [row['calls'], row['ms'], row['longestMs']].every((n) => Number.isFinite(n))
+    [row['calls'], row['ms']].every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0) &&
+    Number.isSafeInteger(row['calls'])
   );
 }
 
@@ -197,7 +203,7 @@ export class IoTimer {
   sync<T>(op: IoOperation, place: TimedPlace, call: (place: TimedPlace) => T): T {
     if (!this.#on) return call(place);
     return this.#self(() => call(place), (ms) => {
-      this.#own.add(op, place, 'sync', 1, ms, ms);
+      this.#own.add(op, place, 'sync', 1, ms);
     });
   }
 
@@ -208,7 +214,7 @@ export class IoTimer {
   syncPlacedAfter<T>(op: IoOperation, placeAfter: () => TimedPlace, call: () => T): T {
     if (this.#on) {
       return this.#self(call, (ms) => {
-        this.#own.add(op, placeAfter(), 'sync', 1, ms, ms);
+        this.#own.add(op, placeAfter(), 'sync', 1, ms);
       });
     }
     try {
@@ -222,11 +228,9 @@ export class IoTimer {
   steps(op: IoOperation, place: TimedPlace): <T>(call: () => T) => T {
     if (!this.#on) return (call) => call();
     let calls = 1;
-    let total = 0;
     return (call) =>
       this.#self(call, (ms) => {
-        total += ms;
-        this.#own.add(op, place, 'sync', calls, ms, total);
+        this.#own.add(op, place, 'sync', calls, ms);
         calls = 0;
       });
   }
@@ -246,7 +250,7 @@ export class IoTimer {
     return () => {
       const now = this.#clock();
       for (const flight of flights) flight.closed(now);
-      this.#own.add(op, place, 'async', 1, now - started, now - started);
+      this.#own.add(op, place, 'async', 1, now - started);
     };
   }
 

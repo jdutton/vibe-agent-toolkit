@@ -22,7 +22,7 @@ afterAll(cleanupProbes);
 
 const PID = 7;
 
-const ioRow = (op: string, mode: 'sync' | 'async', calls: number, ms: number): IoTimeRow => ({ op, place: 'root', mode, calls, ms, longestMs: ms });
+const ioRow = (op: string, mode: 'sync' | 'async', calls: number, ms: number): IoTimeRow => ({ op, place: 'root', mode, calls, ms });
 
 /** A 1000 ms CLI process: 100 startup, 50 idle, 200 of sync io, and io it waited for or its workers did. */
 function ioDump(over: Partial<IoTimingDump> = {}): IoTimingDump {
@@ -221,7 +221,7 @@ it('prints the three tables, the remainder always', () => {
       'idle, nothing to run | 700.0ms | 70.0% | -',
       'of idle, at least this has no wait listed | 700.0ms | 70.0% | -',
       'UNATTRIBUTED | -340.0ms | -34.0% | -',
-      'estimated cost of 12 clock pairs, included above | 6.0ms | 0.6% | -',
+      'estimated cost of 12 io clock pairs, included above | 6.0ms | 0.6% | -',
       'WAITING, overlaps, never added up | in flight | summed | calls',
       'cache-read-io | - | 6000.0ms | 5',
       'any io (1 still open) | 400.0ms | 5000.0ms | 2',

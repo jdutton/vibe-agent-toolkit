@@ -305,7 +305,7 @@ function processLines(process: ProcessBreakdown): string[] {
     mainLine('idle, nothing to run', process.idleMs, null),
     mainLine('of idle, at least this has no wait listed', process.idleUnexplainedMs, null),
     mainLine('UNATTRIBUTED', process.unattributedMs, null),
-    mainLine(`estimated cost of ${tally(process.clock.pairs)} clock pairs, included above`, process.clock.ms, null),
+    mainLine(`estimated cost of ${tally(process.clock.pairs)} io clock pairs, included above`, process.clock.ms, null),
     '',
     line('WAITING, overlaps, never added up', 'in flight', 'summed', 'calls'),
     ...(process.waiting.length === 0 ? [line('none recorded')] : process.waiting.map((row) => waitingLine(row))),

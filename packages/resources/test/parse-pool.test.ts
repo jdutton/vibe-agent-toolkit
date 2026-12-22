@@ -37,6 +37,8 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import {
   __resetWorkCountersForTest,
   __throwOnForbiddenWorkCountForTest,
+  __timeIoForTest,
+  __workerIoTimedForTest,
   EMPTY_WORKER_IO,
   removeScratchDir,
   workerIoText,
@@ -605,10 +607,12 @@ describe('a parse thread hands back its io', () => {
     expect(readWorkCounters()['io.fs.reads'] - before).toBe(5);
   });
 
-  it('counts a real thread\'s cache write in the parent, the thread told to throw on a count', async () => {
+  it('counts and times a real thread\'s cache write in the parent, the thread told to throw on a count', async () => {
     // The thread defers its io to a tally rather than counting it, so the throw policy that fails
     // any count there does not fail this write; the tally reaches the parent with the answer.
     __throwOnForbiddenWorkCountForTest();
+    // The pool tells the thread it starts whether to time its io, so this comes before the pool.
+    __timeIoForTest();
     onTestFinished(() => {
       __resetWorkCountersForTest();
     });
@@ -630,6 +634,8 @@ describe('a parse thread hands back its io', () => {
     expect(after['io.fs.rename'] - before['io.fs.rename'], 'the entry renamed into the cache').toBe(1);
     expect(after['io.fs.writes'] - before['io.fs.writes'], 'the temp file\'s write, uncounted (raw node:fs)').toBe(0);
     expect(after['io.fs.writtenBytes'] - before['io.fs.writtenBytes'], 'its bytes, uncounted').toBe(0);
+    const renames = __workerIoTimedForTest().filter(({ op }) => op === 'io.fs.rename');
+    expect(renames, 'the rename, timed by the thread that waited for it').toEqual([expect.objectContaining({ mode: 'async', calls: 1 })]);
   });
 });
 

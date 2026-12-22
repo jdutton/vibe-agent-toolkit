@@ -166,6 +166,16 @@ export function __resetWorkCountersForTest(): void {
   dumpListeners.length = 0;
 }
 
+/** TEST ONLY. Time this thread's io, and that of the threads it starts, until {@link __resetWorkCountersForTest}. */
+export function __timeIoForTest(): void {
+  ioTimer.start();
+}
+
+/** TEST ONLY. Which calls its workers' replies said were timed: never how long they took. */
+export function __workerIoTimedForTest(): Array<Omit<IoTimeRow, 'ms'>> {
+  return ioTimer.readWorkers().map(({ op, place, mode, calls }) => ({ op, place, mode, calls }));
+}
+
 /**
  * TEST ONLY. The body the exit write would file now, without writing it.
  *

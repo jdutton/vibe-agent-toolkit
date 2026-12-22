@@ -6,7 +6,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CHILD_RUNNING, checkedIoTime, IoTimer, type IoTimeRow } from '../src/io/place/io-timing.js';
-import { performSync } from '../src/io/place/primitives.js';
 
 const LSTAT = 'io.fs.lstat';
 const READS = 'io.fs.reads';
@@ -25,8 +24,8 @@ function timerAt(): { readonly timer: IoTimer; readonly pass: (ms: number) => vo
 }
 
 /** One row, as the timer lists it. */
-function row(op: IoTimeRow['op'], mode: IoTimeRow['mode'], calls: number, ms: number, longestMs: number): IoTimeRow {
-  return { op, place: 'root', mode, calls, ms, longestMs };
+function row(op: IoTimeRow['op'], mode: IoTimeRow['mode'], calls: number, ms: number): IoTimeRow {
+  return { op, place: 'root', mode, calls, ms };
 }
 
 /** A promise and the function that settles it. */
@@ -35,13 +34,13 @@ function pending(): { readonly promise: Promise<void>; readonly resolve: () => v
 }
 
 describe('a synchronous call', () => {
-  it('records its calls, their time and the longest, apart by op and place', () => {
+  it('records its calls and their time, apart by op and place', () => {
     const { timer, pass } = timerAt();
     for (const ms of [3, 5]) timer.sync(LSTAT, 'root', () => pass(ms));
     timer.sync(LSTAT, 'host', () => pass(1));
     expect(timer.read().rows).toEqual([
-      row(LSTAT, 'sync', 2, 8, 5),
-      { ...row(LSTAT, 'sync', 1, 1, 1), place: 'host' },
+      row(LSTAT, 'sync', 2, 8),
+      { ...row(LSTAT, 'sync', 1, 1), place: 'host' },
     ]);
   });
 
@@ -53,7 +52,7 @@ describe('a synchronous call', () => {
       pass(1);
     });
     timer.sync(READS, 'root', () => pass(4));
-    expect(timer.read().rows).toEqual([row(LSTAT, 'sync', 1, 10, 10), row(READS, 'sync', 2, 7, 4)]);
+    expect(timer.read().rows).toEqual([row(LSTAT, 'sync', 1, 10), row(READS, 'sync', 2, 7)]);
   });
 
   it('is recorded when it throws, and the error is the call\'s own', () => {
@@ -66,7 +65,7 @@ describe('a synchronous call', () => {
       }),
     ).toThrow(refused);
     timer.sync(READS, 'root', () => pass(1));
-    expect(timer.read().rows).toEqual([row(LSTAT, 'sync', 1, 6, 6), row(READS, 'sync', 1, 1, 1)]);
+    expect(timer.read().rows).toEqual([row(LSTAT, 'sync', 1, 6), row(READS, 'sync', 1, 1)]);
   });
 
   it('whose place is known only after it stops the clock before the place is asked', () => {
@@ -83,7 +82,7 @@ describe('a synchronous call', () => {
       },
     );
     expect(answer).toBe('found');
-    expect(timer.read().rows).toEqual([{ ...row('io.resolve.calls', 'sync', 1, 2, 2), place: 'host' }]);
+    expect(timer.read().rows).toEqual([{ ...row('io.resolve.calls', 'sync', 1, 2), place: 'host' }]);
   });
 
   it('made in steps is one call, charged the steps and never the time between them', () => {
@@ -92,7 +91,7 @@ describe('a synchronous call', () => {
     step(() => pass(3));
     pass(1000);
     step(() => pass(4));
-    expect(timer.read().rows).toEqual([row('io.fs.readdir', 'sync', 1, 7, 7)]);
+    expect(timer.read().rows).toEqual([row('io.fs.readdir', 'sync', 1, 7)]);
   });
 });
 
@@ -111,7 +110,7 @@ describe('an asynchronous call', () => {
     second.resolve();
     await Promise.all(both);
     expect(timer.read()).toEqual({
-      rows: [row(LSTAT, 'async', 1, 10, 10), row(READS, 'async', 1, 10, 10)],
+      rows: [row(LSTAT, 'async', 1, 10), row(READS, 'async', 1, 10)],
       inFlight: [
         { op: 'all', ms: 10, open: 0 },
         { op: LSTAT, ms: 10, open: 0 },
@@ -146,7 +145,7 @@ describe('an asynchronous call', () => {
       });
     await expect(call()).rejects.toBe(refused);
     expect(timer.read()).toEqual({
-      rows: [row(READS, 'async', 1, 4, 4)],
+      rows: [row(READS, 'async', 1, 4)],
       inFlight: [{ op: 'all', ms: 4, open: 0 }, { op: READS, ms: 4, open: 0 }],
     });
   });
@@ -164,33 +163,39 @@ describe('a worker\'s time', () => {
     const { timer, pass } = timerAt();
     timer.sync(READS, 'root', () => pass(3));
     const taken = timer.take();
-    expect(taken).toEqual([row(READS, 'sync', 1, 3, 3)]);
+    expect(taken).toEqual([row(READS, 'sync', 1, 3)]);
     expect(timer.take()).toEqual([]);
     timer.giveBack(taken ?? []);
     timer.sync(READS, 'root', () => pass(5));
-    expect(timer.take()).toEqual([row(READS, 'sync', 2, 8, 5)]);
+    expect(timer.take()).toEqual([row(READS, 'sync', 2, 8)]);
   });
 
   it('settled in its parent lands under workers and never under the parent\'s own', () => {
     const { timer, pass } = timerAt();
     timer.sync(READS, 'root', () => pass(1));
-    timer.settle(checkedIoTime([row(READS, 'sync', 2, 30, 20)]));
-    timer.settle([row(READS, 'sync', 1, 25, 25)]);
+    timer.settle(checkedIoTime([row(READS, 'sync', 2, 30)]));
+    timer.settle([row(READS, 'sync', 1, 25)]);
     timer.settle(checkedIoTime(null));
-    expect(timer.read().rows).toEqual([row(READS, 'sync', 1, 1, 1)]);
-    expect(timer.readWorkers()).toEqual([row(READS, 'sync', 3, 55, 25)]);
+    expect(timer.read().rows).toEqual([row(READS, 'sync', 1, 1)]);
+    expect(timer.readWorkers()).toEqual([row(READS, 'sync', 3, 55)]);
   });
 
   it.each<[string, unknown]>([
     ['nothing', undefined],
     ['an object', {}],
-    ['an unknown op', [{ ...row(READS, 'sync', 1, 1, 1), op: 'content.read' }]],
-    ['an unknown place', [{ ...row(READS, 'sync', 1, 1, 1), place: 'elsewhere' }]],
-    ['an unknown mode', [{ ...row(READS, 'sync', 1, 1, 1), mode: 'both' }]],
-    ['a time that is no number', [{ ...row(READS, 'sync', 1, 1, 1), ms: '1' }]],
+    ['an unknown op', [{ ...row(READS, 'sync', 1, 1), op: 'content.read' }]],
+    ['an unknown place', [{ ...row(READS, 'sync', 1, 1), place: 'elsewhere' }]],
+    ['an unknown mode', [{ ...row(READS, 'sync', 1, 1), mode: 'both' }]],
+    ['an op that is a list of one', [{ ...row(READS, 'sync', 1, 1), op: [READS] }]],
+    ['a place that is a list of one', [{ ...row(READS, 'sync', 1, 1), place: ['root'] }]],
+    ['a negative time', [row(READS, 'sync', 1, -50)]],
+    ['a time that never ends', [row(READS, 'sync', 1, Infinity)]],
+    ['a negative count', [row(READS, 'sync', -1, 1)]],
+    ['half a call', [row(READS, 'sync', 0.5, 1)]],
+    ['a time that is no number', [{ ...row(READS, 'sync', 1, 1), ms: '1' }]],
     ['a row that is no object', [null]],
   ])('is refused when it is %s', (_what, time) => {
-    expect(() => checkedIoTime(Array.isArray(time) ? [row(READS, 'sync', 1, 1, 1), ...(time as unknown[])] : time)).toThrow(TypeError);
+    expect(() => checkedIoTime(Array.isArray(time) ? [row(READS, 'sync', 1, 1), ...(time as unknown[])] : time)).toThrow(TypeError);
   });
 });
 
@@ -232,18 +237,4 @@ describe('what the clock costs', () => {
     const timer = new IoTimer(() => (now += 0.5));
     expect(timer.clockPairMs()).toBeCloseTo(1, 2);
   });
-});
-
-it('adds no frame of the timer to the stack of a blocking call it does not time', () => {
-  const stackOf = (): string => {
-    try {
-      return performSync('lstatSync', LSTAT, process.cwd(), null, () => {
-        throw new Error('refused');
-      });
-    } catch (error: unknown) {
-      return (error as Error).stack ?? '';
-    }
-  };
-  expect(stackOf()).toContain('performSync');
-  expect(stackOf()).not.toContain('IoTimer');
 });

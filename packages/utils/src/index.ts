@@ -205,6 +205,5 @@ export {
   type WorkCounterDump,
   type WorkCounterRole,
 } from './work-counters.js';
-// What a worker hands its parent: the io it counted and, when the parent times io, its time.
-// The exit writer of the same counts, outside io so the counting core imports no io module.
+// The exit writer of these counts and of the io times, outside io so the counting core imports no io module.
 export { installExitDumps } from './exit-dumps.js';
