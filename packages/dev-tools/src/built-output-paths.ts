@@ -302,22 +302,21 @@ export class Module {
   }
 }
 
-/** A file's syntax tree. Its JSDoc is left unread: no rule here asks for it, and parsing it costs time. */
-function parseSource(name: string, text: string, setParents: boolean): ts.SourceFile {
-  return ts.createSourceFile(name, text, { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone }, setParents);
-}
-
 /**
  * A program over files parsed for syntax and names only: no lib, no module resolution. Its host knows
  * those files and nothing else, so the compiler looks for no `package.json` or real path around them.
+ * Every file is a module, whatever it imports: a script's names would join one global scope, where the
+ * files sharing the program would lose or merge each other's. JSDoc is left unread, as no rule asks for it.
  */
 function nameOnlyProgram(paths: readonly string[]): ts.Program {
-  const options: ts.CompilerOptions = { noResolve: true, noLib: true, allowJs: true, types: [], noEmit: true };
+  const options: ts.CompilerOptions = { noResolve: true, noLib: true, allowJs: true, types: [], noEmit: true, moduleDetection: ts.ModuleDetectionKind.Force };
   const known = new Set(paths);
   const host: ts.CompilerHost = {
-    getSourceFile: (name) => {
+    jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+    // The options carry the module detection and the JSDoc mode above.
+    getSourceFile: (name, options) => {
       const text = known.has(name) ? ts.sys.readFile(name) : undefined;
-      return text === undefined ? undefined : parseSource(name, text, false);
+      return text === undefined ? undefined : ts.createSourceFile(name, text, options);
     },
     fileExists: (name) => known.has(name),
     readFile: () => undefined,
@@ -572,7 +571,8 @@ interface ModuleNames {
 /**
  * Reads modules lazily and evaluates expressions in them. It holds every module it has read, and a value
  * for each expression, until it is dropped: a caller with many files to judge replaces it as it grows
- * ({@link sourceLoaded}), and a fresh one gives the same answers.
+ * ({@link sourceLoaded}). A fresh one gives the same answers, except that a value inside mutually
+ * recursive helpers can depend on which of them was evaluated first, and so on what this one has read.
  */
 export class PathEvaluator {
   private readonly modules = new Map<string, Module>();
@@ -643,7 +643,7 @@ export class PathEvaluator {
       const path = safePath.join(this.repoRoot, rel);
       const parsed = program.getSourceFile(path);
       if (parsed === undefined && this.scanned.has(rel)) throw new Error(`the parser did not read the scanned file ${rel}`);
-      return new Module(parsed ?? parseSource(rel, readFileSync(path, 'utf8'), true), rel, program);
+      return new Module(parsed ?? ts.createSourceFile(rel, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true), rel, program);
     });
   }
 
@@ -982,9 +982,9 @@ export class PathEvaluator {
   }
 
   /**
-   * Where a name is declared in its own module, seen through a shorthand property. A program merges its
-   * scripts' globals, so another file's declaration of the same name may come with it: never an answer
-   * here, whichever files share the program.
+   * Where a name is declared in its own module, seen through a shorthand property. A global that several
+   * JavaScript files assign a property of (`process.env.X = …`) is one symbol declared in each of them,
+   * so the declaration is looked for in this file, not taken from the first.
    */
   private declarationOf(module: Module, id: ts.Identifier): ts.Declaration | undefined {
     const symbol = ts.isShorthandPropertyAssignment(id.parent) ? module.checker.getShorthandAssignmentValueSymbol(id.parent) : module.checker.getSymbolAtLocation(id);

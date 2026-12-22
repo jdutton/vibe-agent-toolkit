@@ -177,12 +177,13 @@ reason = "Only zod@3.25.76 remains affected (nested zod 4 copies resolve to a pa
 # ESM and the CommonJS builds; the GHSA-42h4-gpjh-8xhf text says the same of cheerio.
 # So DO NOT pin domutils 4 here: it breaks every external link check.
 # Exposure: only `vat resources validate --check-external-urls` (off by default) and
-# callers of ExternalLinkValidator. VAT hands the library `[link](<url>)`, one URL at a
-# time, taken from the operator's own files; no fetched page is parsed. Of the affected
-# functions the extractor reaches find() and, with one root, removeSubsets(). A URL
-# written to carry markup, `)` and then nested tags, does reach them: 20,000 nested tags
-# (60 KB) take 1.8 s and 100,000 (300 KB) about 45 s. So a hostile link in a checked file
-# can slow that run; it cannot change an answer or reach data.
+# callers of ExternalLinkValidator. VAT hands the library `[link](${url})`, one URL at a
+# time, taken from the operator's own files, with no angle brackets round the URL; no
+# fetched page is parsed. A URL holding a `)` or a space ends the link there, and any tags
+# after it are parsed as HTML. So a crafted link DOES reach the slow case of find(): 20,000
+# nested tags (60 KB) take about 2 s and 100,000 (300 KB) about 45 s, all of it in find().
+# removeSubsets() is reached too, but only ever with one root. A hostile link in a checked
+# file can slow that run; it cannot change an answer or reach data.
 # An adopter installing @vibe-agent-toolkit/resources resolves the same domutils 3.2.2,
 # with the same exposure.
 # BLOCKER TO RE-CHECK (rule 4): a cheerio release that takes domutils 4.1 or later, or

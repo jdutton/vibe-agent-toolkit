@@ -50,7 +50,7 @@ import { compareCodeUnits, safePath, toForwardSlashAnyPlatform, appendAll } from
 import picomatch from 'picomatch';
 import ts from 'typescript';
 
-import { judgeScriptWord, scanTestTree, type FileReach, type TestTreeScan } from './built-output-scan.js';
+import { judgeScriptWord, REPOSITORY_LIMITS, scanTestTree, type FileReach, type TestTreeScan } from './built-output-scan.js';
 import { nonDeletedGitListing } from './comment-density.js';
 import { safeExecResult } from './common.js';
 import type { WorkspaceGraph } from './workspace-graph.js';
@@ -399,7 +399,7 @@ function overrideDrift({ generic, overrides }: TierDefinitions): EdgeProblem[] {
  * test-tier overrides that drop the generic definition.
  */
 export function findBuiltOutputEdgeProblems(repoRoot: string, graph: WorkspaceGraph, taskGraph: TurboTaskGraph, files: readonly string[]): EdgeProblem[] {
-  const scan = scanTestTree(repoRoot, graph, files);
+  const scan = scanTestTree(repoRoot, graph, files, REPOSITORY_LIMITS);
   const tests = attributeTestReaches(scan, graph, taskGraph.tasks);
   const scripts = attributeScriptReaches(graph, taskGraph.tasks);
   const problems = [

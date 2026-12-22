@@ -355,26 +355,37 @@ function syntaxFindings({ rel, file, syntaxErrors }: Module): ScanFinding[] {
 }
 
 /**
- * How much source text one evaluator may parse beyond what its first files needed, before the next ones
- * get a fresh one. It decides memory and speed, never an answer: less holds fewer syntax trees at once
- * and parses shared helpers again more often. Counted past the first files because the next ones mostly
- * need the same helpers: a fresh evaluator would only load them again.
+ * How much the scan holds parsed at once. The limits trade memory for speed, not answers, save that a
+ * value inside mutually recursive helpers can depend on the order they are evaluated in.
  */
-const EVALUATOR_SOURCE = 3_000_000;
-/** How many scanned files are parsed together. */
-const FILES_TOGETHER = 50;
+export interface ScanLimits {
+  /** How many scanned files are parsed together. */
+  readonly filesTogether: number;
+  /**
+   * How many characters of source one evaluator may parse beyond what its first files needed, before the
+   * next ones get a fresh one. Counted past the first files because the next ones mostly need the same
+   * helpers: a fresh evaluator would only load them again.
+   */
+  readonly evaluatorSource: number;
+}
 
-/** Each scanned module with the evaluator to judge it by, so the scan's memory does not grow with the repository. */
-function* evaluated(files: readonly string[], fresh: () => PathEvaluator): Generator<{ module: Module; evaluator: PathEvaluator }> {
+/** The limits for a whole repository. */
+export const REPOSITORY_LIMITS: ScanLimits = { filesTogether: 50, evaluatorSource: 3_000_000 };
+
+/**
+ * Each scanned module with the evaluator to judge it by, in the order of `files`. An evaluator is let go
+ * as it passes its limit, so what is held grows with what one batch needs, not with every file scanned.
+ */
+export function* evaluated(files: readonly string[], fresh: () => PathEvaluator, limits: ScanLimits): Generator<{ module: Module; evaluator: PathEvaluator }> {
   let evaluator = fresh();
   let limit = Infinity;
-  for (let start = 0; start < files.length; start += FILES_TOGETHER) {
+  for (let start = 0; start < files.length; start += limits.filesTogether) {
     if (evaluator.sourceLoaded > limit) {
       evaluator = fresh();
       limit = Infinity;
     }
-    for (const module of evaluator.modulesOf(files.slice(start, start + FILES_TOGETHER))) yield { module, evaluator };
-    if (limit === Infinity) limit = evaluator.sourceLoaded + EVALUATOR_SOURCE;
+    for (const module of evaluator.modulesOf(files.slice(start, start + limits.filesTogether))) yield { module, evaluator };
+    if (limit === Infinity) limit = evaluator.sourceLoaded + limits.evaluatorSource;
   }
 }
 
@@ -421,25 +432,26 @@ export function judgeScriptWord(word: string, owner: string | undefined, graph: 
  * @param repoRoot - Absolute repository root the files are relative to
  * @param graph - The workspace: its directories are what a reach can name, its names what a specifier can
  * @param files - Every file of the packages; the scanned ones are picked out, the rest resolve imports
+ * @param limits - How much to hold parsed at once
  */
-export function scanTestTree(repoRoot: string, graph: WorkspaceGraph, files: readonly string[]): TestTreeScan {
+export function scanTestTree(repoRoot: string, graph: WorkspaceGraph, files: readonly string[], limits: ScanLimits): TestTreeScan {
   const workspace = workspaceOf(graph);
   const scanned = files.filter((rel) => isScanned(rel)).sort(compareCodeUnits);
   const index = new ScanIndex(new Set(files), new Set(scanned));
   const fresh = (): PathEvaluator => new PathEvaluator(repoRoot, workspace.names, index);
   const findings: ScanFinding[] = [];
-  // Most files are judged when they are read, and their syntax trees let go. The few that ask who else
-  // calls a function are judged once every file's names are known.
+  // A file is judged when it is read, unless that asks who else calls a function: then it waits until
+  // every file's names are known, and is read again.
   const scans = new Map<string, ModuleScan>();
   const waiting: string[] = [];
-  for (const { module, evaluator } of evaluated(scanned, fresh)) {
+  for (const { module, evaluator } of evaluated(scanned, fresh, limits)) {
     index.add(module);
     appendAll(findings, syntaxFindings(module));
     const scan = scanIfAnswerable(module, evaluator, workspace);
     if (scan === undefined) waiting.push(module.rel);
     else scans.set(module.rel, scan);
   }
-  for (const { module, evaluator } of evaluated(waiting, fresh)) scans.set(module.rel, scanModule(module, evaluator, workspace));
+  for (const { module, evaluator } of evaluated(waiting, fresh, limits)) scans.set(module.rel, scanModule(module, evaluator, workspace));
 
   const reaches: FileReach[] = [];
   const imports = new Map<string, readonly string[]>();
