@@ -7,7 +7,7 @@
  */
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
-import { renderFacetComparison, renderFacetReport, tally, tallyPerRepeat, verdictBlock } from '../../harness/render.js';
+import { renderFacetComparison, renderFacetReport, quantityPerRepeat, tally, tallyPerRepeat, verdictBlock } from '../../harness/render.js';
 
 import type { MemoryComparisonResult } from './compare.js';
 import type { MemoryBody, MemoryCommandStats } from './types.js';
@@ -53,8 +53,8 @@ function rowLines(row: MemoryCommandStats): readonly string[] {
   return [
     `  ${row.name}: ${formatKb(row.medianKb)} median peak RSS ` +
       `(±${formatKb(row.iqrKb)} IQR, ${formatKb(row.minKb)}–${formatKb(row.maxKb)}, ` +
-      `${tally(row.runs)} runs, ${row.cache}, ${tallyPerRepeat(row.processesPerRepeat)} vat processes, ` +
-      `${tallyPerRepeat(row.threadsPerRepeat)} worker threads${exit})`,
+      `${tally(row.runs)} runs, ${row.cache}, ${quantityPerRepeat(row.processesPerRepeat, 'vat process', 'vat processes')}, ` +
+      `${quantityPerRepeat(row.threadsPerRepeat, 'worker thread', 'worker threads')}${exit})`,
   ];
 }
 
@@ -85,9 +85,9 @@ function diffLines(diff: MemoryComparisonResult['commands'][number]): readonly s
     const { before, after, ratio } = verdict.peak;
     const factor = ratio === null ? '' : ` (×${ratio.toFixed(2)})`;
     const { before: was, after: now } = verdict.processes;
-    const processes = was === now ? `${tally(now)} vat processes` : `vat processes ${tally(was)} -> ${tally(now)}`;
+    const processes = was === now ? quantityPerRepeat([now], 'vat process', 'vat processes') : `vat processes ${tally(was)} -> ${tally(now)}`;
     const [had, has] = [tallyPerRepeat(verdict.threads.before), tallyPerRepeat(verdict.threads.after)];
-    const threads = had === has ? `${has} worker threads` : `worker threads ${had} -> ${has}`;
+    const threads = had === has ? quantityPerRepeat(verdict.threads.after, 'worker thread', 'worker threads') : `worker threads ${had} -> ${has}`;
     return `median peak RSS ${formatKb(before)} -> ${formatKb(after)}${factor}, ${processes}, ${threads}`;
   };
   return verdictBlock(diff.name, verdict, totals, () => (diff.caveat === null ? [] : [`      note: ${diff.caveat}.`]));

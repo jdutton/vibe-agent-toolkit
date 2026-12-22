@@ -139,6 +139,7 @@ describe('renderIoReport — aggregates that must never be hidden', () => {
 
   it('shows how many worker threads each compared repeat started', () => {
     expect(render({ threadsPerRepeat: [1, 4] })).toContain('2 processes, 1/4 worker threads');
+    expect(render({ threadsPerRepeat: [1, 1] })).toMatch(/1 worker thread$/m);
   });
 
   it('CONTROL: a healthy two-process run carries no propagation warning', () => {

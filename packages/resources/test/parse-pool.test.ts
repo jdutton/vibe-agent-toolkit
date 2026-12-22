@@ -525,7 +525,7 @@ function failingWith(failure: string): string {
     READY_LINE,
     "parentPort.on('message', (request) => {",
     "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-    `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: ${failure} });`,
+    `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: ${failure}, ranMs: null });`,
     '});',
   ].join('\n');
 }
@@ -536,7 +536,7 @@ const ECHOES_COUNT_POLICY = [
   READY_LINE,
   "parentPort.on('message', (request) => {",
   "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-  `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { message: String(workerData.forbiddenCount) } });`,
+  `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { message: String(workerData.forbiddenCount) }, ranMs: null });`,
   '});',
 ].join('\n');
 
@@ -584,7 +584,7 @@ describe('a parse thread hands back its io', () => {
       `parentPort.postMessage(${ready});`,
       "parentPort.on('message', (request) => {",
       "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'accepted' } });`,
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'accepted' }, ranMs: null });`,
       '});',
     ].join('\n'));
 
@@ -600,7 +600,7 @@ describe('a parse thread hands back its io', () => {
       `parentPort.postMessage({ io: ${workerIoText({ 'io.fs.reads': 2 })}, ready: true, collector: true });`,
       "parentPort.on('message', (request) => {",
       "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      `  parentPort.postMessage({ io: ${workerIoText({ 'io.fs.reads': 3 })}, id: request.id, failure: { name: 'Error', message: 'answered' } });`,
+      `  parentPort.postMessage({ io: ${workerIoText({ 'io.fs.reads': 3 })}, id: request.id, failure: { name: 'Error', message: 'answered' }, ranMs: null });`,
       '});',
     ].join('\n'));
     const before = readWorkCounters()['io.fs.reads'];
@@ -989,7 +989,7 @@ describe('a parent late to its own deadline', () => {
       `  ${READY_LINE}`,
       "  parentPort.on('message', (request) => {",
       "    if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      `    parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded answer' } });`,
+      `    parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded answer' }, ranMs: null });`,
       '  });',
       '} else {',
       `  ${READY_LINE}`,
@@ -2193,7 +2193,7 @@ describe('the clocks and the breaker', () => {
       `if (request.settleHeap) parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, reuseCheck: { usedBytes: 0, collectMs: null, checkMs: 0, retire: false } });`,
       "const fs = process.getBuiltinModule('node:fs');",
       "const fail = new URL('./fail', import.meta.url);",
-      `if (fs.existsSync(fail)) { fs.rmSync(fail); parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded parser load failure' } }); return; }`,
+      `if (fs.existsSync(fail)) { fs.rmSync(fail); parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded parser load failure' }, ranMs: null }); return; }`,
       "fs.writeFileSync(new URL('./html', import.meta.url), '');",
     ]));
     const marker = (name: string): string => safePath.join(safePath.resolve(entry, '..'), name);
@@ -2294,10 +2294,10 @@ const STATED_LOAD_MS = 100;
 
 /**
  * A seeded worker whose real worker parses, and which states what each document cost: the number
- * its content carries after `cost=`, in ms. So a pool's price follows the fixture, never how fast
- * this machine is.
+ * its content carries after `cost=`, in ms, and after `load=` what loading its parser took. So a
+ * pool's price follows the fixture, never how fast this machine is.
  *
- * @param loadMs - The load it states, or `null` to leave what the real worker measured
+ * @param loadMs - The load stated where the content names none, or `null` to leave what the real worker measured
  * @returns The entry's source
  */
 function statedCosts(loadMs: number | null = STATED_LOAD_MS): string {
@@ -2306,12 +2306,13 @@ function statedCosts(loadMs: number | null = STATED_LOAD_MS): string {
     'const stated = new Map();',
     'const post = parentPort.postMessage.bind(parentPort);',
     'parentPort.postMessage = (message) => {',
-    ...(loadMs === null ? [] : [`  if (message?.loadMs !== undefined) return post({ ...message, loadMs: ${String(loadMs)} });`]),
-    '  return post(message?.ranMs === undefined ? message : { ...message, ranMs: stated.get(message.id) });',
+    ...(loadMs === null ? [] : [`  if (message?.loadMs !== undefined) return post({ ...message, loadMs: stated.get(message.id)?.loadMs ?? ${String(loadMs)} });`]),
+    '  return post(message?.ranMs === undefined ? message : { ...message, ranMs: stated.get(message.id)?.ranMs });',
     '};',
     'const on = parentPort.on.bind(parentPort);',
     "parentPort.on = (event, listener) => on(event, event === 'message' ? (request) => {",
-    String.raw`stated.set(request.id, Number(/cost=(\d+)/.exec(request.content ?? '')?.[1]));`,
+    String.raw`const figure = (name) => { const text = new RegExp(name + '=(\\d+)').exec(request.content ?? '')?.[1]; return text === undefined ? undefined : Number(text); };`,
+    "stated.set(request.id, { ranMs: figure('cost'), loadMs: figure('load') });",
     '  return listener(request);',
     '} : listener);',
     `await import(${JSON.stringify(BUILT_WORKER)});`,
@@ -2361,6 +2362,33 @@ describe('ParsePool.affordableWidth', () => {
     expect(widthForMore(pool, 1)).toBe(2);
   });
 
+  it('prices a document its parser threw over: the time it took is spent all the same', async () => {
+    await seedWorkerEntry(intercepting(contentStartsWith('# THROWS'), [
+      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: ${String(STATED_LOAD_MS)} });`,
+      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded throw' }, ranMs: 300 });`,
+    ]));
+    stubParkingMachine();
+    const pool = trackedPool(2);
+
+    expect(await outcomeOf(pool, '# THROWS\n')).toMatchObject({ message: 'seeded throw' });
+
+    expect(widthForMore(pool, 1)).toBe(2);
+  });
+
+  it("takes a load only from the parser just loaded, never again from the thread's earlier ones", async () => {
+    const pool = await twoStatedThreads();
+    expect(await outcomeOf(pool, '# load=100 cost=300\n')).toBe('answered');
+    // Together, so the second goes to a new thread: the first thread has loaded this parser already.
+    expect(await Promise.all([outcomeOf(pool, '# cost=300\n'), outcomeOf(pool, '# load=1000 cost=300\n')])).toStrictEqual(['answered', 'answered']);
+    expect(widthForMore(pool, 1)).toBe(1);
+
+    // The first idle thread takes it, the one whose markdown parser loaded in 100 ms.
+    const html = '<p>load=100 cost=300</p>';
+    await pool.parse('html', html, Buffer.byteLength(html));
+
+    expect(widthForMore(pool, 1)).toBe(1);
+  });
+
   it('never answers less than the width already reached', async () => {
     const pool = await twoStatedThreads();
     expect(await outcomeOf(pool, '# cost=1\n')).toBe('answered');
@@ -2406,6 +2434,30 @@ describe('ParsePool.affordableWidth', () => {
 
     expect(__parkedParseWorkerCountForTest()).toBe(0);
     expect(widthForMore(pool, 1)).toBe(1);
+  });
+});
+
+describe('a reply whose timing is unusable', () => {
+  it.each([
+    { figure: 'ranMs', value: 'undefined' },
+    { figure: 'loadMs', value: 'undefined' },
+    { figure: 'ranMs', value: 'NaN' },
+    { figure: 'loadMs', value: '-1' },
+    { figure: 'loadMs', value: 'null' },
+  ])('fails every job as a broken install when $figure is $value', async ({ figure, value }) => {
+    // Priced, it would make the pool's width NaN, and a run waits forever on a width of no number.
+    await seedWorkerEntry([
+      "import { parentPort } from 'node:worker_threads';",
+      'const post = parentPort.postMessage.bind(parentPort);',
+      `parentPort.postMessage = (message) => post('${figure}' in message ? { ...message, ${figure}: ${value} } : message);`,
+      `await import(${JSON.stringify(BUILT_WORKER)});`,
+    ].join('\n'));
+    const pool = trackedPool(1);
+
+    const outcomes = await Promise.all([outcomeOf(pool, '# a\n'), outcomeOf(pool, '# b\n')]);
+
+    expect(outcomes.map((outcome) => verdictOf(outcome))).toStrictEqual(['unavailable', 'unavailable']);
+    expect(String(outcomes[0])).toContain(figure);
   });
 });
 

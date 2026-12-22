@@ -146,6 +146,13 @@ describe('compareMemory', () => {
     expect(verdict.threads).toEqual({ before: [1, 1, 1], after: [1, 4, 4] });
   });
 
+  it('qualifies a CHANGED peak whose worker threads differ', () => {
+    const [diff] = compared(row(GIB_KB), row(2 * GIB_KB, { threadsPerRepeat: [4, 4, 4] })).commands;
+
+    expect(diff?.verdict.kind).toBe('changed');
+    expect(diff?.caveat).toContain('VAT_PARSE_POOL_SIZE=1');
+  });
+
   it('calls a different process count CHANGED across instrument kinds too, with no caveat', () => {
     // An npx arm runs the installed cli's `dist/bin.js` straight, as a tree arm does: the counts mean one thing.
     const npx = makeReportAt({ instrument: { version: '0.1.43', commit: null, dirty: null, closure: 'c'.repeat(64) } });
@@ -218,7 +225,7 @@ describe('the memory renderers', () => {
     const text = renderMemoryReport(reportWith(row(GIB_KB, { processesPerRepeat: [2, 2, 2] })));
 
     expect(text).toContain('build: 1.00 GiB median peak RSS');
-    expect(text).toContain('2 vat processes, 1 worker threads)');
+    expect(text).toContain('2 vat processes, 1 worker thread)');
     expect(text).toContain('worker threads INCLUDED');
     expect(text).toContain('the parent\'s memory EXCLUDED');
   });
@@ -233,7 +240,7 @@ describe('the memory renderers', () => {
   it('prints both peaks and the factor on a changed comparison', () => {
     const text = renderMemoryComparison(compared(row(GIB_KB), row(5.4 * GIB_KB)));
 
-    expect(text).toContain('build: CHANGED — median peak RSS 1.00 GiB -> 5.40 GiB (×5.40), 1 vat processes');
+    expect(text).toContain('build: CHANGED — median peak RSS 1.00 GiB -> 5.40 GiB (×5.40), 1 vat process, 1 worker thread');
   });
 
   it('says which side ran out of heap, and the other side\'s peak, never a ratio', () => {
@@ -245,7 +252,7 @@ describe('the memory renderers', () => {
   it('prints both sides\' worker threads beside the peaks when they differ', () => {
     const text = renderMemoryComparison(compared(row(GIB_KB), row(5.4 * GIB_KB, { threadsPerRepeat: [1, 4, 4] })));
 
-    expect(text).toContain('1 vat processes, worker threads 1 -> 1/4');
+    expect(text).toMatch(/1 vat process, worker threads 1 -> 1\/4\n {6}note: .*VAT_PARSE_POOL_SIZE=1/);
   });
 
   it('prints a moved process count on the comparison', () => {

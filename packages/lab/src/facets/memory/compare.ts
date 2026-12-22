@@ -78,6 +78,7 @@ export type CompareMemoryOptions = DecideComparisonOptions;
 const MEMORY_CONTRACT = {
   facet: MEMORY_FACET,
   schema: MemoryBodySchema,
+  threads: { perRepeat: (row: MemoryCommandStats) => row.threadsPerRepeat },
 } as const;
 
 /**

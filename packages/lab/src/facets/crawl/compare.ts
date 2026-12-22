@@ -55,6 +55,7 @@ import {
 const CRAWL_CONTRACT = {
   facet: CRAWL_FACET,
   schema: CrawlBodySchema,
+  threads: { notCounted: 'the crawl dump is one per process and says nothing of its threads' },
 } as const;
 
 /** A before/after pair of counts. Named here so a consumer needs one import. */

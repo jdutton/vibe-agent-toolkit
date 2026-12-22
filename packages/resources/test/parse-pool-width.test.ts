@@ -61,7 +61,7 @@ describe('affordableWidth', () => {
     expect(widthFor(116, 3)).toBe(4);
   });
 
-  it('goes up several threads at once when the work left pays for each of them', () => {
+  it('goes up several threads at once when the work left pays for the whole step', () => {
     expect(widthFor(80, 2)).toBe(4);
   });
 

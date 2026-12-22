@@ -154,6 +154,18 @@ export function tallyPerRepeat(counts: readonly number[]): string {
 }
 
 /**
+ * {@link tallyPerRepeat} with its noun, singular only when every repeat counted one.
+ *
+ * @param counts - One count per repeat
+ * @param singular - The singular noun
+ * @param plural - The plural noun
+ * @returns `1 worker thread`, or `1/4 worker threads`
+ */
+export function quantityPerRepeat(counts: readonly number[], singular: string, plural: string): string {
+  return `${tallyPerRepeat(counts)} ${counts.every((count) => count === 1) ? singular : plural}`;
+}
+
+/**
  * Name a subject version for a header.
  *
  * @param version - Axis B

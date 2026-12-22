@@ -54,13 +54,21 @@ machine's memory, moves a peak — and `os.availableParallelism()`, which caps v
 thread with its own heap) are refused, naming both. The host's total memory is recorded too.
 
 Within that cap vat chooses how many parse threads to start from how long the run's own parses took, so
-two repeats of one command on one host can start different numbers. Every `memory` row records how many
-its peak process started in each repeat, and a comparison prints both sides' beside the peaks; the
-verdict is on the peak. Every `io` row records them too, and there a difference, between the two sides
-or between one side's repeats, leaves the delta without a warrant, because each thread loads its own
-modules. A capture leaves the choice to vat, so it measures a real run;
-`--env VAT_PARSE_POOL_SIZE=1` on both sides pins it when the counts must match exactly. One is the
-width to pin: vat may terminate the threads of a wider pool, and a terminated thread can leave no dump.
+two repeats of one command on one host can start different numbers. A thread moves wall, CPU, memory
+and io, so every `memory`, `perf`, `io` and `parse` row records the count for each repeat: `memory` the
+threads its peak process started, `perf` and `io` those all its vat processes started, `parse` those
+that reported (a terminated thread does not). When the counts differ, between the two sides or between
+one side's repeats, a `memory`, `perf` or `parse` comparison keeps its verdict and prints one shared
+note with both counts, in `compare` and in `ab`; an `io` delta is left without a warrant for the same
+reason, because each thread loads its own modules. A `crawl` row counts no threads, so its
+milliseconds carry no such note. A comparator built on the shared `compareCommandRows`, which every
+facet's is but `io`'s and `verdict`'s (findings are the same at any number of threads), does not
+compile until it says where its count is or why it has none (`ThreadStatement` in
+`src/harness/facet-compare.ts`).
+
+A capture leaves the choice to vat, so it measures a real run; `--env VAT_PARSE_POOL_SIZE=1` on both
+sides pins it when the counts must match exactly. One is the width to pin: vat may terminate the
+threads of a wider pool, and a terminated thread can leave no dump.
 
 A repeat that leaves no vat peak — killed, out of heap, or no process with a vat main script —
 fails the row; it is never read as a small number. A row any of whose runs vat says a parse failed in
@@ -180,6 +188,7 @@ carries, each as a median with min, max and IQR over the repeats:
 - **Total CPU** (`cpuMs`): user plus system, summed over every vat process, one record per process.
   Wall is never summed. `null` means no vat process wrote a record; unknown is not zero.
 - **Processes** (`processes`): each repeat's records, so a reader can see lifetimes overlap.
+- **Worker threads** (`threadsPerRepeat`): how many each repeat's vat processes started.
 
 **Report `checksOverlapped` before any wall figure.** When `VAT_VALIDATE_DEBUG_FACTS` names a
 directory, `vat validate` writes its mode there, and the lab records it per row: `checksOverlapped` is

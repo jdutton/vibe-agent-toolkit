@@ -62,6 +62,8 @@ export const PerfProcessDumpSchema = z
     endMs: z.number().nonnegative(),
     userCpuUs: z.number().nonnegative(),
     systemCpuUs: z.number().nonnegative(),
+    /** Worker threads this process started, one that has since ended included. */
+    threads: z.number().int().nonnegative(),
     /** Every `Surface:` banner this process wrote to stderr, in order; empty for a process that wrote none. */
     banners: z.array(z.object({ name: z.string().min(1), atMs: z.number().nonnegative() }).strict()),
   })
@@ -195,6 +197,12 @@ export interface PerfCommandStats {
    */
   readonly processes: readonly (readonly PerfProcessDump[])[];
   /**
+   * How many worker threads each repeat's vat processes started, in repeat order. Vat chooses the
+   * number as it runs, so two repeats can differ, and wall and CPU move with it. Empty when
+   * `cpuMs` is `null`.
+   */
+  readonly threadsPerRepeat: readonly number[];
+  /**
    * Whether `vat validate` overlapped its checks child, as the build's own
    * debug-facts dump says, and `null` when no repeat wrote one: a build that
    * predates the dump says nothing, which is not "did not overlap". Repeats that
@@ -246,6 +254,7 @@ export const PerfBodySchema = z
           surfaces: z.record(z.string(), PerfStatsSchema),
           cpuMs: PerfStatsSchema.nullable(),
           processes: z.array(z.array(PerfProcessDumpSchema)),
+          threadsPerRepeat: z.array(z.number().int().nonnegative()),
           checksOverlapped: z.union([z.literal(0), z.literal(1)]).nullable(),
           gateDeclinedBy: GateDeclinedBySchema.nullable(),
         })

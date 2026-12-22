@@ -5,7 +5,8 @@
  * measures main and any later build without their cooperation. Per vat process
  * it writes one JSON record at exit: pid, parent pid, start and end (epoch
  * milliseconds, one clock for every process), `process.resourceUsage()` user and
- * system CPU in microseconds, and when each `Surface:` banner reached stderr.
+ * system CPU in microseconds, how many worker threads it started, and when each
+ * `Surface:` banner reached stderr.
  *
  * ## What it touches
  *
@@ -110,10 +111,11 @@ function observeStderr(banners: Banner[]): void {
  * This process's record, read now.
  *
  * @param startMs - When this process started
+ * @param threads - The worker threads it started
  * @param banners - The banners it wrote
  * @returns The record, in the shape `PerfProcessDumpSchema` reads
  */
-function recordNow(startMs: number, banners: readonly Banner[]): unknown {
+function recordNow(startMs: number, threads: number, banners: readonly Banner[]): unknown {
   const usage = process.resourceUsage();
   return {
     pid: process.pid,
@@ -122,6 +124,7 @@ function recordNow(startMs: number, banners: readonly Banner[]): unknown {
     endMs: nowMs(),
     userCpuUs: usage.userCPUTime,
     systemCpuUs: usage.systemCPUTime,
+    threads,
     banners,
   };
 }
@@ -136,8 +139,13 @@ if (
   const startMs = performance.timeOrigin;
   const banners: Banner[] = [];
   observeStderr(banners);
+  // One addition per thread started, and nothing else in the run: a thread's own work is untouched.
+  let threads = 0;
+  process.on('worker', () => {
+    threads += 1;
+  });
   process.once('exit', () => {
-    vatProcess.writeProbeRecord(PROBE_NAME, configuredLogDir, 'perf', () => recordNow(startMs, banners));
+    vatProcess.writeProbeRecord(PROBE_NAME, configuredLogDir, 'perf', () => recordNow(startMs, threads, banners));
   });
 }
 

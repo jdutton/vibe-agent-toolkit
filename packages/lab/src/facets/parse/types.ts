@@ -272,6 +272,8 @@ export interface ParseCommandStats {
    * pool's width is the tell.
    */
   readonly workerThreads: number;
+  /** {@link ParseCommandStats.workerThreads} for every repeat, in repeat order; empty on a failed row. */
+  readonly threadsPerRepeat: readonly number[];
   /** Documents that reached a parser, across every kind. */
   readonly documents: number;
   /** Their total size in bytes, so `ms/byte` is available as well as `ms/document`. */
@@ -410,6 +412,7 @@ export const ParseBodySchema = z
           processes: z.number().int().nonnegative(),
           mainThreads: z.number().int().nonnegative(),
           workerThreads: z.number().int().nonnegative(),
+          threadsPerRepeat: z.array(z.number().int().nonnegative()),
           tier: z.array(
             z
               .object({

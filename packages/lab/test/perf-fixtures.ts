@@ -9,10 +9,11 @@
 import type { PerfCommandStats } from '../src/facets/perf/types.js';
 
 /** The probe-derived fields of a row for which no probe record and no debug facts exist. */
-export const NO_PROBE_DATA: Pick<PerfCommandStats, 'surfaces' | 'cpuMs' | 'processes' | 'checksOverlapped' | 'gateDeclinedBy'> = {
+export const NO_PROBE_DATA: Pick<PerfCommandStats, 'surfaces' | 'cpuMs' | 'processes' | 'threadsPerRepeat' | 'checksOverlapped' | 'gateDeclinedBy'> = {
   surfaces: {},
   cpuMs: null,
   processes: [],
+  threadsPerRepeat: [],
   checksOverlapped: null,
   gateDeclinedBy: null,
 };

@@ -207,6 +207,7 @@ export function parseCommand(over: Partial<ParseCommandStats> = {}): ParseComman
     // No pool ran, so every tier cost was paid on the thread that was doing the
     // parsing anyway.
     workerThreads: 0,
+    threadsPerRepeat: [0, 0, 0],
     kinds,
     // Empty by default. The tier is a real but OPTIONAL part of a row — a build
     // with no pool charges only the cache rows, and a build with no tier seam at

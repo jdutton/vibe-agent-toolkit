@@ -332,50 +332,35 @@ describe('compareParse — what qualifies a comparison', () => {
     // Not a refusal: a corpus that grew is exactly what a reader may be looking
     // for. But a pass that got slower per run may be unchanged per document, and
     // silence there reads as comparability.
-    const verdict = onlyVerdict(
-      compareOneParseCommand(
-        parseCommand(),
-        parseCommand({ kinds: withMarkdown({ documents: DOCUMENTS + 200 }) }),
-      ),
+    const result = compareOneParseCommand(
+      parseCommand(),
+      parseCommand({ kinds: withMarkdown({ documents: DOCUMENTS + 200 }) }),
     );
+    const verdict = onlyVerdict(result);
     if (verdict.kind !== 'changed' && verdict.kind !== 'unchanged') {
       throw new Error(`expected a comparison, got ${verdict.kind}`);
     }
-    expect(verdict.movement.caveat).toMatch(/different numbers of documents/);
+    expect(result.commands[0]?.caveat).toMatch(/different numbers of documents/);
     expect(verdict.movement.documents.delta).toBe(200);
   });
 
-  it('has no caveat when the corpora match', () => {
-    const verdict = onlyVerdict(compareOneParseCommand(parseCommand(), parseCommand()));
-    if (verdict.kind !== 'unchanged') throw new Error('expected no change');
-    expect(verdict.movement.caveat).toBeNull();
-  });
-
-  it('carries a caveat when one side ran more parse worker threads than the other', () => {
-    // The A/B this facet is pointed at: parse pool ON against parse pool OFF.
+  it.each([
+    { what: 'one side ran more parse workers than the other', threadsPerRepeat: [8, 8, 8] },
+    { what: "one side's repeats ran different numbers, though the reported one matches", threadsPerRepeat: [0, 0, 8] },
+  ])('carries a caveat when $what', ({ threadsPerRepeat }) => {
     // Every millisecond on the row is summed across the threads that reported
-    // it, so the wider arm sums N threads' concurrent wall time into the same
-    // figure and the two totals are not a like-for-like duration. Not a refusal:
-    // the per-pass shape is exactly what a reader wants from such a pair.
-    const verdict = onlyVerdict(
-      compareOneParseCommand(parseCommand(), parseCommand({ workerThreads: 8, processes: 1 })),
-    );
-    if (verdict.kind !== 'changed' && verdict.kind !== 'unchanged') {
-      throw new Error(`expected a comparison, got ${verdict.kind}`);
-    }
-    expect(verdict.movement.caveat).toMatch(/parse worker THREADS/);
-    expect(verdict.movement.caveat).toMatch(/0 vs 8/);
+    // it, so the wider run sums more concurrent wall time into the same figure.
+    // Not a refusal: the per-pass shape is what a reader wants from such a pair.
+    const result = compareOneParseCommand(parseCommand(), parseCommand({ threadsPerRepeat }));
+
+    expect(result.commands[0]?.caveat).toMatch(/worker threads .*VAT_PARSE_POOL_SIZE=1/);
   });
 
-  it('hoists that caveat onto the command row, where a facet-agnostic reader can find it', () => {
-    // Buried in the verdict's movement, the caveat is reachable only by a reader
-    // that knows this facet's verdict shape — which is how `compare` warned
-    // about a summed total while `ab`, given the identical pair, said nothing.
-    const result = compareOneParseCommand(
-      parseCommand(),
-      parseCommand({ workerThreads: 8, processes: 1 }),
-    );
-    expect(result.commands[0]?.caveat).toMatch(/parse worker THREADS/);
+  it('joins both caveats when the corpora and the threads differ', () => {
+    const wider = parseCommand({ kinds: withMarkdown({ documents: DOCUMENTS + 200 }), threadsPerRepeat: [8, 8, 8] });
+    const result = compareOneParseCommand(parseCommand(), wider);
+
+    expect(result.commands[0]?.caveat).toMatch(/different numbers of documents.*; and .*worker threads/);
   });
 
   it('leaves the row’s caveat null when nothing qualifies the numbers', () => {

@@ -199,8 +199,11 @@ function fromTheBytes<T>(run: () => T): T {
 /** The parser modules this thread has told the parent are loaded. */
 const announcedKinds = new Set<ParserModuleKind>();
 
-/** What starting this thread took: its boot, and the module graph above. */
-const startMs = performance.timeOrigin + performance.now() - (workerData as ParseWorkerData).startedAt;
+/**
+ * What starting this thread took: its boot, and the module graph above. Never less than nothing: the
+ * two threads' clocks are each anchored to the machine's time, which can be set back between them.
+ */
+const startMs = Math.max(0, performance.timeOrigin + performance.now() - (workerData as ParseWorkerData).startedAt);
 
 /** When the job in hand started, and when its parser had loaded, by this thread's clock. One job runs at a time. */
 let jobClock: { readonly startedAt: number; loadedAt: number | null } = { startedAt: 0, loadedAt: null };

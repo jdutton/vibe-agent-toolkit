@@ -1280,16 +1280,35 @@ class WorkerParsePool implements ParsePool {
   }
 
   /**
-   * Take what a thread's parsers took to load as what one more thread would cost. An adopted thread
-   * brings its own, having told the pool it came from.
+   * Take what an adopted thread's parsers took to load, which it told the pool it came from, as what
+   * one more thread would cost. Only where this pool has no figure: any it has is newer.
    *
-   * @param poolWorker - A thread adopted, or one that has just loaded a parser
+   * @param parsersLoaded - What each parser took to load on the thread
    */
-  #observeLoads({ parsersLoaded }: PoolWorker): void {
+  #seedLoads(parsersLoaded: ReadonlyMap<ParserModuleKind, number>): void {
     for (const kind of DOCUMENT_PARSER_KINDS) {
-      const loadMs = parsersLoaded.get(kind);
-      if (loadMs !== undefined) this.#costs[kind].loadMs = loadMs;
+      const cost = this.#costs[kind];
+      if (cost.loadMs === 0) cost.loadMs = parsersLoaded.get(kind) ?? 0;
     }
+  }
+
+  /**
+   * Whether a reply states a time the pool can price with. One that does not came from another
+   * build's worker, so the install is judged broken and every job fails with that. Priced instead,
+   * it would make the pool's width no number at all, and a run would wait on it for ever.
+   *
+   * @param poolWorker - The thread that posted it
+   * @param figure - The reply's field, for the error
+   * @param ms - What it holds
+   * @returns Whether it is a duration
+   */
+  #statesTime(poolWorker: PoolWorker, figure: 'loadMs' | 'ranMs', ms: unknown): boolean {
+    if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) return true;
+    this.#unavailable ??= this.#brokenInstall(poolWorker, new Error(
+      `a parse worker's reply gives ${String(ms)} as its ${figure}, where this build's worker gives a time in ms`,
+    ));
+    this.#failAll(this.#unavailable);
+    return false;
   }
 
   /**
@@ -1946,7 +1965,7 @@ class WorkerParsePool implements ParsePool {
     };
 
     this.#workers.push(poolWorker);
-    this.#observeLoads(poolWorker);
+    this.#seedLoads(poolWorker.parsersLoaded);
     return poolWorker;
   }
 
@@ -2011,10 +2030,21 @@ class WorkerParsePool implements ParsePool {
       return;
     }
 
+    this.#answered(poolWorker, response);
+  }
+
+  /**
+   * A thread answered a job.
+   *
+   * @param poolWorker - The thread
+   * @param response - What it posted
+   */
+  #answered(poolWorker: PoolWorker, response: Extract<ParseWorkerResponse, { ranMs: number | null }>): void {
     // An answer is credited only to the job it was posted for. Any other id answers nothing this
     // thread holds, so it settles nothing, frees nothing and says nothing about the install.
     const job = poolWorker.job;
     if (job?.request.id !== response.id) return;
+    if (response.ranMs !== null && !this.#statesTime(poolWorker, 'ranMs', response.ranMs)) return;
 
     // An answer: whatever killed the threads before it was not the install. One that is not a
     // failure also shows its parser ran, so a run of load stops waiting for that parser is over; a
@@ -2041,13 +2071,16 @@ class WorkerParsePool implements ParsePool {
    * @param loaded - What it posted
    */
   #parserLoaded(poolWorker: PoolWorker, loaded: ParseWorkerParserLoaded): void {
+    if (!this.#statesTime(poolWorker, 'loadMs', loaded.loadMs)) return;
     // That parser loads on this install, whichever thread says so — a retired one too (one stopped
     // at its load clock, whose `parserLoaded` was still queued): it was slow, and the install is
     // sound, so a run of stops waiting for that parser is over. That is load evidence only: a
     // retired thread is never credited with an answer.
     this.#loadStopRuns.delete(loaded.parserLoaded);
     poolWorker.parsersLoaded.set(loaded.parserLoaded, loaded.loadMs);
-    this.#observeLoads(poolWorker);
+    // Only the parser just loaded: what this thread's others took is older than what another thread said since.
+    const documentKind = DOCUMENT_PARSER_KINDS.find((kind) => kind === loaded.parserLoaded);
+    if (documentKind !== undefined) this.#costs[documentKind].loadMs = loaded.loadMs;
     const held = poolWorker.job;
     // The document's own clock starts now, for the job the parser loaded for: see JobClock. A
     // thread the pool is done with holds no job, so nothing it says arms a clock.

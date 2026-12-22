@@ -34,7 +34,7 @@
  *
  * Two sides that parsed **different numbers of documents** are still compared —
  * a corpus that grew is exactly what a reader may be trying to see — but the
- * movement carries a caveat saying so, because a pass that got slower per run
+ * row carries a caveat saying so, because a pass that got slower per run
  * may be unchanged per document.
  *
  * The same is true of two sides measured at different **thread widths**: the
@@ -68,6 +68,7 @@ import {
 const PARSE_CONTRACT = {
   facet: PARSE_FACET,
   schema: ParseBodySchema,
+  threads: { perRepeat: (row: ParseCommandStats) => row.threadsPerRepeat },
 } as const;
 
 /** A before/after pair of counts. Named here so a consumer needs one import. */
@@ -114,8 +115,6 @@ export interface ParseMovement {
    * {@link tierRows}.
    */
   readonly tier: readonly ParsePassMovement[];
-  /** What qualifies these numbers, or `null` when nothing does. */
-  readonly caveat: string | null;
 }
 
 /** What happened to one command between two reports. */
@@ -273,54 +272,6 @@ function corpusCaveat(documents: ParseCountDelta): string | null {
 }
 
 /**
- * Say when the two sides were measured at different THREAD widths, or `null`.
- *
- * Every millisecond on a row is summed across the threads that reported it. So
- * an arm running N parse workers sums N threads' CONCURRENT wall time into the
- * same figure while an arm running none sums one thread's — and the two totals
- * are not a like-for-like duration, in the direction that makes the threaded arm
- * look catastrophically slower.
- *
- * That is not hypothetical: the pool-on/pool-off A/B this facet was pointed at
- * is exactly this pair, and reading its summed figures as durations is how the
- * pool came to ship disabled. A caveat rather than a refusal, because the
- * per-pass shape and the per-document figures are precisely what a reader wants
- * from such a pair — it is the totals that need the warning.
- *
- * @param before - The baseline row
- * @param after - The compared row
- * @returns The caveat, or `null`
- */
-function threadWidthCaveat(before: ParseCommandStats, after: ParseCommandStats): string | null {
-  if (before.workerThreads === after.workerThreads) return null;
-  return (
-    `the two sides ran a different number of parse worker THREADS ` +
-    `(${String(before.workerThreads)} vs ${String(after.workerThreads)}) — every millisecond ` +
-    'here is summed across them, so the wider side sums more concurrent threads into the same ' +
-    'figure and the totals are not a like-for-like duration'
-  );
-}
-
-/**
- * Say what qualifies a movement, or `null` when nothing does.
- *
- * @param documents - The document-count movement
- * @param before - The baseline row
- * @param after - The compared row
- * @returns Every caveat that applies, joined, or `null`
- */
-function movementCaveat(
-  documents: ParseCountDelta,
-  before: ParseCommandStats,
-  after: ParseCommandStats,
-): string | null {
-  const caveats = [corpusCaveat(documents), threadWidthCaveat(before, after)].filter(
-    (caveat): caveat is string => caveat !== null,
-  );
-  return caveats.length === 0 ? null : caveats.join('; and ');
-}
-
-/**
  * Everything that moved between two rows of one command.
  *
  * @param before - The baseline row
@@ -333,16 +284,14 @@ function buildMovement(
   after: ParseCommandStats,
   options: CompareParseOptions,
 ): ParseMovement {
-  const documents = countDelta(before.documents, after.documents);
   return {
-    documents,
+    documents: countDelta(before.documents, after.documents),
     cacheHits: countDelta(before.cacheHits, after.cacheHits),
     cacheMisses: countDelta(before.cacheMisses, after.cacheMisses),
     total: msDelta(before.totalMs, after.totalMs, options),
     unattributedMs: msDelta(before.unattributedMs, after.unattributedMs, options),
     passes: labelledMovements(passRows(before), passRows(after), options),
     tier: labelledMovements(tierRows(before), tierRows(after), options),
-    caveat: movementCaveat(documents, before, after),
   };
 }
 
@@ -448,9 +397,6 @@ export function compareParse(
     PARSE_CONTRACT,
     options,
     (left, right) => verdictFor(left, right, options),
-    // Hoisted out of the movement so a facet-agnostic consumer can read it. An
-    // `unmeasurable` verdict has no movement and nothing to qualify: its reason
-    // already says why there are no numbers.
-    (verdict) => ('movement' in verdict ? verdict.movement.caveat : null),
+    (verdict) => ('movement' in verdict ? corpusCaveat(verdict.movement.documents) : null),
   );
 }

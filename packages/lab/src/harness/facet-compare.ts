@@ -26,6 +26,7 @@ import { refuseDifferentFacets, type ReportEnvelope } from '../envelope/envelope
 
 import { bothSides, pairByKey, type Pairing } from './diff.js';
 import { type describeIssues, recaptureRefusal } from './dumps.js';
+import { tallyPerRepeat } from './render.js';
 
 // One door for a facet's comparator. The subtraction primitives and the
 // two-sided caveat helper live in their own modules — they are useful without a
@@ -191,12 +192,14 @@ export interface CommandDiff<TRow, TVerdict> {
  *
  * @param pair - The command as it appears on each side
  * @param verdictFor - The facet's verdict, called only when both sides exist
- * @param caveatOf - What qualifies the facet's verdict; omitted when nothing can
+ * @param threads - See {@link ThreadStatement}
+ * @param caveatOf - What else qualifies the facet's verdict; omitted when nothing can
  * @returns The row
  */
-export function diffPairedCommand<TRow, TVerdict>(
+export function diffPairedCommand<TRow, TVerdict extends { readonly kind: string }>(
   pair: Pairing<TRow>,
   verdictFor: (before: TRow, after: TRow) => TVerdict,
+  threads: ThreadStatement<TRow>,
   caveatOf?: (verdict: TVerdict) => string | null,
 ): CommandDiff<TRow, TVerdict | OneSidedVerdict> {
   const { key, before, after } = pair;
@@ -208,7 +211,7 @@ export function diffPairedCommand<TRow, TVerdict>(
     return { name: key, verdict: { kind }, before, after, caveat: null };
   }
   const verdict = verdictFor(before, after);
-  return { name: key, verdict, before, after, caveat: caveatOf?.(verdict) ?? null };
+  return { name: key, verdict, before, after, caveat: rowCaveat({ before, after, verdict }, threads, caveatOf) };
 }
 
 /** The least a facet's body has to look like for the shared comparator to walk it. */
@@ -228,6 +231,56 @@ export interface CommandsCompared<TRow, TVerdict> {
 }
 
 /**
+ * What qualifies two rows whose runs had different numbers of worker threads, or `null` when every
+ * repeat of both had the same.
+ *
+ * Vat sizes its parse pool by how long the run's own parses took, so the count can differ between two
+ * repeats of one command, and wall, CPU, memory and io all move with it. The one wording for every
+ * facet a thread moves.
+ *
+ * @param before - The baseline's worker threads, one count per repeat; empty when none were counted
+ * @param after - The compared side's
+ * @returns The caveat, or `null`
+ */
+export function threadCaveat(before: readonly number[], after: readonly number[]): string | null {
+  if (before.length === 0 || after.length === 0 || new Set([...before, ...after]).size < 2) return null;
+  return (
+    `the runs had different numbers of worker threads (baseline ${tallyPerRepeat(before)}, compared side ` +
+    `${tallyPerRepeat(after)}), and every figure here moves with that number: compare them with ` +
+    '`--env VAT_PARSE_POOL_SIZE=1` on both sides'
+  );
+}
+
+/**
+ * What a facet's rows say about the worker threads of the runs they measured: where the count is,
+ * or why the facet has none.
+ */
+export type ThreadStatement<TRow> =
+  | { readonly perRepeat: (row: TRow) => readonly number[] }
+  | { readonly notCounted: string };
+
+/** A {@link FacetContract} whose body is command rows. */
+export interface CommandContract<TRow> extends FacetContract<CommandBody<TRow>> {
+  /**
+   * Required, because a facet that said nothing would report a difference in thread count as a
+   * difference in the subject: {@link compareCommandRows} adds {@link threadCaveat} from it.
+   */
+  readonly threads: ThreadStatement<TRow>;
+}
+
+/** A command's caveats: the facet's own, then the threads'. A pair with no figures has nothing to qualify. */
+function rowCaveat<TRow, TVerdict extends { readonly kind: string }>(
+  pair: { readonly before: TRow; readonly after: TRow; readonly verdict: TVerdict },
+  threads: ThreadStatement<TRow>,
+  caveatOf: ((verdict: TVerdict) => string | null) | undefined,
+): string | null {
+  if (pair.verdict.kind === 'unmeasurable') return null;
+  const counted = 'perRepeat' in threads ? threadCaveat(threads.perRepeat(pair.before), threads.perRepeat(pair.after)) : null;
+  const caveats = [caveatOf?.(pair.verdict) ?? null, counted].filter((caveat) => caveat !== null);
+  return caveats.length === 0 ? null : caveats.join('; and ');
+}
+
+/**
  * Gate two reports, pair their commands, and hand each pair to the facet.
  *
  * The whole comparator except the subtraction. Every measurement facet does
@@ -237,16 +290,16 @@ export interface CommandsCompared<TRow, TVerdict> {
  *
  * @param before - The baseline report
  * @param after - The report being compared against it
- * @param contract - See {@link FacetContract}
+ * @param contract - See {@link CommandContract}
  * @param options - Axis options
  * @param verdictFor - The facet's verdict for one pair of rows
- * @param caveatOf - What qualifies that verdict; omitted when nothing can
+ * @param caveatOf - What qualifies that verdict besides the worker threads; omitted when nothing can
  * @returns The comparison, or the first refusal
  */
-export function compareCommandRows<TRow extends { readonly name: string }, TVerdict>(
+export function compareCommandRows<TRow extends { readonly name: string }, TVerdict extends { readonly kind: string }>(
   before: ReportEnvelope<unknown>,
   after: ReportEnvelope<unknown>,
-  contract: FacetContract<CommandBody<TRow>>,
+  contract: CommandContract<TRow>,
   options: DecideComparisonOptions,
   verdictFor: (before: TRow, after: TRow) => TVerdict,
   caveatOf?: (verdict: TVerdict) => string | null,
@@ -259,7 +312,7 @@ export function compareCommandRows<TRow extends { readonly name: string }, TVerd
     ok: true,
     axis: opened.axis,
     commands: pairByKey(opened.before.commands, opened.after.commands, named).map((pair) =>
-      diffPairedCommand(pair, verdictFor, caveatOf),
+      diffPairedCommand(pair, verdictFor, contract.threads, caveatOf),
     ),
     contaminated: opened.before.load.contaminated || opened.after.load.contaminated,
   };

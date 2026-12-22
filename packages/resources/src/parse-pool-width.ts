@@ -4,8 +4,10 @@
  *
  * What a document costs is observed, and so is what a thread costs to start: each differs with the
  * machine, its load and the corpus. The width decides how many parses run at once: rows, their
- * order and every finding are the same at any width. One limit is wall time (`timeMs`), so a document
- * close to it can be stopped when more threads share the processor.
+ * order and every finding are the same at any width. Two limits are wall time, so more threads
+ * sharing the processor can reach them: a document close to `timeMs` can be refused, and a parser
+ * slow to load can be stopped at `loadMs`, which refuses no document but ends the run as a broken
+ * install when it happens three times in a row.
  */
 
 import { DOCUMENT_PARSER_KINDS } from './content-key.js';
@@ -51,6 +53,11 @@ const RECENT_PARSES = 128;
 /**
  * Add one parse to what its kind has cost, each earlier parse then counting for a little less.
  *
+ * A parse counts in full however far it is from the others, and a pool never narrows. So one costly
+ * document in a cheap run can buy threads the rest do not repay: at most the pool's bound of them,
+ * each at one load. Capping it would also slow the answer to a run of costly documents, which starts
+ * with one.
+ *
  * @param cost - The kind's cost, updated
  * @param ms - What the parse took on its worker
  */
@@ -80,11 +87,12 @@ const PARALLEL_SHARE = 0.729;
  * PARALLEL_SHARE x P x (1/W - 1/N)
  * ```
  *
- * and is worth it when that covers one thread's load for EACH of the N - W threads added, which
- * comes to `N <= PARALLEL_SHARE x P / (W x load)`. Threads started together load at the same time,
- * so on the wall clock alone a wide step pays sooner than this: every load is charged because each
- * is CPU, and memory, the run spends. A thread added later saves less, because the ones already
- * running have taken their share, so the price rises with W.
+ * and costs N - W loads. The answer is the widest step that still breaks even as a whole, its total
+ * saving covering its total load, which comes to `N <= PARALLEL_SHARE x P / (W x load)`. It is not
+ * the step that saves most, and the last thread added can save less than its own load. Threads
+ * started together load at the same time, so on the wall clock alone a wide step pays sooner than
+ * this: every load is charged because each is CPU, and memory, the run spends. A thread added later
+ * saves less, because the ones already running have taken their share, so the price rises with W.
  *
  * A kind with no finished parse is priced at nothing: inventing a cost would buy threads on
  * evidence this run has not seen, and the next decision has it.

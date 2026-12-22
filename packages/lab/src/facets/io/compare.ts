@@ -74,7 +74,7 @@ import {
 import { refuseDifferentFacets, type ReportEnvelope } from '../../envelope/envelope.js';
 import { bothSides, pairByKey, type Pairing } from '../../harness/diff.js';
 import { recaptureRefusal } from '../../harness/dumps.js';
-import { stabilityCaveat } from '../../harness/facet-compare.js';
+import { stabilityCaveat, threadCaveat } from '../../harness/facet-compare.js';
 
 import {
   IO_FACET,
@@ -323,23 +323,6 @@ function unmeasurableReason(before: IoCommandStats, after: IoCommandStats): stri
   return null;
 }
 
-/** What makes two rows' worker threads alike: vat's own pinned pool width. */
-const PIN_THREADS =
-  'each loads its own modules, so the counts differ with them; vat sizes its parse pool from how long ' +
-  'the run\'s parses took, and `--env VAT_PARSE_POOL_SIZE=1` on both sides pins it';
-
-/**
- * What one side's worker threads cost an exact comparison, or `null` when its repeats agree on them.
- *
- * @param row - That side's row
- * @param side - How to name it in the reason
- * @returns A clause, or `null`
- */
-function threadsCaveat(row: IoCommandStats, side: string): string | null {
-  if (new Set(row.threadsPerRepeat).size < 2) return null;
-  return `the ${side} row's repeats started different numbers of worker threads (${row.threadsPerRepeat.join('/')}): ${PIN_THREADS}`;
-}
-
 /**
  * Why an exact delta between these two rows has no warrant, or `null` when it has.
  *
@@ -348,13 +331,8 @@ function threadsCaveat(row: IoCommandStats, side: string): string | null {
  * @returns A reason naming every side at fault, or `null`
  */
 function unwarrantedReason(before: IoCommandStats, after: IoCommandStats): string | null {
-  const varied = bothSides(before, after, threadsCaveat);
-  if (varied !== null) return varied;
-  const [was, now] = [before.threadsPerRepeat.at(-1), after.threadsPerRepeat.at(-1)];
-  if (was !== now) {
-    return `the two sides started different numbers of worker threads (${String(was)} vs ${String(now)}): ${PIN_THREADS}`;
-  }
-  return bothSides(before, after, stabilityCaveat);
+  // Each thread loads its own modules, so its reads are in the count.
+  return threadCaveat(before.threadsPerRepeat, after.threadsPerRepeat) ?? bothSides(before, after, stabilityCaveat);
 }
 
 /**

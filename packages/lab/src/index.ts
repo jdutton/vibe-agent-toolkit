@@ -226,10 +226,8 @@ export { capturePerf, type CapturePerfOptions } from './facets/perf/capture.js';
 export {
   comparePerf,
   type ComparePerfOptions,
-  type PerfCommandDiff,
   type PerfCommandVerdict,
   type PerfComparison,
-  type PerfComparisonRefused,
   type PerfComparisonResult,
 } from './facets/perf/compare.js';
 export { renderPerfComparison, renderPerfReport } from './facets/perf/render.js';
@@ -454,6 +452,7 @@ export {
   type BodyParser,
   cacheModeCaveat,
   type CommandBody,
+  type CommandContract,
   type CommandDiff,
   type CommandsCompared,
   type ComparableRow,
@@ -467,6 +466,8 @@ export {
   type OneSidedVerdict,
   openComparison,
   stabilityCaveat,
+  threadCaveat,
+  type ThreadStatement,
   unmeasurableReasonFor,
 } from './harness/facet-compare.js';
 export { type Estimate, estimate, type EstimatorKind, quantile } from './harness/estimator.js';

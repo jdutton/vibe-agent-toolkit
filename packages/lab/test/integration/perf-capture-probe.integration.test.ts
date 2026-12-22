@@ -121,6 +121,7 @@ describe('capturePerf with the probe', () => {
     expectBodyMatchesSchema(PerfBodySchema, report.body);
     expect(row.failed, row.failure ?? '').toBe(false);
     expect(row.processes.map((repeat) => repeat.length)).toEqual([1, 1, 1]);
+    expect(row.threadsPerRepeat).toEqual([0, 0, 0]);
     expect(row.cpuMs?.minMs ?? -1).toBeGreaterThanOrEqual(0);
     expect(Object.keys(row.surfaces)).toEqual(['first', 'second']);
     // `first` ends where `second` begins, and the build paused between them.
