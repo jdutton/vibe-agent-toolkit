@@ -1,8 +1,8 @@
 /**
  * A root's spellings on a real tree, and what classifying against them costs: an answer
- * (resolvedRootSpellingsOf) makes the named and real spellings with one counted realpath and never
- * throws; a given root is classified lexically, plus a real spelling an answer resolved or a walk
- * handed over, never realpathed by counting; `perform` counts the operation, its place and its
+ * (resolvedRootSpellingsOf) makes the named and real spellings with one counted realpath per process
+ * and never throws; a given root is classified lexically, plus the real spelling an answer (a bracket,
+ * a walk) resolved, never realpathed by counting; `perform` counts the operation, its place and its
  * intent, where the walk led for a followed call. Integration tier because the point is what
  * realpath says about a symlinked root.
  */
@@ -18,7 +18,7 @@ import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { classifyPlace, VAT_INSTALL_DIRECTORIES } from '../../src/io/place/classify.js';
 import { cacheRootIfDecided, perform, performLookup, resolvedRootSpellingsOf, resolvedTempRootSpellings, tempRootSpellings, vatStateSpellings } from '../../src/io/place/primitives.js';
-import { handOverRealSpelling, withGivenRoot, withPlaceRoot } from '../../src/io/place/root-store.js';
+import { withGivenRoot, withPlaceRoot } from '../../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { installFaultFs } from '../../src/testing/fault-fs.js';
 import { type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
@@ -78,18 +78,18 @@ describe('root spellings and place counting', () => {
     expect(count('io.place.unintended')).toBe(1);
   });
 
-  it('a given root takes the real spelling its walk resolved and handed over, at no I/O of counting\'s own', ({ skip }) => {
+  it('a given root takes the real spelling an answer resolved, a frame already open included, at no I/O of counting\'s own', ({ skip }) => {
     const { rootAlias, root } = tree();
     if (rootAlias === null) return skip('host cannot create symlinks');
-    // The walk starts from the tree's real path, so the kernel's stat is at the real spelling.
-    expect(followedStatSync(safePath.join(rootAlias, 'member'), rootAlias)?.isDirectory()).toBe(true);
-    expect(readIoIntent()).toEqual({});
     withGivenRoot(rootAlias, () => {
+      // The walk starts from the tree's real path, so the kernel's stat is at the real spelling.
+      expect(followedStatSync(safePath.join(rootAlias, 'member'), rootAlias)?.isDirectory()).toBe(true);
+      expect(count('io.fs.realpath'), "the walk's own").toBe(1);
       perform('statSync', 'io.fs.stat', safePath.join(rootAlias, 'member'), null);
-      handOverRealSpelling(rootAlias, root);
       perform('statSync', 'io.fs.stat', safePath.join(root, 'member'), null);
     });
-    expect(count('io.place.unintended')).toBe(0);
+    expect(count('io.fs.realpath')).toBe(1);
+    expect(readIoIntent()).toEqual({});
   });
 
   it('a bracket opened with made spellings resolves nothing again, and a given root of the same tree shares them', () => {
@@ -102,10 +102,11 @@ describe('root spellings and place counting', () => {
     expect(count('io.fs.lstat')).toBe(2);
   });
 
-  it('outside a bracket each answer resolves its own root', () => {
-    resolvedRootSpellingsOf(tree().root);
-    resolvedRootSpellingsOf(tree().root);
-    expect(count('io.fs.realpath')).toBe(2);
+  it('a root is resolved once per process, by whichever answer asks first, and never by a given root', () => {
+    withGivenRoot(tree().root, () => perform('lstatSync', 'io.fs.lstat', tree().member, null));
+    expect(count('io.fs.realpath')).toBe(0);
+    expect(resolvedRootSpellingsOf(tree().root)).toBe(resolvedRootSpellingsOf(tree().root));
+    expect(count('io.fs.realpath')).toBe(1);
   });
 
   it('a missing root yields its named spelling with no throw', () => {

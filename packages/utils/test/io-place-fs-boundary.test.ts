@@ -14,7 +14,7 @@ import { classifyFsFault, everywhere } from '../src/errors/fs-fault.js';
 import { probeCaseFolding } from '../src/io/fs/case-rule.js';
 import { requireConfirmedAbsent } from '../src/io/fs/confirmed-absent.js';
 import { fsBoundary } from '../src/io/fs/fs-boundary.js';
-import { followedStatSync, withPlaceKindSnapshot } from '../src/io/fs/link-following.js';
+import { followedStatSync, withPlaceKindSnapshot, withWalkPlaceKindSnapshot } from '../src/io/fs/link-following.js';
 import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
 import { pathPresent } from '../src/io/fs/path-present.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
@@ -101,6 +101,32 @@ describe('the guarded walk and its probes count and classify their io (S2)', () 
     const { answer, delta } = measuredIo(() => withPlaceKindSnapshot(at('src'), () => 'ran'));
     expect(answer).toBe('ran');
     expect(delta).toEqual({ 'io.fs.realpath': 1, 'io.place.root': 1 });
+  });
+
+  it('two brackets over one root, and a walk beneath it outside both, ask one realpath of it between them', () => {
+    const { delta } = measuredIo(() => {
+      withPlaceKindSnapshot(at('src'), () => 'one bracket');
+      withWalkPlaceKindSnapshot(at('src'), () => 'another');
+      followedStatSync(at('src/dir/file.txt'), at('src'));
+    });
+    expect(delta['io.fs.realpath']).toBe(1);
+    expectAllInsideTheRoot(delta);
+  });
+
+  it('a walk that resolved its root first leaves the bracket after it nothing to ask', () => {
+    followedStatSync(at('src/dir/file.txt'), at('src'));
+    expect(measuredIo(() => withPlaceKindSnapshot(at('src'), () => 'ran')).delta).toEqual({});
+  });
+
+  it('a bracket keeps no failure: over an absent root each asks again, and over the root made since it resolves', () => {
+    const later = at('made-later');
+    const bracket = (): IoDelta => measuredIo(() => withPlaceKindSnapshot(later, () => 'ran')).delta;
+    const absent = bracket();
+    expect(absent['io.fs.realpath']).toBeGreaterThan(0);
+    expect(bracket()).toEqual(absent);
+    mkdirSyncReal(later);
+    expect(bracket()).toEqual({ 'io.fs.realpath': 1, 'io.place.root': 1 });
+    expect(bracket()).toEqual({});
   });
 
   it('mkdirSyncReal is an ordinary call: a directory made outside the root counts its mkdir unintended', () => {

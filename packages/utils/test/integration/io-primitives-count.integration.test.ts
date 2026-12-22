@@ -208,7 +208,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     perform: op((t) => placePrimitives.perform('probe', 'io.fs.access', t.member, null)),
     performLookup: op((t) => placePrimitives.performLookup('probe', 'io.fs.access', t.member, 'packageResolution')),
     classifiedAtWalked: op((t) => placePrimitives.classifiedAtWalked(t.member, t.outside, () => undefined)),
-    // A root the open frame holds no answer for.
+    // A root no answer has resolved in this process.
     resolvedRootSpellingsOf: op((t) => placePrimitives.resolvedRootSpellingsOf(t.member)),
     // A temp-directory value never seen before, so its memo is made again.
     tempRootSpellings: inFreshTemp(() => placePrimitives.tempRootSpellings()),

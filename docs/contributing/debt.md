@@ -43,8 +43,8 @@ companies. Line numbers drift: search for the symbol.
 
 ### Process-lifetime memos beside per-run state
 - **Where:** the project-root walk memo (`utils/src/io/fs/project-utils.ts`, reset by
-  `resetProjectRootCaches`) and `REAL_ROOTS` (`utils/src/io/fs/link-following.ts`, `realRootOf`'s
-  real path of each root it was asked about) live for the process; the git snapshot and link-chain
+  `resetProjectRootCaches`) and `RESOLVED_ROOTS` (`utils/src/io/place/root-store.ts`, the
+  spellings of each root `resolvedRootSpellingsOf` resolved) live for the process; the git snapshot and link-chain
   memos are scoped.
 - **Survives:** a per-run scope.
 - **Removed by:** moving the memo into the run scope and deleting the reset. **Effort:** M.

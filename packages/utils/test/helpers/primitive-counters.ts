@@ -206,7 +206,7 @@ export const PRIMITIVE_COUNTERS = {
     performLookup: { kind: 'placeHalf' },
     // Only moves where the call it wraps is classified; it counts nothing of its own.
     classifiedAtWalked: PURE,
-    // A root's own realpath, for an answer, when no open frame holds it resolved: the root itself is inside.
+    // A root's own realpath, for an answer, the first time the process asks it: the root itself is inside.
     resolvedRootSpellingsOf: operation('io.place.root', { [REALPATHS]: 1 }, 1),
     // VAT's state roots' realpaths, kept once they resolve, per temp-directory value and per decided
     // cache root: in a temp directory never seen, the temp root's one.

@@ -31,15 +31,17 @@ import { isPathAbsentError, isUnresolvableLinkError, nativeRealpathNeedsJsWalk }
 import { LinkChainRefusedError } from '../../errors/link-chain-refused.js';
 import { relativeEscapesRoot, safePath, toForwardSlash } from '../../path-core.js';
 import { classifiedAtWalked, resolvedRootSpellingsOf } from '../place/primitives.js';
-import { handOverRealSpelling, type RootSpellings, withGivenRoot } from '../place/root-store.js';
+import { type RootSpellings, withGivenRoot } from '../place/root-store.js';
 
 import { realpath, realpathSync, stat, statSync } from './primitives.js';
 import { walkHostChain, withoutPlaceKindMemo, withPlaceKindMemo, withWalkPlaceKindMemo } from './tree-change/host-chain.js';
 import { HOST_PATH_FLAVOR, type LinkChain, namedPathRoot, type PathFlavor } from './tree-change/link-chain.js';
 
 /**
- * The kernel's realpath of the operator's OWN path (an edge: a root the operator named, VAT's own
- * scratch), in the host's separators — the one place the kernel follows a link no walk read.
+ * The kernel's realpath of the operator's OWN path (an edge: a path that is its own `within`, VAT's
+ * own scratch), in the host's separators. The kernel follows a link no walk read only here and in
+ * `io/place/primitives.ts` (a tree root's, {@link resolvedRootSpellingsOf}; VAT's own temp and cache
+ * roots').
  *
  * @throws The resolution's own error: the caller classifies it
  */
@@ -131,9 +133,10 @@ export function withWalkPlaceKindSnapshot<T>(root: string, run: () => T): T {
 }
 
 /**
- * A snapshot root's spellings ({@link resolvedRootSpellingsOf}: an answer, so never a kept failure): as named, and as its real
- * path. A root not there (yet) keeps the named spelling alone, since nothing is walked beneath it;
- * any other refusal is the run's own, thrown as its first walk would have thrown it.
+ * A snapshot root's spellings ({@link resolvedRootSpellingsOf}: resolved once per process, never a
+ * kept failure): as named, and as its real path. A root not there (yet) keeps the named spelling
+ * alone, since nothing is walked beneath it; any other refusal is the run's own, thrown as its
+ * first walk would have thrown it.
  */
 function spellingsOrRefusal(root: string): RootSpellings {
   const made = resolvedRootSpellingsOf(root);
@@ -173,37 +176,20 @@ function walkWithin(path: string, within: string, flavor: PathFlavor): Walked {
   const below = safePath.relative(root, start);
   if (below === '') return { kind: 'edge' };
   if (relativeEscapesRoot(below)) return walkWhole(start, flavor);
-  let real: string;
-  try {
-    real = realRootOf(root);
-  } catch (error: unknown) {
+  // Asked of the kernel once per process, shared with the brackets over the same root.
+  const { spellings, failure } = resolvedRootSpellingsOf(root);
+  if (failure !== null) {
     // Nothing is beneath a root that is not there.
-    if (isPathAbsentError(error)) return { kind: 'nothing', at: root, cause: 'absent' };
-    throw error;
+    if (isPathAbsentError(failure)) return { kind: 'nothing', at: root, cause: 'absent' };
+    throw failure;
   }
-  // The walk's own answer: counting classifies the tree by it from here on, at no I/O of its own.
-  handOverRealSpelling(root, real);
+  const real = spellings.at(-1) ?? root;
   return walkHostChain(safePath.join(real, below), { flavor, root: real, outside: 'follow' }, null);
 }
 
 /** The whole chain to `start` (forward-slashed, absolute), ancestors included, from the root it hangs from. */
 function walkWhole(start: string, flavor: PathFlavor): LinkChain {
   return walkHostChain(start, { flavor, root: namedPathRoot(start, flavor), outside: 'follow' }, null);
-}
-
-/**
- * Each tree root's real path, resolved by the kernel ONCE per process — at the edge, as the operator's
- * input always was — not once per path crawled beneath it. Only an answer is kept: a root the OS
- * refused, or one not there yet, is asked again next time.
- */
-const REAL_ROOTS = new Map<string, string>();
-
-function realRootOf(root: string): string {
-  const known = REAL_ROOTS.get(root);
-  if (known !== undefined) return known;
-  const real = toForwardSlash(edgeRealpathSync(root));
-  REAL_ROOTS.set(root, real);
-  return real;
 }
 
 /**

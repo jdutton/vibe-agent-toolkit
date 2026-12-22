@@ -5,21 +5,22 @@
  * The one exception is a lookup (`whichSync`, `resolvePackage`): its path is the one it finds, so
  * it counts after, in a `finally`, through {@link performLookup}.
  *
- * Counting does NO I/O on a root it has not vetted. The root's spellings come from its frame
- * (`root-store.ts`): a bracket's root as the answer path resolved it ({@link resolvedRootSpellingsOf},
- * the operator's own root), a given root by its named spelling plus any real spelling an answer path
- * resolved and handed over. The only realpaths counting makes for itself are of VAT's own state
- * roots, each kept per input, a failure too:
+ * Counting does NO I/O on a root it has not vetted. The root's spellings come from `root-store.ts`:
+ * its named spelling, plus the real one once an answer path has resolved that root in this process
+ * ({@link resolvedRootSpellingsOf}: a bracket over the operator's own root, a walk beneath a tree).
+ * The only realpaths counting makes for itself are of VAT's own state roots, each kept per input, a
+ * failure too:
  * - the temp root's spellings: kept on `os.tmpdir()`'s string;
  * - the cache root's: kept on the root {@link cacheRootIfDecided} decides.
  *
  * Counting reuses whatever is kept, so it asks no realpath twice: a failure (a root not made yet)
  * only mislabels a count. Those realpaths run in counting's own window (`counting-window.ts`), so a
- * fault harness never injects there. An answer ({@link resolvedRootSpellingsOf},
- * {@link resolvedTempRootSpellings}: a place-kind snapshot, `normalizedTmpdir`) is made afresh every
- * time it is asked, outside the window, and what it made replaces what counting kept. A changed
- * input makes them again, with no reset. `classifyPlace` itself is string work. The realpaths here
- * call the node function directly, never a classifying primitive, so they cannot recurse.
+ * fault harness never injects there. An answer's realpath is made outside the window. A root's
+ * ({@link resolvedRootSpellingsOf}: a place-kind snapshot, a walk) is made once per process, only a
+ * success kept; the temp root's ({@link resolvedTempRootSpellings}: `normalizedTmpdir`) is made
+ * afresh on every call, and what it made replaces what counting kept. A changed input makes
+ * counting's again, with no reset. `classifyPlace` itself is string work. The realpaths here call
+ * the node function directly, never a classifying primitive, so they cannot recurse.
  */
 
 import nodeFs from 'node:fs';
@@ -33,7 +34,7 @@ import { readEnv, VAT_CACHE_DIR_ENV } from '../env.js';
 import { classifyPlace, type IoPlaceCounter, type PlaceGiven, VAT_INSTALL_DIRECTORIES } from './classify.js';
 import { asCountingsOwnIo } from './counting-window.js';
 import { type IoPurpose, purposeReaches } from './purposes.js';
-import { currentPlaceRoot, namedSpellingOf, type RootSpellings } from './root-store.js';
+import { currentRootSpellings, keepResolvedRoot, namedSpellingOf, resolvedRoot, type RootSpellings } from './root-store.js';
 
 /** The counters that count an operation, as opposed to the place it touched or its intent. */
 export type IoOpCounter = Exclude<IoCounter, `io.place.${string}`>;
@@ -76,22 +77,22 @@ function spellingsOf(named: string, place: IoPlaceCounter): RootSpellings {
 
 /**
  * A root's spellings for an ANSWER (a place-kind snapshot that refuses or walks by them, then
- * brackets its root with them): its named spelling (absolute, forward-slashed) and, when it
- * resolves, its real one. The frame's spellings when an answer already resolved them in this
- * bracket, else made by one realpath, counted `io.fs.realpath` and `io.place.root` (the root itself
- * is inside), and kept in the frame on success, so a given root of the same tree in the bracket
- * classifies by them too. Never a kept failure. Never throws.
+ * brackets its root with them; a walk that starts from the tree's real path): its named spelling
+ * (absolute, forward-slashed) and, when it resolves, its real one. Resolved by the kernel ONCE per
+ * process, not once per bracket or per path crawled beneath it: one realpath, counted
+ * `io.fs.realpath` and `io.place.root` (the root itself is inside), kept in the one memo of resolved
+ * roots (`root-store.ts`), which counting classifies the root by from then on. Only a success is
+ * kept: a root the OS refused, or one not there yet, is asked again next time. Never throws.
  *
  * @param root - Absolute, or relative to cwd; either separator
  * @returns The spellings, named first, and the realpath's failure (`null` when it resolved)
  */
 export function resolvedRootSpellingsOf(root: string): RootSpellings {
   const named = namedSpellingOf(root);
-  const memo = currentPlaceRoot()?.memo;
-  const known = memo?.get(named);
-  if (known?.failure === null) return known;
+  const known = resolvedRoot(named);
+  if (known !== undefined) return known;
   const made = spellingsOf(named, 'io.place.root');
-  if (made.failure === null) memo?.set(named, made);
+  if (made.failure === null) keepResolvedRoot(named, made);
   return made;
 }
 
@@ -213,9 +214,8 @@ export function vatStateSpellings(): readonly string[] {
 
 /** What the innermost frame classifies against. */
 function currentGiven(): PlaceGiven {
-  const frame = currentPlaceRoot();
   return {
-    root: (frame?.root ?? null) === null ? null : (frame?.spellings ?? null),
+    root: currentRootSpellings(),
     vatInstall: VAT_INSTALL_DIRECTORIES,
     vatState: vatStateSpellings,
   };
@@ -291,5 +291,5 @@ export function performLookup(entryPoint: string, op: IoOpCounter, found: string
   }
   countIo(op, 1);
   // A given root the process could not resolve is no root: its operations are unclassified.
-  countIo((currentPlaceRoot()?.root ?? null) === null ? 'io.place.unclassified' : 'io.place.host', 1);
+  countIo(currentRootSpellings() === null ? 'io.place.unclassified' : 'io.place.host', 1);
 }

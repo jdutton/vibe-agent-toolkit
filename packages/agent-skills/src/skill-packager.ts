@@ -802,12 +802,8 @@ async function preparePackage(
   if (options.gitTracker !== undefined) {
     packagerWalkOptions.gitTracker = options.gitTracker;
   }
-  // A raw errno the walk lets through (resolving the project root its snapshot is kept under, before
-  // any link is read) is a crawl fault like the registry's: the destination's when the project holds
-  // this run's output, else the source's. Never a defect.
-  const walkSide: FsSide = onCrawlOutput(projectRoot, runOutputs) ? 'destination' : 'source';
-  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, deferredAssets } = withFsFaultSync(
-    { side: walkSide, action: `walk the links of ${skillPath}`, path: projectRoot },
+  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, deferredAssets } = walkPackagedLinks(
+    { skillPath, projectRoot, runOutputs },
     () => walkLinkGraph(skillResourceId, registry as WalkableRegistry, packagerWalkOptions),
   );
   // A reached file whose parse the crawl refused is no asset: it would ship
@@ -1469,6 +1465,21 @@ function runPostBuildValidation(
     // everything else the run writes (`outputs`, the previous output beside a staged one).
     { allowLedger, registries, unreadable: 'refuse', outputs },
   );
+}
+
+/**
+ * Run the packager's link walk. A raw errno it lets through (resolving the project root its snapshot
+ * is kept under, before any link is read) is a crawl fault like the registry's: the destination's
+ * when the project holds this run's output, else the source's. Never a defect. The side is decided
+ * only once the walk has thrown: deciding it resolves the project root and every output.
+ */
+function walkPackagedLinks<T>(run: { skillPath: string; projectRoot: string; runOutputs: readonly string[] }, walk: () => T): T {
+  try {
+    return walk();
+  } catch (error: unknown) {
+    const side: FsSide = onCrawlOutput(run.projectRoot, run.runOutputs) ? 'destination' : 'source';
+    throw classifyFsFault(error, { side, action: `walk the links of ${run.skillPath}`, path: run.projectRoot });
+  }
 }
 
 /**
