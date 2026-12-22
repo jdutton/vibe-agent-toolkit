@@ -24,11 +24,11 @@
  * VAT's code holds the vendored copy (`resources/src/vendor/typescript.cjs`) as `VendoredTypeScript`,
  * which omits TypeScript's I/O members, so the compiler refuses `sys` off it in any shape of code.
  * `typeof ts` is how a cast gives them back, so naming it is `typescript#*`, and `typeof ts.sys` is
- * `typescript#sys`, everywhere but in the module that defines the narrowed type. The type is read off
- * the file's own imports, so a route by which it would arrive from another file is `typescript#*` where
- * it starts: a re-export of the vendored module, of any name imported from it, or of the package's own
- * type; and an `import x = require()` of the vendored module, or `import type` one of the package.
- * Importing it for its node types (`ts.Node`) is no use.
+ * `typescript#sys`, everywhere but in the module that defines the narrowed type. TypeScript is the
+ * `typescript` package, any file inside it, or the vendored copy and its declaration file. The type is
+ * read off the file's own import declarations, so these are `typescript#*` themselves: a re-export of
+ * the vendored module, of any name imported from it, or of the package's own type; and any
+ * `import x = require()` of TypeScript. Importing it for its node types (`ts.Node`) is no use.
  *
  * What the scan does NOT see, by construction:
  * - code held in a string: `eval`, `new Function`, `node:vm`;
@@ -44,6 +44,8 @@
  * - what is read off the vendored TypeScript in the file that imports it. Only its loader,
  *   `resources/src/vendored-typescript.ts`, may (`parser-import-boundary.test.ts`), and that file may
  *   also name the whole type and export it;
+ * - the whole module inside another of TypeScript's own types, such as
+ *   `Parameters<ts.server.PluginModuleFactory>[0]['typescript']`;
  * - a relative import of any other file outside the scope ({@link inScope});
  * - I/O through a global that `io-set.ts` does not list.
  */
@@ -56,7 +58,7 @@ import ts from 'typescript';
 
 import { PROJECT_ROOT } from '../common.js';
 import { shippingCodeSources } from '../package-sources.js';
-import { loadedSpecifier, sourceOf } from '../typescript-ast.js';
+import { isTypeScript, isVendoredTypeScript, loadedSpecifier, sourceOf } from '../typescript-ast.js';
 import type { WorkspacePackage } from '../workspace-graph.js';
 
 import { classifyModule, IO_SET, memberDoesIo, type MemberRule, TEST_SUPPORT_LOAD } from './io-set.js';
@@ -104,8 +106,6 @@ const APPROVED = /^packages\/utils\/src\/io\/(?:[^/]+\/primitives|env)\.ts$/;
 const TEST_SUPPORT = /^packages\/utils\/(?:src|dist)\/(?:testing\/|testing\.[jt]s$|test-helpers\.[jt]s$)/;
 const TEST_SUPPORT_ENTRY = '@vibe-agent-toolkit/utils/testing';
 
-/** VAT's vendored copy of TypeScript, as written and as built. */
-const VENDORED_TYPESCRIPT = /^packages\/resources\/(?:src|dist)\/vendor\/typescript\.cjs$/;
 /** The module that defines `VendoredTypeScript`, so the one that names the type it narrows. */
 const NARROWS_TYPESCRIPT = 'packages/resources/src/vendored-typescript.ts';
 
@@ -509,19 +509,14 @@ class FileScan {
     this.moduleType(imported?.specifier, [...(imported?.members ?? []), ...members], node);
   }
 
-  /** Whether `specifier` names VAT's vendored copy of TypeScript. */
-  private isVendored(specifier: string | undefined): boolean {
-    return specifier?.startsWith('.') === true && VENDORED_TYPESCRIPT.test(safePath.join(this.file, '..', specifier));
-  }
-
   /** Report a type that leaves the file, or enters it by `import x =`: anything of the vendored copy, or the package's own type or I/O member. */
   private typeRoute({ specifier, members }: Imported, node: ts.Node): void {
-    if (this.file !== NARROWS_TYPESCRIPT) this.moduleType(specifier, this.isVendored(specifier) ? [] : members, node);
+    if (this.file !== NARROWS_TYPESCRIPT) this.moduleType(specifier, isVendoredTypeScript(specifier, this.file) ? [] : members, node);
   }
 
   /** The type of `members` of the module `specifier` names, when that module is TypeScript. */
   private moduleType(specifier: string | undefined, members: readonly string[], node: ts.Node): void {
-    if (specifier !== 'typescript' && !this.isVendored(specifier)) return;
+    if (specifier === undefined || !isTypeScript(specifier, this.file)) return;
     const name = members.find((member) => member !== 'default');
     const origin = moduleOrigin('typescript');
     if (origin !== undefined) this.report(name === undefined ? wholeOf(origin) : memberOf(origin, name).found, node);
@@ -580,8 +575,7 @@ class FileScan {
   private importEquals(node: ts.ImportEqualsDeclaration, scope: Scope): void {
     const reference = node.moduleReference;
     if (isExternalModuleReference(reference) && isStringLiteralLike(reference.expression)) {
-      const { text: specifier } = reference.expression;
-      if (node.isTypeOnly || this.isVendored(specifier)) this.typeRoute({ specifier, members: [] }, node);
+      this.typeRoute({ specifier: reference.expression.text, members: [] }, node);
     }
     if (node.isTypeOnly) return;
     if (!isExternalModuleReference(reference)) {

@@ -170,9 +170,30 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     ['a namespace re-export', "export type * as Compiler from '../vendor/typescript.cjs';", [WHOLE]],
     ["a type re-export from the package", "export type { default as Compiler } from 'typescript';", [WHOLE]],
     ['an import-equals', "import type ts = require('../vendor/typescript.cjs'); const a = loaded as typeof ts;", [WHOLE]],
+    ['an import-equals of the package', "import ts = require('typescript'); const a = loaded as typeof ts;", [WHOLE]],
+    ['an import-equals of the package, re-exported', "import ts = require('typescript'); export type { ts };", [WHOLE]],
     ['an import-equals of the package, of its type', "import type ts = require('typescript'); const a = loaded as typeof ts;", [WHOLE]],
   ])('reports %s', (_form, body, expected) => {
     expect(usesIn(`${body} export {};`, HOLDER)).toEqual(expected);
+  });
+
+  it.each([
+    'typescript/lib/typescript.js',
+    'typescript/lib/typescript',
+    '../vendor/typescript.d.cts',
+    '../../dist/vendor/typescript.d.cts',
+  ])('knows TypeScript by the specifier %s', (specifier) => {
+    const imported = `import type ts from '${specifier}';`;
+    const found = {
+      cast: `${imported} const a = loaded as typeof ts; export {};`,
+      inline: `let a: typeof import('${specifier}'); export {};`,
+      reExport: `${imported} export type { ts };`,
+      reExportFrom: `export type { default as Compiler } from '${specifier}';`,
+      importEquals: `import type ts = require('${specifier}'); export {};`,
+      nodeTypes: `${imported} export function f(a: ts.Node): ts.SyntaxKind { return a.kind; }`,
+    };
+    expect(Object.fromEntries(Object.entries(found).map(([form, body]) => [form, usesIn(body, HOLDER)])))
+      .toEqual({ cast: [WHOLE], inline: [WHOLE], reExport: [WHOLE], reExportFrom: [WHOLE], importEquals: [WHOLE], nodeTypes: [] });
   });
 
   it.each([
@@ -181,6 +202,7 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     ['a local of that name', `${TS} function f(ts: string) { let a: typeof ts; }`],
     ['an import of it for its node types', `${TS} export function f(a: ts.Node): ts.SyntaxKind { return a.kind; }`],
     ["another module's type", "import type ts from './typescript.js'; let a: typeof ts;"],
+    ["another package's type", "import type ts from 'typescript-eslint'; export type { ts }; let a: typeof ts;"],
     ["a re-export of another module's type", "import type ts from './typescript.js'; export type { ts }; export type { default as b } from './typescript.js';"],
   ])('is no use: %s', (_form, body) => {
     expect(usesIn(`${body} export {};`, HOLDER)).toEqual([]);
