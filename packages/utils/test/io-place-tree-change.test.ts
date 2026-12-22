@@ -114,7 +114,8 @@ describe('io counted by the tree-change writes', () => {
 
     expect(fixed['io.fs.stat'] ?? 0).toBe(0);
     expect(derived['io.fs.stat']).toBe(1);
-    expect(nodeFs.statSync(at('fixed.md')).mode & 0o777).toBe(0o600);
+    // Windows keeps only the read-only bit, so a writable file reports 0o666 there.
+    expect(nodeFs.statSync(at('fixed.md')).mode & 0o777).toBe(process.platform === 'win32' ? 0o666 : 0o600);
     expectAllAtRoot(derived);
   });
 

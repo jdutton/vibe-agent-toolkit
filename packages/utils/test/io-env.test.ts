@@ -58,6 +58,18 @@ function overrideEnv(name: string, value: string | undefined): () => void {
   return () => put(had ? prior : undefined);
 }
 
+/** Pretends to run on `platform` with only SYSTEMROOT set; returns the restorers to run after. */
+function asPlatformWithUpperSystemRoot(platform: NodeJS.Platform): Array<() => void> {
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  const restorers = [
+    overrideEnv('SystemRoot', undefined),
+    overrideEnv('SYSTEMROOT', 'C:/Windows'),
+    () => Object.defineProperty(process, 'platform', realPlatform),
+  ];
+  Object.defineProperty(process, 'platform', { value: platform });
+  return restorers;
+}
+
 describe('io/env', () => {
   const restorers: Array<() => void> = [];
   afterEach(() => {
@@ -99,17 +111,16 @@ describe('io/env', () => {
     expect(envModule.readOperatorEnv('__proto__', 'npmConfig')).toBeUndefined();
   });
 
-  it('reads a name in any casing on Windows, and by its exact name elsewhere', () => {
-    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
-    restorers.push(
-      overrideEnv('SystemRoot', undefined),
-      overrideEnv('SYSTEMROOT', 'C:/Windows'),
-      () => Object.defineProperty(process, 'platform', realPlatform),
-    );
-    Object.defineProperty(process, 'platform', { value: 'linux' });
-    expect(envModule.readEnv('SystemRoot')).toBeUndefined();
-    Object.defineProperty(process, 'platform', { value: 'win32' });
+  it('reads a name in any casing on Windows', () => {
+    restorers.push(...asPlatformWithUpperSystemRoot('win32'));
     expect(envModule.readEnv('SystemRoot')).toBe('C:/Windows');
+  });
+
+  // A Windows host's own process.env answers every casing, so SystemRoot and SYSTEMROOT are one
+  // variable there and the exact-name half cannot be observed on it.
+  it.skipIf(process.platform === 'win32')('reads a name by its exact casing elsewhere', () => {
+    restorers.push(...asPlatformWithUpperSystemRoot('linux'));
+    expect(envModule.readEnv('SystemRoot')).toBeUndefined();
   });
 
   it('returns envSnapshot as a copy the environment does not reach', () => {
