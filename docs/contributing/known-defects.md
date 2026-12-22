@@ -346,7 +346,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   `EINVAL` / `ENAMETOOLONG` included — is a refusal. Two `realpath` catches answer a different, narrower question on
   purpose and do not: `tree-change/files.ts` `writeTarget` and `path-io.ts` `realpathOrSelf`
   treat only an absent path as "nothing there" — `realpathOrSelf` after the one native fallback
-  rule every native realpath site shares (`nativeAnswerNeedsJsWalk`: an unanswerable volume or a
+  rule every native realpath site shares (`nativeRealpathNeedsJsWalk`: an unanswerable volume or a
   native "absent" is asked again of the JS walk). Nothing stops the next `realpath` catch from
   answering `fsFaultOf(e) !== undefined` ("any filesystem error leads nowhere") again.
 - **Where:** [`errno-table.ts`](../../packages/utils/src/errors/errno-table.ts),
@@ -1098,7 +1098,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   built, and on CI a mount that fails is a failure, not a skip; a developer host that cannot mount
   one skips); otherwise the fallback is pinned by mocking the native call
   (`realpath-native.integration.test.ts`). macOS/Linux have no 8.3 names.
-- **Where:** `nativeAnswerNeedsJsWalk` in [`link-following.ts`](../../packages/utils/src/io/fs/link-following.ts)
+- **Where:** `nativeRealpathNeedsJsWalk` in [`errno-table.ts`](../../packages/utils/src/errors/errno-table.ts)
 - **Fix:** after a JS fallback, canonicalise each segment's case from its parent's `readdir`
   listing (the `DirectorySpellingIndex` approach), and expand a `~N` segment the same way.
 

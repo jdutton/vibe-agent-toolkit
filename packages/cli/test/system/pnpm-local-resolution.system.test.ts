@@ -113,12 +113,12 @@ function buildPnpmLayout(root: string, cap: SymlinkCapability): void {
   createSymlink(
     cap,
     safePath.join('..', '..', '..', `@vibe-agent-toolkit+cli@${CLI_VERSION}`, NODE_MODULES, CLI_PKG),
-    safePath.join(umbrellaModules, CLI_SCOPE, 'cli'),
+    safePath.join(umbrellaModules, CLI_SCOPE, 'cli'), 'dir',
   );
   createSymlink(
     cap,
     safePath.join('.pnpm', `${UMBRELLA_PKG}@${UMBRELLA_VERSION}`, NODE_MODULES, UMBRELLA_PKG),
-    safePath.join(root, NODE_MODULES, UMBRELLA_PKG),
+    safePath.join(root, NODE_MODULES, UMBRELLA_PKG), 'dir',
   );
 }
 

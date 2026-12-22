@@ -103,7 +103,7 @@ describe('path-utils realpath helpers: absence is the only failure answered lexi
     it('throws ELOOP on a real symlink cycle rather than pretending the cycle is a path', ({ skip }) => {
       const cap = symlinkCapability() ?? skip();
       const loop = safePath.join(root, 'loop');
-      createSymlink(cap, 'loop', loop);
+      createSymlink(cap, 'loop', loop, 'file');
       expect(errnoOf(() => normalizePath(loop, { within: root }))).toBe('ELOOP');
     });
   });
@@ -115,14 +115,17 @@ describe('path-utils realpath helpers: absence is the only failure answered lexi
     });
 
     it('throws (an environment fault) when the OS refuses the tmpdir rather than handing back a spelling it could not resolve', () => {
-      // The spy must see the exact string `tmpdir()` hands over, so it is keyed
-      // on what the real helper answers — the spy passes that first call through.
-      const real = normalizedTmpdir();
+      // The temp directory is resolved once per `os.tmpdir()` value, so the refusal is asked of one no
+      // earlier call resolved: this test's own directory, named as the temp directory on every host.
+      for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, root);
       // eslint-disable-next-line local/no-fs-realpathSync -- a test double must name the function it intercepts; it never resolves a path through it
-      const spy = vi.spyOn(fs.realpathSync, 'native').mockImplementation((() => {
-        throw Object.assign(new Error(`EACCES: injected, realpath '${real}'`), { code: 'EACCES' });
+      const spy = vi.spyOn(fs.realpathSync, 'native').mockImplementation(((asked: fs.PathLike) => {
+        throw Object.assign(new Error(`EACCES: injected, realpath '${String(asked)}'`), { code: 'EACCES' });
       }) as typeof fs.realpathSync.native);
-      restore = () => spy.mockRestore();
+      restore = () => {
+        spy.mockRestore();
+        vi.unstubAllEnvs();
+      };
       expect(() => normalizedTmpdir()).toThrow(expect.objectContaining({ code: 'FS_FAULT', side: 'environment', errno: 'EACCES' }));
     });
   });

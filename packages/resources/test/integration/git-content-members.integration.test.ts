@@ -117,7 +117,7 @@ describe('gitContentMembers: one membership, the crawl built on it', () => {
     runGitOrThrow([...COMMIT, 'inner'], { cwd: embedded });
 
     const cap = symlinkCapability();
-    if (cap) createSymlink(cap, 'src/a.ts', safePath.join(root, 'link.ts'));
+    if (cap) createSymlink(cap, 'src/a.ts', safePath.join(root, 'link.ts'), 'file');
     runGitOrThrow(['add', '-A'], { cwd: root });
     runGitOrThrow([...COMMIT, 'more'], { cwd: root });
 

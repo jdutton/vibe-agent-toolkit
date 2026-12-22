@@ -56,7 +56,7 @@ describe.skipIf(CAPABILITY === null)('a link whose target differs from the reali
     root = plantSymlinkFixture({
       prefix: 'vat-symlink-case-',
       files: [PLAIN],
-      links: [{ path: 'cased.md', target: 'docs/PLAIN.md' }],
+      links: [{ path: 'cased.md', target: 'docs/PLAIN.md', type: 'file' }],
     }).root;
     // The probe, not the platform: an APFS volume can be created case-SENSITIVE
     // and a Linux host can mount a case-insensitive filesystem, so `darwin` is
@@ -112,8 +112,8 @@ describe.skipIf(CAPABILITY === null)('a link whose target escapes the root only 
     // `.claude/rules -> ../vendor/rules`: lexically `vendor/rules`, in-root.
     createSymlink(CAPABILITY, '../vendor/rules', safePath.join(root, '.claude', 'rules'), 'dir');
     // `chain.md -> hop.md -> <outside>/rules/a.md`: lexically `hop.md`, in-root.
-    createSymlink(CAPABILITY, `${outside}/rules/a.md`, safePath.join(root, 'hop.md'));
-    createSymlink(CAPABILITY, 'hop.md', safePath.join(root, 'chain.md'));
+    createSymlink(CAPABILITY, `${outside}/rules/a.md`, safePath.join(root, 'hop.md'), 'file');
+    createSymlink(CAPABILITY, 'hop.md', safePath.join(root, 'chain.md'), 'file');
 
     const rowAt = await walkConditionAt(root);
 
@@ -144,8 +144,8 @@ describe.skipIf(CAPABILITY === null)('a root reached through a symbolic link', (
     createSymlink(CAPABILITY, real, alias, 'dir');
     // Absolute, spelled through the REAL root — the macOS `/private/var` case
     // when the root was handed over as `/var/…`.
-    createSymlink(CAPABILITY, `${real}/${PLAIN}`, safePath.join(real, 'absolute.md'));
-    createSymlink(CAPABILITY, PLAIN, safePath.join(real, 'relative.md'));
+    createSymlink(CAPABILITY, `${real}/${PLAIN}`, safePath.join(real, 'absolute.md'), 'file');
+    createSymlink(CAPABILITY, PLAIN, safePath.join(real, 'relative.md'), 'file');
 
     const rowAt = await walkConditionAt(alias);
 
@@ -179,9 +179,9 @@ describe.skipIf(CAPABILITY === null)('a dangling target spelled through a root a
     const alias = `${aliasHome}/alias`;
     createSymlink(CAPABILITY, real, alias, 'dir');
     // `nodir/` exists nowhere, so the immediate parent cannot be resolved.
-    createSymlink(CAPABILITY, `${alias}/nodir/x.md`, safePath.join(real, 'alias-nodir.md'));
+    createSymlink(CAPABILITY, `${alias}/nodir/x.md`, safePath.join(real, 'alias-nodir.md'), 'file');
     // Control: the same dangling target spelled through the REAL root.
-    createSymlink(CAPABILITY, `${real}/nodir/x.md`, safePath.join(real, 'real-nodir.md'));
+    createSymlink(CAPABILITY, `${real}/nodir/x.md`, safePath.join(real, 'real-nodir.md'), 'file');
 
     const rowAt = await walkConditionAt(real);
 

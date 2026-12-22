@@ -259,7 +259,7 @@ describe('resolveLocalHref leading-/ behavior', () => {
       // needs elevation/Developer Mode on Windows (EPERM otherwise), so only the
       // symlink-specific test below depends on it; guard creation here.
       if (symlinkCap) {
-        createSymlink(symlinkCap, escapeFile, safePath.join(projectRoot, 'badlink'));
+        createSymlink(symlinkCap, escapeFile, safePath.join(projectRoot, 'badlink'), 'file');
       }
     });
 

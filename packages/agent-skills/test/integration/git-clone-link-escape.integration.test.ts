@@ -238,7 +238,7 @@ describe('cloneGitSource refuses a committed link by its text before checkout, o
 describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out of the clone', () => {
   it('refuses a subpath that is itself a committed link to a directory outside the clone', ({ skip }) => {
     const cap = symlinkCapability() ?? skip();
-    const clone = cloneShaped((work) => createSymlink(cap, outside, safePath.join(work, 'skills')), 'skills');
+    const clone = cloneShaped((work) => createSymlink(cap, outside, safePath.join(work, 'skills'), 'dir'), 'skills');
     expect(clone).toThrow(expect.objectContaining({
       code: GIT_SUBPATH_INVALID_CODE,
       message: expect.stringMatching(/escapes the cloned repository: skills/),
@@ -247,7 +247,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
 
   it('refuses a link inside the selected subtree whose target is outside the clone', ({ skip }) => {
     const cap = symlinkCapability() ?? skip();
-    const clone = cloneShaped((work) => createSymlink(cap, outside, safePath.join(work, 'plugins/foo/evil')), 'plugins/foo');
+    const clone = cloneShaped((work) => createSymlink(cap, outside, safePath.join(work, 'plugins/foo/evil'), 'dir'), 'plugins/foo');
     expect(clone).toThrow(expect.objectContaining({
       code: COPY_LINK_ESCAPES_SOURCE_CODE,
       message: expect.stringContaining('"plugins/foo/evil" is a symbolic link whose target leads through an absolute path'),
@@ -258,8 +258,8 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
     const cap = symlinkCapability() ?? skip();
     const clone = cloneShaped((work) => {
       mkdirSyncReal(safePath.join(work, 'shared'));
-      createSymlink(cap, outside, safePath.join(work, 'shared', 'out'));
-      createSymlink(cap, '../../shared', safePath.join(work, 'plugins/foo/shared'));
+      createSymlink(cap, outside, safePath.join(work, 'shared', 'out'), 'dir');
+      createSymlink(cap, '../../shared', safePath.join(work, 'plugins/foo/shared'), 'dir');
     }, 'plugins/foo');
     expect(clone).toThrow(expect.objectContaining({ code: COPY_LINK_ESCAPES_SOURCE_CODE }));
   });
@@ -267,7 +267,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   it('refuses a dangling link aimed outside the clone', ({ skip }) => {
     const cap = symlinkCapability() ?? skip();
     const clone = cloneShaped(
-      (work) => createSymlink(cap, safePath.join(outside, 'not-there'), safePath.join(work, 'plugins/foo/later')),
+      (work) => createSymlink(cap, safePath.join(outside, 'not-there'), safePath.join(work, 'plugins/foo/later'), 'file'),
       'plugins/foo',
     );
     expect(clone).toThrow(expect.objectContaining({ code: COPY_LINK_ESCAPES_SOURCE_CODE }));
@@ -282,7 +282,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
     const cap = symlinkCapability() ?? skip();
     const clone = cloneShaped((work) => {
       mkdirSyncReal(safePath.join(work, 'skills'));
-      createSymlink(cap, target(), safePath.join(work, 'skills', 'esc'));
+      createSymlink(cap, target(), safePath.join(work, 'skills', 'esc'), 'file');
     }, 'skills/esc');
     expect(clone).toThrow(expect.objectContaining({ code: GIT_SUBPATH_INVALID_CODE, message: expect.stringMatching(message) }));
   });
@@ -298,8 +298,8 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
     const clone = cloneShaped((work) => {
       mkdirSyncReal(safePath.join(work, 'docs'));
       writeFileSync(safePath.join(work, 'docs', 'guide.md'), '# guide\n');
-      createSymlink(cap, '../../docs', safePath.join(work, 'plugins/foo/docs'));
-      createSymlink(cap, '.', safePath.join(work, 'plugins/foo/self'));
+      createSymlink(cap, '../../docs', safePath.join(work, 'plugins/foo/docs'), 'dir');
+      createSymlink(cap, '.', safePath.join(work, 'plugins/foo/self'), 'dir');
     }, 'plugins/foo');
     expect(clone().targetDir).toMatch(/plugins\/foo$/);
   });

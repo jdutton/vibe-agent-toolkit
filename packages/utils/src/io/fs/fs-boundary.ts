@@ -5,13 +5,13 @@
  * helpers `path-containment.ts` itself imports can classify without a cycle.
  */
 
-import { lstatSync } from 'node:fs';
-
-
 import { type FsFaultFacts, fsFaultOf, isPathAbsentError, pathsActedOn } from '../../errors/errno-table.js';
 import { classifyFsFault, FS_SIDES, type FsSide, type SourceOrigin } from '../../errors/fs-fault.js';
+import { relativeEscapesRoot, safePath } from '../../path-core.js';
+import { withGivenRoot } from '../place/root-store.js';
 
 import { canonicalPath, isUnderRoot } from './path-containment.js';
+import { lstatSync } from './primitives.js';
 
 /** The directories each side owns for one verb. */
 export interface FsRoots {
@@ -31,7 +31,8 @@ export interface FsBoundary {
 }
 
 /**
- * Whether `candidate` is `root` itself or under it. `isUnderRoot` answers `outside`
+ * Whether `candidate` is `root` itself or under it. Its probes are classified against `root`, the
+ * root the boundary was given (`canonicalPath` and `isUnderRoot` each take it as theirs). `isUnderRoot` answers `outside`
  * for the root itself (it needs a strict `root/` prefix), but a fault ON the root
  * (`mkdir(outRoot)`, `stat(sourceRoot)`, creating the staging dir) is the commonest
  * kind there is. A root the OS refuses to examine owns nothing; any other failure
@@ -58,15 +59,33 @@ function nothingAt(path: string): boolean {
 }
 
 /**
+ * The given root a probe of `path` is classified against: the longest of `roots` that holds `path`
+ * as spelled (string work only: which root holds it canonically is the question the probe serves),
+ * or `undefined` when none does, and the enclosing frame classifies it.
+ */
+function givenRootOf(path: string, roots: readonly string[]): string | undefined {
+  const at = safePath.resolve(path);
+  let best: string | undefined;
+  for (const root of roots) {
+    const holds = !relativeEscapesRoot(safePath.relative(safePath.resolve(root), at));
+    if (holds && (best === undefined || root.length > best.length)) best = root;
+  }
+  return best;
+}
+
+/**
  * The paths a fault is SIDED by, in order ({@link pathsActedOn}) — except a `rename` refused as
  * absent whose SOURCE end is the one not there: an `ENOENT` rename is either a destination with
  * no parent or an entry that was never there to move, and the second is the source's absence,
  * with nothing wrong where it was to land. Asked of the filesystem, because the errno cannot say.
  */
-function sidingPaths(facts: FsFaultFacts): readonly string[] {
+function sidingPaths(facts: FsFaultFacts, roots: readonly string[]): readonly string[] {
   const acted = pathsActedOn(facts);
   const { path: from } = facts;
-  if (facts.syscall !== 'rename' || facts.faultClass !== 'absent' || from === undefined || !nothingAt(from)) return acted;
+  if (facts.syscall !== 'rename' || facts.faultClass !== 'absent' || from === undefined) return acted;
+  const given = givenRootOf(from, roots);
+  const absent = given === undefined ? nothingAt(from) : withGivenRoot(given, () => nothingAt(from));
+  if (!absent) return acted;
   return [from, ...acted.filter((each) => each !== from)];
 }
 
@@ -81,6 +100,7 @@ function sidingPaths(facts: FsFaultFacts): readonly string[] {
  */
 export function fsBoundary(roots: FsRoots, options: { origin?: SourceOrigin; shapeFromSource?: boolean } = {}): FsBoundary {
   const declared = FS_SIDES.flatMap((side) => (roots[side] ?? []).map((root) => ({ side, root })));
+  const allRoots = declared.map((entry) => entry.root);
 
   function sideOf(path: string): FsSide | undefined {
     let best: { side: FsSide; root: string } | undefined;
@@ -94,7 +114,7 @@ export function fsBoundary(roots: FsRoots, options: { origin?: SourceOrigin; sha
   function sideOfError(error: unknown): FsSide | undefined {
     const facts = fsFaultOf(error);
     if (facts === undefined) return undefined;
-    for (const path of sidingPaths(facts)) {
+    for (const path of sidingPaths(facts, allRoots)) {
       const side = sideOf(path);
       if (side !== undefined) return side;
     }

@@ -19,6 +19,34 @@ import { type WorkCounterReading, WorkCounterNameSchema } from './types.js';
 /** The role whose dump a repeat must hold. */
 const CLI_ROLE: WorkCounterRole = 'cli';
 
+/** How many paths the utils seam keeps per intent list: the first ones seen (utils' `IO_INTENT_PATHS_KEPT`, on no barrel). */
+const INTENT_PATHS_KEPT = 20;
+
+/**
+ * One intent list of one entry point: how many calls it counted, and the first
+ * paths seen. Every list keeps at most {@link INTENT_PATHS_KEPT} paths and never
+ * more than its count.
+ */
+const IoIntentListSchema = z
+  .object({
+    count: z.number().int().nonnegative(),
+    paths: z.array(z.string()).max(INTENT_PATHS_KEPT),
+  })
+  .strict()
+  .refine((list) => list.paths.length <= list.count, { message: 'an intent list holds more paths than its count' });
+
+/**
+ * The io module's intent record, keyed by entry point (a primitive's export
+ * name, `outside.` prefixed for a purpose-taking call). Only entry points with a
+ * nonzero list appear, so a run that met no unintended or mismatched I/O writes
+ * `{}`. The reading ignores it: its counts are already the `io.place.unintended`
+ * and `io.place.purposeMismatch` counters; the paths are for a person reading the file.
+ */
+const IoIntentSchema = z.record(
+  z.string().min(1),
+  z.object({ unintended: IoIntentListSchema, purposeMismatch: IoIntentListSchema }).strict(),
+);
+
 /**
  * One process's dump. Strict, with no version field: a dump from a newer vat
  * carrying a counter this build does not know is refused; one from an older vat
@@ -36,6 +64,8 @@ export const WorkDumpSchema = z
     counters: z.record(WorkCounterNameSchema, z.number().int().nonnegative()),
     // Absent from a build that predates phase attribution: such a dump is still read.
     phases: z.record(z.string(), z.record(WorkCounterNameSchema, z.number().int().nonnegative())).optional(),
+    // Absent from a build that predates io counting: such a dump is still read (the lab compares across vat versions).
+    ioIntent: IoIntentSchema.optional(),
   })
   .strict();
 

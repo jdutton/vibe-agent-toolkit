@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FS_FAULT_CODE } from '../../src/errors/fs-fault.js';
+import { openForReading } from '../../src/io/fs/primitives.js';
 import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { copyTree, copyVisitor } from '../../src/io/fs/tree-change/copy-tree.js';
 import { safePath } from '../../src/path-core.js';
@@ -59,7 +60,7 @@ describe.each([FRESH, MERGE])('copyTree onto: $onto — never through a link alr
     const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
     const { src, dest, victim } = await sourceWith('notes');
     await fs.mkdir(dest);
-    await createSymlinkAsync(cap, victim, safePath.join(dest, 'notes'));
+    await createSymlinkAsync(cap, victim, safePath.join(dest, 'notes'), 'file');
 
     const failure = await rejectionOf(() => copyTree(src, dest, '', options));
 
@@ -75,7 +76,7 @@ describe.each([FRESH, MERGE])('copyTree onto: $onto — never through a link alr
     await fs.writeFile(at('src', 'data', 'planted.txt'), 'planted');
     await fs.mkdir(at('victimdir'));
     await fs.mkdir(at('dest'));
-    await createSymlinkAsync(cap, at('victimdir'), at('dest', 'data'));
+    await createSymlinkAsync(cap, at('victimdir'), at('dest', 'data'), 'dir');
 
     const failure = await rejectionOf(() => copyTree(at('src'), at('dest'), '', options));
 
@@ -137,18 +138,18 @@ async function copyTwoNames(onto: 'fresh' | 'merge'): Promise<{ failure: unknown
   // Stored under names of their own, so the source exists on a case-folding host too.
   const link = at('src', 'link-entry');
   const file = at('src', 'file-entry');
-  await createSymlinkAsync(cap, at('victim.txt'), link);
+  await createSymlinkAsync(cap, at('victim.txt'), link, 'file');
   await fs.writeFile(file, 'the copy\'s bytes');
   const visitor = copyVisitor({ root: at('dest'), relative: '' }, at('src'), 'source', onto);
-  const handle = await fs.open(file, 'r');
+  const source = await openForReading(file);
   try {
     const failure = await rejectionOf(async () => {
       await visitor.link({ path: link, relative: 'NOTES' });
-      await visitor.file({ path: file, relative: 'notes' }, handle, await handle.stat());
+      await visitor.file({ path: file, relative: 'notes' }, source);
     });
     return { failure, victim: at('victim.txt'), link, file };
   } finally {
-    await handle.close();
+    await source.close();
   }
 }
 

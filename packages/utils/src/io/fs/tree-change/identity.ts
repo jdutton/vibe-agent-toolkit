@@ -18,7 +18,7 @@
  * the CALLER names, so whatever surfaces it reports a classified fault, not a raw errno.
  */
 
-import { lstatSync, type BigIntStats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import path from 'node:path';
 
 import { isPathAbsentError } from '../../../errors/errno-table.js';
@@ -28,6 +28,7 @@ import { requireConfirmedAbsent } from '../confirmed-absent.js';
 import { edgeBigintStatSync } from '../link-following.js';
 import { canonicalPath } from '../path-containment.js';
 import { normalizePath } from '../path-io.js';
+import { lstatSync } from '../primitives.js';
 
 import { type EntryContainment, type EntrySameness, type Identity, identityOf, type IdentityOracle, identityOracleOver, insideBy, sameBy } from './identity-compare.js';
 

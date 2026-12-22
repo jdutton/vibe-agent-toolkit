@@ -1,6 +1,8 @@
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import { safePath } from '../../path-core.js';
+
+import { importModule } from './primitives.js';
 
 /**
  * Resolve an OS-native absolute path from an ESM module's `import.meta.url` and
@@ -34,7 +36,8 @@ export function resolveFromImportMeta(importMetaUrl: string, ...segments: string
  * Dynamically import a module from an OS-native absolute filesystem path.
  *
  * Wraps `pathToFileURL()` because `await import(absPath)` fails on Windows —
- * ESM dynamic import requires a `file://` URL.
+ * ESM dynamic import requires a `file://` URL. Counted as one `io.import.dynamic`
+ * ({@link importModule}).
  *
  * @example
  * ```typescript
@@ -44,6 +47,5 @@ export function resolveFromImportMeta(importMetaUrl: string, ...segments: string
  * ```
  */
 export async function dynamicImportPath<T = unknown>(absPath: string): Promise<T> {
-  const mod: unknown = await import(pathToFileURL(absPath).href);
-  return mod as T;
+  return await importModule<T>(absPath);
 }

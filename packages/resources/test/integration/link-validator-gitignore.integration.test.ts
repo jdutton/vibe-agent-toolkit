@@ -130,7 +130,7 @@ describe('isWithinProject', () => {
     // in resolveLocalHref as a bogus absolute_escapes_root for leading-/ links.
     const realRoot = normalizePath(suite.tempDir, { within: suite.tempDir });
     const symlinkRoot = realRoot + '-symlink';
-    createSymlink(cap, realRoot, symlinkRoot);
+    createSymlink(cap, realRoot, symlinkRoot, 'dir');
     try {
       const fileInsideRealRoot = safePath.join(realRoot, 'inside.md');
       fs.writeFileSync(fileInsideRealRoot, '# inside\n');

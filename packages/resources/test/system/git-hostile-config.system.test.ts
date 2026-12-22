@@ -998,11 +998,11 @@ describe.skipIf(!HOST_GATES.symlinks.met)(gatedTitle('committed symlinks', HOST_
     fixture = newRepo('vat-hostile-symlink-');
     writeFileSync(safePath.join(fixture.base, 'outside.md'), '# outside\n');
     plant(fixture.repo, TARGET, '# target\n');
-    createSymlink(cap, TARGET, safePath.join(fixture.repo, LINK_INSIDE));
-    createSymlink(cap, safePath.join(fixture.base, 'outside.md'), safePath.join(fixture.repo, LINK_OUTSIDE));
-    createSymlink(cap, 'nowhere.md', safePath.join(fixture.repo, LINK_BROKEN));
-    createSymlink(cap, LOOP_B, safePath.join(fixture.repo, LOOP_A));
-    createSymlink(cap, LOOP_A, safePath.join(fixture.repo, LOOP_B));
+    createSymlink(cap, TARGET, safePath.join(fixture.repo, LINK_INSIDE), 'file');
+    createSymlink(cap, safePath.join(fixture.base, 'outside.md'), safePath.join(fixture.repo, LINK_OUTSIDE), 'file');
+    createSymlink(cap, 'nowhere.md', safePath.join(fixture.repo, LINK_BROKEN), 'file');
+    createSymlink(cap, LOOP_B, safePath.join(fixture.repo, LOOP_A), 'file');
+    createSymlink(cap, LOOP_A, safePath.join(fixture.repo, LOOP_B), 'file');
     fixture.git('add', '-A');
     fixture.git('commit', '-qm', 'fixture');
 

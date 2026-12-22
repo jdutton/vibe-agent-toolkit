@@ -156,7 +156,7 @@ export function gitFindRoot(startDir: string): string | null {
 
     // Climbed from inside a crawled tree (a skill directory an audit found, a plugin install's
     // source), so `.git` may be a planted link: its chain is read before the kernel follows it.
-    if (entryPresentIn(currentDir, '.git')) {
+    if (entryPresentIn(currentDir, '.git', 'gitMetadata')) {
       return rememberGitRoot(climbed, currentDir);
     }
     currentDir = dirname(currentDir);

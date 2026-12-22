@@ -315,7 +315,7 @@ claude:
     writeTestFile(safePath.join(away, 'hooks.json'), '{}\n');
     const hooks = safePath.join(tempDir, 'plugins', 'p1', 'hooks');
     mkdirSyncReal(hooks, { recursive: true });
-    createSymlink(cap, safePath.relative(hooks, safePath.join(away, 'hooks.json')), safePath.join(hooks, 'alias.json'));
+    createSymlink(cap, safePath.relative(hooks, safePath.join(away, 'hooks.json')), safePath.join(hooks, 'alias.json'), 'file');
     chmodSync(away, 0o000);
 
     try {

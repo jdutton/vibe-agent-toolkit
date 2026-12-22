@@ -105,7 +105,13 @@ import { availableParallelism, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
-import { countWork, forbiddenWorkCountPolicy, type ForbiddenWorkCountPolicy } from '@vibe-agent-toolkit/utils';
+import {
+  countWork,
+  forbiddenWorkCountPolicy,
+  type ForbiddenWorkCountPolicy,
+  type IoTally,
+  settleIoTally,
+} from '@vibe-agent-toolkit/utils';
 import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { ContentKey } from './content-key.js';
@@ -416,6 +422,7 @@ export type ParseWorkerRequest = ParseWorkerDispatch | ParseWorkerShutdownReques
 interface ParseWorkerReuseCheck {
   id: number;
   reuseCheck: ReuseCheck;
+  readonly io: IoTally;
 }
 
 /**
@@ -426,7 +433,7 @@ interface ParseWorkerReuseCheck {
  * class, so without the code a broken install would stop being recognised as
  * one the moment parsing moved off-thread.
  */
-export interface ParseWorkerFailure {
+interface ParseWorkerFailure {
   name: string;
   message: string;
   stack?: string;
@@ -491,7 +498,7 @@ export function describeParseFailure(error: unknown, fromDocument: boolean): Par
  *   rebuilds field by field with conditional spreads. `Omit` on `ParseResult`
  *   preserves the exact optionality instead, so the round trip is two spreads.
  */
-export type ParseWireFacts = Omit<ParseResult, 'content' | 'sizeBytes' | 'frontmatter'> & {
+type ParseWireFacts = Omit<ParseResult, 'content' | 'sizeBytes' | 'frontmatter'> & {
   /** The decoded frontmatter mapping, encoded by `frontmatter-codec.ts`. Absent when there is none. */
   frontmatterValue?: string;
 };
@@ -507,16 +514,20 @@ export type ParseWireFacts = Omit<ParseResult, 'content' | 'sizeBytes' | 'frontm
  * protocol instead of losing the parse. That fallback is why the two arms are a
  * union here rather than a second response TYPE: the parent asked for one and
  * must handle either.
+ *
+ * Every arm carries the thread's io tally (`io`, required): the io counts it made since its last
+ * reply, deferred on the thread (`deferIoCounting`) and added here before anything else reads the
+ * reply (the pool's `#settle`). A thread that dies loses only what it had not yet sent.
  */
 export type ParseWorkerResponse =
-  | { id: number; facts: ParseWireFacts }
-  | { id: number; stored: string }
-  | { id: number; harnessFacts: HarnessContentFacts }
-  | { id: number; dataRows: DataRowsAnswer }
-  | { id: number; tsRows: TsRowsAnswer }
-  | { id: number; tsconfig: TsconfigJobAnswer }
-  | { id: number; failure: ParseWorkerFailure }
-  | { id: number; breach: ParseLimitName; found?: number }
+  | { id: number; facts: ParseWireFacts; readonly io: IoTally }
+  | { id: number; stored: string; readonly io: IoTally }
+  | { id: number; harnessFacts: HarnessContentFacts; readonly io: IoTally }
+  | { id: number; dataRows: DataRowsAnswer; readonly io: IoTally }
+  | { id: number; tsRows: TsRowsAnswer; readonly io: IoTally }
+  | { id: number; tsconfig: TsconfigJobAnswer; readonly io: IoTally }
+  | { id: number; failure: ParseWorkerFailure; readonly io: IoTally }
+  | { id: number; breach: ParseLimitName; found?: number; readonly io: IoTally }
   | ParseWorkerReuseCheck
   | ParseWorkerReady
   | ParseWorkerParserLoaded
@@ -527,7 +538,7 @@ export type ParseWorkerResponse =
  * before posting it could not even start, which no document can cause: the
  * install is broken, and the pool fails every job as parser-unavailable.
  */
-export interface ParseWorkerReady {
+interface ParseWorkerReady {
   ready: true;
   /**
    * Whether the thread has a full collection to settle its heap with before a reused job
@@ -536,6 +547,8 @@ export interface ParseWorkerReady {
    * retired rather than collected, a thread start where a collection would do.
    */
   collector: boolean;
+  /** The io the thread's module load made: see {@link ParseWorkerResponse}. */
+  readonly io: IoTally;
 }
 
 /**
@@ -546,10 +559,12 @@ export interface ParseWorkerReady {
  * counts toward the broken-install count; one stopped after is a slow
  * document, which never does.
  */
-export interface ParseWorkerParserLoaded {
+interface ParseWorkerParserLoaded {
   /** The job the parser loaded for: only that job's clock moves. */
   id: number;
   parserLoaded: ParserModuleKind;
+  /** The io the parser's load made: see {@link ParseWorkerResponse}. */
+  readonly io: IoTally;
 }
 
 /**
@@ -560,9 +575,19 @@ export interface ParseWorkerParserLoaded {
  * request, not a parse, and giving it a borrowed id would put it one careless
  * `in` check away from settling somebody's document. `settleJob` never sees it.
  */
-export interface ParseWorkerTimingReport {
+interface ParseWorkerTimingReport {
   timing: ParseThreadTiming;
+  /** The io the thread made since its last reply: see {@link ParseWorkerResponse}. */
+  readonly io: IoTally;
 }
+
+/**
+ * A reply as the worker builds it: any {@link ParseWorkerResponse} arm before its `reply` adds the
+ * io tally every reply carries, so no reply can be posted without one.
+ */
+export type ParseWorkerReplyBody = ParseWorkerResponse extends infer Arm
+  ? Arm extends ParseWorkerResponse ? Omit<Arm, 'io'> : never
+  : never;
 
 /**
  * A wire payload that has not had the three parent-held fields removed yet.
@@ -1878,6 +1903,15 @@ class WorkerParsePool implements ParsePool {
 
   /** Hand one worker's answer to the job that asked for it. */
   #settle(poolWorker: PoolWorker, response: ParseWorkerResponse): void {
+    // First, before any arm is read: the thread's io is the run's whatever the reply says, from a
+    // retired thread or for a job it no longer holds too. A reply without a valid tally is not this
+    // protocol (a thread from another build): the thread is stopped and its job fails with why.
+    try {
+      settleIoTally(response.io);
+    } catch (error) {
+      this.#terminate(poolWorker, error as Error);
+      return;
+    }
     if ('timing' in response) {
       // Answers the SHUTDOWN request, not a parse. Handled before anything
       // touches `poolWorker.job`, because this thread may well still be holding

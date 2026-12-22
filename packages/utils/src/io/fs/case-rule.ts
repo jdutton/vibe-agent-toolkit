@@ -15,9 +15,10 @@
  * TypeScript's `ts.sys` assumes; a caller that must refuse when unsure chooses its own answer.
  */
 
-import { lstatSync, opendirSync } from 'node:fs';
-
 import { fsFaultOf, isPathAbsentError } from '../../errors/errno-table.js';
+import { withGivenRoot } from '../place/root-store.js';
+
+import { lstatSync, opendirNamesSync } from './primitives.js';
 
 /** The identity of an entry on disk. */
 interface EntryIdentity {
@@ -33,14 +34,7 @@ export interface CaseProbeDisk {
 
 /** The real disk. A stat the OS refuses throws. */
 const REAL_DISK: CaseProbeDisk = {
-  *entries(directory) {
-    const opened = opendirSync(directory);
-    try {
-      for (let entry = opened.readSync(); entry !== null; entry = opened.readSync()) yield entry.name;
-    } finally {
-      opened.closeSync();
-    }
-  },
+  entries: (directory) => opendirNamesSync(directory),
   identity(path) {
     try {
       const { dev, ino } = lstatSync(path, { bigint: true });
@@ -70,11 +64,16 @@ function flippedCase(name: string): string | undefined {
  * platform or from `core.ignorecase`: the first entry of the root, on the root's own device, with a flippable cased letter is
  * looked up in the other case, and the disk folds when that names the same entry (`dev` and `ino`).
  *
- * @param root - The absolute root
+ * @param root - The absolute root: the root the probe's io is classified against
  * @param disk - The disk to ask; the real one by default
  * @returns True or false when decided (a root that does not exist is false); undefined when the probe cannot decide
  */
 export function probeCaseFolding(root: string, disk: CaseProbeDisk = REAL_DISK): boolean | undefined {
+  return withGivenRoot(root, () => probedInside(root, disk));
+}
+
+/** {@link probeCaseFolding}, inside its root. */
+function probedInside(root: string, disk: CaseProbeDisk): boolean | undefined {
   const base = root.endsWith('/') || root.endsWith('\\') ? root : `${root}/`;
   try {
     const rootDevice = disk.identity(root)?.dev;

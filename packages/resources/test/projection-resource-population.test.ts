@@ -183,8 +183,8 @@ describe('buildResourcePopulation', () => {
     const cap = symlinkCapability() ?? context.skip();
     await write(DOC_A, '# A\n');
     // Two dangling links: two conditions, so their order is observable.
-    createSymlink(cap, 'missing-one.md', safePath.join(suite.tempDir, 'dangling-z.md'));
-    createSymlink(cap, 'missing-two.md', safePath.join(suite.tempDir, 'dangling-y.md'));
+    createSymlink(cap, 'missing-one.md', safePath.join(suite.tempDir, 'dangling-z.md'), 'file');
+    createSymlink(cap, 'missing-two.md', safePath.join(suite.tempDir, 'dangling-y.md'), 'file');
     const cache = { store: new ReorderingStore(WIDE_STORE_BUDGETS), treeUnchanged: () => true, treeHash: FIXTURE_TREE_HASH };
 
     const written = await inOwnRun(buildResourcePopulation, { outputs: [], root: suite.tempDir, cache });

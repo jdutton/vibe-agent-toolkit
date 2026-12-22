@@ -14,7 +14,8 @@ import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { hostPlaceKind } from '../src/io/fs/tree-change/host-chain.js';
 import { HOST_PATH_FLAVOR } from '../src/io/fs/tree-change/link-chain.js';
 import { safePath } from '../src/path-core.js';
-import { __resetWorkCountersForTest, readWorkCounters } from '../src/work-counters.js';
+import { __resetWorkCountersForTest } from '../src/work-counter-dump.js';
+import { readWorkCounters } from '../src/work-counters.js';
 
 import { useCanonicalTempRoot } from './test-helpers.js';
 

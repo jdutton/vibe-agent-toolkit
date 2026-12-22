@@ -1,11 +1,13 @@
-import { mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import type { MakeDirectoryOptions } from 'node:fs';
 import path from 'node:path';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { classifyFsFault } from '../../errors/fs-fault.js';
+import { resolvedTempRootSpellings } from '../place/primitives.js';
+import type { IoPurpose } from '../place/purposes.js';
 
-import { edgeRealpathSync, requireSomethingAt } from './link-following.js';
+import { walkedRealpathSync } from './link-following.js';
+import { mkdirSync, outsideFs, tempDirectoryName } from './primitives.js';
 import { assertNoSnapshotCovers } from './tree-change/host-chain.js';
 
 /**
@@ -24,14 +26,13 @@ import { assertNoSnapshotCovers } from './tree-change/host-chain.js';
  * Only when the native call AND the JS walk agree that nothing is there is the
  * lexical path the answer — the one fallback rule every native site shares
  * (`link-following.ts`), here with native separators kept. A chain beneath
- * `within` is read hop by hop before the kernel is asked (`requireSomethingAt`);
+ * `within` is read hop by hop before the kernel is asked (`walkedRealpathSync`);
  * one that leads to nothing is absent.
  */
 function realpathOrSelf(target: string, within: string): string {
   try {
     // A dangle is `ENOENT` (absent, so the lexical path); a cycle is `ELOOP`, and stays loud.
-    requireSomethingAt(target, within, 'realpath');
-    return edgeRealpathSync(target);
+    return walkedRealpathSync(target, within);
   } catch (error) {
     if (isPathAbsentError(error)) return target;
     throw error;
@@ -102,20 +103,24 @@ export function normalizePath(target: string, { within }: { readonly within: str
  * ```
  */
 export function normalizedTmpdir(): string {
-  const tmp = tmpdir();
-  try {
-    return realpathOrSelf(tmp, tmp);
-  } catch (error: unknown) {
+  // Resolved afresh on every call, as an answer always is: a temp directory repointed mid-run is
+  // answered as it is now. Counting reuses what this made.
+  const temp = resolvedTempRootSpellings();
+  if (temp.failure !== null && !isPathAbsentError(temp.failure)) {
     // Every verb roots its scratch, staging and caches here: a refusal is VAT's scratch space failing.
-    throw classifyFsFault(error, { side: 'environment', action: 'resolve the temporary directory', path: tmp });
+    throw classifyFsFault(temp.failure, { side: 'environment', action: 'resolve the temporary directory', path: tempDirectoryName() });
   }
+  // The real spelling when it resolved, the named one when the directory is absent; in this OS's separators.
+  return path.normalize(temp.spellings.at(-1) ?? tempDirectoryName());
 }
 
 /**
  * Create directory and return normalized path
  *
  * Combines mkdirSync + realpathSync to ensure the returned path
- * matches the actual filesystem path (resolves Windows short names).
+ * matches the actual filesystem path (resolves Windows short names). Both
+ * are ordinary calls: the directory is whatever the caller named, so one
+ * outside the root counts as outside it, never as VAT's state by fiat.
  *
  * **Why this matters:**
  * - After mkdirSync(), the path might not match what filesystem uses
@@ -144,10 +149,26 @@ export function normalizedTmpdir(): string {
  */
 export function mkdirSyncReal(
   dirPath: string,
-  options?: Parameters<typeof mkdirSync>[1]
+  options?: MakeDirectoryOptions
+): string {
+  return mkdirSyncRealAs(null, dirPath, options);
+}
+
+/**
+ * {@link mkdirSyncReal} with its purpose stated: `null` is the ordinary mkdir (counted wherever the
+ * directory is), a purpose makes it an `outside` call for that purpose, so VAT's own state created
+ * where it was configured is never an unintended write. The realpath is the same walked one either
+ * way: it runs with the new directory as its own given root, so it counts inside that root, never
+ * unintended, and its link chain is read before the kernel is asked. Internal: the `./io` entry
+ * names its path-io exports, and this is not one of them.
+ */
+export function mkdirSyncRealAs(
+  purpose: IoPurpose | null,
+  dirPath: string,
+  options: MakeDirectoryOptions | undefined,
 ): string {
   assertNoSnapshotCovers(dirPath);
-  mkdirSync(dirPath, options);
-
+  if (purpose === null) mkdirSync(dirPath, options);
+  else outsideFs.mkdirSync(purpose, dirPath, options);
   return realpathOrSelf(dirPath, dirPath);
 }

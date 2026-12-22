@@ -40,6 +40,9 @@ const PACKAGES_DIR = safePath.join(REPO_ROOT, 'packages');
 const UNDOCUMENTED_EMITTED_CODES: Record<string, string> = {
   // An entry here names a code that is emitted but deliberately undocumented,
   // with the reason and the condition under which its entry is removed.
+  ERR_FS_FILE_TOO_LARGE:
+    'Node\'s own error code, reproduced by the counted reader (io/fs/primitives.ts) so a read past the readFile ceiling '
+    + 'refuses exactly as fs.readFile did: a node errno, not a VAT validation code. Remove when the reader stops reproducing it.',
   FRONTMATTER_NOT_A_MAPPING:
     'a pipeline-oracle snapshot label (parse-fact-snapshot.ts) compared between lanes, never in a report: users meet the '
     + 'condition as the projection\'s frontmatter error and as OKF_FRONTMATTER_NOT_A_MAPPING. Remove when a report carries it.',

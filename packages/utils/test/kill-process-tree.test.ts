@@ -7,13 +7,14 @@ import type * as ChildProcessModule from 'node:child_process';
 
 import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
+// The process primitives call spawnSync on the module's default object, so that is what is patched.
 const spawnSync = vi.hoisted(() => vi.fn());
-vi.mock('node:child_process', async (importOriginal) => ({
-  ...(await importOriginal<typeof ChildProcessModule>()),
-  spawnSync,
-}));
+vi.mock('node:child_process', async (importOriginal) =>
+  (await import('./helpers/children.js')).withDefaultMembers(await importOriginal<typeof ChildProcessModule & { default: typeof ChildProcessModule }>(), { spawnSync }),
+);
 
 const { killProcessTree } = await import('../src/process.js');
+const { observeWorkCounts, readWorkCounters, resetWorkCounterState } = await import('../src/work-counters.js');
 const { windowsTaskkillPath } = await import('../src/io/process/kill-process-tree.js');
 
 const onPosix = process.platform !== 'win32';
@@ -84,6 +85,23 @@ describe('killProcessTree', () => {
     expect(kill).not.toHaveBeenCalled();
   });
 
+  it('Windows: the taskkill sweep is one counted spawn; a POSIX group kill counts nothing', () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    resetWorkCounterState();
+    observeWorkCounts();
+    try {
+      if (onPosix) {
+        killProcessTree(child(4242), { groupLeader: true, throughChild: false });
+        expect(readWorkCounters()['io.process.spawns']).toBe(0);
+      }
+      asWindows();
+      killProcessTree(child(4242), { groupLeader: false, throughChild: false });
+      expect(readWorkCounters()['io.process.spawns']).toBe(1);
+    } finally {
+      resetWorkCounterState();
+    }
+  });
+
   it('Windows, throughChild: the child\'s own kill comes BEFORE the taskkill sweep', () => {
     // libuv records the signal only when `child.kill`'s own TerminateProcess lands
     // (`uv_process_kill` sets `exit_signal`); a taskkill first leaves `exit` reading (1, null).
@@ -143,14 +161,26 @@ describe('windowsTaskkillPath', () => {
   afterEach(restoreHost);
 
   it('names taskkill.exe in System32 under SystemRoot', () => {
-    expect(windowsTaskkillPath({ SystemRoot: SYSTEM_ROOT })).toBe(TASKKILL);
+    vi.stubEnv('SystemRoot', SYSTEM_ROOT);
+    expect(windowsTaskkillPath()).toBe(TASKKILL);
   });
 
   it.each([
-    ['missing', {}],
-    ['empty', { SystemRoot: '' }],
-  ])('refuses a %s SystemRoot by name instead of falling back to PATH', (_label, env) => {
-    expect(() => windowsTaskkillPath(env)).toThrow(/SystemRoot/);
+    ['missing', undefined],
+    ['empty', ''],
+  ])('refuses a %s SystemRoot by name instead of falling back to PATH', (_label, value) => {
+    vi.stubEnv('SystemRoot', value);
+    expect(() => windowsTaskkillPath()).toThrow(/SystemRoot/);
+  });
+
+  it('Windows with only SYSTEMROOT (the spelling Git Bash hands a child): finds taskkill under it', () => {
+    asWindows();
+    vi.stubEnv('SystemRoot', undefined);
+    vi.stubEnv('SYSTEMROOT', SYSTEM_ROOT);
+
+    killProcessTree(child(4242), { groupLeader: false, throughChild: false });
+
+    expect(spawnSync).toHaveBeenCalledExactlyOnceWith(TASKKILL, ['/pid', '4242', '/T', '/F'], expect.anything());
   });
 
   it('Windows with no SystemRoot: the tree kill refuses loudly and spawns nothing', () => {

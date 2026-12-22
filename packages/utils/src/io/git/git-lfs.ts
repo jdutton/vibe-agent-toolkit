@@ -26,12 +26,13 @@
  * No spawn beyond `check-attr` when no member is `filter=lfs`, and none at all with no member.
  */
 
-import { lstatSync, readFileSync, type Stats } from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { compareCodeUnits } from '../../compare-code-units.js';
 import { fsFaultOf, isPathAbsentError } from '../../errors/errno-table.js';
 import { batchCheckOf, frameBatchRecord } from '../../git-cat-file.js';
 import { decodeUtf8Exactly } from '../../text-content.js';
+import { lstatSync, readFileSync } from '../fs/primitives.js';
 
 import { type GitBytesRunResult, OBJECT_READ_ENV, runGitBytes } from './git-run.js';
 import type { GitSnapshotEntry, GitTreeKeyFailure } from './git-snapshot.js';

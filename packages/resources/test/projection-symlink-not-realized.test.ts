@@ -49,7 +49,7 @@ import {
 import { FilesystemCrawlSource, GitCrawlSource } from '../src/projection/crawl-source.js';
 
 import { GIT_ARM, setupSymlinkExtentSuite, SYMLINK_ARMS, WALK_ARM } from './helpers/symlink-extent-arms.js';
-import { plantSymlinkFixture, removeSymlinkFixture } from './helpers/symlink-fixture.js';
+import { plantSymlinkFixture, removeSymlinkFixture, type SymlinkPlan } from './helpers/symlink-fixture.js';
 import { buildExtentContribution } from './test-helpers.js';
 
 const CLAUDE_TARGET = 'other/CLAUDE.md';
@@ -82,11 +82,11 @@ const WINDOWS_DRIVE_LINK = 'src/win-drive.md';
 const WINDOWS_DRIVE_SECRET = 'vat-drive-secret';
 const WINDOWS_UNC_LINK = 'src/win-unc.md';
 const WINDOWS_UNC_SECRET = 'vat-unc-secret';
-const POSIX_ONLY_LINKS = process.platform === 'win32' ? [] : [
-  { path: NEWLINE_LINK, target: NEWLINE_TARGET },
-  { path: WINDOWS_DRIVE_LINK, target: `C:/Users/${WINDOWS_DRIVE_SECRET}/CLAUDE.md` },
+const POSIX_ONLY_LINKS: readonly SymlinkPlan[] = process.platform === 'win32' ? [] : [
+  { path: NEWLINE_LINK, target: NEWLINE_TARGET, type: 'file' },
+  { path: WINDOWS_DRIVE_LINK, target: `C:/Users/${WINDOWS_DRIVE_SECRET}/CLAUDE.md`, type: 'file' },
   // `\\server\share\<secret>\CLAUDE.md`
-  { path: WINDOWS_UNC_LINK, target: ['', '', 'server', 'share', WINDOWS_UNC_SECRET, 'CLAUDE.md'].join('\\') },
+  { path: WINDOWS_UNC_LINK, target: ['', '', 'server', 'share', WINDOWS_UNC_SECRET, 'CLAUDE.md'].join('\\'), type: 'file' },
 ];
 
 describe.skipIf(!symlinkCapability())('filesystem extent — a declined symlink is a condition row', () => {
@@ -94,21 +94,21 @@ describe.skipIf(!symlinkCapability())('filesystem extent — a declined symlink 
     prefix: 'vat-symlink-condition-',
     files: [CLAUDE_TARGET, RULE_TARGET, PLAIN],
     links: [
-      { path: CLAUDE_LINK, target: '../other/CLAUDE.md' },
-      { path: RULE_LINK, target: '../../shared/rule.md' },
-      { path: DIRECTORY_LINK, target: 'other' },
-      { path: BROKEN_LINK, target: 'nowhere.md' },
+      { path: CLAUDE_LINK, target: '../other/CLAUDE.md', type: 'file' },
+      { path: RULE_LINK, target: '../../shared/rule.md', type: 'file' },
+      { path: DIRECTORY_LINK, target: 'other', type: 'dir' },
+      { path: BROKEN_LINK, target: 'nowhere.md', type: 'file' },
       // Enough `..` to leave any temp root, however deep the host puts it.
-      { path: OUTSIDE_LINK, target: `${'../'.repeat(24)}${OUTSIDE_NAME}` },
-      { path: ROOT_LINK, target: '..' },
-      { path: HOME_LINK, target: HOME_TARGET },
+      { path: OUTSIDE_LINK, target: `${'../'.repeat(24)}${OUTSIDE_NAME}`, type: 'file' },
+      { path: ROOT_LINK, target: '..', type: 'dir' },
+      { path: HOME_LINK, target: HOME_TARGET, type: 'file' },
       ...POSIX_ONLY_LINKS,
     ],
     ignore: ['ignored/'],
     untrackedFiles: ['ignored/keep.md'],
     untrackedLinks: [
-      { path: UNTRACKED_LINK, target: 'docs/plain.md' },
-      { path: IGNORED_LINK, target: '../docs/plain.md' },
+      { path: UNTRACKED_LINK, target: 'docs/plain.md', type: 'file' },
+      { path: IGNORED_LINK, target: '../docs/plain.md', type: 'file' },
     ],
   });
 
@@ -283,7 +283,7 @@ describe.skipIf(CAPABILITY === null)('a link git records whose checkout is a pla
     root = plantSymlinkFixture({
       prefix: 'vat-symlink-flat-',
       files: [PLAIN],
-      links: [{ path: 'flat.md', target: PLAIN }],
+      links: [{ path: 'flat.md', target: PLAIN, type: 'file' }],
     }).root;
     // What a Windows checkout with `core.symlinks=false` leaves: git's index still
     // says mode 120000, and the working tree holds a file carrying the target text.
@@ -325,7 +325,7 @@ describe.skipIf(CAPABILITY === null)('an absolute in-root target spelled through
     aliasHome = plantSymlinkFixture({ prefix: 'vat-symlink-alias-', files: ['placeholder.md'], links: [] }).root;
     const alias = safePath.join(aliasHome, 'alias');
     createSymlink(CAPABILITY, root, alias, 'dir');
-    createSymlink(CAPABILITY, `${toForwardSlash(alias)}/${PLAIN}`, safePath.join(root, 'absolute.md'));
+    createSymlink(CAPABILITY, `${toForwardSlash(alias)}/${PLAIN}`, safePath.join(root, 'absolute.md'), 'file');
 
     const { contribution } = await buildExtentContribution(
       root,

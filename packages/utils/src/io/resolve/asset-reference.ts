@@ -1,9 +1,10 @@
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 import { VatError } from '../../errors/vat-error.js';
 import { isAbsolutePath, safePath } from '../../path-core.js';
+import { outside } from '../outside.js';
+
+import { resolvePackage } from './primitives.js';
 
 /**
  * A bare specifier Node could not resolve to a file: the package is not
@@ -86,10 +87,10 @@ export function resolveAssetReference(specifier: string, baseDir: string): strin
     return safePath.resolve(baseDir, specifier);
   }
 
-  const requireFn = createRequire(pathToFileURL(safePath.join(baseDir, 'package.json')).href);
+  const from = pathToFileURL(safePath.join(baseDir, 'package.json')).href;
 
   try {
-    return requireFn.resolve(specifier);
+    return resolvePackage(from, specifier);
   } catch (cause) {
     // Unscoped bare specifiers can also be interpreted as relative paths
     // (e.g., `dir/file.json` with no installed package "dir"). Fall back
@@ -129,7 +130,8 @@ function formatActionableError(specifier: string, baseDir: string, cause: unknow
   if (code === 'MODULE_NOT_FOUND' && missingPath && missingPath !== specifier && isAbsolutePath(missingPath)) {
     // `existsSync` answers false for every failure and never throws, so no
     // guard around it: the question here is only whether the file is there.
-    if (!existsSync(missingPath)) {
+    // A look inside the package Node resolved into: package resolution, wherever it lies.
+    if (!outside.existsSync('packageResolution', missingPath)) {
       return (
         `Failed to resolve asset reference '${specifier}': ` +
         `the package's "exports" map points to '${missingPath}', but that file does not exist on disk.\n` +

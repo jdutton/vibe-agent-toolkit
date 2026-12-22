@@ -245,8 +245,11 @@ phase, vat resources query --budget):
 /** How many times per budget the parent looks at the log. */
 const POLLS_PER_BUDGET = 10;
 
-/** Poll bounds, so a huge budget still notices promptly and a tiny one is cheap. */
-const MIN_POLL_MS = 50;
+/**
+ * Poll bounds, so a huge budget still notices promptly and a tiny one is cheap. The least is also
+ * what bounds how many polls a run of a given length can make (the overlap suite's work invariant).
+ */
+export const MIN_POLL_MS = 50;
 const MAX_POLL_MS = 250;
 
 /**

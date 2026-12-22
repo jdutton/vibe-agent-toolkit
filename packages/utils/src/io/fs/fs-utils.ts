@@ -2,13 +2,13 @@
  * Filesystem utilities
  */
 
-// ⚠️ Every fs call here is reached through a DEFAULT object (`fs.readdir`), and every
-// link-following one through `link-following.ts`, which does the same: Node snapshots a
+// ⚠️ Every fs call here is reached through the fs primitives (`readdir`), and every
+// link-following one through `link-following.ts`; both look the node member up on its DEFAULT
+// object at call time (`node:fs`'s `promises` IS `node:fs/promises`' default): Node snapshots a
 // builtin's named ESM exports at import time, so a `vi.spyOn` cannot see a call made through
 // a named binding — the spy attaches and counts zero, which reads exactly like "this function
 // performs no I/O". `pathSpellingFrom` and `realpathRowFrom` are guarded by precisely that
 // assertion, so a "tidy-up" to named imports would silently disarm the guard.
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { type FsFaultClass, fsFaultOf, isRetryableShortageError, isUnresolvableLinkError } from '../../errors/errno-table.js';
@@ -17,6 +17,7 @@ import { everyInOrder } from '../../in-order.js';
 import { toForwardSlash, toNfc , safePath } from '../../path-core.js';
 
 import { followedRealpath, walkedKindSync } from './link-following.js';
+import { readdir } from './primitives.js';
 
 /**
  * What one path looks like, as this run reads it.
@@ -416,7 +417,7 @@ export class FsLookupCache {
     const cached = this.#listings.get(dirPath);
     if (cached !== undefined) return cached;
 
-    const listed = fs.readdir(dirPath);
+    const listed = readdir(dirPath);
     const pending = listed
       .then((names): DirectoryListing => ({ outcome: 'listed', names }))
       .catch(listingFailure);
@@ -1218,8 +1219,8 @@ export async function fillRealpaths(
  * is itself the judge for this column.
  *
  * **The signature is not what keeps this free of I/O — a test is.** As with
- * {@link pathSpellingFrom}, this module imports `node:fs` and
- * `node:fs/promises` at module scope, so withholding a {@link FsLookupCache} from
+ * {@link pathSpellingFrom}, this module reaches the fs primitives and
+ * `link-following.ts` at module scope, so withholding a {@link FsLookupCache} from
  * the parameter list prevents nothing. The guard is
  * `packages/utils/test/fs-utils.test.ts` → *"judges from a filled table, reaching
  * neither the async nor the sync realpath"*, which spies `nodeFs.realpath` and

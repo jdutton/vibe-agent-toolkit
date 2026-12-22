@@ -62,7 +62,7 @@ describe('requireConfirmedAbsent', () => {
     const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const root = scratch.create();
     const link = safePath.join(root, 'settings.json');
-    await createSymlinkAsync(cap, safePath.join(root, 'gone.json'), link);
+    await createSymlinkAsync(cap, safePath.join(root, 'gone.json'), link, 'file');
     expect(thrownBy(() => requireConfirmedAbsent(link, injectedErrnoError('ENOENT', 'open', link), CTX, FOLLOWS))).toBeUndefined();
   });
 
@@ -71,7 +71,7 @@ describe('requireConfirmedAbsent', () => {
     const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const root = scratch.create();
     const link = safePath.join(root, 'plugin');
-    await createSymlinkAsync(cap, safePath.join(root, 'gone'), link);
+    await createSymlinkAsync(cap, safePath.join(root, 'gone'), link, 'file');
     expect(thrownBy(() => requireConfirmedAbsent(link, injectedErrnoError('ENOENT', 'lstat', link), CTX, { follows: false, sideOf: everywhere('destination') })))
       .toMatchObject({ code: FS_FAULT_CODE, side: 'destination', errno: 'ENOENT', path: link });
   });

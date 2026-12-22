@@ -39,7 +39,6 @@
  * decides which refusal each is.
  */
 
-import { lstatSync, readdirSync } from 'node:fs';
 
 import { isPathAbsentError } from '../../../errors/errno-table.js';
 import { classifyFsFault, everywhere, type FsSide, withFsFaultSync } from '../../../errors/fs-fault.js';
@@ -48,6 +47,7 @@ import { forEachInOrder } from '../../../in-order.js';
 import { relativeEscapesRoot, safePath } from '../../../path-core.js';
 import { requireConfirmedAbsent } from '../confirmed-absent.js';
 import { followedStatSync } from '../link-following.js';
+import { lstatSync, readdirSync } from '../primitives.js';
 
 import type { EntryContainment, EntrySameness } from './identity-compare.js';
 import { identityOracle } from './identity.js';

@@ -21,11 +21,11 @@
  */
 
 import { constants } from 'node:buffer';
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync } from 'node:fs';
-import { open, type FileHandle } from 'node:fs/promises';
 
-import { refuseSpecialFile } from '../../special-file.js';
 import { decodeTextContent, TextTooLargeError, type DecodedText } from '../../text-content.js';
+import type { IoPurpose } from '../place/purposes.js';
+
+import { type CountedReaderSync, openForReading, openForReadingSync, outsideFs } from './primitives.js';
 
 /**
  * The most bytes that can be decoded into one JS string: the engine's own
@@ -52,7 +52,7 @@ export function exceedsDecodableLength(byteLength: number): boolean {
  *
  * @param filePath - Path to read
  * @returns The decoded text, the encoding used, whether that was a fact, and the replacement-character count
- * @throws Whatever `readFile` throws — callers decide whether that is fatal — and
+ * @throws Whatever the open or a read throws — callers decide whether that is fatal — and
  *   {@link TextTooLargeError} for a file too large to decode, before reading it
  *
  * @example
@@ -75,58 +75,38 @@ function admitAnyDecodableSize(): void {
  *
  * @param filePath - Path to read
  * @returns The decoded text, the encoding used, whether that was a fact, and the replacement-character count
- * @throws Whatever `readFileSync` throws, and {@link TextTooLargeError} as {@link readDecodableBytes} does
+ * @throws Whatever the open or a read throws, and {@link TextTooLargeError} as {@link readDecodableBytes} does
  */
 export function readTextContentSync(filePath: string): DecodedText {
-  const handle = openSync(filePath, readWithoutBlocking());
-  try {
-    const stats = fstatSync(handle);
-    refuseSpecialFile(stats, filePath);
-    refuseUndecodableSize(stats.size);
-    return decodeTextContent(readFileSync(handle));
-  } finally {
-    closeSync(handle);
-  }
+  return decodeOpenedSync(openForReadingSync(filePath));
 }
 
 /**
- * The flags to open for reading without waiting on a writer. Opening a named
- * pipe blocks until one appears — a FIFO reached by a parse lane hung the whole
- * run — and `O_NONBLOCK` returns at once so the handle's `fstat` can refuse it.
- * It changes nothing for a regular file. Windows defines no `O_NONBLOCK` (and no
- * FIFOs). Read at the call, not at import, so a test's partial `node:fs` mock
- * that never reads a file does not have to supply `constants`.
+ * {@link readTextContentSync} for a read outside the root made ON PURPOSE (`outside.*`): counted
+ * against `purpose`, never as unintended. Not on the `./io` barrel: utils' own outside reads only.
+ *
+ * @param purpose - Why the read goes outside the root
+ * @param filePath - Path to read
+ * @returns As {@link readTextContentSync}
+ * @throws As {@link readTextContentSync}
  */
-function readWithoutBlocking(): number {
-  const nonBlocking: number | undefined = fsConstants.O_NONBLOCK;
-  return fsConstants.O_RDONLY | (nonBlocking ?? 0);
+export function readTextContentSyncOutside(purpose: IoPurpose, filePath: string): DecodedText {
+  return decodeOpenedSync(outsideFs.openForReadingSync(purpose, filePath));
+}
+
+/** Decode the whole of an opened reader, refusing an undecodable size first; closes it. */
+function decodeOpenedSync(reader: CountedReaderSync): DecodedText {
+  try {
+    refuseUndecodableSize(reader.size);
+    return decodeTextContent(reader.readAll());
+  } finally {
+    reader.close();
+  }
 }
 
 /** Throw {@link TextTooLargeError} for a size no decode can hold. */
 function refuseUndecodableSize(byteLength: number): void {
   if (exceedsDecodableLength(byteLength)) throw new TextTooLargeError(byteLength);
-}
-
-/**
- * Open `filePath` for reading without ever blocking on it: a named pipe, socket
- * or device is refused (`EFTYPE`) and its handle closed, so only a regular file
- * (or a directory, which the read refuses itself) comes back. The open a caller
- * uses to PROVE a source readable before copying it — a bare `open(path, 'r')`
- * of a pipe waits for a writer forever.
- *
- * @param filePath - Path to open
- * @returns The open handle; the caller closes it
- * @throws an `EFTYPE` errno for a special file, and whatever `open` throws otherwise
- */
-export async function openForReading(filePath: string): Promise<FileHandle> {
-  const handle = await open(filePath, readWithoutBlocking());
-  try {
-    refuseSpecialFile(await handle.stat(), filePath);
-    return handle;
-  } catch (error) {
-    await handle.close();
-    throw error;
-  }
 }
 
 /**
@@ -143,8 +123,9 @@ export async function openForReading(filePath: string): Promise<FileHandle> {
  *
  * The size comes from `fstat` on the handle that is then read, not from a
  * separate `stat` of the path, so a rename between the two cannot substitute
- * another file. A file that GROWS past the limit after the `fstat` still reaches
- * the decoder, which raises the same {@link TextTooLargeError}.
+ * another file. The bound refuses that size before a byte is read; the read then
+ * runs to the end, as `readFile` does (a file that reports size 0, as procfs
+ * does, is still read, and a directory refuses with `EISDIR`).
  *
  * `refuseBySize` is required, so a caller with a bound — the parse input cap — states it here and
  * is held to it on this one read, never on a copy of it.
@@ -155,16 +136,15 @@ export async function openForReading(filePath: string): Promise<FileHandle> {
  * @returns The file's bytes
  * @throws what `refuseBySize` throws, {@link TextTooLargeError} when the file is past
  *   `MAX_DECODABLE_BYTES`, an `EFTYPE` errno when it is not a regular file, and whatever
- *   `open`/`readFile` throw otherwise
+ *   the open or a read throws otherwise
  */
 export async function readDecodableBytes(filePath: string, refuseBySize: (byteLength: number) => void): Promise<Buffer> {
-  const handle = await openForReading(filePath);
+  const reader = await openForReading(filePath);
   try {
-    const { size } = await handle.stat();
-    refuseBySize(size);
-    refuseUndecodableSize(size);
-    return await handle.readFile();
+    refuseBySize(reader.size);
+    refuseUndecodableSize(reader.size);
+    return await reader.readAll();
   } finally {
-    await handle.close();
+    await reader.close();
   }
 }

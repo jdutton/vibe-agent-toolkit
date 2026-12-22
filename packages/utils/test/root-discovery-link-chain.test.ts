@@ -8,63 +8,49 @@
  * is asked. The host flavor is bound to `win32` so the guard runs Windows semantics on every host; the
  * link text is a UNC path (on POSIX a legal relative name no kernel would send anywhere).
  *
- * The kernel is watched on both routes a source file can reach it by: the `node:fs` default object
- * (`vi.spyOn`), and the module's NAMED exports — Node snapshots those at import time, so a spy on the
- * default object cannot see `import { existsSync } from 'node:fs'` (`vi.mock` wraps them instead).
+ * The kernel is watched where every utils source reaches it: the fs primitives call each member on
+ * the `node:fs` default object at call time, so a spy there sees every call. Every synchronous member
+ * that follows a link is watched; `lstatSync` and `readlinkSync` read the link itself and are how the
+ * guard reads the chain, so they are not.
  */
 import fs from 'node:fs';
-import type * as NodeFs from 'node:fs';
 
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
 import { normalizePath } from '../src/io/fs/path-io.js';
+import { statSync } from '../src/io/fs/primitives.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { gitFindRoot } from '../src/io/git/git-utils.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
-const named = vi.hoisted(() => ({ asked: [] as string[] }));
-
 vi.mock('../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
-vi.mock('node:fs', async (importOriginal) => {
-  const real = await importOriginal<typeof NodeFs & { default: typeof NodeFs }>();
-  const { toForwardSlash: forward } = await import('../src/path-core.js');
-  const record = (path: fs.PathLike): void => {
-    named.asked.push(forward(String(path)));
-  };
-  return {
-    ...real,
-    default: real.default,
-    existsSync: (path: fs.PathLike) => (record(path), real.existsSync(path)),
-    statSync: ((path: fs.PathLike, ...rest: unknown[]) => (record(path), (real.statSync as (...args: unknown[]) => unknown)(path, ...rest))) as typeof real.statSync,
-  };
-});
 
 const UNC = String.raw`\\attacker\share\c.yaml`;
 
-/** Every path the kernel was asked to follow, on either route, while the spies are on. */
+/** The members that read a link itself rather than follow it: the guard's own chain reads. */
+const LINK_READERS: ReadonlySet<string> = new Set(['lstatSync', 'readlinkSync']);
+
+/** Every path the kernel was asked to follow, through any synchronous member, while the spies are on. */
 function spyOnTheKernel(): { asked: () => string[]; restore: () => void } {
-  named.asked.length = 0;
-  const viaDefault: string[] = [];
-  const record = (path: fs.PathLike): void => {
-    viaDefault.push(toForwardSlash(String(path)));
+  const asked: string[] = [];
+  const record = (member: string, path: unknown): void => {
+    asked.push(`${toForwardSlash(String(path))} (${member})`);
   };
-  const realStatSync = fs.statSync;
+  const members = fs as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const following = Object.keys(fs).filter((name) => name.endsWith('Sync') && !LINK_READERS.has(name) && typeof members[name] === 'function');
+  const spies: Array<{ mockRestore: () => void }> = following.map((name) => {
+    const real = members[name] as (...args: unknown[]) => unknown;
+    return vi.spyOn(members, name).mockImplementation((...args: unknown[]) => (record(name, args[0]), real(...args)));
+  });
   // eslint-disable-next-line local/no-fs-realpathSync -- a test double must name the function it intercepts; it never resolves a path through it
   const realNative = fs.realpathSync.native;
-  const spies = [
-    vi.spyOn(fs, 'statSync').mockImplementation(((path: fs.PathLike, ...rest: unknown[]) => {
-      record(path);
-      return (realStatSync as (path: fs.PathLike, ...rest: unknown[]) => unknown)(path, ...rest);
-    }) as typeof fs.statSync),
-    vi.spyOn(fs, 'existsSync').mockImplementation((path: fs.PathLike) => (record(path), false)),
-    // eslint-disable-next-line local/no-fs-realpathSync -- a test double must name the function it intercepts; it never resolves a path through it
-    vi.spyOn(fs.realpathSync, 'native').mockImplementation(((path: fs.PathLike) => (record(path), realNative(path))) as typeof fs.realpathSync.native),
-  ];
-  return { asked: () => [...viaDefault, ...named.asked], restore: () => { for (const spy of spies) spy.mockRestore() } };
+  // eslint-disable-next-line local/no-fs-realpathSync -- a test double must name the function it intercepts; it never resolves a path through it
+  spies.push(vi.spyOn(fs.realpathSync, 'native').mockImplementation(((path: fs.PathLike) => (record('realpathSync.native', path), realNative(path))) as typeof fs.realpathSync.native));
+  return { asked: () => [...asked], restore: () => { for (const spy of spies) spy.mockRestore() } };
 }
 
 /** `<scanned>/<name> -> \\attacker\share\c.yaml`; returns the link. */
@@ -119,6 +105,16 @@ describe('root discovery never hands the kernel a planted link to a network path
     // The kernel first: a walk that followed the link and THEN refused would still have leaked.
     expect(kernel?.asked().filter((asked) => asked.startsWith(link)), 'paths the kernel was asked to follow').toEqual([]);
     expect(thrown).toEqual(refused);
+  });
+
+  it('the watch sees a following call a utils primitive makes (positive control: the watch is not blind)', ({ skip }) => {
+    // A local link, never the UNC one: on Windows following that is the leak itself.
+    const cap = symlinkCapability() ?? skip();
+    const link = safePath.join(scanned, 'local-link.yaml');
+    createSymlink(cap, 'not-there.yaml', link, 'file');
+    kernel = spyOnTheKernel();
+    expect(() => statSync(link)).toThrow(expect.objectContaining({ code: 'ENOENT' }));
+    expect(kernel.asked()).toContain(`${link} (statSync)`);
   });
 
   it('follows a local link to a real config (positive control: the guard is not a blanket "absent")', ({ skip }) => {

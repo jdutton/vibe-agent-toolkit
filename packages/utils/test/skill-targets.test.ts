@@ -20,7 +20,9 @@ const homeStub = vi.hoisted(() => ({ dir: undefined as string | undefined }));
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof NodeOs>();
-  return { ...actual, homedir: () => homeStub.dir ?? actual.homedir() };
+  const homedir = (): string => homeStub.dir ?? actual.homedir();
+  // Both routes: the fs primitives' homeDirectory() reads `homedir` off the default object.
+  return { ...actual, homedir, default: { ...actual, homedir } };
 });
 
 /**

@@ -388,7 +388,9 @@ describe('the closure check, over the real utils subpaths a subject may import',
     const inputs = withSubject("import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';\nimport { recordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';\nexport const subject = () => [compareCodeUnits, recordedCalls];");
     const { modules } = closureOf(SUBJECT, inputs);
     expect(modules).toEqual(expect.arrayContaining(['packages/utils/src/text.ts', 'packages/utils/src/compare-code-units.ts', 'packages/utils/src/recorded-calls.ts']));
+    // The `./io` read path, and the fs primitives every utils read goes through: neither is reached.
     expect(modules).not.toContain('packages/utils/src/io/fs/text-file.ts');
+    expect(modules).not.toContain('packages/utils/src/io/fs/primitives.ts');
     expect(closureViolations([SUBJECT], inputs)).toEqual([]);
   });
 

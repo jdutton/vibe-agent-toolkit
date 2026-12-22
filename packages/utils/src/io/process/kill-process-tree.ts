@@ -1,7 +1,8 @@
-import { spawnSync } from 'node:child_process';
-
 import { isProcessGoneError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
+import { readEnv } from '../env.js';
+
+import { kill, spawnSync } from './primitives.js';
 
 /**
  * The absolute path of Windows' `taskkill.exe`: `%SystemRoot%\System32\taskkill.exe`.
@@ -9,14 +10,14 @@ import { safePath } from '../../path-core.js';
  * A bare `taskkill` resolves through PATH, so any directory ahead of System32 there could supply a
  * stand-in. SystemRoot is set by Windows for every process; when it is missing or empty this
  * refuses, naming the variable, rather than fall back to the PATH lookup it exists to avoid.
- * Pure: it only computes the path, so it answers on any host.
+ * It reads SystemRoot through `readEnv`, which finds the name in any casing on Windows, and only
+ * computes the path, so it answers on any host.
  *
- * @param env - The environment to read SystemRoot from (`process.env` for a real kill)
  * @returns `<SystemRoot>/System32/taskkill.exe`, forward slashes
  * @throws Error naming SystemRoot when it is missing or empty
  */
-export function windowsTaskkillPath(env: NodeJS.ProcessEnv): string {
-  const systemRoot = env['SystemRoot'];
+export function windowsTaskkillPath(): string {
+  const systemRoot = readEnv('SystemRoot');
   if (systemRoot === undefined || systemRoot === '') {
     throw new Error(
       'Cannot locate taskkill.exe: the SystemRoot environment variable is not set. Refusing to look taskkill up through PATH.',
@@ -73,7 +74,7 @@ export function killProcessTree(child: KillableChild, options: KillProcessTreeOp
   const { pid } = child;
   if (pid !== undefined) {
     if (process.platform === 'win32') {
-      spawnSync(windowsTaskkillPath(process.env), ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      spawnSync(windowsTaskkillPath(), ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     } else {
       killAbsorbingGone(options.groupLeader ? -pid : pid);
     }
@@ -83,7 +84,7 @@ export function killProcessTree(child: KillableChild, options: KillProcessTreeOp
 /** SIGKILL `target` (a pid, or a negated group id); a target already gone has nothing left to kill. */
 function killAbsorbingGone(target: number): void {
   try {
-    process.kill(target, 'SIGKILL');
+    kill(target, 'SIGKILL');
   } catch (error) {
     if (!isProcessGoneError(error)) throw error;
   }

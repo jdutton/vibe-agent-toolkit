@@ -25,7 +25,12 @@ import { interruptedQueryRefusal } from '../../src/commands/resources/query-supe
 const { spawnMock, spawnSyncMock, statMock } = vi.hoisted(() => ({ spawnMock: vi.fn(), spawnSyncMock: vi.fn(), statMock: vi.fn() }));
 // `spawnSync` is the Windows tree kill (`taskkill /T /F` in `killProcessTree`): stubbed so a stand-in
 // pid is never handed to a real taskkill. The stand-in's own `kill` stays what each case asserts.
-vi.mock('node:child_process', () => ({ spawn: spawnMock, spawnSync: spawnSyncMock }));
+// Both routes: the supervisor imports `spawn` by name, and utils' process primitives call
+// `spawnSync` on the module's default object.
+vi.mock('node:child_process', () => {
+  const stubs = { spawn: spawnMock, spawnSync: spawnSyncMock };
+  return { ...stubs, default: stubs };
+});
 vi.mock('../../src/utils/vat-bin-path.js', () => ({ resolveVatBinPath: () => 'vat-bin.js' }));
 vi.mock('@vibe-agent-toolkit/utils/io', async (original) => ({
   ...(await original<typeof Utils>()),

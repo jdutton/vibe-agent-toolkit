@@ -111,8 +111,8 @@ describe.skipIf(!symlinkCapability())('git extent — a committed symlink', () =
       prefix: 'vat-git-symlink-',
       files: [TARGET],
       links: [
-        { path: LINK_A, target: 'target.md' },
-        { path: LINK_B, target: 'target.md' },
+        { path: LINK_A, target: 'target.md', type: 'file' },
+        { path: LINK_B, target: 'target.md', type: 'file' },
       ],
     }));
 

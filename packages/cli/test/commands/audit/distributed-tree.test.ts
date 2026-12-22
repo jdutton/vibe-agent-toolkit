@@ -58,7 +58,7 @@ function breakGitMetadata(root: string): void {
 function trySymlink(target: string, link: string): boolean {
   const cap = symlinkCapability();
   if (!cap) return false;
-  createSymlink(cap, target, link);
+  createSymlink(cap, target, link, 'dir');
   return true;
 }
 

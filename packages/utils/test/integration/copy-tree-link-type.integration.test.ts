@@ -30,6 +30,7 @@ const UNC = String.raw`\\attacker\share\y`;
 function spyOnSymlink(): { made: Array<{ link: string; type: string | null | undefined }>; statted: string[] } {
   const made: Array<{ link: string; type: string | null | undefined }> = [];
   const statted: string[] = [];
+  // eslint-disable-next-line local/no-bare-symlink-in-tests -- the spy's delegate: the copy under test makes each call, the spy records it and forwards it unchanged
   const realSymlink = fsPromises.symlink;
   vi.spyOn(fsPromises, 'symlink').mockImplementation(async (target, link, type) => {
     made.push({ link: toForwardSlash(String(link)), type });

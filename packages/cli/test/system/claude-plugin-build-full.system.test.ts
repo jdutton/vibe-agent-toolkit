@@ -181,7 +181,7 @@ describe('vat claude plugin build (full plugin support)', () => {
     const tempDir = createTempDir();
     buildFixture(tempDir);
     const hooks = safePath.join(tempDir, 'plugins', 'full-plugin', 'hooks');
-    createSymlink(cap, 'hooks.json', safePath.join(hooks, 'alias.json'));
+    createSymlink(cap, 'hooks.json', safePath.join(hooks, 'alias.json'), 'file');
 
     const pb = await buildSkillsThenPlugin(binPath, tempDir);
     const shipped = safePath.join(tempDir, 'dist', '.claude', 'plugins', 'marketplaces', 'mp1', 'plugins', 'full-plugin', 'hooks', 'alias.json');

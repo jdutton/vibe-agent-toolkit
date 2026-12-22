@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+
+import { readFileSync } from './primitives.js';
 
 /**
  * Compute the SHA-256 hash of a file's raw bytes.

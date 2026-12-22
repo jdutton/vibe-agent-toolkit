@@ -9,16 +9,60 @@
  * are counted through. Nothing here gates anything: it counts, and the lab's
  * `work` facet reads the counts.
  *
+ * This is the pure counting core: it imports no io module, so every io
+ * primitive can count through it without an import cycle. The exit dump that files the
+ * counts is `work-counter-dump.ts`, outside io, and reads them through the internal hooks
+ * below ({@link observeWorkCounts}, {@link installGitSpawnLog},
+ * {@link readWorkCountersByPhase}, {@link readIoIntent}, {@link resetWorkCounterState}).
+ *
  * ## One contract
  *
  * - The name set is closed ({@link WORK_COUNTER_NAMES}); a count against any
  *   other name throws, and the lab's strict schema derives its names from the
  *   same tuple.
- * - Counting is always on. {@link WORK_COUNTERS_ENV} decides only whether the
- *   process writes a dump at exit, through the same `writeTimingDump` every
- *   per-process seam uses.
+ * - Counting is always on. `WORK_COUNTERS_ENV` decides only whether the
+ *   process writes a dump at exit.
  * - `n` is required and must be a count: a negative or non-integer `n` throws,
  *   so a site cannot quietly subtract or record a fraction.
+ * - {@link countWork} counts every counter but two families: `git.calls`, counted only by
+ *   {@link countGitSpawn}, and the io family, counted only by the io module.
+ *
+ * ## The io family
+ *
+ * {@link IO_COUNTER_NAMES} counts the I/O the utils io module performs, one count per
+ * operation, at the primitive that performs it (`io/<area>/primitives.ts`), whether the
+ * operation succeeds or throws; the byte counters count the bytes actually moved. Primitives
+ * count through the internal {@link countIo}, never through {@link countWork}, which refuses
+ * an io name at compile time and at run time.
+ *
+ * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.net.*`,
+ *   `io.resolve.calls`, `io.import.dynamic`.
+ * - Per place: `io.place.*`, one per operation, by the place the operation touched: the place
+ *   classifier's answer (`io/place/classify.ts`), or `io.place.git` by construction for the git
+ *   primitives.
+ * - Intent: `io.place.unintended` (an ordinary call outside the root) and
+ *   `io.place.purposeMismatch` (a purpose call outside its purpose's places), counted by
+ *   {@link noteIntent}, which also keeps, while the counts are observed, a count and the first
+ *   {@link IO_INTENT_PATHS_KEPT} paths per entry point for the dump ({@link readIoIntent}).
+ *
+ * What the family does not count, by design:
+ *
+ * - The classifier counts for counting only, and its known gaps skew counters, never answers:
+ *   (a) an unwalked read through a link in the root that leads out counts as inside; (b) a path
+ *   spelled in neither of the root's spellings (case, 8.3 short names, a third link path) counts
+ *   as outside; (c) `isUnderRoot` calls the root itself outside, the classifier calls it inside;
+ *   (d) a git-tracked file read from disk counts as root; (e) VAT packages in other
+ *   `node_modules` count as host, and other programs' temp files count as vatState.
+ * - Library I/O inside the io module is counted once at its edge, per call, not per operation
+ *   the library makes (`@vibe-validate/git`, `which`, `adm-zip`, Node's resolver). A child
+ *   process's own I/O counts once, as its `io.process.spawns`; objects read through an open git
+ *   `cat-file` child add no io counter.
+ * - Environment reads and writes, `os.homedir()` and the temp root's name read process state and
+ *   are not counted; a path built from them is classified when a later primitive acts on it.
+ * - stdout, stderr and the console are output, not I/O, and are not counted.
+ * - The io family counts beside, never instead of, the purpose counters (`fs.stat`, `fs.lstat`,
+ *   `content.read`, `schema.files.read`, `parse.refused.inputCap.read`): those answer "which
+ *   layer read", `io.*` "how much I/O".
  *
  * ## Threads
  *
@@ -34,15 +78,69 @@
  * per thread, the thread that starts a worker hands it over: it reads
  * {@link forbiddenWorkCountPolicy} and the worker passes what it was given to
  * {@link forbidWorkCounting}.
+ *
+ * The worker's own I/O is still the run's I/O, so a worker also calls
+ * {@link deferIoCounting}: its io counts go to a per-thread tally instead (never "forbidden"),
+ * every reply carries {@link takeIoTally}'s drain, and the parent adds it with
+ * {@link settleIoTally}. A worker killed before it replied loses the tally it had not sent, so
+ * the io counters are a lower bound on the run's I/O, exact when no worker died mid-job. A
+ * deferring thread keeps no intent lists: it writes no dump of its own, and its intent counts
+ * reach the parent in the tally.
  */
 
-import { GIT_SPAWNS_ENV, WORK_COUNTERS_ENV } from './io/env.js';
-import { ensureTimingDirectory, normalizeTimingDirectory, writeTimingDump } from './io/fs/timing-dump.js';
 import { toForwardSlash } from './path-core.js';
 
 /**
+ * The io family, in dump order: the last entries of {@link WORK_COUNTER_NAMES}, counted only by
+ * the io module ({@link countIo}, {@link noteIntent}) or settled from a worker's tally
+ * ({@link settleIoTally}). What each counts, and what none counts: the module header.
+ */
+export const IO_COUNTER_NAMES = [
+  'io.fs.stat',
+  'io.fs.lstat',
+  'io.fs.readdir',
+  'io.fs.realpath',
+  'io.fs.readlink',
+  'io.fs.access',
+  'io.fs.open',
+  'io.fs.reads',
+  'io.fs.readBytes',
+  'io.fs.writes',
+  'io.fs.writtenBytes',
+  'io.fs.mkdir',
+  'io.fs.remove',
+  'io.fs.rename',
+  'io.fs.symlink',
+  'io.fs.chmod',
+  'io.process.spawns',
+  'io.net.requests',
+  'io.net.bytes',
+  'io.resolve.calls',
+  'io.import.dynamic',
+  'io.place.git',
+  'io.place.root',
+  'io.place.package',
+  'io.place.vatInstall',
+  'io.place.vatState',
+  'io.place.host',
+  'io.place.network',
+  'io.place.unclassified',
+  'io.place.unintended',
+  'io.place.purposeMismatch',
+] as const;
+
+/** One io counter's name. */
+export type IoCounter = (typeof IO_COUNTER_NAMES)[number];
+
+/**
+ * A thread's io counts not yet in any counter ({@link deferIoCounting}): only the counters it
+ * counted, each a positive count. What a parse worker's every reply carries.
+ */
+export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
+
+/**
  * Every work counter, in dump order. Closed: a new counter is a new entry here,
- * and the lab's schema follows from this tuple.
+ * and the lab's schema follows from this tuple. The io family ({@link IO_COUNTER_NAMES}) closes it.
  *
  * `store.*` counts the file-backed fact store a warm run reads and writes:
  * `store.reads.extent` one per `FactStore.readExtent` (a miss included, since
@@ -251,6 +349,7 @@ export const WORK_COUNTER_NAMES = [
   'dataSchema.verdicts.written',
   'dataSchema.verdicts.unstorable',
   'schema.files.read',
+  ...IO_COUNTER_NAMES,
 ] as const;
 
 /**
@@ -271,6 +370,32 @@ export const WORK_COUNTER_ROLES = ['wrapper', 'cli'] as const;
 /** One {@link WORK_COUNTER_ROLES} entry. */
 export type WorkCounterRole = (typeof WORK_COUNTER_ROLES)[number];
 
+/** What one io entry point noted of one intent kind ({@link noteIntent}). */
+export interface IoIntentList {
+  /** Every note of the kind at the entry point while the counts were observed. */
+  readonly count: number;
+  /** The first {@link IO_INTENT_PATHS_KEPT} paths noted, in order. */
+  readonly paths: readonly string[];
+}
+
+/** One io entry point's intent notes, both kinds present. */
+export interface IoIntentEntry {
+  readonly unintended: IoIntentList;
+  readonly purposeMismatch: IoIntentList;
+}
+
+/**
+ * The dump's intent lists ({@link readIoIntent}): by io entry point (the primitive's export name,
+ * `outside.`-prefixed for a purpose call), one entry per entry point that noted any. `{}` when none did.
+ */
+export type IoIntent = Readonly<Record<string, IoIntentEntry>>;
+
+/** The two intent kinds {@link noteIntent} takes. */
+type IoIntentKind = keyof IoIntentEntry;
+
+/** How many paths {@link noteIntent} keeps per entry point and kind. */
+export const IO_INTENT_PATHS_KEPT = 20;
+
 /** One process's dump: no version field — the reader's strict schema decides what it reads. */
 export interface WorkCounterDump {
   readonly pid: number;
@@ -281,6 +406,8 @@ export interface WorkCounterDump {
    * one entry per phase that ran; work outside every phase is in `counters` only.
    */
   readonly phases: Readonly<Record<string, Readonly<Record<WorkCounter, number>>>>;
+  /** The io intent lists ({@link readIoIntent}); always present, `{}` when nothing was noted. */
+  readonly ioIntent: IoIntent;
 }
 
 /**
@@ -306,27 +433,24 @@ export interface LoggedGitSpawn extends GitSpawn {
   readonly phase: string | null;
 }
 
-/** One process's git spawn log, as {@link GIT_SPAWNS_ENV} files it. */
+/** One process's git spawn log, as `GIT_SPAWNS_ENV` files it. */
 export interface GitSpawnDump {
   readonly pid: number;
   readonly role: WorkCounterRole;
   readonly spawns: readonly LoggedGitSpawn[];
 }
 
-/** What the seam is called in a failure line. */
-const DUMP_NOUN = 'work-counter';
-
-/** What the git spawn log is called in a failure line. */
-const SPAWN_DUMP_NOUN = 'git-spawn';
-
-/** Basename stem of a git spawn log; the pid and any collision counter follow it. */
-const SPAWN_DUMP_BASENAME = 'git-spawns';
-
-/** Basename stem of a dump; the pid and any collision counter follow it. */
-const DUMP_BASENAME = 'work-counters';
-
 /** Each counter's slot in {@link counts}. */
 const SLOT = new Map<string, number>(WORK_COUNTER_NAMES.map((name, slot) => [name, slot]));
+
+/** The io family, for a membership test. */
+const IO_COUNTERS: ReadonlySet<string> = new Set(IO_COUNTER_NAMES);
+
+/** The intent counter each kind counts. */
+const INTENT_COUNTER: Readonly<Record<IoIntentKind, IoCounter>> = {
+  unintended: 'io.place.unintended',
+  purposeMismatch: 'io.place.purposeMismatch',
+};
 
 /** The counts, one slot per {@link WORK_COUNTER_NAMES} entry. Per thread, as every module state is. */
 const counts = new Float64Array(WORK_COUNTER_NAMES.length);
@@ -346,7 +470,7 @@ let currentPhaseName: string | null = null;
  */
 const gitSpawns: LoggedGitSpawn[] = [];
 
-/** Whether {@link installWorkCounterDump} installed the git spawn log ({@link GIT_SPAWNS_ENV} set). */
+/** Whether {@link installGitSpawnLog} installed the git spawn log. */
 let spawnLogInstalled = false;
 
 /** Set by {@link forbidWorkCounting}: this thread's work is counted by another. */
@@ -361,27 +485,133 @@ let reportedForbidden = false;
 /** Set only by {@link __throwOnForbiddenWorkCountForTest}: threads this one starts throw on a count. */
 let throwOnForbidden = false;
 
-/** Whether {@link installWorkCounterDump} has been called with the dump on. */
-let dumpInstalled = false;
-
 /** See {@link workCountsObserved}. */
 let countsObserved = false;
 
-/** The exit writes {@link installWorkCounterDump} registered, so a test reset can take them back. */
-const dumpListeners: Array<() => void> = [];
+/** Set by {@link deferIoCounting}: this thread's io counts go to {@link ioTally}. */
+let ioDeferred = false;
+
+/** This thread's io counts not yet taken ({@link takeIoTally}), while {@link ioDeferred}. */
+const ioTally = new Map<IoCounter, number>();
+
+/** The intent notes by entry point, in the order the entry points first noted ({@link noteIntent}). */
+const ioIntent = new Map<string, { unintended: { count: number; paths: string[] }; purposeMismatch: { count: number; paths: string[] } }>();
 
 /**
  * Count `n` units of work against one counter.
  *
- * @param counter - Which counter; never `git.calls`, which only {@link countGitSpawn} counts
+ * @param counter - Which counter; never `git.calls`, which only {@link countGitSpawn} counts, and
+ *   never an io counter, which only the io module counts
  * @param n - How many: a non-negative integer, never defaulted
  * @throws RangeError for a name outside {@link WORK_COUNTER_NAMES}, for
- *   `git.calls` (an untyped caller), or for an `n` that is not a count; Error for
+ *   `git.calls` or an io counter (an untyped caller), or for an `n` that is not a count; Error for
  *   a count on a thread that forbids counting with the `throw` policy
  */
-export function countWork(counter: Exclude<WorkCounter, 'git.calls'>, n: number): void {
+export function countWork(counter: Exclude<WorkCounter, 'git.calls' | IoCounter>, n: number): void {
   if ((counter as WorkCounter) === 'git.calls') throw new RangeError("'git.calls' is counted by countGitSpawn, which names the spawn");
+  if (IO_COUNTERS.has(counter)) throw new RangeError(`'${counter}' is counted by the io module`);
   add(counter, n);
+}
+
+/**
+ * INTERNAL to the io module (on no barrel). Count `n` io operations, bytes or places against one
+ * io counter: into this thread's counters, or into its tally while it defers
+ * ({@link deferIoCounting}), where a forbidden thread's io count is never reported.
+ *
+ * @param counter - Which io counter
+ * @param n - How many: a non-negative integer
+ * @throws RangeError for a name outside {@link IO_COUNTER_NAMES} or an `n` that is not a count;
+ *   Error as {@link countWork} for a forbidden, non-deferring thread with the `throw` policy
+ */
+export function countIo(counter: IoCounter, n: number): void {
+  if (!IO_COUNTERS.has(counter)) throw new RangeError(`'${String(counter)}' is not an io counter`);
+  assertCount(counter, n);
+  if (!ioDeferred) {
+    add(counter, n);
+    return;
+  }
+  if (n > 0) ioTally.set(counter, (ioTally.get(counter) ?? 0) + n);
+}
+
+/**
+ * INTERNAL to the io module (on no barrel). Note one io call whose place its intent did not
+ * expect: count its intent counter ({@link countIo}) and, while this thread's counts are
+ * observed and land here (not deferred), keep it in the entry point's list for the dump.
+ *
+ * @param kind - `unintended` (an ordinary call outside the root) or `purposeMismatch` (a purpose
+ *   call outside its purpose's places)
+ * @param entryPoint - The primitive's export name, `outside.`-prefixed for a purpose call
+ * @param path - The path acted on, as the classifier saw it
+ */
+export function noteIntent(kind: IoIntentKind, entryPoint: string, path: string): void {
+  countIo(INTENT_COUNTER[kind], 1);
+  if (ioDeferred || forbidden || !workCountsObserved()) return;
+  let entry = ioIntent.get(entryPoint);
+  if (entry === undefined) {
+    entry = { unintended: { count: 0, paths: [] }, purposeMismatch: { count: 0, paths: [] } };
+    ioIntent.set(entryPoint, entry);
+  }
+  const list = entry[kind];
+  list.count += 1;
+  if (list.paths.length < IO_INTENT_PATHS_KEPT) list.paths.push(path);
+}
+
+/**
+ * INTERNAL (on no barrel), for the dump. This thread's intent lists ({@link noteIntent}).
+ *
+ * @returns A snapshot, `{}` when nothing was noted
+ */
+export function readIoIntent(): IoIntent {
+  return Object.fromEntries(
+    [...ioIntent].map(([entryPoint, entry]) => [
+      entryPoint,
+      {
+        unintended: { count: entry.unintended.count, paths: [...entry.unintended.paths] },
+        purposeMismatch: { count: entry.purposeMismatch.count, paths: [...entry.purposeMismatch.paths] },
+      },
+    ]),
+  );
+}
+
+/**
+ * Send this thread's io counts to its tally instead of its counters, for its parent to settle
+ * ({@link takeIoTally}, {@link settleIoTally}). Called once at a worker's startup, beside
+ * {@link forbidWorkCounting}: an io count here is then never "forbidden".
+ */
+export function deferIoCounting(): void {
+  ioDeferred = true;
+}
+
+/**
+ * Drain this thread's io tally ({@link deferIoCounting}): what a worker's reply carries.
+ *
+ * @returns The counts since the last take, only counters with a positive count; `{}` when none
+ */
+export function takeIoTally(): IoTally {
+  const taken = Object.fromEntries(ioTally) as IoTally;
+  ioTally.clear();
+  return taken;
+}
+
+/**
+ * Add a tally another thread took ({@link takeIoTally}) into this thread's counters and its
+ * current phase. Checked whole before any of it is added, so a bad tally adds nothing.
+ *
+ * @param tally - What the other thread sent, unchecked
+ * @throws TypeError when `tally` is not a plain object; RangeError for a key that is not an io
+ *   counter or a value that is not a count
+ */
+export function settleIoTally(tally: unknown): void {
+  if (typeof tally !== 'object' || tally === null || Array.isArray(tally)) {
+    throw new TypeError(`an io tally must be an object, not ${tally === null ? 'null' : typeof tally}`);
+  }
+  const entries = Object.entries(tally);
+  for (const [counter, n] of entries) {
+    if (!IO_COUNTERS.has(counter)) throw new RangeError(`io tally key '${counter}' is not an io counter`);
+    if (typeof n !== 'number') throw new RangeError(`io tally '${counter}' was given a ${typeof n}, not a count`);
+    assertCount(counter, n);
+  }
+  for (const [counter, n] of entries) add(counter as IoCounter, n as number);
 }
 
 /** Set `true` by the repo's shared vitest setup, which imports no package. */
@@ -389,9 +619,10 @@ const OBSERVED_BY_TEST_SETUP = '__vatWorkCountsObserved';
 
 /**
  * Whether anything will read this thread's counts, so work kept only to be counted (the store's
- * record of every row it decoded) costs nothing when no reader observes. Set by the dump's install,
- * an in-process read, a test reset, or {@link OBSERVED_BY_TEST_SETUP}. Gated work done before the
- * first read is not kept: the parse-timing dump turns the ledger on mid-run, from its read.
+ * record of every row it decoded, the io intent lists) costs nothing when no reader observes. Set
+ * by the dump's install, an in-process read, a test reset, or {@link OBSERVED_BY_TEST_SETUP}. Gated
+ * work done before the first read is not kept: the parse-timing dump turns the ledger on mid-run,
+ * from its read.
  *
  * @returns True when anything observes this thread's counts
  */
@@ -400,7 +631,23 @@ export function workCountsObserved(): boolean {
 }
 
 /**
- * Count one git process (`git.calls`) and, when the spawn log is installed ({@link GIT_SPAWNS_ENV}),
+ * INTERNAL (on no barrel), for the dump's install: from now on something reads this thread's counts
+ * ({@link workCountsObserved}).
+ */
+export function observeWorkCounts(): void {
+  countsObserved = true;
+}
+
+/**
+ * INTERNAL (on no barrel), for the dump's install: from now on {@link countGitSpawn} logs each
+ * spawn's details ({@link readGitSpawns}).
+ */
+export function installGitSpawnLog(): void {
+  spawnLogInstalled = true;
+}
+
+/**
+ * Count one git process (`git.calls`) and, when the spawn log is installed ({@link installGitSpawnLog}),
  * log it: what it ran, where, and in which phase. The one way `git.calls` is counted, so every
  * counted spawn is one a log could name.
  *
@@ -415,7 +662,20 @@ export function countGitSpawn(spawn: GitSpawn): void {
 }
 
 /**
- * The body of {@link countWork}, for any counter.
+ * Refuse an `n` that is not a count.
+ *
+ * @param counter - Which counter, for the message
+ * @param n - The value given
+ * @throws RangeError for a negative or non-integer `n`
+ */
+function assertCount(counter: string, n: number): void {
+  if (!Number.isInteger(n) || n < 0) {
+    throw new RangeError(`work counter '${counter}' was given ${String(n)}, which is not a non-negative integer`);
+  }
+}
+
+/**
+ * The body of {@link countWork}, {@link countIo} and {@link settleIoTally}, for any counter.
  *
  * @param counter - Which counter
  * @param n - How many
@@ -423,9 +683,7 @@ export function countGitSpawn(spawn: GitSpawn): void {
 function add(counter: WorkCounter, n: number): void {
   const slot = SLOT.get(counter);
   if (slot === undefined) throw new RangeError(`'${String(counter)}' is not a work counter`);
-  if (!Number.isInteger(n) || n < 0) {
-    throw new RangeError(`work counter '${counter}' was given ${String(n)}, which is not a non-negative integer`);
-  }
+  assertCount(counter, n);
   if (forbidden) {
     const finding = `work counter '${counter}' counted on a thread that forbids work counting (its parent counts this work)`;
     if (forbiddenPolicy === 'throw') throw new Error(finding);
@@ -493,11 +751,11 @@ export function readWorkCounters(): Readonly<Record<WorkCounter, number>> {
 }
 
 /**
- * This thread's counts per phase ({@link withWorkPhase}).
+ * INTERNAL (on no barrel), for the dump. This thread's counts per phase ({@link withWorkPhase}).
  *
  * @returns A snapshot, one entry per phase that has run
  */
-function readWorkCountersByPhase(): Readonly<Record<string, Readonly<Record<WorkCounter, number>>>> {
+export function readWorkCountersByPhase(): Readonly<Record<string, Readonly<Record<WorkCounter, number>>>> {
   return Object.fromEntries([...phaseCounts].map(([phase, slots]) => [phase, countsOf(slots)]));
 }
 
@@ -525,61 +783,6 @@ export function forbiddenWorkCountPolicy(): ForbiddenWorkCountPolicy {
 }
 
 /**
- * Build this process's dump body.
- *
- * @param role - Which process is writing it
- * @returns The body
- */
-function buildDump(role: WorkCounterRole): WorkCounterDump {
-  return { pid: process.pid, role, counters: readWorkCounters(), phases: readWorkCountersByPhase() };
-}
-
-/**
- * Write this process's counts at exit, when {@link WORK_COUNTERS_ENV} names a
- * directory. Called only from a process entry point — the `vat` wrapper and the
- * CLI — never from a worker, so one process files one dump.
- *
- * @param role - Which entry point this is
- * @throws Error when called a second time in a process with the dump on: two
- *   exit writes would file the same counts twice
- */
-export function installWorkCounterDump(role: WorkCounterRole): void {
-  const counts = normalizeTimingDirectory(process.env[WORK_COUNTERS_ENV]);
-  const spawns = normalizeTimingDirectory(process.env[GIT_SPAWNS_ENV]);
-  if (counts === null && spawns === null) return;
-  if (dumpInstalled) throw new Error('installWorkCounterDump was called twice in one process');
-  dumpInstalled = true;
-  if (counts !== null) {
-    countsObserved = true;
-    onExitWrite(DUMP_NOUN, counts, DUMP_BASENAME, () => buildDump(role));
-  }
-  if (spawns !== null) {
-    spawnLogInstalled = true;
-    onExitWrite(SPAWN_DUMP_NOUN, spawns, SPAWN_DUMP_BASENAME, (): GitSpawnDump => ({ pid: process.pid, role, spawns: readGitSpawns() }));
-  }
-}
-
-/**
- * Register one dump's exit write.
- *
- * @param noun - What the dump is called in a failure line
- * @param directory - Where it goes
- * @param basename - Its basename stem
- * @param body - Its body, built at exit
- */
-function onExitWrite(noun: string, directory: string, basename: string, body: () => object): void {
-  // A directory that could not be made is reported here, once; an exit write
-  // into it would only report the same failure again.
-  const made = ensureTimingDirectory(noun, directory);
-  if (made === null) return;
-  const listener = (): void => {
-    writeTimingDump(noun, made, basename, body);
-  };
-  dumpListeners.push(listener);
-  process.on('exit', listener);
-}
-
-/**
  * This thread's git spawn log ({@link countGitSpawn}).
  *
  * @returns A snapshot; later spawns do not change it
@@ -589,10 +792,12 @@ export function readGitSpawns(): readonly LoggedGitSpawn[] {
 }
 
 /**
- * TEST ONLY. Zero every counter, lift a {@link forbidWorkCounting} and the
- * test throw, and take back an installed dump's exit write.
+ * INTERNAL (on no barrel), for the test reset (`__resetWorkCountersForTest` on `./testing`, which
+ * also takes back the dump's exit writes). Zero every counter, the tally and the intent lists; lift
+ * a {@link forbidWorkCounting}, a {@link deferIoCounting} and the test throw; uninstall the git
+ * spawn log; mark the counts observed.
  */
-export function __resetWorkCountersForTest(): void {
+export function resetWorkCounterState(): void {
   counts.fill(0);
   phaseCounts.clear();
   currentPhase = null;
@@ -603,28 +808,18 @@ export function __resetWorkCountersForTest(): void {
   forbiddenPolicy = 'report';
   reportedForbidden = false;
   throwOnForbidden = false;
-  dumpInstalled = false;
+  ioDeferred = false;
+  ioTally.clear();
+  ioIntent.clear();
   countsObserved = true;
-  for (const listener of dumpListeners) process.off('exit', listener);
-  dumpListeners.length = 0;
 }
 
 /**
  * TEST ONLY. Make every thread this one starts from now on throw on a count
  * once it forbids counting ({@link forbiddenWorkCountPolicy}), so a test
  * catches a site counting on the wrong side of a thread boundary. Lifted by
- * {@link __resetWorkCountersForTest}.
+ * {@link resetWorkCounterState}.
  */
 export function __throwOnForbiddenWorkCountForTest(): void {
   throwOnForbidden = true;
-}
-
-/**
- * TEST ONLY. The body the exit write would file now, without writing it.
- *
- * @param role - Which entry point to name
- * @returns The dump body
- */
-export function __readWorkCounterDumpForTest(role: WorkCounterRole): WorkCounterDump {
-  return buildDump(role);
 }

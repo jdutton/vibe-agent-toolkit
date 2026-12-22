@@ -277,8 +277,8 @@ describe('vat resources validate twice against one pinned store (system test)', 
   it.skipIf(SYMLINKS === null)('answers two declined symlinks of one code identically, cold and warm', async () => {
     const corpus = corpusWith('symlinks', (root) => {
       if (SYMLINKS === null) return;
-      createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Z));
-      createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Y));
+      createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Z), 'file');
+      createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Y), 'file');
     });
     const cold = await expectServedIdentically(corpus);
 
@@ -293,8 +293,8 @@ describe('vat resources validate twice against one pinned store (system test)', 
   it.skipIf(SYMLINKS === null)('answers a declined link and a dangling one in code order, cold and warm', async () => {
     const corpus = corpusWith('two-codes', (root) => {
       if (SYMLINKS === null) return;
-      createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Z));
-      createSymlink(SYMLINKS, 'absent.md', safePath.join(root, LINK_DANGLING));
+      createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Z), 'file');
+      createSymlink(SYMLINKS, 'absent.md', safePath.join(root, LINK_DANGLING), 'file');
     });
     const cold = await expectServedIdentically(corpus);
 
@@ -319,7 +319,7 @@ describe('vat resources validate twice against one pinned store (system test)', 
 
     it.skipIf(SYMLINKS === null)('beside a declined symlink, comes out in one order cold and warm', async () => {
       const corpus = lockedCorpus('locked-and-linked', (root) => {
-        if (SYMLINKS !== null) createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Z));
+        if (SYMLINKS !== null) createSymlink(SYMLINKS, 'two.md', safePath.join(root, LINK_Z), 'file');
       });
       const cold = await expectServedIdentically(corpus);
 

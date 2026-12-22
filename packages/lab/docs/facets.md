@@ -278,6 +278,12 @@ nothing; it sets that variable per repeat, as `crawl` sets its own.
   counter: the older vat's dump then carries a name the newer lab does not know, so no lab build
   reads dumps from both sides of it. The rename of the `store.*.ephemeral` counters to
   `hydration.*` is one such change.
+- A dump carries `ioIntent` (`{}` when empty): per io entry point (a primitive's export name,
+  `outside.` prefixed for a purpose-taking call), the `unintended` and `purposeMismatch` lists,
+  each a count and its first 20 paths. A dump without it, from a build that predates io counting,
+  still parses. The reading ignores it: its counts are already the
+  `io.place.unintended` and `io.place.purposeMismatch` counters, and the paths are for a person
+  opening the dump to see where the I/O went.
 - Counters compare exactly, with one declared exception table (`comparedExactly` in
   `work/types.ts`): `parse.refused.load` depends on machine load and `parse.redispatched` on a cache
   entry vanishing mid-run, so both are reported in every mode; in

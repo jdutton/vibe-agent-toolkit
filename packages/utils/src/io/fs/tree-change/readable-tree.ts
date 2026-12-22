@@ -5,7 +5,7 @@
  */
 
 import type { FsSide } from '../../../errors/fs-fault.js';
-import { openForReading } from '../text-file.js';
+import { openForReading } from '../primitives.js';
 
 import { type TreeVisitor, type TreeWalkOptions, walkTree } from './tree-walk.js';
 
@@ -46,7 +46,7 @@ export async function proveTreeReadable(root: string, options: ProveTreeReadable
 
 /**
  * Read a regular file whole, through a handle opened without blocking and judged
- * by `fstat` on that handle: a named pipe, socket or device is refused before a
+ * by `fstat` on that open file: a named pipe, socket or device is refused before a
  * byte is read, never waited on.
  *
  * @param path - The file to read
@@ -56,10 +56,10 @@ export async function proveTreeReadable(root: string, options: ProveTreeReadable
  *   the side it knows the file is on
  */
 export async function readRegularFile(path: string): Promise<Buffer> {
-  const handle = await openForReading(path);
+  const reader = await openForReading(path);
   try {
-    return await handle.readFile();
+    return await reader.readAll();
   } finally {
-    await handle.close();
+    await reader.close();
   }
 }

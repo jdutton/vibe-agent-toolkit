@@ -540,7 +540,7 @@ describe('plugin build — never-package defaults and the exclude knob (integrat
     const plugin = safePath.join(tempDir, 'plugins', GUIDED_PLUGIN);
     mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
     writeTestFile(safePath.join(plugin, 'hooks', 'hooks.json'), '{"events":{}}');
-    createSymlink(cap, 'hooks.json', safePath.join(plugin, 'hooks', 'alias.json'));
+    createSymlink(cap, 'hooks.json', safePath.join(plugin, 'hooks', 'alias.json'), 'file');
     commitTestFixture(tempDir);
 
     const results = await runClaudePluginBuild(tempDir, { logger: silentLogger, runOutputs: [] });

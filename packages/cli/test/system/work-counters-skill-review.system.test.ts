@@ -1,7 +1,13 @@
 /**
  * `vat skill review <dir>` on one skill, held to its counted work, never to time: a guard
  * that fails on a blow-up in work whatever the machine's speed. Each layout runs twice on one
- * `VAT_CACHE_DIR`, cold then warm, and every work counter the run moves is held exactly.
+ * `VAT_CACHE_DIR`, cold then warm, and every work counter the run moves is held exactly but the
+ * io family's amounts: those count each operation the primitives make (a stat, a realpath, a
+ * byte), the io primitives' own test pins what each operation counts, and the work counters
+ * above them are what this guard holds. The io family's two intent counters are held in every
+ * run, by the entry point that noted them: `io.place.purposeMismatch` at 0, and
+ * `io.place.unintended` at what was measured ({@link unintendedOf}), each part derived from the
+ * layout's own paths where the machine sets the amount.
  *
  * - **Alone in its project** (a fresh temp project, no git, no config): one read and one key
  *   of the SKILL.md, one stat, one git call (finding no repository), one admitted registry
@@ -32,7 +38,7 @@
  * realization's one lstat.
  */
 
-import { toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { IO_COUNTER_NAMES, toForwardSlash, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -90,6 +96,7 @@ const UNHELD = 'fs.lstat';
 interface Review {
   readonly held: Record<string, number>;
   readonly lstats: number | undefined;
+  readonly unintended: Unintended;
 }
 
 /** A layout's cold then warm review on one `VAT_CACHE_DIR`, and the real path of the root they ran in. */
@@ -122,6 +129,18 @@ const OUTSIDE: Layout = {
   },
 };
 
+/**
+ * The parse-cache entries a cold review renames into the cache with an unintended note, over
+ * `members` admitted files: every entry it writes, but one of a home's (measured: a home writes
+ * {@link DECOY_FILES} + 2 entries and notes one fewer rename). The unnoted one is the entry a
+ * parse worker writes: the worker's `renameFileAtomic` runs with no place-root frame open, so its
+ * rename counts `io.place.unclassified` and notes no intent (a worker's `IoTally` carries counts
+ * only). The day the worker opens a frame, or its intent crosses to the parent, this reds.
+ */
+function coldRenames(members: number): number {
+  return members > 1 ? members - 1 : members;
+}
+
 /** Every counter one review moves but its parse, which is a dispatch cold and a cache hit warm, over `members` admitted files. */
 function reviewWork(members: readonly string[], layout: Layout): Record<string, number> {
   const bytes = (path: string): number => Buffer.byteLength(layout.files[path] ?? '');
@@ -146,13 +165,59 @@ function reviewWork(members: readonly string[], layout: Layout): Record<string, 
   };
 }
 
-/** One review in `layout` under `parent`, the store on or off: its exit code, its report and its one process's moved counters. */
+/** A review's `io.place.unintended` notes, by the io entry point that noted them. */
+type Unintended = Record<string, number>;
+
+/**
+ * A dump's unintended notes by entry point, with the dump's own total checked against them.
+ *
+ * @param dump - One CLI process's dump
+ * @returns The count each entry point noted, entry points that noted none left out
+ */
+function unintendedByEntryPoint(dump: WorkCounterDump): Unintended {
+  const byEntry = Object.fromEntries(
+    Object.entries(dump.ioIntent).filter(([, entry]) => entry.unintended.count > 0).map(([name, entry]) => [name, entry.unintended.count]),
+  );
+  const total = Object.values(byEntry).reduce((sum, count) => sum + count, 0);
+  expect(dump.counters['io.place.unintended'], 'the unintended counter is its entry points\' notes').toBe(total);
+  return byEntry;
+}
+
+/**
+ * The unintended notes measured for a review, each from its own cause:
+ * - a cold run's store canonicalizes the run's root, a walk from the filesystem root above the
+ *   project (`lstatSync`, the same walks {@link UNHELD} counts, plus one repeated look at the root)
+ *   and one `realpathSync.native` of it: none warm;
+ * - each parse-cache entry written cold is renamed into the cache, outside the root (`rename`);
+ * - a skill outside the run's root (`outside`): its link-chain walk (`lstatSync`, one per
+ *   component), its one realpath, its four opens and its directory's one listing, cold and warm.
+ *
+ * @param parts - The run's cold canonicalization walks (`lstats` cold minus warm, 0 warm), its
+ *   parse-cache renames, and the outside skill's file when the skill is outside the root
+ * @returns The notes by entry point
+ */
+function unintendedOf(parts: { readonly rootWalks: number; readonly renames: number; readonly outside?: string }): Unintended {
+  const outsideWalk = parts.outside === undefined ? 0 : componentsFromRoot(parts.outside);
+  const lstats = (parts.rootWalks > 0 ? parts.rootWalks + 1 : 0) + outsideWalk;
+  return {
+    ...(lstats > 0 && { lstatSync: lstats }),
+    ...(parts.rootWalks > 0 && { 'realpathSync.native': 1 }),
+    ...(parts.renames > 0 && { rename: parts.renames }),
+    ...(parts.outside !== undefined && { realpathSync: 1, openForReading: 4, readdirSync: 1 }),
+  };
+}
+
+/**
+ * One review in `layout` under `parent`, the store on or off: its exit code, its report, its one
+ * process's moved counters but the io family's, and its unintended notes by entry point. A
+ * purpose mismatch fails here, in every run: none was measured.
+ */
 async function runReview(
   parent: string,
   layout: Layout,
   cacheDir: string,
   storeOff: boolean,
-): Promise<{ status: number | null; report: string; counters: Record<string, number> }> {
+): Promise<{ status: number | null; report: string; counters: Record<string, number>; unintended: Unintended }> {
   const { result, dumps } = await runWithWorkCounters(context, join(parent, layout.cwd), ['skill', 'review', join(parent, layout.skillDir)], {
     cacheDir,
     tmpDir: null,
@@ -162,21 +227,25 @@ async function runReview(
   });
   const [dump, ...others] = dumps;
   if (dump === undefined || others.length > 0) throw new Error(`expected one CLI process, got ${String(dumps.length)}`);
+  expect(dump.counters['io.place.purposeMismatch'], 'a purpose call outside its places').toBe(0);
   // The report is written to stderr; an operator notice about the store comes before it.
   const reportAt = result.stderr.indexOf(REPORT_START);
   return {
     status: result.status,
     report: reportAt === -1 ? `${result.stdout}\n${result.stderr}` : result.stderr.slice(reportAt),
-    counters: Object.fromEntries(Object.entries(dump.counters).filter(([, value]) => value !== 0)),
+    counters: Object.fromEntries(
+      Object.entries(dump.counters).filter(([name, value]) => value !== 0 && !(IO_COUNTER_NAMES as readonly string[]).includes(name)),
+    ),
+    unintended: unintendedByEntryPoint(dump),
   };
 }
 
 /** One clean review in `layout` under `parent`, the store on: its one process's moved counters, {@link UNHELD} apart. */
 async function review(parent: string, layout: Layout, cacheDir: string): Promise<Review> {
-  const { status, report, counters } = await runReview(parent, layout, cacheDir, false);
+  const { status, report, counters, unintended } = await runReview(parent, layout, cacheDir, false);
   expect(status, report).toBe(0);
   const { [UNHELD]: lstats, ...held } = counters;
-  return { held, lstats };
+  return { held, lstats, unintended };
 }
 
 /** `layout` written under a fresh temp parent and reviewed cold then warm: once per file, however many tests ask. */
@@ -228,6 +297,9 @@ describe('vat skill review on one skill', () => {
       : { 'parse.dispatched': members.length, 'parse.cache.written': members.length, 'parse.cache.hit': 1 };
     expect(cold.held, 'cold').toEqual({ ...work, ...coldParses });
     expect(warm.held, 'warm').toEqual({ ...work, 'parse.cache.hit': members.length + (members.length > 1 ? 1 : 0) });
+    const rootWalks = (cold.lstats ?? 0) - (warm.lstats ?? 0);
+    expect(cold.unintended, 'cold, unintended').toEqual(unintendedOf({ rootWalks, renames: coldRenames(members.length) }));
+    expect(warm.unintended, 'warm, unintended').toEqual({});
   });
 
   it(`${UNHELD}, by relation: beside equals alone, cold exceeds warm by two walks to the root, a decoy costs its walks below the root`, async () => {
@@ -257,8 +329,14 @@ describe('vat skill review on one skill', () => {
     // No git call either: the lone skill's one call was its question's store key, and this
     // question asks for none.
     const outside = { 'skillText.outsideRoot': 1, 'git.calls': undefined };
-    expect((await review(parent, OUTSIDE, cacheDir)).held, 'cold').toEqual({ ...work, ...outside, 'parse.dispatched': 1, 'parse.cache.written': 1 });
-    expect((await review(parent, OUTSIDE, cacheDir)).held, 'warm').toEqual({ ...work, ...outside, 'parse.cache.hit': 1 });
+    const cold = await review(parent, OUTSIDE, cacheDir);
+    const warm = await review(parent, OUTSIDE, cacheDir);
+    expect(cold.held, 'cold').toEqual({ ...work, ...outside, 'parse.dispatched': 1, 'parse.cache.written': 1 });
+    expect(warm.held, 'warm').toEqual({ ...work, ...outside, 'parse.cache.hit': 1 });
+    const skillFile = normalizePath(join(parent, OUTSIDE.skillDir, 'SKILL.md'), { within: parent });
+    const rootWalks = (cold.lstats ?? 0) - (warm.lstats ?? 0);
+    expect(cold.unintended, 'cold, unintended').toEqual(unintendedOf({ rootWalks, renames: 1, outside: skillFile }));
+    expect(warm.unintended, 'warm, unintended').toEqual(unintendedOf({ rootWalks: 0, renames: 0, outside: skillFile }));
   });
 
   it('outside the project it runs in: the same findings and exit code, byte for byte, with the store off as on', async () => {

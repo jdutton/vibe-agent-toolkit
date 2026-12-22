@@ -20,7 +20,7 @@
  * - A named pipe, socket or device (or a link to one) is refused unopened, as the
  *   `EFTYPE` errno `refuseSpecialFile` raises.
  * - A regular file is opened without blocking and judged again by `fstat` on that
- *   handle, which is the one the visitor reads: a pipe swapped in after the listing
+ *   open file, which is the reader the visitor reads: a pipe swapped in after the listing
  *   is refused there, never waited on.
  *
  * The ROOT is an entry like any other: it is `lstat`-ed, and a root that is a link is handed over
@@ -31,18 +31,20 @@
  * Every READ the walk makes (list, `stat`, `open`, `fstat`, `realpath`) that the OS
  * refuses is a classified fault on the caller's `side`, origin `content`, naming the
  * entry. What a visitor WRITES is the visitor's: the walk never classifies it.
+ *
+ * The walk's own io is classified against the root it walks, the root it was given.
  */
 
 import type { Dirent, Stats } from 'node:fs';
-import fs, { type FileHandle } from 'node:fs/promises';
 
 import { classifyFsFault, FsFaultError, type FsSide } from '../../../errors/fs-fault.js';
 import { forEachInOrder } from '../../../in-order.js';
 import { safePath } from '../../../path-core.js';
 import { refuseSpecialFile } from '../../../special-file.js';
+import { withGivenRoot } from '../../place/root-store.js';
 import { requireFollowedStat } from '../link-following.js';
 import { isUnderRoot } from '../path-containment.js';
-import { openForReading } from '../text-file.js';
+import { type CountedReader, lstat, openForReading, readdir } from '../primitives.js';
 
 import { CopyLinkEscapesSourceError, FollowedWalk } from './followed-walk.js';
 
@@ -67,8 +69,8 @@ interface WalkedEntry {
 export interface TreeVisitor {
   /** A directory, before any of its entries. */
   directory(entry: WalkedEntry, stats: Stats): Promise<void>;
-  /** A regular file, through the handle `fstat` judged; the walk closes it. */
-  file(entry: WalkedEntry, handle: FileHandle, stats: Stats): Promise<void>;
+  /** A regular file, through the reader `fstat` judged (its `mode` that `fstat`'s); the walk closes it. */
+  file(entry: WalkedEntry, source: CountedReader): Promise<void>;
   /** A link under `links: 'preserve'`, never followed by the walk: the visitor decides what to read of it. */
   link(entry: WalkedEntry): Promise<void>;
 }
@@ -118,23 +120,22 @@ function readingTreeSync<T>(side: FsSide, entry: string, read: () => T): T {
 }
 
 /**
- * Open `path` without blocking and judge it by `fstat` on that handle; hand the
- * handle to `use` and close it after. A special file is refused (`EFTYPE`) and its
- * handle closed before `use` runs. When `use` fails, ITS error is the one reported:
- * the handle is still released, but a close that also fails must not replace a
- * write the visitor failed (a source fault hiding a destination one).
+ * Open `path` without blocking and judge it by `fstat` on that open file (`openForReading`); hand
+ * the reader to `use` and close it after. A special file is refused (`EFTYPE`) and closed before
+ * `use` runs. When `use` fails, ITS error is the one reported: the file is still closed, but a
+ * close that also fails must not replace a write the visitor failed (a source fault hiding a
+ * destination one).
  */
-async function withRegularFile(side: FsSide, path: string, use: (handle: FileHandle, stats: Stats) => Promise<void>): Promise<void> {
-  const handle = await readingTree(side, path, () => openForReading(path));
+async function withRegularFile(side: FsSide, path: string, use: (source: CountedReader) => Promise<void>): Promise<void> {
+  const source = await readingTree(side, path, () => openForReading(path));
   try {
-    const stats = await readingTree(side, path, () => handle.stat());
-    await use(handle, stats);
+    await use(source);
   } catch (error: unknown) {
-    await Promise.allSettled([handle.close()]);
+    await Promise.allSettled([source.close()]);
     throw error;
   }
-  // Closing the source's handle is a read of the source: a refused close is the source's fault too.
-  await readingTree(side, path, () => handle.close());
+  // Closing the source is a read of the source: a refused close is the source's fault too.
+  await readingTree(side, path, () => source.close());
 }
 
 /** One walk: its root, its policy, the guard a following walk holds, and the visitor. */
@@ -160,7 +161,7 @@ class TreeWalk {
    */
   async root(entry: WalkedEntry): Promise<void> {
     if (this.#options.links !== 'follow-contained') {
-      const stats = await readingTree(this.#side, entry.path, () => fs.lstat(entry.path));
+      const stats = await readingTree(this.#side, entry.path, () => lstat(entry.path));
       if (stats.isSymbolicLink()) {
         await this.#link(entry);
         return;
@@ -179,7 +180,7 @@ class TreeWalk {
   }
 
   #list(dir: string): Promise<Dirent[]> {
-    return readingTree(this.#side, dir, () => fs.readdir(dir, { withFileTypes: true }));
+    return readingTree(this.#side, dir, () => readdir(dir, { withFileTypes: true }));
   }
 
   /** Visit an entered directory, then its entries in order: the guard must see each directory entered before the walk recurses, and the first refusal names the first offending entry in listing order. */
@@ -227,7 +228,7 @@ class TreeWalk {
   /** A file by its listing or its link's target: a special one is refused unopened, a regular one opened. */
   async #nonDirectory(entry: WalkedEntry, kind: { isFile(): boolean; isDirectory(): boolean }): Promise<void> {
     readingTreeSync(this.#side, entry.path, () => refuseSpecialFile(kind, entry.path));
-    await withRegularFile(this.#side, entry.path, (handle, stats) => this.#visitor.file(entry, handle, stats));
+    await withRegularFile(this.#side, entry.path, (source) => this.#visitor.file(entry, source));
   }
 
   #enter(dir: string): void {
@@ -247,5 +248,5 @@ class TreeWalk {
  * @param visitor - What to do with each entry
  */
 export async function walkTree(root: string, options: TreeWalkOptions, side: FsSide, visitor: TreeVisitor): Promise<void> {
-  await new TreeWalk(root, options, side, visitor).root({ path: root, relative: '' });
+  await withGivenRoot(root, () => new TreeWalk(root, options, side, visitor).root({ path: root, relative: '' }));
 }

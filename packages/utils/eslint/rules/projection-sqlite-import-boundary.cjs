@@ -49,7 +49,7 @@
 
 'use strict';
 
-const { normalizeForMatch } = require('./exempt-path-matcher.cjs');
+const { resolveRelative } = require('./fs-binding-scan.cjs');
 
 const BACKEND = '@vibe-agent-toolkit/projection-sqlite';
 
@@ -59,32 +59,6 @@ const BACKEND = '@vibe-agent-toolkit/projection-sqlite';
  * merely starts the same (`projection-sqlite-extras`) is neither.
  */
 const LANDS_IN_BACKEND = /\/packages\/projection-sqlite(?:\/|$)/u;
-
-/** A Windows drive segment (`C:`), which a `..` cannot climb above. */
-const DRIVE = /^[A-Za-z]:$/u;
-
-/**
- * `specifier` resolved against the directory of `filename`, forward-slashed.
- * Lexical only: `.` and `..` segments are folded, nothing is read from disk. A
- * `..` at the root stays there, as real resolution does, so a drive letter is
- * never popped and one path gives one answer on Windows and on POSIX.
- */
-function resolveRelative(filename, specifier) {
-  // Segments by match rather than by splitting: a rule module requires nothing
-  // outside the rule pack, `node:path` included.
-  const normalized = normalizeForMatch(filename);
-  const segments = normalized.match(/[^/]+/gu) ?? [];
-  const floor = DRIVE.test(segments[0] ?? '') ? 1 : 0;
-  segments.pop();
-  for (const segment of specifier.match(/[^/]+/gu) ?? []) {
-    if (segment === '..') {
-      if (segments.length > floor) segments.pop();
-    } else if (segment !== '.') {
-      segments.push(segment);
-    }
-  }
-  return `${normalized.startsWith('/') ? '/' : ''}${segments.join('/')}`;
-}
 
 /** Whether `source`, imported from `filename`, names the backend or anything inside it. */
 function isBackend(source, filename) {

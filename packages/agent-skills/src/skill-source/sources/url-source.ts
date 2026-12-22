@@ -148,12 +148,13 @@ async function boundedBody(url: string, response: Response): Promise<Buffer> {
  * before a byte is read.
  */
 async function boundedFile(url: string, file: string): Promise<Buffer> {
-  const handle = await openForReading(file);
+  const reader = await openForReading(file);
   try {
-    if ((await handle.stat()).size > ARCHIVE_DOWNLOAD_MAX_BYTES) throw downloadTooLarge(url);
-    return await handle.readFile();
+    if (reader.size > ARCHIVE_DOWNLOAD_MAX_BYTES) throw downloadTooLarge(url);
+    // The bound is a refusal of the open's `fstat` size, before a byte is read; `readAll` then reads to the end, as `readFile` does.
+    return await reader.readAll();
   } finally {
-    await handle.close();
+    await reader.close();
   }
 }
 

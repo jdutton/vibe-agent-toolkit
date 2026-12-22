@@ -86,8 +86,8 @@ describe.skipIf(!symlinkCapability())('crawl sources — an UNTRACKED symlink on
     ignore: ['ignored-*'],
     untrackedFiles: [UNTRACKED_PLAIN, IGNORED_PLAIN],
     untrackedLinks: [
-      { path: UNTRACKED_LINK, target: 'target.md' },
-      { path: IGNORED_LINK, target: 'target.md' },
+      { path: UNTRACKED_LINK, target: 'target.md', type: 'file' },
+      { path: IGNORED_LINK, target: 'target.md', type: 'file' },
     ],
   });
 

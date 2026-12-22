@@ -9,7 +9,7 @@
  * exactly the disagreement a Windows ACL produces.
  */
 
-import type * as FsPromises from 'node:fs/promises';
+import type * as NodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
@@ -26,15 +26,19 @@ function refusesOpen(path: string): boolean {
   return path.includes(ACL_DENIED);
 }
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const real = await importOriginal<typeof FsPromises>();
-  const open = ((path: Parameters<typeof real.open>[0], ...rest: unknown[]) =>
+// The utils fs primitives open through `node:fs`'s default object at call time, so the refusal is
+// planted there: a mock of the `node:fs/promises` module would never see the open.
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof NodeFs & { default: typeof NodeFs }>();
+  const realOpen = real.default.promises.open;
+  const open = ((path: Parameters<typeof realOpen>[0], ...rest: unknown[]) =>
     refusesOpen(String(path))
       ? Promise.reject(Object.assign(new Error(`EPERM: operation not permitted, open '${String(path)}'`), {
         code: 'EPERM', syscall: 'open', path: String(path),
       }))
-      : (real.open as (...args: unknown[]) => ReturnType<typeof real.open>)(path, ...rest)) as typeof real.open;
-  return { ...real, open, default: { ...real, open } };
+      : (realOpen as (...args: unknown[]) => ReturnType<typeof realOpen>)(path, ...rest)) as typeof realOpen;
+  const promises = { ...real.default.promises, open };
+  return { ...real, promises, default: { ...real.default, promises } };
 });
 
 describe('a source the OS lets access() pass but refuses to open', () => {

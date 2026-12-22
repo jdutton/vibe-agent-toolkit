@@ -40,11 +40,11 @@ export interface CorpusSymlink {
   /**
    * Windows link type. Ignored on every other platform.
    *
-   * Node auto-detects when this is omitted, but only by looking at a target
-   * that already exists — and a directory link is created before its target on
-   * a tree written in sorted order. State it for directory links.
+   * Required: Node auto-detects an omitted one only by looking at a target
+   * that already exists, and a directory link is created before its target on
+   * a tree written in sorted order.
    */
-  type?: 'dir' | 'file';
+  type: 'dir' | 'file';
 }
 
 /** What a materialized corpus turned out to support on this host. */
@@ -589,8 +589,8 @@ export const TRAP_CORPUS_FILES: CorpusFiles = Object.freeze({
  * for the other. That is the whole reason keys are computed on read.
  */
 export const TRAP_CORPUS_SYMLINKS: readonly CorpusSymlink[] = Object.freeze([
-  { path: 'symlinks/a/link.md', target: 'target.md' },
-  { path: 'symlinks/b/link.md', target: 'target.md' },
+  { path: 'symlinks/a/link.md', target: 'target.md', type: 'file' },
+  { path: 'symlinks/b/link.md', target: 'target.md', type: 'file' },
 ]);
 
 /**
@@ -612,6 +612,7 @@ export const TRAP_CORPUS_SYMLINKS: readonly CorpusSymlink[] = Object.freeze([
 export const DANGLING_SYMLINK: CorpusSymlink = Object.freeze({
   path: 'symlinks/dangling.md',
   target: 'nowhere.md',
+  type: 'file' as const,
 });
 
 /**
@@ -654,6 +655,7 @@ export const DIRECTORY_LOOP_SYMLINK: CorpusSymlink = Object.freeze({
 export const ESCAPING_SYMLINK: CorpusSymlink = Object.freeze({
   path: 'symlinks/escape.md',
   target: '../../outside.md',
+  type: 'file' as const,
 });
 
 /** Basename of the file {@link ESCAPING_SYMLINK} points at, in the root's parent. */

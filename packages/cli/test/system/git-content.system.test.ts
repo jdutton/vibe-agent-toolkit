@@ -304,7 +304,7 @@ describe('Git LFS paths (system test)', () => {
 function pathWithoutGit(): string {
   if (SYMLINK_CAPABILITY === null) throw new Error('premise: the host can create a symbolic link');
   const bin = context.createTempDir();
-  createSymlink(SYMLINK_CAPABILITY, process.execPath, safePath.join(bin, 'node'));
+  createSymlink(SYMLINK_CAPABILITY, process.execPath, safePath.join(bin, 'node'), 'file');
   return bin;
 }
 

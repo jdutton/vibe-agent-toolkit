@@ -5,9 +5,9 @@
  * lists at all depends on the host's code path, so this file makes it resolve without removing, once.
  */
 
-import type * as fsPromises from 'node:fs/promises';
+import nodeFs from 'node:fs';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
 import { removeEntry } from '../../src/io/fs/tree-change/files.js';
@@ -15,29 +15,32 @@ import { safePath } from '../../src/path-core.js';
 
 import { plant, present, treeChangeSuite } from './tree-change-test-kit.js';
 
-const control = vi.hoisted(() => ({ skipNextRm: false, rmCalls: 0, lstatAbsent: undefined as string | undefined }));
+const control = { skipNextRm: false, rmCalls: 0, lstatAbsent: undefined as string | undefined };
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const real = await importOriginal<typeof fsPromises>();
-  const rm: typeof real.rm = async (...args) => {
+// The fs primitives look each member up on the default `node:fs` object at the call: a spy there
+// is what every removal sees.
+const realRm = nodeFs.promises.rm.bind(nodeFs.promises);
+const realLstat = nodeFs.promises.lstat.bind(nodeFs.promises);
+
+const suite = treeChangeSuite('tree-change-remove-entry-');
+beforeEach(() => {
+  vi.spyOn(nodeFs.promises, 'rm').mockImplementation(async (...args) => {
     control.rmCalls += 1;
     if (control.skipNextRm) {
       control.skipNextRm = false;
       return;
     }
-    return real.rm(...args);
-  };
-  const lstat = (async (...args: Parameters<typeof real.lstat>) => {
+    await realRm(...args);
+  });
+  vi.spyOn(nodeFs.promises, 'lstat').mockImplementation((async (...args: Parameters<typeof realLstat>) => {
     if (control.lstatAbsent !== undefined) {
       throw Object.assign(new Error(`${control.lstatAbsent}: injected, lstat`), { code: control.lstatAbsent });
     }
-    return real.lstat(...args);
-  }) as typeof real.lstat;
-  return { ...real, rm, lstat, default: { ...real, rm, lstat } };
+    return await realLstat(...args);
+  }) as typeof realLstat);
 });
-
-const suite = treeChangeSuite('tree-change-remove-entry-');
 afterEach(() => {
+  vi.restoreAllMocks();
   control.skipNextRm = false;
   control.rmCalls = 0;
   control.lstatAbsent = undefined;

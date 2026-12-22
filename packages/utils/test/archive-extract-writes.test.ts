@@ -1,27 +1,30 @@
 /**
  * What `extractArchive` asks of the filesystem, and in what order — with the two write primitives
- * and the reading handle replaced, so the decisions are seen without a tree: an accepted archive is
- * one `mkdir` per directory and one exclusive create per file, each file chmod-ed on its handle to
- * the executable bit alone; a refused one asks for nothing; an omitted entry is listed, not
- * written; and every refusal the OS gives is classified on the side that owns it. The integration
- * suite runs the same lane against a real tree.
+ * and the archive's reader replaced, so the decisions are seen without a tree: an accepted archive is
+ * one `mkdir` per directory and one exclusive create per file, each file given the mode the create
+ * gave it with the executable bit alone decided by the archive; a refused one asks for nothing; an
+ * omitted entry is listed, not written; and every refusal the OS gives is classified on the side
+ * that owns it. That the create closes its file whatever its write did is `createFileUnder`'s own
+ * (io-place-tree-change.test.ts). The integration suite runs the same lane against a real tree.
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import type * as Primitives from '../src/io/fs/primitives.js';
 import type { ArchiveFixtureEntry } from '../src/testing/archive-fixtures.js';
 
-/** One fake handle per file created: what was written to it, and what was asked of it. */
+/** One fake file per file created or read: what was written to it, and what was asked of it. */
 interface FakeHandle {
   readonly path: string;
   written?: Buffer;
   mode?: number;
   closed: boolean;
-  writeFile(data: Buffer): Promise<void>;
-  stat(): Promise<{ mode: number; size: number }>;
-  chmod(mode: number): Promise<void>;
+  readonly size: number;
   close(): Promise<void>;
-  readFile(): Promise<Buffer>;
+  readAll(): Promise<Buffer>;
 }
+
+/** The mode `createFileUnder` was told: fixed, or decided from the created mode. */
+type FakeMode = number | ((created: number) => number);
 
 const calls: string[] = [];
 const handles: FakeHandle[] = [];
@@ -34,15 +37,10 @@ function fakeHandle(path: string): FakeHandle {
   const handle: FakeHandle = {
     path,
     closed: false,
-    async writeFile(data) {
-      if (faults.write !== undefined) throw faults.write;
-      handle.written = data;
-    },
-    // The mode the create gave, and the size of the archive file this handle reads.
-    async stat() { return { mode: createdMode, size: fileOnDisk.length }; },
-    async chmod(mode) { handle.mode = mode; },
+    // The size of the archive file this reader reads.
+    size: fileOnDisk.length,
     async close() { handle.closed = true; },
-    async readFile() { return fileOnDisk; },
+    async readAll() { return fileOnDisk; },
   };
   handles.push(handle);
   return handle;
@@ -53,14 +51,19 @@ vi.mock('../src/io/fs/tree-change/files.js', () => ({
     calls.push(`mkdir ${relative}`);
     return relative;
   }),
-  openFileUnder: vi.fn(async (_root: string, relative: string, options: { existing: string }) => {
+  createFileUnder: vi.fn(async (_root: string, relative: string, bytes: Buffer, options: { existing: string; mode: FakeMode }) => {
     if (faults.open !== undefined) throw faults.open;
     calls.push(`create ${relative} (${options.existing})`);
-    return fakeHandle(relative);
+    const handle = fakeHandle(relative);
+    handle.closed = true;
+    if (faults.write !== undefined) throw faults.write;
+    handle.written = bytes;
+    handle.mode = typeof options.mode === 'number' ? options.mode : options.mode(createdMode);
   }),
 }));
 
-vi.mock('../src/io/fs/text-file.js', () => ({
+vi.mock('../src/io/fs/primitives.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof Primitives>()),
   openForReading: vi.fn(async (file: string) => {
     if (faults.read !== undefined) throw faults.read;
     calls.push(`read ${file}`);
@@ -154,18 +157,18 @@ describe.each([
     expect(error).toMatchObject({ side: 'environment', faultClass: 'refused', errno: 'EACCES' });
   });
 
-  it('closes a file whose write the OS refuses, and classifies the refusal', async () => {
+  it('classifies a write the OS refuses, and writes nothing after it', async () => {
     reset();
     faults.write = errno('ENOSPC', '/into/skill/SKILL.md');
     const error = await rejectionOf(() => extractArchive({ bytes: build(SOUND), label: 'fixture' }, '/into', { format, limits: LIMITS }));
 
     expect(error).toMatchObject({ side: 'environment', faultClass: 'exhausted' });
-    expect(handles.map((handle) => handle.closed)).toEqual([true]);
+    expect(handles.map((handle) => handle.path)).toEqual(['skill/SKILL.md']);
   });
 });
 
 describe('extractArchive from a file', () => {
-  it('reads the archive through its handle and closes it', async () => {
+  it('reads the archive through its reader and closes it', async () => {
     reset();
     fileOnDisk = tarFixture(SOUND);
     await extractArchive({ file: '/in/pkg.tgz', side: 'source' }, '/into', { format: 'tar', limits: LIMITS });

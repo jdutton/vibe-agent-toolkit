@@ -93,7 +93,7 @@ The table is **generated** from each rule's `meta.docs` by `bun run generate:cla
 |---|---|---|---|---|---|
 | `no-adhoc-errno` | an errno name (`ENOENT`, `EACCES`, …) as a string in a classifying position, and a catch that reads `e.code` then builds a refusal with `cause: e` | `fsFaultOf(e)` / `classifyFsFault(e, …)`, or a single-errno predicate such as `isPathAbsentError(e)` | — |  | — |
 | `no-bare-executable-spawn` | Disallow spawning 'git' or 'node' by bare name — resolve the executable once (process.execPath; NODE_EXECUTABLE / gitExecutable() in tests) and spawn the absolute path | — | — |  | `error` |
-| `no-bare-symlink-in-tests` | unguarded `fs.symlinkSync()` / `fs.promises.symlink()` | in tests: `createSymlink(cap, …)` / `createSymlinkAsync(cap, …)`; in shipped code: a win32 junction, or a `catch` naming the privilege | `/testing` |  | — |
+| `no-bare-symlink-in-tests` | unguarded `fs.symlinkSync()` / `fs.promises.symlink()` | in tests: `createSymlink(cap, …)` / `createSymlinkAsync(cap, …)`; in shipped code: a win32 junction, or a `catch` naming the privilege | `/io` |  | — |
 | `no-child-process-execSync` | `child_process.execSync()` | `safeExecSync(binary, args)` | `/process` | suggestion | `error` |
 | `no-destructive-fs` | recursive `rm`/`rmSync`, `rmdir`, `rename`, `cp` and `copyFile` from `node:fs` / `node:fs/promises` (and their `Sync` forms), called or passed as values | `planTreeChanges()` / `applyTreePlan()`, `renameFileAtomic()`, `replaceFile()`, `copyTree()`, `withTempDir()` / `disposeTempDir()` | — |  | — |
 | `no-existssync` | `existsSync()` from `node:fs` — called, handed on, destructured or re-exported — under `packages/*/src/` | `pathPresent(path, mode, sideOf, absence)` (absent only on an absence; every other errno a classified `FS_FAULT`) | — |  | — |
@@ -210,8 +210,9 @@ Creating a symlink on Windows requires `SeCreateSymbolicLinkPrivilege` — Devel
 elevated shell — which most user machines and CI agents lack. In a **test file** the fix is to probe
 with `symlinkCapability()` and pass the resulting token to `createSymlink()`, so a host without the
 privilege produces a visible `skip()` rather than a failure or a silently-swallowed one. In **shipped
-code** there is deliberately no wrapper to route through: `createSymlink()` lives on the `/testing`
-subpath, and pointing production code at a test helper would be worse advice than the bare call.
+code** there is deliberately no wrapper to route through: `createSymlink()` (on the `/io` subpath)
+takes a capability token a test probes, and pointing production code at a test-side probe would be
+worse advice than the bare call.
 There the guidance is a junction for a directory link on win32 (no elevation required), or catching
 the failure and naming the missing privilege. Declaring a platform out of scope, or taking the
 junction form deliberately, is legitimate — say so in an `eslint-disable` justification.
@@ -333,7 +334,7 @@ Scope it to the sources you **compile**. Test and example trees — normally exc
 
 **A convention of one repository, not a portable fact** — `no-process-exit-in-phase` keys on a `…Phase` function-name suffix, and `no-fragile-entrypoint-guard`'s `import.meta.main` half is only wrong below a Node floor that is yours to know. Both ship and are enabled here by name.
 
-**Half its advice is unreachable without a helper you may not have** — `no-bare-symlink-in-tests`. In a test file it points at `createSymlink()` / `createSymlinkAsync()`, which live on *this* package's `./testing` subpath and route through a probed capability token; an adopter on a different test runner, or with no symlink-heavy tests, should not silently inherit that opinion — nor the vitest-specific `skip()` idiom the message names. Its **shipped-code** half (`unguardedSymlink`) carries neither dependency and is portable advice on its own, so this is the one exclusion that is half arbitrary; it stays out because the two halves cannot be enabled separately. This repo turns it on explicitly, scoped to its own test-file convention.
+**Half its advice is unreachable without a helper you may not have** — `no-bare-symlink-in-tests`. In a test file it points at `createSymlink()` / `createSymlinkAsync()`, which live on *this* package's `./io` subpath and route through a probed capability token; an adopter on a different test runner, or with no symlink-heavy tests, should not silently inherit that opinion — nor the vitest-specific `skip()` idiom the message names. Its **shipped-code** half (`unguardedSymlink`) carries neither dependency and is portable advice on its own, so this is the one exclusion that is half arbitrary; it stays out because the two halves cannot be enabled separately. This repo turns it on explicitly, scoped to its own test-file convention.
 
 Enable any of them by naming it:
 
@@ -395,7 +396,7 @@ So the rules now report it themselves, as a separate `deadUnsafeImport` finding 
 
 Deliberately narrow:
 
-- **A closed list of modules** — `node:path`, `node:os`, `node:fs`, `node:fs/promises`, `node:child_process` and their bare spellings. All Node builtins, all side-effect-free with certainty decided when the rule was written. This is *not* a general unused-import rule and will not become one; for blanket cleanup, `eslint-plugin-unused-imports` already exists and already autofixes.
+- **A closed list of modules** — `node:path`, `node:os`, `node:fs`, `node:fs/promises`, `node:child_process` and their bare spellings. All Node builtins, all side-effect-free with certainty decided when the rule was written. The VAT io modules that wrap them (`@vibe-agent-toolkit/utils/io`, and inside utils `io/fs/primitives.js` and `io/process/primitives.js`) count as the module they wrap, as every rule's scan counts them, so a rewrite of a call through one removes the import it orphaned; they run nothing at import time. This is *not* a general unused-import rule and will not become one; for blanket cleanup, `eslint-plugin-unused-imports` already exists and already autofixes.
 - **Only in a file this rule migrated** — the safe symbol must be bound AND the rule's own replacement must actually be called in the file (`safePath.join(…)`, `normalizedTmpdir()`, `toForwardSlash(…)`). "The safe symbol is in scope" alone is not evidence: `safePath` arrives for reasons that have nothing to do with a call this pack consumed, and an import that was dead already — dead before the pack ever ran — was then deleted as though this fixer had orphaned it. A dead import in a file this pack never touched is somebody else's business.
 - **Only with zero references left — a whole declaration, or a dead named specifier the rule rewrites beside a live one** (`join` in `import { join, dirname }`) — evaluated against the source as it stands on that pass, so the removal always lands *after* the rewrite that consumed the last reference, never speculatively beside it. A partially-dead declaration (`import path, { sep }` with `sep` still live) is left alone, as are bare `import 'node:path'` side-effect imports and anything carrying a `type` specifier.
 - **Only a statement directly in a block, a `switch` case, a `static {}` block, a namespace body or the top level** — never the unbraced body of an `if`/`else`/loop/label, whose removal would make the next statement that body. Where the statement before has no `;` of its own, or a string would become a directive, the removal leaves a lone `;` instead, so the code around it means what it meant.

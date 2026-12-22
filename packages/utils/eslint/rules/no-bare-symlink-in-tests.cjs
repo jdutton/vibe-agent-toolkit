@@ -1,7 +1,10 @@
 /**
  * ESLint rule: no-bare-symlink-in-tests
  *
- * Bans unguarded `fs.symlinkSync()` / `fs.promises.symlink()`, with a different
+ * Bans unguarded `symlinkSync()` / `symlink()` from `node:fs` or `node:fs/promises`,
+ * however reached (`fs-binding-scan.cjs`: a named import, a namespace, a destructure,
+ * the io fs primitives and the published `./io` subpath that wrap them, and a purpose
+ * call `outside.symlinkSync(purpose, …)`), called or handed on, with a different
  * remedy on each side of the test boundary:
  *
  * - **test files** → route through `createSymlink()` / `createSymlinkAsync()`
@@ -44,11 +47,13 @@ const {
   isTestFile,
   reportUnanchoredExemptEntries,
 } = require('./exempt-path-matcher.cjs');
+const { FS_MODULES, fsBindingVisitors } = require('./fs-binding-scan.cjs');
 
-/** `node:fs` names carrying the sync primitive. */
-const SYNC_MODULES = new Set(['node:fs', 'fs']);
-/** `node:fs/promises` names carrying the async primitive. */
-const ASYNC_MODULES = new Set(['node:fs/promises', 'fs/promises']);
+/** Each banned function and the capability-gated helper a test routes it through. */
+const SAFE_FN_FOR = new Map([
+  ['symlinkSync', 'createSymlink'],
+  ['symlink', 'createSymlinkAsync'],
+]);
 
 module.exports = {
   meta: {
@@ -59,10 +64,10 @@ module.exports = {
       category: 'Filesystem and process',
       bans: 'unguarded `fs.symlinkSync()` / `fs.promises.symlink()`',
       useInstead: 'in tests: `createSymlink(cap, …)` / `createSymlinkAsync(cap, …)`; in shipped code: a win32 junction, or a `catch` naming the privilege',
-      subpath: '/testing',
+      subpath: '/io',
       // Not in `recommended`: half its advice is unreachable without a helper the
       // consumer may not have. In a test file it points at `createSymlink()` /
-      // `createSymlinkAsync()` on THIS package's `./testing` subpath, routed through
+      // `createSymlinkAsync()` on THIS package's `./io` subpath, routed through
       // a probed capability token and the vitest-specific `skip()` idiom; an adopter
       // on a different runner should not silently inherit that. Its shipped-code
       // half (`unguardedSymlink`) is portable advice on its own — the two share one
@@ -122,91 +127,23 @@ module.exports = {
     // for free. It now needs a real exemption entry in eslint.config.js.
     const messageId = isTestFile(filename) ? 'noBareSymlink' : 'unguardedSymlink';
 
-    // Local names bound to each module's default/namespace import, e.g.
-    // `import fs from 'node:fs/promises'` binds `fs` to ASYNC_MODULES.
-    const syncNamespaceNames = new Set();
-    const asyncNamespaceNames = new Set();
-    // Whether `symlinkSync` / `symlink` were pulled in as bare named imports.
-    let syncNamedImported = false;
-    let asyncNamedImported = false;
-
-    function namespaceLocalName(importNode) {
-      const spec = importNode.specifiers.find(
-        (candidate) => candidate.type === 'ImportDefaultSpecifier' || candidate.type === 'ImportNamespaceSpecifier',
-      );
-      return spec ? spec.local.name : null;
-    }
-
-    function importsNamed(importNode, name) {
-      return importNode.specifiers.some(
-        (spec) => spec.type === 'ImportSpecifier' && spec.imported.name === name,
-      );
-    }
+    // Every use of either function, however it is reached: the one scan every rule banning an fs
+    // function shares (`fs-binding-scan.cjs`), so the io primitives, the published `./io` subpath
+    // and a purpose call (`outside.symlinkSync(purpose, …)`) are seen as `node:fs` is.
+    const scan = fsBindingVisitors(context, {
+      modules: new Set(FS_MODULES),
+      banned: new Set(SAFE_FN_FOR.keys()),
+      report: (node, fn) => {
+        if (fn !== '*') {
+          context.report({ node, messageId, data: { fn, safeFn: SAFE_FN_FOR.get(fn) } });
+        }
+      },
+    });
 
     return {
+      ...scan,
       Program(node) {
         reportUnanchoredExemptEntries(context, node);
-      },
-
-      ImportDeclaration(node) {
-        const source = node.source.value;
-        if (SYNC_MODULES.has(source)) {
-          const local = namespaceLocalName(node);
-          if (local) syncNamespaceNames.add(local);
-          syncNamedImported = syncNamedImported || importsNamed(node, 'symlinkSync');
-        }
-        if (ASYNC_MODULES.has(source)) {
-          const local = namespaceLocalName(node);
-          if (local) asyncNamespaceNames.add(local);
-          asyncNamedImported = asyncNamedImported || importsNamed(node, 'symlink');
-        }
-      },
-
-      CallExpression(node) {
-        const { callee } = node;
-
-        // Bare `symlinkSync(...)` from a named import.
-        if (syncNamedImported && callee.type === 'Identifier' && callee.name === 'symlinkSync') {
-          context.report({ node, messageId, data: { fn: 'symlinkSync', safeFn: 'createSymlink' } });
-          return;
-        }
-
-        // Bare `symlink(...)` from a named `node:fs/promises` import.
-        if (asyncNamedImported && callee.type === 'Identifier' && callee.name === 'symlink') {
-          context.report({ node, messageId, data: { fn: 'symlink', safeFn: 'createSymlinkAsync' } });
-          return;
-        }
-
-        // `fs.promises.symlink(...)` — the two-hop shape reached via a tracked
-        // sync namespace import (`import fs from 'node:fs'`).
-        if (
-          callee.type === 'MemberExpression' &&
-          callee.property.name === 'symlink' &&
-          callee.object.type === 'MemberExpression' &&
-          callee.object.property.name === 'promises' &&
-          callee.object.object.type === 'Identifier' &&
-          syncNamespaceNames.has(callee.object.object.name)
-        ) {
-          context.report({ node, messageId, data: { fn: 'symlink', safeFn: 'createSymlinkAsync' } });
-          return;
-        }
-
-        if (callee.type !== 'MemberExpression' || callee.object.type !== 'Identifier') {
-          return;
-        }
-        const receiver = callee.object.name;
-
-        // `fs.symlinkSync(...)` / `nodeFs.symlinkSync(...)` on a tracked sync namespace.
-        if (syncNamespaceNames.has(receiver) && callee.property.name === 'symlinkSync') {
-          context.report({ node, messageId, data: { fn: 'symlinkSync', safeFn: 'createSymlink' } });
-          return;
-        }
-
-        // `fs.symlink(...)` on a tracked async namespace (the common
-        // `import fs from 'node:fs/promises'` shape).
-        if (asyncNamespaceNames.has(receiver) && callee.property.name === 'symlink') {
-          context.report({ node, messageId, data: { fn: 'symlink', safeFn: 'createSymlinkAsync' } });
-        }
       },
     };
   },

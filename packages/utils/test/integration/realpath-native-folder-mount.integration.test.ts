@@ -4,7 +4,7 @@
  * Windows' native realpath asks `GetFinalPathNameByHandleW` for the DOS name, and a volume mounted
  * into a folder with no drive letter has none: the call fails `ERROR_PATH_NOT_FOUND`, which libuv
  * reports as `ENOENT`, for a file that exists. That is the case the fallback rule
- * (`nativeAnswerNeedsJsWalk`) is for, so this suite mounts such a volume — a small VHD, through
+ * (`nativeRealpathNeedsJsWalk`) is for, so this suite mounts such a volume — a small VHD, through
  * `diskpart`, which a Windows CI runner (an administrator) can do — and asks.
  *
  * The answer is checked against the path the suite itself built (the mount folder sits under a

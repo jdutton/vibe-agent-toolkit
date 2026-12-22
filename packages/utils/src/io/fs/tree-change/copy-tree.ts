@@ -3,16 +3,15 @@
  * with, reading each file from the very handle the walk judged a regular file.
  */
 
-import fs, { type FileHandle } from 'node:fs/promises';
-
 import { isAlreadyExistsError, isPathAbsentError } from '../../../errors/errno-table.js';
 import { classifyFsFault, type FsSide } from '../../../errors/fs-fault.js';
 import { safePath } from '../../../path-core.js';
+import { withGivenRoot } from '../../place/root-store.js';
 import { linkCopyType } from '../link-following.js';
-import { openForReading } from '../text-file.js';
+import { chmod, type CountedFile, type CountedReader, lstat, mkdir, openFile, openForReading, readlink, symlink, unlink } from '../primitives.js';
 
 import { aliasFault, type CopiedEntry, type CopyOnto, foldedNameIsTwin, mayTakeOver, nameOf, parentOf, sameNameWhereFolded } from './copy-decisions.js';
-import { type FileUnderOptions, makeDirectoryUnder, openFileUnder } from './files.js';
+import { createFileUnder, fillCreatedFile, type FileUnderOptions, makeDirectoryUnder } from './files.js';
 import { assertNoSnapshotCovers } from './host-chain.js';
 import { sameEntry } from './identity.js';
 import type { ProveTreeReadableOptions } from './readable-tree.js';
@@ -25,34 +24,25 @@ const OWNER_RWX = 0o700;
 type ReadFault = (error: unknown) => unknown;
 
 /** The bytes of an open file being copied; a read failure is `readFault`'s. A write failure never reaches this catch: the writer's loop ends the generator with `return()`, not `throw()`. */
-async function* sourceBytes(source: FileHandle, readFault: ReadFault): AsyncGenerator<Buffer> {
+async function* sourceBytes(source: CountedReader, readFault: ReadFault): AsyncGenerator<Buffer> {
   try {
-    yield* source.createReadStream({ autoClose: false, start: 0 }) as AsyncIterable<Buffer>;
+    yield* source.chunks();
   } catch (error: unknown) {
     throw readFault(error);
   }
 }
 
+/** The permission bits a copy carries over: setuid, setgid and sticky never travel with a copy. */
+const copiedMode = (source: CountedReader): number => source.mode & 0o777;
+
 /**
- * Copy the bytes of an open file — one already judged a regular file on that very handle — into
+ * Copy the bytes of an open file — one already judged a regular file on that very reader — into
  * `claimed`, a file this copy has just made exclusively (opened `wx`), and carry its permission bits
- * over, so a script stays executable — never its setuid, setgid or sticky bit. The ONE file copy of the tree copy and the
- * single-file copy: bytes and mode both go to that very handle, never to a path, so nothing swapped
- * in after the claim — a link least of all — is written or chmod-ed through. Closes `claimed`.
+ * over ({@link copiedMode}), so a script stays executable. Bytes and mode both go to that very file,
+ * never to a path ({@link fillCreatedFile}). Closes `claimed`.
  */
-async function copyOpenFileInto(handle: FileHandle, claimed: FileHandle, mode: number, readFault: ReadFault): Promise<void> {
-  try {
-    // On the handle, not through a stream of it: a stream owns the handle it writes and closes it
-    // with itself, before the mode could be set on it.
-    await claimed.writeFile(sourceBytes(handle, readFault));
-    // The permission bits only: setuid, setgid and sticky never travel with a copy.
-    await claimed.chmod(mode & 0o777);
-  } catch (error: unknown) {
-    // The copy's own failure is the answer: a close refused after it is not a second one.
-    await claimed.close().catch(() => undefined);
-    throw error;
-  }
-  await claimed.close();
+async function copyOpenFileInto(source: CountedReader, claimed: CountedFile, readFault: ReadFault): Promise<void> {
+  await fillCreatedFile(claimed, sourceBytes(source, readFault), copiedMode(source));
 }
 
 /**
@@ -61,12 +51,12 @@ async function copyOpenFileInto(handle: FileHandle, claimed: FileHandle, mode: n
  * OS's own `EEXIST` for it, raw, as for any entry of a `fresh` destination.
  */
 async function claimRoot(into: string): Promise<void> {
-  const there = await fs.lstat(into).catch((error: unknown) => {
+  const there = await lstat(into).catch((error: unknown) => {
     if (isPathAbsentError(error)) return undefined;
     throw error;
   });
-  if (there === undefined) await fs.mkdir(into, { recursive: true });
-  else if (!there.isDirectory()) await fs.mkdir(into);
+  if (there === undefined) await mkdir(into, { recursive: true });
+  else if (!there.isDirectory()) await mkdir(into);
 }
 
 /** Where a tree copy goes: `relative` (forward slashes; `''` for the root itself) under `root`. */
@@ -107,7 +97,7 @@ async function claimDestination(into: CopyDestination, copied: string): Promise<
  */
 async function claimParentOfDestination(into: CopyDestination, copied: string): Promise<void> {
   if (into.relative === '') {
-    await fs.mkdir(parentOf(into.root), { recursive: true });
+    await mkdir(parentOf(into.root), { recursive: true });
     return;
   }
   await claimRoot(into.root);
@@ -162,7 +152,7 @@ export function copyVisitor(where: CopyDestination, copied: string, side: FsSide
     const byName = siblings.find((each) => sameNameWhereFolded(nameOf(each.relative), nameOf(entry.relative)));
     if (byName === undefined) return undefined;
     // Absent or unexaminable alike: then the collision is all there is to go on, and the name decides.
-    const present = await fs.lstat(into).then(() => true, () => false);
+    const present = await lstat(into).then(() => true, () => false);
     return foldedNameIsTwin(sameEntry(target(byName.relative), into), present) ? byName : undefined;
   };
   /**
@@ -175,28 +165,29 @@ export function copyVisitor(where: CopyDestination, copied: string, side: FsSide
       if (!isAlreadyExistsError(error)) throw error;
       const twin = await twinOf(entry, into);
       if (twin !== undefined) throw aliasFault(twin, entry, error);
-      const takeOver = mayTakeOver(onto, kind, onto === 'merge' ? (await fs.lstat(into)).isDirectory() : false);
+      const takeOver = mayTakeOver(onto, kind, onto === 'merge' ? (await lstat(into)).isDirectory() : false);
       if (takeOver === 'refuse') throw error;
       if (takeOver === 'adopt') return undefined;
-      await fs.unlink(into);
+      await unlink(into);
       return claim(into);
     });
     madeIn(parentOf(entry.relative)).push(entry);
     return claimed;
   };
-  return {
+  return writingUnder(where.root, {
     async directory(entry, stats) {
       const into = target(entry.relative);
       if (entry.relative === '') await claimDestination(where, copied);
-      else await create(entry, 'directory', (path) => fs.mkdir(path));
-      await fs.chmod(into, (stats.mode & 0o7777) | OWNER_RWX);
+      else await create(entry, 'directory', (path) => mkdir(path));
+      await chmod(into, (stats.mode & 0o7777) | OWNER_RWX);
     },
-    async file(entry, handle, stats) {
-      const claimed = await create(entry, 'leaf', (into) => fs.open(into, 'wx'));
-      if (claimed !== undefined) await copyOpenFileInto(handle, claimed, stats.mode,(error) => treeReadFault(side, entry.path, error));
+    async file(entry, source) {
+      const claimed = await create(entry, 'leaf', (into) => openFile(into, 'wx'));
+      if (claimed !== undefined) await copyOpenFileInto(source, claimed, (error) => treeReadFault(side, entry.path, error));
     },
     async link(entry) {
-      const linkTarget = await readingTree(side, entry.path, () => fs.readlink(entry.path));
+      // The link is the SOURCE's: read under the copied tree's root, not the copy's frame.
+      const linkTarget = await readingTree(side, entry.path, () => withGivenRoot(copied, () => readlink(entry.path)));
       // Typed from the chain read by its text, before anything is made: an untyped `symlink` has
       // Node on Windows ask the kernel to follow the target to pick `file` or `dir`, so a network or
       // device text — at any hop — is refused here, on the copied tree's side, never handed on.
@@ -206,8 +197,21 @@ export function copyVisitor(where: CopyDestination, copied: string, side: FsSide
       // Verbatim. A host that cannot make the link (Windows without the privilege: EPERM; a
       // filesystem with none: ENOTSUP) raises the raw errno, a write like any other, for the
       // caller's boundary to classify.
-      await create(entry, 'leaf', (into) => fs.symlink(linkTarget, into, type));
+      await create(entry, 'leaf', (into) => symlink(linkTarget, into, type));
     },
+  });
+}
+
+/**
+ * `visitor`, each visit run with `root` as the root it was given: a copy's writes are classified
+ * against the copy's own root, while the walk's reads are classified against the tree it walks (an
+ * open source file keeps the root it was opened under).
+ */
+function writingUnder(root: string, visitor: TreeVisitor): TreeVisitor {
+  return {
+    directory: (entry, stats) => withGivenRoot(root, () => visitor.directory(entry, stats)),
+    file: (entry, source) => withGivenRoot(root, () => visitor.file(entry, source)),
+    link: (entry) => withGivenRoot(root, () => visitor.link(entry)),
   };
 }
 
@@ -293,17 +297,16 @@ export async function copyRegularFile(source: string, root: string, relative: st
       throw readFault(error);
     }
   };
-  const handle = await reading(() => openForReading(source));
+  // The open judges the source by `fstat` on that very reader.
+  const opened = await reading(() => openForReading(source));
   try {
-    const stats = await reading(() => handle.stat());
     // Only once the source is open and judged: a `replace` removes nothing for a copy that cannot be read.
-    const claimed = await openFileUnder(root, relative, options);
-    await copyOpenFileInto(handle, claimed, stats.mode, readFault);
+    await createFileUnder(root, relative, sourceBytes(opened, readFault), { ...options, mode: copiedMode(opened) });
   } catch (error: unknown) {
     // The copy's own failure is the answer: a close refused after it is not a second one.
-    await handle.close().catch(() => undefined);
+    await opened.close().catch(() => undefined);
     throw error;
   }
   // The close is a read of the source, too: a refusal of it is on the source's side.
-  await reading(() => handle.close());
+  await reading(() => opened.close());
 }

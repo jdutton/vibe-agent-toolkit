@@ -26,8 +26,8 @@ describe.skipIf(CAPABILITY === null)('a re-enumerated crawl source forgets a del
     root = plantSymlinkFixture({
       prefix: 'vat-reenumerate-',
       files: [TARGET],
-      links: [{ path: KEPT_LINK, target: TARGET }],
-      untrackedLinks: [{ path: REMOVED_LINK, target: TARGET }],
+      links: [{ path: KEPT_LINK, target: TARGET, type: 'file' }],
+      untrackedLinks: [{ path: REMOVED_LINK, target: TARGET, type: 'file' }],
     }).root;
   });
 
@@ -55,7 +55,7 @@ describe.skipIf(CAPABILITY === null)('a re-enumerated crawl source forgets a del
       expect(names()).toEqual([KEPT_LINK]);
     } finally {
       // One fixture serves both arms, so the next one starts from the same tree.
-      createSymlink(capability, TARGET, safePath.join(root, REMOVED_LINK));
+      createSymlink(capability, TARGET, safePath.join(root, REMOVED_LINK), 'file');
     }
   });
 });

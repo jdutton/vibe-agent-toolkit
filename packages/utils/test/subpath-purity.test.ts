@@ -1,110 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
 import { resolveFromImportMeta } from '../src/io.js';
 import { safePath } from '../src/path.js';
 
-import { stripCommentLines } from './test-helpers.js';
+import { collectReachedModules, sourceFilesUnder } from './helpers/reached-modules.js';
 
 const srcDir = resolveFromImportMeta(import.meta.url, '..', 'src');
-
-/** Everything an entry module's transitive source graph pulls in from outside itself. */
-interface ReachedModules {
-  /** `node:*` builtins, verbatim (`node:fs/promises` stays distinct from `node:fs`). */
-  builtins: Set<string>;
-  /** Bare specifiers reduced to their package name (`@scope/pkg/sub` → `@scope/pkg`). */
-  thirdParty: Set<string>;
-}
-
-/**
- * Every shape that puts a module edge into a source file.
- *
- * ⛔ This used to be `/from\s+'([^']+)'/gu`, which saw ONE of them. It was blind
- * to `await import('pkg')`, to a bare `import 'pkg'` side-effect edge, and to
- * every double-quoted specifier — so the exact trap this repo has already
- * recorded ("a lazy import defers evaluation, not installation, so the wasm
- * runtime still ships to every rag adopter") walked straight through the gate
- * built to stop it, and the walker would have reported the entry pure.
- *
- * `\b(?:from|import|require)` then `[\s(]*` then the quote: one unnested
- * quantifier, so there is no backtracking to pay for. `export … from` is covered
- * by `from`; `import.meta.url` is not, because `.` is not in `[\s(]`.
- */
-const IMPORT_SPECIFIER = /\b(?:from|require|import)[\s(]*['"]([^'"]+)['"]/gu;
-
-/**
- * The character set a module specifier is drawn from.
- *
- * Admitting double quotes made the matcher reach prose it never saw before:
- * `fs-utils.ts` builds the message `(referenced from "${referrer}")`, whose
- * `from "…"` is textually an import edge and semantically a sentence. Screening
- * the CAPTURE rather than narrowing the matcher keeps every real shape in scope
- * — no specifier may contain `$`, a brace, a space or a backslash, so nothing
- * screened out here could have been an edge.
- */
-const MODULE_SPECIFIER = /^[\w@./:~+-]+$/u;
-
-/** `picomatch` → `picomatch`; `@scope/pkg/sub` → `@scope/pkg`. Not a filesystem path. */
-const PACKAGE_NAME = /^(@[^/]+\/[^/]+|[^/]+)/u;
-
-function packageNameOf(specifier: string): string {
-  return PACKAGE_NAME.exec(specifier)?.[1] ?? specifier;
-}
-
-/**
- * Collect every `node:*` builtin AND every third-party package reachable from an
- * entry module's source graph.
- *
- * Walks every specifier {@link IMPORT_SPECIFIER} recognises — static, dynamic,
- * side-effect and re-export, in either quote style — transitively through
- * relative imports, mapping the emitted `.js` extension back to the `.ts`
- * source. (`test/fixtures/import-shapes/entry.ts` carries one edge of each
- * shape, so the breadth is exercised rather than claimed.) Any relative
- * specifier that does not resolve to a real source file is a hard error rather
- * than a silent skip — a walker that quietly drops edges returns an empty set
- * and makes every purity assertion below pass vacuously. (`test/fixtures/
- * dangling-import/entry.ts` exercises that throw, so the guarantee is
- * demonstrated rather than merely asserted in a comment.)
- *
- * Bare specifiers are collected rather than dropped: builtin-only purity says
- * nothing about whether an entry is installable in an environment where the
- * package's dependencies are absent, which is the property the README's
- * "Resolves with zero deps installed?" column claims.
- */
-function collectReachedModules(entryPath: string): ReachedModules {
-  const builtins = new Set<string>();
-  const thirdParty = new Set<string>();
-  const seen = new Set<string>();
-  const queue = [entryPath];
-
-  while (queue.length > 0) {
-    const current = queue.pop();
-    if (current === undefined || seen.has(current)) continue;
-    seen.add(current);
-
-    if (!existsSync(current)) {
-      throw new Error(`subpath-purity walker could not resolve source file: ${current}`);
-    }
-    const source = stripCommentLines(readFileSync(current, 'utf8'));
-
-    for (const match of source.matchAll(IMPORT_SPECIFIER)) {
-      const specifier = match[1];
-      if (specifier === undefined || !MODULE_SPECIFIER.test(specifier)) continue;
-
-      if (specifier.startsWith('node:')) {
-        builtins.add(specifier);
-      } else if (specifier.startsWith('.')) {
-        const resolved = safePath.join(safePath.resolve(current, '..'), specifier);
-        queue.push(resolved.replace(/\.js$/u, '.ts'));
-      } else {
-        thirdParty.add(packageNameOf(specifier));
-      }
-    }
-  }
-
-  return { builtins, thirdParty };
-}
 
 /** Deterministic order, so the sets below can be asserted by equality. */
 function sorted(values: Set<string>): string[] {
@@ -171,19 +74,19 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     // The two archive libraries, and the ONLY entry that reaches either: every tarball and ZIP
     // VAT reads goes through this subpath (`no-restricted-imports` bans both everywhere else).
     { entry: 'archive.ts', thirdParty: ['adm-zip', 'tar'] },
-    // `@vibe-validate/git` arrived on these four with `runGit`, which is now a
-    // wrapper over that package's `executeGitCommand`. Note `which` LEAVING
-    // `git.ts` and `crawl.ts` in the same change: those entries used to resolve
-    // the git binary themselves, and no longer run git at all except through
-    // `runGit`. An entry regaining `which` here means a second spawn route has
-    // reappeared, which is the thing that chokepoint exists to prevent. `git.ts`
-    // holds the ONE such route on purpose: `openGitObjectReaders` keeps a
-    // long-lived `cat-file --batch` child streaming, which the synchronous
-    // executor cannot be, so it spawns through `spawnHardened` with the same
-    // scrubbed environment (`scrubbedGitEnv`) and counts as a `git.calls` spawn.
+    // `@vibe-validate/git` is reached only through the git primitives
+    // (`io/git/primitives.ts`), the one module that imports it. `which` is
+    // reached only through the process primitives (`whichSync`), which the
+    // hardened spawn resolves its binary with. The git primitives start the
+    // object reader (a long-lived `cat-file --batch` child the synchronous
+    // executor cannot be) through that hardened spawn at place git, so every
+    // entry that can run git reaches `which` through that one chokepoint. What
+    // must never appear is a module other than the process primitives importing
+    // `which` (a second binary lookup, and a second spawn route): the test
+    // below holds that, these rows only record the reach.
     { entry: 'process.ts', thirdParty: [VV_GIT, 'which'] },
     { entry: 'git.ts', thirdParty: [VV_GIT, 'ignore', 'which'] },
-    { entry: 'crawl.ts', thirdParty: [VV_GIT, 'picomatch'] },
+    { entry: 'crawl.ts', thirdParty: [VV_GIT, 'picomatch', 'which'] },
     // ⛔ THE ROW THAT MUST STAY EMPTY. Every other row above says "this entry
     // costs its consumer these packages"; this one says the entry with ~245
     // in-repo importers plus published adopters costs them NOTHING. A package
@@ -194,6 +97,17 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'index.ts', thirdParty: [] },
   ])('$entry reaches $thirdParty', ({ entry, thirdParty }) => {
     expect(reachedFromEntry(entry).thirdParty).toEqual(thirdParty);
+  });
+});
+
+describe('one module resolves a binary on PATH', () => {
+  // `which` is how the hardened spawn finds a binary; a second importer is a second lookup and a
+  // second spawn route the process primitives do not count.
+  it('only the process primitives import `which`', () => {
+    const importers = sourceFilesUnder(srcDir)
+      .filter((file) => /\b(?:from|import|require)[\s(]*['"]which['"]/u.test(readFileSync(file, 'utf8')))
+      .map((file) => safePath.relative(srcDir, file));
+    expect(importers).toEqual(['io/process/primitives.ts']);
   });
 });
 

@@ -32,10 +32,10 @@ import { VatError } from '../../errors/vat-error.js';
 import { type BatchCheckFrame, type BatchFrame, frameBatchCheckRecord, frameBatchRecord } from '../../git-cat-file.js';
 import { shownName } from '../../shown-text.js';
 import { decodeTextContent } from '../../text-content.js';
-import { countGitSpawn, countWork } from '../../work-counters.js';
-import { spawnHardened } from '../process/spawn-hardened.js';
+import { countWork } from '../../work-counters.js';
 
 import { OBJECT_READ_ENV, runGit, scrubbedGitEnv } from './git-run.js';
+import { spawnGitObjectReader } from './primitives.js';
 
 /** The most `cat-file` children a set keeps live; one more retires the least recently used. */
 const MAX_LIVE_READERS = 4;
@@ -150,8 +150,7 @@ class BatchReader {
   ) {
     // eslint-disable-next-line local/no-text-git-object-read -- a long-lived child streams its bytes; they are framed by count in receive(), never decoded
     const args = [...globals, 'cat-file', mode];
-    countGitSpawn({ via: 'objectReader', args, cwd: root });
-    const child = spawnHardened('git', args, { cwd: root, env: scrubbedGitEnv(READER_ENV), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawnGitObjectReader(args, { cwd: root, env: scrubbedGitEnv(READER_ENV) });
     this.child = child;
     this.exited = new Promise((resolve) => {
       child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {

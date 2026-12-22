@@ -8,8 +8,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { FsFaultError } from '../src/errors/fs-fault.js';
+import { LinkChainRefusedError } from '../src/errors/link-chain-refused.js';
 import { CopyLinkEscapesSourceError, DirectoryWalkRevisitedError } from '../src/io/fs/tree-change/followed-walk.js';
-import { LinkChainRefusedError } from '../src/io/fs/tree-change/host-chain.js';
 import type { ChainRefusal } from '../src/io/fs/tree-change/link-chain.js';
 
 const bs = '\\';

@@ -542,7 +542,18 @@ export class PathEvaluator {
 
   /** A member of something the scan cannot see inside: TEMP when the whole is a temp handle (`suite.tempDir`). */
   private opaqueValue({ opaque, module, bound }: Opaque): Values {
-    return this.withBound(bound, () => (isTemp(this.values(module, opaque)) ? TEMP : HOLE));
+    // Re-entering an opaque while it is being read is a cycle (a helper's parameter traced back
+    // through the call that bound it): cut short as unknown, as {@link guarded} cuts a name.
+    if (this.active.has(opaque)) {
+      this.cut = true;
+      return HOLE;
+    }
+    this.active.add(opaque);
+    try {
+      return this.withBound(bound, () => (isTemp(this.values(module, opaque)) ? TEMP : HOLE));
+    } finally {
+      this.active.delete(opaque);
+    }
   }
 
   /** The value of one object member. */

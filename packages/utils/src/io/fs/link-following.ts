@@ -20,41 +20,22 @@
  * lane records it as that one path's fault, a write lane stops on its own side.
  */
 
-// Every kernel call is reached through the DEFAULT objects, never a named binding: Node snapshots a
-// builtin's named ESM exports at import time, so a `vi.spyOn(fs, 'statSync')` cannot see a call made
-// through one — it attaches, counts zero, and reads exactly like "no I/O here" (the guards on
-// `pathSpellingFrom`/`realpathRowFrom` and the fault matrix are assertions of exactly that).
-import nodeFs, { type BigIntStats, type Stats } from 'node:fs';
-import fsPromises from 'node:fs/promises';
-import { promisify } from 'node:util';
+// Every kernel call is a primitive (`./primitives.js`), which reaches it through the DEFAULT
+// `node:fs` object at call time, never a named binding: Node snapshots a builtin's named ESM exports
+// at import time, so a `vi.spyOn(fs, 'statSync')` cannot see a call made through one — it attaches,
+// counts zero, and reads exactly like "no I/O here" (the guards on `pathSpellingFrom`/
+// `realpathRowFrom` and the fault matrix are assertions of exactly that).
+import type { BigIntStats, Stats } from 'node:fs';
 
-import { isFinalPathUnanswerableError, isPathAbsentError, isUnresolvableLinkError } from '../../errors/errno-table.js';
+import { isPathAbsentError, isUnresolvableLinkError, nativeRealpathNeedsJsWalk } from '../../errors/errno-table.js';
+import { LinkChainRefusedError } from '../../errors/link-chain-refused.js';
 import { relativeEscapesRoot, safePath, toForwardSlash } from '../../path-core.js';
+import { classifiedAtWalked, resolvedRootSpellingsOf } from '../place/primitives.js';
+import { handOverRealSpelling, type RootSpellings, withGivenRoot } from '../place/root-store.js';
 
-import { LinkChainRefusedError, walkHostChain, withoutPlaceKindMemo, withPlaceKindMemo, withWalkPlaceKindMemo } from './tree-change/host-chain.js';
+import { realpath, realpathSync, stat, statSync } from './primitives.js';
+import { walkHostChain, withoutPlaceKindMemo, withPlaceKindMemo, withWalkPlaceKindMemo } from './tree-change/host-chain.js';
 import { HOST_PATH_FLAVOR, type LinkChain, namedPathRoot, type PathFlavor } from './tree-change/link-chain.js';
-
-/**
- * Whether a native realpath's failure must be asked again of Node's JS realpath before anyone
- * believes it — the ONE fallback rule every native site shares.
- *
- * - A volume whose driver does not implement final-path queries (a RAM disk, some redirectors and
- *   virtual drives) answers EVERY native realpath with `ERROR_INVALID_FUNCTION`, which libuv
- *   reports as `EISDIR` ({@link isFinalPathUnanswerableError}). That says nothing about the path.
- * - An absent answer ({@link isPathAbsentError}) is confirmed by the JS walk: on a musl libc
- *   without procfs the native `realpath(3)` reports `ENOENT` for a path that exists, and Windows
- *   answers `ENOENT` for a file on a volume mounted into a folder with no drive letter (pinned on a
- *   real host by `realpath-native-folder-mount.integration.test.ts`). A path the JS walk also finds
- *   absent throws the walk's own `ENOENT`, so nothing that is really missing reads as present.
- *
- * ⚠️ The JS answer is not the on-disk spelling: it keeps the casing the caller spelled (and, on
- * Windows, an 8.3 short name), and it expands only what `lstat` calls a link — a `subst` drive and
- * a volume mount point (which libuv reports as a plain directory) stay as spelled. A caller that
- * needs the kernel's own identity compares `stat` identities, not these strings.
- */
-function nativeAnswerNeedsJsWalk(error: unknown): boolean {
-  return isFinalPathUnanswerableError(error) || isPathAbsentError(error);
-}
 
 /**
  * The kernel's realpath of the operator's OWN path (an edge: a root the operator named, VAT's own
@@ -62,13 +43,21 @@ function nativeAnswerNeedsJsWalk(error: unknown): boolean {
  *
  * @throws The resolution's own error: the caller classifies it
  */
-export function edgeRealpathSync(path: string): string {
+function edgeRealpathSync(path: string): string {
   try {
-    return nodeFs.realpathSync.native(path);
+    return realpathSync.native(path);
   } catch (error: unknown) {
-    if (!nativeAnswerNeedsJsWalk(error)) throw error;
-    return nodeFs.realpathSync(path);
+    if (!nativeRealpathNeedsJsWalk(error)) throw error;
+    return realpathSync(path);
   }
+}
+
+/**
+ * Run a read of a path crawled beneath `within` with `within` as its given root: its operations are
+ * classified against the tree the operator named. Opened once per entry function, never per call.
+ */
+function crawledIn<T>(within: string, run: () => T): T {
+  return withGivenRoot(within, run);
 }
 
 /**
@@ -123,7 +112,7 @@ export function edgeRealpathSync(path: string): string {
  * @returns Whatever `run` returned
  */
 export function withPlaceKindSnapshot<T>(root: string, run: () => T): T {
-  return withPlaceKindMemo(snapshotRootsOf(root), run);
+  return withPlaceKindMemo(spellingsOrRefusal(root), run);
 }
 
 /**
@@ -138,22 +127,18 @@ export function withPlaceKindSnapshot<T>(root: string, run: () => T): T {
  * @throws TypeError when `run` returns a promise; as {@link withPlaceKindSnapshot} for the root
  */
 export function withWalkPlaceKindSnapshot<T>(root: string, run: () => T): T {
-  return withWalkPlaceKindMemo(snapshotRootsOf(root), run);
+  return withWalkPlaceKindMemo(spellingsOrRefusal(root), run);
 }
 
-/** A snapshot root in both spellings a walk beneath it can take: as named, and as its real path. */
-function snapshotRootsOf(root: string): string[] {
-  const named = toForwardSlash(safePath.resolve(root));
-  const roots = [named];
-  try {
-    const real = realRootOf(named);
-    if (real !== named) roots.push(real);
-  } catch (error: unknown) {
-    // A root not there (yet): nothing is walked beneath it, so the named spelling alone is kept.
-    // Any other refusal is the run's own, thrown as its first walk would have thrown it.
-    if (!isPathAbsentError(error)) throw error;
-  }
-  return roots;
+/**
+ * A snapshot root's spellings ({@link resolvedRootSpellingsOf}: an answer, so never a kept failure): as named, and as its real
+ * path. A root not there (yet) keeps the named spelling alone, since nothing is walked beneath it;
+ * any other refusal is the run's own, thrown as its first walk would have thrown it.
+ */
+function spellingsOrRefusal(root: string): RootSpellings {
+  const made = resolvedRootSpellingsOf(root);
+  if (made.failure !== null && !isPathAbsentError(made.failure)) throw made.failure;
+  return made;
 }
 
 /**
@@ -196,12 +181,14 @@ function walkWithin(path: string, within: string, flavor: PathFlavor): Walked {
     if (isPathAbsentError(error)) return { kind: 'nothing', at: root, cause: 'absent' };
     throw error;
   }
-  return walkHostChain(safePath.join(real, below), { flavor, root: real, outside: 'follow' });
+  // The walk's own answer: counting classifies the tree by it from here on, at no I/O of its own.
+  handOverRealSpelling(root, real);
+  return walkHostChain(safePath.join(real, below), { flavor, root: real, outside: 'follow' }, null);
 }
 
 /** The whole chain to `start` (forward-slashed, absolute), ancestors included, from the root it hangs from. */
 function walkWhole(start: string, flavor: PathFlavor): LinkChain {
-  return walkHostChain(start, { flavor, root: namedPathRoot(start, flavor), outside: 'follow' });
+  return walkHostChain(start, { flavor, root: namedPathRoot(start, flavor), outside: 'follow' }, null);
 }
 
 /**
@@ -234,26 +221,43 @@ function realRootOf(root: string): string {
  *   never ends; the raw errno of an `lstat`/`readlink` (or the root's realpath) the OS refused
  */
 export function assertLocalChain(path: string, within: string, flavor: PathFlavor): 'local' | 'nothing' {
-  return nothingOnTheWay(path, within, flavor) === undefined ? 'local' : 'nothing';
+  return crawledIn(within, () => (walkedEnd(path, within, flavor).kind === 'at' ? 'local' : 'nothing'));
 }
 
-/** {@link assertLocalChain}, naming why a chain leads to nothing: `undefined` when the kernel may be asked. */
-function nothingOnTheWay(path: string, within: string, flavor: PathFlavor): 'absent' | 'cycle' | undefined {
+/** Where a read, local chain ends (`at`, absolute and forward-slashed), or why it leads to nothing. */
+type WalkedEnd = { readonly kind: 'at'; readonly at: string } | { readonly kind: 'nothing'; readonly cause: 'absent' | 'cycle' };
+
+/**
+ * {@link assertLocalChain}, naming where the chain ends (the operator's own path, `within` itself,
+ * ends where it is named) or why it leads to nothing.
+ */
+function walkedEnd(path: string, within: string, flavor: PathFlavor): WalkedEnd {
   const walked = walkWithin(path, within, flavor);
   if (walked.kind === 'refused') throw new LinkChainRefusedError(path, walked.refusal);
-  return walked.kind === 'nothing' ? walked.cause : undefined;
+  if (walked.kind === 'nothing') return { kind: 'nothing', cause: walked.cause };
+  return { kind: 'at', at: walked.kind === 'edge' ? toForwardSlash(safePath.resolve(path)) : walked.path };
 }
 
 /**
  * Throw what the kernel's own `syscall` would have thrown for a chain that leads to nothing — `ENOENT`
  * for a dangle, `ELOOP` for a cycle — so the caller's classifier reads it as it always did; return
- * when the chain is read, local, and the kernel may be asked.
+ * where the chain ends when it is read, local, and the kernel may be asked.
+ *
+ * @returns Where the walk led: absolute, forward-slashed (the kernel's call is classified by it, {@link followedCall})
  */
-export function requireSomethingAt(path: string, within: string, syscall: string): void {
-  const cause = nothingOnTheWay(path, within, HOST_PATH_FLAVOR);
-  if (cause === undefined) return;
-  const [code, words] = cause === 'cycle' ? ['ELOOP', 'too many symbolic links encountered'] : ['ENOENT', 'no such file or directory'];
+function requireSomethingAt(path: string, within: string, syscall: string): string {
+  const end = walkedEnd(path, within, HOST_PATH_FLAVOR);
+  if (end.kind === 'at') return end.at;
+  const [code, words] = end.cause === 'cycle' ? ['ELOOP', 'too many symbolic links encountered'] : ['ENOENT', 'no such file or directory'];
   throw Object.assign(new Error(`${code}: ${words}, ${syscall} '${path}'`), { code, syscall, path });
+}
+
+/**
+ * The kernel's following `call` on `path`, once the walk read its chain to `at`: counted where the
+ * walk led (design 2.1), so a link in the tree that leads out is counted outside.
+ */
+function followedCall<T>(path: string, at: string, call: () => T): T {
+  return classifiedAtWalked(path, at, call);
 }
 
 /**
@@ -264,38 +268,57 @@ export function requireSomethingAt(path: string, within: string, syscall: string
  *   `ENOENT` of a chain that leads to nothing; else the resolution's own error — the caller classifies it
  */
 export function realpathNativeSync(path: string, within: string): string {
-  requireSomethingAt(path, within, 'realpath');
-  return toForwardSlash(edgeRealpathSync(path));
+  return toForwardSlash(walkedRealpathSync(path, within));
+}
+
+/**
+ * {@link realpathNativeSync} in the host's separators (`normalizePath`'s answer): the kernel's
+ * realpath, asked only once the chain beneath `within` is read and local, and counted where the
+ * walk led.
+ *
+ * @throws as {@link realpathNativeSync}
+ */
+export function walkedRealpathSync(path: string, within: string): string {
+  return crawledIn(within, () => {
+    const at = requireSomethingAt(path, within, 'realpath');
+    return followedCall(path, at, () => edgeRealpathSync(path));
+  });
 }
 
 /** The asynchronous {@link realpathNativeSync}. */
 export async function realpathNative(path: string, within: string): Promise<string> {
-  requireSomethingAt(path, within, 'realpath');
-  try {
-    return toForwardSlash(await promisify(nodeFs.realpath.native)(path));
-  } catch (error: unknown) {
-    if (!nativeAnswerNeedsJsWalk(error)) throw error;
-    return toForwardSlash(await promisify(nodeFs.realpath)(path));
-  }
+  return await crawledIn(within, async () => {
+    const at = requireSomethingAt(path, within, 'realpath');
+    try {
+      return toForwardSlash(await followedCall(path, at, () => realpath.native(path)));
+    } catch (error: unknown) {
+      if (!nativeRealpathNeedsJsWalk(error)) throw error;
+      return toForwardSlash(await followedCall(path, at, () => realpath(path)));
+    }
+  });
 }
 
 /**
  * Node's JS realpath (`fs.realpath`, not `.native`: the spelling the caller wrote is kept, so it
  * stays in the namespace of a lexical fallback) of a path crawled beneath `within`, asked only once
- * the chain is read and local. Read off the `node:fs` default object per call, so a spy installed
- * after import still sees it.
+ * the chain is read and local. The primitive reads it off the `node:fs` default object per call, so a
+ * spy installed after import still sees it.
  *
  * @throws as {@link realpathNativeSync}
  */
 export async function followedRealpath(path: string, within: string): Promise<string> {
-  requireSomethingAt(path, within, 'realpath');
-  return await promisify(nodeFs.realpath)(path);
+  return await crawledIn(within, async () => {
+    const at = requireSomethingAt(path, within, 'realpath');
+    return await followedCall(path, at, () => realpath(path));
+  });
 }
 
 /** The synchronous {@link followedRealpath} (`fs.realpathSync`, the JS walk). */
 export function followedRealpathSync(path: string, within: string): string {
-  requireSomethingAt(path, within, 'realpath');
-  return nodeFs.realpathSync(path);
+  return crawledIn(within, () => {
+    const at = requireSomethingAt(path, within, 'realpath');
+    return followedCall(path, at, () => realpathSync(path));
+  });
 }
 
 /**
@@ -303,12 +326,12 @@ export function followedRealpathSync(path: string, within: string): string {
  * from), raw: the caller classifies its error.
  */
 export function edgeStatSync(path: string): Stats {
-  return nodeFs.statSync(path);
+  return statSync(path);
 }
 
 /** {@link edgeStatSync} with `bigint` fields — the `dev`/`ino` an entry identity is built from. */
 export function edgeBigintStatSync(path: string): BigIntStats {
-  return nodeFs.statSync(path, { bigint: true });
+  return statSync(path, { bigint: true });
 }
 
 /**
@@ -319,24 +342,30 @@ export function edgeBigintStatSync(path: string): BigIntStats {
  *   the OS refused (never folded into "absent")
  */
 export function followedStatSync(path: string, within: string): Stats | undefined {
-  if (assertLocalChain(path, within, HOST_PATH_FLAVOR) === 'nothing') return undefined;
-  try {
-    return nodeFs.statSync(path);
-  } catch (error: unknown) {
-    if (isUnresolvableLinkError(error)) return undefined;
-    throw error;
-  }
+  return crawledIn(within, () => {
+    const end = walkedEnd(path, within, HOST_PATH_FLAVOR);
+    if (end.kind === 'nothing') return undefined;
+    try {
+      return followedCall(path, end.at, () => statSync(path));
+    } catch (error: unknown) {
+      if (isUnresolvableLinkError(error)) return undefined;
+      throw error;
+    }
+  });
 }
 
 /** The asynchronous {@link followedStatSync}. */
 export async function followedStat(path: string, within: string): Promise<Stats | undefined> {
-  if (assertLocalChain(path, within, HOST_PATH_FLAVOR) === 'nothing') return undefined;
-  try {
-    return await fsPromises.stat(path);
-  } catch (error: unknown) {
-    if (isUnresolvableLinkError(error)) return undefined;
-    throw error;
-  }
+  return await crawledIn(within, async () => {
+    const end = walkedEnd(path, within, HOST_PATH_FLAVOR);
+    if (end.kind === 'nothing') return undefined;
+    try {
+      return await followedCall(path, end.at, () => stat(path));
+    } catch (error: unknown) {
+      if (isUnresolvableLinkError(error)) return undefined;
+      throw error;
+    }
+  });
 }
 
 /**
@@ -345,14 +374,18 @@ export async function followedStat(path: string, within: string): Promise<Stats 
  * for the caller's classifier.
  */
 export function requireFollowedStatSync(path: string, within: string): Stats {
-  requireSomethingAt(path, within, 'stat');
-  return nodeFs.statSync(path);
+  return crawledIn(within, () => {
+    const at = requireSomethingAt(path, within, 'stat');
+    return followedCall(path, at, () => statSync(path));
+  });
 }
 
 /** The asynchronous {@link requireFollowedStatSync}. */
 export async function requireFollowedStat(path: string, within: string): Promise<Stats> {
-  requireSomethingAt(path, within, 'stat');
-  return await fsPromises.stat(path);
+  return await crawledIn(within, async () => {
+    const at = requireSomethingAt(path, within, 'stat');
+    return await followedCall(path, at, () => stat(path));
+  });
 }
 
 /**
@@ -366,11 +399,13 @@ export async function requireFollowedStat(path: string, within: string): Promise
  *   ends; the raw errno of an `lstat`/`readlink` the OS refused
  */
 export function linkCopyType(path: string, within: string): 'dir' | 'file' {
-  const walked = walkWithin(path, within, HOST_PATH_FLAVOR);
-  // The link IS the tree's root: its chain is walked whole, from its own root, as any link target is.
-  const chain = walked.kind === 'edge' ? walkWhole(toForwardSlash(safePath.resolve(path)), HOST_PATH_FLAVOR) : walked;
-  if (chain.kind === 'refused') throw new LinkChainRefusedError(path, chain.refusal);
-  return chain.kind === 'resolved' && chain.final === 'directory' ? 'dir' : 'file';
+  return crawledIn(within, () => {
+    const walked = walkWithin(path, within, HOST_PATH_FLAVOR);
+    // The link IS the tree's root: its chain is walked whole, from its own root, as any link target is.
+    const chain = walked.kind === 'edge' ? walkWhole(toForwardSlash(safePath.resolve(path)), HOST_PATH_FLAVOR) : walked;
+    if (chain.kind === 'refused') throw new LinkChainRefusedError(path, chain.refusal);
+    return chain.kind === 'resolved' && chain.final === 'directory' ? 'dir' : 'file';
+  });
 }
 
 /**
@@ -396,13 +431,15 @@ export function linkCopyType(path: string, within: string): 'dir' | 'file' {
  *   `lstat`/`readlink` (or the root's realpath) the OS refused
  */
 export function walkedKindSync(path: string, within: string): 'directory' | 'file' | 'absent' {
-  const walked = walkWithin(path, within, HOST_PATH_FLAVOR);
-  if (walked.kind === 'edge') {
-    const kind = followedKindSync(path, within);
-    return kind === 'other' ? 'file' : kind;
-  }
-  if (walked.kind === 'refused') throw new LinkChainRefusedError(path, walked.refusal);
-  return walked.kind === 'resolved' ? walked.final : 'absent';
+  return crawledIn(within, () => {
+    const walked = walkWithin(path, within, HOST_PATH_FLAVOR);
+    if (walked.kind === 'edge') {
+      const kind = followedKindSync(path, within);
+      return kind === 'other' ? 'file' : kind;
+    }
+    if (walked.kind === 'refused') throw new LinkChainRefusedError(path, walked.refusal);
+    return walked.kind === 'resolved' ? walked.final : 'absent';
+  });
 }
 
 /** What a followed path resolves to. */

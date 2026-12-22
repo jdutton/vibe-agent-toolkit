@@ -17,7 +17,7 @@ import { mkdirSyncReal } from '../src/io/fs/path-io.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { applyTreePlan } from '../src/io/fs/tree-change/apply.js';
 import { copyRegularFile, copyTree } from '../src/io/fs/tree-change/copy-tree.js';
-import { makeDirectoryUnder, openFileUnder, removeEntry, renameFileAtomic, replaceFile, writeFileUnder } from '../src/io/fs/tree-change/files.js';
+import { createFileUnder, makeDirectoryUnder, removeEntry, renameFileAtomic, replaceFile, writeFileUnder } from '../src/io/fs/tree-change/files.js';
 import { planTreeChanges } from '../src/io/fs/tree-change/plan.js';
 import { WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE } from '../src/io.js';
 import { safePath } from '../src/path-core.js';
@@ -29,7 +29,7 @@ function writesInto(tree: string, source: string): ReadonlyMap<string, () => unk
   const file = safePath.join(source, 'f.md');
   return new Map<string, () => unknown>([
     ['writeFileUnder', () => writeFileUnder(tree, 'new.md', 'x', { existing: 'refuse', writing: 'a file' })],
-    ['openFileUnder', () => openFileUnder(tree, 'opened.md', { existing: 'refuse', writing: 'a file' }).then((handle) => handle.close())],
+    ['createFileUnder', () => createFileUnder(tree, 'created.md', 'c', { mode: 0o644, existing: 'refuse', writing: 'a file' })],
     ['makeDirectoryUnder', () => makeDirectoryUnder(tree, 'made', 'a directory')],
     ['replaceFile', () => replaceFile(safePath.join(tree, 'kept.md'), 'y')],
     ['removeEntry', () => removeEntry(safePath.join(tree, 'kept.md'))],

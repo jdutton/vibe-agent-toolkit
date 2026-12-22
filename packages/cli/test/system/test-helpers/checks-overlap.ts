@@ -16,14 +16,14 @@
  *   (warm) refilled from the seeded copy before every run, then handed to the arm's `prepare`.
  *
  * - `VAT_WORK_COUNTERS` in every run: {@link expectSameWork} holds the parent's counters equal
- *   across the modes but for the gate's own `checks.gate.rows.read`.
+ *   across the modes but for the gate's own `checks.gate.rows.read` and two named io differences.
  *
  * Asserted per arm by {@link expectSameOutput}: normalized stdout and stderr equal (the one
  * normalizer, `@vibe-agent-toolkit/utils/testing`), phase order equal, and exit code or terminating
  * signal equal.
  */
 
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ import { normalizeCommandOutput, type NormalizeContext } from '@vibe-agent-toolk
 import { expect } from 'vitest';
 
 import type { GateDecline } from '../../../src/commands/checks-overlap-gate.js';
+import { MIN_POLL_MS } from '../../../src/commands/resources/check-supervisor.js';
 import { type ValidateDebugFacts } from '../../../src/commands/validate-debug-facts.js';
 import { storeFilesUnder } from '../../helpers/projection-store-probe.js';
 import { commitTestFixture } from '../../test-helpers.js';
@@ -125,6 +126,8 @@ export interface ModeRun {
   readonly elapsedMs: number;
   /** The run's `VAT_WORK_COUNTERS` directory, read by {@link expectSameWork}: a killed run may write no dump. */
   readonly workCounters: string;
+  /** The bytes of the debug-facts dump the parent wrote (0 for none): the dump differs by mode, so its bytes do. */
+  readonly factsBytes: number;
 }
 
 /** The run a case has in flight, recorded by its `during`, so a red case leaves nothing running. */
@@ -275,6 +278,7 @@ async function runMode(fixture: OverlapFixture, mode: Mode, args: readonly strin
     stderr: normalizeCommandOutput(stderr, fixture.context),
     phases: (data.phases ?? []).map((phase) => `${phase.name}:${phase.status}`),
     facts: readFacts(dumps),
+    factsBytes: factsBytesOf(dumps),
     childStarted: existsSync(files.childPid),
     document: ending.document,
     elapsedMs,
@@ -300,20 +304,65 @@ function parentCounters(directory: string): Readonly<Record<WorkCounter, number>
 const GATE_COUNTER: WorkCounter = 'checks.gate.rows.read';
 
 /**
+ * The io counters the two modes may count differently, each for a reason measured on the warm
+ * arms (overlapped minus sequential; the warm arm: `io.fs.stat` -1, `io.place.root` -1,
+ * `io.fs.writtenBytes` -25; the stat-dirty arm: `io.fs.writtenBytes` -25):
+ * - the watchdog's polls of the child's progress log (`logSize` in `check-supervisor.ts`): one
+ *   `io.fs.stat` each, classified against the log as its own given root, so one `io.place.root`
+ *   (counting resolves no root spelling of its own). How many polls a run makes is how long its
+ *   child runs, which no mode fixes, so the difference is bounded by what each run's length
+ *   allows ({@link pollsAtMost}), never taken on trust;
+ * - the debug-facts dump's bytes (`io.fs.writtenBytes`): the dump says which mode ran, and the
+ *   difference is exactly the two dumps' sizes.
+ */
+const POLL_COUNTERS = ['io.fs.stat', 'io.place.root'] as const satisfies readonly WorkCounter[];
+const DUMP_BYTES: WorkCounter = 'io.fs.writtenBytes';
+
+/**
+ * The most watchdog polls a run of `elapsedMs` can make: one at every least interval
+ * (`MIN_POLL_MS`), and one more for the first.
+ */
+function pollsAtMost(run: ModeRun): number {
+  return Math.ceil(run.elapsedMs / MIN_POLL_MS) + 1;
+}
+
+/**
  * The work invariant: the parent counted the same work in both modes, but for the gate's own
- * reads, which only an overlapped run that judged its members makes. A gate whose reads leaked
- * into any other counter (a store read, a decode) fails here.
+ * reads, which only an overlapped run that judged its members makes, and the two io differences
+ * {@link POLL_COUNTERS} names. A gate whose reads leaked into any other counter (a store read, a
+ * decode, a process of its own) fails here; so does a spawn, a place other than the root or an
+ * intent the modes count differently. A stray stat of the gate's own is caught only when it
+ * pushes the stat difference past what the runs' lengths allow the watchdog: within that bound it
+ * cannot be told from a poll.
  *
  * @param both - An arm's runs, the overlapped one having judged its members
  */
 export function expectSameWork(both: BothModes): void {
   const overlapped = parentCounters(both.overlapped.workCounters);
   const sequential = parentCounters(both.sequential.workCounters);
-  for (const name of WORK_COUNTER_NAMES.filter((counter) => counter !== GATE_COUNTER)) {
-    expect(overlapped[name], name).toBe(sequential[name]);
-  }
+  const delta = (name: WorkCounter): number => overlapped[name] - sequential[name];
+  const named: ReadonlySet<WorkCounter> = new Set([GATE_COUNTER, DUMP_BYTES, ...POLL_COUNTERS]);
+  const differs = WORK_COUNTER_NAMES.filter((counter) => !named.has(counter) && delta(counter) !== 0);
+  expect(Object.fromEntries(differs.map((name) => [name, delta(name)])), 'overlapped minus sequential, past the named differences').toEqual({});
+  expect({ unintended: delta('io.place.unintended'), purposeMismatch: delta('io.place.purposeMismatch') }, 'the intent counters').toEqual({ unintended: 0, purposeMismatch: 0 });
+  expect(delta(DUMP_BYTES), 'the written bytes differ by the debug-facts dump\'s alone').toBe(both.overlapped.factsBytes - both.sequential.factsBytes);
+  const polls = delta('io.fs.stat');
+  // Each side polled at least zero times and at most its length allows: the difference is within the larger.
+  expect(Math.abs(polls), 'the stat difference is the watchdog\'s polls, within what the runs\' lengths allow').toBeLessThanOrEqual(Math.max(pollsAtMost(both.overlapped), pollsAtMost(both.sequential)));
+  expect(delta('io.place.root'), 'each poll\'s stat is in the root').toBe(polls);
   expect(overlapped[GATE_COUNTER], 'the gate read its members\' rows').toBeGreaterThan(0);
   expect(sequential[GATE_COUNTER], 'a gate that declined at once read none').toBe(0);
+}
+
+/**
+ * The bytes of the one debug-facts dump a run wrote, or 0.
+ *
+ * @param directory - The run's `VAT_VALIDATE_DEBUG_FACTS`
+ * @returns Its size
+ */
+function factsBytesOf(directory: string): number {
+  const [only] = existsSync(directory) ? readdirSync(directory) : [];
+  return only === undefined ? 0 : statSync(safePath.join(directory, only)).size;
 }
 
 /**

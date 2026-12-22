@@ -11,7 +11,8 @@
  *
  * The rule judges REFERENCES to a banned function, not only calls, using the scope
  * manager. A binding is banned when it comes from `node:fs` / `node:fs/promises` (or
- * the unprefixed names) by named import (`import { rmSync as r }`), by destructuring a
+ * the unprefixed names, or the io fs primitives module that wraps them: see
+ * `fs-binding-scan.cjs`) by named import (`import { rmSync as r }`), by destructuring a
  * namespace (`const { rmSync } = fs`, `const { promises: { rm } } = fs`), or by a
  * dynamic `import()` / `require()`; a namespace is a default or namespace import, a
  * `promises` binding, `fs.promises`, an alias of one, or a dynamic `import()` /
@@ -47,6 +48,13 @@ const {
   normalizeForMatch,
   reportUnanchoredExemptEntries,
 } = require('./exempt-path-matcher.cjs');
+const {
+  PURPOSE_ARGUMENTS_FROM,
+  isPurposeNamespaceImport,
+  moduleSpecifierMatcher,
+  nestedNamespace,
+  reexportJudge,
+} = require('./fs-binding-scan.cjs');
 
 const FS_MODULES = new Set(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']);
 
@@ -77,9 +85,12 @@ function staticName(node, computed) {
   return node.type === 'Literal' && typeof node.value === 'string' ? node.value : undefined;
 }
 
-/** True when `node` is a string literal naming an fs module. */
-function isFsModuleLiteral(node) {
-  return node?.type === 'Literal' && FS_MODULES.has(node.value);
+/**
+ * True when `node` is a string literal naming an fs module, or the io fs primitives module that
+ * wraps it (`loadsFs`, from `moduleSpecifierMatcher`).
+ */
+function isFsModuleLiteral(node, loadsFs) {
+  return node?.type === 'Literal' && loadsFs(node.value);
 }
 
 /**
@@ -110,15 +121,15 @@ function mayBeRecursive(args) {
 }
 
 /** `require('fs')` or `import('fs')`: an expression whose value is an fs namespace (a promise, for import). */
-function isDynamicFsSource(node) {
+function isDynamicFsSource(node, loadsFs) {
   if (node.type === 'ImportExpression') {
-    return isFsModuleLiteral(node.source);
+    return isFsModuleLiteral(node.source, loadsFs);
   }
   return (
     node.type === 'CallExpression' &&
     node.callee.type === 'Identifier' &&
     node.callee.name === 'require' &&
-    isFsModuleLiteral(node.arguments[0])
+    isFsModuleLiteral(node.arguments[0], loadsFs)
   );
 }
 
@@ -141,15 +152,18 @@ function createExemptMatcher(exemptFiles) {
 /**
  * Judges every use of the fs names in one file, through the scope manager.
  *
- * `namespaces` holds the variables whose value is an fs namespace; `banned` maps a
- * variable to the fs function name it holds. Both grow as destructures and aliases are
- * followed, and each variable is judged once.
+ * `namespaces` maps each variable whose value is an fs namespace to the index its members'
+ * operation arguments start at: 0, or {@link PURPOSE_ARGUMENTS_FROM} for a purpose namespace
+ * (`outside`, whose members take a purpose first). `banned` maps a variable to the fs function name
+ * it holds and that index. Both grow as destructures and aliases are followed, and each variable is
+ * judged once.
  */
 class FsUseJudge {
-  constructor(context) {
+  constructor(context, loadsFs) {
     this.context = context;
+    this.loadsFs = loadsFs;
     this.sourceCode = context.sourceCode;
-    this.namespaces = new Set();
+    this.namespaces = new Map();
     this.banned = new Map();
     this.pending = [];
   }
@@ -157,47 +171,59 @@ class FsUseJudge {
   /** Seed from the imports and the dynamic sources, then follow every binding to a fixed point. */
   run(programNode, dynamicSources) {
     for (const statement of programNode.body) {
-      if (statement.type === 'ImportDeclaration' && isFsModuleLiteral(statement.source)) {
-        for (const specifier of statement.specifiers) this.seedImport(specifier);
+      if (statement.type === 'ImportDeclaration') {
+        this.seedImports(statement);
       }
     }
-    for (const source of dynamicSources) this.useNamespace(source);
+    for (const source of dynamicSources) this.useNamespace(source, 0);
     while (this.pending.length > 0) {
       this.followReferences(this.pending.pop());
     }
   }
 
-  seedImport(specifier) {
-    const variable = this.sourceCode.getDeclaredVariables(specifier)[0];
-    const imported = specifier.type === 'ImportSpecifier' ? (specifier.imported.name ?? specifier.imported.value) : undefined;
-    if (imported === undefined || imported === 'promises') {
-      this.markNamespace(variable);
-    } else if (MESSAGE_FOR.has(imported)) {
-      this.markBanned(variable, imported);
-    }
-  }
-
-  followReferences(variable) {
-    const isNamespace = this.namespaces.has(variable);
-    for (const reference of variable.references.filter((candidate) => !candidate.init)) {
-      if (isNamespace) {
-        this.useNamespace(reference.identifier);
-      } else {
-        this.judgeBanned(reference.identifier, this.banned.get(variable));
+  seedImports(statement) {
+    const loaded = isFsModuleLiteral(statement.source, this.loadsFs);
+    for (const specifier of statement.specifiers) {
+      const imported = specifier.type === 'ImportSpecifier' ? (specifier.imported.name ?? specifier.imported.value) : undefined;
+      const variable = this.sourceCode.getDeclaredVariables(specifier)[0];
+      if (isPurposeNamespaceImport(imported, statement.source.value, this.context.getFilename(), FS_MODULES)) {
+        this.markNamespace(variable, PURPOSE_ARGUMENTS_FROM);
+      } else if (loaded) {
+        this.seedImport(variable, imported);
       }
     }
   }
 
-  markNamespace(variable) {
+  seedImport(variable, imported) {
+    if (imported === undefined || imported === 'promises') {
+      this.markNamespace(variable, 0);
+    } else if (MESSAGE_FOR.has(imported)) {
+      this.markBanned(variable, imported, 0);
+    }
+  }
+
+  followReferences(variable) {
+    const argsFrom = this.namespaces.get(variable);
+    for (const reference of variable.references.filter((candidate) => !candidate.init)) {
+      if (argsFrom === undefined) {
+        const held = this.banned.get(variable);
+        this.judgeBanned(reference.identifier, held.name, held.argsFrom);
+      } else {
+        this.useNamespace(reference.identifier, argsFrom);
+      }
+    }
+  }
+
+  markNamespace(variable, argsFrom) {
     if (variable && !this.namespaces.has(variable)) {
-      this.namespaces.add(variable);
+      this.namespaces.set(variable, argsFrom);
       this.pending.push(variable);
     }
   }
 
-  markBanned(variable, name) {
+  markBanned(variable, name, argsFrom) {
     if (variable && !this.banned.has(variable)) {
-      this.banned.set(variable, name);
+      this.banned.set(variable, { name, argsFrom });
       this.pending.push(variable);
     }
   }
@@ -207,59 +233,64 @@ class FsUseJudge {
   }
 
   /** Bind the names a destructuring pattern takes from an fs namespace. */
-  bindPattern(pattern, declaration) {
+  bindPattern(pattern, declaration, argsFrom) {
     if (pattern.type === 'Identifier') {
-      this.markNamespace(this.variableNamed(declaration, pattern.name));
+      this.markNamespace(this.variableNamed(declaration, pattern.name), argsFrom);
     } else if (pattern.type === 'ObjectPattern') {
-      for (const property of pattern.properties) this.bindProperty(property, declaration);
+      for (const property of pattern.properties) this.bindProperty(property, declaration, argsFrom);
     }
   }
 
-  bindProperty(property, declaration) {
+  bindProperty(property, declaration, argsFrom) {
     if (property.type === 'RestElement') {
-      this.bindPattern(property.argument, declaration);
+      this.bindPattern(property.argument, declaration, argsFrom);
       return;
     }
     const key = staticName(property.key, property.computed);
     const target = property.value.type === 'AssignmentPattern' ? property.value.left : property.value;
-    if (key === 'promises') {
-      this.bindPattern(target, declaration);
+    const nested = nestedNamespace(key, argsFrom);
+    if (nested !== null) {
+      this.bindPattern(target, declaration, nested);
     } else if (MESSAGE_FOR.has(key) && target.type === 'Identifier') {
-      this.markBanned(this.variableNamed(declaration, target.name), key);
+      this.markBanned(this.variableNamed(declaration, target.name), key, argsFrom);
     }
   }
 
-  /** A banned function reached as `node`: report anything but a provably non-recursive `rm` call. */
-  judgeBanned(node, name) {
+  /**
+   * A banned function reached as `node`: report anything but a provably non-recursive `rm` call,
+   * whose options are read from its operation arguments (`argsFrom` on: after a purpose).
+   */
+  judgeBanned(node, name, argsFrom) {
     const parent = node.parent;
     const isCall = parent.type === 'CallExpression' && parent.callee === node;
     const isRm = MESSAGE_FOR.get(name) === 'recursiveRm';
-    if (isCall && isRm && !mayBeRecursive(parent.arguments)) {
+    if (isCall && isRm && !mayBeRecursive(parent.arguments.slice(argsFrom))) {
       return;
     }
     this.context.report({ node, messageId: MESSAGE_FOR.get(name), data: { name } });
   }
 
   /** `node` evaluates to an fs namespace: follow what its parent does with it. */
-  useNamespace(node) {
+  useNamespace(node, argsFrom) {
     let current = node;
     while (TRANSPARENT_TYPES.has(current.parent?.type)) {
       current = current.parent;
     }
     const parent = current.parent;
     if (parent?.type === 'MemberExpression' && parent.object === current) {
-      this.useMember(parent);
+      this.useMember(parent, argsFrom);
     } else if (parent?.type === 'VariableDeclarator' && parent.init === current) {
-      this.bindPattern(parent.id, parent);
+      this.bindPattern(parent.id, parent, argsFrom);
     }
   }
 
-  useMember(member) {
+  useMember(member, argsFrom) {
     const name = staticName(member.property, member.computed);
-    if (name === 'promises') {
-      this.useNamespace(member);
+    const nested = nestedNamespace(name, argsFrom);
+    if (nested !== null) {
+      this.useNamespace(member, nested);
     } else if (MESSAGE_FOR.has(name)) {
-      this.judgeBanned(member, name);
+      this.judgeBanned(member, name, argsFrom);
     }
   }
 }
@@ -322,19 +353,21 @@ module.exports = {
       return {};
     }
 
+    const loadsFs = moduleSpecifierMatcher(FS_MODULES, filename);
+    const judgesReexportOf = reexportJudge(FS_MODULES, filename);
     const dynamicSources = [];
 
     return {
       Program: reportExemptions,
 
       'CallExpression, ImportExpression'(node) {
-        if (isDynamicFsSource(node)) {
+        if (isDynamicFsSource(node, loadsFs)) {
           dynamicSources.push(node);
         }
       },
 
       ExportNamedDeclaration(node) {
-        if (!isFsModuleLiteral(node.source)) {
+        if (node.source === null || !judgesReexportOf(node.source.value)) {
           return;
         }
         for (const specifier of node.specifiers) {
@@ -346,13 +379,13 @@ module.exports = {
       },
 
       ExportAllDeclaration(node) {
-        if (isFsModuleLiteral(node.source)) {
+        if (judgesReexportOf(node.source.value)) {
           context.report({ node, messageId: 'reexport' });
         }
       },
 
       'Program:exit'(node) {
-        new FsUseJudge(context).run(node, dynamicSources);
+        new FsUseJudge(context, loadsFs).run(node, dynamicSources);
       },
     };
   },

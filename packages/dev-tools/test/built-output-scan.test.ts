@@ -123,6 +123,22 @@ describe('scanTestTree on fixture sources', () => {
     expect(result.findings.map((finding) => finding.site)).toEqual([`${SITE}:${(PRELUDE + text).split('\n').length.toString()}`]);
   });
 
+  // A helper's parameter read through a member of an opaque tree handle, at a sink inside a table of
+  // callbacks: re-reading the handle once led back into the helper's own call, without end.
+  it('reads a helper parameter traced back through the opaque value that bound it, to an end', () => {
+    const text = [
+      "import { hostileTreePerTest } from '@vibe-agent-toolkit/utils/testing';",
+      "import { symlinkSync } from 'node:fs';",
+      "const fresh = (t: { root: string }, name: string): string => safePath.join(t.root, name);",
+      "const OPS: Record<string, (fs: { symlinkSync: typeof symlinkSync }, t: { root: string; member: string }) => unknown> = {",
+      "  symlinkSync: (fs, t) => fs.symlinkSync(t.member, fresh(t, 'new-link'), 'junction'),",
+      '};',
+      "const hostile = hostileTreePerTest('x-');",
+      "export const run = (): unknown => OPS['symlinkSync']!({ symlinkSync }, hostile.tree());",
+    ].join('\n');
+    expect(reachesOf(text)).toEqual({ reaches: [], findings: [] });
+  });
+
   it('scans a root vitest setup file: from its own directory, the repo root, but not from a working directory it cannot know', () => {
     const setup = [
       "import { readFileSync } from 'node:fs';",

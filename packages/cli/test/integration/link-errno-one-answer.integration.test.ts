@@ -72,7 +72,7 @@ function tree(fixture: LinkFixture): { parent: string; root: string; arm: () => 
   writeFileSync(safePath.join(root, 'docs', 'a.md'), '# a\n\nSee [x](./alias/x.md).\n');
   fixture.prepare?.(root);
   const alias = safePath.join(root, 'docs', 'alias');
-  createSymlink(CAPABILITY, fixture.target, alias);
+  createSymlink(CAPABILITY, fixture.target, alias, 'dir');
   // Tracked, so the tree copy's git route sweeps the link as a member.
   spawnSync(gitExecutable(), ['add', '-A'], { cwd: root, stdio: 'ignore' });
   // A rule fails ONE matching call (and its immediate retries), so it is armed afresh before each

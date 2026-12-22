@@ -1,6 +1,4 @@
-import { promises as fs } from 'node:fs';
-import type * as FsPromises from 'node:fs/promises';
-
+import nodeFs, { promises as fs } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
@@ -12,61 +10,58 @@ import { ResourceRegistry } from '../src/resource-registry.js';
 import { createTwoFilesWithSameContent } from './test-helpers.js';
 
 /**
- * Per-call logs for the two syscalls `addResource` is allowed exactly one of.
+ * The two syscalls `addResource` is allowed exactly one of, on the subject document.
  *
  * PATHS, not counts: the invariant is one read and one stat **of the subject
- * document**, and `addResource` legitimately touches other files — the parse
- * cache reads its own entry (`<tmpdir>/.vat-cache/parse/…`) on every lookup.
+ * document**, and `addResource` legitimately touches other files: the parse
+ * cache reads its own entry (`<tmpdir>/.vat-cache/parse/...`) on every lookup.
  * A bare tally cannot tell that apart from the defect this test exists to catch
  * (a second whole-file read of the document itself), so the assertion filters
  * by path and a cache lookup is correctly invisible to it.
  *
- * `vi.spyOn` cannot be used here: an ESM module namespace is not configurable,
- * and every producer call site (`content-key.ts`, `link-parser.ts`,
- * `html-link-parser.ts`) imports `readFile`/`stat` as *named* bindings, which a
- * spy on the default export object would never reach. Replacing the module is
- * the only interception that covers all of them.
+ * Watched on the `node:fs` default object, where every read reaches the kernel:
+ * the utils fs primitives look each member up there at call time
+ * (`nodeFs.promises.open`, `nodeFs.promises.stat`), and the parse cache's
+ * `promises as fs` is that same `promises` object. A read can go open then
+ * `FileHandle.read`, which no `readFile` watch sees, so an open of the subject
+ * counts as a read of it. The synchronous members are watched too: a second
+ * read is caught whichever door it comes through.
  */
-const fsCalls = vi.hoisted(() => ({ readFile: [] as string[], open: [] as string[], stat: [] as string[] }));
+const READS = ['readFile', 'open'] as const;
+const STATS = ['stat'] as const;
+const SYNC_READS = ['readFileSync', 'openSync'] as const;
+const SYNC_STATS = ['statSync'] as const;
 
 /**
  * A `PathLike` argument as a path string.
  *
  * Only `string` and `Buffer` are recognised; a `URL` or a file descriptor comes
  * back as `''` and can therefore never match the subject. That is sound here
- * because every call site under test passes a plain path string — this is a
- * function declaration so the hoisted `vi.mock` factory can reach it.
+ * because every call site under test passes a plain path string.
  */
 function pathOf(target: unknown): string {
   if (typeof target === 'string') return target;
   return Buffer.isBuffer(target) ? target.toString('utf-8') : '';
 }
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof FsPromises>();
-  const counted = {
-    ...actual,
-    readFile: (...args: Parameters<typeof actual.readFile>) => {
-      fsCalls.readFile.push(pathOf(args[0]));
-      return actual.readFile(...args);
-    },
-    // A read can also go open → `FileHandle.readFile`, which no module-level
-    // `readFile` mock sees: `readDecodableBytes` (utils) reads that way so its
-    // size check is an `fstat` of the very handle it then reads. An open of the
-    // subject is therefore counted as a read of it.
-    open: (...args: Parameters<typeof actual.open>) => {
-      fsCalls.open.push(pathOf(args[0]));
-      return actual.open(...args);
-    },
-    stat: (...args: Parameters<typeof actual.stat>) => {
-      fsCalls.stat.push(pathOf(args[0]));
-      return actual.stat(...args);
+/**
+ * Watch the members, on the objects they live on, until `stop`.
+ *
+ * @returns A stop that restores the members and answers each call's first argument as a path
+ */
+function watchPaths(watched: ReadonlyArray<readonly [object, readonly string[]]>): { stop: () => string[] } {
+  const spies = watched.flatMap(([owner, names]) =>
+    names.map((name) => vi.spyOn(owner as Record<string, (...args: unknown[]) => unknown>, name)),
+  );
+  return {
+    stop: () => {
+      // Read before restoring: a restore clears what the spy recorded.
+      const paths = spies.flatMap((spy) => spy.mock.calls.map((call) => pathOf(call[0])));
+      for (const spy of spies) spy.mockRestore();
+      return paths;
     },
   };
-  // Both shapes, because both are imported in this package: named bindings and
-  // `import fs from 'node:fs/promises'` / `await import('node:fs/promises')`.
-  return { ...counted, default: counted };
-});
+}
 
 describe('ResourceRegistry with content key', () => {
   const suite = setupAsyncTempDirSuite('parser-content-key');
@@ -120,27 +115,20 @@ describe('ResourceRegistry with content key', () => {
     const testFile = safePath.join(tempDir, 'read-once.md');
     await fs.writeFile(testFile, '# Once\n\n[a](./a.md)\n', 'utf-8');
 
-    // `node:fs`'s `promises` object is a DIFFERENT object from the mocked
-    // `node:fs/promises` module above, so the module mock cannot see calls made
-    // through it — and that is exactly the door a path-taking re-hash of the
-    // file once used for a second whole-file read. Count both routes, so an
-    // extra read is caught whichever one it comes through.
-    const legacyReadFile = vi.spyOn(fs, 'readFile');
-    fsCalls.readFile.length = 0;
-    fsCalls.open.length = 0;
-    fsCalls.stat.length = 0;
+    const reads = watchPaths([[nodeFs.promises, READS], [nodeFs, SYNC_READS]]);
+    const stats = watchPaths([[nodeFs.promises, STATS], [nodeFs, SYNC_STATS]]);
 
     await registry.addResource(testFile);
 
-    const legacyPaths = legacyReadFile.mock.calls.map((call) => pathOf(call[0]));
-    legacyReadFile.mockRestore();
+    const readPaths = reads.stop();
+    const statPaths = stats.stop();
 
     // Scoped to the subject: reads of the parse cache's own entry file are not
-    // reads of this document. See the note on `fsCalls`.
+    // reads of this document. See the note on the watched members.
     const subject = safePath.resolve(testFile);
     const isSubject = (candidate: string): boolean => safePath.resolve(candidate) === subject;
-    const totalReads = [...fsCalls.readFile, ...fsCalls.open, ...legacyPaths].filter(isSubject).length;
-    const totalStats = fsCalls.stat.filter(isSubject).length;
+    const totalReads = readPaths.filter(isSubject).length;
+    const totalStats = statPaths.filter(isSubject).length;
 
     // One assertion, not two, so a failure reports BOTH numbers — the read and
     // the stat regressed together historically and should be read together.

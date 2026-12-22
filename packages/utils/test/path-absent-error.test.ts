@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { fsFaultOf, isPathAbsentError } from '../src/errors/errno-table.js';
+import { fsFaultOf, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../src/errors/errno-table.js';
 
 /** Shape of a real `node:fs` rejection: an Error carrying an errno `code`. */
 function errno(code: string): Error & { code: string } {
@@ -56,5 +56,20 @@ describe('isPathAbsentError', () => {
     const cyclic: { code: string; cause?: unknown } = { code: 'NOPE' };
     cyclic.cause = cyclic;
     expect(isPathAbsentError(cyclic)).toBe(false);
+  });
+});
+
+describe('nativeRealpathNeedsJsWalk', () => {
+  it('asks the JS walk again for a volume that cannot answer and for an absent answer', () => {
+    for (const code of ['EISDIR', 'ENOTSUP', 'EOPNOTSUPP', 'ENOENT', 'ENOTDIR']) {
+      expect(nativeRealpathNeedsJsWalk(errno(code)), code).toBe(true);
+    }
+  });
+
+  it('believes a refusal, any other errno and a defect', () => {
+    for (const code of ['EACCES', 'EPERM', 'ELOOP', 'EIO']) {
+      expect(nativeRealpathNeedsJsWalk(errno(code)), code).toBe(false);
+    }
+    expect(nativeRealpathNeedsJsWalk(new TypeError('x is undefined'))).toBe(false);
   });
 });

@@ -58,7 +58,8 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, type FsSide, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent, applyTreePlan, type Ownership, followedKindSync, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, direntKindFollowingSync, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
@@ -801,10 +802,13 @@ async function preparePackage(
   if (options.gitTracker !== undefined) {
     packagerWalkOptions.gitTracker = options.gitTracker;
   }
-  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, deferredAssets } = walkLinkGraph(
-    skillResourceId,
-    registry as WalkableRegistry,
-    packagerWalkOptions,
+  // A raw errno the walk lets through (resolving the project root its snapshot is kept under, before
+  // any link is read) is a crawl fault like the registry's: the destination's when the project holds
+  // this run's output, else the source's. Never a defect.
+  const walkSide: FsSide = onCrawlOutput(projectRoot, runOutputs) ? 'destination' : 'source';
+  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, deferredAssets } = withFsFaultSync(
+    { side: walkSide, action: `walk the links of ${skillPath}`, path: projectRoot },
+    () => walkLinkGraph(skillResourceId, registry as WalkableRegistry, packagerWalkOptions),
   );
   // A reached file whose parse the crawl refused is no asset: it would ship
   // verbatim with its links unwalked and unrewritten. Refused before anything is

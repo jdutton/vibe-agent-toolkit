@@ -14,16 +14,26 @@ import { isPathAbsentError } from '../../errors/errno-table.js';
 import { safePath, toForwardSlash } from '../../path-core.js';
 import { followedKindSync } from '../fs/link-following.js';
 import { readTextContentSync } from '../fs/text-file.js';
+import { withGivenRoot } from '../place/root-store.js';
 
 /**
  * Load and parse .gitignore files from git root to baseDir.
  * Returns an ignore instance configured with all applicable .gitignore rules.
+ *
+ * Every read is beneath `gitRoot`, the root this call is given: a `.gitignore` above a nested root
+ * (the repository's own, read for a project root inside it) is inside the repository it governs,
+ * so it is classified against `gitRoot`, never counted as unintended.
  *
  * @param gitRoot - Git repository root directory
  * @param baseDir - Base directory being checked (optional, defaults to gitRoot)
  * @returns Configured ignore instance, or null if no gitignore files found
  */
 export function loadGitignoreRules(gitRoot: string, baseDir?: string): Ignore | null {
+  return withGivenRoot(gitRoot, () => loadRulesBeneath(gitRoot, baseDir));
+}
+
+/** {@link loadGitignoreRules} inside its given root. */
+function loadRulesBeneath(gitRoot: string, baseDir: string | undefined): Ignore | null {
   const ig = ignore();
   let hasRules = false;
 

@@ -15,7 +15,8 @@ import { freshGitTreeKey, gitTreeKey } from '../../src/git-tree-key.js';
 import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { withGitSnapshotCache } from '../../src/io/git/git-snapshot.js';
 import { safePath } from '../../src/path-core.js';
-import { __resetWorkCountersForTest, readWorkCounters } from '../../src/work-counters.js';
+import { __resetWorkCountersForTest } from '../../src/work-counter-dump.js';
+import { readWorkCounters } from '../../src/work-counters.js';
 import { createGitRepo } from '../test-helpers.js';
 
 const created: string[] = [];
