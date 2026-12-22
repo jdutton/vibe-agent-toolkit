@@ -150,6 +150,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   readlink: (fs, t) => settled(() => fs.readlink(t.linkIn ?? t.member)),
   existsSync: (fs, t) => fs.existsSync(t.member),
   readFileSync: (fs, t) => fs.readFileSync(fileIn(t)),
+  readFile: (fs, t) => fs.readFile(fileIn(t)),
   writeFileSync: (fs, t) => fs.writeFileSync(fresh(t, 'written.txt'), WRITTEN),
   writeFile: (fs, t) => fs.writeFile(fresh(t, 'written.txt'), WRITTEN),
   mkdirSync: (fs, t) => fs.mkdirSync(fresh(t, 'made')),
@@ -159,6 +160,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   rm: (fs, t) => fs.rm(fileIn(t)),
   rmdir: (fs, t) => fs.rmdir(safePath.join(t.root, 'nested', 'deep')),
   unlink: (fs, t) => fs.unlink(fileIn(t)),
+  unlinkSync: (fs, t) => fs.unlinkSync(fileIn(t)),
   rename: (fs, t) => fs.rename(fileIn(t), fresh(t, 'renamed.txt')),
   // A junction where Windows wants one; a directory link elsewhere.
   symlinkSync: (fs, t) => fs.symlinkSync(t.member, fresh(t, 'new-link'), 'junction'),
@@ -239,6 +241,11 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
       classify: op(async (t) => await closed(processPrimitives.spawnAt('classify', process.execPath, QUIT, { cwd: t.member, stdio: 'ignore' }))),
     },
     whichSync: op(() => processPrimitives.whichSync('git')),
+    openChildOutput: op((t) => {
+      const output = processPrimitives.openChildOutput('vatState', fresh(t, 'child.log'));
+      output.closeWriteEnd();
+      output.closeReadEnd();
+    }),
     // Signal 0 to this process: a probe that sends nothing.
     kill: op(() => processPrimitives.kill(process.pid, 0)),
   },
@@ -280,6 +287,7 @@ const WRITTEN = 'abc';
 /** The bytes each byte-moving driver moves: the {@link PAYLOAD} its entry names. */
 const PAYLOAD_BYTES: Readonly<Record<string, number>> = {
   'fs readFileSync': Buffer.byteLength(MEMBER_TEXT),
+  'fs readFile': Buffer.byteLength(MEMBER_TEXT),
   'fs writeFileSync': Buffer.byteLength(WRITTEN),
   'fs writeFile': Buffer.byteLength(WRITTEN),
 };
@@ -414,7 +422,8 @@ function surfaceOf(object: object): string[] {
  * driver only reads, and shares one tree planted once.
  */
 const NEEDS_OWN_TREE: ReadonlySet<string> = new Set([
-  ...['writeFileSync', 'writeFile', 'mkdirSync', 'mkdir', 'mkdtemp', 'rmSync', 'rm', 'rmdir', 'unlink', 'rename', 'symlinkSync', 'symlink', 'chmod', 'openFile'].map((name) => `fs ${name}`),
+  ...['writeFileSync', 'writeFile', 'mkdirSync', 'mkdir', 'mkdtemp', 'rmSync', 'rm', 'rmdir', 'unlink', 'unlinkSync', 'rename', 'symlinkSync', 'symlink', 'chmod', 'openFile'].map((name) => `fs ${name}`),
+  'process openChildOutput',
   ...['tempRootSpellings', 'resolvedTempRootSpellings', 'cacheRootIfDecided', 'vatStateSpellings'].map((name) => `place ${name}`),
 ]);
 
@@ -619,6 +628,20 @@ describe('PRIMITIVE_COUNTERS', () => {
       expectTimedAsCounted('a counted handle');
       const counters = readWorkCounters();
       expect([counters['io.fs.reads'], counters['io.fs.readBytes']]).toEqual([2, Buffer.byteLength(MEMBER_TEXT)]);
+    });
+
+    it("a child's output counts each read it copies with, at the output's place", async () => {
+      const t = ownTree();
+      const path = fresh(t, 'child.log');
+      await inRoot(t, () => {
+        const output = processPrimitives.openChildOutput('vatState', path);
+        writeFileSync(path, MEMBER_TEXT);
+        output.copyFrom(0, () => undefined);
+        output.closeWriteEnd();
+        output.closeReadEnd();
+      });
+      // The read that finds the bytes, and the one that finds the end.
+      expectCounted("a child's output", { 'io.fs.open': 2, 'io.fs.reads': 2, 'io.fs.readBytes': Buffer.byteLength(MEMBER_TEXT), 'io.place.root': 4 });
     });
 
     it("an open file counts each of its writes, reads, stats and chmods at the open file's place", async () => {

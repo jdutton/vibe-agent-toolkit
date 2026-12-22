@@ -14,6 +14,7 @@ import { classifyFsFault, everywhere, isFsFaultError, withFsFault } from '../../
 import { recordSuppressedFault } from '../../../errors/suppressed-faults.js';
 import { mapWithConcurrency } from '../../../in-order.js';
 import { safePath, toForwardSlash } from '../../../path-core.js';
+import type { IoPurpose } from '../../place/purposes.js';
 import { withGivenRoot } from '../../place/root-store.js';
 import { requireConfirmedAbsent } from '../confirmed-absent.js';
 import { realpathNative, requireFollowedStat } from '../link-following.js';
@@ -30,12 +31,13 @@ const OWNER_RWX = 0o700;
 
 export { TEMP_DIR_OUTSIDE_TMPDIR_CODE } from './apply-decisions.js';
 
-function renameTrying(from: string, to: string, attempt: number): Promise<void> {
-  return rename(from, to).catch(async (error: unknown) => {
+function renameTrying(purpose: IoPurpose | null, from: string, to: string, attempt: number): Promise<void> {
+  const renamed = purpose === null ? rename(from, to) : outside.rename(purpose, from, to);
+  return renamed.catch(async (error: unknown) => {
     const wait = renameRetryDelay(process.platform, attempt, isRenameContentionError(error));
     if (wait === undefined) throw error;
     await delay(wait);
-    return renameTrying(from, to, attempt + 1);
+    return renameTrying(purpose, from, to, attempt + 1);
   });
 }
 
@@ -51,9 +53,22 @@ function renameTrying(from: string, to: string, attempt: number): Promise<void> 
  * @throws the rename's raw errno, for the caller to classify on the side it knows
  */
 export async function renameFileAtomic(from: string, to: string): Promise<void> {
+  await renameFileAtomicAs(null, from, to);
+}
+
+/**
+ * {@link renameFileAtomic} with its purpose stated: `null` is the ordinary rename, a purpose makes
+ * every try an `outside` call for that purpose. Each try counts one rename, at `to`.
+ *
+ * @param purpose - Why the rename may land outside the root, or `null`
+ * @param from - The entry to move
+ * @param to - Its new name, on the same filesystem
+ * @throws As {@link renameFileAtomic}
+ */
+export async function renameFileAtomicAs(purpose: IoPurpose | null, from: string, to: string): Promise<void> {
   assertNoSnapshotCovers(from);
   assertNoSnapshotCovers(to);
-  await renameTrying(from, to, 0);
+  await renameTrying(purpose, from, to, 0);
 }
 
 /**

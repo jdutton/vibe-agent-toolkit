@@ -213,6 +213,13 @@ const readFileSyncAs = (purpose: CalledWith, path: string): Buffer => {
   return bytes;
 };
 
+/** `readFile` itself, not an open and its reads: one node call, no `fstat`, no refusal of a special file. */
+const readFileAs = async (purpose: CalledWith, path: string): Promise<Buffer> => {
+  const bytes = await performAsync('readFile', OP.reads, path, purpose, () => nodeFs.promises.readFile(path));
+  countRead(bytes.byteLength);
+  return bytes;
+};
+
 /** The options a whole-file write accepts here. */
 export interface WriteOptions {
   readonly encoding?: BufferEncoding;
@@ -261,6 +268,11 @@ const rmdirAs = async (purpose: CalledWith, path: string): Promise<void> => {
 
 const unlinkAs = async (purpose: CalledWith, path: string): Promise<void> => {
   await performAsync('unlink', OP.remove, path, purpose, () => nodeFs.promises.unlink(path));
+};
+
+/** One file or link; a directory is refused with the OS errno (`rmSync` refuses it with its own code). */
+const unlinkSyncAs = (purpose: CalledWith, path: string): void => {
+  performSync('unlinkSync', OP.remove, path, purpose, () => nodeFs.unlinkSync(path));
 };
 
 /** Classified by the path written: the destination. */
@@ -531,6 +543,7 @@ export const readlinkSync = ordinary(readlinkSyncAs);
 export const readlink = ordinary(readlinkAs);
 export const existsSync = ordinary(existsSyncAs);
 export const readFileSync = ordinary(readFileSyncAs);
+export const readFile = ordinary(readFileAs);
 export const writeFileSync = ordinary(writeFileSyncAs);
 export const writeFile = ordinary(writeFileAs);
 export const mkdirSync = ordinary(mkdirSyncAs);
@@ -540,6 +553,7 @@ export const rmSync = ordinary(rmSyncAs);
 export const rm = ordinary(rmAs);
 export const rmdir = ordinary(rmdirAs);
 export const unlink = ordinary(unlinkAs);
+export const unlinkSync = ordinary(unlinkSyncAs);
 export const rename = ordinary(renameAs);
 export const symlinkSync = ordinary(symlinkSyncAs);
 export const symlink = ordinary(symlinkAs);
@@ -569,6 +583,7 @@ export const outside = Object.freeze({
   readlink: purposed(readlinkAs),
   existsSync: purposed(existsSyncAs),
   readFileSync: purposed(readFileSyncAs),
+  readFile: purposed(readFileAs),
   writeFileSync: purposed(writeFileSyncAs),
   writeFile: purposed(writeFileAs),
   mkdirSync: purposed(mkdirSyncAs),
@@ -578,6 +593,7 @@ export const outside = Object.freeze({
   rm: purposed(rmAs),
   rmdir: purposed(rmdirAs),
   unlink: purposed(unlinkAs),
+  unlinkSync: purposed(unlinkSyncAs),
   rename: purposed(renameAs),
   symlinkSync: purposed(symlinkSyncAs),
   symlink: purposed(symlinkAs),

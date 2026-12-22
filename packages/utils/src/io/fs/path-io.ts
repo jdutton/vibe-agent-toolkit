@@ -159,8 +159,12 @@ export function mkdirSyncReal(
  * directory is), a purpose makes it an `outside` call for that purpose, so VAT's own state created
  * where it was configured is never an unintended write. The realpath is the same walked one either
  * way: it runs with the new directory as its own given root, so it counts inside that root, never
- * unintended, and its link chain is read before the kernel is asked. Internal: the `./io` entry
- * names its path-io exports, and this is not one of them.
+ * unintended, and its link chain is read before the kernel is asked.
+ *
+ * @param purpose - Why the directory may be outside the root, or `null` for an ordinary mkdir
+ * @param dirPath - Directory path to create
+ * @param options - Options for mkdirSync (e.g., recursive: true)
+ * @returns As {@link mkdirSyncReal}
  */
 export function mkdirSyncRealAs(
   purpose: IoPurpose | null,

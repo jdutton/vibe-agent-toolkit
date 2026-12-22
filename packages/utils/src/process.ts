@@ -29,6 +29,14 @@ export {
 export { spawnHardened } from './io/process/spawn-hardened.js';
 
 export {
+  type ChildOutput,
+  type ChildOutputSlot,
+  type ChildSpawnOptions,
+  openChildOutput,
+  spawn,
+} from './io/process/primitives.js';
+
+export {
   type KillableChild,
   type KillProcessTreeOptions,
   killProcessTree,

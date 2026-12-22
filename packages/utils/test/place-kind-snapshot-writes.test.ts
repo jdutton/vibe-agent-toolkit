@@ -13,11 +13,11 @@ import { extractArchive } from '../src/archive.js';
 import { isVatError } from '../src/errors/vat-error.js';
 import { zipOfEntries } from '../src/io/archive/zip-reader.js';
 import { withoutPlaceKindSnapshot, withPlaceKindSnapshot } from '../src/io/fs/link-following.js';
-import { mkdirSyncReal } from '../src/io/fs/path-io.js';
+import { mkdirSyncReal, mkdirSyncRealAs } from '../src/io/fs/path-io.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { applyTreePlan } from '../src/io/fs/tree-change/apply.js';
 import { copyRegularFile, copyTree } from '../src/io/fs/tree-change/copy-tree.js';
-import { createFileUnder, makeDirectoryUnder, removeEntry, renameFileAtomic, replaceFile, writeFileUnder } from '../src/io/fs/tree-change/files.js';
+import { createFileUnder, makeDirectoryUnder, removeEntry, renameFileAtomic, renameFileAtomicAs, replaceFile, writeFileUnder } from '../src/io/fs/tree-change/files.js';
 import { planTreeChanges } from '../src/io/fs/tree-change/plan.js';
 import { WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE } from '../src/io.js';
 import { safePath } from '../src/path-core.js';
@@ -35,11 +35,14 @@ function writesInto(tree: string, source: string): ReadonlyMap<string, () => unk
     ['removeEntry', () => removeEntry(safePath.join(tree, 'kept.md'))],
     ['renameFileAtomic (to)', () => renameFileAtomic(file, safePath.join(tree, 'moved.md'))],
     ['renameFileAtomic (from)', () => renameFileAtomic(safePath.join(tree, 'kept.md'), safePath.join(source, 'moved.md'))],
+    ['renameFileAtomicAs (to)', () => renameFileAtomicAs('vatState', file, safePath.join(tree, 'moved.md'))],
+    ['renameFileAtomicAs (from)', () => renameFileAtomicAs('vatState', safePath.join(tree, 'kept.md'), safePath.join(source, 'moved.md'))],
     ['copyTree', () => copyTree(source, tree, 'copied', { links: 'preserve', side: 'source', onto: 'fresh' })],
     ['copyRegularFile', () => copyRegularFile(file, tree, 'copied.md', { side: 'source', reading: 'f.md', existing: 'refuse', writing: 'a copy' })],
     ['extractArchive', () => extractArchive({ bytes: zipOfEntries([{ place: 'z.md', data: Buffer.from('z'), executable: false }]), label: 'fixture' }, safePath.join(tree, 'extracted'), { format: 'zip', limits: { maxEntries: 10, maxBytes: 1000 } })],
     ['applyTreePlan', async () => applyTreePlan(await planTreeChanges([{ op: 'replace', dest: safePath.join(tree, 'planned'), ownership: { kind: 'vat-state' }, fill: { from: 'write', write: async (staged: string) => { writeFileSync(safePath.join(staged, 'p.md'), 'p'); } }, label: 'planned' }]))],
     ['mkdirSyncReal', () => mkdirSyncReal(safePath.join(tree, 'real'))],
+    ['mkdirSyncRealAs', () => mkdirSyncRealAs('vatState', safePath.join(tree, 'real'), undefined)],
   ]);
 }
 

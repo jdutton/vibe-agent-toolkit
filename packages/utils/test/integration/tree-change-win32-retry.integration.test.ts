@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isFsFaultError } from '../../src/errors/fs-fault.js';
 import { applyTreePlan } from '../../src/io/fs/tree-change/apply.js';
-import { renameFileAtomic } from '../../src/io/fs/tree-change/files.js';
+import { renameFileAtomic, renameFileAtomicAs } from '../../src/io/fs/tree-change/files.js';
 import { planTreeChanges } from '../../src/io/fs/tree-change/plan.js';
 import { safePath } from '../../src/path-core.js';
 import type { FaultFsSession } from '../../src/testing/fault-fs.js';
@@ -96,7 +96,10 @@ describe('under win32', () => {
     expect(isFsFaultError(error) && error.faultClass === 'busy').toBe(true);
   });
 
-  it('renameFileAtomic retries EPERM and lands the file', async () => {
+  it.each([
+    ['renameFileAtomic', renameFileAtomic],
+    ['renameFileAtomicAs', (from: string, to: string) => renameFileAtomicAs('vatState', from, to)],
+  ])('%s retries EPERM and lands the file', async (_name, renameFile) => {
     const root = suite.root();
     const from = safePath.join(root, 'tmp.json');
     const to = safePath.join(root, 'final.json');
@@ -104,8 +107,9 @@ describe('under win32', () => {
     const rule = { op: 'rename', path: (p: string) => p === from, errno: 'EPERM' } as const;
     suite.faults(root, [rule, { ...rule }]);
 
-    await renameFileAtomic(from, to);
+    await renameFile(from, to);
 
+    expect(backoffWaits).toEqual([50, 100]);
     suite.restoreFaults();
     expect(readText(to)).toBe('{}');
   });

@@ -139,6 +139,7 @@ const REMOVE = once('io.fs.remove');
 const SYMLINK = once('io.fs.symlink');
 /** An open for reading counts its open and its one `fstat`. */
 const OPEN_FOR_READING = classified({ 'io.fs.open': 1, 'io.fs.stat': 1 }, 2);
+const OPEN = once('io.fs.open');
 const SPAWN_CLASSIFIED = once(SPAWNS);
 const SPAWN_AT_GIT = operation(GIT, { [SPAWNS]: 1 }, 1);
 const RESOLVE = once('io.resolve.calls');
@@ -172,6 +173,7 @@ export const PRIMITIVE_COUNTERS = {
     readlink: READLINK,
     existsSync: once('io.fs.access'),
     readFileSync: READ,
+    readFile: READ,
     writeFileSync: WRITE,
     writeFile: WRITE,
     mkdirSync: MKDIR,
@@ -181,12 +183,13 @@ export const PRIMITIVE_COUNTERS = {
     rm: REMOVE,
     rmdir: REMOVE,
     unlink: REMOVE,
+    unlinkSync: REMOVE,
     rename: once('io.fs.rename'),
     symlinkSync: SYMLINK,
     symlink: SYMLINK,
     chmod: once('io.fs.chmod'),
     // The open alone; the counted file's own operations count as they are made.
-    openFile: once('io.fs.open'),
+    openFile: OPEN,
     openForReading: OPEN_FOR_READING,
     openForReadingSync: OPEN_FOR_READING,
     outside: { kind: 'purposeVariants' },
@@ -231,6 +234,8 @@ export const PRIMITIVE_COUNTERS = {
     spawnSync: SPAWN_CLASSIFIED,
     spawnAt: { kind: 'operationAt', counts: { [SPAWNS]: 1 }, places: { git: GIT, classify: CLASSIFIED }, placings: 1 },
     whichSync: RESOLVE,
+    // Its write end, then its read end; the reads count as they are made.
+    openChildOutput: { kind: 'operations', each: [OPEN, OPEN] },
     kill: nothing('processControl'),
   },
   resolve: {

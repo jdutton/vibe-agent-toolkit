@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { everywhere, FS_FAULT_CODE, FS_SIDES, sideWithin } from '../../src/errors/fs-fault.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
-import { pathPresent, type PresenceMode } from '../../src/io/fs/path-present.js';
-import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { entryPresentAs, pathPresent, type PresenceMode } from '../../src/io/fs/path-present.js';
+import { createSymlink, symlinkCapability, type SymlinkCapability } from '../../src/io/fs/symlink.js';
 import { safePath } from '../../src/path-core.js';
 import { installFaultFs, type FaultFsSession } from '../../src/testing/fault-fs.js';
 import { CANNOT_DENY_READS } from '../../src/testing/platform-gates.js';
@@ -33,6 +33,34 @@ function presentFileProbedAbsent(): string {
   return file;
 }
 
+/** A link to nothing. */
+function danglingLink(cap: SymlinkCapability): string {
+  const link = safePath.join(scratch(), 'dangling');
+  createSymlink(cap, safePath.join(scratch(), 'no-target'), link, 'file');
+  return link;
+}
+
+describe('entryPresentAs', () => {
+  it('answers a dangling link present, as the entry mode does', ({ skip }) => {
+    const link = danglingLink(symlinkCapability() ?? skip());
+    expect(entryPresentAs('vatState', link, everywhere('destination'))).toBe(true);
+  });
+
+  it('takes the probe at its word: an absence is not confirmed by a listing', () => {
+    const file = presentFileProbedAbsent();
+    expect(entryPresentAs('vatState', file, everywhere('destination'))).toBe(false);
+    expect(session?.calls.filter((call) => call.family === 'list')).toEqual([]);
+  });
+
+  it('refuses a probe the OS refused, on the caller\'s side', () => {
+    const file = safePath.join(scratch(), 'refused.db');
+    session = installFaultFs({ within: scratch(), faults: [{ family: 'meta', path: (p) => p === file, errno: 'EACCES' }] });
+    expect(() => entryPresentAs('vatState', file, everywhere('destination'))).toThrow(
+      expect.objectContaining({ code: FS_FAULT_CODE, side: 'destination', faultClass: 'refused', errno: 'EACCES', path: file }),
+    );
+  });
+});
+
 describe('pathPresent', () => {
   it('answers true for a file and false for a path with nothing at it, in both modes', () => {
     const file = safePath.join(scratch(), 'here.txt');
@@ -43,13 +71,7 @@ describe('pathPresent', () => {
   });
 
   it('answers a dangling link present as an entry and absent when followed', ({ skip }) => {
-    const cap = symlinkCapability();
-    if (cap === null) {
-      skip();
-      return;
-    }
-    const link = safePath.join(scratch(), 'dangling');
-    createSymlink(cap, safePath.join(scratch(), 'no-target'), link, 'file');
+    const link = danglingLink(symlinkCapability() ?? skip());
     expect([pathPresent(link, 'entry', everywhere('destination'), 'confirmed'), pathPresent(link, { follow: scratch() }, everywhere('destination'), 'confirmed')]).toEqual([true, false]);
   });
 

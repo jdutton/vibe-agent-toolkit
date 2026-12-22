@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractArchive } from '../src/io/archive/archive.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { copyTree } from '../src/io/fs/tree-change/copy-tree.js';
-import { createFileUnder } from '../src/io/fs/tree-change/files.js';
+import { createFileUnder, renameFileAtomic, renameFileAtomicAs } from '../src/io/fs/tree-change/files.js';
+import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath } from '../src/path-core.js';
 import { tarFixture } from '../src/testing/archive-fixtures.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
@@ -57,6 +58,16 @@ describe('io counted by the tree-change writes', () => {
     expect(delta['io.fs.readBytes']).toBe(FILE_BYTES);
     expectAllAtRoot(delta);
     expect(nodeFs.readFileSync(at('dest/sub/c.md'), 'utf-8')).toBe(FILES['sub/c.md']);
+  });
+
+  it('renameFileAtomicAs counts one rename at the place its purpose states; renameFileAtomic is the same with none', async () => {
+    await nodeFs.promises.mkdir(at('src'));
+    nodeFs.writeFileSync(at('one.tmp'), 'one');
+    const outsideTheRoot = (run: () => unknown): Promise<IoDelta> => withGivenRoot(at('src'), () => ioDeltaOf(run));
+
+    expect(await outsideTheRoot(() => renameFileAtomicAs('vatState', at('one.tmp'), at('two.tmp')))).toEqual({ 'io.fs.rename': 1, 'io.place.vatState': 1 });
+    expect(await outsideTheRoot(() => renameFileAtomic(at('two.tmp'), at('three.tmp')))).toEqual({ 'io.fs.rename': 1, 'io.place.vatState': 1, 'io.place.unintended': 1 });
+    expect(nodeFs.readFileSync(at('three.tmp'), 'utf-8')).toBe('one');
   });
 
   it('copyTree of a preserved link reads the link under the source root, never as unintended under the copy', async ({ skip }) => {

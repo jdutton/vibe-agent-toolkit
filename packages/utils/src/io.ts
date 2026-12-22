@@ -13,7 +13,7 @@
  * `@vibe-agent-toolkit/utils/path` instead — it is dramatically cheaper.
  */
 
-export { mkdirSyncReal, normalizedTmpdir, normalizePath } from './io/fs/path-io.js';
+export { mkdirSyncReal, mkdirSyncRealAs, normalizedTmpdir, normalizePath } from './io/fs/path-io.js';
 export * from './io/resolve/module-path.js';
 export * from './io/fs/path-containment.js';
 export * from './io/fs/dirent-following.js';
@@ -27,7 +27,7 @@ export {
 export * from './io/resolve/asset-reference.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';
-export { pathPresent, type PresenceMode } from './io/fs/path-present.js';
+export { entryPresentAs, pathPresent, type PresenceMode } from './io/fs/path-present.js';
 export {
   assertLocalChain,
   type FollowedPathKind,
@@ -97,6 +97,7 @@ export {
   makeDirectoryUnder,
   refuseEscapingLinks,
   renameFileAtomic,
+  renameFileAtomicAs,
   replaceFile,
   writeFileUnder,
   sameEntry,
@@ -190,6 +191,7 @@ export {
   outside,
   readdir,
   readdirSync,
+  readFile,
   readFileSync,
   readlink,
   readlinkSync,
@@ -205,6 +207,7 @@ export {
   symlinkSync,
   tempDirectoryName,
   unlink,
+  unlinkSync,
   writeFile,
   writeFileSync,
   type CountedFile,
