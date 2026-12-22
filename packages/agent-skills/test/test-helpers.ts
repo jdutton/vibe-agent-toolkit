@@ -5,7 +5,7 @@ import { NO_GIT_MEMBERS, ParseCache, ParseDispatcher, type ParseRoute, RunConten
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, createSymlink, mkdirSyncReal, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { registerScratchTmpdir, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, afterEach, beforeAll, beforeEach, expect } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { z } from 'zod';
 
 import { packageSkill, packageSkillInto, type PackageSkillOptions, type PackageSkillResult } from '../src/skill-packager.js';
@@ -19,6 +19,8 @@ import {
 import { withSkillRegistries } from '../src/validators/run-skill-registries.js';
 import { validateSkill } from '../src/validators/skill-validator.js';
 import type { LinkedFileValidationResult, ValidationResult } from '../src/validators/types.js';
+import type * as WalkModule from '../src/walk-link-graph.js';
+import { walkLinkGraph } from '../src/walk-link-graph.js';
 
 /**
  * Setup temporary directory for tests
@@ -145,6 +147,25 @@ export function validateForPackagingInRun(
       ...shared,
       registries,
     }));
+}
+
+/** The raw errno Node throws when the OS refuses to resolve `path`. */
+export function refusedRealpath(path: string): Error {
+  return Object.assign(new Error(`EACCES: permission denied, realpath '${path}'`), { code: 'EACCES', syscall: 'realpath', path });
+}
+
+/**
+ * The next link walk is the real one, under its caller's own options, over a registry that
+ * throws `error`. The test file mocks `walk-link-graph.js` with `walkLinkGraph` as a `vi.fn`.
+ */
+export async function nextWalkThrows(error: Error): Promise<void> {
+  const real = await vi.importActual<typeof WalkModule>('../src/walk-link-graph.js');
+  vi.mocked(walkLinkGraph).mockImplementationOnce((id, registry, options) => real.walkLinkGraph(id, {
+    getResource: (resourcePath) => registry.getResource(resourcePath),
+    getResourceById: () => {
+      throw error;
+    },
+  }, options));
 }
 
 export function setupTempDir(prefix: string): { getTempDir: () => string } {
