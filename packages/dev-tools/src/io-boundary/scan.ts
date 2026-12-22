@@ -16,15 +16,15 @@
  *
  * A module judged by member (`node:os`, `node:module`, `node:process`, `typescript`) is followed
  * through its import, its `require`, a `const` and a destructuring to the members used; handed on
- * whole, it is `#*`. VAT's vendored TypeScript is the `typescript` package under another path: the
- * file itself (`resources/src/vendor/typescript.cjs`) and what awaiting its loader,
- * `loadVendoredTypeScript()`, gives are followed as `typescript#...`. So is whatever is annotated as
- * holding TypeScript (`typescript-holders.ts`): a parameter, a variable, a field, a cast, what a
- * function declaration returns. Handing the module to one of those is therefore no use, because each
- * read is reported where it happens; handing it to anything else is `typescript#*`. A `require` made by
- * `createRequire` is followed the same way; its own `.resolve()` is covered by the file's
- * `node:module#createRequire`. Types are erased and are never uses. A local that shares a global's
+ * whole, it is `#*`. A `require` made by `createRequire` is followed the same way; its own
+ * `.resolve()` is covered by the file's `node:module#createRequire`. A local that shares a global's
  * name is not the global.
+ *
+ * Types are erased and are never uses, with one exception: the type of the whole TypeScript module.
+ * VAT's code holds the vendored copy (`resources/src/vendor/typescript.cjs`) as `VendoredTypeScript`,
+ * which omits TypeScript's I/O members, so the compiler refuses `sys` off it in any shape of code.
+ * `typeof ts` is how a cast gives them back, so naming it is `typescript#*`, and `typeof ts.sys` is
+ * `typescript#sys`, everywhere but in the module that defines the narrowed type.
  *
  * What the scan does NOT see, by construction:
  * - code held in a string: `eval`, `new Function`, `node:vm`;
@@ -34,8 +34,12 @@
  *   function is reported where it is named, and `process` as a `value`;
  * - I/O inside a package listed as pure in `io-set.ts`, or through a method of an object an
  *   approved module returned;
- * - what is read off a field that holds TypeScript when the object's own type is inferred, inherited or
- *   nested in another's, and where such an object, or a function that returns TypeScript, is handed on;
+ * - the vendored TypeScript widened without naming its type: a cast to `any`, to a record, or to a
+ *   type written by hand that declares `sys`, and a member read by reflection. ESLint refuses an
+ *   explicit `any` in `src`; nothing refuses the others;
+ * - what is read off the vendored TypeScript in the file that imports it. Only its loader,
+ *   `resources/src/vendored-typescript.ts`, may (`parser-import-boundary.test.ts`), and that file may
+ *   also name the whole type;
  * - a relative import of any other file outside the scope ({@link inScope});
  * - I/O through a global that `io-set.ts` does not list.
  */
@@ -53,17 +57,16 @@ import type { WorkspacePackage } from '../workspace-graph.js';
 
 import { classifyModule, IO_SET, memberDoesIo, type MemberRule, TEST_SUPPORT_LOAD } from './io-set.js';
 import { type Declaration, isAmbient, type Scope, scopeInside } from './lexical-scope.js';
-import { type Held, type HeldFields, isVendoredTypeScript, TypeScriptHolders } from './typescript-holders.js';
 
 // Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
 const {
-  isArrayLiteralExpression, isAsExpression, isAwaitExpression, isBinaryExpression, isBindingElement, isCallExpression, isClassDeclaration, isClassLike, isComputedPropertyName,
-  isDeleteExpression, isElementAccessExpression, isExportDeclaration, isExpressionStatement, isExpressionWithTypeArguments,
-  isExternalModuleReference, isForOfStatement, isFunctionDeclaration, isFunctionLike, isHeritageClause, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
-  isImportSpecifier, isInterfaceDeclaration, isMetaProperty, isNamedExports, isNamedImports, isNewExpression, isNonNullExpression,
+  isAwaitExpression, isBinaryExpression, isBindingElement, isCallExpression, isComputedPropertyName,
+  isDeleteExpression, isElementAccessExpression, isExportDeclaration, isExpressionWithTypeArguments,
+  isExternalModuleReference, isHeritageClause, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
+  isImportSpecifier, isImportTypeNode, isInterfaceDeclaration, isLiteralTypeNode, isMetaProperty, isNamedExports, isNamedImports, isNonNullExpression,
   isObjectBindingPattern, isParameter, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
-  isPropertyAccessExpression, isPropertyDeclaration, isQualifiedName, isReturnStatement, isShorthandPropertyAssignment, isSpreadElement, isStringLiteralLike,
-  isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isVariableDeclaration, isVariableDeclarationList,
+  isPropertyAccessExpression, isQualifiedName, isShorthandPropertyAssignment, isStringLiteralLike,
+  isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isTypeQueryNode, isVariableDeclaration,
 } = ts;
 
 /** How a use reaches I/O; see the module header. */
@@ -97,9 +100,10 @@ const APPROVED = /^packages\/utils\/src\/io\/(?:[^/]+\/primitives|env)\.ts$/;
 const TEST_SUPPORT = /^packages\/utils\/(?:src|dist)\/(?:testing\/|testing\.[jt]s$|test-helpers\.[jt]s$)/;
 const TEST_SUPPORT_ENTRY = '@vibe-agent-toolkit/utils/testing';
 
-/** The module that loads the vendored TypeScript, as written and as built. */
-const VENDORED_LOADER_MODULE = /^packages\/resources\/(?:src|dist)\/vendored-typescript\.[jt]s$/;
-const VENDORED_LOADER = 'loadVendoredTypeScript';
+/** VAT's vendored copy of TypeScript, as written and as built. */
+const VENDORED_TYPESCRIPT = /^packages\/resources\/(?:src|dist)\/vendor\/typescript\.cjs$/;
+/** The module that defines `VendoredTypeScript`, so the one that names the type it narrows. */
+const NARROWS_TYPESCRIPT = 'packages/resources/src/vendored-typescript.ts';
 
 const SOURCE_FILE = /^packages\/([^/]+)\/src\/.*\.[cm]?[jt]s$/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
@@ -145,9 +149,7 @@ export function readScanSources(packages: readonly ScopePackage[]): ReadonlyMap<
 
 /** What an expression evaluates to, when that is something the scan follows. */
 type Origin =
-  | { readonly is: 'process' | 'env' | 'globalThis' | 'importMeta' | 'require' | 'createdRequire' | 'createRequire' | 'getBuiltinModule' | 'commonJsModule' | 'vendoredLoaderModule' | 'vendoredLoader' | 'promise' }
-  | { readonly is: 'returns'; readonly held: Held }
-  | { readonly is: 'holder'; readonly fields: HeldFields }
+  | { readonly is: 'process' | 'env' | 'globalThis' | 'importMeta' | 'require' | 'createdRequire' | 'createRequire' | 'getBuiltinModule' | 'commonJsModule' }
   | { readonly is: 'module'; readonly kind: 'builtin' | 'package'; readonly label: string; readonly rule: MemberRule };
 
 /** A use without its place. */
@@ -161,9 +163,9 @@ interface Member {
 
 /**
  * What the code around an expression does with it. `whole` lets it out of sight; `followed` means
- * the caller already accounted for it; `typeof` only asks whether it exists; `statement` drops its value.
+ * the caller already accounted for it; `typeof` only asks whether it exists.
  */
-type Consumer = 'whole' | 'followed' | 'typeof' | 'write' | 'update' | 'statement';
+type Consumer = 'whole' | 'followed' | 'typeof' | 'write' | 'update';
 
 const PROCESS: Origin = { is: 'process' };
 const GLOBAL_THIS: Origin = { is: 'globalThis' };
@@ -171,11 +173,6 @@ const REQUIRE: Origin = { is: 'require' };
 const CREATE_REQUIRE: Origin = { is: 'createRequire' };
 const CREATED_REQUIRE: Origin = { is: 'createdRequire' };
 const GET_BUILTIN_MODULE: Origin = { is: 'getBuiltinModule' };
-const VENDORED_LOADER_MODULE_ORIGIN: Origin = { is: 'vendoredLoaderModule' };
-const VENDORED_LOADER_ORIGIN: Origin = { is: 'vendoredLoader' };
-/** A promise of TypeScript. */
-const PROMISE: Origin = { is: 'promise' };
-const WHOLE_TYPESCRIPT: Found = ['package', 'typescript#*'];
 const LOADED_BY_REQUIRE = ['load', 'require()'] as const satisfies Found;
 const RESOLVED_BY_META: Found = ['load', 'import.meta.resolve()'];
 
@@ -188,50 +185,13 @@ const AMBIENT: ReadonlyMap<string, Origin> = new Map<string, Origin>([
   ['module', { is: 'commonJsModule' }],
 ]);
 
-/** The package or built-in `specifier` names, when it is judged by member; a wholly pure or I/O module is not followed. */
+/** The module `specifier` names, when it is judged by member; a wholly pure or I/O module is not followed. */
 function moduleOrigin(specifier: string): Origin | undefined {
+  if (specifier.startsWith('.')) return undefined;
   const { table, name, rule } = classifyModule(specifier);
   if (rule === undefined || typeof rule === 'string') return undefined;
   if (table === 'packages') return { is: 'module', kind: 'package', label: name, rule };
   return name === 'process' ? PROCESS : { is: 'module', kind: 'builtin', label: `node:${name}`, rule };
-}
-
-/** The file at `path` (repo-relative), when it is the vendored TypeScript or its loader; no other file is followed. */
-function fileOrigin(path: string): Origin | undefined {
-  if (isVendoredTypeScript(path)) return moduleOrigin('typescript');
-  return VENDORED_LOADER_MODULE.test(path) ? VENDORED_LOADER_MODULE_ORIGIN : undefined;
-}
-
-function originOfHeld(held: Held | undefined): Origin | undefined {
-  if (held === undefined) return undefined;
-  return held === 'module' ? moduleOrigin('typescript') : PROMISE;
-}
-
-/** What of TypeScript `origin` is. */
-function heldIn(origin: Origin | undefined): Held | undefined {
-  if (origin?.is === 'promise') return 'promise';
-  return origin?.is === 'module' && origin.label === 'typescript' ? 'module' : undefined;
-}
-
-/** The expression under casts and parentheses: what a cast to TypeScript's own type is of. */
-function uncast(node: ts.Expression): ts.Expression {
-  return isAsExpression(node) || isParenthesizedExpression(node) ? uncast(node.expression) : node;
-}
-
-/** The strings of `[...] as const`, or undefined when `node` is anything else. */
-function listedNames(node: ts.Expression | undefined): readonly string[] | undefined {
-  if (node === undefined || !isAsExpression(node) || !isArrayLiteralExpression(node.expression)) return undefined;
-  const { elements } = node.expression;
-  const names = elements.filter((each) => isStringLiteralLike(each)).map(({ text }) => text);
-  return names.length === elements.length ? names : undefined;
-}
-
-function isAsync(node: ts.FunctionDeclaration): boolean {
-  return node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ?? false;
-}
-
-function isEither(node: ts.Node): node is ts.BinaryExpression {
-  return isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken);
 }
 
 function processMember(name: string): Member {
@@ -274,16 +234,6 @@ function memberOf(origin: Origin, name: string): Member {
       return name === 'require' ? { origin: REQUIRE } : {};
     case 'module':
       return moduleMember(origin, name);
-    case 'vendoredLoaderModule':
-      return name === VENDORED_LOADER ? { origin: VENDORED_LOADER_ORIGIN } : {};
-    case 'vendoredLoader':
-    case 'promise':
-      return { found: WHOLE_TYPESCRIPT };
-    case 'holder': {
-      const held = originOfHeld(origin.fields.get(name));
-      return held === undefined ? {} : { origin: held };
-    }
-    case 'returns':
     case 'createRequire':
     case 'getBuiltinModule':
       return {};
@@ -305,20 +255,23 @@ function wholeOf(origin: Origin): Found | undefined {
       return LOADED_BY_REQUIRE;
     case 'module':
       return [origin.kind, `${origin.label}#*`];
-    case 'vendoredLoaderModule':
-    case 'vendoredLoader':
-    case 'promise':
-      return WHOLE_TYPESCRIPT;
-    // Where a function that returns TypeScript, or an object that holds it, goes is not followed; see the
-    // module header. Reading either of the next two is already a use, and a CommonJS `module` handed on is
-    // `module.exports` in practice.
-    case 'returns':
-    case 'holder':
+    // Reading either is already a use, and a CommonJS `module` handed on is `module.exports` in practice.
     case 'createRequire':
     case 'getBuiltinModule':
     case 'commonJsModule':
       return undefined;
   }
+}
+
+/** The module an `import('x')` type names. */
+function literalOf({ argument }: ts.ImportTypeNode): string | undefined {
+  return isLiteralTypeNode(argument) && isStringLiteralLike(argument.literal) ? argument.literal.text : undefined;
+}
+
+/** The names of `a.b.c`, outermost first. */
+function namesOf(name: ts.EntityName | undefined): string[] {
+  if (name === undefined) return [];
+  return isIdentifier(name) ? [name.text] : [...namesOf(name.left), name.right.text];
 }
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -381,26 +334,10 @@ function importedNames(clause: ts.ImportClause | undefined): string[] {
   return clause?.name === undefined || bindings === undefined ? named : ['*', ...named];
 }
 
-/** How a call loads a module, and which. */
+/** How a call loads a module, and which: no specifier when it is computed. */
 interface Load {
   readonly by: 'import()' | 'require()' | 'process.getBuiltinModule()';
-  /** Undefined when it is computed. */
   readonly specifier: string | undefined;
-  /** What the loaded module is, when it is followed. */
-  readonly origin: Origin | undefined;
-}
-
-/** What stays in sight under the name of a `const` that is given it. */
-const FOLLOWED_BY_NAME: ReadonlySet<Origin['is']> = new Set(['module', 'createdRequire', 'promise', 'holder']);
-
-function isNamed(node: ts.Node): node is ts.Node & { readonly name: ts.Identifier } {
-  const { name } = node as { readonly name?: ts.Node };
-  return name !== undefined && isIdentifier(name);
-}
-
-/** Whether a call by this name runs one known function: an import, a function, a class or a `const`. */
-function isCallable({ node, importedBy, isConst }: Declaration): boolean {
-  return importedBy !== undefined || isConst || isFunctionDeclaration(node) || isClassDeclaration(node);
 }
 
 /** The walk of one file. */
@@ -410,19 +347,12 @@ class FileScan {
   private readonly held = new Map<ts.Node, Origin | undefined>();
   /** What each access, call and `await` is: asked again by every link of a chain around it. */
   private readonly origins = new Map<ts.Node, Origin | undefined>();
-  /** The names a `for` loop over a listed set of strings gives its variable. */
-  private readonly listed = new Map<ts.Node, readonly string[]>();
   private readonly source: ts.SourceFile;
-  /** The members of the class being walked that hold TypeScript. */
-  private fields: HeldFields = new Map();
-  /** What the function being walked may return without letting it out of sight. */
-  private returnable: readonly Held[] = [];
 
   constructor(
     private readonly file: string,
     body: string,
     private readonly specifiers: Map<string, string>,
-    private readonly holders: TypeScriptHolders,
   ) {
     this.source = sourceOf(body, file);
   }
@@ -442,19 +372,7 @@ class FileScan {
 
   /** Report `origin` when `consumer` lets it out of sight. */
   private release(origin: Origin | undefined, consumer: Consumer, node: ts.Node): void {
-    // Storing into a holder reads nothing, and a dropped value goes nowhere.
-    const isUnread = (consumer === 'write' || consumer === 'statement') && heldIn(origin) !== undefined;
-    if (origin !== undefined && consumer !== 'followed' && consumer !== 'typeof' && !isUnread) this.report(wholeOf(origin), node);
-  }
-
-  /** The repo-relative path a relative `specifier` names here. */
-  private pathOf(specifier: string): string {
-    return safePath.join(this.file, '..', specifier);
-  }
-
-  /** The module `specifier` names here, when it is followed. */
-  private moduleAt(specifier: string): Origin | undefined {
-    return specifier.startsWith('.') ? fileOrigin(this.pathOf(specifier)) : moduleOrigin(specifier);
+    if (origin !== undefined && consumer !== 'followed' && consumer !== 'typeof') this.report(wholeOf(origin), node);
   }
 
   // What an expression is.
@@ -466,7 +384,6 @@ class FileScan {
       return declaration === undefined ? AMBIENT.get(node.text) : this.heldBy(declaration);
     }
     if (isImportMeta(node)) return { is: 'importMeta' };
-    if (node.kind === ts.SyntaxKind.ThisKeyword) return this.fields.size === 0 ? undefined : { is: 'holder', fields: this.fields };
     if (!this.origins.has(node)) this.origins.set(node, this.resultOf(node, scope));
     return this.origins.get(node);
   }
@@ -477,30 +394,21 @@ class FileScan {
       return base === undefined || name === undefined ? undefined : memberOf(base, name).origin;
     }
     if (isAwaitExpression(node)) return this.awaited(node, scope);
-    if (isAsExpression(node)) return originOfHeld(this.holders.heldBy(node.type, this.file));
-    if (isEither(node)) {
-      const [left, right] = [this.originOf(node.left, scope), this.originOf(node.right, scope)];
-      return heldIn(left) !== undefined && heldIn(left) === heldIn(right) ? left : undefined;
-    }
     return isCallExpression(node) ? this.returned(node, scope) : undefined;
   }
 
-  /** What `await import('x')`, or awaiting a promise of TypeScript, gives. */
+  /** What `await import('x')` gives. */
   private awaited(node: ts.AwaitExpression, scope: Scope): Origin | undefined {
     const call = bare(node.expression);
     const load = isCallExpression(call) ? this.loadOf(call, scope) : undefined;
-    if (load?.by === 'import()') return load.origin;
-    return this.originOf(call, scope)?.is === 'promise' ? originOfHeld('module') : undefined;
+    return load?.by === 'import()' && load.specifier !== undefined ? moduleOrigin(load.specifier) : undefined;
   }
 
-  /** What a call returns: a module, a `require` of its own, or what the function's annotation says. */
+  /** What a call returns: a module, or a `require` of its own. A promise of a module is neither. */
   private returned(call: ts.CallExpression, scope: Scope): Origin | undefined {
     const load = this.loadOf(call, scope);
-    if (load !== undefined) return load.by === 'import()' ? undefined : load.origin;
-    const callee = this.originOf(call.expression, scope);
-    if (callee?.is === 'returns') return originOfHeld(callee.held);
-    if (callee?.is === 'vendoredLoader') return PROMISE;
-    return callee?.is === 'createRequire' ? CREATED_REQUIRE : undefined;
+    if (load !== undefined) return load.by === 'import()' || load.specifier === undefined ? undefined : moduleOrigin(load.specifier);
+    return this.originOf(call.expression, scope) === CREATE_REQUIRE ? CREATED_REQUIRE : undefined;
   }
 
   private heldBy(declaration: Declaration): Origin | undefined {
@@ -514,52 +422,33 @@ class FileScan {
 
   private imported(binding: ts.Node, statement: ts.ImportDeclaration): Origin | undefined {
     const specifier = loadedSpecifier(statement);
-    const module = specifier === undefined ? undefined : this.moduleAt(specifier);
-    if (module === undefined && isNamed(binding)) return this.returnsHeld(this.holders.returnedBy(this.file, binding.name.text));
+    const module = specifier === undefined ? undefined : moduleOrigin(specifier);
     if (module === undefined || !isImportSpecifier(binding)) return module;
     return memberOf(module, (binding.propertyName ?? binding.name).text).origin;
   }
 
-  private returnsHeld(held: Held | undefined): Origin | undefined {
-    return held === undefined ? undefined : { is: 'returns', held };
-  }
-
-  /** What a value annotated `type` is: TypeScript, a promise of it, or an object with a member that is. */
-  private annotated(type: ts.TypeNode | undefined): Origin | undefined {
-    const held = originOfHeld(this.holders.heldBy(type, this.file));
-    if (held !== undefined) return held;
-    const fields = this.holders.fieldsOf(type, this.file);
-    return fields.size === 0 ? undefined : { is: 'holder', fields };
-  }
-
   /**
-   * What a declaration holds: what its annotation says, else what a `const` or an
-   * `import x = require()` is given. Only a module, a made `require`, and what holds TypeScript are
+   * What a `const` or an `import x = require()` holds. Only a module and a made `require` are
    * followed under a new name: `const p = process` is a use of its own.
    */
   private assigned({ node, isConst, scope }: Declaration): Origin | undefined {
     if (isImportEqualsDeclaration(node)) return this.requiredBy(node);
-    if (isFunctionDeclaration(node)) return this.returnsHeld(this.holders.returnedBy(this.file, '', node));
-    const annotated = (isVariableDeclaration(node) || isParameter(node)) && isIdentifier(node.name) ? this.annotated(node.type) : undefined;
-    if (annotated !== undefined) return annotated;
     if (!isConst || !isVariableDeclaration(node) || !isIdentifier(node.name) || node.initializer === undefined) return undefined;
     const origin = this.originOf(node.initializer, scope);
-    return origin !== undefined && FOLLOWED_BY_NAME.has(origin.is) ? origin : undefined;
+    return origin?.is === 'module' || origin?.is === 'createdRequire' ? origin : undefined;
   }
 
   private requiredBy({ moduleReference }: ts.ImportEqualsDeclaration): Origin | undefined {
     return isExternalModuleReference(moduleReference) && isStringLiteralLike(moduleReference.expression)
-      ? this.moduleAt(moduleReference.expression.text)
+      ? moduleOrigin(moduleReference.expression.text)
       : undefined;
   }
 
   private loadOf(call: ts.CallExpression, scope: Scope): Load | undefined {
     const callee = bare(call.expression);
     const by = this.loaderOf(callee, scope);
-    if (by === undefined) return undefined;
     const [argument] = call.arguments;
-    const specifier = argument !== undefined && isStringLiteralLike(argument) ? argument.text : undefined;
-    return { by, specifier, origin: specifier === undefined ? undefined : this.moduleAt(specifier) };
+    return by && { by, specifier: argument !== undefined && isStringLiteralLike(argument) ? argument.text : undefined };
   }
 
   private loaderOf(callee: ts.Expression, scope: Scope): Load['by'] | undefined {
@@ -578,75 +467,38 @@ class FileScan {
   }
 
   private visit(node: ts.Node, outer: Scope, consumer: Consumer): void {
-    if (isErased(node)) return;
-    if (this.moduleSyntax(node, outer) || this.expression(node, outer, consumer) || this.operator(node, outer, consumer) || this.holding(node, outer)) return;
+    if (isErased(node)) {
+      this.erased(node, outer);
+      return;
+    }
+    if (this.moduleSyntax(node, outer) || this.expression(node, outer, consumer) || this.operator(node, outer)) return;
     if (isVariableDeclaration(node) || isParameter(node) || isBindingElement(node)) this.declaration(node, outer);
     else this.children(node, scopeInside(node, outer));
   }
 
-  /** What says who holds TypeScript, or hands it to one that says so. @returns Whether `node` was walked */
-  private holding(node: ts.Node, scope: Scope): boolean {
-    if (isExpressionStatement(node)) this.visit(node.expression, scope, 'statement');
-    else if (isReturnStatement(node) && node.expression !== undefined) this.handOver(node.expression, this.returnable, scope);
-    else if (isPropertyDeclaration(node) && node.initializer !== undefined) this.field(node, node.initializer, scope);
-    else if (isClassLike(node)) {
-      const around = this.fields;
-      this.fields = this.holders.fieldsOfClass(node, this.file);
-      this.children(node, scopeInside(node, scope));
-      this.fields = around;
-    } else if (isFunctionLike(node)) {
-      const around = this.returnable;
-      this.returnable = this.returnableFrom(node);
-      this.children(node, scopeInside(node, scope));
-      this.returnable = around;
-    } else {
-      if (isForOfStatement(node)) this.listNames(node, scope);
-      return false;
-    }
-    return true;
+  /** Report each type under `node` that is the whole TypeScript module's, or one of its I/O members'. */
+  private erased(node: ts.Node, scope: Scope): void {
+    if (this.file === NARROWS_TYPESCRIPT) return;
+    if (isTypeQueryNode(node)) this.typeQuery(node, scope);
+    else if (isImportTypeNode(node) && node.isTypeOf) this.moduleType(literalOf(node), namesOf(node.qualifier), node);
+    ts.forEachChild(node, (child) => this.erased(child, scope));
   }
 
-  /** Only a function declaration: its callers are followed by its name, a method's or a callback's are not. */
-  private returnableFrom(node: ts.Node): readonly Held[] {
-    const held = isFunctionDeclaration(node) ? this.holders.returnedBy(this.file, '', node) : undefined;
-    if (held === undefined) return [];
-    return held === 'promise' && isAsync(node as ts.FunctionDeclaration) ? ['promise', 'module'] : [held];
+  private typeQuery(node: ts.TypeQueryNode, scope: Scope): void {
+    const [root = '', ...members] = namesOf(node.exprName);
+    const declaration = scope.lookup(root);
+    const specifier = declaration?.importedBy?.moduleSpecifier;
+    if (declaration === undefined || specifier === undefined || !isStringLiteralLike(specifier)) return;
+    const { node: binding } = declaration;
+    this.moduleType(specifier.text, isImportSpecifier(binding) ? [(binding.propertyName ?? binding.name).text, ...members] : members, node);
   }
 
-  private field(node: ts.PropertyDeclaration, initializer: ts.Expression, scope: Scope): void {
-    this.handOver(initializer, [this.holders.heldBy(node.type, this.file)], scope);
-    ts.forEachChild(node, (child) => {
-      if (child !== initializer && !onlyNames(node, child)) this.visit(child, scope, 'whole');
-    });
-  }
-
-  /** Give the variable of `for (const name of NAMES)` the names listed in the constant `NAMES`. */
-  private listNames({ initializer, expression }: ts.ForOfStatement, scope: Scope): void {
-    const declaration = isIdentifier(expression) ? scope.lookup(expression.text) : undefined;
-    const names = declaration?.isConst === true && isVariableDeclaration(declaration.node) ? listedNames(declaration.node.initializer) : undefined;
-    const isConst = isVariableDeclarationList(initializer) && (initializer.flags & ts.NodeFlags.Const) !== 0;
-    const [variable] = isConst ? initializer.declarations : [];
-    if (names !== undefined && variable !== undefined) this.listed.set(variable, names);
-  }
-
-  /** Visit an expression whose value goes where only the `accepted` stay in sight. */
-  private handOver(expression: ts.Expression, accepted: readonly (Held | undefined)[], scope: Scope): void {
-    const held = heldIn(this.originOf(expression, scope));
-    this.visit(expression, scope, held !== undefined && accepted.includes(held) ? 'followed' : 'whole');
-  }
-
-  /** Visit a call's arguments, each against the annotation of the parameter that takes it. */
-  private handArguments(callee: ts.Expression, given: readonly ts.Expression[], scope: Scope): void {
-    const declaration = isIdentifier(callee) ? scope.lookup(callee.text) : undefined;
-    let takes: readonly (Held | undefined)[] = [];
-    if (isIdentifier(callee) && declaration !== undefined && isCallable(declaration)) {
-      takes = this.holders.parametersHeld(this.file, callee.text, declaration.importedBy === undefined ? declaration.node : undefined);
-    }
-    for (const [index, argument] of given.entries()) {
-      // What follows a spread lands on a parameter nobody can name.
-      if (isSpreadElement(argument)) takes = [];
-      this.handOver(argument, [takes[index]], scope);
-    }
+  /** The type of `members` of the module `specifier` names, when that module is TypeScript. */
+  private moduleType(specifier: string | undefined, members: readonly string[], node: ts.Node): void {
+    if (specifier !== 'typescript' && !(specifier?.startsWith('.') && VENDORED_TYPESCRIPT.test(safePath.join(this.file, '..', specifier)))) return;
+    const name = members.find((member) => member !== 'default');
+    const origin = moduleOrigin('typescript');
+    if (origin !== undefined) this.report(name === undefined ? wholeOf(origin) : memberOf(origin, name).found, node);
   }
 
   /** An import, an export or an `import x =`. @returns Whether `node` was one */
@@ -673,7 +525,7 @@ class FileScan {
     if (specifier === undefined) return;
     const names = elements === undefined ? ['*'] : takenNames(elements);
     this.take(specifier, names, node);
-    const origin = this.moduleAt(specifier);
+    const origin = moduleOrigin(specifier);
     if (origin === undefined) return;
     for (const name of names) this.release(name === '*' ? origin : memberOf(origin, name).origin, 'whole', node);
   }
@@ -690,15 +542,16 @@ class FileScan {
 
   /** Record that `specifier` is loaded for `names`, and the uses that alone makes. */
   private take(specifier: string, names: readonly string[], node: ts.Node): void {
-    const isRelative = specifier.startsWith('.');
-    if (specifier === TEST_SUPPORT_ENTRY || (isRelative && TEST_SUPPORT.test(this.pathOf(specifier)))) this.report(['load', TEST_SUPPORT_LOAD], node);
-    const origin = this.moduleAt(specifier);
-    if (origin !== undefined) for (const taken of names) if (taken !== '*') this.report(memberOf(origin, taken).found, node);
-    if (isRelative) return;
+    const target = specifier.startsWith('.') ? safePath.join(this.file, '..', specifier) : specifier;
+    if (target === TEST_SUPPORT_ENTRY || TEST_SUPPORT.test(target)) this.report(['load', TEST_SUPPORT_LOAD], node);
+    if (specifier.startsWith('.')) return;
     if (!this.specifiers.has(specifier)) this.specifiers.set(specifier, this.file);
     const { table, name, rule } = classifyModule(specifier);
-    if (rule !== 'io') return;
-    for (const taken of names) this.report(table === 'packages' ? ['package', name] : ['builtin', `node:${name}#${taken}`], node);
+    const origin = moduleOrigin(specifier);
+    for (const taken of names) {
+      if (rule === 'io') this.report(table === 'packages' ? ['package', name] : ['builtin', `node:${name}#${taken}`], node);
+      else if (origin !== undefined && taken !== '*') this.report(memberOf(origin, taken).found, node);
+    }
   }
 
   /** An expression that can be, or lead to, an {@link Origin}. @returns Whether `node` was one */
@@ -706,27 +559,13 @@ class FileScan {
     if (isIdentifier(node)) this.identifier(node, scope, consumer);
     else if (isAccess(node)) this.access(node, scope, consumer);
     else if (isCallExpression(node)) this.call(node, scope, consumer);
-    else if (isNewExpression(node)) {
-      this.visit(node.expression, scope, 'whole');
-      this.handArguments(node.expression, node.arguments ?? [], scope);
-    } else if (isParenthesizedExpression(node) || isNonNullExpression(node)) this.visit(node.expression, scope, consumer);
-    else if (isAsExpression(node) || isEither(node)) return this.keptWhole(node, scope, consumer);
+    else if (isParenthesizedExpression(node) || isNonNullExpression(node)) this.visit(node.expression, scope, consumer);
     else if (isMetaProperty(node)) this.release(this.originOf(node, scope), consumer, node);
     else if (isAwaitExpression(node)) {
       const origin = this.originOf(node, scope);
       this.visit(node.expression, scope, origin === undefined ? 'whole' : 'followed');
       this.release(origin, consumer, node);
     } else return false;
-    return true;
-  }
-
-  /** A cast to TypeScript's own type, or a choice between two of it. @returns Whether `node` was one */
-  private keptWhole(node: ts.AsExpression | ts.BinaryExpression, scope: Scope, consumer: Consumer): boolean {
-    const origin = this.originOf(node, scope);
-    const held = heldIn(origin);
-    if (held === undefined) return false;
-    for (const part of isAsExpression(node) ? [uncast(node)] : [node.left, node.right]) this.handOver(part, [held], scope);
-    this.release(origin, consumer, node);
     return true;
   }
 
@@ -738,23 +577,11 @@ class FileScan {
   private access(node: Access, scope: Scope, consumer: Consumer): void {
     if (isElementAccessExpression(node)) this.visit(node.argumentExpression, scope, 'whole');
     const [origin, name] = [this.originOf(node.expression, scope), accessedName(node)];
-    const listed = name === undefined && origin?.is === 'module' && isElementAccessExpression(node) ? this.listedAt(node.argumentExpression, scope) : undefined;
-    if (origin === undefined || (name === undefined && listed === undefined)) {
-      const isAsked = consumer === 'typeof' && heldIn(origin) === 'module';
-      this.visit(node.expression, scope, isAsked ? 'followed' : 'whole');
+    if (origin === undefined || name === undefined) {
+      this.visit(node.expression, scope, 'whole');
       return;
     }
     this.visit(node.expression, scope, 'followed');
-    for (const each of listed ?? [name ?? '']) this.member(node, origin, each, consumer);
-  }
-
-  /** The names an element access by a loop variable reads. */
-  private listedAt(argument: ts.Expression, scope: Scope): readonly string[] | undefined {
-    const declaration = isIdentifier(argument) ? scope.lookup(argument.text) : undefined;
-    return declaration && this.listed.get(declaration.node);
-  }
-
-  private member(node: Access, origin: Origin, name: string, consumer: Consumer): void {
     const member = memberOf(origin, name);
     if (origin.is !== 'env' || consumer !== 'write') this.report(member.found, node);
     if (origin.is === 'env' && (consumer === 'write' || consumer === 'update')) this.report(['process', `env=:${name}`], node);
@@ -763,41 +590,37 @@ class FileScan {
 
   private call(node: ts.CallExpression, scope: Scope, consumer: Consumer): void {
     const load = this.loadOf(node, scope);
-    const isFollowed = load !== undefined || this.originOf(node.expression, scope) === VENDORED_LOADER_ORIGIN;
-    this.visit(node.expression, scope, isFollowed ? 'followed' : 'whole');
-    this.handArguments(node.expression, node.arguments, scope);
-    if (load === undefined) {
+    this.visit(node.expression, scope, load === undefined ? 'whole' : 'followed');
+    for (const argument of [...(node.typeArguments ?? []), ...node.arguments]) this.visit(argument, scope, 'whole');
+    if (load !== undefined && load.specifier === undefined) this.report(['load', load.by], node);
+    if (load?.specifier === undefined) {
       this.release(this.originOf(node, scope), consumer, node);
       return;
     }
-    if (load.specifier === undefined) this.report(['load', load.by], node);
-    else this.take(load.specifier, ['*'], node);
-    this.release(load.origin, consumer, node);
+    this.take(load.specifier, ['*'], node);
+    this.release(moduleOrigin(load.specifier), consumer, node);
   }
 
   /** An operator that decides what happens to its operand. @returns Whether `node` was one */
-  private operator(node: ts.Node, scope: Scope, consumer: Consumer): boolean {
+  private operator(node: ts.Node, scope: Scope): boolean {
     if (isDeleteExpression(node)) this.visit(node.expression, scope, 'write');
     else if (isTypeOfExpression(node)) this.visit(node.expression, scope, 'typeof');
     else if (isPostfixUnaryExpression(node)) this.visit(node.operand, scope, 'update');
     else if (isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) this.visit(node.operand, scope, 'update');
     else if (isBinaryExpression(node) && isAssignment(node.operatorToken.kind)) {
-      const isPlain = node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-      this.visit(node.left, scope, isPlain ? 'write' : 'update');
-      this.handOver(node.right, isPlain && consumer === 'statement' ? [heldIn(this.originOf(node.left, scope))] : [], scope);
+      this.visit(node.left, scope, node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? 'write' : 'update');
+      this.visit(node.right, scope, 'whole');
     } else return false;
     return true;
   }
 
   private declaration(node: ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement, scope: Scope): void {
-    if (!isBindingElement(node) && isObjectBindingPattern(node.name)) {
-      const annotated = this.annotated(node.type);
-      if (annotated !== undefined) this.destructured(annotated, node.name);
-    }
     if (node.initializer !== undefined) this.initialized(node.name, node.initializer, node, scope);
     if (isParameter(node)) for (const modifier of node.modifiers ?? []) this.visit(modifier, scope, 'whole');
     this.children(node.name, scope);
-    if (isBindingElement(node) && node.propertyName !== undefined && isComputedPropertyName(node.propertyName)) this.visit(node.propertyName, scope, 'whole');
+    if (!isBindingElement(node)) {
+      if (node.type !== undefined) this.erased(node.type, scope);
+    } else if (node.propertyName !== undefined && isComputedPropertyName(node.propertyName)) this.visit(node.propertyName, scope, 'whole');
   }
 
   private initialized(name: ts.BindingName, initializer: ts.Expression, node: ts.Node, scope: Scope): void {
@@ -807,22 +630,20 @@ class FileScan {
       this.destructured(origin, name);
       return;
     }
-    const held = isIdentifier(name) ? this.followedAs(name.text, node, scope) : undefined;
-    const isSame = held !== undefined && (held === origin || heldIn(held) !== undefined) && heldIn(held) === heldIn(origin);
-    this.visit(initializer, scope, isSame ? 'followed' : 'whole');
+    const followed = isIdentifier(name) && this.isFollowedAs(name.text, node, scope);
+    this.visit(initializer, scope, followed ? 'followed' : 'whole');
   }
 
-  /** What `name`, declared by `node`, is followed as, so holding it is no use. */
-  private followedAs(name: string, node: ts.Node, scope: Scope): Origin | undefined {
+  /** Whether `name`, declared by `node`, is followed to its members, so holding it is no use. */
+  private isFollowedAs(name: string, node: ts.Node, scope: Scope): boolean {
     const declaration = scope.lookup(name);
-    return declaration?.node === node ? this.heldBy(declaration) : undefined;
+    return declaration?.node === node && this.heldBy(declaration) !== undefined;
   }
 
   private destructured(origin: Origin, pattern: ts.ObjectBindingPattern): void {
     for (const element of pattern.elements) {
       const name = element.dotDotDotToken === undefined ? staticName(element.propertyName ?? element.name) : undefined;
       if (name === undefined) {
-        if (origin.is === 'holder') this.report(WHOLE_TYPESCRIPT, element);
         this.release(origin, 'whole', element);
         continue;
       }
@@ -847,9 +668,8 @@ function byIdentity(left: Use, right: Use): number {
  */
 export function scanSources(sources: ReadonlyMap<string, string>): Scan {
   const specifiers = new Map<string, string>();
-  const holders = new TypeScriptHolders(sources);
   const uses = [...sources].flatMap(([file, body]) => {
-    const found = new FileScan(file, body, specifiers, holders).uses();
+    const found = new FileScan(file, body, specifiers).uses();
     return APPROVED.test(file) ? [] : found;
   });
   return { uses: uses.toSorted(byIdentity), specifiers };

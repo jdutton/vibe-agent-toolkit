@@ -30,7 +30,7 @@ import { describe, expect, it } from 'vitest';
 import { RESOLVE_INTERNALS } from '../../src/projection/ts-stand-ins.js';
 import { isDeclarationName } from '../../src/projection/ts-variant.js';
 import type ts from '../../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 import { declaredTypeScriptVersion } from '../helpers/declared-typescript-version.js';
 
 /** Public functions the resolve step, the stand-ins and the worker's tsconfig job call. */
@@ -138,7 +138,7 @@ interface WithPackageScope {
  * @param typescript - The module under test
  * @returns The two modes, with the scope and without
  */
-function importCallModes(typescript: typeof ts): { withScope: unknown; withoutScope: unknown } {
+function importCallModes(typescript: VendoredTypeScript): { withScope: unknown; withoutScope: unknown } {
   const options: ts.CompilerOptions = {
     module: typescript.ModuleKind.ESNext,
     moduleResolution: typescript.ModuleResolutionKind.Bundler,
@@ -166,7 +166,7 @@ function importCallModes(typescript: typeof ts): { withScope: unknown; withoutSc
 }
 
 /** A stub whose `getModeForUsageLocation` never sees the stand-in's package scope. */
-function scopeBlindStub(typescript: typeof ts): typeof ts {
+function scopeBlindStub(typescript: VendoredTypeScript): VendoredTypeScript {
   return {
     ...typescript,
     getModeForUsageLocation: (file, usage, options) => {
@@ -206,7 +206,7 @@ const SELF_REFERENCE_HOST: ts.ModuleResolutionHost = {
  * @param configFileName - The `configFile.fileName` passed, or `undefined` for no `configFile`
  * @returns The resolved file name, or `undefined` when unresolved
  */
-function selfReferenceTarget(typescript: typeof ts, configFileName: string | undefined): string | undefined {
+function selfReferenceTarget(typescript: VendoredTypeScript, configFileName: string | undefined): string | undefined {
   const options: ts.CompilerOptions = {
     module: typescript.ModuleKind.NodeNext,
     moduleResolution: typescript.ModuleResolutionKind.NodeNext,
@@ -218,7 +218,7 @@ function selfReferenceTarget(typescript: typeof ts, configFileName: string | und
 }
 
 /** A stub whose `resolveModuleName` never sees `configFile`. */
-function configFileBlindStub(typescript: typeof ts): typeof ts {
+function configFileBlindStub(typescript: VendoredTypeScript): VendoredTypeScript {
   return {
     ...typescript,
     resolveModuleName: (name, containing, options, host, cache, redirected, mode) => {
@@ -241,21 +241,21 @@ type CommonSourceDirectoryOfConfig = (config: Pick<ts.ParsedCommandLine, 'option
  * @param configFilePath - The `configFilePath` option
  * @returns The common source directory and the outputs
  */
-function outputsByConfigPath(typescript: typeof ts, configFilePath: string): { common: string; outputs: readonly string[] } {
+function outputsByConfigPath(typescript: VendoredTypeScript, configFilePath: string): { common: string; outputs: readonly string[] } {
   const commandLine: ts.ParsedCommandLine = { options: { outDir: '/p/dist', configFilePath }, fileNames: ['/p/src/a.ts'], errors: [] };
   const { getCommonSourceDirectoryOfConfig } = typescript as unknown as { getCommonSourceDirectoryOfConfig: CommonSourceDirectoryOfConfig };
   return { common: getCommonSourceDirectoryOfConfig(commandLine, false), outputs: typescript.getOutputFileNames(commandLine, '/p/src/a.ts', false) };
 }
 
 /** A stub whose two output functions see one fixed `configFilePath`, whatever is passed. */
-function configPathBlindStub(typescript: typeof ts): typeof ts {
+function configPathBlindStub(typescript: VendoredTypeScript): VendoredTypeScript {
   const { getCommonSourceDirectoryOfConfig } = typescript as unknown as { getCommonSourceDirectoryOfConfig: CommonSourceDirectoryOfConfig };
   const fixed = <T extends Pick<ts.ParsedCommandLine, 'options'>>(config: T): T => ({ ...config, options: { ...config.options, configFilePath: '/p/tsconfig.json' } });
   return {
     ...typescript,
     getOutputFileNames: (commandLine, input, ignoreCase) => typescript.getOutputFileNames(fixed(commandLine), input, ignoreCase),
     getCommonSourceDirectoryOfConfig: (config: Parameters<CommonSourceDirectoryOfConfig>[0], ignoreCase: boolean) => getCommonSourceDirectoryOfConfig(fixed(config), ignoreCase),
-  } as typeof ts;
+  } as VendoredTypeScript;
 }
 
 /** @returns `source`'s parse diagnostics (an internal member, absent from the typings) */

@@ -8,6 +8,7 @@
 import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 
 import type ts from '../../src/vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../../src/vendored-typescript.js';
 
 /**
  * The internal `matchFiles`, absent from the public typings. Its arguments, in order: path,
@@ -23,7 +24,7 @@ type MatchFiles = (...args: readonly unknown[]) => string[];
  * @param files - Every file in the tree, by absolute POSIX path
  * @returns The host
  */
-export function inMemoryParseConfigHost(typescript: typeof ts, files: Readonly<Record<string, string>>): ts.ParseConfigHost {
+export function inMemoryParseConfigHost(typescript: VendoredTypeScript, files: Readonly<Record<string, string>>): ts.ParseConfigHost {
   const { matchFiles } = typescript as unknown as { matchFiles: MatchFiles };
   const paths = Object.keys(files);
   const entriesOf = (directory: string): { files: string[]; directories: string[] } => {
@@ -52,7 +53,7 @@ export function inMemoryParseConfigHost(typescript: typeof ts, files: Readonly<R
  * @returns The parsed command line; its options carry `configFilePath` and absolute paths
  * @throws {Error} If the parse reports any diagnostic
  */
-export function parseInMemoryTsconfig(typescript: typeof ts, files: Readonly<Record<string, string>>, configPath: string): ts.ParsedCommandLine {
+export function parseInMemoryTsconfig(typescript: VendoredTypeScript, files: Readonly<Record<string, string>>, configPath: string): ts.ParsedCommandLine {
   const host = inMemoryParseConfigHost(typescript, files);
   const text = files[configPath];
   if (text === undefined) throw new Error(`no config at ${configPath}`);

@@ -39,8 +39,7 @@ import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
 import { ReduceOutcomesDumpSchema } from '../src/schemas/reduce-outcomes.js';
-import type ts from '../src/vendor/typescript.cjs';
-import type * as VendoredTypeScript from '../src/vendored-typescript.js';
+import type * as VendoredTypeScriptModule from '../src/vendored-typescript.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
@@ -49,7 +48,7 @@ import { extractorOf, inProcessTsconfigParse, stage, staged, type Realized } fro
 /** How many times the vendored TypeScript was asked for since the last reset. */
 const loads = vi.hoisted(() => ({ count: 0 }));
 vi.mock('../src/vendored-typescript.js', async (original) => {
-  const real = await original<typeof VendoredTypeScript>();
+  const real = await original<typeof VendoredTypeScriptModule>();
   return { ...real, loadVendoredTypeScript: () => { loads.count += 1; return real.loadVendoredTypeScript(); } };
 });
 
@@ -58,7 +57,7 @@ const TSCONFIG_ONLY: RowSetDemand = { ...BOTH, tsResolve: false };
 const NO_TS_DEMAND: RowSetDemand = { tables: ['dataFiles'], dataRoutes: true, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false };
 
 /** The vendored TypeScript, in process, for the tsconfig parse the stage is handed. */
-const typescript: typeof ts = await loadVendoredTypeScript();
+const typescript: VendoredTypeScriptModule.VendoredTypeScript = await loadVendoredTypeScript();
 
 afterEach(() => {
   __resetReduceOutcomesDumpForTest();

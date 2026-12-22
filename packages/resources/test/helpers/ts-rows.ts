@@ -8,10 +8,9 @@ import { beforeAll } from 'vitest';
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
 import { extractTsRows, type ExtractedTsRows } from '../../src/projection/ts-extractor.js';
 import type { TsVariant } from '../../src/schemas/projection-ts.js';
-import type ts from '../../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 
-let loaded: typeof ts | undefined;
+let loaded: VendoredTypeScript | undefined;
 
 /** Load the vendored TypeScript before the calling test file's tests run. */
 export function loadTypeScriptBeforeAll(): void {
@@ -21,7 +20,7 @@ export function loadTypeScriptBeforeAll(): void {
 }
 
 /** @returns The TypeScript {@link loadTypeScriptBeforeAll} loaded */
-export function vendoredTypeScript(): typeof ts {
+export function vendoredTypeScript(): VendoredTypeScript {
   if (loaded === undefined) throw new Error('call loadTypeScriptBeforeAll() in the test file first');
   return loaded;
 }

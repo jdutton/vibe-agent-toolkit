@@ -28,8 +28,7 @@ import {
   type SyntheticPaths,
   type TsPathFunctions,
 } from '../src/projection/synthetic-root.js';
-import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
 let functions: TsPathFunctions;
 
@@ -258,7 +257,7 @@ describe('TypeScript functions the helpers need', () => {
       expect(typeof loaded[name]).toBe('function');
     }
     // Typed against the real namespace too, so a rename fails to compile rather than at run time.
-    const typed: Pick<typeof ts, 'version'> = functions as unknown as typeof ts;
+    const typed: Pick<VendoredTypeScript, 'version'> = functions as unknown as VendoredTypeScript;
     expect(typeof typed.version).toBe('string');
   });
 });

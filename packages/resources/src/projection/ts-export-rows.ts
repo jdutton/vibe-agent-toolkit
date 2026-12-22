@@ -29,6 +29,7 @@
 
 import type { TsExportRow, TsImportNameRow } from '../schemas/projection-ts.js';
 import type ts from '../vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../vendored-typescript.js';
 
 import { positionOf } from './line-index.js';
 import { type CollectedImports, estree, type ImportScope } from './ts-import-rows.js';
@@ -75,14 +76,14 @@ interface CollectedNamesAndExports {
 
 /** Collects `ts__import_names` and `ts__exports` rows as the extractor's walk visits each node. */
 export class TsExportCollector {
-  readonly #typescript: typeof ts;
+  readonly #typescript: VendoredTypeScript;
   readonly #sourceFile: ts.SourceFile;
   readonly #starts: readonly number[];
   readonly #names: PendingBindings[] = [];
   readonly #exports: PendingExport[] = [];
   #scanner: ts.Scanner | undefined;
 
-  constructor(typescript: typeof ts, sourceFile: ts.SourceFile, starts: readonly number[]) {
+  constructor(typescript: VendoredTypeScript, sourceFile: ts.SourceFile, starts: readonly number[]) {
     this.#typescript = typescript;
     this.#sourceFile = sourceFile;
     this.#starts = starts;

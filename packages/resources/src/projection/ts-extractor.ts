@@ -64,7 +64,7 @@ import type {
   TsVariant,
 } from '../schemas/projection-ts.js';
 import type ts from '../vendor/typescript.cjs';
-import { loadVendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
 
 import type { RowSetExtraction } from './data-extractor.js';
 import { placedDefect, settleRows } from './data-row-rules.js';
@@ -168,12 +168,12 @@ export async function loadTsExtract(): Promise<TsExtract> {
  * @returns The same module, typed with the internals the extraction calls
  * @throws {ParserUnavailableError} If one is missing
  */
-function internalsOf(typescript: typeof ts): typeof ts & TypeScriptParseInternals {
-  const internals = typescript as typeof ts & Partial<TypeScriptParseInternals>;
+function internalsOf(typescript: VendoredTypeScript): VendoredTypeScript & TypeScriptParseInternals {
+  const internals = typescript as VendoredTypeScript & Partial<TypeScriptParseInternals>;
   for (const name of INTERNAL_NAMES) {
     if (typeof internals[name] !== 'function') throw vendoredTypeScriptLacks(name, CALLER);
   }
-  return internals as typeof ts & TypeScriptParseInternals;
+  return internals as VendoredTypeScript & TypeScriptParseInternals;
 }
 
 /**
@@ -223,7 +223,7 @@ function jsDocErrorsOf(sourceFile: ts.SourceFile): readonly ts.DiagnosticWithLoc
  * @param variant - The variant
  * @returns The `ScriptKind` it parses as: `TSX` for `tsx`, `JS` for `js`, `TS` otherwise
  */
-function scriptKindOf(typescript: typeof ts, variant: TsVariant): ts.ScriptKind {
+function scriptKindOf(typescript: VendoredTypeScript, variant: TsVariant): ts.ScriptKind {
   if (variant === 'tsx') return typescript.ScriptKind.TSX;
   if (variant === 'js') return typescript.ScriptKind.JS;
   return typescript.ScriptKind.TS;
@@ -234,7 +234,7 @@ function scriptKindOf(typescript: typeof ts, variant: TsVariant): ts.ScriptKind 
  * @param variant - The variant
  * @returns The language variant its scanner reads under: JSX for `tsx` and `js`, as their script kinds do
  */
-function languageVariantOf(typescript: typeof ts, variant: TsVariant): ts.LanguageVariant {
+function languageVariantOf(typescript: VendoredTypeScript, variant: TsVariant): ts.LanguageVariant {
   return variant === 'tsx' || variant === 'js' ? typescript.LanguageVariant.JSX : typescript.LanguageVariant.Standard;
 }
 
@@ -248,7 +248,7 @@ function languageVariantOf(typescript: typeof ts, variant: TsVariant): ts.Langua
  * @returns The rows, a `TS_PARSE_ERROR`, or the output cap breached
  * @throws {ParserUnavailableError} If an internal the extraction reads is missing
  */
-export function extractTsRows(typescript: typeof ts, input: TsExtractInput, limits: Pick<ParseLimits, OutputLimitName>): TsExtraction {
+export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractInput, limits: Pick<ParseLimits, OutputLimitName>): TsExtraction {
   const internals = internalsOf(typescript);
   const depth = nestingDepth(typescript, input.text, input.variant);
   // The one cap rule, applied to the depth alone before anything recurses.
@@ -297,7 +297,7 @@ const SUBSTITUTION = 'substitution';
  *   literal) rather than dividing: false after an operand (an identifier, a literal, `this`, `super`,
  *   `)`, `]`, `}`, `>`, `++`, `--`), true after anything else, a reserved word such as `return` included
  */
-function expressionStartTest(typescript: typeof ts): (previous: ts.SyntaxKind) => boolean {
+function expressionStartTest(typescript: VendoredTypeScript): (previous: ts.SyntaxKind) => boolean {
   const kinds = typescript.SyntaxKind;
   const operands = new Set<ts.SyntaxKind>([
     kinds.Identifier, kinds.PrivateIdentifier, kinds.NumericLiteral, kinds.BigIntLiteral, kinds.StringLiteral,
@@ -327,7 +327,7 @@ function expressionStartTest(typescript: typeof ts): (previous: ts.SyntaxKind) =
  * @param variant - Its variant
  * @returns The deepest nesting (0 for none)
  */
-export function nestingDepth(typescript: typeof ts, text: string, variant: TsVariant): number {
+export function nestingDepth(typescript: VendoredTypeScript, text: string, variant: TsVariant): number {
   const kinds = typescript.SyntaxKind;
   const closerOf = new Map<ts.SyntaxKind, ts.SyntaxKind>([
     [kinds.OpenParenToken, kinds.CloseParenToken],
@@ -384,7 +384,7 @@ interface WalkEntry {
  * @param visit - Called with each node, the root first, with its scope and whether it lies in JSDoc
  */
 function walkTree(
-  typescript: typeof ts,
+  typescript: VendoredTypeScript,
   root: ts.Node,
   jsDocErrors: readonly ts.DiagnosticWithLocation[] | undefined,
   visit: (node: ts.Node, scope: ImportScope, inJsDoc: boolean) => void,
@@ -445,7 +445,7 @@ interface WithJsDoc {
  * @param typescript - The loaded TypeScript
  * @throws {ParserUnavailableError} If a documented statement carries no `jsDoc` array, or a malformed tag no diagnostic
  */
-export function assertJsDocAttached(typescript: typeof ts): void {
+export function assertJsDocAttached(typescript: VendoredTypeScript): void {
   const probe = typescript.createSourceFile(
     SYNTHETIC_NAMES.js,
     '/** @type {number} */\nlet a;\n',
@@ -475,7 +475,7 @@ class TsRowCollector {
   readonly exports: TsExportCollector;
   readonly #jsxKinds: ReadonlySet<ts.SyntaxKind>;
 
-  constructor(typescript: typeof ts, imports: TsImportCollector, exports: TsExportCollector) {
+  constructor(typescript: VendoredTypeScript, imports: TsImportCollector, exports: TsExportCollector) {
     const kinds = typescript.SyntaxKind;
     this.#jsxKinds = new Set([kinds.JsxElement, kinds.JsxSelfClosingElement, kinds.JsxFragment]);
     this.imports = imports;

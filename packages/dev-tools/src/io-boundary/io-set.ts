@@ -38,6 +38,18 @@ export interface IoSet {
   readonly globals: readonly string[];
 }
 
+/**
+ * TypeScript's I/O members: `sys`, what builds a host or a program on it, and the config-file readers.
+ * `parseJson...ConfigFileContent` is not here: it reads only through the host it is given, and a `sys`
+ * given is a use. The type of the vendored copy omits the same names (`typescript-io.test.ts`).
+ */
+export const TYPESCRIPT_IO = [
+  'sys', 'setSys', 'server', 'createCompilerHost', 'createIncrementalCompilerHost', 'createProgram',
+  'createIncrementalProgram', 'createWatchProgram', 'createWatchCompilerHost', 'createSolutionBuilder',
+  'createSolutionBuilderHost', 'createSolutionBuilderWithWatch', 'createSolutionBuilderWithWatchHost',
+  'findConfigFile', 'readConfigFile', 'readJsonConfigFile', 'getParsedCommandLineOfConfigFile',
+] as const;
+
 export const IO_SET: IoSet = {
   builtins: {
     io: [
@@ -74,16 +86,7 @@ export const IO_SET: IoSet = {
       'remark-frontmatter', 'remark-gfm', 'remark-parse', 'unified', 'unist-util-visit', 'gpt-tokenizer', 'apache-arrow',
     ],
     perMember: {
-      // `sys`, what builds a host or a program on it, and the config-file readers.
-      // `parseJson...ConfigFileContent` is not here: it reads only through the host it is given, and a `sys` given is a use.
-      typescript: {
-        io: [
-          'sys', 'setSys', 'server', 'createCompilerHost', 'createIncrementalCompilerHost', 'createProgram',
-          'createIncrementalProgram', 'createWatchProgram', 'createWatchCompilerHost', 'createSolutionBuilder',
-          'createSolutionBuilderHost', 'createSolutionBuilderWithWatch', 'createSolutionBuilderWithWatchHost',
-          'findConfigFile', 'readConfigFile', 'readJsonConfigFile', 'getParsedCommandLineOfConfigFile',
-        ],
-      },
+      typescript: { io: TYPESCRIPT_IO },
     },
   },
   // `Bun` is the whole of that runtime's own API, files and processes among it.

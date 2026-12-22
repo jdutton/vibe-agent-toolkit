@@ -18,8 +18,7 @@ import { workspaceLinks, type WorkspaceLinkTable } from '../src/projection/works
 import type { ProjectConfig } from '../src/schemas/project-config.js';
 import type { TsImportTargetRow } from '../src/schemas/projection-ts-resolve.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
-import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { inProcessTsconfigParse, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
 import { recordingReads } from './helpers/recording-reads.js';
@@ -34,7 +33,7 @@ const NODENEXT = { module: 'nodenext', moduleResolution: 'nodenext' } as const;
 const T2_DEMAND: RowSetDemand = { tables: [], dataRoutes: false, dataValues: false, tsRoutes: true, tsImports: false, workspace: true, tsconfig: true, tsResolve: false };
 
 /** The vendored TypeScript, in process: the step runs it as the stage would hand it over. */
-const typescript: typeof ts = await loadVendoredTypeScript();
+const typescript: VendoredTypeScript = await loadVendoredTypeScript();
 
 /** @returns A realization holding `value` as pretty JSON */
 const json = (path: string, value: unknown): Realized => ({ path, text: `${JSON.stringify(value, null, 2)}\n` });

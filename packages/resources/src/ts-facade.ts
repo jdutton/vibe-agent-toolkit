@@ -29,7 +29,7 @@ import { VatError } from '@vibe-agent-toolkit/utils';
 
 import type { TsPathFunctions } from './projection/synthetic-root.js';
 import type ts from './vendor/typescript.cjs';
-import { vendoredTypeScriptLacks } from './vendored-typescript.js';
+import { type VendoredTypeScript, vendoredTypeScriptLacks } from './vendored-typescript.js';
 
 /** A member TypeScript's public API exports, called through the facade as is. */
 const ADMITTED_FUNCTIONS = [
@@ -117,7 +117,7 @@ export interface TsInternals extends TsPathFunctions {
 }
 
 /** The admitted view of the vendored TypeScript. */
-export type TsFacade = Readonly<Pick<typeof ts, AdmittedMember>> & {
+export type TsFacade = Readonly<Pick<VendoredTypeScript, AdmittedMember>> & {
   readonly internals: Readonly<Pick<TsInternals, AdmittedInternal>>;
 };
 
@@ -194,8 +194,8 @@ function admitted(value: unknown, name: string, type: 'function' | 'string' | 'o
  * @returns The frozen facade; every member it does not admit throws naming itself
  * @throws {ParserUnavailableError} If the module lacks an admitted member
  */
-export function tsFacadeOver(typescript: typeof ts): TsFacade {
-  const holder = typescript as typeof ts & Readonly<Record<string, unknown>>;
+export function tsFacadeOver(typescript: VendoredTypeScript): TsFacade {
+  const holder = typescript as VendoredTypeScript & Readonly<Record<string, unknown>>;
   const caller = 'the TypeScript facade';
   const internals: Record<string, unknown> = {};
   for (const name of ADMITTED_INTERNAL_FUNCTIONS) internals[name] = admitted(holder[name], name, 'function', caller);

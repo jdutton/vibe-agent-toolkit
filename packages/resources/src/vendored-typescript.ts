@@ -43,6 +43,23 @@ import { memoizedLoad } from './memoized-load.js';
 import { ParserUnavailableError } from './parse-cache.js';
 import type ts from './vendor/typescript.cjs';
 
+/**
+ * TypeScript's members that do I/O: `sys`, what builds a host or a program on it, and the config-file
+ * readers. The `typescript` row of dev-tools' `io-boundary/io-set.ts`, held equal to it by a type test.
+ */
+export type TypeScriptIoMember =
+  | 'sys' | 'setSys' | 'server' | 'createCompilerHost' | 'createIncrementalCompilerHost' | 'createProgram'
+  | 'createIncrementalProgram' | 'createWatchProgram' | 'createWatchCompilerHost' | 'createSolutionBuilder'
+  | 'createSolutionBuilderHost' | 'createSolutionBuilderWithWatch' | 'createSolutionBuilderWithWatchHost'
+  | 'findConfigFile' | 'readConfigFile' | 'readJsonConfigFile' | 'getParsedCommandLineOfConfigFile';
+
+/**
+ * The loaded TypeScript as VAT's code may use it: without its I/O members, so a read of one is a
+ * compile error wherever the module is held. Annotate every holder with this, never with the module's
+ * own type, which would give the members back (the I/O boundary scan refuses that type elsewhere).
+ */
+export type VendoredTypeScript = Omit<typeof ts, TypeScriptIoMember>;
+
 /** The vendored file, relative to this module, for the error message only; the `import()` below stays a static literal. */
 const VENDORED_TYPESCRIPT_SPECIFIER = './vendor/typescript.cjs';
 
@@ -91,19 +108,19 @@ export function vendoredTypeScriptVersion(): string {
 }
 
 /** This thread's in-flight or settled load, on `memoizedLoad`'s terms (one entry: the one kind). */
-const typescriptLoads = new Map<'typescript', Promise<typeof ts>>();
+const typescriptLoads = new Map<'typescript', Promise<VendoredTypeScript>>();
 
 /**
  * Load VAT's vendored TypeScript, once per thread.
  *
  * A rejected load is dropped rather than retained (`memoizedLoad`), so a transient failure is retried.
  *
- * @returns The TypeScript compiler API
+ * @returns The TypeScript compiler API, typed without its I/O members
  * @throws {ParserUnavailableError} If the vendored file cannot be imported (an install or build that
  *   never wrote it), or imports as something that is not TypeScript. The loader's own error, or one
  *   describing the shape, is carried on `loaderError`.
  */
-export function loadVendoredTypeScript(): Promise<typeof ts> {
+export function loadVendoredTypeScript(): Promise<VendoredTypeScript> {
   return memoizedLoad(typescriptLoads, 'typescript', importVendoredTypeScript);
 }
 
@@ -119,8 +136,8 @@ export function loadVendoredTypeScript(): Promise<typeof ts> {
  * @throws {ParserUnavailableError} If the file cannot be imported, or its `default` lacks a
  *   `createSourceFile` function or a string `version`
  */
-async function importVendoredTypeScript(): Promise<typeof ts> {
-  let loaded: Partial<typeof ts> | undefined;
+async function importVendoredTypeScript(): Promise<VendoredTypeScript> {
+  let loaded: Partial<VendoredTypeScript> | undefined;
   try {
     loaded = (await import('./vendor/typescript.cjs')).default;
   } catch (error) {
@@ -143,6 +160,6 @@ async function importVendoredTypeScript(): Promise<typeof ts> {
  * @param loaded - The module's `default`
  * @returns True when it has a `createSourceFile` function and a string `version`
  */
-function isTypeScriptModule(loaded: Partial<typeof ts> | undefined): loaded is typeof ts {
+function isTypeScriptModule(loaded: Partial<VendoredTypeScript> | undefined): loaded is VendoredTypeScript {
   return typeof loaded?.createSourceFile === 'function' && typeof loaded.version === 'string';
 }

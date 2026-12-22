@@ -64,22 +64,10 @@ function addAliases(names: Names, statement: ts.VariableStatement): void {
   }
 }
 
-/** Each file's {@link importsOf}, once read. */
-const imported = new WeakMap<ts.SourceFile, PassedOn['names']>();
-
-/** @returns Each name `source` imports, types included, with its origin */
-export function importsOf(source: ts.SourceFile): PassedOn['names'] {
-  const known = imported.get(source);
-  if (known !== undefined) return known;
-  const names: Names = new Map();
-  for (const statement of source.statements) if (ts.isImportDeclaration(statement)) addImports(names, statement);
-  imported.set(source, names);
-  return names;
-}
-
 /** Each local name that leads out of the module. */
 function importedNames(source: ts.SourceFile): Names {
-  const names: Names = new Map(importsOf(source));
+  const names: Names = new Map();
+  for (const statement of source.statements) if (ts.isImportDeclaration(statement)) addImports(names, statement);
   for (const statement of source.statements) if (ts.isVariableStatement(statement)) addAliases(names, statement);
   return names;
 }

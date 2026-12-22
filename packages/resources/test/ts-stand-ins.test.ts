@@ -28,6 +28,7 @@ import {
 import { TsImportKindSchema, type TsVariant } from '../src/schemas/projection-ts.js';
 import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
 
@@ -66,7 +67,8 @@ function admitted(): TsFacade {
 
 /** A real `Program` of `rootNames` over the tree, as `tsc` builds one (no parent links). */
 function programOf(tree: Tree, rootNames: readonly string[], options: ts.CompilerOptions): ts.Program {
-  const typescript = vendoredTypeScript();
+  // The whole module: a test may build the program the stand-ins are compared with.
+  const typescript = vendoredTypeScript() as typeof ts;
   const host: ts.CompilerHost = {
     ...hostOf(tree),
     getSourceFile: (name, languageVersionOrOptions) => {
@@ -523,7 +525,7 @@ describe('the internals', () => {
   it('are all present on the vendored TypeScript, and a missing one is named', () => {
     const typescript = vendoredTypeScript();
     expect(missingResolveInternal(typescript)).toBeUndefined();
-    const lacking = { ...typescript, tryParsePatterns: undefined } as unknown as typeof ts;
+    const lacking = { ...typescript, tryParsePatterns: undefined } as unknown as VendoredTypeScript;
     expect(missingResolveInternal(lacking)).toBe('tryParsePatterns');
     expect(() => tsFacadeOver(lacking)).toThrow(/tryParsePatterns/);
   });

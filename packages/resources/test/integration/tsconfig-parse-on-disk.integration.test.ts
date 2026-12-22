@@ -30,7 +30,8 @@ import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 let typescript: typeof ts;
 
 beforeAll(async () => {
-  typescript = await loadVendoredTypeScript();
+  // The whole module: this compares against TypeScript's own reads of a real tree.
+  typescript = await loadVendoredTypeScript() as typeof ts;
 });
 
 /** Fixtures the job and TypeScript on disk must answer alike: path to file text, and the config parsed. */
