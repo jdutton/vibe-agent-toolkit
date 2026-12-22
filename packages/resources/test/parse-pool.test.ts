@@ -37,7 +37,11 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import {
   __resetWorkCountersForTest,
   __throwOnForbiddenWorkCountForTest,
+  __timeIoForTest,
+  __workerIoTimedForTest,
+  EMPTY_WORKER_IO,
   removeScratchDir,
+  workerIoText,
 } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -459,14 +463,14 @@ describe('ParsePool.parse', () => {
 });
 
 /** What a seeded worker entry posts once its module has loaded, as the real worker does. */
-const READY_LINE = 'parentPort.postMessage({ io: {}, ready: true, collector: true });';
+const READY_LINE = `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, ready: true, collector: true });`;
 
 /**
  * A seeded thread killed by the document it holds: its parser has loaded for `request` (said so,
  * as the real worker does before it parses), and the thread exits. One that exits before saying so
  * died before any parser ran over the document, which is never the document's death.
  */
-const DIES_PARSING = 'parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind }); process.exit(3);';
+const DIES_PARSING = `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); process.exit(3);`;
 
 /** The built worker, which a seeded entry can import to answer real parses. */
 const BUILT_WORKER = pathToFileURL(safePath.resolve(import.meta.dirname, '..', 'dist', 'parse-worker.js')).href;
@@ -518,7 +522,7 @@ function failingWith(failure: string): string {
     READY_LINE,
     "parentPort.on('message', (request) => {",
     "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-    `  parentPort.postMessage({ io: {}, id: request.id, failure: ${failure} });`,
+    `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: ${failure} });`,
     '});',
   ].join('\n');
 }
@@ -529,7 +533,7 @@ const ECHOES_COUNT_POLICY = [
   READY_LINE,
   "parentPort.on('message', (request) => {",
   "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-  '  parentPort.postMessage({ io: {}, id: request.id, failure: { message: String(workerData.forbiddenCount) } });',
+  `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { message: String(workerData.forbiddenCount) } });`,
   '});',
 ].join('\n');
 
@@ -567,31 +571,33 @@ describe('a parse thread counts no work', () => {
 });
 
 describe('a parse thread hands back its io', () => {
-  it('fails the job with a TypeError when a reply carries no io tally', async () => {
-    // The ready carries none; the answer does, so a pool that accepted the ready settles the job.
+  it.each([
+    ['no io', '{ ready: true, collector: true }'],
+    ['its counts and no time', '{ io: { counts: {} }, ready: true, collector: true }'],
+  ])('fails the job with a TypeError when a reply carries %s', async (_what, ready) => {
+    // The ready is short of it; the answer is not, so a pool that accepted the ready settles the job.
     await seedWorkerEntry([
       "import { parentPort } from 'node:worker_threads';",
-      'const ready = { ready: true, collector: true };',
-      'parentPort.postMessage(ready);',
+      `parentPort.postMessage(${ready});`,
       "parentPort.on('message', (request) => {",
       "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      "  parentPort.postMessage({ io: {}, id: request.id, failure: { name: 'Error', message: 'accepted' } });",
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'accepted' } });`,
       '});',
     ].join('\n'));
 
     const outcome = await outcomeOf(trackedPool(1), '# a\n');
 
     expect(outcome).toBeInstanceOf(TypeError);
-    expect((outcome as Error).message).toMatch(/io tally must be an object/);
+    expect((outcome as Error).message).toMatch(/must carry its counts and its time/);
   });
 
   it('adds every reply\'s tally to the parent\'s io counters', async () => {
     await seedWorkerEntry([
       "import { parentPort } from 'node:worker_threads';",
-      "parentPort.postMessage({ io: { 'io.fs.reads': 2 }, ready: true, collector: true });",
+      `parentPort.postMessage({ io: ${workerIoText({ 'io.fs.reads': 2 })}, ready: true, collector: true });`,
       "parentPort.on('message', (request) => {",
       "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      "  parentPort.postMessage({ io: { 'io.fs.reads': 3 }, id: request.id, failure: { name: 'Error', message: 'answered' } });",
+      `  parentPort.postMessage({ io: ${workerIoText({ 'io.fs.reads': 3 })}, id: request.id, failure: { name: 'Error', message: 'answered' } });`,
       '});',
     ].join('\n'));
     const before = readWorkCounters()['io.fs.reads'];
@@ -601,10 +607,12 @@ describe('a parse thread hands back its io', () => {
     expect(readWorkCounters()['io.fs.reads'] - before).toBe(5);
   });
 
-  it('counts a real thread\'s cache write in the parent, the thread told to throw on a count', async () => {
+  it('counts and times a real thread\'s cache write in the parent, the thread told to throw on a count', async () => {
     // The thread defers its io to a tally rather than counting it, so the throw policy that fails
     // any count there does not fail this write; the tally reaches the parent with the answer.
     __throwOnForbiddenWorkCountForTest();
+    // The pool tells the thread it starts whether to time its io, so this comes before the pool.
+    __timeIoForTest();
     onTestFinished(() => {
       __resetWorkCountersForTest();
     });
@@ -626,6 +634,8 @@ describe('a parse thread hands back its io', () => {
     expect(after['io.fs.rename'] - before['io.fs.rename'], 'the entry renamed into the cache').toBe(1);
     expect(after['io.fs.writes'] - before['io.fs.writes'], 'the temp file\'s write, uncounted (raw node:fs)').toBe(0);
     expect(after['io.fs.writtenBytes'] - before['io.fs.writtenBytes'], 'its bytes, uncounted').toBe(0);
+    const renames = __workerIoTimedForTest().filter(({ op }) => op === 'io.fs.rename');
+    expect(renames, 'the rename, timed by the thread that waited for it').toEqual([expect.objectContaining({ mode: 'async', calls: 1 })]);
   });
 });
 
@@ -795,7 +805,7 @@ describe('a broken install is loud', () => {
       'const on = parentPort.on.bind(parentPort);',
       "parentPort.on = (event, listener) => on(event, event === 'message' ? (request) => {",
       "  if (!request?.content?.startsWith?.('# SLOW')) return listener(request);",
-      '  parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind });',
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
       "  writeFileSync(new URL(`./${request.content.trim().replace('# ', '').replace(' ', '-')}`, import.meta.url), '');",
       '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
       '} : listener);',
@@ -902,7 +912,7 @@ describe('a thread that dies holding a row-set job', () => {
     await seedWorkerEntry([
       "import { parentPort } from 'node:worker_threads';",
       READY_LINE,
-      "parentPort.on('message', (request) => { parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.type }); process.exit(3); });",
+      `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.type }); process.exit(3); });`,
     ].join('\n'));
 
     expect(isParseWorkerDiedError(await settled(job(trackedPool(1))))).toBe(true);
@@ -976,7 +986,7 @@ describe('a parent late to its own deadline', () => {
       `  ${READY_LINE}`,
       "  parentPort.on('message', (request) => {",
       "    if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      "    parentPort.postMessage({ io: {}, id: request.id, failure: { name: 'Error', message: 'seeded answer' } });",
+      `    parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded answer' } });`,
       '  });',
       '} else {',
       `  ${READY_LINE}`,
@@ -1054,7 +1064,7 @@ describe('a thread V8 stops at its own heap ceiling', () => {
       "import { parentPort } from 'node:worker_threads';",
       READY_LINE,
       "const die = new URL('./die', import.meta.url);",
-      "parentPort.on('message', (request) => { parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind }); const poll = setInterval(() => { if (!existsSync(die)) return; clearInterval(poll); const error = new Error('out of memory'); error.code = 'ERR_WORKER_OUT_OF_MEMORY'; throw error; }, 5); });",
+      `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); const poll = setInterval(() => { if (!existsSync(die)) return; clearInterval(poll); const error = new Error('out of memory'); error.code = 'ERR_WORKER_OUT_OF_MEMORY'; throw error; }, 5); });`,
     ].join('\n'));
     let landed: HeapBounds | undefined;
     const sample = Worker.prototype.getHeapStatistics;
@@ -1212,7 +1222,7 @@ async function heapRefusalUnder(
   await seedWorkerEntry([
     "import { parentPort } from 'node:worker_threads';",
     READY_LINE,
-    "parentPort.on('message', (request) => { parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind }); });",
+    `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); });`,
   ].join('\n'));
   const heap = scriptedHeap(script, ceiling);
   try {
@@ -1777,8 +1787,8 @@ describe('the pool\'s bookkeeping is never a verdict', () => {
       READY_LINE,
       "parentPort.on('message', (request) => {",
       "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      '  parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind });',
-      '  parentPort.postMessage({ io: {}, id: request.id + 1000, facts: { links: [], headings: [], estimatedTokenCount: 0 } });',
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id + 1000, facts: { links: [], headings: [], estimatedTokenCount: 0 } });`,
       '  setTimeout(() => process.exit(3), 20);',
       '});',
     ].join('\n'));
@@ -1815,7 +1825,7 @@ describe('the pool\'s bookkeeping is never a verdict', () => {
     // stopped thread's exit, held here, is all its shutdown still has to wait for.
     vi.useFakeTimers(TEST_CLOCK);
     const entry = await seedWorkerEntry(intercepting(contentStartsWith('# SLOW'), [
-      'parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind });',
+      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
       "process.getBuiltinModule('node:fs').writeFileSync(new URL('./slow', import.meta.url), '');",
       'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
     ]));
@@ -2095,7 +2105,7 @@ describe('the clocks and the breaker', () => {
     // its heap check first: the load hangs, never the check, whose loss is no load stop.
     vi.useFakeTimers(TEST_CLOCK);
     const entry = await seedWorkerEntry(intercepting("request?.kind === 'html'", [
-      'if (request.settleHeap) parentPort.postMessage({ io: {}, id: request.id, reuseCheck: { usedBytes: 0, collectMs: null, checkMs: 0, retire: false } });',
+      `if (request.settleHeap) parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, reuseCheck: { usedBytes: 0, collectMs: null, checkMs: 0, retire: false } });`,
       "process.getBuiltinModule('node:fs').writeFileSync(new URL('./html', import.meta.url), '');",
     ]));
     const htmlMarker = safePath.join(safePath.resolve(entry, '..'), 'html');
@@ -2177,10 +2187,10 @@ describe('the clocks and the breaker', () => {
     const entry = await seedWorkerEntry(intercepting("request?.kind === 'html'", [
       // The thread that answered the failure is reused for the next document: it checks its heap and
       // keeps itself first, as the real worker does, so its stop is a parser load that hangs.
-      "if (request.settleHeap) parentPort.postMessage({ io: {}, id: request.id, reuseCheck: { usedBytes: 0, collectMs: null, checkMs: 0, retire: false } });",
+      `if (request.settleHeap) parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, reuseCheck: { usedBytes: 0, collectMs: null, checkMs: 0, retire: false } });`,
       "const fs = process.getBuiltinModule('node:fs');",
       "const fail = new URL('./fail', import.meta.url);",
-      "if (fs.existsSync(fail)) { fs.rmSync(fail); parentPort.postMessage({ io: {}, id: request.id, failure: { name: 'Error', message: 'seeded parser load failure' } }); return; }",
+      `if (fs.existsSync(fail)) { fs.rmSync(fail); parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, failure: { name: 'Error', message: 'seeded parser load failure' } }); return; }`,
       "fs.writeFileSync(new URL('./html', import.meta.url), '');",
     ]));
     const marker = (name: string): string => safePath.join(safePath.resolve(entry, '..'), name);
@@ -2289,7 +2299,7 @@ describe('a thread that dies uncontrolled', () => {
     // thread has always loaded before it throws, however slowly its module loaded.
     await seedWorkerEntry([
       "process.on('exit', () => { const until = Date.now() + 400; while (Date.now() < until); });",
-      intercepting(contentStartsWith('# DIE'), ['parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind });', "throw new Error('seeded death');"]),
+      intercepting(contentStartsWith('# DIE'), [`parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`, "throw new Error('seeded death');"]),
     ].join('\n'));
     const pool = trackedPool(1);
 
@@ -2812,7 +2822,7 @@ describe('a parked thread', () => {
     const entry = await seedWorkerEntry([
       "import { writeFileSync } from 'node:fs';",
       intercepting(contentStartsWith('# SLOW'), [
-        'parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind });',
+        `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
         "writeFileSync(new URL('./slow', import.meta.url), '');",
         'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
       ]),
@@ -2869,7 +2879,7 @@ describe('a parked thread', () => {
     // `DIE` loads a parser the parked thread never had, says so, then kills the thread: the
     // document's doing, on a thread proven alive after adoption, so nothing runs it again.
     await seedWorkerEntry(intercepting(contentStartsWith('<p>DIE'), [
-      "parentPort.postMessage({ io: {}, id: request.id, parserLoaded: 'html' });",
+      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: 'html' });`,
       'setTimeout(() => process.exit(3), 200);',
     ]));
     await parkOne({ size: 1 });
@@ -3005,7 +3015,7 @@ describe('a parked thread', () => {
     const entry = await seedWorkerEntry([
       "import { writeFileSync } from 'node:fs';",
       intercepting(`${contentStartsWith('# SLOW')} || ${contentStartsWith('<p>DIE')}`, [
-        "if (request.content.startsWith('<p>DIE')) { parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind }); setTimeout(() => process.exit(3), 100); return; }",
+        `if (request.content.startsWith('<p>DIE')) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); setTimeout(() => process.exit(3), 100); return; }`,
         'const post = parentPort.postMessage.bind(parentPort);',
         'parentPort.postMessage = (message) => {',
         '  post(message);',

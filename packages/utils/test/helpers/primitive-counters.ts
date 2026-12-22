@@ -14,17 +14,19 @@
  * nothing, or what it stands for. There is no default reading.
  */
 
-import type { IoPlace, IoPlaceCounter } from '../../src/io/place/classify.js';
-import type { IoOpCounter } from '../../src/io/place/primitives.js';
+import type { IoPlace } from '../../src/io/place/classify.js';
 import type { SpawnPlace } from '../../src/io/process/primitives.js';
 import type { IoCounter } from '../../src/work-counters.js';
+
+/** The counters that count an operation or its bytes, as opposed to the place it touched or its intent. */
+type IoOpCounter = Exclude<IoCounter, `io.place.${string}`>;
 
 /**
  * Where an operation's place is counted: a fixed counter (git by construction, a root's own
  * realpath, VAT's state roots), or `'classified'`, the place counter the classifier answers for
  * the path acted on (one of {@link CLASSIFIED_PLACE_COUNTERS}).
  */
-export type PrimitivePlace = IoPlaceCounter | 'classified';
+export type PrimitivePlace = `io.place.${IoPlace | 'unclassified'}` | 'classified';
 
 /** Why an export counts nothing. */
 export type CountsNothingBecause =
@@ -79,7 +81,7 @@ export type PrimitiveCounting =
    * equal theirs, and each counts as its ordinary call does.
    */
   | { readonly kind: 'purposeVariants' }
-  /** A place half the primitives call (`perform`, `performLookup` on a found path): the op counter it is handed and the classified place. */
+  /** A place half the primitives call (`performSync`, `performLookup` on a found path): the op counter it is handed and the classified place. */
   | { readonly kind: 'placeHalf' };
 
 /** The places the classifier answers for a path: never `git` or `network`, which are set by construction. */
@@ -92,7 +94,7 @@ export const CLASSIFIED_PLACE_COUNTERS = [
   'io.place.unclassified',
 ] as const satisfies readonly `io.place.${Exclude<IoPlace, 'git' | 'network'> | 'unclassified'}`[];
 
-/** The intent counters a classified operation outside the root may move (`perform`'s notes). */
+/** The intent counters a classified operation outside the root may move (the place half's notes). */
 export const IO_INTENT_COUNTERS = ['io.place.unintended', 'io.place.purposeMismatch'] as const satisfies readonly IoCounter[];
 
 /** The io counters no primitive moves yet: the network ships in PR2. */
@@ -202,7 +204,11 @@ export const PRIMITIVE_COUNTERS = {
     stripGitEnv: PURE,
   },
   place: {
-    perform: { kind: 'placeHalf' },
+    performSync: { kind: 'placeHalf' },
+    performAsync: { kind: 'placeHalf' },
+    performSteps: { kind: 'placeHalf' },
+    performLater: { kind: 'placeHalf' },
+    performAtGit: SPAWN_AT_GIT,
     // A lookup that found a path; its miss (host, or unclassified) is pinned in each lookup's own test.
     performLookup: { kind: 'placeHalf' },
     // Only moves where the call it wraps is classified; it counts nothing of its own.

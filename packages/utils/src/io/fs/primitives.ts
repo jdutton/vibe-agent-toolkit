@@ -4,8 +4,9 @@
  * a change of its import specifier; the narrow lint rules read an import of this module as the
  * node module it wraps (`fs-binding-scan.cjs`), so a caller is judged exactly as before.
  *
- * Every primitive calls `perform` (`io/place/primitives.ts`) BEFORE its node function: the
- * operation's counter and its place's counter each move once, whether the call succeeds or throws.
+ * Every primitive hands its node call to a `perform` form (`io/place/primitives.ts`), which counts it
+ * first and times it: the operation's counter and its place's counter each move once, whether the
+ * call succeeds or throws.
  * A read or write also counts the bytes it actually moved (`io.fs.readBytes`, `io.fs.writtenBytes`).
  *
  * Every node member is looked up AT CALL TIME on the default `node:fs` object (`nodeFs.lstatSync`,
@@ -22,16 +23,16 @@
  *
  * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName} and {@link currentDirectory}
  * read process state, as the environment does; a later primitive acting on a path built from them is
- * classified. Closing a file is not counted: it moves no bytes and touches no new place.
+ * classified. Closing a file is not counted, so not timed: it moves no bytes and touches no new place.
  */
 
-import { AsyncLocalStorage } from 'node:async_hooks';
 import nodeFs, { type BigIntStats, type Dirent, type MakeDirectoryOptions, type RmOptions, type Stats } from 'node:fs';
 import nodeOs from 'node:os';
 
 import { refuseSpecialFile } from '../../special-file.js';
 import { countIo } from '../../work-counters.js';
-import { type IoOpCounter, perform } from '../place/primitives.js';
+import type { IoOperation } from '../place/io-timing.js';
+import { performAsync, performLater, performSteps, performSync } from '../place/primitives.js';
 import type { IoPurpose } from '../place/purposes.js';
 
 /** Each operation's counter, named once. */
@@ -50,7 +51,7 @@ const OP = {
   rename: 'io.fs.rename',
   symlink: 'io.fs.symlink',
   chmod: 'io.fs.chmod',
-} as const satisfies Readonly<Record<string, IoOpCounter>>;
+} as const satisfies Readonly<Record<string, IoOperation>>;
 
 /** The purpose an operation was called with: `null` for an ordinary call. */
 type CalledWith = IoPurpose | null;
@@ -113,23 +114,19 @@ export interface PlainStat {
 }
 
 const lstatSyncAs = <const O extends StatOptions = PlainStat>(purpose: CalledWith, path: string, options?: O): StatsFor<O> => {
-  perform('lstatSync', OP.lstat, path, purpose);
-  return nodeFs.lstatSync(path, options) as StatsFor<O>;
+  return performSync('lstatSync', OP.lstat, path, purpose, () => nodeFs.lstatSync(path, options)) as StatsFor<O>;
 };
 
 const statSyncAs = <const O extends StatOptions = PlainStat>(purpose: CalledWith, path: string, options?: O): StatsFor<O> => {
-  perform('statSync', OP.stat, path, purpose);
-  return nodeFs.statSync(path, options) as StatsFor<O>;
+  return performSync('statSync', OP.stat, path, purpose, () => nodeFs.statSync(path, options)) as StatsFor<O>;
 };
 
 const lstatAs = async (purpose: CalledWith, path: string): Promise<Stats> => {
-  perform('lstat', OP.lstat, path, purpose);
-  return await nodeFs.promises.lstat(path);
+  return await performAsync('lstat', OP.lstat, path, purpose, () => nodeFs.promises.lstat(path));
 };
 
 const statAs = async (purpose: CalledWith, path: string): Promise<Stats> => {
-  perform('stat', OP.stat, path, purpose);
-  return await nodeFs.promises.stat(path);
+  return await performAsync('stat', OP.stat, path, purpose, () => nodeFs.promises.stat(path));
 };
 
 // ---- readdir, opendir -----------------------------------------------------------------------
@@ -148,75 +145,70 @@ export interface PlainList {
 }
 
 const readdirSyncAs = <const O extends ListOptions = PlainList>(purpose: CalledWith, path: string, options?: O): ListingFor<O> => {
-  perform('readdirSync', OP.readdir, path, purpose);
-  const listing = options?.withFileTypes === true ? nodeFs.readdirSync(path, { withFileTypes: true }) : nodeFs.readdirSync(path);
+  const listing = performSync<Dirent[] | string[]>('readdirSync', OP.readdir, path, purpose, () =>
+    options?.withFileTypes === true ? nodeFs.readdirSync(path, { withFileTypes: true }) : nodeFs.readdirSync(path),
+  );
   return listing as ListingFor<O>;
 };
 
 const readdirAs = async <const O extends ListOptions = PlainList>(purpose: CalledWith, path: string, options?: O): Promise<ListingFor<O>> => {
-  perform('readdir', OP.readdir, path, purpose);
-  const listing = options?.withFileTypes === true ? await nodeFs.promises.readdir(path, { withFileTypes: true }) : await nodeFs.promises.readdir(path);
+  const listing = await performAsync<Dirent[] | string[]>('readdir', OP.readdir, path, purpose, () =>
+    options?.withFileTypes === true ? nodeFs.promises.readdir(path, { withFileTypes: true }) : nodeFs.promises.readdir(path),
+  );
   return listing as ListingFor<O>;
 };
 
 /**
  * A directory's entry names, read one at a time (an opendir loop) so a caller may stop early; the
  * directory is closed when the iteration ends, however it ends. Counted once, as one listing, when
- * the iteration starts.
+ * the iteration starts, and timed without what the caller does between two names.
  */
 function* opendirNamesSyncAs(purpose: CalledWith, path: string): Generator<string, void, undefined> {
-  perform('opendirNamesSync', OP.readdir, path, purpose);
-  const opened = nodeFs.opendirSync(path);
+  const step = performSteps('opendirNamesSync', OP.readdir, path, purpose);
+  const opened = step(() => nodeFs.opendirSync(path));
+  const next = (): Dirent | null => step(() => opened.readSync());
   try {
-    for (let entry = opened.readSync(); entry !== null; entry = opened.readSync()) yield entry.name;
+    for (let entry = next(); entry !== null; entry = next()) yield entry.name;
   } finally {
-    opened.closeSync();
+    step(() => opened.closeSync());
   }
 }
 
 // ---- realpath, readlink, exists -------------------------------------------------------------
 
 const realpathSyncAs = (purpose: CalledWith, path: string): string => {
-  perform('realpathSync', OP.realpath, path, purpose);
-  return nodeFs.realpathSync(path);
+  return performSync('realpathSync', OP.realpath, path, purpose, () => nodeFs.realpathSync(path));
 };
 
 const realpathSyncNativeAs = (purpose: CalledWith, path: string): string => {
-  perform('realpathSync.native', OP.realpath, path, purpose);
-  return nodeFs.realpathSync.native(path);
+  return performSync('realpathSync.native', OP.realpath, path, purpose, () => nodeFs.realpathSync.native(path));
 };
 
 /** The JS walk (`fs.realpath`), as a promise: `fs.promises.realpath` is the native call. */
 const realpathAs = async (purpose: CalledWith, path: string): Promise<string> => {
-  perform('realpath', OP.realpath, path, purpose);
-  return await promised<string>((done) => nodeFs.realpath(path, done));
+  return await performAsync('realpath', OP.realpath, path, purpose, () => promised<string>((done) => nodeFs.realpath(path, done)));
 };
 
 const realpathNativeAs = async (purpose: CalledWith, path: string): Promise<string> => {
-  perform('realpath.native', OP.realpath, path, purpose);
-  return await promised<string>((done) => nodeFs.realpath.native(path, done));
+  return await performAsync('realpath.native', OP.realpath, path, purpose, () => promised<string>((done) => nodeFs.realpath.native(path, done)));
 };
 
 const readlinkSyncAs = (purpose: CalledWith, path: string): string => {
-  perform('readlinkSync', OP.readlink, path, purpose);
-  return nodeFs.readlinkSync(path);
+  return performSync('readlinkSync', OP.readlink, path, purpose, () => nodeFs.readlinkSync(path));
 };
 
 const readlinkAs = async (purpose: CalledWith, path: string): Promise<string> => {
-  perform('readlink', OP.readlink, path, purpose);
-  return await nodeFs.promises.readlink(path);
+  return await performAsync('readlink', OP.readlink, path, purpose, () => nodeFs.promises.readlink(path));
 };
 
 const existsSyncAs = (purpose: CalledWith, path: string): boolean => {
-  perform('existsSync', OP.access, path, purpose);
-  return nodeFs.existsSync(path);
+  return performSync('existsSync', OP.access, path, purpose, () => nodeFs.existsSync(path));
 };
 
 // ---- whole-file read and write --------------------------------------------------------------
 
 const readFileSyncAs = (purpose: CalledWith, path: string): Buffer => {
-  perform('readFileSync', OP.reads, path, purpose);
-  const bytes = nodeFs.readFileSync(path);
+  const bytes = performSync('readFileSync', OP.reads, path, purpose, () => nodeFs.readFileSync(path));
   countRead(bytes.byteLength);
   return bytes;
 };
@@ -230,60 +222,50 @@ export interface WriteOptions {
 }
 
 const writeFileSyncAs = (purpose: CalledWith, path: string, data: string | Uint8Array, options?: WriteOptions): void => {
-  perform('writeFileSync', OP.writes, path, purpose);
-  nodeFs.writeFileSync(path, data, options);
+  performSync('writeFileSync', OP.writes, path, purpose, () => nodeFs.writeFileSync(path, data, options));
   countWritten(byteLengthOf(data, options?.encoding));
 };
 
 const writeFileAs = async (purpose: CalledWith, path: string, data: string | Uint8Array, options?: WriteOptions): Promise<void> => {
-  perform('writeFile', OP.writes, path, purpose);
-  await nodeFs.promises.writeFile(path, data, options);
+  await performAsync('writeFile', OP.writes, path, purpose, () => nodeFs.promises.writeFile(path, data, options));
   countWritten(byteLengthOf(data, options?.encoding));
 };
 
 // ---- create, remove, rename, link, mode -----------------------------------------------------
 
 const mkdirSyncAs = (purpose: CalledWith, path: string, options?: MakeDirectoryOptions): string | undefined => {
-  perform('mkdirSync', OP.mkdir, path, purpose);
-  return nodeFs.mkdirSync(path, options);
+  return performSync('mkdirSync', OP.mkdir, path, purpose, () => nodeFs.mkdirSync(path, options));
 };
 
 const mkdirAs = async (purpose: CalledWith, path: string, options?: MakeDirectoryOptions): Promise<string | undefined> => {
-  perform('mkdir', OP.mkdir, path, purpose);
-  return await nodeFs.promises.mkdir(path, options);
+  return await performAsync('mkdir', OP.mkdir, path, purpose, () => nodeFs.promises.mkdir(path, options));
 };
 
 /** A new directory named `prefix` plus six random characters, classified by its prefix. */
 const mkdtempAs = async (purpose: CalledWith, prefix: string): Promise<string> => {
-  perform('mkdtemp', OP.mkdir, prefix, purpose);
-  return await nodeFs.promises.mkdtemp(prefix);
+  return await performAsync('mkdtemp', OP.mkdir, prefix, purpose, () => nodeFs.promises.mkdtemp(prefix));
 };
 
 /** One remove per call: a recursive remove is the library's edge, counted once. */
 const rmSyncAs = (purpose: CalledWith, path: string, options?: RmOptions): void => {
-  perform('rmSync', OP.remove, path, purpose);
-  nodeFs.rmSync(path, options);
+  performSync('rmSync', OP.remove, path, purpose, () => nodeFs.rmSync(path, options));
 };
 
 const rmAs = async (purpose: CalledWith, path: string, options?: RmOptions): Promise<void> => {
-  perform('rm', OP.remove, path, purpose);
-  await nodeFs.promises.rm(path, options);
+  await performAsync('rm', OP.remove, path, purpose, () => nodeFs.promises.rm(path, options));
 };
 
 const rmdirAs = async (purpose: CalledWith, path: string): Promise<void> => {
-  perform('rmdir', OP.remove, path, purpose);
-  await nodeFs.promises.rmdir(path);
+  await performAsync('rmdir', OP.remove, path, purpose, () => nodeFs.promises.rmdir(path));
 };
 
 const unlinkAs = async (purpose: CalledWith, path: string): Promise<void> => {
-  perform('unlink', OP.remove, path, purpose);
-  await nodeFs.promises.unlink(path);
+  await performAsync('unlink', OP.remove, path, purpose, () => nodeFs.promises.unlink(path));
 };
 
 /** Classified by the path written: the destination. */
 const renameAs = async (purpose: CalledWith, from: string, to: string): Promise<void> => {
-  perform('rename', OP.rename, to, purpose);
-  await nodeFs.promises.rename(from, to);
+  await performAsync('rename', OP.rename, to, purpose, () => nodeFs.promises.rename(from, to));
 };
 
 /**
@@ -294,37 +276,18 @@ export type SymlinkType = 'file' | 'dir' | 'junction';
 
 /** Classified by the path written: the link. */
 const symlinkSyncAs = (purpose: CalledWith, target: string, path: string, type: SymlinkType): void => {
-  perform('symlinkSync', OP.symlink, path, purpose);
-  nodeFs.symlinkSync(target, path, type);
+  performSync('symlinkSync', OP.symlink, path, purpose, () => nodeFs.symlinkSync(target, path, type));
 };
 
 const symlinkAs = async (purpose: CalledWith, target: string, path: string, type: SymlinkType): Promise<void> => {
-  perform('symlink', OP.symlink, path, purpose);
-  await nodeFs.promises.symlink(target, path, type);
+  await performAsync('symlink', OP.symlink, path, purpose, () => nodeFs.promises.symlink(target, path, type));
 };
 
 const chmodAs = async (purpose: CalledWith, path: string, mode: number): Promise<void> => {
-  perform('chmod', OP.chmod, path, purpose);
-  await nodeFs.promises.chmod(path, mode);
+  await performAsync('chmod', OP.chmod, path, purpose, () => nodeFs.promises.chmod(path, mode));
 };
 
 // ---- open files -----------------------------------------------------------------------------
-
-/** Count one later operation of an open file. */
-type CountOpenFileOp = (op: IoOpCounter) => void;
-
-/**
- * How an open file counts its later operations: against the path it was opened by, classified
- * against the root it was opened under (the async context of the open), wherever the operation is
- * later asked from. A copy reads its source inside the frame of the destination it writes; the
- * source's reads are still the source's.
- */
-function openFileCounter(entryPoint: string, path: string, purpose: CalledWith): CountOpenFileOp {
-  const inOpenContext = AsyncLocalStorage.snapshot();
-  return (op) => {
-    inOpenContext(perform, entryPoint, op, path, purpose);
-  };
-}
 
 /**
  * An open file whose every operation is counted against the path it was opened by, and classified
@@ -344,26 +307,19 @@ export interface CountedFile {
 const OPEN_FILE = 'openFile';
 
 const openFileAs = async (purpose: CalledWith, path: string, flags: string | number, mode?: number): Promise<CountedFile> => {
-  perform(OPEN_FILE, OP.open, path, purpose);
-  const counted = openFileCounter(OPEN_FILE, path, purpose);
-  const handle = await nodeFs.promises.open(path, flags, mode);
+  const later = performLater(OPEN_FILE, path, purpose);
+  const handle = await performAsync(OPEN_FILE, OP.open, path, purpose, () => nodeFs.promises.open(path, flags, mode));
   return {
     async read(buffer, position) {
-      counted(OP.reads);
-      return countRead((await handle.read(buffer, 0, buffer.byteLength, position)).bytesRead);
+      return countRead((await later.async(OP.reads, () => handle.read(buffer, 0, buffer.byteLength, position))).bytesRead);
     },
     async write(bytes) {
-      counted(OP.writes);
-      await handle.writeFile(bytes);
+      await later.async(OP.writes, () => handle.writeFile(bytes));
       countWritten(byteLengthOf(bytes, undefined));
     },
-    async stat() {
-      counted(OP.stat);
-      return await handle.stat();
-    },
-    async chmod(newMode) {
-      counted(OP.chmod);
-      await handle.chmod(newMode);
+    stat: async () => await later.async(OP.stat, () => handle.stat()),
+    chmod: async (newMode) => {
+      await later.async(OP.chmod, () => handle.chmod(newMode));
     },
     close: () => handle.close(),
   };
@@ -515,22 +471,18 @@ const OPEN_FOR_READING_SYNC = 'openForReadingSync';
  * @throws an `EFTYPE` errno for a special file, and whatever `open` or `fstat` throws otherwise
  */
 const openForReadingAs = async (purpose: CalledWith, path: string): Promise<CountedReader> => {
-  perform(OPEN_FOR_READING, OP.open, path, purpose);
-  const handle = await nodeFs.promises.open(path, readWithoutBlocking());
+  const handle = await performAsync(OPEN_FOR_READING, OP.open, path, purpose, () => nodeFs.promises.open(path, readWithoutBlocking()));
   let stats: Stats;
   try {
-    perform(OPEN_FOR_READING, OP.stat, path, purpose);
-    stats = await handle.stat();
+    stats = await performAsync(OPEN_FOR_READING, OP.stat, path, purpose, () => handle.stat());
     refuseSpecialFile(stats, path);
   } catch (error: unknown) {
     await handle.close();
     throw error;
   }
-  const counted = openFileCounter(OPEN_FOR_READING, path, purpose);
-  const read: CountedReader['read'] = async (buffer, position) => {
-    counted(OP.reads);
-    return countRead((await handle.read(buffer, 0, buffer.byteLength, position)).bytesRead);
-  };
+  const later = performLater(OPEN_FOR_READING, path, purpose);
+  const read: CountedReader['read'] = async (buffer, position) =>
+    countRead((await later.async(OP.reads, () => handle.read(buffer, 0, buffer.byteLength, position))).bytesRead);
   return {
     read,
     size: stats.size,
@@ -543,22 +495,18 @@ const openForReadingAs = async (purpose: CalledWith, path: string): Promise<Coun
 
 /** {@link openForReadingAs}, synchronously. */
 const openForReadingSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
-  perform(OPEN_FOR_READING_SYNC, OP.open, path, purpose);
-  const fd = nodeFs.openSync(path, readWithoutBlocking());
+  const fd = performSync(OPEN_FOR_READING_SYNC, OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking()));
   let stats: Stats;
   try {
-    perform(OPEN_FOR_READING_SYNC, OP.stat, path, purpose);
-    stats = nodeFs.fstatSync(fd);
+    stats = performSync(OPEN_FOR_READING_SYNC, OP.stat, path, purpose, () => nodeFs.fstatSync(fd));
     refuseSpecialFile(stats, path);
   } catch (error: unknown) {
     nodeFs.closeSync(fd);
     throw error;
   }
-  const counted = openFileCounter(OPEN_FOR_READING_SYNC, path, purpose);
-  const read: CountedReaderSync['read'] = (buffer, position) => {
-    counted(OP.reads);
-    return countRead(nodeFs.readSync(fd, buffer, 0, buffer.byteLength, position));
-  };
+  const later = performLater(OPEN_FOR_READING_SYNC, path, purpose);
+  const read: CountedReaderSync['read'] = (buffer, position) =>
+    countRead(later.sync(OP.reads, () => nodeFs.readSync(fd, buffer, 0, buffer.byteLength, position)));
   return {
     read,
     size: stats.size,

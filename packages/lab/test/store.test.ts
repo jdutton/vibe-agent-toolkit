@@ -32,6 +32,14 @@ describe('reportFileName', () => {
     expect(reportFileName(report())).not.toBe(reportFileName(report({ facet: 'io' })));
   });
 
+  it('separates a warm run from a cold run of the same commands, and says which is which', () => {
+    const ran = (cache: string): string => reportFileName(report({ body: { commands: [{ cache }, { cache }] } }));
+    expect(ran('warm')).toMatch(/__warm\.json$/);
+    expect(ran('cold')).toMatch(/__cold\.json$/);
+    // A body that states no mode is named without one.
+    expect(reportFileName(report())).not.toMatch(/warm|cold/);
+  });
+
   it('separates reports that differ only by subject', () => {
     const other = reportAt({ subject: { id: 'other-skills', source: 'https://example/o.git' } });
     expect(reportFileName(report())).not.toBe(reportFileName(other));

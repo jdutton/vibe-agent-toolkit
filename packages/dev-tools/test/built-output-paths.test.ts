@@ -11,7 +11,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { locate, Module, nameOnlyProgram, PathEvaluator } from '../src/built-output-paths.js';
+import { locate, PathEvaluator, ScanIndex } from '../src/built-output-paths.js';
 
 import { cleanupTestTempDir, createTestTempDir } from './test-helpers.js';
 
@@ -40,12 +40,13 @@ describe('PathEvaluator on a deep helper chain', () => {
   it(`evaluates each of ${DEPTH.toString()} levels once, and still resolves the path`, () => {
     const path = safePath.join(root, REL);
     writeFileSync(path, chainSource(DEPTH));
-    const program = nameOnlyProgram([path]);
-    const file = program.getSourceFile(path);
-    if (file === undefined) throw new Error('the fixture did not parse');
-    const module = new Module(file, REL, program.getTypeChecker());
-    const evaluator = new PathEvaluator(root, new Set([REL]), new Map(), new Map([[REL, module]]));
-    const statement = file.statements.at(-1);
+    const only = new Set([REL]);
+    const index = new ScanIndex(only, only);
+    const evaluator = new PathEvaluator(root, new Map(), index);
+    const module = evaluator.moduleOf(REL);
+    if (module === undefined) throw new Error('the fixture did not parse');
+    index.add(module);
+    const statement = module.file.statements.at(-1);
     const declaration = statement !== undefined && ts.isVariableStatement(statement) ? statement.declarationList.declarations[0] : undefined;
     if (declaration?.initializer === undefined) throw new Error('the fixture has no OUT');
 

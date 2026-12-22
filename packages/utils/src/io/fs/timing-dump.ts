@@ -39,7 +39,7 @@
  *    per-process ratio read one dump at a time. The `crawl` facet keeps one
  *    record per dump and publishes no total for exactly this reason; `parse`
  *    still sums, which is a known review finding annotated at
- *    `facets/parse/dump.ts`. This list is where both seams learn what makes a
+ *    `harness/parse-dump.ts`. This list is where both seams learn what makes a
  *    dump trustworthy, so the hazard belongs here rather than only beside the
  *    consumer that already fixed it.
  *

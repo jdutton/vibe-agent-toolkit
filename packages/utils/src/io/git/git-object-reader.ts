@@ -33,6 +33,7 @@ import { type BatchCheckFrame, type BatchFrame, frameBatchCheckRecord, frameBatc
 import { shownName } from '../../shown-text.js';
 import { decodeTextContent } from '../../text-content.js';
 import { countWork } from '../../work-counters.js';
+import { GIT_OBJECT_REQUEST, ioTimer } from '../place/io-timing.js';
 
 import { OBJECT_READ_ENV, runGit, scrubbedGitEnv } from './git-run.js';
 import { spawnGitObjectReader } from './primitives.js';
@@ -371,12 +372,14 @@ class ReaderSet implements GitObjectReaders {
 
   async read(repositoryRoot: string, oid: string): Promise<Uint8Array> {
     assertObjectName(oid);
-    return await this.readerFor(repositoryRoot, 'contents').read(oid);
+    const reader = this.readerFor(repositoryRoot, 'contents');
+    return await ioTimer.async(GIT_OBJECT_REQUEST, 'git', () => reader.read(oid));
   }
 
   async size(repositoryRoot: string, oid: string): Promise<number> {
     assertObjectName(oid);
-    return await this.readerFor(repositoryRoot, 'info').size(oid);
+    const reader = this.readerFor(repositoryRoot, 'info');
+    return await ioTimer.async(GIT_OBJECT_REQUEST, 'git', () => reader.size(oid));
   }
 
   async close(): Promise<void> {

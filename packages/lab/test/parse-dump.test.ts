@@ -52,18 +52,21 @@ import {
   type MergedParseKind,
   type TierPassStats,
   mergeParseDumps,
+  readParseDumps,
+  sameParseWork,
+} from '../src/facets/parse/dump.js';
+import { ParseBodySchema } from '../src/facets/parse/types.js';
+import {
   PARSE_TIMING_DIR_ENV,
-  ParseDumpSchema,
   type ParseDump,
   type ParseDumpKind,
   type ParseDumpPass,
   type ParseDumpProcess,
+  ParseDumpSchema,
+  type ParseJobOutputStats,
   type ParseThreadDump,
   parseTotalName,
-  readParseDumps,
-  sameParseWork,
-} from '../src/facets/parse/dump.js';
-import { ParseBodySchema, type ParseJobOutputStats } from '../src/facets/parse/types.js';
+} from '../src/harness/parse-dump.js';
 
 import { writeDumpDir } from './dump-fixtures.js';
 import { parseBody, parseCommand } from './parse-fixtures.js';

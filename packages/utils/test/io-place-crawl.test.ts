@@ -8,13 +8,13 @@ import { writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { __resetWorkCountersForTest } from '../src/exit-dumps.js';
 import { crawlDirectorySync } from '../src/io/fs/file-crawler.js';
 import { fileContentHash } from '../src/io/fs/file-hash.js';
 import { readDecodableBytes, readTextContent, readTextContentSync } from '../src/io/fs/text-file.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath } from '../src/path-core.js';
 import { hostileTreePerTest } from '../src/testing/hostile-tree.js';
-import { __resetWorkCountersForTest } from '../src/work-counter-dump.js';
 import { readIoIntent } from '../src/work-counters.js';
 
 import { type IoDelta, ioDeltaOf } from './helpers/io-delta.js';

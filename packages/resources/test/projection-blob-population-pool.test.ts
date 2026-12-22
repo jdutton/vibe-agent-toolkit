@@ -32,7 +32,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { expectAbsenceCause } from '@vibe-agent-toolkit/utils/testing';
+import { EMPTY_WORKER_IO, expectAbsenceCause } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { orderContentKeys } from '../src/content-key.js';
@@ -465,7 +465,7 @@ async function dyingEntry(dies: string): Promise<string> {
       `await import(${JSON.stringify(realWorker)});`,
       // The parser has loaded for the job (said so, as the real worker does before it parses) when the
       // thread dies: the document's death. One that dies before saying so never is.
-      `parentPort.on('message', (request) => { if (request?.type === 'parse' && (${dies})) { parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind }); throw Object.assign(new Error('died'), { code: '${CODE}' }); } });`,
+      `parentPort.on('message', (request) => { if (request?.type === 'parse' && (${dies})) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); throw Object.assign(new Error('died'), { code: '${CODE}' }); } });`,
     ].join('\n'),
     'utf-8',
   );

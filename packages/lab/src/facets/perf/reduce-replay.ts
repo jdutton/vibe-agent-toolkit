@@ -41,8 +41,7 @@ import { MEASURABLE_COMMANDS } from '../../harness/commands.js';
 import { readDumpFiles } from '../../harness/dumps.js';
 import { runCommand } from '../../harness/run.js';
 import { STDERR_EXCERPT_CHARS } from '../../harness/sequence.js';
-import { countOf, readWorkDumps } from '../work/dump.js';
-import type { WorkCounterReading } from '../work/types.js';
+import { countOf, readWorkDumps, type WorkCounterReading } from '../../harness/work-dump.js';
 
 import { type CommitReplayOptions, replayCommits, storeBytes, type DatabaseSyncClass } from './commit-replay.js';
 import { armGitOrRefuse, openScratchArm, type ScratchArm, type ScratchBuild } from './scratch-arm.js';

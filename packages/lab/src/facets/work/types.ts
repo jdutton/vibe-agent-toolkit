@@ -12,11 +12,12 @@
  * anywhere in this facet.
  */
 
-import { WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import type { WorkCounter } from '@vibe-agent-toolkit/utils';
 import { z } from 'zod';
 
 import { LoadReadingsSchema, measuredCommandShape } from '../../harness/schemas.js';
 import type { CacheMode, LoadReadings } from '../../harness/types.js';
+import { WorkCounterNameSchema, type WorkCounterReading } from '../../harness/work-dump.js';
 
 /** Stable name of this facet, as it appears in the envelope header. */
 export const WORK_FACET = 'work';
@@ -26,17 +27,6 @@ export const WORK_FACET = 'work';
  * discarded, and stability needs two compared repeats after it.
  */
 export const WORK_MIN_RUNS = 3;
-
-/**
- * A counter name this build reads — derived from the utils tuple, never a
- * hand-kept copy. A dump from a newer vat carrying a counter this build does
- * not know is therefore refused; run the lab from the newer side.
- *
- * ⚠️ Not when a counter was removed or renamed: a removed counter makes the
- * older lab the reader of a mixed pair, and a renamed one leaves no lab build
- * that reads dumps from both sides.
- */
-export const WorkCounterNameSchema = z.enum(WORK_COUNTER_NAMES);
 
 /**
  * Which counters a cache mode reports without comparing them exactly.
@@ -74,12 +64,6 @@ const REPORTED_ONLY: Readonly<Record<CacheMode, readonly WorkCounter[]>> = {
  */
 export function comparedExactly(counter: WorkCounter, cache: CacheMode): boolean {
   return !REPORTED_ONLY[cache].includes(counter);
-}
-
-/** One counter's count, summed across every process of the reported repeat. */
-export interface WorkCounterReading {
-  readonly name: WorkCounter;
-  readonly count: number;
 }
 
 /** The measured result for one command. */

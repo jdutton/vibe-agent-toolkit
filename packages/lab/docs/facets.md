@@ -195,6 +195,37 @@ sample to a cost bucket: the first rule in `src/facets/perf/profile-buckets.ts` 
 on the sample's stack takes it, unmatched samples are `other` with their frame named, and idle time
 is listed by the bucket that ran just before it.
 
+`perf breakdown <subject> --instrument <build>` says where one run's wall time went without a
+profiler. It takes every option `perf run` takes but `--cpu-prof-dir`, runs each command with vat's
+io timing (`VAT_IO_TIMING`) and parse timing (`VAT_PARSE_TIMING`) on, and reports the repeat with
+the median wall whole, one block per vat process:
+
+- **MAIN THREAD** rows are disjoint. Blocking io is self time per operation and place; parser passes,
+  startup (process start to the moment io timing began, once the entry point's modules had loaded)
+  and idle (the event loop had nothing to run) stand beside it. `UNATTRIBUTED` is the wall less all
+  of them. It is always printed and never clamped: below zero, something was counted twice. It holds
+  computing, garbage collection, SQLite, console output, modules loaded after startup, the blocking
+  part of an awaited pass (encoding a cache entry), and blocking calls made outside vat's io module.
+- **`io.process.spawns at git`** counts vat's calls, not processes. A tree snapshot goes through
+  `@vibe-validate/git` and is one call that starts four git processes, so a run with one snapshot
+  started three more processes than the row says. The time in the row is right.
+- **Idle** is explained by the WAITING rows only where vat recorded the wait. A call awaited outside its
+  io module is in no row and shows only as idle: the `vat` wrapper's wait for the CLI it starts, and
+  `validate`'s wait for its checks process. The line under idle is the least of it that no recorded wait
+  can explain, taking every recorded wait as if none overlapped, so the true figure can be higher.
+- **WAITING** rows are awaited operations. They overlap, so `in flight` (at least one open) and
+  `summed` are shown and neither is added to the wall. Both include the wait for a busy main thread,
+  so they are upper bounds on what the disk took.
+- **WORKER THREADS** rows are other threads' time. `worker-job` holds that thread's passes and io. What a
+  worker awaited is a row of its own, marked `(awaited)`, apart from the time it was blocked.
+
+A process with one of the two dumps and not the other is refused (the `vat` wrapper, which parses
+nothing, may have io times alone), and so is a parse pass the breakdown does not classify. The
+timings cost something themselves: the table estimates what the io clock pairs took (parse timing's
+own reads of the clock are not in that figure), and parse timing also stops threads being reused
+between pools. It explains a run; `perf ab` judges speed. Its report's facet is `perf-breakdown`,
+which has no comparator.
+
 Every shape uses the same coordinate header. The comparator knows which kind it is holding and
 diffs accordingly — multiset differences for findings, set differences for populations,
 distribution differences for numbers.
@@ -483,9 +514,12 @@ refusal cases were written, because a compare that reported nothing would satisf
 
 ## Room to split into sub-packages later
 
-Each facet lives in its own directory and depends only on the envelope core — never on another facet.
-That seam is deliberate: if the lab later splits into `lab-perf`, `lab-verdict` and friends, extraction
-is a move rather than a rewrite, and the envelope becomes the shared core they all depend on.
+Each facet lives in its own directory and depends only on the envelope and `src/harness/`: what two
+facets share, such as the reader of a dump, lives there. Two imports still cross
+(`test/facet-imports.test.ts` holds the list both ways): `memory` takes the sample statistics from
+`perf`, and `verdict`'s union reads `perf`'s arms report. That seam is deliberate: if the lab later
+splits into `lab-perf`, `lab-verdict` and friends, extraction is a move rather than a rewrite, and
+the envelope becomes the shared core they all depend on.
 
 Splitting before there is a reason to is not worth it. Keeping the seam clean so that splitting stays
 cheap costs nothing, so that is what this does.

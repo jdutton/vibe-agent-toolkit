@@ -14,7 +14,7 @@
   - On a cold cache, `parse.dispatched` and `parse.cache.hit` depend on timing: two files with one
     content key can be in flight at once, and both miss.
 - **`@vibe-agent-toolkit/utils`: `countWork`, `readWorkCounters`, `forbidWorkCounting`,
-  `forbiddenWorkCountPolicy`, `installWorkCounterDump`, `WORK_COUNTER_NAMES`,
+  `forbiddenWorkCountPolicy`, `installExitDumps`, `WORK_COUNTER_NAMES`,
   `WORK_COUNTER_ROLES`** and their types, for code that counts or reads the
   same counters; on `@vibe-agent-toolkit/utils/io`, `WORK_COUNTERS_ENV`. On `@vibe-agent-toolkit/utils/testing`: `__resetWorkCountersForTest`,
   `__readWorkCounterDumpForTest` and `__throwOnForbiddenWorkCountForTest`.

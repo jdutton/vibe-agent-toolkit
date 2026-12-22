@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { z } from 'zod';
 
 import type { Coordinate } from './envelope/coordinate.js';
 import {
@@ -20,6 +21,7 @@ import {
   type ReportEnvelope,
 } from './envelope/envelope.js';
 import { PRIVATE_DIRECTORY_MODE, writePrivateFile } from './harness/arm-dirs.js';
+import { measuredCommandShape } from './harness/schemas.js';
 
 /** How many characters of a commit or fingerprint appear in a filename. */
 const SHORT_ID_LENGTH = 8;
@@ -116,11 +118,26 @@ function buildTag(commit: string | null, closure: string): string {
   return commit === null ? `closure-${closure.slice(0, SHORT_ID_LENGTH)}` : commit.slice(0, SHORT_ID_LENGTH);
 }
 
+/** The part of a body the name reads, whatever else its facet put there: which cache state its rows ran under. */
+const RowsWithCacheSchema = z.object({ commands: z.array(z.object({ cache: measuredCommandShape.cache }).strip()) }).strip();
+
+/**
+ * The cache mode a report's rows ran under. A run has one mode, and it is no part of the
+ * coordinate, so without it a warm run overwrites the cold run of the same commands.
+ *
+ * @param body - The report's body
+ * @returns The mode, or nothing for a body whose rows state none
+ */
+function cacheModesOf(body: unknown): readonly string[] {
+  const read = RowsWithCacheSchema.safeParse(body);
+  return read.success ? [...new Set(read.data.commands.map(({ cache }) => cache))] : [];
+}
+
 /**
  * The filename a report is stored under.
  *
- * Encodes facet, subject, subject version and instrument — the whole coordinate
- * except what would make the name unreadable. Two reports that differ on any
+ * Encodes facet, subject, subject version, instrument and the cache mode its rows
+ * ran under — the whole coordinate except what would make the name unreadable. Two reports that differ on any
  * MODELLED axis therefore land on different filenames and cannot overwrite each
  * other.
  *
@@ -165,6 +182,7 @@ export function reportFileName(envelope: ReportEnvelope<unknown>): string {
       distinctSlug(envelope.coordinate.subject.id),
       slug(subjectVersionTag(envelope.coordinate)),
       instrumentTag(envelope),
+      ...cacheModesOf(envelope.body),
     ].join('__') + '.json'
   );
 }

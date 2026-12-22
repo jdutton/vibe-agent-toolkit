@@ -298,7 +298,14 @@ vat-lab perf arms ../subject --build base=dist:/path/to/base/packages/cli/dist -
   --arms-dir /tmp/lab-arms --out ./arms
 ```
 
-To see where a phase's time goes, capture V8 CPU profiles of every vat process and attribute their
+To see where a run's time goes, io and parsing side by side with what neither explains
+([how to read it](docs/facets.md)):
+
+```bash
+vat-lab perf breakdown ../subject --instrument dist:/path/to/cli/dist --command validate --cache warm
+```
+
+To split the unattributed part of that, capture V8 CPU profiles of every vat process and attribute their
 samples to cost buckets (rules and semantics: [`docs/facets.md`](docs/facets.md)). A profiled row is
 for attribution, never for a gate: profiling inflates wall.
 

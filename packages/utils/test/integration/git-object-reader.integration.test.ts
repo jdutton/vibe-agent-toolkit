@@ -6,7 +6,7 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { isVatError } from '../../src/errors/vat-error.js';
 import {
@@ -15,6 +15,7 @@ import {
   type GitObjectReaders,
   openGitObjectReaders,
 } from '../../src/io/git/git-object-reader.js';
+import { GIT_OBJECT_REQUEST, ioTimer } from '../../src/io/place/io-timing.js';
 import { safePath } from '../../src/path-core.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
 import { readWorkCounters } from '../../src/work-counters.js';
@@ -80,6 +81,21 @@ describe('openGitObjectReaders', () => {
     expect(read.value.value.map((bytes, index) => Buffer.from(bytes).equals(expected[index] ?? Buffer.alloc(1)))).toStrictEqual(expected.map(() => true));
     expect(read.count, 'one child for the repository').toBe(1);
     expect(read.value.count, 'one count per object read').toBe(oids.length + 1);
+  });
+
+  it("times each request, answered or refused, and never the child's lifetime", async () => {
+    const root = repository();
+    const oid = blobOf(root, 'a.md', Buffer.from('timed\n'));
+    ioTimer.start();
+    onTestFinished(() => {
+      ioTimer.reset();
+    });
+    await readers.read(root, oid);
+    await readers.size(root, oid);
+    await expect(readers.read(root, ABSENT_SHA1)).rejects.toThrow(GitObjectMissingError);
+    const { rows, inFlight } = ioTimer.read();
+    expect(rows.filter(({ mode }) => mode === 'async').map(({ op, place, calls }) => ({ op, place, calls }))).toEqual([{ op: GIT_OBJECT_REQUEST, place: 'git', calls: 3 }]);
+    expect(inFlight.filter(({ open }) => open > 0)).toEqual([]);
   });
 
   it('reads a SHA-256 repository\'s objects', async () => {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { __resetWorkCountersForTest } from '../src/exit-dumps.js';
 import {
   DirectorySpellingIndex,
   fillPathSpellings,
@@ -23,7 +24,6 @@ import { createSymlinkAsync, symlinkCapability } from '../src/io/fs/symlink.js';
 import { toForwardSlash } from '../src/path-core.js';
 import { PERMISSIONS_ENFORCED } from '../src/testing/platform-gates.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
-import { __resetWorkCountersForTest } from '../src/work-counter-dump.js';
 import { readWorkCounters } from '../src/work-counters.js';
 
 

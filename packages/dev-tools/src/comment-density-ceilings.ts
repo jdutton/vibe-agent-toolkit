@@ -25,7 +25,7 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   // 30.6 when the built-output path evaluator landed, and to 28.3 when the I/O boundary checks did.
   'dev-tools': 28.3,
   'discovery': 42.1,
-  'lab': 50.1,
+  'lab': 49.1,
   'projection-sqlite': 56.6,
   'rag': 48.9,
   'rag-lancedb': 47.3,
@@ -34,5 +34,5 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   // with no prose added, as for `dev-tools` above.
   'resources': 54.8,
   'schema': 42,
-  'utils': 53.3,
+  'utils': 52.2,
 };

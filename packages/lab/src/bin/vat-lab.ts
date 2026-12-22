@@ -40,6 +40,7 @@ import {
 } from '../facets/perf/arms-report-file.js';
 import { captureArms, type ExpectedExit, expectedExitRefusal, renderArmsReport, sequenceSteps } from '../facets/perf/arms.js';
 import { type Bar, judgeBars, parseBar, renderBars } from '../facets/perf/bars.js';
+import { captureBreakdown, renderBreakdown } from '../facets/perf/breakdown.js';
 import { capturePerf } from '../facets/perf/capture.js';
 import { comparePerf } from '../facets/perf/compare.js';
 import { type GapBar, isGapBarText, judgeGapBars, parseGapBar, renderGapBars } from '../facets/perf/gaps.js';
@@ -87,7 +88,6 @@ import {
 import type { Validated } from '../facets/verdict/yaml-file.js';
 import { captureWork } from '../facets/work/capture.js';
 import { compareWork, workStabilityCaveat } from '../facets/work/compare.js';
-import { countOf } from '../facets/work/dump.js';
 import { renderWorkComparison, renderWorkReport } from '../facets/work/render.js';
 import { WORK_MIN_RUNS, type WorkCommandStats } from '../facets/work/types.js';
 import {
@@ -133,6 +133,7 @@ import { instrumentLabel, instrumentTrustNotes } from '../harness/render.js';
 import type { SequenceStep } from '../harness/sequence.js';
 import { resolveSubject } from '../harness/subject.js';
 import type { ArmState, CacheMode, CaptureRequest, InstrumentSource, ResolvedInstrument } from '../harness/types.js';
+import { countOf } from '../harness/work-dump.js';
 import { readReport, writeReport } from '../store.js';
 
 /*
@@ -944,20 +945,19 @@ function runCaptureFor<TBody, TComparison extends ComparisonLike>(
   return (request) => profilingCapture(request, directory);
 }
 
-/**
- * Build one facet's `run`, `compare` and `ab` subcommands.
- *
- * @param wiring - See {@link FacetWiring}
- * @returns The configured Commander command
- */
-function createFacetCommand<TBody, TComparison extends ComparisonLike>(
-  wiring: FacetWiring<TBody, TComparison>,
-): Command {
-  assertRunsFloor(wiring);
-  const group = new Command(wiring.name).description(wiring.summary);
+/** The defaults a capturing verb must state for itself. */
+type RunDefaults = Pick<FacetWiring<unknown, ComparisonLike>, 'defaultCache' | 'defaultRuns' | 'minRuns'>;
 
-  const run = group
-    .command('run')
+/**
+ * A verb that captures one report of one project against one build: every option `<facet> run` has.
+ *
+ * @param name - The verb
+ * @param summary - Its help line
+ * @param defaults - Its repeats and cache mode
+ * @returns The command, with no action yet
+ */
+function capturingCommand(name: string, summary: string, defaults: RunDefaults): Command {
+  return new Command(name)
     .argument('<subject>', 'Path to the project to measure')
     .requiredOption(
       '--instrument <spec>',
@@ -967,14 +967,14 @@ function createFacetCommand<TBody, TComparison extends ComparisonLike>(
     .option(
       '--runs <n>',
       'Repeats per command',
-      wholeNumberAtLeast('--runs', wiring.minRuns),
-      wiring.defaultRuns,
+      wholeNumberAtLeast('--runs', defaults.minRuns),
+      defaults.defaultRuns,
     )
     .option(
       '--cache <mode>',
       "'warm' or 'cold' (cold deletes the arm's own store and temp directory before every repeat; warm primes them once)",
       parseCacheMode,
-      wiring.defaultCache,
+      defaults.defaultCache,
     )
     .option(
       '--command <name>',
@@ -999,7 +999,71 @@ function createFacetCommand<TBody, TComparison extends ComparisonLike>(
     .option(
       '--id <name>',
       'Subject id recorded in the report (default: the <subject> argument exactly as given)',
-    );
+    )
+    .description(summary);
+}
+
+/**
+ * What a {@link capturingCommand} does: resolve the build and the subject, capture, write the report, print it.
+ *
+ * @param subjectPath - The project to measure
+ * @param options - The verb's options
+ * @param defaultCommands - What is measured with no `--command`
+ * @param captureFor - The capture, given the resolved subject path
+ * @param render - The report's text form
+ */
+function runCapture<TBody>(
+  subjectPath: string,
+  options: RunOptions,
+  defaultCommands: readonly MeasuredCommandSpec[],
+  captureFor: (subject: string) => (request: CaptureRequest) => Promise<ReportEnvelope<TBody>>,
+  render: (report: ReportEnvelope<TBody>) => string,
+): Promise<void> {
+  return refusingArmErrors(async () => {
+    const env = armEnvironment(options.env, options.unset, ENV_OPTIONS_LABEL);
+    if (env === null) return;
+    // A tree:/dist: build resolves before --out or the arms root exists; only an npx: install waits for the root.
+    const prepared = await prepareInstrument(options.instrument);
+    const subject = await resolveSubject({ id: options.id ?? subjectPath, path: subjectPath });
+    const out = openOutDirectory(options.out, [subject.path]);
+    const capture = captureFor(subject.path);
+    await withArmsRoot(options, [subject.path], async ({ path: root }) => {
+      const instrument = await resolveInstrument(prepared, npxInstallSite(root, npmInstall));
+      const report = await capture({
+        instrument,
+        subject,
+        // No `--command` means the facet's default set, unchanged — the flag
+        // widens what can be asked for and never quietly narrows a bare run.
+        commands: committedCommands(
+          options.command ?? defaultCommands,
+          options.expectExit ?? [],
+        ),
+        runs: options.runs,
+        cache: options.cache,
+        env,
+        arms: { root, build: buildAlias(instrument.version) },
+        capturedAt: new Date().toISOString(),
+      });
+      // Written before the arms root ends: a cleanup failure must not cost the measurement.
+      const written = await writeReport(out, report);
+      process.stdout.write(`${render(report)}\nWrote ${written}\n`);
+    });
+  });
+}
+
+/**
+ * Build one facet's `run`, `compare` and `ab` subcommands.
+ *
+ * @param wiring - See {@link FacetWiring}
+ * @returns The configured Commander command
+ */
+function createFacetCommand<TBody, TComparison extends ComparisonLike>(
+  wiring: FacetWiring<TBody, TComparison>,
+): Command {
+  assertRunsFloor(wiring);
+  const group = new Command(wiring.name).description(wiring.summary);
+
+  const run = capturingCommand('run', wiring.runSummary, wiring);
   if (wiring.profilingCapture !== undefined) {
     run.option(
       CPU_PROF_DIR_OPTION,
@@ -1007,40 +1071,16 @@ function createFacetCommand<TBody, TComparison extends ComparisonLike>(
       resolvedOut,
     );
   }
-  run
-    .description(wiring.runSummary)
-    .action((subjectPath: string, options: RunOptions) =>
-      refusingArmErrors(async () => {
-        const env = armEnvironment(options.env, options.unset, ENV_OPTIONS_LABEL);
-        if (env === null) return;
-        // A tree:/dist: build resolves before --out or the arms root exists; only an npx: install waits for the root.
-        const prepared = await prepareInstrument(options.instrument);
-        const subject = await resolveSubject({ id: options.id ?? subjectPath, path: subjectPath });
-        const out = openOutDirectory(options.out, [subject.path]);
-        const capture = runCaptureFor(wiring, options.cpuProfDir, subject.path);
-        await withArmsRoot(options, [subject.path], async ({ path: root }) => {
-          const instrument = await resolveInstrument(prepared, npxInstallSite(root, npmInstall));
-          const report = await capture({
-            instrument,
-            subject,
-            // No `--command` means the facet's default set, unchanged — the flag
-            // widens what can be asked for and never quietly narrows a bare run.
-            commands: committedCommands(
-              options.command ?? wiring.defaultCommands ?? DEFAULT_MEASURED_COMMANDS,
-              options.expectExit ?? [],
-            ),
-            runs: options.runs,
-            cache: options.cache,
-            env,
-            arms: { root, build: buildAlias(instrument.version) },
-            capturedAt: new Date().toISOString(),
-          });
-          // Written before the arms root ends: a cleanup failure must not cost the measurement.
-          const written = await writeReport(out, report);
-          process.stdout.write(`${wiring.renderReport(report)}\nWrote ${written}\n`);
-        });
-      }),
-    );
+  run.action((subjectPath: string, options: RunOptions) =>
+    runCapture(
+      subjectPath,
+      options,
+      wiring.defaultCommands ?? DEFAULT_MEASURED_COMMANDS,
+      (subject) => runCaptureFor(wiring, options.cpuProfDir, subject),
+      wiring.renderReport,
+    ),
+  );
+  group.addCommand(run);
 
   group
     .command('compare')
@@ -1865,6 +1905,19 @@ function createPerfAttributeCommand(): Command {
     .action((reportPath: string, options: { readonly profiles: string; readonly json?: string }) => runPerfAttribute(reportPath, options));
 }
 
+/**
+ * Build `perf breakdown`.
+ *
+ * @returns The configured command
+ */
+function createPerfBreakdownCommand(): Command {
+  return capturingCommand('breakdown', "Show where each command's wall time went: io, parsing, idle and the unattributed rest, for its median run", {
+    defaultRuns: 3,
+    minRuns: 1,
+    defaultCache: 'warm',
+  }).action((subjectPath: string, options: RunOptions) => runCapture(subjectPath, options, DEFAULT_MEASURED_COMMANDS, () => captureBreakdown, renderBreakdown));
+}
+
 /** Options Commander collects for `verdict run`. */
 interface VerdictRunOptions {
   readonly subjects: string;
@@ -2188,6 +2241,7 @@ export function createProgram(): Command {
         .addCommand(createPerfArmsCommand())
         .addCommand(createPerfBarsCommand())
         .addCommand(createPerfAttributeCommand())
+        .addCommand(createPerfBreakdownCommand())
         .addCommand(createPerfStoreSizeCommand())
         .addCommand(createPerfReduceReplayCommand())
         .addCommand(createPerfLfsTouchCommand()),

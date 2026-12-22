@@ -7,7 +7,7 @@
  * - At the edge: {@link zipOfLocalFolder} is the one library call that reads the disk (`adm-zip`'s
  *   `addLocalFolder` lists and reads a whole tree). Its I/O is counted once per call, not per
  *   operation: one `io.fs.readdir` and one `io.fs.reads`, in the folder's place (debt "Library
- *   I/O inside the io module is counted once at its edge").
+ *   I/O inside the io module is counted and timed once at its edge").
  *
  * No zip object leaves this module with its disk methods typed: {@link InMemoryZip} names only the
  * in-memory ones, so a caller cannot reach an uncounted read or write through it.
@@ -17,7 +17,7 @@ import AdmZip from 'adm-zip';
 import { type EntryData, Parser } from 'tar';
 
 import { countIo } from '../../work-counters.js';
-import { perform } from '../place/primitives.js';
+import { performSync } from '../place/primitives.js';
 
 /** A pull parser over a tar stream pushed to it in memory: `push`, `end`, then `next` until it ends. */
 type TarParser = Parser;
@@ -66,16 +66,18 @@ export function emptyZip(): InMemoryZip {
 /**
  * The ZIP of every file under `dir`, named relative to it, read from disk by the library. Counted
  * once at its edge, before the library runs, so a folder the OS refuses still counts: one
- * `io.fs.readdir` and its place, and one `io.fs.reads`.
+ * `io.fs.readdir` and its place, and one `io.fs.reads`. Timed once too: the listing's time holds the
+ * reads', which the library does not tell apart.
  *
  * @param dir - The folder to archive
  * @returns The ZIP, in memory
  * @throws whatever the library throws for a listing or a read the OS refuses
  */
 export function zipOfLocalFolder(dir: string): InMemoryZip {
-  perform('zipOfLocalFolder', 'io.fs.readdir', dir, null);
-  countIo('io.fs.reads', 1);
-  const zip = new AdmZip();
-  zip.addLocalFolder(dir);
-  return zip;
+  return performSync('zipOfLocalFolder', 'io.fs.readdir', dir, null, () => {
+    countIo('io.fs.reads', 1);
+    const zip = new AdmZip();
+    zip.addLocalFolder(dir);
+    return zip;
+  });
 }

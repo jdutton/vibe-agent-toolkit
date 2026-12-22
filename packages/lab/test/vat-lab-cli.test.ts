@@ -375,7 +375,7 @@ describe('vat-lab <facet> ab — every facet gets the verb, not just the one tha
 
     // `perf` alone also times whole CI sequences, judges bars over them, attributes CPU profiles,
     // and runs the store-size, reduce-replay and touched-LFS arms.
-    const perf = ['run', 'compare', 'ab', 'arms', 'bars', 'attribute', 'store-size', 'reduce-replay', 'lfs-touch'];
+    const perf = ['run', 'compare', 'ab', 'arms', 'bars', 'attribute', 'breakdown', 'store-size', 'reduce-replay', 'lfs-touch'];
     const expected = facet === 'perf' ? perf : ['run', 'compare', 'ab'];
     expect(group?.commands.map((sub) => sub.name())).toEqual(expected);
   });

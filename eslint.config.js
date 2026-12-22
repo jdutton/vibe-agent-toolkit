@@ -792,10 +792,35 @@ const restrictedSpecifierSyntax = (pattern, message) => {
 };
 const ARCHIVE_LIBRARY_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(ARCHIVE_LIBRARY_SPECIFIER, ARCHIVE_LIBRARY_MESSAGE);
 
-// Every file carries the dynamic half; only the archive primitives file drops it.
-const RESTRICTED_SPECIFIER_SYNTAX = ARCHIVE_LIBRARY_RESTRICTED_SYNTAX;
+// How long io took is for the exit dump, so that no answer VAT gives is built on an elapsed value. The
+// timer module and the worker entry could hand one out, so an import of either is refused to every file
+// but the ones named beside it. `specifier` is what an import writes, and both halves of a ban are made
+// from it. The dynamic half has no exemption: the files a ban lets through import statically.
+const WORKER_IO = {
+  specifier: String.raw`^@vibe-agent-toolkit\u002futils\u002fworker-io$`,
+  message: 'Only the parse pool and its worker hand io across threads, by a static import. Read counts with readWorkCounters; times go to the exit dump alone.',
+};
+const WORKER_IO_ENDS = ['packages/resources/src/parse-pool.ts', 'packages/resources/src/parse-worker.ts'];
+const IO_TIMER = {
+  specifier: String.raw`(^|\u002f)io-timing\.js$`,
+  message: 'Only the io module, its exit dump and the worker reply use the io timer, by a static import. An elapsed value goes to the exit dump alone.',
+};
+const IO_TIMER_USERS = ['packages/utils/src/io/**/*.ts', 'packages/utils/src/exit-dumps.ts', 'packages/utils/src/worker-io.ts', 'packages/utils/test/**/*.ts'];
+const ELAPSED_VALUE_BANS = [WORKER_IO, IO_TIMER];
+const ELAPSED_VALUE_RESTRICTED_SYNTAX = ELAPSED_VALUE_BANS.flatMap(({ specifier, message }) => restrictedSpecifierSyntax(`/${specifier}/`, message));
 
-const noRestrictedImportsConfig = ['error', { paths: [...YAML_LIBRARY_BAN, ...ARCHIVE_LIBRARY_BAN], patterns: ARCHIVE_LIBRARY_SUBPATH_BAN }];
+// Every file carries the dynamic half; only the archive primitives file drops the archive ban's.
+const RESTRICTED_SPECIFIER_SYNTAX = [...ARCHIVE_LIBRARY_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX];
+
+/** The static half of each elapsed-value ban but `lifted`. */
+const elapsedValuePatterns = (lifted) => ELAPSED_VALUE_BANS.filter((ban) => ban !== lifted).map(({ specifier, message }) => ({ regex: specifier, message }));
+
+/** What a file may not import statically, but for the elapsed-value ban `lifted` in it. */
+const restrictedImports = (lifted) => ['error', {
+  paths: [...YAML_LIBRARY_BAN, ...ARCHIVE_LIBRARY_BAN],
+  patterns: [...ARCHIVE_LIBRARY_SUBPATH_BAN, ...elapsedValuePatterns(lifted)],
+}];
+const noRestrictedImportsConfig = restrictedImports(null);
 
 // No dispatch on error PROSE, and no bare `Error` subclass: the `src`-only
 // restrictions, named so the archive module's block below can keep them while
@@ -1063,13 +1088,16 @@ export default [
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
     rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
+  // The files each elapsed-value ban lets through (see ELAPSED_VALUE_BANS).
+  { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO) } },
+  { files: IO_TIMER_USERS, rules: { 'no-restricted-imports': restrictedImports(IO_TIMER) } },
   // The archive primitives: the one file `tar` and `adm-zip` may be imported in (see
   // ARCHIVE_LIBRARY_BAN). It keeps every other restriction its neighbours carry.
   {
     files: [ARCHIVE_PRIMITIVES_FILE],
     rules: {
-      'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN }],
-      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX],
+      'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN, patterns: elapsedValuePatterns(IO_TIMER) }],
+      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX],
     },
   },
   // `existsSync` folds "could not look" into "absent", over product `src/` (the rule

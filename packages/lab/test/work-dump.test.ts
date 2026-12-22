@@ -19,7 +19,7 @@ import { WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils'
 import { __readWorkCounterDumpForTest } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
-import { countOf, mergeWorkDumps, variedCounters, type WorkDump, WorkDumpSchema } from '../src/facets/work/dump.js';
+import { countOf, mergeWorkDumps, variedCounters, type WorkDump, WorkDumpSchema } from '../src/harness/work-dump.js';
 
 /** A full counter record with every counter zero except those given. */
 function counters(over: Partial<Record<WorkCounter, number>> = {}): Partial<Record<WorkCounter, number>> {

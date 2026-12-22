@@ -7,7 +7,7 @@
 
 
 import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
-import { installWorkCounterDump, safePath } from '@vibe-agent-toolkit/utils';
+import { installExitDumps, safePath } from '@vibe-agent-toolkit/utils';
 import { REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
 import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
 import { Command, CommanderError } from 'commander';
@@ -30,8 +30,9 @@ const stdioBlocking = makeStdioBlocking();
 installLastResortExit();
 
 // The CLI is where the work happens, so its dump is the one the lab's `work`
-// facet requires; written at exit only while `VAT_WORK_COUNTERS` names a directory.
-installWorkCounterDump('cli');
+// facet requires; written at exit only while `VAT_WORK_COUNTERS` names a directory. It also
+// ends what `VAT_IO_TIMING` reports as startup, so it runs before every command's own work.
+installExitDumps('cli');
 // The stored-reduce outcomes of every staged run, written at exit while `VAT_REDUCE_OUTCOMES` names a directory.
 // Loaded only then: the resources package is not on the startup path of `--version` or `--help`.
 if (process.env[REDUCE_OUTCOMES_ENV]) {

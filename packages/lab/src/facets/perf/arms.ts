@@ -43,7 +43,7 @@ import type { StepProvenance } from '../../harness/provenance.js';
 import { armRunFailure, commandStep, type RepeatSpec, runInterleaved } from '../../harness/repeat.js';
 import type { SequenceResult, SequenceStep } from '../../harness/sequence.js';
 import type { ArmState, InstrumentSource, LoadReadings, ResolvedInstrument } from '../../harness/types.js';
-import { countOf, type MergedWorkDumps, readWorkDumps } from '../work/dump.js';
+import { countOf, type MergedWorkDumps, readWorkDumps } from '../../harness/work-dump.js';
 
 import { type ArmGap, armGaps, type MarginalCost, marginalCosts, renderGaps } from './gaps.js';
 import { type PerfSummary, summarize } from './stats.js';

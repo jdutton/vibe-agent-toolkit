@@ -2,7 +2,7 @@
  * A root's spellings on a real tree, and what classifying against them costs: an answer
  * (resolvedRootSpellingsOf) makes the named and real spellings with one counted realpath per process
  * and never throws; a given root is classified lexically, plus the real spelling an answer (a bracket,
- * a walk) resolved, never realpathed by counting; `perform` counts the operation, its place and its
+ * a walk) resolved, never realpathed by counting; `performSync` counts the operation, its place and its
  * intent, where the walk led for a followed call. Integration tier because the point is what
  * realpath says about a symlinked root.
  */
@@ -17,7 +17,7 @@ import { followedStatSync } from '../../src/io/fs/link-following.js';
 import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { classifyPlace, VAT_INSTALL_DIRECTORIES } from '../../src/io/place/classify.js';
-import { cacheRootIfDecided, perform, performLookup, resolvedRootSpellingsOf, resolvedTempRootSpellings, tempRootSpellings, vatStateSpellings } from '../../src/io/place/primitives.js';
+import { cacheRootIfDecided, performLookup, performSync, resolvedRootSpellingsOf, resolvedTempRootSpellings, tempRootSpellings, vatStateSpellings } from '../../src/io/place/primitives.js';
 import { withGivenRoot, withPlaceRoot } from '../../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { installFaultFs } from '../../src/testing/fault-fs.js';
@@ -32,6 +32,9 @@ function cwdRefused(): void {
     throw Object.assign(new Error('EACCES: process.cwd failed'), { code: 'EACCES' });
   });
 }
+
+/** A node call that does nothing: these tests are about what is counted before it. */
+const NOTHING = (): undefined => undefined;
 
 describe('root spellings and place counting', () => {
   const hostile = hostileTreePerTest('place-root-spellings-');
@@ -68,10 +71,10 @@ describe('root spellings and place counting', () => {
     vatStateSpellings();
     resetWorkCounterState();
     withGivenRoot(rootAlias, () => {
-      for (let index = 0; index < 3; index += 1) perform('statSync', 'io.fs.stat', named, null);
-      withGivenRoot(rootAlias, () => perform('statSync', 'io.fs.stat', named, null));
+      for (let index = 0; index < 3; index += 1) performSync('statSync', 'io.fs.stat', named, null, NOTHING);
+      withGivenRoot(rootAlias, () => performSync('statSync', 'io.fs.stat', named, null, NOTHING));
       // The real spelling no answer resolved is outside, as far as counting can tell: a known gap.
-      perform('statSync', 'io.fs.stat', member, null);
+      performSync('statSync', 'io.fs.stat', member, null, NOTHING);
     });
     expect(count('io.fs.realpath')).toBe(0);
     expect(count('io.place.root')).toBe(4);
@@ -85,8 +88,8 @@ describe('root spellings and place counting', () => {
       // The walk starts from the tree's real path, so the kernel's stat is at the real spelling.
       expect(followedStatSync(safePath.join(rootAlias, 'member'), rootAlias)?.isDirectory()).toBe(true);
       expect(count('io.fs.realpath'), "the walk's own").toBe(1);
-      perform('statSync', 'io.fs.stat', safePath.join(rootAlias, 'member'), null);
-      perform('statSync', 'io.fs.stat', safePath.join(root, 'member'), null);
+      performSync('statSync', 'io.fs.stat', safePath.join(rootAlias, 'member'), null, NOTHING);
+      performSync('statSync', 'io.fs.stat', safePath.join(root, 'member'), null, NOTHING);
     });
     expect(count('io.fs.realpath')).toBe(1);
     expect(readIoIntent()).toEqual({});
@@ -95,15 +98,15 @@ describe('root spellings and place counting', () => {
   it('a bracket opened with made spellings resolves nothing again, and a given root of the same tree shares them', () => {
     const made = resolvedRootSpellingsOf(tree().root);
     withPlaceRoot(made, () => {
-      perform('lstatSync', 'io.fs.lstat', tree().member, null);
-      withGivenRoot(tree().root, () => perform('lstatSync', 'io.fs.lstat', tree().member, null));
+      performSync('lstatSync', 'io.fs.lstat', tree().member, null, NOTHING);
+      withGivenRoot(tree().root, () => performSync('lstatSync', 'io.fs.lstat', tree().member, null, NOTHING));
     });
     expect(count('io.fs.realpath')).toBe(1);
     expect(count('io.fs.lstat')).toBe(2);
   });
 
   it('a root is resolved once per process, by whichever answer asks first, and never by a given root', () => {
-    withGivenRoot(tree().root, () => perform('lstatSync', 'io.fs.lstat', tree().member, null));
+    withGivenRoot(tree().root, () => performSync('lstatSync', 'io.fs.lstat', tree().member, null, NOTHING));
     expect(count('io.fs.realpath')).toBe(0);
     expect(resolvedRootSpellingsOf(tree().root)).toBe(resolvedRootSpellingsOf(tree().root));
     expect(count('io.fs.realpath')).toBe(1);
@@ -125,7 +128,7 @@ describe('root spellings and place counting', () => {
       expect(resolvedRootSpellingsOf(later)).toMatchObject({ spellings: [later], failure: { code: 'ENOENT' } });
       mkdirSyncReal(later);
       expect(resolvedRootSpellingsOf(later)).toEqual(resolved);
-      withGivenRoot(later, () => perform('statSync', 'io.fs.stat', safePath.join(root, 'made-later'), null));
+      withGivenRoot(later, () => performSync('statSync', 'io.fs.stat', safePath.join(root, 'made-later'), null, NOTHING));
     });
     expect(count('io.place.unintended')).toBe(0);
   });
@@ -195,7 +198,7 @@ describe('root spellings and place counting', () => {
   it('a given root the process cannot resolve leaves its operations unclassified, never a throw', () => {
     cwdRefused();
     try {
-      expect(() => withGivenRoot('relative-root', () => perform('statSync', 'io.fs.stat', tree().member, null))).not.toThrow();
+      expect(() => withGivenRoot('relative-root', () => performSync('statSync', 'io.fs.stat', tree().member, null, NOTHING))).not.toThrow();
     } finally {
       vi.restoreAllMocks();
     }
@@ -205,7 +208,7 @@ describe('root spellings and place counting', () => {
   it('a lookup that found nothing, under a given root the process could not resolve, is unclassified, not host', () => {
     cwdRefused();
     try {
-      withGivenRoot('relative-root', () => performLookup('resolvePackage', 'io.resolve.calls', null, 'packageResolution'));
+      withGivenRoot('relative-root', () => expect(() => performLookup('resolvePackage', 'io.resolve.calls', 'packageResolution', () => { throw new Error('nothing found'); })).toThrow('nothing found'));
     } finally {
       vi.restoreAllMocks();
     }
@@ -228,7 +231,7 @@ describe('root spellings and place counting', () => {
     // The state roots' own realpaths count vatState too: make them before measuring.
     vatStateSpellings();
     resetWorkCounterState();
-    withGivenRoot(tree().root, () => perform('readFileSync', 'io.fs.reads', secret, null));
+    withGivenRoot(tree().root, () => performSync('readFileSync', 'io.fs.reads', secret, null, NOTHING));
     expect(count('io.fs.reads')).toBe(1);
     expect(count('io.place.unintended')).toBe(1);
     expect(count('io.place.purposeMismatch')).toBe(0);
@@ -255,17 +258,17 @@ describe('root spellings and place counting', () => {
   it('a purpose call outside its places counts purposeMismatch, never unintended', () => {
     const secret = safePath.join(tree().victim, 'secret.txt');
     withGivenRoot(tree().root, () => {
-      perform('readFileSync', 'io.fs.reads', secret, 'claudeSettings');
-      perform('readFileSync', 'io.fs.reads', secret, 'vatState');
+      performSync('readFileSync', 'io.fs.reads', secret, 'claudeSettings', NOTHING);
+      performSync('readFileSync', 'io.fs.reads', secret, 'vatState', NOTHING);
       // Inside the root a purpose call is never a mismatch.
-      perform('readFileSync', 'io.fs.reads', tree().member, 'claudeSettings');
+      performSync('readFileSync', 'io.fs.reads', tree().member, 'claudeSettings', NOTHING);
     });
     expect(count('io.place.purposeMismatch')).toBe(1);
     expect(count('io.place.unintended')).toBe(0);
   });
 
   it('with no root an operation is unclassified and notes no intent', () => {
-    perform('statSync', 'io.fs.stat', tree().member, null);
+    performSync('statSync', 'io.fs.stat', tree().member, null, NOTHING);
     expect(count('io.place.unclassified')).toBe(1);
     expect(count('io.place.unintended')).toBe(0);
     expect(readIoIntent()).toEqual({});

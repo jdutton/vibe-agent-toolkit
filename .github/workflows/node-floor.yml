@@ -33,8 +33,10 @@ jobs:
   floor:
     name: Run the declared Node floor
     runs-on: ubuntu-latest
-    # The full gate below: measured 2026-11-01 at 40-41 min on ubuntu; about 1.6x that.
-    timeout-minutes: 70
+    # The full gate below: measured 2026-12-21 to 22 at 46-57 min on a normal ubuntu runner and 66-70
+    # min on a slow one (lint 238-272 s against 160-200 s), where a limit of 70 cut a run off with
+    # nothing failed. About 1.6x the normal runner's slowest.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:

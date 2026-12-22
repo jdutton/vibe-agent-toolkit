@@ -5,7 +5,7 @@
  * read at load is `undefined` from one entry and set from another. Counting in every io primitive
  * would pull every io file into any cycle through the counters, so the counting core
  * (`work-counters.ts`) imports nothing that counts, and its exit dump lives outside io
- * (`work-counter-dump.ts`).
+ * (`exit-dumps.ts`).
  */
 
 import { fileURLToPath } from 'node:url';

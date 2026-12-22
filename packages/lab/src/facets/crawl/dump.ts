@@ -11,7 +11,7 @@
  * ## Why the env-var name and the dump shape are declared HERE
  *
  * Not imported from `@vibe-agent-toolkit/utils`, even though that package writes
- * the file, and for the same reason `parse/dump.ts` states: **an arm of an A/B
+ * the file, and for the same reason `harness/parse-dump.ts` states: **an arm of an A/B
  * may be a vat build that has no seam at all**. A lab that imported the contract
  * from the package under measurement could not be built against a version that
  * predates it, and this facet has to be able to point at either arm and refuse

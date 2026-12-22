@@ -102,9 +102,10 @@ jobs:
     name: Run vibe-validate validation
     runs-on: \${{ matrix.os }}
     # A hang must end the job with the test named, not burn GitHub's 6 h default.
-    # Measured 2026-11-01: ubuntu 40-41 min, windows 52 min to 1 h 53 min on a slow
-    # runner. Each ceiling is about 1.6x its platform's slowest run.
-    timeout-minutes: \${{ matrix.os == 'windows-latest' && 180 || 70 }}
+    # Ubuntu, measured 2026-12-21 to 22: 40-64 min, and the same gate in node-floor.yml
+    # reached 70 on a slow runner; its ceiling is about 1.3x that. Windows, measured
+    # 2026-11-01: 52 min to 1 h 53 min on a slow runner; its ceiling is about 1.6x that.
+    timeout-minutes: \${{ matrix.os == 'windows-latest' && 180 || 90 }}
     steps:
       - uses: actions/checkout@v7
         with:

@@ -182,17 +182,13 @@ export {
 // slots. The three `__*ForTest` seams are on `./testing`. A git process is counted only by
 // `countGitSpawn`, which names it in the run's git spawn log (`VAT_GIT_SPAWNS`); the two spawn
 // sites are in this package, so it is not exported. The `io.*` counters are counted only by the
-// io primitives; a worker defers its io counts and hands them to its parent as a tally
-// (`deferIoCounting`, `takeIoTally`, `settleIoTally`).
+// io primitives; a worker hands its io to its parent with each reply (`worker-io.ts`).
 export {
   countWork,
-  deferIoCounting,
   forbiddenWorkCountPolicy,
   forbidWorkCounting,
   IO_COUNTER_NAMES,
   readWorkCounters,
-  settleIoTally,
-  takeIoTally,
   WORK_COUNTER_NAMES,
   WORK_COUNTER_ROLES,
   withWorkPhase,
@@ -204,11 +200,10 @@ export {
   type IoIntent,
   type IoIntentEntry,
   type IoIntentList,
-  type IoTally,
   type LoggedGitSpawn,
   type WorkCounter,
   type WorkCounterDump,
   type WorkCounterRole,
 } from './work-counters.js';
-// The exit writer of the same counts, outside io so the counting core imports no io module.
-export { installWorkCounterDump } from './work-counter-dump.js';
+// The exit writer of these counts and of the io times, outside io so the counting core imports no io module.
+export { installExitDumps } from './exit-dumps.js';

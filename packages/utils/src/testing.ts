@@ -40,7 +40,7 @@ export {
 } from './crawl-timing.js';
 // The work counters' test seams: zero every counter (and lift a forbid), read
 // the dump body the exit write would file, and make a forbidden count throw.
-export { __readWorkCounterDumpForTest, __resetWorkCountersForTest } from './work-counter-dump.js';
+export { __readWorkCounterDumpForTest, __resetWorkCountersForTest, __timeIoForTest, __workerIoTimedForTest } from './exit-dumps.js';
 export { __throwOnForbiddenWorkCountForTest } from './work-counters.js';
 // The three fixture modules the sinks' suites share: the ONE temp-dir family,
 // the host gates, and the hostile tree every sink is tested against.
@@ -64,6 +64,7 @@ export * from './testing/tier-timeout.js';
 export * from './testing/tree-snapshot.js';
 export * from './testing/verdict-normalize.js';
 export * from './testing/work-spent.js';
+export * from './testing/worker-io-fixture.js';
 
 /** A planted fixture tree and the means to remove it. */
 export interface TempCorpus {

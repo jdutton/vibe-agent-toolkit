@@ -11,11 +11,11 @@ import { writeFileSync } from 'node:fs';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { __resetWorkCountersForTest } from '../src/exit-dumps.js';
 import { assertLocalChain } from '../src/io/fs/link-following.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { HOST_PATH_FLAVOR } from '../src/io/fs/tree-change/link-chain.js';
 import { safePath } from '../src/path-core.js';
-import { __resetWorkCountersForTest } from '../src/work-counter-dump.js';
 import { readWorkCounters } from '../src/work-counters.js';
 
 import { useCanonicalTempRoot } from './test-helpers.js';

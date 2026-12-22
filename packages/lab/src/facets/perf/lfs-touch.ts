@@ -44,7 +44,7 @@ import { resolveFromImportMeta, mkdirSyncReal } from '@vibe-agent-toolkit/utils/
 import { armRefusal } from '../../harness/arm-dirs.js';
 import { exactExit, MEASURABLE_COMMANDS } from '../../harness/commands.js';
 import { readProvenance } from '../../harness/provenance.js';
-import { countOf, readWorkDumps, type WorkDumpsRead } from '../work/dump.js';
+import { countOf, readWorkDumps, type WorkDumpsRead } from '../../harness/work-dump.js';
 
 import { armGitOrRefuse, openScratchArm, runArmVat, type ScratchArm, type ScratchBuild } from './scratch-arm.js';
 

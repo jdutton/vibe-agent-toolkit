@@ -23,14 +23,18 @@ import { fileURLToPath } from 'node:url';
 
 import which from 'which';
 
-import { countIo } from '../../work-counters.js';
-import { perform, performLookup } from '../place/primitives.js';
+import { CHILD_RUNNING, ioTimer, type TimedPlace } from '../place/io-timing.js';
+import { performAtGit, performLookup, performSync } from '../place/primitives.js';
 
 /**
- * Where a spawn is counted: `git` by construction (a git process; its cwd is never classified), or
- * `classify`, the place of the child's cwd.
+ * Where a spawn is counted: `git` by construction (the long-lived object reader; its cwd is never
+ * classified, and its caller times each request instead of its lifetime), or `classify`, the place
+ * of the child's cwd.
  */
 export type SpawnPlace = 'git' | 'classify';
+
+/** The counter of a started child. */
+const SPAWNS = 'io.process.spawns';
 
 /** The path a spawn is classified by: its cwd, or the current directory (resolved by the classifier). */
 function cwdOf(cwd: string | URL | undefined): string {
@@ -38,18 +42,18 @@ function cwdOf(cwd: string | URL | undefined): string {
   return typeof cwd === 'string' ? cwd : fileURLToPath(cwd);
 }
 
-/** Count one spawn at `place`. */
-function countSpawn(entryPoint: string, place: SpawnPlace, cwd: string | URL | undefined): void {
-  if (place === 'git') {
-    countIo('io.process.spawns', 1);
-    countIo('io.place.git', 1);
-    return;
-  }
-  perform(entryPoint, 'io.process.spawns', cwdOf(cwd), null);
+/**
+ * Time `child` from here to its exit, as waiting. One that did not start (no pid) never runs. No
+ * `error` listener: with one, a failed start nobody listens for would no longer throw.
+ */
+function timedRunning(child: ChildProcess, place: TimedPlace): ChildProcess {
+  if (ioTimer.on && child.pid !== undefined) child.once('exit', ioTimer.wait(CHILD_RUNNING, place));
+  return child;
 }
 
 /**
- * `child_process.spawn` counted at `place`.
+ * `child_process.spawn` counted at `place`. Starting the child is timed as blocking; its running
+ * time as waiting, except at place git.
  *
  * @param place - Where the spawn is counted; required, there is no default
  * @param command - The executable, or the whole shell line when `args` is `null`
@@ -58,8 +62,9 @@ function countSpawn(entryPoint: string, place: SpawnPlace, cwd: string | URL | u
  * @returns The child
  */
 export function spawnAt(place: SpawnPlace, command: string, args: readonly string[] | null, options: SpawnOptions): ChildProcess {
-  countSpawn('spawn', place, options.cwd);
-  return args === null ? nodeChildProcess.spawn(command, options) : nodeChildProcess.spawn(command, args, options);
+  const start = (): ChildProcess => (args === null ? nodeChildProcess.spawn(command, options) : nodeChildProcess.spawn(command, args, options));
+  if (place === 'git') return performAtGit(SPAWNS, start);
+  return performSync('spawn', SPAWNS, cwdOf(options.cwd), null, (at) => timedRunning(start(), at));
 }
 
 /**
@@ -83,8 +88,7 @@ export function spawn(command: string, args: readonly string[], options: SpawnOp
  * @returns Node's result: strings when `options.encoding` names a text encoding, else Buffers
  */
 export function spawnSync(command: string, args: readonly string[], options: SpawnSyncOptions): SpawnSyncReturns<string | Buffer> {
-  countSpawn('spawnSync', 'classify', options.cwd);
-  return nodeChildProcess.spawnSync(command, args, options);
+  return performSync('spawnSync', SPAWNS, cwdOf(options.cwd), null, () => nodeChildProcess.spawnSync(command, args, options));
 }
 
 /**
@@ -98,13 +102,7 @@ export function spawnSync(command: string, args: readonly string[], options: Spa
  *   (unclassified when no root is open, as every operation is)
  */
 export function whichSync(command: string): string {
-  let found: string | null = null;
-  try {
-    found = which.sync(command);
-    return found;
-  } finally {
-    performLookup('whichSync', 'io.resolve.calls', found, 'operatorPath');
-  }
+  return performLookup('whichSync', 'io.resolve.calls', 'operatorPath', () => which.sync(command));
 }
 
 /**

@@ -196,7 +196,7 @@ function spawnCallSpellings(source: string): string[] {
  * @returns The spawns found, and the spelling of each uncounted one
  */
 function gitSpawnCounts(source: string): { spawns: number; uncounted: string[] } {
-  const starts = [...source.matchAll(/function (\w+)\(/gu)].map((match) => ({ name: match[1] ?? '', at: match.index }));
+  const starts = [...source.matchAll(/function (\w+)[<(]/gu)].map((match) => ({ name: match[1] ?? '', at: match.index }));
   const bodyOf = (index: number): string => source.slice(starts[index]?.at ?? 0, starts[index + 1]?.at ?? source.length);
   const counters = starts.filter((_, index) => bodyOf(index).includes(GIT_COUNT)).map(({ name }) => `${name}(`);
   const counts = [GIT_COUNT, ...counters];
@@ -246,6 +246,7 @@ describe('which git spawns a module counts', () => {
   it.each([
     ['a counted named spawn', `${imports}export function a() {\n  countGitSpawn({ via: 'runGit' });\n  return run([]);\n}`, 1, []],
     ['a spawn counted through a helper', `${imports}${helper}export function a() {\n  countIt('x');\n  return getGitTreeSnapshot({});\n}`, 1, []],
+    ['a spawn handed to a generic helper that counts', `${imports}function counted<T>(call: () => T): T {\n  countGitSpawn(s);\n  return call();\n}\nexport function a() {\n  return counted(() => run([]));\n}`, 1, []],
     ['an uncounted spawn', `${imports}${helper}export function a() {\n  return run([]);\n}`, 1, ['run(']],
     ['a count after the spawn', `${imports}export function a() {\n  const r = run([]);\n  countGitSpawn({ via: 'x' });\n  return r;\n}`, 1, ['run(']],
     ['a count in another function', `${imports}export function a() {\n  countGitSpawn({ via: 'x' });\n}\nexport function b() {\n  return run([]);\n}`, 1, ['run(']],

@@ -31,17 +31,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { ReportEnvelope } from '../src/envelope/envelope.js';
 import { captureParse, type CaptureParseOptions } from '../src/facets/parse/capture.js';
-import {
-  PARSE_TIMING_DIR_ENV,
-  parseTotalName,
-} from '../src/facets/parse/dump.js';
-import {
-  PARSE_FACET,
-  type ParseBody,
-  ParseBodySchema,
-  type ParseCommandStats,
-} from '../src/facets/parse/types.js';
+import { PARSE_FACET, type ParseBody, ParseBodySchema, type ParseCommandStats } from '../src/facets/parse/types.js';
 import type { ArmEnvironment } from '../src/harness/arm-env.js';
+import { PARSE_TIMING_DIR_ENV, parseTotalName } from '../src/harness/parse-dump.js';
 import type { ResolvedSubject } from '../src/harness/types.js';
 
 import { expectBodyMatchesSchema, expectStamp, probeSubject } from './capture-fixtures.js';
