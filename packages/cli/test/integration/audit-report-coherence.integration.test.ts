@@ -111,7 +111,7 @@ describe('audit report coherence (integration)', () => {
     writePluginWithStaleCounts(safePath.join(tempDir, 'plugins', 'no-version'));
     gitAddAll(tempDir);
 
-    ({ report } = await buildAuditReport(tempDir, { recursive: true }, Date.now(), silentLogger));
+    ({ report } = await buildAuditReport(tempDir, { recursive: true, validation: undefined }, Date.now(), silentLogger));
   });
 
   afterAll(() => {

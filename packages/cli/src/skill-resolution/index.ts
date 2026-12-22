@@ -10,6 +10,5 @@ export {
   resolveProjectDeclaredEvalSuites,
   resolveSkillPackagingConfig,
   stripValidationAllowForDisplay,
-  withValidation,
 } from './packaging-config.js';
 export type { BuildableReference, DeclaredSkillLink, SkillDistribution, SkillReference } from './types.js';

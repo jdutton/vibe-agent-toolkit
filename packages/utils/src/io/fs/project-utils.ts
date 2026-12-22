@@ -11,8 +11,9 @@ import { dirname, parse } from 'node:path';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
-import { resetGitRootCache } from '../git/git-root-cache.js';
+import { gitFindRoot, resetGitRoots } from '../git/git-root.js';
 
+import { nearestHolding, type NearestHolder } from './nearest-holding.js';
 import { entryPresentIn } from './path-present.js';
 import { readTextContentSyncOutside } from './text-file.js';
 
@@ -77,20 +78,12 @@ export function findNodeWorkspaceRoot(startDir: string): string | null {
   return null;
 }
 
-/** Per directory a walk climbed: the nearest directory, from it up, that holds one entry; `null` for none. */
-type NearestHolder = Map<string, string | null>;
-
-/**
- * What {@link findProjectRoot} has learned, one map per question. An entry is true of the directory
- * it is stored on, wherever the walk that wrote it began, so walks share them. One map for both
- * questions cannot be: "no config from here up" would then stop the search for a nearer `.git`.
- */
+/** Which config governs each directory {@link findProjectRoot} has climbed through. */
 const nearestConfig: NearestHolder = new Map();
-const nearestGit: NearestHolder = new Map();
 
 /**
- * Reset the module-level walk-up caches: {@link findProjectRoot}'s, and the git
- * root memo behind `gitFindRoot`.
+ * Reset the module-level walk-up memos: the config one here, and the git root
+ * one behind `gitFindRoot`, which {@link findProjectRoot} asks too.
  *
  * Call at the start of each independent CLI invocation so in-process callers
  * (and integration tests sharing a vitest worker) don't observe stale results.
@@ -102,31 +95,7 @@ const nearestGit: NearestHolder = new Map();
  */
 export function resetProjectRootCaches(): void {
   nearestConfig.clear();
-  nearestGit.clear();
-  resetGitRootCache();
-}
-
-/**
- * The nearest directory from `startDir` up that holds `name`, or `null`. It stops at the first
- * directory `known` answers for, and records its answer on every directory it climbed: none of
- * those holds `name` except the last, so the answer is each one's own.
- */
-function nearestHolding(name: string, startDir: string, known: NearestHolder): string | null {
-  const climbed: string[] = [];
-  let current = safePath.resolve(startDir);
-  let answer = known.get(current);
-  while (answer === undefined) {
-    climbed.push(current);
-    const parent = dirname(current);
-    if (entryPresentIn(current, name, 'projectRootSearch')) answer = current;
-    else if (parent === current) answer = null;
-    else {
-      current = parent;
-      answer = known.get(current);
-    }
-  }
-  for (const dir of climbed) known.set(dir, answer);
-  return answer;
+  resetGitRoots();
 }
 
 /**
@@ -134,7 +103,7 @@ function nearestHolding(name: string, startDir: string, known: NearestHolder): s
  *
  * Discovery ladder (checks startDir itself first, then each ancestor):
  *   1. Directory containing vibe-agent-toolkit.config.yaml → that directory
- *   2. Directory containing .git/                          → that directory
+ *   2. What `gitFindRoot` answers                          → that directory
  *   3. null
  *
  * The config walk runs to completion first; only if no config is found anywhere
@@ -146,5 +115,5 @@ function nearestHolding(name: string, startDir: string, known: NearestHolder): s
  * @returns Project root directory, or null if neither config nor git root found
  */
 export function findProjectRoot(startDir: string): string | null {
-  return nearestHolding(CONFIG_FILENAME, startDir, nearestConfig) ?? nearestHolding('.git', startDir, nearestGit);
+  return nearestHolding(CONFIG_FILENAME, 'projectRootSearch', startDir, nearestConfig) ?? gitFindRoot(startDir);
 }

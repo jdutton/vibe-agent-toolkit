@@ -55,6 +55,7 @@ import {
   createBareResource,
   createStubEmbeddingProvider,
   createTestMarkdownFile,
+  indexReader,
   setupLanceDBTestSuite,
 } from './test-helpers.js';
 
@@ -245,12 +246,13 @@ afterEach(async () => {
  * instance state, so reusing one object would let the second run see them and
  * prove nothing about what reached the database.
  *
+ * @param embeddingProvider - What the run embeds with
  * @returns A newly created provider
  */
-async function newRun(): Promise<LanceDBRAGProvider> {
+async function newRun(embeddingProvider = createStubEmbeddingProvider()): Promise<LanceDBRAGProvider> {
   return LanceDBRAGProvider.create({
     dbPath: suite.dbPath,
-    embeddingProvider: createStubEmbeddingProvider(),
+    embeddingProvider,
     storeDocuments: true,
   });
 }
@@ -526,5 +528,37 @@ describe('an index already corrupted by an earlier build', () => {
     // in this file while re-embedding the entire corpus on every single run.
     expect(result.resourcesSkipped).toBe(CORPUS_SIZE);
     expect(result.resourcesIndexed).toBe(0);
+  });
+});
+
+describe('a changed document whose new text cannot be embedded', () => {
+  it('keeps the rows it had until a run can replace them', async () => {
+    const [before] = await writeCorpus();
+    if (before === undefined) throw new Error('the corpus is empty');
+    const first = await newRun();
+    await first.indexResources([before], suite.content);
+    await first.close();
+    const indexed = structuredClone(store.tables);
+    await createTestMarkdownFile(suite.tempDir, 'doc-1.md', '# Document 1\n\nThe edited prose.\n');
+    const edited = createBareResource('doc-1', before.filePath);
+
+    const broken = await newRun({
+      ...createStubEmbeddingProvider(),
+      embedBatch: () => Promise.reject(new Error('no API key')),
+    });
+    const failed = await broken.indexResources([edited], indexReader());
+    await broken.close();
+
+    expect(failed.errors).toEqual([{ resourceId: 'doc-1', error: expect.stringContaining('no API key') as unknown }]);
+    expect(failed).toMatchObject({ chunksDeleted: 0, resourcesUpdated: 0 });
+    expect(store.tables).toEqual(indexed);
+
+    const working = await newRun();
+    const replaced = await working.indexResources([edited], indexReader());
+    await working.close();
+
+    expect(replaced).toMatchObject({ errors: [], chunksDeleted: 1, resourcesUpdated: 1, chunksCreated: 1 });
+    expect(store.tables.get(CHUNKS_TABLE)?.map((row) => row['content'])).toEqual([expect.stringContaining('The edited prose.')]);
+    expect(store.tables.get(DOCUMENTS_TABLE)).toHaveLength(1);
   });
 });

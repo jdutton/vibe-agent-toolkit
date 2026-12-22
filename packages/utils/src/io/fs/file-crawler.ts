@@ -7,7 +7,8 @@ import { classifyFsFault, type FsFaultContext } from '../../errors/fs-fault.js';
 import { promised } from '../../in-order.js';
 import { crawlSideOf, requireUnreadablePolicy, settleCrawlRefusal, type UnreadablePolicy } from '../../listing-refusal.js';
 import { toForwardSlash, safePath } from '../../path-core.js';
-import { gitFindRoot, gitLsFiles } from '../git/git-utils.js';
+import { gitFindRoot } from '../git/git-root.js';
+import { gitLsFiles } from '../git/git-utils.js';
 import { withGivenRoot } from '../place/root-store.js';
 
 import { requireConfirmedAbsent } from './confirmed-absent.js';

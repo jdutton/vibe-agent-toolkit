@@ -125,10 +125,18 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
     this.apiKey = config.apiKey;
   }
 
-  /** One API call, through the client the first call builds. */
+  /** The client the first call builds, kept for the rest. A failure to build it is not: the next call tries again. */
+  private connected(): Promise<OpenAIClient> {
+    this.client ??= connect(this.apiKey).catch((error: unknown): never => {
+      this.client = undefined;
+      throw error;
+    });
+    return this.client;
+  }
+
+  /** One API call. */
   private async request(input: string | string[]): Promise<Array<{ embedding: number[] }>> {
-    this.client ??= connect(this.apiKey);
-    const { embeddings } = await this.client;
+    const { embeddings } = await this.connected();
     const { data } = await embeddings.create({ model: this.model, input, dimensions: this.dimensions });
     return data;
   }

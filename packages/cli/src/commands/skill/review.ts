@@ -243,11 +243,11 @@ function renderFooter(result: PackagingValidationResult, summary: SeverityCounts
 }
 
 /** How {@link reviewSkill} judges and renders. */
-export interface SkillReviewOptions {
+interface SkillReviewOptions {
   readonly gate: Gate;
   /** Whether to render the human report as well as the footer. */
   readonly human: boolean;
-  /** The `validation:` the caller sets in place of the skill's own, or `undefined` for none. */
+  /** The `validation:` the caller sets in place of every one the project's config holds, or `undefined` for none. */
   readonly validation: ValidationConfig | undefined;
 }
 
@@ -276,7 +276,7 @@ export async function reviewSkill(pathArg: string, options: SkillReviewOptions, 
   // One run for the review, rooted at the project when there is one and at the
   // skill's own directory when there is none.
   const result = await withRunContext({ verb: VERB, projectionStore: 'on-demand', root: projectRoot ?? dirname(skillPath), tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
-    validateSkillForPackaging(skillPath, resolveProjectResourcesValidation(skillPath), packagingConfig, 'source', {
+    validateSkillForPackaging(skillPath, validation ?? resolveProjectResourcesValidation(skillPath), packagingConfig, 'source', {
       projectSkills,
       registries: runSkillRegistries(run),
       // Same ruling as the discovery above: a review is acted on whole, so a

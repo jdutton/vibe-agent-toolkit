@@ -209,7 +209,7 @@ describe('audit command (integration)', () => {
     it('names file counts and finding counts differently in the report document', async () => {
       const pluginDir = writeInventoryFindingsPlugin(tempDir, 'summary-denominator-plugin');
 
-      const { report } = await buildAuditReport(pluginDir, {}, Date.now(), silentLogger);
+      const { report } = await buildAuditReport(pluginDir, { validation: undefined }, Date.now(), silentLogger);
 
       // Files: how many were read, and by their own status.
       expect(report.examined).toBeGreaterThanOrEqual(1);

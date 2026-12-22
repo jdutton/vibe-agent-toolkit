@@ -81,7 +81,7 @@ export const VALIDATE_PHASE_BUCKETS: readonly BucketRule[] = [
   { bucket: 'git spawns', functionName: /^(?:spawnSync|execFileSync|execSync|spawn)$/u, url: /^node:child_process$/u },
   {
     bucket: 'git output handling',
-    url: vatModule('utils', 'git|git-tree-key|io/git/git-run|io/git/git-snapshot|io/git/git-tracker|io/git/git-utils|io/git/git-root-cache|io/git/git-changed-files|io/git/git-index-links|io/process/spawn-hardened|io/process/safe-exec'),
+    url: vatModule('utils', 'git|git-tree-key|io/git/git-run|io/git/git-snapshot|io/git/git-tracker|io/git/git-utils|io/git/git-root|io/git/git-changed-files|io/git/git-index-links|io/process/spawn-hardened|io/process/safe-exec'),
   },
   {
     bucket: 'store open',

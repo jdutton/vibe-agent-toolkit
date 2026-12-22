@@ -9,7 +9,9 @@ import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as yaml from 'yaml';
 
+import { auditCommand, resetAuditCaches } from '../../src/commands/audit.js';
 import { corpusScanCommand } from '../../src/commands/corpus/scan.js';
+import { reviewSkill } from '../../src/commands/skill/review.js';
 import { commitTestFixture } from '../test-helpers.js';
 
 const META = {
@@ -44,7 +46,33 @@ const EXITED = 'process.exit called';
  * Run the scan in-process, as the CLI would: it publishes its report on stdout
  * and ends on the code the report derives. Both are captured.
  */
-async function runScan(seed: string, out: string, withReview = false): Promise<{ exitCode: number | undefined; document: Record<string, unknown> }> {
+function runScan(seed: string, out: string, withReview = false): Promise<Ended> {
+  return endOf(() => corpusScanCommand(seed, { out, withReview, debug: false }));
+}
+
+/** `vat audit <target>`'s document, without its duration. */
+async function auditDocument(target: string): Promise<Record<string, unknown>> {
+  const { document } = await endOf(() => auditCommand(target, {}));
+  delete document['durationMs'];
+  return document;
+}
+
+/** What `vat skill review <skillDir>` prints for a reader, as the scan puts it in a section. */
+async function reviewText(skillDir: string): Promise<string> {
+  const lines: string[] = [];
+  const say = (line: string): void => { lines.push(line); };
+  resetAuditCaches();
+  await reviewSkill(skillDir, { gate: { strict: false }, human: true, validation: undefined }, { info: say, warn: say, error: say, debug: () => undefined });
+  return lines.join('\n').trim();
+}
+
+/** What a verb run in-process published on stdout, and the code it ended on. */
+interface Ended {
+  exitCode: number | undefined;
+  document: Record<string, unknown>;
+}
+
+async function endOf(verb: () => Promise<void>): Promise<Ended> {
   const chunks: string[] = [];
   let exitCode: number | undefined;
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
@@ -52,16 +80,19 @@ async function runScan(seed: string, out: string, withReview = false): Promise<{
     return true;
   });
   const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-    exitCode = code;
+    exitCode ??= code;
     throw new Error(EXITED);
   }) as never);
   try {
-    await expect(corpusScanCommand(seed, { out, withReview, debug: false })).rejects.toThrow(EXITED);
+    await expect(verb()).rejects.toThrow(EXITED);
   } finally {
     stdout.mockRestore();
     exit.mockRestore();
   }
-  return { exitCode, document: yaml.parse(chunks.join('')) as Record<string, unknown> };
+  // A verb that ends inside its own `try` catches the stub's throw and publishes that as a second
+  // document: the first is the one it ended on.
+  const [first] = yaml.parseAllDocuments(chunks.join(''));
+  return { exitCode, document: first?.toJS() as Record<string, unknown> };
 }
 
 function firstEntry(dir: string): string {
@@ -174,10 +205,10 @@ function mkdirIn(root: string, name: string): string {
   return dir;
 }
 
-/** A one-entry seed file for `source`, asking for a validation overlay when `validation` is set. */
-function seedFor(file: string, source: string, validation: boolean): string {
+/** A one-entry seed file for `source`, carrying `validation` ({@link OVERLAY} for `true`) when one is asked for. */
+function seedFor(file: string, source: string, validation: boolean | object): string {
   const path = safePath.join(workspace, file);
-  const entry = { source, name: 'entry', ...META, ...(validation ? { validation: OVERLAY } : {}) };
+  const entry = { source, name: 'entry', ...META, ...(validation === false ? {} : { validation: validation === true ? OVERLAY : validation }) };
   writeFileSync(path, yaml.stringify({ plugins: [entry] }), 'utf-8');
   return path;
 }
@@ -217,10 +248,13 @@ describe('vat corpus scan — which failures are an entry, and which are the run
       },
     },
   ])('a $lane entry with a validation block is audited even when its source could not be written to', async ({ lane, source }) => {
-    const { exitCode, document } = await runScan(seedFor(`seed-overlay-${lane}.yaml`, source(), true), safePath.join(workspace, `runs-overlay-${lane}`));
+    const out = safePath.join(workspace, `runs-overlay-${lane}`);
+    const { exitCode, document } = await runScan(seedFor(`seed-overlay-${lane}.yaml`, source(), true), out);
 
     expect(document).toMatchObject({ status: 'ok', findings: [] });
-    expect((document['data'] as { entries: unknown[] }).entries).toEqual([expect.objectContaining({ audit: 'ok' })]);
+    // The config nothing could read is the source's finding, as `vat audit` files it.
+    expect((document['data'] as { entries: unknown[] }).entries).toEqual([expect.objectContaining({ audit: 'findings' })]);
+    expect(codesOf(entryAudit(out))).toEqual(['SCAN_PATH_UNREADABLE']);
     expect(exitCode).toBe(0);
   });
 });
@@ -235,13 +269,17 @@ function treeOf(root: string): Array<[string, string]> {
     .map((path) => [path, readFileSync(path, 'utf-8')]);
 }
 
-/** The audit document, without its duration, and the review of a one-entry scan. */
+/** The audit document of a one-entry scan, without its duration. */
+function entryAudit(out: string): Record<string, unknown> {
+  const audit = yaml.parse(readFileSync(safePath.join(out, firstEntry(out), 'entry-audit.yaml'), 'utf-8')) as Record<string, unknown>;
+  delete audit['durationMs'];
+  return audit;
+}
+
+/** The audit document and the review of a one-entry scan. */
 async function scanWithReview(seed: string, out: string): Promise<{ audit: Record<string, unknown>; review: string }> {
   await runScan(seed, out, true);
-  const runDir = safePath.join(out, firstEntry(out));
-  const audit = yaml.parse(readFileSync(safePath.join(runDir, 'entry-audit.yaml'), 'utf-8')) as Record<string, unknown>;
-  delete audit['durationMs'];
-  return { audit, review: readFileSync(safePath.join(runDir, 'entry-review.md'), 'utf-8') };
+  return { audit: entryAudit(out), review: readFileSync(safePath.join(out, firstEntry(out), 'entry-review.md'), 'utf-8') };
 }
 
 /** A repository holding `<name>/plugin`, whose skill links an ignored file, a file outside the plugin and a missing one. */
@@ -264,16 +302,50 @@ function repoWithLinkingPlugin(name: string, ownConfig: string | undefined): { r
 }
 
 /** A project config whose `skills.defaults` carries `validation` beside a setting the block does not decide. */
-function configWith(validation: object): string {
-  return yaml.stringify({ skills: { include: ['skills/**/SKILL.md'], defaults: { linkFollowDepth: 0, validation } } });
+function configWith(validation: object, resourcesValidation = {}): string {
+  return yaml.stringify({
+    skills: { include: ['skills/**/SKILL.md'], defaults: { linkFollowDepth: 0, validation } },
+    resources: { validation: resourcesValidation },
+  });
+}
+
+const AGENT_FILE = 'PACKAGED_AGENT_INSTRUCTION_FILE';
+const PARSE_LIMIT = 'RESOURCE_PARSE_LIMIT_EXCEEDED';
+const PLUGIN_CODES = ['PLUGIN_MISSING_AUTHOR', 'PLUGIN_MISSING_LICENSE'];
+const ignoring = (codes: readonly string[]): object => ({ severity: Object.fromEntries(codes.map((code) => [code, 'ignore'])) });
+
+/** A plugin at `<repo>/<at>` with no author or license, a declared skill, and a built one shipping a CLAUDE.md. */
+function repoWithPlugin(name: string, at: string): { repo: string; plugin: string } {
+  const repo = safePath.join(workspace, name);
+  const plugin = safePath.join(repo, at);
+  makeSkill(safePath.join(plugin, 'skills', 'declared'), 'Sorts invoices by due date when the reader asks which one to pay first.');
+  makeSkill(safePath.join(plugin, 'dist', 'skills', 'built'), 'Sorts receipts by date when the reader asks which one was paid first.');
+  writeFileSync(safePath.join(plugin, 'dist', 'skills', 'built', 'CLAUDE.md'), '# Instructions\n');
+  writeFileSync(safePath.join(mkdirIn(plugin, '.claude-plugin'), 'plugin.json'), JSON.stringify({ name: 'sorter', version: '1.0.0', description: 'Sorts invoices and receipts.' }));
+  return { repo, plugin };
+}
+
+/** The same plugin, listed by a marketplace at the repository root, which is the source. */
+function marketplaceRepo(name: string): string {
+  const { repo } = repoWithPlugin(name, 'plugins/sorter');
+  const listed = { name: 'sorters', owner: { name: 'Example' }, plugins: [{ name: 'sorter', source: './plugins/sorter' }] };
+  writeFileSync(safePath.join(mkdirIn(repo, '.claude-plugin'), 'marketplace.json'), JSON.stringify(listed));
+  return repo;
+}
+
+/** A plugin whose undeclared skill's SKILL.md is past the parse worker's depth limit. */
+function repoWithRefusedSkill(name: string): string {
+  const { repo, plugin } = repoWithPlugin(name, '.');
+  writeFileSync(safePath.join(mkdirIn(plugin, 'skills/deep'), 'SKILL.md'), `---\nname: deep\nnested: ${'['.repeat(1001)}${']'.repeat(1001)}\n---\n# Deep\n`);
+  return repo;
 }
 
 const codesOf = (audit: Record<string, unknown>): string[] => (audit['findings'] as Array<{ code: string }>).map((finding) => finding.code);
 
 describe('vat corpus scan — a validation block on a local source', () => {
-  // The oracle is VAT itself: the same source, its config's `validation:` really edited on disk.
-  // Both arms have a config at the same place, because adding one would also move the project root
-  // and declare skills, which the block does not promise.
+  // The oracle is the verbs themselves, run on the same source with its config's `validation:`
+  // really edited on disk. Both arms have a config at the same place, because adding one would also
+  // move the project root and declare skills, which the block does not promise.
   it('gives the audit and the review that validation: on disk would, and leaves the source as it was', async () => {
     const { repo, source } = repoWithLinkingPlugin('block-oracle', configWith({ severity: { LINK_TO_GITIGNORED_FILE: 'ignore' } }));
     const before = treeOf(repo);
@@ -282,9 +354,8 @@ describe('vat corpus scan — a validation block on a local source', () => {
     expect(treeOf(repo)).toEqual(before);
 
     writeFileSync(safePath.join(source, CONFIG_FILE), configWith(OVERLAY));
-    const onDisk = await scanWithReview(seedFor('seed-oracle-disk.yaml', source, false), safePath.join(workspace, 'runs-oracle-disk'));
-
-    expect(applied).toEqual(onDisk);
+    expect(applied.audit).toEqual(await auditDocument(source));
+    expect(applied.review).toContain(await reviewText(safePath.join(source, 'skills', 'linker')));
     // `linkFollowDepth` still holds, so the linked guide is not bundled.
     expect(applied.review).toContain('across 1 file(s)');
     expect(codesOf(applied.audit)).toEqual(expect.arrayContaining(['LINK_TO_GITIGNORED_FILE', 'LINK_OUTSIDE_PROJECT']));
@@ -293,6 +364,42 @@ describe('vat corpus scan — a validation block on a local source', () => {
     expect(applied.audit).toMatchObject({ examined: 1, data: { root: source } });
     expect(applied.review).toContain('Reviewed 1 of 1 skills (0 errors)');
     expect(applied.review).toContain(`Source: ${source}/skills/linker/SKILL.md`);
+  });
+
+  // Findings no skill's own validators make: on a plugin, through a marketplace, in a built tree, and
+  // on a file the parse worker refused, which a config resolves under `resources.validation`.
+  it.each([
+    { kind: 'plugin', source: () => repoWithPlugin('block-plugin', '.').repo, codes: [...PLUGIN_CODES, AGENT_FILE], onDisk: (block: object) => configWith(block) },
+    { kind: 'marketplace', source: () => marketplaceRepo('block-marketplace'), codes: [...PLUGIN_CODES, AGENT_FILE], onDisk: (block: object) => configWith(block) },
+    { kind: 'refused SKILL.md', source: () => repoWithRefusedSkill('block-refused'), codes: [PARSE_LIMIT], onDisk: (block: object) => configWith({}, block) },
+  ])('reaches every finding vat audit applies a config to: $kind', async ({ kind, source: make, codes, onDisk }) => {
+    const source = make();
+    const config = safePath.join(source, CONFIG_FILE);
+    writeFileSync(config, configWith({}));
+    commitTestFixture(source);
+    const slug = kind.replaceAll(/\W/g, '-');
+    const plainOut = safePath.join(workspace, `runs-${slug}-plain`);
+    const blockOut = safePath.join(workspace, `runs-${slug}-block`);
+
+    await runScan(seedFor(`seed-${slug}-plain.yaml`, source, false), plainOut);
+    await runScan(seedFor(`seed-${slug}-block.yaml`, source, ignoring(codes)), blockOut);
+
+    expect(entryAudit(plainOut)).toEqual(await auditDocument(source));
+    expect(codesOf(entryAudit(plainOut))).toEqual(expect.arrayContaining(codes));
+    writeFileSync(config, onDisk(ignoring(codes)));
+    expect(entryAudit(blockOut)).toEqual(await auditDocument(source));
+    expect(codesOf(entryAudit(blockOut)).filter((code) => codes.includes(code))).toEqual([]);
+  });
+
+  it('files a config it could not load, as vat audit does', async () => {
+    const { repo } = repoWithPlugin('block-broken-config', '.');
+    writeFileSync(safePath.join(repo, CONFIG_FILE), 'skills: {}\n');
+    const out = safePath.join(workspace, 'runs-broken-config');
+
+    await runScan(seedFor('seed-broken-config.yaml', repo, false), out);
+
+    expect(codesOf(entryAudit(out))).toContain('SCAN_PATH_UNREADABLE');
+    expect(entryAudit(out)).toEqual(await auditDocument(repo));
   });
 
   it('changes only the findings it names in a source with no config, whose project root stays its repository', async () => {

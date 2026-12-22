@@ -42,10 +42,13 @@ Description:
 
   validation (optional) holds severity ({ CODE: level }) and allow
   ([{ code, reason }]). While its entry is scanned it is used in place of every
-  skill's own validation block, for a local path and a URL alike; the rest of the
-  source's config, its project root and which skills it declares stay as they are.
-  As in 'vat audit', the audit still lists a finding allow accepts; the review
-  does not. The source is never written.
+  validation block in the source's config (skills and resources), for a local
+  path and a URL alike, and reaches plugin and marketplace findings too; the rest
+  of the config, its project root and which skills it declares stay as they are.
+  As in 'vat audit', the audit still lists a finding allow accepts, unless it is
+  about a file it could not read or parse; the review does not. The block covers
+  every skill in the entry, so each skill that does not need an allow reports it
+  as ALLOW_UNUSED. The source is never written.
 
 Output:
   A YAML report on stdout (status ok, findings or error); examined counts the

@@ -53,8 +53,9 @@ import { countWork } from '../../work-counters.js';
 import { normalizedTmpdir } from '../fs/path-io.js';
 import { lstatSync, openForReadingSync, outside } from '../fs/primitives.js';
 
+import { gitFindRoot } from './git-root.js';
 import { type GitRunResult, runGit } from './git-run.js';
-import { gitFindRoot, gitLsFiles } from './git-utils.js';
+import { gitLsFiles } from './git-utils.js';
 import { getGitTreeSnapshot, GIT_MODE_GITLINK, GIT_MODE_SYMLINK } from './primitives.js';
 
 /** How many unreadable paths a refusal names before it summarizes the rest. */

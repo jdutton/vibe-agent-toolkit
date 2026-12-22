@@ -21,7 +21,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildAuditReport, resetAuditCaches } from '../../src/commands/audit.js';
 import type { ResourcesValidateReport } from '../../src/commands/resources/validate-schema.js';
-import { resetSkillDiscoveryCache } from '../../src/skill-resolution/packaging-config.js';
+import { getDiscoveredSkillsByPath, resetSkillDiscoveryCache, resolveProjectDeclaredEvalSuites } from '../../src/skill-resolution/packaging-config.js';
 import { publishedSkillsValidate } from '../commands/skills/skills-validate-document.js';
 import { resourcesValidateInRun } from '../helpers/in-run.js';
 import { publishedPhase } from '../helpers/published-phase.js';
@@ -106,6 +106,24 @@ describe('vat skills validate over a refused SKILL.md', () => {
   });
 });
 
+describe('the project\'s skills, asked under both rulings in one run', () => {
+  beforeEach(resetSkillDiscoveryCache);
+
+  const SKILLS = { include: ['skills/*/SKILL.md'] };
+  const DEGRADE = { degrade: (): void => undefined };
+
+  it('a caller that degraded past a refused SKILL.md does not answer for one that refuses', async () => {
+    const root = writeProject(SKILLS_BLOCK, { withAlpha: true });
+    const skill = safePath.join(root, 'skills', 'alpha', 'SKILL.md');
+
+    expect([...(await getDiscoveredSkillsByPath(SKILLS, root, DEGRADE, undefined)).values()]).toEqual(['alpha']);
+    await resolveProjectDeclaredEvalSuites(skill, DEGRADE, undefined);
+
+    await expect(getDiscoveredSkillsByPath(SKILLS, root, 'refuse', undefined)).rejects.toThrow('deep');
+    await expect(resolveProjectDeclaredEvalSuites(skill, 'refuse', undefined)).rejects.toThrow('deep');
+  });
+});
+
 describe('one resources.validation.allow entry clears the refused file in every verb', () => {
   beforeEach(() => {
     resetSkillDiscoveryCache();
@@ -138,7 +156,7 @@ describe('vat audit resolves the refused SKILL.md under resources.validation alo
   });
 
   const auditCodes = async (config: string): Promise<string[]> => {
-    const { results } = await buildAuditReport(writeProject(config, { withAlpha: false }), {}, Date.now(), silentLogger as never);
+    const { results } = await buildAuditReport(writeProject(config, { withAlpha: false }), { validation: undefined }, Date.now(), silentLogger as never);
     return codesOf(results.flatMap((result) => result.issues));
   };
 

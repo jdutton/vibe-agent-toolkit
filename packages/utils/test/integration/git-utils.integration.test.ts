@@ -7,7 +7,8 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
 import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
-import { gitFindRoot, gitLsFiles, isGitIgnored } from '../../src/io/git/git-utils.js';
+import { gitFindRoot } from '../../src/io/git/git-root.js';
+import { gitLsFiles, isGitIgnored } from '../../src/io/git/git-utils.js';
 import { gitExecutable } from '../../src/testing/executables.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
 import { refuseUnreadableFixture } from '../../src/testing.js';

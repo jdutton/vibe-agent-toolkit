@@ -18,11 +18,23 @@ import { type DiscoveryUnreadablePolicy, discoverSkillsFromConfig, namedSkillsOr
 import { ConfigLoadError, type loadConfig, loadConfigCached } from '../utils/config-loader.js';
 import { collectDeclaredEvalSuites, mergeSkillPackagingConfig } from '../utils/skill-packaging-config.js';
 
+/** One root's answer, and whether discovery saw everything the root declares: a partial one never answers `'refuse'`. */
+interface Discovered<T> {
+  readonly answer: T;
+  readonly complete: boolean;
+}
+
 /** configRoot → (abs SKILL.md path → declared skill name). One expansion per root. */
-const skillDiscoveryCache = new Map<string, Map<string, string>>();
+const skillDiscoveryCache = new Map<string, Discovered<Map<string, string>>>();
 
 /** configRoot → the project's declared eval suites. One discovery + merge per root. */
-const declaredEvalSuiteCache = new Map<string, DeclaredEvalSuite[]>();
+const declaredEvalSuiteCache = new Map<string, Discovered<DeclaredEvalSuite[]>>();
+
+/** What `cache` holds for `configRoot`, when it may answer a caller under `unreadable`. */
+function answerFor<T>(cache: ReadonlyMap<string, Discovered<T>>, configRoot: string, unreadable: DiscoveryUnreadablePolicy): T | undefined {
+  const held = cache.get(configRoot);
+  return held?.complete === true || unreadable !== 'refuse' ? held?.answer : undefined;
+}
 
 /** Clear the per-root discovery caches (call when fixtures mutate between in-process runs). */
 export function resetSkillDiscoveryCache(): void {
@@ -58,7 +70,7 @@ export async function resolveProjectDeclaredEvalSuites(
 ): Promise<DeclaredEvalSuite[]> {
   const projectRoot = findProjectRoot(safePath.resolve(safePath.join(skillPath, '..')));
   if (projectRoot === null) return [];
-  const cached = declaredEvalSuiteCache.get(projectRoot);
+  const cached = answerFor(declaredEvalSuiteCache, projectRoot, unreadable);
   if (cached !== undefined) return cached;
 
   let suites: DeclaredEvalSuite[] = [];
@@ -77,7 +89,7 @@ export async function resolveProjectDeclaredEvalSuites(
     // declaration rather than aborting the run.
     suites = [];
   }
-  declaredEvalSuiteCache.set(projectRoot, suites);
+  declaredEvalSuiteCache.set(projectRoot, { answer: suites, complete: skillDiscoveryCache.get(projectRoot)?.complete !== false });
   return suites;
 }
 
@@ -93,10 +105,9 @@ export async function resolveProjectDeclaredEvalSuites(
  * gets every skill the crawl COULD see, with the refusal handed to its handler
  * — see `DiscoveryUnreadablePolicy`. Nothing here decides for them.
  *
- * ⚠️ The memo is per root, not per policy: the first question about a root
- * decides how that root's refusals are handled for the rest of the run. Every
- * command resets the memo at its start (`resetSkillDiscoveryCache`), and only
- * `vat audit` degrades, so a run never mixes the two.
+ * One run may ask both ways (`vat corpus scan --with-review` audits, which degrades,
+ * then reviews, which refuses): the memo serves both while nothing was refused, and a
+ * partial answer only to callers that degrade. Every command resets it at its start.
  *
  * A SKILL.md the parse worker refused has no name: under `'refuse'` it refuses the
  * run like an unlistable directory; under `{ degrade }` it is absent here, and the
@@ -112,17 +123,25 @@ export async function getDiscoveredSkillsByPath(
   unreadable: DiscoveryUnreadablePolicy,
   run: SkillTextRun | undefined,
 ): Promise<Map<string, string>> {
-  const cached = skillDiscoveryCache.get(configRoot);
+  const cached = answerFor(skillDiscoveryCache, configRoot, unreadable);
   if (cached !== undefined) return cached;
   const map = new Map<string, string>();
+  let complete = true;
   if (skillsSection !== undefined) {
-    const discovery = await discoverSkillsFromConfig(skillsSection, configRoot, unreadable, run);
+    const policy: DiscoveryUnreadablePolicy = unreadable === 'refuse' ? unreadable : {
+      degrade: (refusal) => {
+        complete = false;
+        unreadable.degrade(refusal);
+      },
+    };
+    const discovery = await discoverSkillsFromConfig(skillsSection, configRoot, policy, run);
+    complete &&= discovery.parseRefused.length === 0;
     const named = unreadable === 'refuse' ? namedSkillsOrRefuse(discovery, configRoot) : discovery.skills;
     for (const entry of named) {
       map.set(safePath.resolve(entry.sourcePath), entry.name);
     }
   }
-  skillDiscoveryCache.set(configRoot, map);
+  skillDiscoveryCache.set(configRoot, { answer: map, complete });
   return map;
 }
 

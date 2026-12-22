@@ -9,7 +9,6 @@
 
 import { dirname } from 'node:path';
 
-import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { scan } from '@vibe-agent-toolkit/discovery';
 import { type ValidationConfig, ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, safePath, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
@@ -25,9 +24,7 @@ import { withClonedRepo } from '../audit/git-url-clone.js';
 import type { Provenance } from '../audit/provenance.js';
 import { AUDIT_EXAMINED } from '../audit-schema.js';
 import {
-  buildAuditDocument,
-  deriveScanRoot,
-  getValidationResults,
+  buildAuditReport,
   resetAuditCaches,
   urlAuditReport,
   type AuditReport,
@@ -59,10 +56,10 @@ interface ClonedSource {
 }
 
 /**
- * Derive one plugin's audit row and its document from the per-file results.
+ * Derive one plugin's audit row and its document from the audit's report.
  *
- * The document IS the `vat audit` report — the same builder, the same
- * run-integrity pass the writer applies to the verb, the same schema — so a
+ * The document IS the `vat audit` report — the verb's own pipeline, the
+ * run-integrity pass the writer applies to it, the same schema — so a
  * corpus row and the verb cannot disagree about a tree. A source that resolved
  * to a tree with nothing to audit (a wrong subdirectory, a clone whose default
  * branch holds no skill, an excluded tree) examined zero files and carries the
@@ -78,21 +75,16 @@ interface ClonedSource {
  * Pure, and exported for that reason: the runner's loop clones, writes and
  * catches, and the refusal has to be pinned without any of that.
  *
- * @param results - One validation result per audited file
- * @param durationMs - The row's measured duration
+ * @param built - What `buildAuditReport` built for the source
  * @param outputPath - Where the document is written, relative to the run dir
- * @param root - The scan root the document's paths are relative to
  * @param cloned - For a URL source: its provenance and clone dir
  * @returns The row's audit outcome and the document to write for it
  */
 export function buildAuditOutcome(
-  results: readonly ValidationResult[],
-  durationMs: number,
+  built: CompletedAuditReport,
   outputPath: string,
-  root: string,
   cloned?: ClonedSource,
 ): { audit: AuditOutcome; document: AuditReport } {
-  const built = buildAuditDocument(results, { root, compatMap: undefined, verbose: false, hierarchical: null, durationMs });
   const located: CompletedAuditReport = cloned === undefined ? built : urlAuditReport(built, cloned.provenance, cloned.tempRoot);
   const document = withRunIntegrity(located, AUDIT_EXAMINED);
   if (document.status === 'error') {
@@ -103,7 +95,7 @@ export function buildAuditOutcome(
   return {
     audit: {
       status: document.status,
-      duration_ms: durationMs,
+      duration_ms: document.durationMs ?? 0,
       // Two denominators, two keys: `summary` counts FINDINGS, `files_scanned` FILES.
       summary: document.summary,
       files_scanned: document.examined,
@@ -207,10 +199,8 @@ async function auditAndRecord(
   let outcome: ReturnType<typeof buildAuditOutcome> | undefined;
   let audit: AuditOutcome;
   try {
-    // The corpus run root is the scanned plugin itself — one root per row.
-    const root = deriveScanRoot(scanPath);
-    const results = await getValidationResults(scanPath, true, { validation }, logger, root);
-    outcome = buildAuditOutcome(results, Date.now() - start, outputPath, root, cloned);
+    const { report } = await buildAuditReport(scanPath, { validation }, start, logger);
+    outcome = buildAuditOutcome(report, outputPath, cloned);
     audit = outcome.audit;
   } catch (err) {
     if (!isEntryRefusal(err)) throw err;
@@ -251,22 +241,24 @@ export interface SkillReviewSection {
 
 /**
  * Review one skill as `vat skill review` does, as a markdown section of what that
- * verb prints. A review that does not finish is a failed section rather than a
- * throw — one bad skill must not abort siblings.
+ * verb prints. A review the skill refuses is a failed section rather than a
+ * throw — one bad skill must not abort siblings; {@link isEntryRefusal} decides.
  */
 async function reviewOneSkill(
   skillDir: string,
   relativePath: string,
   validation: ValidationConfig | undefined,
-  leftovers: unknown[],
+  opts: RunnerOptions,
 ): Promise<SkillReviewSection> {
   const lines: string[] = [];
   const say = (line: string): void => { lines.push(line); };
+  const { debug } = createLogger({ debug: opts.debug });
   try {
-    await reviewSkill(skillDir, { gate: { strict: false }, human: true, validation }, { info: say, warn: say, error: say, debug: () => undefined });
+    await reviewSkill(skillDir, { gate: { strict: false }, human: true, validation }, { info: say, warn: say, error: say, debug });
     return { relativePath, ok: true, body: lines.join('\n').trim() };
   } catch (error) {
-    appendAll(leftovers, suppressedFaultsOf(error));
+    if (!isEntryRefusal(error)) throw error;
+    appendAll(opts.leftovers, suppressedFaultsOf(error));
     const { message, diagnostics } = refusalText(refusalCodeOf(error), error);
     const said = [message, ...(diagnostics === undefined ? [] : [diagnostics])].join('\n');
     return { relativePath, ok: false, body: `**[review failed]**\n\n${said}` };
@@ -399,7 +391,7 @@ async function runSkillReview(
 
   const sections: SkillReviewSection[] = [...unlisted];
   await forEachInOrder(skills, async (skill) => {
-    sections.push(await reviewOneSkill(dirname(skill.path), skill.relativePath, validation, opts.leftovers));
+    sections.push(await reviewOneSkill(dirname(skill.path), skill.relativePath, validation, opts));
   });
 
   const aggregated = renderAggregatedReview(entry, sections, summarizeReview(sections));

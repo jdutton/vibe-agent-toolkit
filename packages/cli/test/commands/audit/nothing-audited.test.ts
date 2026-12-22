@@ -77,7 +77,7 @@ function skillTree(): string {
 /** The report as the writer would publish it: the builder's, through the registry's run-integrity pass. */
 async function audit(root: string) {
   resetAuditCaches();
-  const { report } = await buildAuditReport(root, {}, Date.now(), silentLogger as never);
+  const { report } = await buildAuditReport(root, { validation: undefined }, Date.now(), silentLogger as never);
   return withRunIntegrity(report, reportShapeFor('audit').examined);
 }
 

@@ -13,13 +13,11 @@
  *   - `vat verify` packaged-content  1 warning → 1 with the override
  * The override was a no-op in all three.
  *
- * ## Why these tests go through `buildAuditReport`, not `runAudit`
+ * ## Why these tests go through `buildAuditReport`
  *
- * `runAudit` (test-helpers) calls `getValidationResults` directly, which is UPSTREAM of
- * `applySeverityFilter`. Every existing audit integration test therefore runs a pipeline
- * in which severity config cannot be observed at all — which is how a no-op escape hatch
- * stayed green. `buildAuditReport` is the smallest entry point that includes the filter,
- * so a test written against it can distinguish the two answers.
+ * It is the smallest entry point that includes `applySeverityFilter`. A test against anything
+ * upstream of the filter cannot observe severity config at all, which is how a no-op escape
+ * hatch stayed green.
  */
 
 import { writeFileSync } from 'node:fs';
@@ -248,7 +246,7 @@ async function verifyFindings(root: string): Promise<string[]> {
 /** Every agent-instruction issue `vat audit <target>` publishes, AFTER severity resolution. */
 async function auditIssues(target: string): Promise<{ location: string; severity: string }[]> {
   resetAuditCaches();
-  const { results } = await buildAuditReport(target, {}, Date.now(), silentLogger);
+  const { results } = await buildAuditReport(target, { validation: undefined }, Date.now(), silentLogger);
   return results
     .flatMap((r) => r.issues)
     .filter((i) => i.code === CODE)
@@ -264,7 +262,7 @@ async function auditFindings(target: string): Promise<string[]> {
 /** Each carrying result's worst actionable severity, read from its `summary` counts. */
 async function auditStatuses(target: string): Promise<string[]> {
   resetAuditCaches();
-  const { results } = await buildAuditReport(target, {}, Date.now(), silentLogger);
+  const { results } = await buildAuditReport(target, { validation: undefined }, Date.now(), silentLogger);
   return results
     .filter((r) => r.issues.some((i) => i.code === CODE))
     .map((r) => (r.summary.errors > 0 ? 'error' : 'warning'));

@@ -140,7 +140,7 @@ describe('the run-scoped conventional-suite probe reaches the production lanes',
   it('vat audit probes each skill root once for the whole run', async () => {
     const root = writeSkillProject();
 
-    await buildAuditReport(root, {}, Date.now(), silentLogger as never);
+    await buildAuditReport(root, { validation: undefined }, Date.now(), silentLogger as never);
 
     expect(probeCounts).toEqual(oneProbePerSkillRoot(root));
   });

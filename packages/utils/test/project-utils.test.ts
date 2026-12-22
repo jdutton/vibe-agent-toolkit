@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { basename } from 'node:path';
+import { basename, parse } from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -11,7 +11,7 @@ import {
   findProjectRoot,
   resetProjectRootCaches,
 } from '../src/io/fs/project-utils.js';
-import { gitFindRoot } from '../src/io/git/git-utils.js';
+import { gitFindRoot } from '../src/io/git/git-root.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
 
 import { createGitRepo } from './test-helpers.js';
@@ -474,6 +474,32 @@ describe('root discovery answers for the directory asked about, whatever was ask
     expect(rootProbesDuring(askAll)).toEqual([]);
     const sibling = safePath.join(top, 'a', 'other');
     expect(rootProbesDuring(() => findProjectRoot(sibling))).toEqual([CONFIG_FILENAME, '.git'].map((name) => safePath.join(sibling, name)));
+    // The git root has one memo: what the project-root question learned, `gitFindRoot` already knows.
+    expect(rootProbesDuring(() => gitFindRoot(sibling))).toEqual([]);
+  });
+});
+
+describe('a .git at the filesystem root', () => {
+  const ROOT = parse(safePath.resolve('.')).root;
+
+  beforeEach(resetProjectRootCaches);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetProjectRootCaches();
+  });
+
+  // Git's own discovery examines the root directory before it gives up, so a repository there is one.
+  it.each([
+    ['gitFindRoot', gitFindRoot],
+    ['findProjectRoot', findProjectRoot],
+  ])('%s answers the root for a directory below it, and for the root itself', (_name, find) => {
+    const directory = fs.lstatSync(import.meta.dirname);
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((path: fs.PathLike, options: undefined) =>
+      safePath.resolve(String(path)) === safePath.join(ROOT, '.git') ? directory : lstat(path, options)) as typeof fs.lstatSync);
+
+    expect(find(safePath.join(ROOT, 'vat-no-such-directory', 'below'))).toBe(ROOT);
+    expect(find(ROOT)).toBe(ROOT);
   });
 });
 

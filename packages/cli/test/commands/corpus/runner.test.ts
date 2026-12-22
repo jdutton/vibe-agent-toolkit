@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as yaml from 'yaml';
 
 import { AUDIT_REPORT_SCHEMA } from '../../../src/commands/audit-schema.js';
+import { buildAuditDocument } from '../../../src/commands/audit.js';
 import type * as Audit from '../../../src/commands/audit.js';
 import type { PluginRow } from '../../../src/commands/corpus/report.js';
 import {
@@ -18,15 +19,25 @@ import {
   unlistedDirectorySections,
 } from '../../../src/commands/corpus/runner.js';
 import type { PluginEntry } from '../../../src/commands/corpus/seed.js';
+import type * as Review from '../../../src/commands/skill/review.js';
 import { CommandRefusalError } from '../../../src/utils/command-refusal.js';
+import type { Logger } from '../../../src/utils/logger.js';
 import { reportData } from '../../report-envelope.js';
 
 /** The in-process audit, replaced only where a test makes it throw; every other call runs the real one. */
-const { getValidationResults } = vi.hoisted(() => ({ getValidationResults: vi.fn() }));
+const { buildAuditReport } = vi.hoisted(() => ({ buildAuditReport: vi.fn() }));
 vi.mock('../../../src/commands/audit.js', async (importOriginal) => {
   const actual = await importOriginal<typeof Audit>();
-  getValidationResults.mockImplementation(actual.getValidationResults);
-  return { ...actual, getValidationResults };
+  buildAuditReport.mockImplementation(actual.buildAuditReport);
+  return { ...actual, buildAuditReport };
+});
+
+/** The in-process review, replaced only where a test makes it throw or speak; every other call runs the real one. */
+const { reviewSkill } = vi.hoisted(() => ({ reviewSkill: vi.fn() }));
+vi.mock('../../../src/commands/skill/review.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof Review>();
+  reviewSkill.mockImplementation(actual.reviewSkill);
+  return { ...actual, reviewSkill };
 });
 
 /** The local-source probe, replaced only where a test makes it throw; every other call runs the real one. */
@@ -170,14 +181,14 @@ describe('auditOnePlugin — a defect inside the audit', () => {
 
   it('lets it through for a local source', async () => {
     const thrown = defect();
-    getValidationResults.mockRejectedValueOnce(thrown);
+    buildAuditReport.mockRejectedValueOnce(thrown);
     const entry: PluginEntry = { source: makePluginDir('A test skill whose audit is made to throw a defect in the runner unit test.'), name: 'local-defect', ...META };
 
     await expect(auditOnePlugin(entry, { runDir: makeRunDir(), withReview: false, debug: false, leftovers: [] })).rejects.toBe(thrown);
   });
 
   it('still records a coded audit refusal as the entry\'s unloadable row', async () => {
-    getValidationResults.mockRejectedValueOnce(new CommandRefusalError('INPUT_UNREADABLE', 'Path cannot be read (EACCES): x'));
+    buildAuditReport.mockRejectedValueOnce(new CommandRefusalError('INPUT_UNREADABLE', 'Path cannot be read (EACCES): x'));
     const entry: PluginEntry = { source: makePluginDir('A test skill whose audit is made to refuse in the runner unit test.'), name: 'local-refused', ...META };
 
     const row = await auditOnePlugin(entry, { runDir: makeRunDir(), withReview: false, debug: false, leftovers: [] });
@@ -335,14 +346,6 @@ describe('auditOnePlugin — --with-review', () => {
     expect(row.review.summary).toEqual({ skills_scanned: 0, reviewed: 0, failed: 0 });
   });
 
-  it('reviews under the entry\'s validation block, naming the real source', async () => {
-    const pluginDir = makeReviewablePluginDir('overlaid', 'Reviews one skill under a validation block so the runner test exercises both together.');
-    const reviewPath = await runReviewedAudit(pluginDir, 'overlaid', { severity: { SKILL_DESCRIPTION_FILLER_OPENER: 'ignore' } });
-
-    expect(readFileSync(reviewPath, 'utf-8')).toContain(`Source: ${pluginDir}/SKILL.md`);
-    expect(readdirSync(pluginDir)).toEqual(['SKILL.md']);
-  });
-
   it('drops a finding the entry allows from the review, on every path', async () => {
     const pluginDir = makeBrokenLinkPluginDir();
     const plain = readFileSync(await runReviewedAudit(pluginDir, 'plain', {}), 'utf-8');
@@ -361,6 +364,36 @@ describe('auditOnePlugin — --with-review', () => {
 
     expect(row.review).toMatchObject({ status: 'error', summary: { skills_scanned: 1, reviewed: 0, failed: 1 } });
     expect(readFileSync(safePath.join(runDir, 'refused-review.md'), 'utf-8')).toMatch(/\*\*\[review failed\]\*\*\n\nFailed to load config: .*\n {2}skills\.include/);
+  });
+
+  // The audit lane's rule, in the review lane: a defect in VAT and a run that could not write end the
+  // scan. Only a refusal that is about the skill is that skill's failed section.
+  it.each([
+    ['a defect in VAT', new TypeError('validator defect')],
+    ['a write the run could not make', new CommandRefusalError('RUN_INCOMPLETE', 'Could not write x')],
+  ])('lets %s through instead of recording it as a failed review', async (_name, thrown) => {
+    reviewSkill.mockRejectedValueOnce(thrown);
+    const entry: PluginEntry = { source: makeReviewablePluginDir('defect', 'Reviews one skill whose review is made to throw in the runner unit test.'), name: 'defect', ...META };
+
+    await expect(auditOnePlugin(entry, { runDir: makeRunDir(), withReview: true, debug: false, leftovers: [] })).rejects.toBe(thrown);
+  });
+
+  it.each([true, false])('shows the review\'s debug lines on stderr only under --debug (%s)', async (debug) => {
+    reviewSkill.mockImplementationOnce((_path: string, _options: unknown, logger: Logger) => {
+      logger.debug('review detail');
+      return Promise.resolve();
+    });
+    const written: string[] = [];
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    const entry: PluginEntry = { source: makeReviewablePluginDir('debugged', 'Reviews one skill whose review logs a debug line in the runner unit test.'), name: 'debugged', ...META };
+
+    try {
+      await auditOnePlugin(entry, { runDir: makeRunDir(), withReview: true, debug, leftovers: [] });
+    } finally {
+      stderr.mockRestore();
+    }
+
+    expect(written.includes('[DEBUG] review detail\n')).toBe(debug);
   });
 
   it('records review.status=skipped when audit was unloadable', async () => {
@@ -476,12 +509,13 @@ function auditResult(issues: Array<Pick<ValidationIssue, 'code' | 'severity'>>) 
  * the same function, on the same fixture, answering the same way.
  */
 describe('buildAuditOutcome', () => {
-  const ROOT = safePath.resolve('/corpus-b');
+  const outcomeOf = (results: ReadonlyArray<ReturnType<typeof auditResult>>): ReturnType<typeof buildAuditOutcome> =>
+    buildAuditOutcome(buildAuditDocument(results, { root: safePath.resolve('/corpus-b'), compatMap: undefined, verbose: false, hierarchical: null, durationMs: 12 }), AUDIT_DOC);
 
   it('refuses an audit over zero files as findings with ONE run-integrity finding', () => {
     // 🔑 The reproduced case. Delete the run-integrity pass and this reds: zero
     // results summarize to zero findings, and zero findings is `ok`.
-    const { audit, document } = buildAuditOutcome([], 12, AUDIT_DOC, ROOT);
+    const { audit, document } = outcomeOf([]);
 
     expect(audit.status).toBe('findings');
     expect(audit.summary).toEqual({ errors: 1, warnings: 0, info: 0 });
@@ -495,7 +529,7 @@ describe('buildAuditOutcome', () => {
   });
 
   it('says what did not run and what to do, without calling the plugin broken', () => {
-    const { document } = buildAuditOutcome([], 12, AUDIT_DOC, ROOT);
+    const { document } = outcomeOf([]);
     const message = document.findings[0]?.message ?? '';
 
     expect(message).toContain('0 files');
@@ -506,7 +540,7 @@ describe('buildAuditOutcome', () => {
   it('stays silent over a populated audit, however clean', () => {
     // 🔑 The over-correction guard: a clean plugin must not start reporting
     // an error, and its document must carry no finding.
-    const { audit, document } = buildAuditOutcome([auditResult([])], 12, AUDIT_DOC, ROOT);
+    const { audit, document } = outcomeOf([auditResult([])]);
 
     expect(audit.status).toBe('ok');
     expect(audit.summary).toEqual({ errors: 0, warnings: 0, info: 0 });
@@ -516,12 +550,7 @@ describe('buildAuditOutcome', () => {
   });
 
   it('rolls real findings up unchanged', () => {
-    const { audit, document } = buildAuditOutcome(
-      [auditResult([{ code: 'SKILL_DESCRIPTION_TOO_LONG', severity: 'warning' }])],
-      12,
-      AUDIT_DOC,
-      ROOT,
-    );
+    const { audit, document } = outcomeOf([auditResult([{ code: 'SKILL_DESCRIPTION_TOO_LONG', severity: 'warning' }])]);
 
     expect(audit.status).toBe('findings');
     expect(audit.summary).toEqual({ errors: 0, warnings: 1, info: 0 });
