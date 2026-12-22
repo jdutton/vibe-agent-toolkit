@@ -42,7 +42,6 @@ import {
   __parkedParseWorkerCountForTest,
   __setParseWorkerEntryForTest,
   createParsePool,
-  defaultParsePoolSize,
   type ParsePool,
 } from '../src/parse-pool.js';
 import { BLOB_PARSE_FAILED, BLOB_PARSE_WORKER_DIED } from '../src/projection/blob-condition-codes.js';
@@ -99,10 +98,10 @@ const BINARY_FIXTURE = 'blob.bin';
 /**
  * A tail rich enough in BYTES to buy two workers at the shipped break-even.
  *
- * The sizing prices the remainder in serial parse milliseconds — markdown at a
- * measured ~370 ms/MB — and one worker's share is ~1,000 ms, so two of them need
- * upwards of 5.4 MB of markdown. 200 documents at 32 KB is ~6.4 MB, which clears
- * it with margin at every point the activation could fire.
+ * The sizing prices the remainder in serial parse milliseconds — the fake pool states
+ * markdown at 400 ms/MB — and one worker's share is ~1,000 ms, so two of them need
+ * 5 MB of markdown. 200 documents at 32 KB is ~6.2 MB, which clears it with margin
+ * at the first decision.
  *
  * ⭐ Both numbers are written out rather than imported. A test that derived its
  * fixture from the constants under test would keep passing if those constants
@@ -393,14 +392,6 @@ describe('parse-pool activation', () => {
       policy: { missThreshold: 1, createPool: (): ParsePool => pool },
     });
 
-    if (defaultParsePoolSize() < 2) {
-      // A box with fewer than three cores cannot afford a second thread however
-      // long the tail is, and must then stay at one. Asserted rather than
-      // skipped: a skip on a small CI runner is a hole, and this is the same
-      // claim taken from the other side.
-      expect(record.maxInFlight).toBe(1);
-      return;
-    }
     expect(record.maxInFlight).toBe(2);
   });
 

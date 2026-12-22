@@ -2286,6 +2286,41 @@ function heldLoadAndAnswer(): string {
   ].join('\n');
 }
 
+describe('ParsePool.affordableWidth', () => {
+  it('prices the bytes left at the parse clock of the documents it finished, never at a thread\'s start or load', async () => {
+    // On the test's clock the thread takes 5,000 ms to start and load, and the document 500 ms to
+    // parse. Four more like it are 2,000 ms of parse, which pays for two threads; charged the load
+    // too, they would be 22,000 ms, which pays for all three.
+    vi.useFakeTimers(TEST_CLOCK);
+    const directory = safePath.resolve(await seedWorkerEntry(heldLoadAndAnswer()), '..');
+    const release = (marker: string): Promise<void> => fs.writeFile(safePath.join(directory, marker), '');
+    const pool = trackedPool(3);
+    const content = '# a\n';
+    const fourMore = { markdown: 4 * content.length, html: 0 };
+
+    const before = pool.affordableWidth(fourMore);
+    let outcome: unknown;
+    try {
+      const pending = outcomeOf(pool, content);
+      await announcedParserLoaded(safePath.join(directory, 'dispatched'));
+      vi.advanceTimersByTime(5000);
+      await release('go');
+      await announcedParserLoaded(safePath.join(directory, 'loaded'));
+      vi.advanceTimersByTime(500);
+      await release('answer');
+      outcome = await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(outcome).toBe('answered');
+    expect(before).toBe(1);
+    expect(pool.affordableWidth(fourMore)).toBe(2);
+    // No HTML document has finished here, so HTML has no price.
+    expect(pool.affordableWidth({ markdown: 0, html: Number.MAX_SAFE_INTEGER })).toBe(1);
+  });
+});
+
 describe('a thread that dies uncontrolled', () => {
   it('counts against the pool\'s size until it has exited', async () => {
     // The thread throws, and its `exit` lags its `error` by a busy 400 ms, so a

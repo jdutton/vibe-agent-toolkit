@@ -142,6 +142,7 @@ import {
   workerHeapCeilingMb,
   workerHeapGeometry,
 } from './parse-limits.js';
+import { affordableWidth, type ParseBytes, type ParseCost } from './parse-pool-width.js';
 import {
   type ParseThreadTiming,
   parseTimingEnabled,
@@ -754,6 +755,15 @@ export interface ParsePool {
    */
   shutdown(): Promise<void>;
   /**
+   * How many of this pool's threads the parses still to come would pay for, priced from what the
+   * parses it has finished cost (`parse-pool-width.ts`). It answers a width and never the time
+   * behind it: how long a parse took stays inside the pool.
+   *
+   * @param remaining - Bytes still to parse, by kind
+   * @returns A width from 1 to {@link size}; 1 until a parse has finished
+   */
+  affordableWidth(remaining: ParseBytes): number;
+  /**
    * The worker ceiling. Threads are spawned lazily up to it and never beyond,
    * so a pool that parses one document owns one thread regardless of this.
    */
@@ -1000,8 +1010,8 @@ interface PendingJob {
    * fresh thread; see {@link #stopAtLoadDeadline} for what bounds them.
    */
   loadStops: number;
-  /** When this job's current load clock started (`performance.now()`): see {@link LoadStopRun}. */
-  loadClockFrom?: number;
+  /** When the clock in force started (`performance.now()`): see {@link LoadStopRun} and `#observeCost`. */
+  clockFrom: number;
   /**
    * The heap sampler — see {@link HEAP_SAMPLE_INTERVAL_MS}. Started at dispatch on a fresh thread,
    * and on a reused one only once its heap check has reported (`#afterReuseCheck`), so no job is
@@ -1147,6 +1157,11 @@ class WorkerParsePool implements ParsePool {
   /** Set once the install is judged broken; every job after it fails with it. */
   #unavailable: Error | undefined;
   readonly #drainWaiters: (() => void)[] = [];
+  /** What the documents this pool has parsed cost: read by {@link affordableWidth} alone. */
+  readonly #costs: Readonly<Record<DocumentParserKind, ParseCost>> = {
+    markdown: { bytes: 0, ms: 0 },
+    html: { bytes: 0, ms: 0 },
+  };
 
   #nextId = 0;
   #closed = false;
@@ -1226,6 +1241,26 @@ class WorkerParsePool implements ParsePool {
     return answer.answer;
   }
 
+  /** @inheritdoc */
+  affordableWidth(remaining: ParseBytes): number {
+    return affordableWidth(remaining, this.#costs, this.size);
+  }
+
+  /**
+   * Add an answered document to what this pool's parses have cost.
+   *
+   * Timed on the job's parse clock, which excludes its thread's start, its parser's load and any
+   * wait in the queue ({@link JobClock}): none of those recurs for the documents still to come.
+   *
+   * @param job - The job, answered with facts
+   */
+  #observeCost({ request, clock, clockFrom }: PendingJob): void {
+    if (request.type !== 'parse' || clock !== 'parse') return;
+    const cost = this.#costs[request.kind];
+    cost.bytes += request.byteLength;
+    cost.ms += performance.now() - clockFrom;
+  }
+
   /**
    * Queue one job and pump, whichever job and transport the caller asked for.
    *
@@ -1254,7 +1289,7 @@ class WorkerParsePool implements ParsePool {
     const request: ParseWorkerJobRequest = { ...job, id: this.#nextId };
 
     return new Promise<JobAnswer>((resolve, reject) => {
-      this.#queue.push({ request, resolve, reject, dispatchedAt: 0, clock: 'load', loadStops: 0, thread: 'any' });
+      this.#queue.push({ request, resolve, reject, dispatchedAt: 0, clock: 'load', clockFrom: 0, loadStops: 0, thread: 'any' });
       this.#pump();
     });
   }
@@ -1411,7 +1446,7 @@ class WorkerParsePool implements ParsePool {
     clearTimeout(job.deadline);
     job.clock = clock;
     const armedAt = performance.now();
-    if (clock === 'load') job.loadClockFrom = armedAt;
+    job.clockFrom = armedAt;
     const limitMs = clock === 'load' ? this.#limits.loadMs : this.#limits.timeMs;
     const dueAt = armedAt + limitMs;
     job.deadline = setTimeout(() => {
@@ -1731,7 +1766,7 @@ class WorkerParsePool implements ParsePool {
    */
   #countLoadStop(poolWorker: PoolWorker, job: PendingJob, kind: ParserModuleKind, stop: Error): void {
     const run = this.#loadStopRuns.get(kind);
-    if (run !== undefined && (job.loadClockFrom ?? 0) < run.lastCountedAt) return;
+    if (run !== undefined && job.clockFrom < run.lastCountedAt) return;
     const count = (run?.count ?? 0) + 1;
     this.#loadStopRuns.set(kind, { count, lastCountedAt: performance.now() });
     if (count < DEATHS_BEFORE_UNAVAILABLE) return;
@@ -1953,7 +1988,10 @@ class WorkerParsePool implements ParsePool {
     // failure also shows its parser ran, so a run of load stops waiting for that parser is over; a
     // failure may be the parser's own load failing, which shows nothing of the kind.
     this.#consecutiveDeaths = 0;
-    if (!('failure' in response)) this.#loadStopRuns.delete(moduleKindOf(job.request));
+    if (!('failure' in response)) {
+      this.#loadStopRuns.delete(moduleKindOf(job.request));
+      this.#observeCost(job);
+    }
     poolWorker.job = null;
     poolWorker.reused = true;
     poolWorker.worker.unref();

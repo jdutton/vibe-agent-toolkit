@@ -13,6 +13,7 @@
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';
 import type { DocumentParserKind } from '../src/mime-type.js';
+import { affordableWidth } from '../src/parse-pool-width.js';
 import type { ParsePool } from '../src/parse-pool.js';
 import { skillTextFactsOf } from '../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../src/skill-text/declaration.js';
@@ -76,6 +77,12 @@ function emptyParse(content: string, sizeBytes: number, kind: DocumentParserKind
   const skillText = kind === 'markdown' ? skillTextFactsOf(content, SKILL_TEXT_DECLARATION) : null;
   return { links: [], headings: [], content, sizeBytes, estimatedTokenCount: 0, skillText };
 }
+
+/**
+ * What this pool says its parses cost, per megabyte: a stated figure, so a lane's width follows its
+ * fixture's bytes and never this machine's speed.
+ */
+const FAKE_COSTS = { markdown: { bytes: 1_048_576, ms: 400 }, html: { bytes: 1_048_576, ms: 40 } };
 
 /** Milliseconds per step of the reversed-completion ladder. */
 const COMPLETION_STEP_MS = 4;
@@ -156,6 +163,7 @@ export function fakePool(
         record.inFlight -= 1;
       }
     },
+    affordableWidth: (remaining): number => affordableWidth(remaining, FAKE_COSTS, size),
     // Never reached by either suite: both drive a DISABLED cache, and
     // `ParseDispatcher` forces the wire transport when the cache cannot BE one.
     // It throws rather than answering `null`, so a change that starts routing

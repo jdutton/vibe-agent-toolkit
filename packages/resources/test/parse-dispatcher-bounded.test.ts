@@ -26,6 +26,7 @@ import { skillTextFactsOf } from '../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../src/skill-text/declaration.js';
 import { testContentKey } from '../src/testing.js';
 
+import { missingCache } from './parse-dispatcher-fixture.js';
 import { TIGHT_LIMITS } from './parse-limit-fixtures.js';
 
 const DOCUMENT: ParsableContent = {
@@ -35,26 +36,6 @@ const DOCUMENT: ParsableContent = {
   parserKind: 'markdown',
   byteLength: 5,
 };
-
-/** A cache that always misses, and records what was written into it. */
-function missingCache(): { cache: ParseCache; written: string[] } {
-  const written: string[] = [];
-  const stats = { hits: 0, misses: 0 };
-  const cache = {
-    enabled: true,
-    directory: '/nowhere/cache',
-    stats,
-    get: (): Promise<null> => {
-      stats.misses += 1;
-      return Promise.resolve(null);
-    },
-    set: (keyed: ParsableContent): Promise<void> => {
-      written.push(keyed.key);
-      return Promise.resolve();
-    },
-  } as unknown as ParseCache;
-  return { cache, written };
-}
 
 /** A pool that answers every parse with `answer`, recording what it was built with and asked. */
 function recordingPool(answer: () => Promise<ParseResult>): {
@@ -80,6 +61,7 @@ function recordingPool(answer: () => Promise<ParseResult>): {
         dataRows: () => Promise.reject(new Error('not used')),
         tsRows: () => Promise.reject(new Error('not used')),
         tsconfig: () => Promise.reject(new Error('not used')),
+        affordableWidth: () => 1,
         shutdown: () => Promise.resolve(),
       };
     },

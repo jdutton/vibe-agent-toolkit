@@ -65,16 +65,6 @@ function lookAheadOf(policy: ParsePoolPolicy): number {
   return new ParseDispatcher(mutableCache().cache, policy).lookAhead;
 }
 
-describe('the width decision', () => {
-  it('stays at one thread for a corpus too small to pay for a second', () => {
-    // Widening needs 128 misses (`PARSES_BEFORE_SIZING`) and an estimated
-    // 2 x 1,000 ms of serial parse still to come. No `size`, so the estimate
-    // decides: 200 documents left at the sampled mean of this fixture's
-    // zero-byte parses is worth no second thread.
-    expect(widthFromActivation({}, 256, 200)).toBe(1);
-  });
-});
-
 describe('ParsePoolPolicy.size — reachable from the environment', () => {
   it('takes the worker ceiling from VAT_PARSE_POOL_SIZE', () => {
     // The pin the cross-machine comparison needs: this box would otherwise size
@@ -98,8 +88,8 @@ describe('ParsePoolPolicy.size — reachable from the environment', () => {
 
     // 1 is the discriminating answer, and both halves of it matter. Coerced,
     // `size` would be NaN — and `NaN < 1` is false, so the width WOULD be NaN.
-    // Ignored, the width falls through to the byte estimate, which this
-    // dispatcher has parsed nothing to build: no sample, no claim, no widening.
+    // Ignored, the width is left to what this dispatcher's own parses cost, and
+    // it has parsed nothing: no widening.
     expect(widthFromActivation({}, 1000, 4096)).toBe(1);
   });
 
