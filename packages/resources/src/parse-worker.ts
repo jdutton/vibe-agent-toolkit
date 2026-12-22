@@ -50,6 +50,7 @@ import v8 from 'node:v8';
 import { parentPort, resourceLimits, workerData } from 'node:worker_threads';
 
 import { forbidWorkCounting } from '@vibe-agent-toolkit/utils';
+import { readEnv } from '@vibe-agent-toolkit/utils/io';
 import { deferWorkerIo, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
 import type { ParseResult } from './link-parser.js';
@@ -146,7 +147,7 @@ const collectGarbage = acquireCollector(new Int32Array((workerData as ParseWorke
  * This thread's young generation and the process's heap flags, read once — the same reading the
  * pool's sampler makes of this thread (`workerHeapGeometry`).
  */
-const heapGeometry = workerHeapGeometry(resourceLimits, v8HeapFlags(process.env['NODE_OPTIONS'], process.execArgv));
+const heapGeometry = workerHeapGeometry(resourceLimits, v8HeapFlags(readEnv('NODE_OPTIONS'), process.execArgv));
 
 /**
  * Settle this reused thread's heap before a job — see `settleReusedHeap` — against its bound

@@ -41,6 +41,7 @@ import {
 import { type ArmEnvironment, buildArmEnv, EMPTY_ARM_ENVIRONMENT } from '../src/harness/arm-env.js';
 import { MEASURABLE_COMMANDS } from '../src/harness/commands.js';
 import type { EstimatorKind } from '../src/harness/estimator.js';
+import { threadCaveat } from '../src/harness/facet-compare.js';
 import { buildReportEnvelope } from '../src/harness/report.js';
 import type { CaptureRequest, ResolvedInstrument, ResolvedSubject } from '../src/harness/types.js';
 
@@ -678,13 +679,11 @@ describe('renderAb', () => {
 });
 
 describe('renderAb — the report may not assert more than it measured', () => {
-  /** A caveat in the shape `parse` attaches when the two arms ran different thread widths. */
-  const WIDTH_CAVEAT =
-    'the two sides ran a different number of parse worker THREADS (0 vs 4) — every millisecond ' +
-    'here is summed across them';
+  /** The caveat a facet attaches when the two arms ran different numbers of threads. */
+  const WIDTH_CAVEAT = threadCaveat([0], [4]) ?? 'no caveat';
 
   it('prints the caveat its facet attached, which until now only `compare` ever showed', async () => {
-    // The gap this closes: `parse`'s comparator carries `threadWidthCaveat` for
+    // The gap this closes: `parse`'s comparator carries `threadCaveat` for
     // exactly the pool-on/pool-off pair, and `ab` rendered the same data with no
     // caveat at all — the older manual verb warning while the newer automated one
     // stayed silent.

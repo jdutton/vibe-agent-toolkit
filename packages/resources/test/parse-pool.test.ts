@@ -2442,6 +2442,53 @@ describe('ParsePool.affordableWidth', () => {
   });
 });
 
+describe('a pool that adopts a thread after its own have loaded a parser', () => {
+  it('keeps its own figure for the load, newer than the one the parked thread brings', async () => {
+    await seedWorkerEntry(statedCosts());
+    stubParkingMachine();
+    const first = createParsePool({ size: 2 });
+    openPools.push(first);
+    expect(await outcomeOf(first, '# load=1000 cost=300\n')).toBe('answered');
+    const pool = trackedPool(2);
+    expect(await outcomeOf(pool, '# load=100 cost=300\n')).toBe('answered');
+    await first.shutdown();
+    expect(__parkedParseWorkerCountForTest()).toBe(1);
+
+    // Together, so the second goes to another thread: the parked one.
+    expect(await Promise.all([outcomeOf(pool, '# cost=300\n'), outcomeOf(pool, '# cost=300\n')])).toStrictEqual(['answered', 'answered']);
+
+    expect(__parkedParseWorkerCountForTest(), 'the parked thread was adopted').toBe(0);
+    // At 300 ms a document, one more pays for a load of 100 ms and not for one of 1000 ms.
+    expect(widthForMore(pool, 1)).toBe(2);
+  });
+});
+
+describe('which parked thread a pool adopts', () => {
+  const real = process.env;
+
+  afterEach(() => {
+    process.env = real;
+  });
+
+  it('does not depend on the order the environment lists its variables in', async () => {
+    // The second name differs from the first only by a character collation ignores, so an order
+    // taken from collation would leave the two as the environment lists them.
+    const planted = [['VAT_TEST_KEY_ORDER', 'x'], ['VAT_TEST_KEY_ORDER\u0001', 'x']] as const;
+    stubParkingMachine();
+    process.env = { ...real, ...Object.fromEntries(planted) };
+    const first = createParsePool({ size: 1 });
+    openPools.push(first);
+    expect(await outcomeOf(first, '# a\n')).toBe('answered');
+    await first.shutdown();
+    expect(__parkedParseWorkerCountForTest()).toBe(1);
+
+    process.env = { ...Object.fromEntries(planted.toReversed()), ...real };
+    expect(await outcomeOf(trackedPool(1), '# b\n')).toBe('answered');
+
+    expect(__parkedParseWorkerCountForTest(), 'the parked thread was adopted').toBe(0);
+  });
+});
+
 describe('a reply whose timing is unusable', () => {
   it.each([
     { figure: 'ranMs', value: 'undefined' },

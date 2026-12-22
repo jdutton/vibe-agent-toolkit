@@ -150,10 +150,8 @@ export const TEST_USER_STATE_UNDER = 'VAT_TEST_USER_STATE_UNDER';
  * Every environment variable VAT names, in code-unit order. Closed: a variable VAT reads or writes
  * by name is listed here, so {@link readEnv} and {@link setEnv} refuse a name nobody declared at
  * compile time. Seeded from every literal `process.env` read and write in shipping source, every
- * name read off a copy of it, every
- * constant above, and the knob names the parse dispatcher reads through its env helper. A variable
- * the operator names (a token source, npm's lifecycle config) is not VAT's name: read it with
- * {@link readOperatorEnv}.
+ * name read off a copy of it, and every constant above. A variable the operator names (a token
+ * source, npm's lifecycle config) is not VAT's name: read it with {@link readOperatorEnv}.
  */
 export const ENV_NAMES = [
   'ANTHROPIC_ADMIN_API_KEY',

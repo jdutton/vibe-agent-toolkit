@@ -160,6 +160,17 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     ['the type of an I/O member', `${TS} const a = loaded as unknown as { sys: typeof ts.sys };`, [SYS]],
     ['the type of an I/O member, inline', "let a: typeof import('../vendor/typescript.cjs').sys;", [SYS]],
     ['the type of a named I/O member', "import type { sys } from '../vendor/typescript.cjs'; let a: typeof sys;", [SYS]],
+    // Under another file's name the type could not be told from any other: leaving the file is the use.
+    ['a re-export of the imported type', `${TS} export type { ts };`, [WHOLE]],
+    ['a re-export of it, renamed and marked by name', `${TS} export { type ts as Compiler };`, [WHOLE]],
+    ['its default export', `${TS} export default ts;`, [WHOLE]],
+    ['a re-export from the module', "export type { default as Compiler } from '../vendor/typescript.cjs';", [WHOLE]],
+    ['a re-export of one of its types', "export type { Node } from '../vendor/typescript.cjs';", [WHOLE]],
+    ['a star re-export', "export type * from '../vendor/typescript.cjs';", [WHOLE]],
+    ['a namespace re-export', "export type * as Compiler from '../vendor/typescript.cjs';", [WHOLE]],
+    ["a type re-export from the package", "export type { default as Compiler } from 'typescript';", [WHOLE]],
+    ['an import-equals', "import type ts = require('../vendor/typescript.cjs'); const a = loaded as typeof ts;", [WHOLE]],
+    ['an import-equals of the package, of its type', "import type ts = require('typescript'); const a = loaded as typeof ts;", [WHOLE]],
   ])('reports %s', (_form, body, expected) => {
     expect(usesIn(`${body} export {};`, HOLDER)).toEqual(expected);
   });
@@ -168,7 +179,9 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     ['the narrowed type', "import type { VendoredTypeScript } from '../vendored-typescript.js'; function f(a: VendoredTypeScript) { a.version; }"],
     ['its other types', `${TS} let a: ts.Node; let b: typeof ts.createSourceFile; let c: import('../vendor/typescript.cjs').Node;`],
     ['a local of that name', `${TS} function f(ts: string) { let a: typeof ts; }`],
+    ['an import of it for its node types', `${TS} export function f(a: ts.Node): ts.SyntaxKind { return a.kind; }`],
     ["another module's type", "import type ts from './typescript.js'; let a: typeof ts;"],
+    ["a re-export of another module's type", "import type ts from './typescript.js'; export type { ts }; export type { default as b } from './typescript.js';"],
   ])('is no use: %s', (_form, body) => {
     expect(usesIn(`${body} export {};`, HOLDER)).toEqual([]);
   });

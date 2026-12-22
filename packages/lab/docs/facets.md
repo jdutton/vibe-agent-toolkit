@@ -59,8 +59,10 @@ and io, so every `memory`, `perf`, `io` and `parse` row records the count for ea
 threads its peak process started, `perf` and `io` those all its vat processes started, `parse` those
 that reported (a terminated thread does not). When the counts differ, between the two sides or between
 one side's repeats, a `memory`, `perf` or `parse` comparison keeps its verdict and prints one shared
-note with both counts, in `compare` and in `ab`; an `io` delta is left without a warrant for the same
-reason, because each thread loads its own modules. A `crawl` row counts no threads, so its
+note with both counts. `compare` does so for the two reports it is given, and `ab` for each A/B pair on
+its own: a count that differs only from one pair to the next prints no note, and shows only in the pairs'
+reports. An `io` delta is left without a warrant for the same reason, because each thread loads its own
+modules. A `crawl` row counts no threads, so its
 milliseconds carry no such note. A comparator built on the shared `compareCommandRows`, which every
 facet's is but `io`'s and `verdict`'s (findings are the same at any number of threads), does not
 compile until it says where its count is or why it has none (`ThreadStatement` in

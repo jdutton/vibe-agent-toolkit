@@ -27,8 +27,9 @@
  *
  * ## Deferred
  *
- * Importing this module loads no TypeScript (it imports only `parse-cache.js`, `memoized-load.js`, `node:fs` and `node:url`): the `import()` is inside {@link loadVendoredTypeScript}, so a
- * run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
+ * Importing this module loads no TypeScript (it imports only `cache-namespace.js`,
+ * `memoized-load.js`, `parse-cache.js` and `node:url`): the `import()` is inside
+ * {@link loadVendoredTypeScript}, so a run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
  * tsconfig parse (`projection/tsconfig-parse.ts`) and the `ts` extractor (`projection/ts-extractor.ts`),
  * which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
  * (`projection/ts-resolve-step.ts`), which loads it only when a statement names a resolved-graph

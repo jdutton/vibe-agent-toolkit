@@ -333,16 +333,4 @@ packages/resources/src/external-link-validator.ts
   process env:USERNAME
 packages/resources/src/link-auth-content-fetch.ts
   global fetch
-packages/resources/src/parse-dispatcher.ts
-  process env
-  process env:VAT_PARSE_TRANSPORT
-packages/resources/src/parse-pool.ts
-  process env
-  process env:NODE_OPTIONS
-packages/resources/src/parse-timing.ts
-  process env:VAT_PARSE_TIMING
-packages/resources/src/parse-tokenize-probe.ts
-  process env
-packages/resources/src/parse-worker.ts
-  process env:NODE_OPTIONS
 `);
