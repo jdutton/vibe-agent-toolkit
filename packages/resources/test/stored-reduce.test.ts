@@ -691,6 +691,18 @@ describe('a failed write', () => {
 });
 
 describe('the outcomes dump', () => {
+  it('reads the real environment when none is injected, and an injected one instead of it', () => {
+    vi.stubEnv('VAT_REDUCE_OUTCOMES', safePath.join(normalizedTmpdir(), `reduce-outcomes-${randomUUID()}`));
+    try {
+      installReduceOutcomesDump({});
+      expect(writeReduceOutcomesDump()).toBeNull();
+      installReduceOutcomesDump();
+      expect(writeReduceOutcomesDump()).not.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('holds every subject of reduces with the same outcome, parses under its schema, and is written only when asked', async () => {
     const directory = safePath.join(normalizedTmpdir(), `reduce-outcomes-${randomUUID()}`);
     installReduceOutcomesDump({});

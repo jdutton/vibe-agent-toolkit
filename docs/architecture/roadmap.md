@@ -83,6 +83,12 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    custom-parser item. Proven on a string-literal map shared by two literal guards, and on a
    text-pattern map over several kinds. With it, a project deletes its per-file syntax and
    text-scan guards, and, with the resolved graph and SQL reachability, its import-boundary guards.
+   - **Open: a map that builds on another map's rows for the same file.** Today's design shares only
+     the parse, so a test-file map cannot read the imports the built-in map already found. It would
+     name the maps it builds on (no cycles), its key would include their identities, and a lower
+     map's failure would fail it for that file. Same file only: a map that read another file's facts
+     would be a reduce, and an edit there would leave its row stale. What would settle it: the
+     built-output check below, whose map needs the import a name is bound to.
 9. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
    check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
    copy of the judge left in the project's scripts. It lets a project delete its data-flow guards
@@ -225,6 +231,15 @@ the kind of rule it unblocks.
 - **A `parent` pointer column on `data__values`.** A lookup of a node's children is a `GLOB` plus a
   depth test today; with the parent's pointer as a column it is an indexed equality. What would
   bring it forward: a lab record where a children lookup dominates a check.
+- **This repository's built-output check as a map and a reduce.** The check that every test reading a
+  workspace package's `dist/` has a turbo edge
+  ([`built-output-scan.ts`](../../packages/dev-tools/src/built-output-scan.ts)) parses every test
+  file itself, some of them twice, and follows each path across files over live syntax trees. The `ts__*`
+  rows already hold the imports and exports it needs; the paths a file builds and the calls that
+  feed them would be a map of this repository's own (item 8), never a built-in every project pays
+  for. The simpler form comes first in the choice: tests reach built output only through shared
+  helpers, a lint rule refuses a hand-built `dist/` path, and the import rows alone answer the
+  check. What would bring it forward: the I/O migration being finished.
 - **A layout fact for generated files.** A check over rows compares values, never bytes, so a
   rule that a generated file is current byte for byte (this repository's generated tsconfig
   references: line endings, the final newline, whitespace, strict JSON) cannot become a check,

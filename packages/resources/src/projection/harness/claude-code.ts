@@ -6,10 +6,10 @@
  * @vendor-claim reviewed=2026-09-24 verify=Re-extract `g3`, `Syn`, `Pyn`/`oQe`, `et`, the preamble constant `Zr`, the per-kind suffix `en`, the launch renderer `s1n` and its preamble wrapper `hve`, and the `nested_memory:(e)=>` on-read attachment renderer from the current Claude Code binary per docs/external/claude-code-memory-loader.md § "How loaded files are rendered" (anchors `4194304`, `Codebase and user instructions are shown below`, `nested_memory:(e)=>`) and diff them against this module
  */
 
-import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { homeDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { ResolveLocalHrefResult } from '../../utils.js';
 
@@ -82,7 +82,7 @@ const ABSOLUTE_PREFIX = '/';
  * answers the importing directory, which the reader skips as not a regular
  * file, so `anchor_only` keeps a directory out of the extent.
  *
- * ## 🪤 {@link homedir} makes `~/` resolution environment-dependent
+ * ## 🪤 {@link homeDirectory} makes `~/` resolution environment-dependent
  *
  * Two runs under different `HOME` values resolve the same token to different
  * paths. The dialect is in the store's reuse key; `HOME` is not. A `~/` import
@@ -97,10 +97,10 @@ const ABSOLUTE_PREFIX = '/';
 function resolveClaudeImport(target: string, sourceFilePath: string): ResolveLocalHrefResult {
   const trimmed = target.trim();
   if (trimmed === '') return { kind: 'anchor_only' };
-  // `safePath` for the separators: a raw `homedir()` is backslashed on Windows,
+  // `safePath` for the separators: a raw `homeDirectory()` is backslashed on Windows,
   // and every other branch here already returns forward slashes.
-  if (trimmed === HOME) return resolvedAt(safePath.resolve(homedir()));
-  if (trimmed.startsWith(`${HOME}/`)) return resolvedAt(safePath.join(homedir(), trimmed.slice(HOME.length + 1)));
+  if (trimmed === HOME) return resolvedAt(safePath.resolve(homeDirectory()));
+  if (trimmed.startsWith(`${HOME}/`)) return resolvedAt(safePath.join(homeDirectory(), trimmed.slice(HOME.length + 1)));
   if (trimmed.startsWith(ABSOLUTE_PREFIX)) return resolvedAt(safePath.resolve(trimmed));
   return resolvedAt(safePath.resolve(dirname(sourceFilePath), trimmed));
 }

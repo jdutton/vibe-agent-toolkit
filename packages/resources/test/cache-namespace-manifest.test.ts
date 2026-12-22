@@ -7,11 +7,13 @@
  *
  * Its own file because the mock is module-wide: `node:fs` is replaced for every
  * module this file imports, and the memo inside `vatCacheNamespace` has to be
- * defeated with `vi.resetModules()` before each import.
+ * defeated with `vi.resetModules()` before each import. The mock replaces the
+ * default object too: the io module calls the kernel through it.
  */
 
 import type * as NodeFs from 'node:fs';
 
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type ManifestBehaviour = 'real' | { readonly throws: unknown };
@@ -28,7 +30,8 @@ vi.mock('node:fs', async (importOriginal) => {
     }
     return actual.readFileSync(path, options);
   }) as typeof actual.readFileSync;
-  return { ...actual, readFileSync };
+  const patched = { ...actual, readFileSync };
+  return { ...patched, default: patched };
 });
 
 async function namespaceFromFreshModule(): Promise<string> {
@@ -48,6 +51,19 @@ describe('vatCacheNamespace — the manifest read', () => {
 
   it('reads the version from the real manifest (positive control)', async () => {
     expect(await namespaceFromFreshModule()).toMatch(/^\d+\.\d+\.\d+/u);
+  });
+
+  it('reads one manifest once, as a file of VAT\'s own install', async () => {
+    vi.resetModules();
+    // The counters of the module graph the fresh import builds, not of the one this file loaded.
+    const { withPlaceKindSnapshot } = await import('@vibe-agent-toolkit/utils/io');
+    const { ioMovedBy } = await import('./helpers/counters-moved.js');
+    const { ownManifest } = await import('../src/cache-namespace.js');
+    const elsewhere = withPlaceKindSnapshot(safePath.resolve('no-such-project-root'), () => ioMovedBy(() => [ownManifest(), ownManifest()]));
+
+    const moved = await elsewhere;
+    // `src/` holds no manifest, so the first candidate is found beside it: one read.
+    expect(moved).toMatchObject({ 'io.fs.reads': 1, 'io.place.vatInstall': 1, 'io.place.unintended': 0, 'io.place.purposeMismatch': 0 });
   });
 
   it('falls through to "unknown" only when NO candidate manifest is there', async () => {

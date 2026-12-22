@@ -161,7 +161,7 @@ export const RESOLVE_INTERNALS: readonly (keyof TsInternals)[] = [
  * @returns The first internal these rules call that it lacks, or undefined when it has them all
  */
 export function missingResolveInternal(typescript: typeof ts): string | undefined {
-  const candidate = typescript as unknown as Partial<Record<keyof TsInternals, unknown>>;
+  const candidate = typescript as typeof ts & Partial<Record<keyof TsInternals, unknown>>;
   return RESOLVE_INTERNALS.find((name) => typeof candidate[name] !== 'function');
 }
 

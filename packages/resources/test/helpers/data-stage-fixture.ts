@@ -5,7 +5,7 @@
  * What the stage's tests and the declared-reads handle's tests share.
  */
 
-import { readWorkCounters, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { WORK_COUNTER_NAMES, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 
 import { keyContent, type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps, type OutputLimitName, type ParseLimits } from '../../src/parse-limits.js';
@@ -29,6 +29,8 @@ import { tsFacadeOver } from '../../src/ts-facade.js';
 import type ts from '../../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS, type StoreBudgets } from '../fake-fact-store.js';
+
+import { countersMoved } from './counters-moved.js';
 
 /** The stage's inputs, as `runDataStage` takes them. */
 type DataStageInput = Parameters<typeof runDataStage>[0];
@@ -203,12 +205,9 @@ export function staged(result: DataStageResult): Extract<DataStageResult, { outc
   return result;
 }
 
-/** The counters a call moved. */
+/** The row-set counters a call moved. */
 export async function countersMovedBy(work: () => Promise<unknown>): Promise<Record<string, number>> {
-  const before = readWorkCounters();
-  await work();
-  const after = readWorkCounters();
-  return Object.fromEntries(Object.entries(after).filter(([name]) => name.startsWith('rowSet.')).map(([name, value]) => [name, value - (before[name as keyof typeof before] ?? 0)]));
+  return await countersMoved(WORK_COUNTER_NAMES.filter((name) => name.startsWith('rowSet.')), work);
 }
 
 /**

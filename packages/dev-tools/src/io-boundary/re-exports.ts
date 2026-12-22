@@ -24,10 +24,18 @@ function specifierOf({ moduleSpecifier }: ts.ImportDeclaration | ts.ExportDeclar
   return moduleSpecifier !== undefined && ts.isStringLiteral(moduleSpecifier) ? moduleSpecifier.text : undefined;
 }
 
+/** Whether `node` is its operand's value, or a member of it. */
+function leadsOn(node: ts.Expression): node is ts.Expression & { readonly expression: ts.Expression } {
+  return (
+    ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)
+  );
+}
+
 /** The identifier a chain of members starts from, or undefined. */
 function rootName(node: ts.Expression | undefined): string | undefined {
   if (node === undefined) return undefined;
-  if (ts.isPropertyAccessExpression(node) || ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) return rootName(node.expression);
+  if (leadsOn(node)) return rootName(node.expression);
   return ts.isIdentifier(node) ? node.text : undefined;
 }
 
@@ -56,10 +64,22 @@ function addAliases(names: Names, statement: ts.VariableStatement): void {
   }
 }
 
-/** Each local name that leads out of the module. */
-function importedNames(source: ts.SourceFile): Names {
+/** Each file's {@link importsOf}, once read. */
+const imported = new WeakMap<ts.SourceFile, PassedOn['names']>();
+
+/** @returns Each name `source` imports, types included, with its origin */
+export function importsOf(source: ts.SourceFile): PassedOn['names'] {
+  const known = imported.get(source);
+  if (known !== undefined) return known;
   const names: Names = new Map();
   for (const statement of source.statements) if (ts.isImportDeclaration(statement)) addImports(names, statement);
+  imported.set(source, names);
+  return names;
+}
+
+/** Each local name that leads out of the module. */
+function importedNames(source: ts.SourceFile): Names {
+  const names: Names = new Map(importsOf(source));
   for (const statement of source.statements) if (ts.isVariableStatement(statement)) addAliases(names, statement);
   return names;
 }

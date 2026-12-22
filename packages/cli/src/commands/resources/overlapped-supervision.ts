@@ -5,18 +5,18 @@
  * ## One scope from the spawn to the turn's final read
  *
  * {@link withProgressLog} opens BEFORE the progress directory is minted and closes only after the
- * turn has made its final read of `stderr.log` and closed its fd: one guard, one directory, one
+ * turn has made its final read of `stderr.log` and closed its read end: one guard, one directory, one
  * file, across the whole gap. The run's ending is recorded when the child ends and published at
  * the turn, so a warm child that finished long before its turn still has its `stderr.log` when the
- * turn copies it, and no fd is open in the directory when it is removed (Windows refuses that).
+ * turn copies it, and nothing is open in the directory when it is removed (Windows refuses that).
  *
  * ## Stderr is held, then replayed
  *
  * The child's stderr is `stderr.log` (0600) in the progress directory: {@link superviseRun} hands
- * the child the write fd and closes its own copy, so the child and its grandchildren are its only
+ * the child the write end and closes its own copy, so the child and its grandchildren are its only
  * writers. At the turn the parent copies the file from offset 0 as raw bytes, follows it every
  * {@link FOLLOW_INTERVAL_MS} while the child runs, and makes one final read once the run has
- * settled (stdout closed, or the post-exit grace spent), then closes its read fd. Grandchild bytes
+ * settled (stdout closed, or the post-exit grace spent), then closes its read end. Grandchild bytes
  * written after that read are not shown.
  *
  * ## Endings
@@ -30,16 +30,14 @@
 
 import type { ChildProcess } from 'node:child_process';
 
-
 import { type TempDirOutcome } from '@vibe-agent-toolkit/utils/io';
+import type { ChildOutput } from '@vibe-agent-toolkit/utils/process';
 
 import { errorMessageOf } from '../../utils/command-refusal.js';
 
 import {
   closeOverlapSink,
-  copyOverlapSink,
   openOverlapSink,
-  type OverlapSinkFds,
   type ProgressLog,
   superviseRun,
   type SupervisedRun,
@@ -48,7 +46,7 @@ import {
 } from './check-supervisor.js';
 
 /** How often the turn reads what the child added to `stderr.log` while it still runs. */
-const FOLLOW_INTERVAL_MS = 50;
+export const FOLLOW_INTERVAL_MS = 50;
 
 /** How the overlapped run ended, recorded when it happened. */
 type RecordedEnding = SupervisedRun | { readonly outcome: 'supervision-threw'; readonly error: unknown };
@@ -139,7 +137,7 @@ export async function startOverlappedSupervision(options: {
       throw error;
     },
   };
-  let sink: OverlapSinkFds | 'disarmed';
+  let sink: ChildOutput | 'disarmed';
   try {
     sink = options.isArmed() ? openOverlapSink(log.path) : 'disarmed';
   } catch (error) {
@@ -168,21 +166,20 @@ interface ScopeCloser {
 /**
  * Spawn the child into the open scope and hand back its handle.
  *
- * The write fd needs no guard: it is opened, given to the child and closed in one synchronous
- * stretch, which no signal handler or `exit` can interrupt. The read fd lives until the turn, so
+ * The write end needs no guard: it is opened, given to the child and closed in one synchronous
+ * stretch, which no signal handler or `exit` can interrupt. The read end lives until the turn, so
  * the guard holds it and a takedown closes it before removing the directory.
  */
 function spawnInScope(
   options: { verb: SupervisedVerb; args: (logPath: string) => readonly string[]; budgetMs: number; format: 'yaml' | 'json' },
   log: ProgressLog,
-  sink: OverlapSinkFds,
+  sink: ChildOutput,
   scope: ScopeCloser,
 ): OverlappedRun {
   let args: readonly string[];
-  let closeRead: () => void;
   try {
     args = options.args(log.path);
-    closeRead = log.guard.adoptFd(sink.readFd);
+    log.guard.holdOutput(sink);
   } catch (error) {
     closeOverlapSink(sink);
     throw error;
@@ -202,7 +199,7 @@ function spawnInScope(
         child = spawned;
         spawned.once('exit', () => exited.resolve(undefined));
       },
-      adoptFd: (fd) => log.guard.adoptFd(fd),
+      holdOutput: (output) => log.guard.holdOutput(output),
     },
   };
   // 🔑 The handler is attached here, at the spawn: a supervision that throws long before the turn is
@@ -213,7 +210,7 @@ function spawnInScope(
     log: watched,
     budgetMs: options.budgetMs,
     format: options.format,
-    stderr: { sink: { fd: sink.writeFd, path: sink.path }, graceFrom: turn.promise, abandoned: abandoned.promise },
+    stderr: { sink, graceFrom: turn.promise, abandoned: abandoned.promise },
   }).then((run) => run, (error: unknown) => ({ outcome: 'supervision-threw', error }));
   // A child that never started (no child, or one with no pid) has no `exit`: the settled run stands
   // in for it. A child that did start resolves `exited` only at its own `exit`, even after a
@@ -228,9 +225,9 @@ function spawnInScope(
     atTurn: async (write) => {
       turnStarted = true;
       turn.resolve(undefined);
-      const replay = await replaySink(sink.readFd, write, Promise.race([exited.promise, recorded]), recorded);
+      const replay = await replaySink(sink, write, Promise.race([exited.promise, recorded]), recorded);
       const ending = await recorded;
-      closeRead();
+      sink.closeReadEnd();
       // The supervision's own throw is the run's ending; a replay that failed is secondary to it.
       if (ending.outcome === 'supervision-threw') return scope.fail(ending.error);
       if (replay.failure !== undefined) return scope.fail(replay.failure.error);
@@ -242,7 +239,7 @@ function spawnInScope(
       abandoned.resolve(undefined);
       turn.resolve(undefined);
       await recorded;
-      closeRead();
+      sink.closeReadEnd();
       sayLeftover(await scope.close());
     },
   };
@@ -252,7 +249,7 @@ function spawnInScope(
  * Copy `stderr.log` through `write` from offset 0, follow it until `childGone`, then make the final
  * read once `settled`.
  *
- * @param fd - The read fd
+ * @param sink - The child's stderr, its read end open
  * @param write - Where the bytes go
  * @param childGone - When following stops
  * @param settled - When the final read is made
@@ -260,7 +257,7 @@ function spawnInScope(
  *   the child wrote before the turn), and the read failure, if any
  */
 async function replaySink(
-  fd: number,
+  sink: ChildOutput,
   write: (chunk: Buffer) => void,
   childGone: Promise<unknown>,
   settled: Promise<unknown>,
@@ -270,7 +267,7 @@ async function replaySink(
   const copyAvailable = (): void => {
     if (failure !== undefined) return;
     try {
-      position = copyOverlapSink(fd, position, write);
+      position = sink.copyFrom(position, write);
     } catch (error) {
       failure = { error };
     }

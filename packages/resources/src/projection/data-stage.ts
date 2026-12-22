@@ -71,7 +71,7 @@ import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js'
 import { dataValueRows } from './data-values.js';
 import { declaredReadsOver, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor } from './declared-reads.js';
 import { allDerivedSpecs, DERIVED_TABLES, emptyRowSetRows, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
-import { contentRoute } from './document-facts.js';
+import { looksBinary } from './document-facts.js';
 import { compareRows } from './export.js';
 import type { Position } from './line-index.js';
 import { type NoRowsCause, PAIR_FAILURE_WORDS, type PairFailureCode } from './pair-failure-codes.js';
@@ -1174,7 +1174,7 @@ export async function extractOne(id: RowSetId, absolutePath: string, content: Ru
     if (keyed.key !== id.contentKey) {
       return { failure: { state: 'refused', code: BLOB_CONTENT_CHANGED, detail: 'its bytes no longer match the key the population recorded', cause: 'changed' } };
     }
-    if (contentRoute(keyed).kind === 'not-text') return { failure: { state: 'defective', code: BLOB_NOT_TEXT, detail: 'its bytes are not text', cause: 'malformed' } };
+    if (looksBinary(keyed.content)) return { failure: { state: 'defective', code: BLOB_NOT_TEXT, detail: 'its bytes are not text', cause: 'malformed' } };
     const answer = await rowSetInstance(id.instance).extract(extractor, id, keyed);
     if (answer.outcome === 'defect') return { failure: { state: 'defective', code: answer.code, detail: answer.message, cause: 'malformed', at: answer.at } };
     return { rows: answer };

@@ -5,7 +5,7 @@
  */
 
 
-import { normalizeTimingDirectory, ensureTimingDirectory, writeTimingDump, REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
+import { normalizeTimingDirectory, ensureTimingDirectory, readEnv, writeTimingDump, REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import type { ReduceOutcomesDump } from '../schemas/reduce-outcomes.js';
 
@@ -25,9 +25,12 @@ let listener: (() => void) | undefined;
 /**
  * Turn the dump on when the environment names a directory. Call once, beside the work-counter dump.
  * A second call in one process does nothing.
+ *
+ * @param environment - Read instead of the process's environment when given
  */
-export function installReduceOutcomesDump(environment: NodeJS.ProcessEnv = process.env): void {
-  const directory = ensureTimingDirectory(NOUN, normalizeTimingDirectory(environment[REDUCE_OUTCOMES_ENV]));
+export function installReduceOutcomesDump(environment?: NodeJS.ProcessEnv): void {
+  const named = environment === undefined ? readEnv(REDUCE_OUTCOMES_ENV) : environment[REDUCE_OUTCOMES_ENV];
+  const directory = ensureTimingDirectory(NOUN, normalizeTimingDirectory(named));
   if (directory === null || runs !== undefined) return;
   const kept: ReduceOutcomesDump['runs'] = [];
   runs = kept;

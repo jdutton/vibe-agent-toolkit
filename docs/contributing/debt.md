@@ -76,8 +76,9 @@ companies. Line numbers drift: search for the symbol.
     `addLocalFolder` lists and reads a whole tree);
   - `tar` (`utils/src/io/archive/primitives.ts`: parses bytes it is handed, and counts nothing);
   - Node's resolver under `utils/src/io/resolve/primitives.ts`;
-  - the vendored TypeScript build (`resources/src/vendor/typescript.cjs`, generated, `ts.sys`
-    unused).
+  - the vendored TypeScript build (`resources/src/vendor/typescript.cjs`, generated): VAT reads no
+    `ts.sys`, but loading the build makes one, which stats its own file name once per thread (not on
+    Windows) and reads `TSC_*` variables, uncounted.
 - **Survives:** the libraries.
 - **Removed by:** nothing planned. **Effort:** M.
 
@@ -145,10 +146,9 @@ companies. Line numbers drift: search for the symbol.
 - **Removed by:** nothing planned. **Effort:** S.
 
 ### Code loading by createRequire beside io/resolve (permanent exception)
-- **Where:** `resources/src/projection/data-extractor.ts` and `data-ini.ts` load `jsonc-parser` and
-  `ini` with `createRequire`; the wrapper `packages/vibe-agent-toolkit/bin/vat` resolves the cli the
-  same way, then loads it with an `import()` of the path it found.
-- **Survives:** both. **Removed by:** an ESM build of either library, or io/resolve. **Effort:** S.
+- **Where:** the wrapper `packages/vibe-agent-toolkit/bin/vat` resolves the cli with `createRequire`,
+  then loads it with an `import()` of the path it found.
+- **Survives:** the wrapper's own load. **Removed by:** io/resolve. **Effort:** S.
 
 ### Worker threads outside the io module (permanent exception)
 - **Where:** `node:worker_threads` in `resources/src/parse-{pool,worker,cache,collector,timing}.ts`.

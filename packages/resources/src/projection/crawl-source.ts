@@ -32,8 +32,9 @@
  * Carrying it is a deliberate asymmetry, not a leak: the git source is meant to
  * be the one that does not touch the filesystem for what git can answer, and
  * {@link EnumeratedPath.shape} is `null` on every path it had to walk for —
- * ignored territory, submodule contents, collapsed untracked directory entries —
- * so the strictness stops exactly where git's knowledge does.
+ * the inside of ignored territory, submodule contents — so the strictness stops
+ * exactly where git's knowledge does. Each collapsed `ls-files --others` entry is
+ * the one path it looks at itself, and carries that look ({@link collapsedShape}).
  *
  * ## What the git implementation is NOT allowed to do
  *
@@ -65,7 +66,7 @@
  * empty.
  */
 
-import { lstatSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { countWork, forEachInOrder, fsFaultOf, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
@@ -87,10 +88,10 @@ import {
   gitTreeSnapshot,
   isGitIgnored,
 } from '@vibe-agent-toolkit/utils/git';
-import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinUnder, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
+import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinUnder, lstatSync, readEnv, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { populationMemberFilter, type MemberAdmission, type PopulationMembers } from './population-members.js';
-import type { PathShape } from './realizations.js';
+import type { ObservedShape, PathShape, StatedShape } from './realizations.js';
 
 /** The key a `.git` pointer file uses to name the real gitdir. */
 const GITDIR_PREFIX = 'gitdir:';
@@ -286,13 +287,15 @@ export interface EnumeratedPath {
    * **Authoritative**: a realization built from it never calls `lstat`, so a wrong answer here is a
    * wrong row rather than a slow one. Supply it only where {@link PathShape}'s
    * bar is met — present, not a symlink, and known to be a file or a directory.
+   * A source that `lstat`ed the path supplies the look whole ({@link StatedShape}),
+   * so its `mtime` reaches the row.
    *
    * Required rather than optional, and `null` rather than absent: a new source
    * must *state* that it knows nothing, because
    * the failure mode of forgetting is a population that silently stops being
    * described.
    */
-  shape: PathShape | null;
+  shape: ObservedShape | null;
 }
 
 /** An enumeration strategy for one corpus root. */
@@ -478,7 +481,7 @@ interface CrawlCandidate {
    * As {@link EnumeratedPath.shape}, plus `'symlink'` — the one value that ends
    * membership rather than describing it.
    */
-  shape: PathShape | 'symlink' | null;
+  shape: ObservedShape | 'symlink' | null;
 }
 
 /**
@@ -505,7 +508,7 @@ function appendWalked(candidates: CrawlCandidate[], walked: readonly string[]): 
 }
 
 /**
- * Whether one collapsed `ls-files --others --directory` entry is a symlink.
+ * What one collapsed `ls-files --others --directory` entry is, by one `lstat`.
  *
  * **The one filesystem call git's own answer does not cover.** Git marks a
  * *directory* in that listing with a trailing slash by `lstat`ing it, so a link
@@ -513,7 +516,9 @@ function appendWalked(candidates: CrawlCandidate[], walked: readonly string[]): 
  * mode bits at all — this is the single input to this source where membership
  * cannot be decided from what git said. One `lstat` per COLLAPSED entry buys it
  * (369 of them on the 8,496-path adopter tree the module docstring measures, not
- * one per path), and nothing is opened, read or hashed.
+ * one per path), and nothing is opened, read or hashed. The same look says what
+ * the entry's realization would otherwise look again to learn, so it is carried
+ * whole: the shape, with its `mtime`.
  *
  * **Anything this call cannot answer answers `null`, and that is deliberate.**
  * A path that vanished between the listing and this `lstat`, or one whose
@@ -522,20 +527,32 @@ function appendWalked(candidates: CrawlCandidate[], walked: readonly string[]): 
  * "we could not look" (`exists: false`, every other column defaulted). Refusing
  * it here instead would delete a row on the strength of a failed syscall and say
  * nothing, which is a silently narrowed population; a symlink that got dropped
- * is the only thing this function is entitled to decide.
+ * is the only thing this function is entitled to decide. An entry that is none
+ * of a link, a file or a directory answers `null` too: {@link PathShape} has no
+ * word for it.
  *
  * @param absolutePath - The entry to inspect
- * @returns `'symlink'` when it is one, else `null`
+ * @returns `'symlink'` for one, the look for a file or a directory, else `null`
  */
-function symlinkShape(absolutePath: string): 'symlink' | null {
+function collapsedShape(absolutePath: string): StatedShape | 'symlink' | null {
   try {
-    return lstatSync(absolutePath).isSymbolicLink() ? 'symlink' : null;
+    const stats = lstatSync(absolutePath);
+    const shape = shapeOf(stats);
+    return shape === null || shape === 'symlink' ? shape : { shape, mtime: stats.mtime };
   } catch (error) {
     // The filesystem would not answer: the entry stays a member and
     // `statObservation` reports what it can (see above). A bug is not that.
     if (fsFaultOf(error) === undefined) throw error;
     return null;
   }
+}
+
+/** One collapsed `ls-files --others --directory` entry, looked at ({@link collapsedShape}). */
+interface CollapsedEntry {
+  readonly absolutePath: string;
+  /** Git spelled it with a trailing slash. */
+  readonly isDirectory: boolean;
+  readonly shape: StatedShape | 'symlink' | null;
 }
 
 /**
@@ -793,14 +810,10 @@ export class GitCrawlSource implements CrawlSource {
    *
    * @param options - Whether to ask for the ignored side
    * @param options.ignored - Restrict to ignored paths
-   * @returns Collapsed entries under this root, each with the one property the
-   *   listing cannot express — see {@link symlinkShape}
+   * @returns Collapsed entries under this root, each with what the listing
+   *   cannot express — see {@link collapsedShape}
    */
-  #prune(options: { ignored: boolean }): {
-    absolutePath: string;
-    isDirectory: boolean;
-    shape: 'symlink' | null;
-  }[] {
+  #prune(options: { ignored: boolean }): CollapsedEntry[] {
     // 🚨 git's stderr is the ONLY witness to a directory it could not open: it
     // exits 0 and lists fewer paths. Such a directory is in git's own territory
     // (it had to be opened to look for untracked files, so it is not ignored),
@@ -817,7 +830,7 @@ export class GitCrawlSource implements CrawlSource {
     // Relative to `cwd`, this root, as git prints every `ls-files` path: never
     // to the repository root, which a subdirectory root is not.
 
-    const entries: { absolutePath: string; isDirectory: boolean; shape: 'symlink' | null }[] = [];
+    const entries: CollapsedEntry[] = [];
     for (const relativePath of listing) {
       // git marks a collapsed directory with a trailing slash. That is the only
       // signal distinguishing "this whole subtree" from "this one file", so it
@@ -828,7 +841,7 @@ export class GitCrawlSource implements CrawlSource {
         isDirectory ? relativePath.slice(0, -1) : relativePath,
       );
       if (isPathUnderRoot(absolutePath, this.#root)) {
-        entries.push({ absolutePath, isDirectory, shape: symlinkShape(absolutePath) });
+        entries.push({ absolutePath, isDirectory, shape: collapsedShape(absolutePath) });
       }
     }
     return entries;
@@ -1102,7 +1115,7 @@ export const EXTENT_SOURCE_FILESYSTEM = 'filesystem';
  * @returns The selector as set, or `undefined` when it is not set at all
  */
 export function crawlSourceSelector(): string | undefined {
-  return process.env[EXTENT_SOURCE_ENV];
+  return readEnv(EXTENT_SOURCE_ENV);
 }
 
 /**
@@ -1116,12 +1129,12 @@ export function crawlSourceSelector(): string | undefined {
  * **8,760** filesystem calls against the filesystem arm's **21,684**, and 6 git
  * spawns against 1. The per-site delta closes exactly: −12,003 `lstat` in
  * `realizations` (git holds the mode bits) and −1,679 `readdir`, against +447
- * `lstat` in {@link symlinkShape} — one per collapsed `--others --directory`
+ * `lstat` in {@link collapsedShape} — one per collapsed `--others --directory`
  * entry, 444 distinct — plus +296 `existsSync`/`statSync` for the bounded walk
  * of ignored territory, +5 spawns and +10 for the temp index and the
  * `.git`-readability guard.
  *
- * The 447 is the whole cost of {@link symlinkShape}: bounded by the number of
+ * The 447 is the whole cost of {@link collapsedShape}: bounded by the number of
  * COLLAPSED entries, not by the corpus. An earlier reading of 7,705 against
  * 18,454 predates it and was taken on a smaller tree — the arms are
  * compared against EACH OTHER in one run, never against the older pair.
@@ -1571,7 +1584,7 @@ async function walkRefusals(directory: string, outputs: readonly string[], onRef
  * A name's shape, `lstat`ed the first time a crawl admits it and remembered for
  * the rest of the run. Absent is a tracked file deleted from the working tree;
  * anything else the filesystem would not answer stays a member with no shape,
- * for the realization to report (as {@link symlinkShape} decides).
+ * for the realization to report (as {@link collapsedShape} decides).
  *
  * @param name - The name
  * @returns Its shape
@@ -1582,13 +1595,17 @@ function observedShape(name: ListedName): PathShape | 'symlink' | 'absent' | nul
   return name.shape;
 }
 
+/** What an `lstat` answer says a path is; `null` for anything {@link PathShape} has no word for. */
+function shapeOf(stats: Stats): PathShape | 'symlink' | null {
+  if (stats.isSymbolicLink()) return 'symlink';
+  if (stats.isDirectory()) return 'directory';
+  return stats.isFile() ? 'file' : null;
+}
+
 /** One `lstat`, as a {@link ListedName} shape. */
 function lstatShape(absolutePath: string): PathShape | 'symlink' | 'absent' | null {
   try {
-    const stats = lstatSync(absolutePath);
-    if (stats.isSymbolicLink()) return 'symlink';
-    if (stats.isDirectory()) return 'directory';
-    return stats.isFile() ? 'file' : null;
+    return shapeOf(lstatSync(absolutePath));
   } catch (error) {
     const fault = fsFaultOf(error);
     if (fault === undefined) throw error;
@@ -1673,7 +1690,7 @@ function gitMarkerIsReadable(gitRoot: string): boolean {
 }
 
 export function gitExtentSelected(root: string): boolean {
-  if (process.env[EXTENT_SOURCE_ENV] === EXTENT_SOURCE_FILESYSTEM) return false;
+  if (crawlSourceSelector() === EXTENT_SOURCE_FILESYSTEM) return false;
 
   // ⭐ THE FALLBACK, and it is the reason this is a function of the ROOT rather
   // than of the environment alone. `GitCrawlSource` THROWS when git cannot

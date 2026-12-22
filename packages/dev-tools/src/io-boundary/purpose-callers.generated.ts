@@ -8,8 +8,14 @@
 import type { PurposeCallers } from './purposes.js';
 
 export const PURPOSE_CALLERS: PurposeCallers = {
-  vatAsset: [],
+  vatAsset: [
+    'packages/resources/src/cache-namespace.ts',
+    'packages/resources/src/link-auth/expand-macro.ts',
+  ],
   vatState: [
+    'packages/cli/src/commands/resources/check-supervisor.ts',
+    'packages/projection-sqlite/src/store.ts',
+    'packages/resources/src/parse-cache.ts',
     'packages/utils/src/io/fs/cache-root.ts',
     'packages/utils/src/io/fs/symlink.ts',
     'packages/utils/src/io/fs/timing-dump.ts',
@@ -26,6 +32,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/utils/src/io/resolve/primitives.ts',
   ],
   operatorPath: [
+    'packages/resources/src/ard/manifest.ts',
     'packages/utils/src/io/process/primitives.ts',
   ],
   projectRootSearch: [

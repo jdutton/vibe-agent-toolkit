@@ -2,21 +2,21 @@
  * The overlapped supervision scope: a checks child spawned before its turn, its stderr held in
  * `stderr.log`, and replayed, followed and finally read at the turn. Integration tier: a real child
  * (`test/helpers/overlap-child.mjs`, standing in for the vat binary), a real progress directory and
- * real fds.
+ * real descriptors, read from spies on the default objects the io module calls.
  */
-import type * as ChildProcessModule from 'node:child_process';
-import type * as FsModule from 'node:fs';
-import { existsSync, fstatSync, readFileSync, writeFileSync } from 'node:fs';
+import nodeChildProcess, { type ChildProcess } from 'node:child_process';
+import nodeFs, { existsSync, fstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import type * as UtilsModule from '@vibe-agent-toolkit/utils/io';
 import type * as ProcessModule from '@vibe-agent-toolkit/utils/process';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import { __internal } from '../../src/commands/resources/check-supervisor.js';
 import { buildCheckOutputData } from '../../src/commands/resources/check.js';
 import { type OverlappedRun, startOverlappedSupervision } from '../../src/commands/resources/overlapped-supervision.js';
+import { sinkDescriptorsOf } from '../helpers/overlap-sink-descriptors.js';
 import { cleanupTestTempDir, createTestTempDir } from '../system/test-common.js';
 
 const hooks = vi.hoisted(() => ({
@@ -26,44 +26,15 @@ const hooks = vi.hoisted(() => ({
   beforeDispose: undefined as ((dir: string) => void) | undefined,
   /** Every progress directory minted, in order. */
   minted: [] as string[],
-  /** Every read fd opened on a `stderr.log`. */
-  readFds: [] as number[],
-  /** Every write fd opened on a `stderr.log`. */
-  writeFds: [] as number[],
   /** How many of the next tree kills are refused, as Node reports a refused `child.kill` (EPERM). */
   killRefusals: 0,
   /** Every tree kill asked for, refused or not. */
   kills: 0,
-  /** Every child spawned, in order. */
-  children: [] as ChildProcessModule.ChildProcess[],
 }));
 
 vi.mock('../../src/utils/vat-bin-path.js', async () => {
   const { fileURLToPath } = await import('node:url');
   return { resolveVatBinPath: () => fileURLToPath(new URL('../helpers/overlap-child.mjs', import.meta.url)) };
-});
-vi.mock('node:child_process', async (original) => {
-  const actual = await original<typeof ChildProcessModule>();
-  return {
-    ...actual,
-    spawn: (...args: Parameters<typeof actual.spawn>) => {
-      const child = actual.spawn(...args);
-      hooks.children.push(child);
-      return child;
-    },
-  };
-});
-vi.mock('node:fs', async (original) => {
-  const actual = await original<typeof FsModule>();
-  return {
-    ...actual,
-    openSync: (...args: Parameters<typeof actual.openSync>) => {
-      const fd = actual.openSync(...args);
-      if (String(args[0]).endsWith('stderr.log') && args[1] === 'r') hooks.readFds.push(fd);
-      if (String(args[0]).endsWith('stderr.log') && args[1] === 'w') hooks.writeFds.push(fd);
-      return fd;
-    },
-  };
 });
 vi.mock('@vibe-agent-toolkit/utils/process', async (original) => {
   const actual = await original<typeof ProcessModule>();
@@ -74,7 +45,7 @@ vi.mock('@vibe-agent-toolkit/utils/process', async (original) => {
       if (hooks.killRefusals > 0) {
         hooks.killRefusals -= 1;
         // What Node does when `subprocess.kill()` itself fails: an `error` event on the child.
-        (args[0] as ChildProcessModule.ChildProcess).emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }));
+        (args[0] as ChildProcess).emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }));
         return;
       }
       actual.killProcessTree(...args);
@@ -117,6 +88,14 @@ const QUIET_BUDGET_MS = 60_000;
 let work: string;
 let documentFile: string;
 let trigger: string;
+let opened: MockInstance<typeof nodeFs.openSync>;
+let spawned: MockInstance<typeof nodeChildProcess.spawn>;
+
+/** The one child the case spawned; fails when the spy saw none, so no case passes on an unreached spy. */
+function onlyChild(): ChildProcess {
+  expect(spawned).toHaveBeenCalledTimes(1);
+  return spawned.mock.results[0]?.value as ChildProcess;
+}
 
 /** Start an overlapped supervision of the stand-in child in `mode`. */
 function start(
@@ -169,13 +148,13 @@ beforeEach(() => {
   hooks.statThrows = undefined;
   hooks.beforeDispose = undefined;
   hooks.minted = [];
-  hooks.readFds = [];
-  hooks.writeFds = [];
   hooks.killRefusals = 0;
   hooks.kills = 0;
-  hooks.children = [];
+  opened = vi.spyOn(nodeFs, 'openSync');
+  spawned = vi.spyOn(nodeChildProcess, 'spawn');
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   // Releases a stand-in that a failed case left waiting.
   writeFileSync(trigger, '');
   writeFileSync(`${trigger}.exit`, '');
@@ -260,7 +239,7 @@ describe('startOverlappedSupervision', () => {
       hooks.statThrows = refusal;
       await run.exited;
       // `exited` is the killed child's real exit, not the supervision's earlier rejection.
-      expect(hasEnded(hooks.children[0])).toBe(true);
+      expect(hasEnded(onlyChild())).toBe(true);
       await delay(20);
 
       expect(unhandled).not.toHaveBeenCalled();
@@ -277,7 +256,7 @@ describe('startOverlappedSupervision', () => {
     const run = await startArmed('quick');
     await run.exited;
     const dir = mintedDir();
-    expect(hooks.readFds).toHaveLength(1);
+    const { readEnd } = sinkDescriptorsOf(opened);
     const refusal = new Error('stderr write refused');
 
     await expect(run.atTurn(() => {
@@ -285,7 +264,7 @@ describe('startOverlappedSupervision', () => {
     })).rejects.toBe(refusal);
 
     expect(existsSync(dir)).toBe(false);
-    expect(isOpen(hooks.readFds[0] ?? -1)).toBe(false);
+    expect(isOpen(readEnd)).toBe(false);
   });
 
   it('abandons nothing once the turn has started: a later abandon neither rethrows the turn\'s error nor closes the scope again', async () => {
@@ -302,21 +281,21 @@ describe('startOverlappedSupervision', () => {
     }
   });
 
-  it("closes the parent's stderr.log read fd before the guard's takedown removes the directory", async () => {
+  it("closes the parent's stderr.log read end before the guard's takedown removes the directory", async () => {
     const exitListeners = new Set(process.listeners('exit'));
     const run = await startArmed('hang');
     const takeDown = process.listeners('exit').find((listener) => !exitListeners.has(listener));
     expect(takeDown).toBeDefined();
-    expect(hooks.readFds).toHaveLength(1);
-    const readFd = hooks.readFds[0] ?? -1;
-    let readFdOpenAtRemoval: boolean | undefined;
+    const { readEnd } = sinkDescriptorsOf(opened);
+    expect(isOpen(readEnd), 'open until the takedown').toBe(true);
+    let readEndOpenAtRemoval: boolean | undefined;
     hooks.beforeDispose = () => {
-      readFdOpenAtRemoval ??= isOpen(readFd);
+      readEndOpenAtRemoval ??= isOpen(readEnd);
     };
 
     takeDown?.(0);
 
-    expect(readFdOpenAtRemoval).toBe(false);
+    expect(readEndOpenAtRemoval).toBe(false);
     expect(existsSync(mintedDir())).toBe(false);
     await run.abandon();
   });
@@ -343,10 +322,10 @@ describe('startOverlappedSupervision', () => {
     expect(run).toBe('disarmed');
     expect(dirAtCheck).toBe(true);
     expect(existsSync(mintedDir())).toBe(false);
-    expect(hooks.children).toHaveLength(0);
+    expect(spawned).not.toHaveBeenCalled();
   });
 
-  it('closes both fds and the scope, and spawns nothing, when building the child\'s arguments throws', async () => {
+  it('closes both ends and the scope, and spawns nothing, when building the child\'s arguments throws', async () => {
     const refusal = new Error('args failed');
 
     await expectRefusedBeforeSpawn(refusal, {
@@ -355,10 +334,9 @@ describe('startOverlappedSupervision', () => {
       },
     });
 
-    expect(hooks.readFds).toHaveLength(1);
-    expect(hooks.writeFds).toHaveLength(1);
-    expect(isOpen(hooks.readFds[0] ?? -1)).toBe(false);
-    expect(isOpen(hooks.writeFds[0] ?? -1)).toBe(false);
+    const { writeEnd, readEnd } = sinkDescriptorsOf(opened);
+    expect(isOpen(readEnd)).toBe(false);
+    expect(isOpen(writeEnd)).toBe(false);
   });
 
   it('kills an abandoned child through the watchdog: a refused kill is retried, never read as a spawn failure', async () => {
@@ -374,10 +352,10 @@ describe('startOverlappedSupervision', () => {
       // at its next breach and the run settles at the child's exit. At least two: the budget clock
       // runs on, so a slow machine may breach again before the retried kill lands.
       expect(hooks.kills).toBeGreaterThanOrEqual(2);
-      expect(hasEnded(hooks.children[0])).toBe(true);
+      expect(hasEnded(onlyChild())).toBe(true);
       expect(existsSync(mintedDir())).toBe(false);
     } finally {
-      hooks.children[0]?.kill('SIGKILL');
+      onlyChild().kill('SIGKILL');
     }
   });
 
@@ -399,13 +377,13 @@ async function expectRefusedBeforeSpawn(refusal: Error, overrides: Parameters<ty
   const exitListeners = process.listeners('exit').length;
   await expect(start('quick', overrides)).rejects.toBe(refusal);
   expect(existsSync(mintedDir())).toBe(false);
-  expect(hooks.children).toHaveLength(0);
+  expect(spawned).not.toHaveBeenCalled();
   expect(process.listeners('exit')).toHaveLength(exitListeners);
 }
 
 /** Whether a spawned child has ended (an exit code or a terminating signal). */
-function hasEnded(child: ChildProcessModule.ChildProcess | undefined): boolean {
-  return child !== undefined && (child.exitCode !== null || child.signalCode !== null);
+function hasEnded(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
 }
 
 /** Whether `fd` is an open descriptor in this process. */

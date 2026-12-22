@@ -45,7 +45,7 @@ import {
   type RowSetWriterContractFactory,
 } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, normalizedTmpdir, outside, withPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -56,7 +56,9 @@ import {
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
+  discardStoreDatabase,
   evictRowSetForTest,
+  isStoreInUse,
   openSqliteFactStore,
 } from '../src/store.js';
 import { encodeRow, type SqliteResultValue } from '../src/values.js';
@@ -1964,5 +1966,94 @@ describe('an open that fails after the connection opened releases it', () => {
     } finally {
       rmSync(corrupt, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * The io `work` counted, with a project directory beside the store as the root: an operation on
+ * the store that states no purpose is then unintended, as it is in a run over a project.
+ */
+function storeIoOf(scratch: string, work: () => void): Record<'mkdir' | 'lstat' | 'remove' | 'vatState' | 'unintended' | 'purposeMismatch', number> {
+  const project = safePath.join(scratch, 'project');
+  mkdirSyncReal(project, { recursive: true });
+  return withPlaceKindSnapshot(project, () => {
+    // Counting resolves VAT's state roots once per process, and counts that; have it done first.
+    outside.lstatSync('vatState', scratch);
+    __resetWorkCountersForTest();
+    work();
+    const counters = readWorkCounters();
+    return {
+      mkdir: counters['io.fs.mkdir'],
+      lstat: counters['io.fs.lstat'],
+      remove: counters['io.fs.remove'],
+      vatState: counters['io.place.vatState'],
+      unintended: counters['io.place.unintended'],
+      purposeMismatch: counters['io.place.purposeMismatch'],
+    };
+  });
+}
+
+describe('the store states its purpose for every file it touches', () => {
+  let scratch: string;
+
+  beforeEach(() => {
+    scratch = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-io-'));
+  });
+
+  afterEach(() => {
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it('makes its directory and looks for its file at vatState, on open', async () => {
+    let opened: FactStore | undefined;
+    const io = storeIoOf(scratch, () => {
+      opened = openSqliteFactStore({
+        directory: safePath.join(scratch, 'store'),
+        blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
+        rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+        reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+      });
+    });
+    await opened?.close();
+
+    expect(io).toMatchObject({ mkdir: 1, remove: 0, unintended: 0, purposeMismatch: 0 });
+    expect(io.vatState).toBeGreaterThanOrEqual(2);
+  });
+
+  it('looks for the file once at vatState, when asked whether a store is in use', () => {
+    const io = storeIoOf(scratch, () => {
+      expect(isStoreInUse(safePath.join(scratch, 'absent'))).toBe(false);
+    });
+
+    expect(io).toEqual({ mkdir: 0, lstat: 1, remove: 0, vatState: 1, unintended: 0, purposeMismatch: 0 });
+  });
+
+  it('discards the database at vatState, going on past a companion that is not there', () => {
+    const file = safePath.join(scratch, 'projection.db');
+    writeFileSync(file, 'damaged');
+    writeFileSync(`${file}-shm`, 'stale');
+
+    const io = storeIoOf(scratch, () => {
+      discardStoreDatabase(file);
+    });
+
+    expect([file, `${file}-shm`].filter((path) => existsSync(path))).toEqual([]);
+    expect(io).toEqual({ mkdir: 0, lstat: 0, remove: 3, vatState: 3, unintended: 0, purposeMismatch: 0 });
+  });
+
+  it('classifies a discard the OS refuses, a directory in the file\'s place, on the destination', () => {
+    const file = safePath.join(scratch, 'projection.db');
+    mkdirSyncReal(file);
+    let refusal: unknown;
+    try {
+      discardStoreDatabase(file);
+    } catch (error) {
+      refusal = error;
+    }
+
+    expect(refusal).toMatchObject({ code: 'FS_FAULT', side: 'destination', action: 'discard the unopenable projection store', path: file });
+    // Unlinking a directory is EISDIR on Linux and EPERM elsewhere, never a recursive removal's ERR_FS_EISDIR.
+    expect(['EISDIR', 'EPERM']).toContain((refusal as { errno?: unknown }).errno);
+    expect(existsSync(file)).toBe(true);
   });
 });

@@ -129,18 +129,6 @@ const OUTSIDE: Layout = {
   },
 };
 
-/**
- * The parse-cache entries a cold review renames into the cache with an unintended note, over
- * `members` admitted files: every entry it writes, but one of a home's (measured: a home writes
- * {@link DECOY_FILES} + 2 entries and notes one fewer rename). The unnoted one is the entry a
- * parse worker writes: the worker's `renameFileAtomic` runs with no place-root frame open, so its
- * rename counts `io.place.unclassified` and notes no intent (a worker's reply carries its
- * counts and times, never its notes). The day the worker opens a frame, or its intent crosses to the parent, this reds.
- */
-function coldRenames(members: number): number {
-  return members > 1 ? members - 1 : members;
-}
-
 /** Every counter one review moves but its parse, which is a dispatch cold and a cache hit warm, over `members` admitted files. */
 function reviewWork(members: readonly string[], layout: Layout): Record<string, number> {
   const bytes = (path: string): number => Buffer.byteLength(layout.files[path] ?? '');
@@ -188,21 +176,22 @@ function unintendedByEntryPoint(dump: WorkCounterDump): Unintended {
  * - a cold run's store canonicalizes the run's root, a walk from the filesystem root above the
  *   project (`lstatSync`, the same walks {@link UNHELD} counts, plus one repeated look at the root)
  *   and one `realpathSync.native` of it: none warm;
- * - each parse-cache entry written cold is renamed into the cache, outside the root (`rename`);
  * - a skill outside the run's root (`outside`): its link-chain walk (`lstatSync`, one per
- *   component), its one realpath, its four opens and its directory's one listing, cold and warm.
+ *   component), its realization's own look at it (`lstatSync`, one), its one realpath, its four
+ *   opens and its directory's one listing, cold and warm.
  *
- * @param parts - The run's cold canonicalization walks (`lstats` cold minus warm, 0 warm), its
- *   parse-cache renames, and the outside skill's file when the skill is outside the root
+ * The parse cache and the store note none: every operation of theirs states its purpose.
+ *
+ * @param parts - The run's cold canonicalization walks (`lstats` cold minus warm, 0 warm), and the
+ *   outside skill's file when the skill is outside the root
  * @returns The notes by entry point
  */
-function unintendedOf(parts: { readonly rootWalks: number; readonly renames: number; readonly outside?: string }): Unintended {
-  const outsideWalk = parts.outside === undefined ? 0 : componentsFromRoot(parts.outside);
-  const lstats = (parts.rootWalks > 0 ? parts.rootWalks + 1 : 0) + outsideWalk;
+function unintendedOf(parts: { readonly rootWalks: number; readonly outside?: string }): Unintended {
+  const outsideLooks = parts.outside === undefined ? 0 : componentsFromRoot(parts.outside) + 1;
+  const lstats = (parts.rootWalks > 0 ? parts.rootWalks + 1 : 0) + outsideLooks;
   return {
     ...(lstats > 0 && { lstatSync: lstats }),
     ...(parts.rootWalks > 0 && { 'realpathSync.native': 1 }),
-    ...(parts.renames > 0 && { rename: parts.renames }),
     ...(parts.outside !== undefined && { realpathSync: 1, openForReading: 4, readdirSync: 1 }),
   };
 }
@@ -298,7 +287,7 @@ describe('vat skill review on one skill', () => {
     expect(cold.held, 'cold').toEqual({ ...work, ...coldParses });
     expect(warm.held, 'warm').toEqual({ ...work, 'parse.cache.hit': members.length + (members.length > 1 ? 1 : 0) });
     const rootWalks = (cold.lstats ?? 0) - (warm.lstats ?? 0);
-    expect(cold.unintended, 'cold, unintended').toEqual(unintendedOf({ rootWalks, renames: coldRenames(members.length) }));
+    expect(cold.unintended, 'cold, unintended').toEqual(unintendedOf({ rootWalks }));
     expect(warm.unintended, 'warm, unintended').toEqual({});
   });
 
@@ -335,8 +324,8 @@ describe('vat skill review on one skill', () => {
     expect(warm.held, 'warm').toEqual({ ...work, ...outside, 'parse.cache.hit': 1 });
     const skillFile = normalizePath(join(parent, OUTSIDE.skillDir, 'SKILL.md'), { within: parent });
     const rootWalks = (cold.lstats ?? 0) - (warm.lstats ?? 0);
-    expect(cold.unintended, 'cold, unintended').toEqual(unintendedOf({ rootWalks, renames: 1, outside: skillFile }));
-    expect(warm.unintended, 'warm, unintended').toEqual(unintendedOf({ rootWalks: 0, renames: 0, outside: skillFile }));
+    expect(cold.unintended, 'cold, unintended').toEqual(unintendedOf({ rootWalks, outside: skillFile }));
+    expect(warm.unintended, 'warm, unintended').toEqual(unintendedOf({ rootWalks: 0, outside: skillFile }));
   });
 
   it('outside the project it runs in: the same findings and exit code, byte for byte, with the store off as on', async () => {

@@ -56,11 +56,9 @@
  * `docs/contributing/known-defects.md`, not a property to rely on.
  */
 
-import { open } from 'node:fs/promises';
-
 import { countWork, decodeTextContent, isVatError, memoized, relativeEscapesRoot, safePath, TextTooLargeError, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type { GitMember, GitMembers } from '@vibe-agent-toolkit/utils/git';
-import { readTextContent } from '@vibe-agent-toolkit/utils/io';
+import { openFile, readTextContent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   type ContentKey,
@@ -134,8 +132,8 @@ interface OpenRefusal {
 async function openRefusal(absolutePath: string): Promise<OpenRefusal | null> {
   countWork('fs.stat', 1);
   try {
-    const handle = await open(absolutePath, 'r');
-    await handle.close();
+    const file = await openFile(absolutePath, 'r');
+    await file.close();
     return null;
   } catch (error) {
     return { refused: error };

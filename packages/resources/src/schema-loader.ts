@@ -92,12 +92,11 @@
  */
 
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { basename, dirname, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { compareCodeUnits, countWork, fsFaultOf, isUnresolvableLinkError, isVatError, safePath, toForwardSlash, VatError } from '@vibe-agent-toolkit/utils';
-import { readTextContentSync, isLinkChainRefusedError, realpathNativeSync, untrustedTextRefusal, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
+import { homeDirectory, readTextContentSync, isLinkChainRefusedError, realpathNativeSync, untrustedTextRefusal, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
 import { Ajv, type Options as AjvOptions, type ValidateFunction } from 'ajv';
 import { parse as parseYaml } from 'yaml';
 
@@ -526,7 +525,7 @@ class SchemaReader {
 
   /** `text` with every absolute path and `file:` URL in it shown as messages show paths: the one sanitizer. */
   sanitize(text: string): string {
-    return sanitizePaths(text, this.roots(), [homedir(), ...this.producedFolders]);
+    return sanitizePaths(text, this.roots(), [homeDirectory(), ...this.producedFolders]);
   }
 
   /** Refuse a reference whose text names a network or device path under either platform's rules. */

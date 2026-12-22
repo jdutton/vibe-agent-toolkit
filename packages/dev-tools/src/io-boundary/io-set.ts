@@ -75,13 +75,13 @@ export const IO_SET: IoSet = {
     ],
     perMember: {
       // `sys`, what builds a host or a program on it, and the config-file readers.
+      // `parseJson...ConfigFileContent` is not here: it reads only through the host it is given, and a `sys` given is a use.
       typescript: {
         io: [
           'sys', 'setSys', 'server', 'createCompilerHost', 'createIncrementalCompilerHost', 'createProgram',
           'createIncrementalProgram', 'createWatchProgram', 'createWatchCompilerHost', 'createSolutionBuilder',
           'createSolutionBuilderHost', 'createSolutionBuilderWithWatch', 'createSolutionBuilderWithWatchHost',
           'findConfigFile', 'readConfigFile', 'readJsonConfigFile', 'getParsedCommandLineOfConfigFile',
-          'parseJsonConfigFileContent', 'parseJsonSourceFileConfigFileContent',
         ],
       },
     },

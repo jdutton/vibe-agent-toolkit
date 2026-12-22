@@ -7,11 +7,9 @@
  * exactly the same `lstat`, and one fact must have one implementation.
  */
 
-import { lstatSync } from 'node:fs';
-
 import { countWork, type FsFaultFacts, fsFaultOf, linkResolutionFault } from '@vibe-agent-toolkit/utils';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { realpathNativeSync, isLinkChainRefusedError, followedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { followedStatSync, isLinkChainRefusedError, lstatSync, realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
 import {
   CONDITION_WITHOUT_REFERENCE,
@@ -59,14 +57,30 @@ export type ContentDemand = (typeof CONTENT_DEMANDS)[number];
  * produce a row indistinguishable from an observed one. Here the only thing
  * expressible is what git's index can answer.
  *
- * ⚠️ **A shape carries no `mtime`, and cannot.** Every source able to skip the
- * stat is able to precisely because it never asked the filesystem, and the
- * modification time exists nowhere else — a tree object has none, and the
- * index's stat cache is a deliberately-stale cache-validation stamp rather than
- * the truth. So a realization built from a shape records `mtime: null`, which
- * the column has always allowed.
+ * ⚠️ **A bare shape carries no `mtime`, and cannot.** A source that states one
+ * never asked the filesystem, and the modification time exists nowhere else — a
+ * tree object has none, and the index's stat cache is a deliberately-stale
+ * cache-validation stamp rather than the truth. So a realization built from a
+ * bare shape records `mtime: null`, which the column has always allowed. A
+ * source that DID ask states a {@link StatedShape} instead.
  */
 export type PathShape = 'file' | 'directory';
+
+/**
+ * What an enumerator's own `lstat` of a path said: its shape, with the
+ * modification time the same call read.
+ *
+ * One record, so an enumerator that looked cannot hand over the shape alone:
+ * `mtime` is a queried column, and a row built from the shape without it would
+ * read null for a file whose time was known.
+ */
+export interface StatedShape {
+  readonly shape: PathShape;
+  readonly mtime: Date;
+}
+
+/** What an enumerator knows a path to be: a bare {@link PathShape} it never stat'ed, or its own look. */
+export type ObservedShape = PathShape | StatedShape;
 
 /** Everything needed to answer the realization questions for a path. */
 export interface RealizationContext {
@@ -97,11 +111,12 @@ export interface RealizationContext {
    *
    * Authoritative: supplying this **replaces** the `lstat`, it does not
    * accelerate it. So a source may set it only from
-   * something it genuinely observed — see {@link PathShape} for the exact bar —
+   * something it genuinely observed — see {@link PathShape} for the exact bar,
+   * and {@link StatedShape} for a source that looked and so has an `mtime` —
    * and absence means "ask the filesystem", which is what every caller that has
    * not opted in continues to do.
    */
-  observedShape?: PathShape | undefined;
+  observedShape?: ObservedShape | undefined;
   /**
    * The run's collection-declared MIME types; absent, the row is typed by
    * `mime-type.ts`'s tables alone. A resolver, not the raw collections map, so
@@ -208,16 +223,18 @@ function unresolvedLink(mtime: Date): PathObservation {
  * is `null` rather than `true`: the column reports how a *link* resolved, and
  * this path is not one.
  *
- * @param shape - What the enumerator observed
- * @returns The same five columns, none of them stat'ed
+ * @param observed - What the enumerator observed
+ * @returns The same five columns, with the `mtime` of the enumerator's own look, or null when it
+ *   made none
  */
-function shapeObservation(shape: PathShape): PathObservation {
+function shapeObservation(observed: ObservedShape): PathObservation {
+  const { shape, mtime } = typeof observed === 'string' ? { shape: observed, mtime: null } : observed;
   return {
     exists: true,
     isDirectory: shape === 'directory',
     isSymlink: false,
     symlinkResolves: null,
-    mtime: null,
+    mtime,
   };
 }
 
@@ -231,8 +248,8 @@ function shapeObservation(shape: PathShape): PathObservation {
  * `stat` call for it.
  *
  * The filesystem does not have to be asked when the enumerator already answered:
- * see {@link RealizationContext.observedShape}. That path costs no syscall and
- * yields `mtime: null`.
+ * see {@link RealizationContext.observedShape}. That path costs no syscall, and
+ * its `mtime` is the enumerator's own look's, or null when it made none.
  *
  * @param absolutePath - Path to describe
  * @param resourceId - The identity this path realizes, from `ResourceIdentityMap`

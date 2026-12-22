@@ -120,7 +120,7 @@ export function loadVendoredTypeScript(): Promise<typeof ts> {
  *   `createSourceFile` function or a string `version`
  */
 async function importVendoredTypeScript(): Promise<typeof ts> {
-  let loaded: unknown;
+  let loaded: Partial<typeof ts> | undefined;
   try {
     loaded = (await import('./vendor/typescript.cjs')).default;
   } catch (error) {
@@ -143,7 +143,6 @@ async function importVendoredTypeScript(): Promise<typeof ts> {
  * @param loaded - The module's `default`
  * @returns True when it has a `createSourceFile` function and a string `version`
  */
-function isTypeScriptModule(loaded: unknown): loaded is typeof ts {
-  const candidate = loaded as Partial<Record<'createSourceFile' | 'version', unknown>> | null | undefined;
-  return typeof candidate?.createSourceFile === 'function' && typeof candidate.version === 'string';
+function isTypeScriptModule(loaded: Partial<typeof ts> | undefined): loaded is typeof ts {
+  return typeof loaded?.createSourceFile === 'function' && typeof loaded.version === 'string';
 }

@@ -1,6 +1,6 @@
 import { safeExecResult } from '@vibe-agent-toolkit/utils/process';
 import type * as UtilsProcess from '@vibe-agent-toolkit/utils/process';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   defaultRunCommand,
@@ -252,23 +252,87 @@ describe('resolveToken — allowCommand opt-out', () => {
     expect(runCommand).not.toHaveBeenCalled();
   });
 
-  // Note: the `VAT_LINKAUTH_ALLOW_COMMAND` env-var-at-call-time behaviour via
-  // real process.env is covered by the system test
-  // (link-auth-token-dispatch.system.test.ts). Unit tests here inject via
-  // deps.env to avoid ambient-state pollution.
+});
+
+/** The real platform, put back after a test that pretends to run on another. */
+const REAL_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+
+function pretendPlatform(platform: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { ...REAL_PLATFORM, value: platform });
+}
+
+describe('resolveToken with no injected env reads the real environment', () => {
+  const UPPER_TOKEN = 'VAT_TEST_LINKAUTH_TOKEN';
+  const LOWER_TOKEN = 'vat_test_linkauth_token';
+  const PLANTED = 'planted-not-a-secret';
+  const SWITCH = 'VAT_LINKAUTH_ALLOW_COMMAND';
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    Object.defineProperty(process, 'platform', REAL_PLATFORM);
+  });
+
+  it('finds a token variable by its exact name, untrimmed', () => {
+    vi.stubEnv(UPPER_TOKEN, ` ${PLANTED} `);
+    expect(resolveToken([{ env: UPPER_TOKEN }])).toBe(` ${PLANTED} `);
+  });
+
+  it('finds a token variable in any casing on Windows', () => {
+    vi.stubEnv(UPPER_TOKEN, PLANTED);
+    pretendPlatform('win32');
+    expect(resolveToken([{ env: LOWER_TOKEN }])).toBe(PLANTED);
+  });
+
+  // A Windows host's own environment answers every casing, so the exact-name rule cannot be seen there.
+  it.skipIf(process.platform === 'win32')('finds a token variable only by its exact name elsewhere', () => {
+    vi.stubEnv(UPPER_TOKEN, PLANTED);
+    expect(resolveToken([{ env: LOWER_TOKEN }])).toBeUndefined();
+  });
+
+  it('never answers an inherited property of the environment object', () => {
+    expect(resolveToken([{ env: '__proto__' }, { env: 'toString' }])).toBeUndefined();
+  });
+
+  it('looks an injected map up by exact own name, whatever the platform and the real environment hold', () => {
+    vi.stubEnv(UPPER_TOKEN, PLANTED);
+    pretendPlatform('win32');
+    expect(resolveToken([{ env: UPPER_TOKEN }], { env: {} })).toBeUndefined();
+    expect(resolveToken([{ env: LOWER_TOKEN }], { env: { [UPPER_TOKEN]: PLANTED } })).toBeUndefined();
+    const inheriting = Object.create({ [UPPER_TOKEN]: PLANTED }) as Record<string, string | undefined>;
+    expect(resolveToken([{ env: UPPER_TOKEN }], { env: inheriting })).toBeUndefined();
+  });
+
+  it('allows commands when the switch is unset', () => {
+    vi.stubEnv(SWITCH, undefined);
+    expect(commandRan('ambient')).toBe(true);
+  });
+
+  it.each([['1', true], ['0', false], ['', false], ['maybe', false]])('switch %j: commands run is %s', (raw, ran) => {
+    vi.stubEnv(SWITCH, raw);
+    expect(commandRan('ambient')).toBe(ran);
+  });
+
+  it('obeys the switch in any casing on Windows', () => {
+    vi.stubEnv(SWITCH, undefined);
+    vi.stubEnv(SWITCH.toLowerCase(), '0');
+    pretendPlatform('win32');
+    expect(commandRan('ambient')).toBe(false);
+  });
+
+  it('ignores the real switch when a map is injected', () => {
+    vi.stubEnv(SWITCH, '0');
+    expect(commandRan({ raw: undefined })).toBe(true);
+  });
 });
 
 /**
- * Does a command source actually get to spawn under this env value?
- * Returns true when the subprocess ran.
+ * Whether a command source gets to spawn when the environment alone decides: an injected map
+ * holding `flag` (`undefined`: a map without it), or the real environment for `ambient`.
  */
-function commandRan(rawFlagValue: string | undefined): boolean {
+function commandRan(flag: { readonly raw: string | undefined } | 'ambient'): boolean {
   const runCommand = vi.fn(() => ({ success: true, stdout: 'spawned' }));
-  resolveToken([{ command: ['gh', 'auth', 'token'] }], {
-    env: rawFlagValue === undefined ? {} : { VAT_LINKAUTH_ALLOW_COMMAND: rawFlagValue },
-    runCommand,
-    // allowCommand deliberately omitted — the env value must decide.
-  });
+  const injected = flag === 'ambient' ? {} : { env: flag.raw === undefined ? {} : { VAT_LINKAUTH_ALLOW_COMMAND: flag.raw } };
+  resolveToken([{ command: ['gh', 'auth', 'token'] }], { ...injected, runCommand });
   return runCommand.mock.calls.length > 0;
 }
 
@@ -285,7 +349,7 @@ describe('VAT_LINKAUTH_ALLOW_COMMAND is a switch, not the literal string "0"', (
     [' true '],
     ['\t1\n'],
   ])('%j allows command sources', (raw) => {
-    expect(commandRan(raw)).toBe(true);
+    expect(commandRan({ raw })).toBe(true);
   });
 
   it.each([
@@ -302,7 +366,7 @@ describe('VAT_LINKAUTH_ALLOW_COMMAND is a switch, not the literal string "0"', (
   ])('%j denies command sources', (raw) => {
     // Measured before the fix: only the literal '0' denied. `false` — the
     // spelling a human reaches for first — still spawned subprocesses.
-    expect(commandRan(raw)).toBe(false);
+    expect(commandRan({ raw })).toBe(false);
   });
 
   it.each([
@@ -318,11 +382,11 @@ describe('VAT_LINKAUTH_ALLOW_COMMAND is a switch, not the literal string "0"', (
     // A safety switch that fails open is not a safety switch. An operator who
     // set the variable to *something* was trying to say no; a value we cannot
     // read is not licence to spawn.
-    expect(commandRan(raw)).toBe(false);
+    expect(commandRan({ raw })).toBe(false);
   });
 
   it('unset leaves command sources allowed — that is the shipped default', () => {
-    expect(commandRan(undefined)).toBe(true);
+    expect(commandRan({ raw: undefined })).toBe(true);
   });
 
   it('an explicit deps.allowCommand still overrides the env in both directions', () => {
@@ -391,6 +455,21 @@ describe('scrubGitEnv', () => {
 describe('defaultRunCommand', () => {
   beforeEach(() => {
     mockedSafeExecResult.mockReset();
+  });
+
+  it('hands the child no GIT_* variable, however it is cased', () => {
+    mockedSafeExecResult.mockReturnValue({ success: true, stdout: '' } as unknown as ReturnType<typeof safeExecResult>);
+    for (const name of ['GIT_DIR', 'Git_Work_Tree', 'git_index_file']) vi.stubEnv(name, 'planted');
+    vi.stubEnv('MY_GIT_NAME', 'kept');
+    try {
+      defaultRunCommand(['x']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const env = mockedSafeExecResult.mock.calls[0]?.[2]?.env ?? {};
+    // Names only: the rest of the real environment is in there, and a failure prints what it compares.
+    expect(Object.keys(env).filter((name) => /^git_/iu.test(name))).toEqual([]);
+    expect(env['MY_GIT_NAME']).toBe('kept');
   });
 
   it('returns { success: false, stdout: "" } for empty argv (no spawn attempted)', () => {

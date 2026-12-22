@@ -110,13 +110,14 @@ export async function parseConfigFile(
  * Walks up the directory tree from startDir to find the config file,
  * then parses and validates it.
  *
- * @param startDir - Directory to start searching from (default: process.cwd())
+ * @param startDir - Directory to start searching from
+ * @param onUnknownKeys - Receives a warning when unknown keys were dropped; by default it goes to stderr
  * @returns Parsed configuration, or undefined if no config file found
  * @throws Error if config file is found but cannot be parsed or is invalid
  *
  * @example
  * ```typescript
- * const config = await loadConfig();
+ * const config = await loadConfig('/project/docs');
  * if (config) {
  *   console.log('Using project config');
  * } else {
@@ -125,7 +126,7 @@ export async function parseConfigFile(
  * ```
  */
 export async function loadConfig(
-  startDir: string = process.cwd(),
+  startDir: string,
   onUnknownKeys: (message: string) => void = (message) => process.stderr.write(`${message}\n`),
 ): Promise<ProjectConfig | undefined> {
   // findConfigFile from utils is synchronous; awaiting a non-promise is a no-op.

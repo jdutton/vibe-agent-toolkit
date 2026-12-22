@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import nodeOs from 'node:os';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadHarnessReader } from '../src/parser-loader.js';
 import { CLAUDE_MD_TAG, classifyPath, RULES_FILE_TAG } from '../src/projection/agentic-tags.js';
@@ -6,6 +9,20 @@ import { rulesHolder } from '../src/projection/claude-context-walk.js';
 import { claudeMemoryFactsOf } from '../src/projection/claude-memory.js';
 import { CLAUDE_CODE } from '../src/projection/harness/claude-code.js';
 import { harnessById, harnessForDialect, HARNESS_PROFILES } from '../src/projection/harness/profile.js';
+
+describe('a `~` import', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([['~', '/planted/home'], ['~/notes/x.md', '/planted/home/notes/x.md']])('%s resolves under the home directory read at the call', (target, below) => {
+    vi.spyOn(nodeOs, 'homedir').mockReturnValue('/planted/home');
+    // `safePath.resolve` for Windows, where a driveless path takes the current drive.
+    const answer = CLAUDE_CODE.resolveImport(target, '/project/CLAUDE.md');
+    expect(answer.kind).toBe('resolved');
+    expect(answer.kind === 'resolved' && safePath.resolve(answer.resolvedPath)).toBe(safePath.resolve(below));
+  });
+});
 
 describe('the Claude Code harness profile', () => {
   it('is the one profile, reachable by id and by its config dialect', () => {

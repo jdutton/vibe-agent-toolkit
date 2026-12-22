@@ -165,15 +165,15 @@ export async function loadTsExtract(): Promise<TsExtract> {
 
 /**
  * @param typescript - The loaded TypeScript
- * @returns Its internals the extraction calls
+ * @returns The same module, typed with the internals the extraction calls
  * @throws {ParserUnavailableError} If one is missing
  */
-function internalsOf(typescript: typeof ts): TypeScriptParseInternals {
-  const internals = typescript as unknown as Partial<Record<(typeof INTERNAL_NAMES)[number], unknown>>;
+function internalsOf(typescript: typeof ts): typeof ts & TypeScriptParseInternals {
+  const internals = typescript as typeof ts & Partial<TypeScriptParseInternals>;
   for (const name of INTERNAL_NAMES) {
     if (typeof internals[name] !== 'function') throw vendoredTypeScriptLacks(name, CALLER);
   }
-  return internals as unknown as TypeScriptParseInternals;
+  return internals as typeof ts & TypeScriptParseInternals;
 }
 
 /**

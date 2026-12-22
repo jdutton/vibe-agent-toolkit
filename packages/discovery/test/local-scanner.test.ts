@@ -1,13 +1,22 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { setupSyncTempDirSuite, withReaddirSyncRefused } from '@vibe-agent-toolkit/utils/testing';
+import { fsFaultOf, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { CANNOT_DENY_READS, setupSyncTempDirSuite, withReaddirSyncRefused } from '@vibe-agent-toolkit/utils/testing';
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
 
 import { scan } from '../src/scanners/local-scanner.js';
+
+/** What one non-recursive scan of `dir` spent on listings and on looks at single paths. */
+async function listingCostOf(dir: string): Promise<{ readdir: number; looks: number }> {
+  const before = readWorkCounters();
+  await scan({ path: dir });
+  const after = readWorkCounters();
+  const spent = (name: 'io.fs.readdir' | 'io.fs.lstat' | 'io.fs.stat'): number => after[name] - before[name];
+  return { readdir: spent('io.fs.readdir'), looks: spent('io.fs.lstat') + spent('io.fs.stat') };
+}
 
 describe('scan', () => {
   const suite = setupSyncTempDirSuite('discovery');
@@ -67,6 +76,59 @@ describe('scan', () => {
     expect(result.totalScanned).toBe(2);
     expect(result.byFormat['agent-skill']).toBe(1);
     expect(result.byFormat['markdown']).toBe(1);
+  });
+
+  it('lists a folder once and looks at none of its plain files or directories one by one', async () => {
+    fs.writeFileSync(safePath.join(tempDir, 'SKILL.md'), '# Skill');
+    // The first scan also finds the git root, which is remembered: the two compared come after it.
+    await scan({ path: tempDir });
+    const oneFile = await listingCostOf(tempDir);
+    for (const name of ['a.md', 'b.md', 'c.md']) fs.writeFileSync(safePath.join(tempDir, name), '# More');
+    mkdirSyncReal(safePath.join(tempDir, 'sub'));
+    const manyEntries = await listingCostOf(tempDir);
+
+    expect(oneFile.readdir).toBe(1);
+    // The scan root itself is looked at, so a counter that counted nothing would show here.
+    expect(oneFile.looks).toBeGreaterThan(0);
+    expect(manyEntries).toStrictEqual(oneFile);
+  });
+
+  it('finds a link to a file, and neither a dangling link nor a link to a directory', async ({ skip }) => {
+    const links = symlinkCapability();
+    if (links === null) return skip('this host cannot create symlinks');
+    const outside = safePath.join(tempDir, 'outside');
+    const scanned = safePath.join(tempDir, 'scanned');
+    mkdirSyncReal(outside);
+    mkdirSyncReal(scanned);
+    fs.writeFileSync(safePath.join(outside, 'target.md'), '# Target');
+    createSymlink(links, safePath.join(outside, 'target.md'), safePath.join(scanned, 'linked.md'), 'file');
+    createSymlink(links, safePath.join(outside, 'gone.md'), safePath.join(scanned, 'dangling.md'), 'file');
+    createSymlink(links, outside, safePath.join(scanned, 'folder.md'), 'dir');
+
+    const result = await scan({ path: scanned });
+
+    expect(result.results.map((r) => r.relativePath)).toEqual(['linked.md']);
+  });
+
+  // Read permission lists a directory's names and kinds; search permission is needed to look at
+  // an entry. The listing already says a plain file is one, so no file is looked at; the scan
+  // still cannot say whether git ignores the file, because the `.git` lookup is refused.
+  it.skipIf(CANNOT_DENY_READS)('refuses a directory it may list but not search at the git root lookup, not at its plain file', async () => {
+    const listable = safePath.join(tempDir, 'listable');
+    mkdirSyncReal(listable);
+    fs.writeFileSync(safePath.join(listable, 'SKILL.md'), '# Skill');
+    fs.chmodSync(listable, 0o400);
+    try {
+      expect(() => fs.lstatSync(safePath.join(listable, 'SKILL.md')), 'the fixture must refuse a look').toThrow(/EACCES/);
+      const failure = await scan({ path: listable }).then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
+      expect(fsFaultOf(failure)?.errno).toBe('EACCES');
+      expect(failure?.message).toContain('/listable/.git');
+    } finally {
+      fs.chmodSync(listable, 0o755);
+    }
   });
 
   it('should scan directory recursively', async () => {

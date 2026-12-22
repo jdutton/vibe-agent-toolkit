@@ -237,7 +237,7 @@ async function resolveRoots(input: TsResolveInput, tsconfig: Extract<TsconfigAns
 export function writeScanFactory(): WriteScanFactory {
   let loaded: Promise<TsFacade> | undefined;
   return async (root, foldsCase) => {
-    loaded ??= loadVendoredTypeScript().then((typescript) => tsFacadeOver(typescript));
+    loaded ??= (async () => tsFacadeOver(await loadVendoredTypeScript()))();
     const facade = await loaded;
     const edge = rootEdgeOf(facade.internals, root.path, foldsCase);
     const pathOptions: ReadonlySet<string> = new Set(pathOptionNames(facade));

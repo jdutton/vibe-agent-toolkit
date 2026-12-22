@@ -1,13 +1,14 @@
 /**
- * `closeOverlapSink` closes a given-up spawn's `stderr.log` read fd even when closing its write fd
- * throws, so a failed close never leaks the other fd. Integration tier: real fds.
+ * `closeOverlapSink` closes a given-up spawn's `stderr.log` read end even when closing its write end
+ * throws, so a failed close never leaks the other descriptor. Integration tier: real descriptors.
  */
-import { closeSync, fstatSync } from 'node:fs';
+import nodeFs, { closeSync, fstatSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { closeOverlapSink, openOverlapSink } from '../../src/commands/resources/check-supervisor.js';
+import { sinkDescriptorsOf } from '../helpers/overlap-sink-descriptors.js';
 import { cleanupTestTempDir, createTestTempDir } from '../system/test-common.js';
 
 describe('closeOverlapSink', () => {
@@ -18,15 +19,18 @@ describe('closeOverlapSink', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     cleanupTestTempDir(dir);
   });
 
-  it('closes the read fd when closing the write fd throws, and rethrows that error', () => {
+  it('closes the read end when closing the write end throws, and rethrows that error', () => {
+    const opened = vi.spyOn(nodeFs, 'openSync');
     const sink = openOverlapSink(safePath.join(dir, 'progress.log'));
+    const { writeEnd, readEnd } = sinkDescriptorsOf(opened);
     // Closed already, so the sink's close of it throws EBADF.
-    closeSync(sink.writeFd);
+    closeSync(writeEnd);
 
     expect(() => closeOverlapSink(sink)).toThrow(expect.objectContaining({ code: 'EBADF' }));
-    expect(() => fstatSync(sink.readFd), 'the read fd is closed').toThrow(expect.objectContaining({ code: 'EBADF' }));
+    expect(() => fstatSync(readEnd), 'the read end is closed').toThrow(expect.objectContaining({ code: 'EBADF' }));
   });
 });

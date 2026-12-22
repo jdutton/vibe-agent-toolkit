@@ -172,7 +172,7 @@ function namedColumns(elements: readonly (ts.ImportSpecifier | ts.ExportSpecifie
 /** Collects `ts__imports` rows as the extractor's walk visits each node. */
 export class TsImportCollector {
   readonly #typescript: typeof ts;
-  readonly #internals: TsImportInternals;
+  readonly #internals: typeof ts & TsImportInternals;
   readonly #sourceFile: ts.SourceFile;
   readonly #starts: readonly number[];
   readonly #candidates: { candidate: Candidate; seq: number }[] = [];
@@ -183,7 +183,7 @@ export class TsImportCollector {
   readonly #bindings: { readonly name: string; readonly call: ts.CallExpression }[] = [];
   #seq = 0;
 
-  constructor(typescript: typeof ts, internals: TsImportInternals, sourceFile: ts.SourceFile, starts: readonly number[]) {
+  constructor(typescript: typeof ts, internals: typeof ts & TsImportInternals, sourceFile: ts.SourceFile, starts: readonly number[]) {
     this.#typescript = typescript;
     this.#internals = internals;
     this.#sourceFile = sourceFile;

@@ -120,11 +120,11 @@
  * fussy.
  */
 
-import { promises as fs, type Stats } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { threadId } from 'node:worker_threads';
 
 import { countWork, fsFaultOf, isPathAbsentError, isVatError, parseEnvBoolean, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { markVatCacheRoot, renameFileAtomic, applyTreePlan, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
+import { CACHE_ENV, markVatCacheRoot, outside, readEnv, renameFileAtomicAs } from '@vibe-agent-toolkit/utils/io';
 
 import { parseCacheDirectory } from './cache-namespace.js';
 import { type ContentKey, contentKeyParts, type KeyedContent, parseContentKey } from './content-key.js';
@@ -239,7 +239,7 @@ export interface ParseCacheOptions {
   enabled?: boolean;
   /** Root for entries. Defaults to {@link parseCacheDirectory}. */
   cacheDir?: string;
-  /** Environment map. Defaults to `process.env`; read per construction. */
+  /** Environment map. Defaults to the process environment; read per construction. */
   env?: NodeJS.ProcessEnv;
 }
 
@@ -400,14 +400,14 @@ export class ParseCache {
     // Read the env per construction, never at module load: a module-level read
     // is unobservable to a caller that sets the variable later, and untestable
     // without mutating the real `process.env`.
-    const env = options.env ?? process.env;
+    const setting = options.env === undefined ? readEnv(CACHE_ENV) : options.env[CACHE_ENV];
     // `parseEnvBoolean`, not a comparison against the literal `'0'`: under the
     // old shape `VAT_CACHE=false` left caching ON. An UNPARSABLE value reads as
     // "cache stays on" — this gates a cache, so the cheap failure is a cache
     // the operator meant to disable, not a run that silently changes behaviour.
     // The linkAuth kill switch reads the same `undefined` as "deny" because it
     // gates a capability; the parser deliberately picks neither for you.
-    this.enabled = options.enabled ?? parseEnvBoolean(env['VAT_CACHE']) ?? true;
+    this.enabled = options.enabled ?? parseEnvBoolean(setting) ?? true;
     this.directory = options.cacheDir ?? parseCacheDirectory();
     // Compared rather than "was cacheDir omitted": a parse worker is handed the
     // parent's default directory explicitly, and its writes must tag the root
@@ -478,9 +478,9 @@ export class ParseCache {
     let raw: string;
     const readStartedAt = parseTimingStart();
     try {
-
+      const bytes = await outside.readFile('vatState', this.entryPath(keyed.key));
       // eslint-disable-next-line local/no-raw-text-decode -- reading back this cache's own entry, written as UTF-8 by `set()`; a corpus document never lands here
-      raw = await fs.readFile(this.entryPath(keyed.key), 'utf-8');
+      raw = bytes.toString('utf-8');
     } catch (error) {
       // ENOENT (never written), EACCES (perms), EISDIR — all a miss. A bug in
       // this class is not a miss and stays loud.
@@ -612,8 +612,8 @@ export class ParseCache {
     const entry: StoredEntry = { facts: dehydrate(result) };
 
     try {
-      await fs.writeFile(tempPath, JSON.stringify(entry), 'utf-8');
-      await renameFileAtomic(tempPath, this.entryPath(key));
+      await outside.writeFile('vatState', tempPath, JSON.stringify(entry), { encoding: 'utf-8' });
+      await renameFileAtomicAs('vatState', tempPath, this.entryPath(key));
     } catch (error) {
       // Fail-soft: EACCES on the directory, ENOSPC on the disk, EROFS on a
       // read-only mount — counted in `writeFailures` so it stays visible. A
@@ -679,33 +679,11 @@ export class ParseCache {
     if (prepared !== undefined) return prepared;
 
     const preparing = prepareShardDir(shardDir).then((outcome) => {
-      // Evict only the promise this call stored: a `clear()` in between may
-      // already have replaced it.
-      if (outcome === 'refused' && this.preparedShards.get(shardDir) === preparing) {
-        this.preparedShards.delete(shardDir);
-      }
+      if (outcome === 'refused') this.preparedShards.delete(shardDir);
       return outcome === 'ready';
     });
     this.preparedShards.set(shardDir, preparing);
     return preparing;
-  }
-
-  /**
-   * Delete this cache's entire tree.
-   *
-   * Runs regardless of {@link enabled}: turning reads off must not disarm an
-   * explicit operator request to reclaim the space. And it THROWS when the
-   * tree cannot be removed: an operator who asked for the space back is told
-   * why they did not get it, rather than told nothing. A tree that is already
-   * gone is not a failure. The cache is VAT's own state: the tree is moved off
-   * its name whole, then deleted, so a concurrent writer that re-prepares its
-   * shard starts a fresh tree rather than writing into one being removed.
-   */
-  async clear(): Promise<void> {
-    // FIRST, so a concurrent writer that re-prepares mid-removal loses its
-    // directory rather than keeping a memo of one that is being removed.
-    this.preparedShards.clear();
-    await applyTreePlan(await planTreeChanges([{ op: 'remove', dest: this.directory, ownership: { kind: 'vat-state' }, label: 'parse cache' }]));
   }
 
   /** Count a miss and return the value every miss path returns. */
@@ -977,7 +955,7 @@ async function prepareShardDir(shardDir: string): Promise<ShardPreparation> {
   }
 
   try {
-    await fs.mkdir(shardDir, { recursive: true, mode: CACHE_DIR_MODE });
+    await outside.mkdir('vatState', shardDir, { recursive: true, mode: CACHE_DIR_MODE });
   } catch (error) {
     // Fail-soft on exactly the errors the write itself is fail-soft on —
     // EACCES, EROFS, ENOSPC. Anything else is a bug in this module and stays
@@ -1015,7 +993,7 @@ const UNSAFE_WRITE_BITS = 0o022;
 async function shardDirSafety(dir: string): Promise<ShardPreparation> {
   let stats: Stats;
   try {
-    stats = await fs.lstat(dir);
+    stats = await outside.lstat('vatState', dir);
   } catch (error) {
     // Absent: `mkdir` will create it fresh, owned by this process.
     if (isPathAbsentError(error)) return 'ready';
@@ -1041,7 +1019,7 @@ async function shardDirSafety(dir: string): Promise<ShardPreparation> {
  */
 async function removeTempQuietly(target: string): Promise<void> {
   try {
-    await fs.rm(target, { force: true });
+    await outside.rm('vatState', target, { force: true });
   } catch (error) {
     if (fsFaultOf(error) === undefined) throw error;
   }

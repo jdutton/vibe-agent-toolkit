@@ -16,6 +16,27 @@ function usesIn(body: string, file = FILE): string[] {
   return scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
 }
 
+const SYS = 'package typescript#sys';
+const WHOLE = 'package typescript#*';
+
+const HOLDER_FILE = 'packages/resources/src/projection/a.ts';
+const TYPES = 'packages/resources/src/projection/types.ts';
+const HELPER = 'packages/resources/src/projection/helper.ts';
+const TS = "import type ts from '../vendor/typescript.cjs';\n";
+const LOADED = `${TS}import { loadVendoredTypeScript } from '../vendored-typescript.js';\nconst loaded = await loadVendoredTypeScript();\n`;
+const OTHERS = {
+  [TYPES]: `${TS}export type Compiler = typeof ts;\nexport interface Input { readonly typescript?: typeof ts; readonly name: string }\n`,
+  [HELPER]: `${TS}export function pure(typescript: typeof ts) { return typescript.version; }\nexport function loose(typescript: unknown) { return typescript; }\nexport class Rows { constructor(typescript: typeof ts, name: string) {} }\nexport async function again(): Promise<typeof ts> { return await other(); }\n`,
+  'packages/resources/src/projection/barrel.ts': "export { pure as passed, Rows } from './helper.js';\nexport type { Compiler } from './types.js';\nexport * from './helper.js';\n",
+};
+
+/** The uses of `body` beside the other planted files, which have none. */
+function usesBeside(body: string): string[] {
+  const { uses } = scanSources(new Map(Object.entries({ ...OTHERS, [HOLDER_FILE]: body })));
+  expect(uses.filter(({ file }) => file !== HOLDER_FILE)).toEqual([]);
+  return uses.map(({ kind, member }) => `${kind} ${member}`);
+}
+
 describe('scanSources: loading a module', () => {
   it.each([
     ['named', "import { readFileSync } from 'node:fs';", ['builtin node:fs#readFileSync']],
@@ -83,6 +104,9 @@ describe('scanSources: loading a module', () => {
     ['a relative file', 'packages/utils/src/a.ts', "import { x } from './testing/plant-files.js';"],
     ['a relative entry', 'packages/utils/src/io/fs/a.ts', "import { x } from '../../testing.js';"],
     ['the older helpers', 'packages/utils/src/a.ts', "const x = require('./test-helpers.js');"],
+    ['its built entry, by path', FILE, "import { x } from '../../utils/dist/testing.js';"],
+    ['a built file, by path', FILE, "await import('../../utils/dist/testing/plant-files.js');"],
+    ['the built older helpers, by path', FILE, "export * from '../../utils/dist/test-helpers.js';"],
   ])("utils' test support is a load, by %s", (_form, file, body) => {
     expect(usesIn(body, file)).toEqual([`load ${TEST_SUPPORT_LOAD}`]);
   });
@@ -123,9 +147,174 @@ describe('scanSources: a module judged member by member', () => {
     ['node:module, pure members', "import { isBuiltin, builtinModules } from 'node:module';", []],
     ['node:module, any other member', "import { register } from 'node:module';", ['builtin node:module#register']],
     ['ts.sys', "import ts from 'typescript'; ts.resolveModuleName(a, b, c, ts.sys);", ['package typescript#sys']],
+    ['a config parsed through a host', "import ts from 'typescript'; ts.parseJsonConfigFileContent(a, host, b); ts.parseJsonSourceFileConfigFileContent(a, host, b);", []],
+    ['ts.sys as the host of a config parse', "import ts from 'typescript'; ts.parseJsonConfigFileContent(a, ts.sys, b);", [SYS]],
+    ['ts.sys as the host of a config source parse', "import ts from 'typescript'; ts.parseJsonSourceFileConfigFileContent(a, ts.sys, b);", [SYS]],
     ['ts.factory', "import ts from 'typescript'; ts.factory.createNull();", []],
   ])('%s', (_form, body, expected) => {
     expect(usesIn(body)).toEqual(expected);
+  });
+});
+
+describe('scanSources: the vendored TypeScript', () => {
+  const RESOURCES_FILE = 'packages/resources/src/projection/a.ts';
+  const VENDORED = "import ts from '../vendor/typescript.cjs';";
+  const LOADER = "import { loadVendoredTypeScript } from '../vendored-typescript.js';";
+  const LOADED = `${LOADER} const ts = await loadVendoredTypeScript();`;
+
+  it.each([
+    ['a member of the import', `${VENDORED} ts.sys.readFile(a);`, [SYS]],
+    ['a named import', "import { sys } from '../vendor/typescript.cjs';", [SYS]],
+    ['a named re-export', "export { sys as host } from '../vendor/typescript.cjs';", [SYS]],
+    ['a namespace import', "import * as ts from '../vendor/typescript.cjs'; ts.default.sys;", [SYS]],
+    ['import equals', "import ts = require('../vendor/typescript.cjs'); ts.sys;", [SYS]],
+    ['a dynamic import', "(await import('../vendor/typescript.cjs')).default.sys;", [SYS]],
+    ['a made require', "import { createRequire } from 'node:module'; createRequire(import.meta.url)('../vendor/typescript.cjs').sys;", ['builtin node:module#createRequire', SYS]],
+    ['the built copy', "import ts from '../../dist/vendor/typescript.cjs'; ts.sys;", [SYS]],
+    ["a member of the loader's result", `${LOADED} ts.sys;`, [SYS]],
+    ['a member read where it is loaded', `${LOADER} (await loadVendoredTypeScript()).sys;`, [SYS]],
+    ['the loader renamed', "import { loadVendoredTypeScript as load } from '../vendored-typescript.js'; (await load()).sys;", [SYS]],
+    ['the loader off its namespace', "import * as loader from '../vendored-typescript.js'; (await loader.loadVendoredTypeScript()).sys;", [SYS]],
+    ['the loader imported late', "const { sys } = await (await import('../vendored-typescript.js')).loadVendoredTypeScript(); export {};", [SYS]],
+    ['a destructuring of the import', `${VENDORED} const { sys: host, createSourceFile } = ts;`, [SYS]],
+    ["a destructuring of the loader's result", `${LOADER} const { sys } = await loadVendoredTypeScript();`, [SYS]],
+    ['an alias', `${LOADED} const other = ts; other.sys;`, [SYS]],
+    ['element access', `${LOADED} ts['sys'];`, [SYS]],
+    ['optional chaining and !', `${LOADED} ts!?.sys;`, [SYS]],
+    ['a promise of it kept', `${LOADER} const loading = loadVendoredTypeScript(); (await loading).sys;`, [SYS]],
+    ['what is built on sys', `${LOADED} ts.createProgram(a, b); ts.readConfigFile(a, b);`, ['package typescript#createProgram', 'package typescript#readConfigFile']],
+  ])('reports %s', (_form, body, expected) => {
+    expect(usesIn(body, RESOURCES_FILE)).toEqual(expected);
+  });
+
+  it.each([
+    ['a computed member', `${LOADED} ts[name];`],
+    ['a cast', `${LOADED} (ts as unknown as Host).sys;`],
+    ['the module handed on', `${LOADED} take(ts);`],
+    ['a promise of it', `${LOADER} loadVendoredTypeScript().then((ts) => ts.sys);`],
+    ['the loader handed on', `${LOADER} take(loadVendoredTypeScript);`],
+    ['the loader called through a member', `${LOADER} (await loadVendoredTypeScript.call(null)).sys;`],
+    ['the loader re-exported', "export { loadVendoredTypeScript } from '../vendored-typescript.js';"],
+    ['the loader module re-exported', "export * from '../vendored-typescript.js';"],
+  ])('reports the whole module for %s', (_form, body) => {
+    expect(usesIn(body, RESOURCES_FILE)).toEqual([WHOLE]);
+  });
+
+  it.each([
+    ['pure members', `${VENDORED} ts.createSourceFile(a, b, c); const { createSourceFile } = ts; ts['forEachChild'](a, b);`],
+    ["pure members of the loader's result", `${LOADED} ts.createSourceFile(a, b, c); const { SyntaxKind } = ts;`],
+    ['a named pure import', "import { createSourceFile } from '../vendor/typescript.cjs';"],
+    ['its types', "import type ts from '../vendor/typescript.cjs'; let a: typeof ts.sys;"],
+    ["the loader module's other exports", "import { vendoredTypeScriptVersion } from '../vendored-typescript.js'; take(vendoredTypeScriptVersion);"],
+    ['a local of that name', 'function loadVendoredTypeScript() {} (await loadVendoredTypeScript()).sys;'],
+  ])('is no use: %s', (_form, body) => {
+    expect(usesIn(body, RESOURCES_FILE)).toEqual([]);
+  });
+
+  it("another package's file of the same name is not it", () => {
+    expect(usesIn(`${VENDORED} ts.sys; ${LOADER} (await loadVendoredTypeScript()).sys;`, 'packages/planted/src/projection/a.ts')).toEqual([]);
+  });
+
+  it('lists no package for it: the file is VAT\'s own', () => {
+    expect([...scanSources(new Map([[RESOURCES_FILE, `${VENDORED} ${LOADED}`]])).specifiers]).toEqual([]);
+  });
+});
+
+describe('scanSources: the vendored TypeScript, by annotation', () => {
+  it.each([
+    ['a parameter', `${TS}function f(typescript: typeof ts) { typescript.sys; }`],
+    ['an arrow parameter', `${TS}const f = (typescript: typeof ts) => typescript.sys;`],
+    ['an optional parameter, by element access', `${TS}function f(typescript?: typeof ts) { typescript?.['sys']; }`],
+    ['a parameter destructured', `${TS}function f({ sys }: typeof ts) {}`],
+    ['a variable', `${TS}const a: typeof ts = make(); a.sys;`],
+    ['a let that may be undefined', `${TS}let a: typeof ts | undefined; a?.sys;`],
+    ['an inline import type', "function f(a: typeof import('../vendor/typescript.cjs')) { a.sys; }"],
+    ["the typescript package's type", "import type ts from 'typescript'; function f(a: typeof ts) { a.sys; }"],
+    ['an alias', `${TS}type Compiler = typeof ts; function f(a: Compiler) { a.sys; }`],
+    ['an imported alias', "import type { Compiler } from './types.js'; function f(a: Compiler) { a.sys; }"],
+    ['an alias through a barrel', "import type { Compiler } from './barrel.js'; function f(a: Compiler) { a.sys; }"],
+    ['Readonly and Partial', `${TS}function f(a: Readonly<Partial<typeof ts>>) { a.sys; }`],
+    ['an intersection', `${TS}function f(a: typeof ts & { readonly more: string }) { a.sys; }`],
+    ['a promise', `${TS}async function f(a: Promise<typeof ts>) { (await a).sys; }`],
+    ['an interface member', "import type { Input } from './types.js'; function f(input: Input) { input.typescript?.sys; }"],
+    ['an interface member under a new name', "import type { Input } from './types.js'; function f(input: Input) { const a = input.typescript; a.sys; }"],
+    ['a member or the loader', `${LOADED}import type { Input } from './types.js'; async function f(input: Input) { const a = input.typescript ?? await loadVendoredTypeScript(); a.sys; }`],
+    ['a type literal member', `${TS}function f(input: { ts: typeof ts }) { input.ts.sys; }`],
+    ['a public field', `${TS}class A { compiler: typeof ts; f() { this.compiler.sys; } }`],
+    ['a parameter property', `${TS}class A { constructor(private readonly compiler: typeof ts) {} f() { this.compiler.sys; } }`],
+    ['a cast to it', `${TS}const a = make() as unknown as typeof ts; a.sys;`],
+    ['what an annotated function returns', `${TS}function f(): typeof ts { return make(); } f().sys;`],
+    ['what an annotated async function returns', "import { again } from './helper.js'; (await again()).sys;"],
+    ['the shape of a row collector', `${TS}export class Rows {
+      readonly #typescript: typeof ts;
+      constructor(typescript: typeof ts) { this.#typescript = typescript; }
+      rows() { const typescript = this.#typescript; return typescript.sys.readFile('a'); }
+    }`],
+    ['the shape of the facade', `${TS}const NAMES = ['createSourceFile', 'sys'] as const;
+    export function facadeOver(typescript: typeof ts) {
+      const holder = typescript as typeof ts & Readonly<Record<string, unknown>>;
+      for (const name of NAMES) take(name, holder[name]);
+    }`],
+  ])('reports a read off %s', (_form, body) => {
+    expect(usesBeside(body)).toEqual([SYS]);
+  });
+
+  it.each([
+    ['a local function', `function f(name: string, typescript: typeof ts) {} f('a', loaded);`],
+    ['a local arrow', 'const f = (typescript: typeof ts) => typescript.version; f(loaded);'],
+    ['an imported function', "import { pure } from './helper.js'; pure(loaded);"],
+    ['a function through a barrel', "import { passed } from './barrel.js'; passed(loaded);"],
+    ['a function through a star', "import { pure } from './barrel.js'; pure(loaded);"],
+    ['a constructor', "import { Rows } from './helper.js'; new Rows(loaded, 'a');"],
+    ['a promise parameter', 'function f(a: Promise<typeof ts>) {} f(loadVendoredTypeScript());'],
+    ['a return', 'function f(): typeof ts { return loaded; }'],
+    ['an async return', 'async function f(): Promise<typeof ts> { return loaded; }'],
+    ['a returned promise', 'function f(): Promise<typeof ts> { return loadVendoredTypeScript(); }'],
+    ['a field', 'class A { a: typeof ts = loaded; f() { this.a = loaded; } }'],
+    ["another object's field", "import type { Input } from './types.js'; function f(input: Input) { input.typescript = loaded; }"],
+    ['a variable', 'const a: typeof ts = loaded; let b: typeof ts | undefined; b = loaded;'],
+    ['a cast that keeps it', 'const a = loaded as unknown as typeof ts & { more: string }; a.version;'],
+    ['a function whose result is dropped', 'function f(a: typeof ts): typeof ts { return a; } f(loaded);'],
+    ['a test for a member by name', 'if (typeof loaded[name] !== "function") throw make();'],
+    ['pure members by a listed name', "const NAMES = ['version', 'createSourceFile'] as const; for (const name of NAMES) take(loaded[name]);"],
+  ])('handing it to %s that says so is no use', (_form, body) => {
+    expect(usesBeside(`${LOADED}${body}`)).toEqual([]);
+  });
+
+  it.each([
+    ['an unknown parameter', "import { loose } from './helper.js'; loose(loaded);"],
+    ['an any parameter', 'function f(a: any) {} f(loaded);'],
+    ['an unannotated parameter', 'function f(a) {} f(loaded);'],
+    ['a structural parameter', 'function f(a: { readonly version: string }) {} f(loaded);'],
+    ['a generic parameter', 'function f<T>(a: T) {} f(loaded);'],
+    ['the wrong parameter', 'function f(a: typeof ts, b: string) {} f(make(), loaded);'],
+    ['a parameter after a spread', 'function f(a: string, b: typeof ts) {} f(...list, loaded);'],
+    ["a package's function", "import { parse } from 'yaml'; parse(loaded);"],
+    ['a function nobody declares here', 'structuredClone(loaded);'],
+    ['a method', 'class A { m(a: typeof ts) {} } new A().m(loaded);'],
+    ['a callback', 'loadVendoredTypeScript().then((a: typeof ts) => a.version);'],
+    ['a container', 'const all = [loaded]; const o = { loaded }; new Map().set("a", loaded);'],
+    ['an unannotated variable', 'let a; a = loaded;'],
+    ['an unknown variable', 'let a: unknown; a = loaded;'],
+    ['an unannotated field', 'class A { a = loaded; }'],
+    ['an unannotated return', 'function f() { return loaded; }'],
+    ['a method return', 'class A { m(): typeof ts { return loaded; } }'],
+    ['a cast to a structural type', 'const a = loaded as unknown as Record<string, unknown>;'],
+    ['a computed name', 'loaded[name];'],
+    ['the value of an assignment', 'let a: typeof ts; take(a = loaded);'],
+    ['a destructured field', "import type { Input } from './types.js'; function f({ typescript }: Input) {}"],
+    ['the rest of an object that has it', "import type { Input } from './types.js'; function f({ name, ...rest }: Input) {}"],
+  ])('reports the whole module lost to %s', (_form, body) => {
+    expect(usesBeside(`${LOADED}${body}`)).toEqual([WHOLE]);
+  });
+
+  it('a process held under the module type is still a use', () => {
+    expect(usesBeside(`${TS}const a: typeof ts = process;`)).toEqual(['value process']);
+  });
+
+  it('a type that only names something of the module is not the module', () => {
+    expect(usesBeside("import ts from 'typescript'; const kinds = ts.SyntaxKind; function f(a: typeof kinds) { take(a); }")).toEqual([]);
+    expect(usesBeside(`${TS}function f(a: ts.Node, b: typeof ts.version, c: { sys: string }) { a.sys; b.sys; c.sys; }`)).toEqual([]);
   });
 });
 

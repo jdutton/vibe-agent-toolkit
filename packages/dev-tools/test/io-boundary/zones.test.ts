@@ -159,6 +159,9 @@ describe('the reduce zones, over planted trees', () => {
       ['export const joiner = safePath;', 'joiner'],
       ['export const { join } = safePath;', 'join'],
       ['export const join = safePath.join;', 'join'],
+      ["export const join = safePath['join'];", 'join'],
+      ['export const join = safePath!.join;', 'join'],
+      ['export const joiner = safePath satisfies object;', 'joiner'],
       ["export { join } from 'node:path';", 'join'],
       ["import path from 'node:path';\nexport const { resolve } = path;", 'resolve'],
     ])('Z11 refuses one that another utils module passes on: %s', (line, name) => {

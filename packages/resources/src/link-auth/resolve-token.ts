@@ -25,14 +25,16 @@
  */
 
 import { parseEnvBoolean } from '@vibe-agent-toolkit/utils';
+import { envSnapshot, readEnv, readOperatorEnv } from '@vibe-agent-toolkit/utils/io';
 import { safeExecResult } from '@vibe-agent-toolkit/utils/process';
 
 export type TokenSource = { readonly env: string } | { readonly command: string | readonly string[] };
 
 export interface TokenResolutionDeps {
   /**
-   * Environment lookup map. Defaults to `process.env`. Injectable for tests so
-   * unit tests don't depend on ambient environment state.
+   * Environment lookup map, looked up by exact own name on every platform.
+   * Absent, the process's environment is read, where Windows finds a name in
+   * any casing. Injectable so a caller need not depend on ambient state.
    */
   readonly env: Record<string, string | undefined>;
 
@@ -46,9 +48,9 @@ export interface TokenResolutionDeps {
 
   /**
    * Whether `{ command: ... }` sources are allowed. Defaults to reading
-   * `VAT_LINKAUTH_ALLOW_COMMAND` from the resolved `env` map (not ambient
-   * `process.env`), so a caller supplying a curated `deps.env` can control the
-   * flag without touching real process state. Set to `false` (or set
+   * `VAT_LINKAUTH_ALLOW_COMMAND` from the injected `env` map when there is one
+   * (never the ambient environment beside it), so a caller supplying a curated
+   * `deps.env` can control the flag without touching real process state. Set to `false` (or set
    * `VAT_LINKAUTH_ALLOW_COMMAND` to any false spelling — `0`, `false`, `no`,
    * `off`) to skip all command sources and rely solely on env-var sources —
    * useful in locked-down CI or security reviews. An explicit value here always
@@ -88,7 +90,7 @@ export const defaultRunCommand: TokenResolutionDeps['runCommand'] = (argv) => {
   if (bin === undefined) return { success: false, stdout: '' };
   const result = safeExecResult(bin, [...args], {
     encoding: 'utf8',
-    env: scrubGitEnv(process.env),
+    env: scrubGitEnv(envSnapshot()),
     // The operator chose this argv; VAT neither composed it nor knows whether it
     // means a path or the ambient repository, so the usual "say which you mean"
     // refusal has nobody to ask. `git credential fill` and friends are ordinary
@@ -116,17 +118,42 @@ export function resolveToken(
   sources: readonly TokenSource[],
   deps?: Partial<TokenResolutionDeps>,
 ): string | undefined {
-  const env = deps?.env ?? process.env;
+  const env = tokenEnvOf(deps?.env);
   const runCommand = deps?.runCommand ?? defaultRunCommand;
-  const allowCommand =
-    deps?.allowCommand ?? readAllowCommandFlag(env['VAT_LINKAUTH_ALLOW_COMMAND']);
+  const allowCommand = deps?.allowCommand ?? readAllowCommandFlag(env.allowCommandFlag());
 
   for (const source of sources) {
     if (!allowCommand && 'command' in source) continue;
-    const value = tryResolveSource(source, env, runCommand);
+    const value = tryResolveSource(source, env.token, runCommand);
     if (value !== undefined && value.length > 0) return value;
   }
   return undefined;
+}
+
+/** Where a resolution reads its variables from. */
+interface TokenEnv {
+  /** The variable a token source names. */
+  readonly token: (name: string) => string | undefined;
+  /** The raw `VAT_LINKAUTH_ALLOW_COMMAND` value. */
+  readonly allowCommandFlag: () => string | undefined;
+}
+
+/**
+ * The injected map, or the process's environment when there is none. The process's is read name by
+ * name, never through a copy: a copy is a plain object and loses Windows' any-casing lookup.
+ */
+function tokenEnvOf(injected: TokenResolutionDeps['env'] | undefined): TokenEnv {
+  if (injected === undefined) {
+    return {
+      token: (name) => readOperatorEnv(name, 'linkAuthToken'),
+      allowCommandFlag: () => readEnv('VAT_LINKAUTH_ALLOW_COMMAND'),
+    };
+  }
+  return {
+    // An own property only: `__proto__` must not answer `Object.prototype`.
+    token: (name) => (Object.hasOwn(injected, name) ? injected[name] : undefined),
+    allowCommandFlag: () => injected['VAT_LINKAUTH_ALLOW_COMMAND'],
+  };
 }
 
 /**
@@ -152,15 +179,10 @@ function readAllowCommandFlag(raw: string | undefined): boolean {
 
 function tryResolveSource(
   source: TokenSource,
-  env: Record<string, string | undefined>,
+  readToken: TokenEnv['token'],
   runCommand: TokenResolutionDeps['runCommand'],
 ): string | undefined {
-  if ('env' in source) {
-    // Object.hasOwn defends against env names like "__proto__" returning
-    // Object.prototype via the prototype chain.
-    if (!Object.hasOwn(env, source.env)) return undefined;
-    return env[source.env];
-  }
+  if ('env' in source) return readToken(source.env);
 
   const argv = toArgv(source.command);
   if (argv.length === 0) return undefined;

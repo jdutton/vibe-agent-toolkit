@@ -1,9 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { describe, expect, it, vi } from 'vitest';
 
 import { expandMacro, UnknownMacroError } from '../../src/link-auth/expand-macro.js';
 
 const BEARER_TOKEN_TEMPLATE = 'Bearer ${token}';
 const GITHUB_ACCEPT = 'application/vnd.github+json';
+
+describe('expandMacro reads macros.yaml', () => {
+  it('on first use, once, as a file of VAT\'s own install', async () => {
+    vi.resetModules();
+    // One module graph for the counters and the module under test.
+    const [{ withPlaceKindSnapshot }, counting] = await Promise.all([import('@vibe-agent-toolkit/utils/io'), import('../helpers/counters-moved.js')]);
+    const moved = await withPlaceKindSnapshot(safePath.resolve('no-such-project-root'), async () => {
+      let fresh: { expandMacro: typeof expandMacro } | undefined;
+      const onImport = await counting.ioMovedBy(async () => { fresh = await import('../../src/link-auth/expand-macro.js'); });
+      return { onImport, onUse: await counting.ioMovedBy(() => [fresh?.expandMacro('github'), fresh?.expandMacro('sharepoint')]) };
+    });
+    expect(moved.onImport).toMatchObject({ 'io.fs.reads': 0 });
+    expect(moved.onUse).toMatchObject({ 'io.fs.reads': 1, 'io.place.vatInstall': 1, 'io.place.unintended': 0, 'io.place.purposeMismatch': 0 });
+  });
+});
 
 describe('expandMacro — shipped macros from macros.yaml', () => {
   describe('github', () => {

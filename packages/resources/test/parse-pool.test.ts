@@ -267,12 +267,19 @@ const cacheRoots: string[] = [];
  *
  * @returns A cache over a fresh root, and a pool that writes into the same one
  */
-async function cacheBackedPool(): Promise<{ cache: ParseCache; pool: ParsePool }> {
+async function cacheBackedPool(): Promise<{ cache: ParseCache; pool: ParsePool; root: string }> {
   const root = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-cache-'));
   cacheRoots.push(root);
   const pool = createParsePool({ size: 1, cacheDir: root });
   openPools.push(pool);
-  return { cache: new ParseCache({ cacheDir: root, enabled: true }), pool };
+  return { cache: new ParseCache({ cacheDir: root, enabled: true }), pool, root };
+}
+
+/** The size of the one entry `root` holds for `key`; fails when it holds none, or several. */
+async function entryBytes(root: string, key: string): Promise<number> {
+  const entries = (await fs.readdir(root, { recursive: true })).filter((path) => path.includes(key));
+  expect(entries, 'one entry, and no temp file left').toHaveLength(1);
+  return (await fs.stat(safePath.join(root, entries[0] ?? ''))).size;
 }
 
 /**
@@ -616,7 +623,7 @@ describe('a parse thread hands back its io', () => {
     onTestFinished(() => {
       __resetWorkCountersForTest();
     });
-    const { pool } = await cacheBackedPool();
+    const { pool, root } = await cacheBackedPool();
     const [fixture] = FIXTURES;
     if (fixture === undefined) throw new Error('no fixture');
     // The thread starts, and the pool resolves its entry, on this first job: neither is the write.
@@ -627,15 +634,13 @@ describe('a parse thread hands back its io', () => {
 
     expect(sent).toBeNull();
     const after = readWorkCounters();
-    // The entry's write: a temp file written, then renamed into place by `renameFileAtomic`, the one
-    // counted step. The temp file is written by a raw `node:fs` `writeFile` in `parse-cache.ts`,
-    // which counts nothing until resources moves onto the io primitives; that day the write counts
-    // here (one write, the entry's bytes) and this reds to be given its numbers.
+    // The entry's write, both steps counted: a temp file written, then renamed into place.
     expect(after['io.fs.rename'] - before['io.fs.rename'], 'the entry renamed into the cache').toBe(1);
-    expect(after['io.fs.writes'] - before['io.fs.writes'], 'the temp file\'s write, uncounted (raw node:fs)').toBe(0);
-    expect(after['io.fs.writtenBytes'] - before['io.fs.writtenBytes'], 'its bytes, uncounted').toBe(0);
-    const renames = __workerIoTimedForTest().filter(({ op }) => op === 'io.fs.rename');
-    expect(renames, 'the rename, timed by the thread that waited for it').toEqual([expect.objectContaining({ mode: 'async', calls: 1 })]);
+    expect(after['io.fs.writes'] - before['io.fs.writes'], 'the temp file\'s one write').toBe(1);
+    expect(after['io.fs.writtenBytes'] - before['io.fs.writtenBytes'], 'the bytes the cache now holds').toBe(await entryBytes(root, keyedFor(fixture).key));
+    const timed = __workerIoTimedForTest().filter(({ op }) => op === 'io.fs.rename' || op === 'io.fs.writes');
+    expect(timed, 'both, timed by the thread that waited for them').toHaveLength(2);
+    for (const step of timed) expect(step).toMatchObject({ mode: 'async', calls: 1 });
   });
 });
 

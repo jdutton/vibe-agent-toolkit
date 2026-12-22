@@ -42,7 +42,7 @@ vi.mock('../../src/commands/resources/check-supervisor.js', async (importOrigina
     return Promise.resolve({ outcome: 'completed', document: { text: JSON.stringify(report), report } });
   }),
   withProgressLog: vi.fn(async <T>(_verb: SupervisorModule.SupervisedVerb, work: (log: SupervisorModule.ProgressLog) => Promise<T>) => ({
-    value: await work({ path: PROGRESS_LOG, guard: { watch: () => undefined, adoptFd: () => () => undefined } }),
+    value: await work({ path: PROGRESS_LOG, guard: { watch: () => undefined, holdOutput: () => undefined } }),
     leftover: undefined,
   })),
 }));

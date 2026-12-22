@@ -1,5 +1,5 @@
 /**
- * The I/O boundary at run time: four real commands of the built CLI, over trees planted here, run
+ * The I/O boundary at run time: five real commands of the built CLI, over trees planted here, run
  * under the lab's io counter (`lab/dist/facets/io/counter.cjs`), and what Node saw is held against
  * what the source says.
  *
@@ -18,7 +18,8 @@
  *   and are not compared.
  *
  * No command here reaches {@link NOT_EXERCISED}, nor the primitives `opendirNamesSync`, `rmSync`,
- * `rmdir`, `unlink`, `mkdtemp`, `symlinkSync`, `spawnSync` and `zipOfLocalFolder`.
+ * `rmdir`, `unlink`, `unlinkSync`, `symlinkSync`, `spawnSync`, `openChildOutput` and
+ * `zipOfLocalFolder`.
  *
  * Worker threads: the counter loads in them and writes a dump per thread, but only for a thread that
  * closes itself; a parked or terminated one writes none. So `skills build` runs with one parse
@@ -55,10 +56,11 @@ const VALIDATE = 'resources validate, over planted documents';
 const AUDIT = 'audit, over the hostile tree';
 const BUILD = 'skills build, over an earlier output';
 const INSTALL = 'claude plugin install, into a temp home';
-const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL] as const;
+const SUPERVISE = 'validate, supervising its checks in a child';
+const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE] as const;
 type Name = (typeof NAMES)[number];
 
-/** Operations none of the four performs: `existsSync` answers only a missing asset reference. */
+/** Operations none of the five performs: `existsSync` answers only a missing asset reference. */
 const NOT_EXERCISED = ['io.fs.access'];
 /** Performed only where the fixtures can hold a link, which Windows refuses an account without the privilege. */
 const NEED_A_LINK = new Set(['io.fs.readlink', 'io.fs.symlink']);
@@ -90,7 +92,7 @@ const runs = new Map<Name, Run>();
 
 /** Plant what the commands read under `base`. */
 function plantCommands(base: string): Readonly<Record<Name, Command>> {
-  const [docs, hostileBase, skills, plugin] = ['documents', 'hostile', 'skills', 'package'].map((name) => safePath.join(base, name)) as [string, string, string, string];
+  const [docs, hostileBase, skills, plugin, checked] = ['documents', 'hostile', 'skills', 'package', 'checked'].map((name) => safePath.join(base, name)) as [string, string, string, string, string];
   mkdirSyncReal(hostileBase);
   hostile = buildHostileTree(hostileBase);
   plantFiles(hostile.root, { 'skills/plain/SKILL.md': '---\nname: plain\ndescription: A planted skill the audit has to read\n---\n\n# Plain\n' });
@@ -107,6 +109,21 @@ function plantCommands(base: string): Readonly<Record<Name, Command>> {
   plantFiles(skills, { '.gitignore': 'dist/\n', 'dist/skills/test-skill-1/SKILL.md': '# An earlier build\n' });
   runGitOrThrow(['init', '-q'], { cwd: skills });
   runGitOrThrow(['add', '-A'], { cwd: skills });
+
+  plantFiles(checked, {
+    'vibe-agent-toolkit.config.yaml': [
+      'resources:',
+      '  checks:',
+      '    mdrows:',
+      '      description: Every markdown file, so the check has findings to report.',
+      `      sql: SELECT path FROM resource_realizations WHERE ext = '.md'`,
+      '',
+    ].join('\n'),
+    'docs/a.md': '# Alpha\n',
+    'docs/b.md': '# Bravo\n',
+  });
+  runGitOrThrow(['init', '-q'], { cwd: checked });
+  runGitOrThrow(['add', '-A'], { cwd: checked });
 
   const published = 'dist/.claude/plugins/marketplaces/market/plugins/plugin';
   plantFiles(plugin, {
@@ -127,6 +144,7 @@ function plantCommands(base: string): Readonly<Record<Name, Command>> {
       env: { VAT_PARSE_TRANSPORT: 'cache', VAT_PARSE_POOL_MIN_MISSES: '1', VAT_PARSE_POOL_SIZE: '1', VAT_PARSE_TIMING: safePath.join(base, 'parse-timing') },
     },
     [INSTALL]: { args: ['claude', 'plugin', 'install', plugin], cwd: base, exits: [0], env: {} },
+    [SUPERVISE]: { args: ['validate'], cwd: checked, exits: [1], env: {} },
   };
 }
 
@@ -248,6 +266,10 @@ describe('the I/O boundary at run time', () => {
     const registry = readFileSync(safePath.join(runOf(INSTALL).home, '.claude/plugins/installed_plugins.json'), 'utf-8');
 
     expect(registry).toContain('plugin@market');
+  });
+
+  it('the supervised validate ran its check in the child: the finding came back', () => {
+    expect(runOf(SUPERVISE).stderr).toContain('[CUSTOM:mdrows]');
   });
 
   it('together they perform every operation but the ones named here', () => {

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { recogniseVatCacheRoot, vatCacheRoot, normalizedTmpdir, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { CACHE_ENV, normalizedTmpdir, outside, recogniseVatCacheRoot, VAT_CACHE_DIR_ENV, vatCacheRoot, withPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +21,8 @@ import {
   vatCacheNamespaceRoot,
 } from '../src/parse-cache.js';
 import { parseContentCached } from '../src/parse-dispatcher.js';
+
+import { ioMovedBy } from './helpers/counters-moved.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures — external constants, never derived from the code under test.
@@ -901,6 +903,19 @@ describe('ParseCache fail-soft writes', () => {
 describe('ParseCache enable toggle', () => {
   const suite = setupParseCacheTestSuite();
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('reads the process environment per construction when none is injected, and an injected one wins', () => {
+    const cacheDir = suite.dir();
+    vi.stubEnv(CACHE_ENV, '0');
+    expect(new ParseCache({ cacheDir }).enabled).toBe(false);
+    expect(new ParseCache({ cacheDir, env: {} }).enabled).toBe(true);
+    vi.stubEnv(CACHE_ENV, '1');
+    expect(new ParseCache({ cacheDir }).enabled).toBe(true);
+  });
+
   it('is enabled by default', () => {
     expect(suite.makeCache().enabled).toBe(true);
   });
@@ -955,6 +970,129 @@ describe('ParseCache enable toggle', () => {
   });
 });
 
+/**
+ * The io operations `work` counted (byte counts left out), with a project directory beside the cache
+ * as the root: an operation on the cache that states no purpose is then unintended, as it is in a
+ * run over a project.
+ *
+ * @param scratch - The test's directory, which holds the project and the cache
+ * @param work - The cache calls to measure
+ * @returns The counters that moved, with how much
+ */
+async function cacheIoOf(scratch: string, work: () => Promise<unknown>): Promise<Record<string, number>> {
+  const project = safePath.join(scratch, 'project');
+  await fs.mkdir(project, { recursive: true });
+  return withPlaceKindSnapshot(project, async () => {
+    // Counting resolves VAT's state roots once per process, and counts that; have it done first.
+    await outside.lstat('vatState', scratch);
+    const moved = await ioMovedBy(work);
+    return Object.fromEntries(Object.entries(moved).filter(([name, count]) => count !== 0 && !name.endsWith('Bytes')));
+  });
+}
+
+/** A cache beside the measured project ({@link cacheIoOf}), and one document for it. */
+function cacheAndDocument(suite: ParseCacheTestSuite): { cache: ParseCache; keyed: KeyedContent; shardDir: string } {
+  const cacheDir = safePath.join(suite.dir(), 'cache');
+  const keyed = keyedFromText(SIMPLE_DOC);
+  return { cache: suite.makeCache({ cacheDir }), keyed, shardDir: safePath.join(cacheDir, contentKeyParts(keyed.key).hex.slice(-SHARD_LENGTH)) };
+}
+
+describe('ParseCache io states its purpose', () => {
+  const suite = setupParseCacheTestSuite();
+  // The shard's owner and mode are looked at on POSIX only.
+  const shardLooks = isWindows ? {} : { 'io.fs.lstat': 1 };
+  const shardLookCount = isWindows ? 0 : 1;
+  const ONE_READ = { 'io.fs.reads': 1, 'io.place.vatState': 1 };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('counts a cold write at vatState, none of it unintended', async () => {
+    const { cache, keyed } = cacheAndDocument(suite);
+
+    const io = await cacheIoOf(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
+
+    expect(cache.stats.writeFailures).toBe(0);
+    expect(io).toEqual({ ...shardLooks, 'io.fs.mkdir': 1, 'io.fs.writes': 1, 'io.fs.rename': 1, 'io.place.vatState': shardLookCount + 3 });
+  });
+
+  it('counts a warm hit as one read at vatState', async () => {
+    const { cache, keyed } = cacheAndDocument(suite);
+    await cache.set(keyed, freshParse(keyed));
+
+    const io = await cacheIoOf(suite.dir(), () => cache.get(keyed));
+
+    expect(cache.stats.hits).toBe(1);
+    expect(io).toEqual(ONE_READ);
+  });
+
+  it('counts a miss as one read at vatState', async () => {
+    const { cache, keyed } = cacheAndDocument(suite);
+
+    const io = await cacheIoOf(suite.dir(), () => cache.get(keyed));
+
+    expect(cache.stats.misses).toBe(1);
+    expect(io).toEqual(ONE_READ);
+  });
+
+  it('counts a failed rename once, and sweeps the temp file at vatState', async () => {
+    const { cache, keyed, shardDir } = cacheAndDocument(suite);
+    // ENOSPC is no contention, so no platform tries it again.
+    const refusal = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(refusal);
+
+    const io = await cacheIoOf(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
+
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(cache.stats.writeFailures).toBe(1);
+    expect(await fs.readdir(shardDir)).toEqual([]);
+    expect(io).toEqual({ ...shardLooks, 'io.fs.mkdir': 1, 'io.fs.writes': 1, 'io.fs.rename': 1, 'io.fs.remove': 1, 'io.place.vatState': shardLookCount + 4 });
+  });
+
+  it('counts one failure when the sweep of the temp file is refused too', async () => {
+    const { cache, keyed } = cacheAndDocument(suite);
+    const refusal = Object.assign(new Error('EROFS: read-only file system'), { code: 'EROFS' });
+    vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal);
+    const sweep = vi.spyOn(fs, 'rm').mockRejectedValueOnce(refusal);
+
+    expect(await cache.set(keyed, freshParse(keyed))).toBe(false);
+
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(cache.stats.writeFailures).toBe(1);
+  });
+
+  it('writes under a temp name of the key, the process, the thread and a counter, beside the entry', async () => {
+    const { cache, keyed, shardDir } = cacheAndDocument(suite);
+    const rename = vi.spyOn(fs, 'rename');
+
+    await cache.set(keyed, freshParse(keyed));
+    await cache.set(keyed, freshParse(keyed));
+
+    const temps = rename.mock.calls.map(([from]) => String(from));
+    const stem = `${shardDir}/${keyed.key}.${String(process.pid)}.`;
+    expect(temps).toHaveLength(2);
+    expect(new Set(temps).size).toBe(2);
+    for (const temp of temps) {
+      expect(temp.startsWith(stem)).toBe(true);
+      expect(temp.slice(stem.length)).toMatch(/^\d+\.\d+\.tmp$/u);
+    }
+  });
+
+  it('on win32 tries a contended rename again, each try at vatState, and asks no shard for its owner', async () => {
+    const { cache, keyed } = cacheAndDocument(suite);
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const contention = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(contention);
+
+    const io = await cacheIoOf(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
+
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(cache.stats.writeFailures).toBe(0);
+    expect(io).toEqual({ 'io.fs.mkdir': 1, 'io.fs.writes': 1, 'io.fs.rename': 2, 'io.place.vatState': 4 });
+  });
+});
+
 describe('ParseCache maintenance', () => {
   const suite = setupParseCacheTestSuite();
 
@@ -966,37 +1104,6 @@ describe('ParseCache maintenance', () => {
     const stats = await fs.stat(safePath.join(cacheDir, contentKeyParts(keyed.key).hex.slice(-SHARD_LENGTH)));
 
     expect(stats.mode & PERMISSION_BITS).toBe(MODE_RW_OWNER);
-  });
-
-  it('clear() removes every entry', async () => {
-    const keyed = keyedFromText(SIMPLE_DOC);
-    const cache = suite.makeCache();
-    await cache.set(keyed, freshParse(keyed));
-
-    await cache.clear();
-
-    expect(await cache.get(keyed)).toBeNull();
-    expect(await exists(suite.dir())).toBe(false);
-  });
-
-  it('clear() on a tree that is already gone is not a failure', async () => {
-    await removeScratchDir(suite.dir());
-
-    await expect(suite.makeCache().clear()).resolves.toBeUndefined();
-  });
-
-  it('clear() throws when the tree cannot be removed, rather than reporting nothing', async () => {
-    // An operator who asked for the space back is told why they did not get
-    // it. Injected rather than chmod'ed: a refusal on `rm -r` needs a mode on
-    // the PARENT, which is the shared tmpdir.
-    // Refused twice: the removal retries once the owner's modes are granted.
-    const refusal = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-    const rm = vi.spyOn(fs, 'rm').mockRejectedValueOnce(refusal).mockRejectedValueOnce(refusal);
-    try {
-      await expect(suite.makeCache().clear()).rejects.toMatchObject({ code: 'FS_FAULT', side: 'destination', errno: 'EACCES' });
-    } finally {
-      rm.mockRestore();
-    }
   });
 });
 

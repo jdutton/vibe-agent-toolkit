@@ -58,10 +58,8 @@
  * `docs/contributing/no-version-constants.md`).
  */
 
-import { readFileSync } from 'node:fs';
-
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { vatCacheRoot, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
+import { outside, vatCacheRoot, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
 /** Resolved once: the version does not change mid-process. */
 let cached: string | undefined;
@@ -92,7 +90,7 @@ function readOwnManifest(moduleDir: string): Readonly<Record<string, unknown>> |
       // VAT's OWN published manifest, not corpus content: npm writes it, this
       // repo commits it, and its encoding is not an adopter's choice.
       // eslint-disable-next-line local/no-raw-text-decode -- path derived from this module's own location; own manifest, so the encoding is not discovered
-      const parsed: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      const parsed: unknown = JSON.parse(outside.readFileSync('vatAsset', manifestPath).toString('utf8'));
       if (typeof parsed === 'object' && parsed !== null) {
         const version = (parsed as { version?: unknown }).version;
         if (typeof version === 'string' && version !== '') return parsed as Record<string, unknown>;

@@ -127,8 +127,7 @@ function literalArgument(node: ts.CallExpression): string | undefined {
 
 /**
  * The specifier a CommonJS load evaluates, or undefined: `createRequire(…)('x')`
- * on the spot (how a module reaches a library with no `exports` map,
- * `jsonc-parser`), or `<name>('x')` for a {@link requireNames} name.
+ * on the spot, or `<name>('x')` for a {@link requireNames} name.
  *
  * `require.resolve('x')` is NOT a load: it finds the file and evaluates nothing,
  * so its callee — a property access, not one of the names — never matches.
@@ -230,9 +229,9 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resources/src/projection/claude-memory.ts':
     'Claude Code\'s memory-file reader (`marked` lexer and its `gB` frontmatter split), the harness facts lane the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/data-extractor.ts':
-    'the `data` instance\'s extractor (`jsonc-parser`, by `createRequire`, the YAML variant\'s `data-yaml` and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
+    'the `data` instance\'s extractor (`jsonc-parser`, the YAML variant\'s `data-yaml` and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/data-ini.ts':
-    'the `.npmrc` variant\'s extractor (npm\'s `ini`, by `createRequire`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
+    'the `.npmrc` variant\'s extractor (npm\'s `ini`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/vendored-typescript.ts':
     'the one loader of the vendored TypeScript (`vendor/typescript.cjs`), deferred inside its load function; the only importer of that file, and imported by the two worker jobs that run TypeScript (the tsconfig parse and the ts extractor) by the resolve step, its one main-thread importer, by the TypeScript facade (for its refusal of a missing member), and by the tsconfig step (for `vendoredTypeScriptVersion`, which loads nothing), alone.',
   'packages/resources/src/projection/tsconfig-parse.ts':

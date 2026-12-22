@@ -59,10 +59,8 @@
  * the file's start (the decode strips it); one anywhere else is a parse error.
  */
 
-import { createRequire } from 'node:module';
-
 import { appendAll } from '@vibe-agent-toolkit/utils';
-import type * as JsoncParser from 'jsonc-parser';
+import jsonc from 'jsonc-parser';
 
 import { factsOutputBreach, type OutputLimitName, type ParseLimits } from '../parse-limits.js';
 import type {
@@ -88,13 +86,6 @@ import {
 import { extractYamlRows } from './data-yaml.js';
 import { keptYarnrcRows } from './data-yarnrc.js';
 import { lineStarts, positionOf } from './line-index.js';
-
-/**
- * `jsonc-parser`, loaded by a literal `createRequire`: its `main` is a UMD
- * bundle and it has no `exports` map, so an ESM `import` of it does not resolve
- * its named exports. The version is pinned in `package.json` and by a test.
- */
-const jsonc = createRequire(import.meta.url)('jsonc-parser') as typeof JsoncParser;
 
 /** A row of the instance's tables minus the pair the data stage adds: the extractor never sees the content key. */
 type WithoutPair<Row> = Omit<Row, 'blob' | 'variant'>;
@@ -169,7 +160,7 @@ const DOC = 0;
 type JsonVariant = 'json' | 'jsonc';
 
 /** Parse options per JSON variant: strict JSON refuses comments and trailing commas. */
-const PARSE_OPTIONS: Readonly<Record<JsonVariant, JsoncParser.ParseOptions>> = {
+const PARSE_OPTIONS: Readonly<Record<JsonVariant, jsonc.ParseOptions>> = {
   json: { disallowComments: true, allowTrailingComma: false, allowEmptyContent: false },
   jsonc: { disallowComments: false, allowTrailingComma: true, allowEmptyContent: false },
 };
@@ -226,7 +217,7 @@ function jsonDocument(
   if (gate.outcome !== 'depth') return gate;
   const { depth } = gate;
 
-  const errors: JsoncParser.ParseError[] = [];
+  const errors: jsonc.ParseError[] = [];
   const root = jsonc.parseTree(text, errors, PARSE_OPTIONS[variant]);
   const [first] = errors;
   if (first !== undefined || root === undefined) {
@@ -372,18 +363,18 @@ function depthGate(text: string, limits: Pick<ParseLimits, OutputLimitName>, pla
 
 /** A closer the structure scan refused: the error the parse would name, and where the closer is. */
 interface StructureError {
-  readonly error: JsoncParser.ParseErrorCode;
+  readonly error: jsonc.ParseErrorCode;
   readonly offset: number;
 }
 
 /** Each closer token, by the opener it closes. */
-const CLOSER_OF: ReadonlyMap<JsoncParser.SyntaxKind, JsoncParser.SyntaxKind> = new Map([
+const CLOSER_OF: ReadonlyMap<jsonc.SyntaxKind, jsonc.SyntaxKind> = new Map([
   [jsonc.SyntaxKind.OpenBraceToken, jsonc.SyntaxKind.CloseBraceToken],
   [jsonc.SyntaxKind.OpenBracketToken, jsonc.SyntaxKind.CloseBracketToken],
 ]);
 
 /** The error a parse names when the innermost open container is not closed by what closes it. */
-const UNCLOSED: ReadonlyMap<JsoncParser.SyntaxKind, JsoncParser.ParseErrorCode> = new Map([
+const UNCLOSED: ReadonlyMap<jsonc.SyntaxKind, jsonc.ParseErrorCode> = new Map([
   [jsonc.SyntaxKind.CloseBraceToken, jsonc.ParseErrorCode.CloseBraceExpected],
   [jsonc.SyntaxKind.CloseBracketToken, jsonc.ParseErrorCode.CloseBracketExpected],
 ]);
@@ -401,7 +392,7 @@ const UNCLOSED: ReadonlyMap<JsoncParser.SyntaxKind, JsoncParser.ParseErrorCode> 
  */
 function scanStructure(text: string): number | StructureError {
   const scanner = jsonc.createScanner(text, true);
-  const expected: JsoncParser.SyntaxKind[] = [];
+  const expected: jsonc.SyntaxKind[] = [];
   let deepest = 0;
   let scanned = 0;
   for (let kind = scanner.scan(); kind !== jsonc.SyntaxKind.EOF; kind = scanner.scan(), scanned += 1) {
@@ -413,7 +404,7 @@ function scanStructure(text: string): number | StructureError {
       const innermost = expected.pop();
       if (innermost === kind) continue;
       const offset = scanner.getTokenOffset();
-      if (innermost !== undefined) return { error: UNCLOSED.get(innermost) as JsoncParser.ParseErrorCode, offset };
+      if (innermost !== undefined) return { error: UNCLOSED.get(innermost) as jsonc.ParseErrorCode, offset };
       const error = scanned === 0 ? jsonc.ParseErrorCode.ValueExpected : jsonc.ParseErrorCode.EndOfFileExpected;
       return { error, offset };
     }
@@ -427,14 +418,14 @@ function scanStructure(text: string): number | StructureError {
  * @param placement - Where the text sits in its file
  * @returns The `DATA_PARSE_ERROR` message: the error's code name and where it is
  */
-function parseErrorDefect(error: JsoncParser.ParseError | undefined, length: number, placement: TextPlacement): PlacedDefect<'DATA_PARSE_ERROR'> {
+function parseErrorDefect(error: jsonc.ParseError | undefined, length: number, placement: TextPlacement): PlacedDefect<'DATA_PARSE_ERROR'> {
   const name = error === undefined ? 'ValueExpected' : jsonc.printParseErrorCode(error.error);
   return placedDefect('DATA_PARSE_ERROR', name, placement.base + (error?.offset ?? length), placement.starts);
 }
 
 /** A value node waiting to be numbered, with what its parent decided about it. */
 interface PendingNode {
-  readonly node: JsoncParser.Node;
+  readonly node: jsonc.Node;
   readonly parent: number | null;
   readonly pointer: string;
   readonly key: string | null;
@@ -472,7 +463,7 @@ function loneSurrogateIn(pending: PendingNode): LoneSurrogate | undefined {
  * @returns The node and condition rows, or the first lone surrogate (its offset in the text)
  */
 function walk(
-  root: JsoncParser.Node,
+  root: jsonc.Node,
   text: string,
   placement: TextPlacement,
 ): { nodes: ExtractedDataNode[]; conditions: ExtractedDataCondition[] } | { lone: LoneSurrogate } {
@@ -530,7 +521,7 @@ function nodeRow(pending: PendingNode, ordinal: number, text: string, placement:
  * @returns Its scalar value: the number its lexeme reads as (`-0` as `0`), the
  *   string or boolean; null for null, an object or an array
  */
-function scalarValue(node: JsoncParser.Node, lexeme: string | null): string | number | boolean | null {
+function scalarValue(node: jsonc.Node, lexeme: string | null): string | number | boolean | null {
   if (lexeme !== null) {
     const number = Number(lexeme);
     return number === 0 ? 0 : number;
@@ -572,7 +563,7 @@ function childrenOf(pending: PendingNode, ordinal: number): PendingNode[] {
     const { shadowed, repeat } = order[index] as (typeof order)[number];
     return {
       ...below,
-      node: property.children?.[1] as JsoncParser.Node,
+      node: property.children?.[1] as jsonc.Node,
       pointer: `${pending.pointer}/${encodeJsonPointerSegment(key)}`,
       key,
       idx: null,
