@@ -349,10 +349,11 @@ function expectHeldStderrWork(delta: (name: WorkCounter) => number, overlapped: 
 
 /**
  * The work invariant: the parent counted the same work in both modes, but for the gate's own
- * reads, which only an overlapped run that judged its members makes, and the io differences
- * {@link POLL_COUNTERS} and what follows it name, each held to its own cause. A gate whose reads leaked into any other counter (a store read, a
- * decode, a process of its own) fails here; so does a spawn, another place or an
- * intent the modes count differently. A stray stat of the gate's own is caught only when it
+ * reads, which only an overlapped run that judged its members makes, and three io differences, each
+ * held to its own cause: the debug-facts dump's bytes ({@link DUMP_BYTES}), the watchdog's polls
+ * ({@link POLL_COUNTERS}) and the held `stderr.log` ({@link HELD_STDERR_COUNTERS}). A gate whose
+ * reads leaked into any other counter (a store read, a decode, a process of its own) fails here; so
+ * does a spawn, another place or an intent the modes count differently. A stray stat of the gate's own is caught only when it
  * pushes the stat difference past what the runs' lengths allow the watchdog: within that bound it
  * cannot be told from a poll.
  *

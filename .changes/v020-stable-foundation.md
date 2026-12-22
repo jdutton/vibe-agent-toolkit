@@ -928,9 +928,6 @@
     and `RunHarnessResult` carries `leftovers` beside the run.
   - The `onSignal` callback `installSignalCleanup()` takes is async; the process exits once it
     settles, so an interrupted `vat skill test run` finishes removing what it made.
-- **The resource parse cache's `clear()` moves the cache off its path whole, then deletes it**: a
-  deletion the OS stops throws a classified `FS_FAULT` naming the moved-aside tree, not the raw
-  errno.
 
 - **`vat claude plugin install` refuses a marketplace directory VAT did not install from the same
   package** (`USAGE_INVALID`, exit 2, nothing changed). What stands at

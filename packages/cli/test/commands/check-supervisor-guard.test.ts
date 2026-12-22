@@ -489,7 +489,7 @@ describe('what a supervision counts and closes', () => {
     const opened = vi.spyOn(nodeFs, 'openSync').mockReturnValueOnce(101).mockReturnValueOnce(102);
     const closed = vi.spyOn(nodeFs, 'closeSync').mockImplementation(() => undefined);
     const sink = openOverlapSink('/minted/progress.jsonl');
-    expect(opened.mock.calls).toStrictEqual([['/minted/stderr.log', 'w', 0o600], ['/minted/stderr.log', 'r', undefined]]);
+    expect(opened.mock.calls).toStrictEqual([['/minted/stderr.log', 'wx', 0o600], ['/minted/stderr.log', 'r', undefined]]);
     const installed = __internal.guardSupervision();
     const takeDown = process.listeners('exit').at(-1);
     installed.holdOutput(sink);

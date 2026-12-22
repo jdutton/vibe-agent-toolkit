@@ -6,6 +6,7 @@
  */
 
 import { WORK_COUNTER_NAMES, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { countersMoved } from '@vibe-agent-toolkit/utils/testing';
 
 import { keyContent, type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps, type OutputLimitName, type ParseLimits } from '../../src/parse-limits.js';
@@ -26,11 +27,8 @@ import { extractTsRows } from '../../src/projection/ts-extractor.js';
 import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput } from '../../src/projection/tsconfig-parse.js';
 import type { ContentState } from '../../src/schemas/projection-resources.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
-import type ts from '../../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS, type StoreBudgets } from '../fake-fact-store.js';
-
-import { countersMoved } from './counters-moved.js';
 
 /** The stage's inputs, as `runDataStage` takes them. */
 type DataStageInput = Parameters<typeof runDataStage>[0];
@@ -220,7 +218,7 @@ export async function countersMovedBy(work: () => Promise<unknown>): Promise<Rec
  * @param jobs - Receives each job, in order
  * @returns The step's `parse`
  */
-export function inProcessTsconfigParse(typescript: typeof ts, jobs: TsconfigJobInput[] = []): (job: TsconfigJobInput) => Promise<TsconfigJobAnswer> {
+export function inProcessTsconfigParse(typescript: VendoredTypeScript, jobs: TsconfigJobInput[] = []): (job: TsconfigJobInput) => Promise<TsconfigJobAnswer> {
   const facade = tsFacadeOver(typescript);
   return (job) => {
     jobs.push(job);

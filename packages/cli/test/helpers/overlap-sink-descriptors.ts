@@ -14,7 +14,7 @@ export interface SinkDescriptors {
 }
 
 /** Every descriptor `opened` answered for a `stderr.log` opened with `flags`, in order. */
-function sinkOpens(opened: MockInstance<typeof nodeFs.openSync>, flags: 'w' | 'r'): number[] {
+function sinkOpens(opened: MockInstance<typeof nodeFs.openSync>, flags: 'wx' | 'r'): number[] {
   return opened.mock.results.flatMap(({ type, value }, index) => {
     const [path, asked] = opened.mock.calls[index] ?? [];
     return type === 'return' && String(path).endsWith('stderr.log') && asked === flags ? [value as number] : [];
@@ -27,7 +27,7 @@ function sinkOpens(opened: MockInstance<typeof nodeFs.openSync>, flags: 'w' | 'r
  * @throws When the spy saw no open, or more than one sink: the caller would then prove nothing
  */
 export function sinkDescriptorsOf(opened: MockInstance<typeof nodeFs.openSync>): SinkDescriptors {
-  const [writeEnd, ...otherWrites] = sinkOpens(opened, 'w');
+  const [writeEnd, ...otherWrites] = sinkOpens(opened, 'wx');
   const [readEnd, ...otherReads] = sinkOpens(opened, 'r');
   if (writeEnd === undefined || readEnd === undefined || otherWrites.length + otherReads.length > 0) {
     throw new Error('expected the openSync spy to have seen exactly one stderr.log opened twice');

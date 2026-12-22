@@ -10,6 +10,7 @@ import nodeFs from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { openChildOutput, spawn } from '../../src/io/process/primitives.js';
 import { safePath } from '../../src/path-core.js';
 import { registerScratchTmpdir } from '../../src/testing/temp-dir.js';
@@ -74,6 +75,22 @@ describe('openChildOutput', () => {
     expect(nodeFs.statSync(path).mode & 0o777).toBe(0o600);
     output.closeWriteEnd();
     output.closeReadEnd();
+  });
+
+  // An existing file keeps its own mode and a link names a file elsewhere: neither may receive the output.
+  it('refuses a file already at the path, and leaves it as it was', () => {
+    nodeFs.writeFileSync(path, 'already here', { mode: 0o644 });
+    expect(() => openChildOutput('vatState', path)).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+    expect(nodeFs.readFileSync(path, 'utf-8')).toBe('already here');
+  });
+
+  it('refuses a link already at the path, and leaves its target as it was', ({ skip }) => {
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
+    const target = safePath.join(scratch(), 'elsewhere.txt');
+    nodeFs.writeFileSync(target, 'elsewhere');
+    createSymlink(cap, target, path, 'file');
+    expect(() => openChildOutput('vatState', path)).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+    expect(nodeFs.readFileSync(target, 'utf-8')).toBe('elsewhere');
   });
 
   it('closes the write end when the read end cannot be opened, and throws that error', () => {

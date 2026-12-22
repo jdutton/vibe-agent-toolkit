@@ -6,12 +6,13 @@
  */
 import nodeFs from 'node:fs';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { extractArchive } from '../src/io/archive/archive.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { copyTree } from '../src/io/fs/tree-change/copy-tree.js';
 import { createFileUnder, renameFileAtomic, renameFileAtomicAs } from '../src/io/fs/tree-change/files.js';
+import type { IoPurpose } from '../src/io/place/purposes.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath } from '../src/path-core.js';
 import { tarFixture } from '../src/testing/archive-fixtures.js';
@@ -58,6 +59,10 @@ describe('io counted by the tree-change writes', () => {
     expect(delta['io.fs.readBytes']).toBe(FILE_BYTES);
     expectAllAtRoot(delta);
     expect(nodeFs.readFileSync(at('dest/sub/c.md'), 'utf-8')).toBe(FILES['sub/c.md']);
+  });
+
+  it('renameFileAtomicAs takes a stated purpose only: with none there is renameFileAtomic', () => {
+    expectTypeOf(renameFileAtomicAs).parameter(0).toEqualTypeOf<IoPurpose>();
   });
 
   it('renameFileAtomicAs counts one rename at the place its purpose states; renameFileAtomic is the same with none', async () => {

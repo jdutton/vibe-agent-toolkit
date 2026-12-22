@@ -8,7 +8,7 @@
 
 import nodeFs from 'node:fs';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
 import { classifyFsFault, everywhere } from '../src/errors/fs-fault.js';
 import { probeCaseFolding } from '../src/io/fs/case-rule.js';
@@ -19,6 +19,7 @@ import { mkdirSyncReal, mkdirSyncRealAs, normalizedTmpdir } from '../src/io/fs/p
 import { entryPresentAs, pathPresent } from '../src/io/fs/path-present.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { gitFindRoot } from '../src/io/git/git-root.js';
+import type { IoPurpose } from '../src/io/place/purposes.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
@@ -141,6 +142,10 @@ describe('the guarded walk and its probes count and classify their io (S2)', () 
     expect(delta['io.fs.mkdir']).toBe(1);
     expect(delta['io.place.unintended']).toBe(1);
     expect(delta['io.place.purposeMismatch']).toBeUndefined();
+  });
+
+  it('mkdirSyncRealAs takes a stated purpose only: with none there is mkdirSyncReal', () => {
+    expectTypeOf(mkdirSyncRealAs).parameter(0).toEqualTypeOf<IoPurpose>();
   });
 
   it('mkdirSyncRealAs states its purpose: the same directory outside the root is not unintended', () => {

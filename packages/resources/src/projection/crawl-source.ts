@@ -520,6 +520,10 @@ function appendWalked(candidates: CrawlCandidate[], walked: readonly string[]): 
  * the entry's realization would otherwise look again to learn, so it is carried
  * whole: the shape, with its `mtime`.
  *
+ * **The look is older than the row built from it.** An ignored file deleted or
+ * replaced between this `lstat` and its realization is recorded as first seen
+ * here, present and with the first `mtime`, and that row can be stored.
+ *
  * **Anything this call cannot answer answers `null`, and that is deliberate.**
  * A path that vanished between the listing and this `lstat`, or one whose
  * directory lost read permission mid-run, stays a member and reaches

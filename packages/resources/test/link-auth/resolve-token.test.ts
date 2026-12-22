@@ -293,6 +293,11 @@ describe('resolveToken with no injected env reads the real environment', () => {
     expect(resolveToken([{ env: '__proto__' }, { env: 'toString' }])).toBeUndefined();
   });
 
+  it('takes a null map, which only untyped code can pass, as none given', () => {
+    vi.stubEnv(LOWER_TOKEN, PLANTED);
+    expect(resolveToken([{ env: LOWER_TOKEN }], { env: null } as unknown as Parameters<typeof resolveToken>[1])).toBe(PLANTED);
+  });
+
   it('looks an injected map up by exact own name, whatever the platform and the real environment hold', () => {
     vi.stubEnv(UPPER_TOKEN, PLANTED);
     pretendPlatform('win32');

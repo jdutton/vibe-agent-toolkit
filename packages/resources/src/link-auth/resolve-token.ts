@@ -32,9 +32,11 @@ export type TokenSource = { readonly env: string } | { readonly command: string 
 
 export interface TokenResolutionDeps {
   /**
-   * Environment lookup map, looked up by exact own name on every platform.
-   * Absent, the process's environment is read, where Windows finds a name in
-   * any casing. Injectable so a caller need not depend on ambient state.
+   * Environment lookup map: a token's variable is an own property of it. A plain
+   * object answers the exact name only, on every platform; `process.env` itself,
+   * passed here on Windows, still answers any casing. Absent, the process's
+   * environment is read, where Windows also finds a name in any casing.
+   * Injectable so a caller need not depend on ambient state.
    */
   readonly env: Record<string, string | undefined>;
 
@@ -118,42 +120,34 @@ export function resolveToken(
   sources: readonly TokenSource[],
   deps?: Partial<TokenResolutionDeps>,
 ): string | undefined {
-  const env = tokenEnvOf(deps?.env);
+  // `null`, which only untyped code can pass, is no map either.
+  const injected = deps?.env ?? null;
+  const readToken = tokenReaderOf(injected);
   const runCommand = deps?.runCommand ?? defaultRunCommand;
-  const allowCommand = deps?.allowCommand ?? readAllowCommandFlag(env.allowCommandFlag());
+  const allowCommand = deps?.allowCommand ?? readAllowCommandFlag(
+    injected === null ? readEnv('VAT_LINKAUTH_ALLOW_COMMAND') : injected['VAT_LINKAUTH_ALLOW_COMMAND'],
+  );
 
   for (const source of sources) {
     if (!allowCommand && 'command' in source) continue;
-    const value = tryResolveSource(source, env.token, runCommand);
+    const value = tryResolveSource(source, readToken, runCommand);
     if (value !== undefined && value.length > 0) return value;
   }
   return undefined;
 }
 
-/** Where a resolution reads its variables from. */
-interface TokenEnv {
-  /** The variable a token source names. */
-  readonly token: (name: string) => string | undefined;
-  /** The raw `VAT_LINKAUTH_ALLOW_COMMAND` value. */
-  readonly allowCommandFlag: () => string | undefined;
-}
+/** Reads the variable a token source names. */
+type TokenReader = (name: string) => string | undefined;
 
 /**
- * The injected map, or the process's environment when there is none. The process's is read name by
- * name, never through a copy: a copy is a plain object and loses Windows' any-casing lookup.
+ * Reads tokens from the injected map, or from the process's environment when there is none. The
+ * process's is read name by name, never through a copy: a copy is a plain object and loses Windows'
+ * any-casing lookup.
  */
-function tokenEnvOf(injected: TokenResolutionDeps['env'] | undefined): TokenEnv {
-  if (injected === undefined) {
-    return {
-      token: (name) => readOperatorEnv(name, 'linkAuthToken'),
-      allowCommandFlag: () => readEnv('VAT_LINKAUTH_ALLOW_COMMAND'),
-    };
-  }
-  return {
-    // An own property only: `__proto__` must not answer `Object.prototype`.
-    token: (name) => (Object.hasOwn(injected, name) ? injected[name] : undefined),
-    allowCommandFlag: () => injected['VAT_LINKAUTH_ALLOW_COMMAND'],
-  };
+function tokenReaderOf(injected: TokenResolutionDeps['env'] | null): TokenReader {
+  if (injected === null) return (name) => readOperatorEnv(name, 'linkAuthToken');
+  // An own property only: `__proto__` must not answer `Object.prototype`.
+  return (name) => (Object.hasOwn(injected, name) ? injected[name] : undefined);
 }
 
 /**
@@ -179,7 +173,7 @@ function readAllowCommandFlag(raw: string | undefined): boolean {
 
 function tryResolveSource(
   source: TokenSource,
-  readToken: TokenEnv['token'],
+  readToken: TokenReader,
   runCommand: TokenResolutionDeps['runCommand'],
 ): string | undefined {
   if ('env' in source) return readToken(source.env);

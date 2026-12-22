@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
@@ -15,7 +16,6 @@ import {
   buildArdManifest,
   writeArdManifest,
 } from '../../src/ard/index.js';
-import { ioMovedBy } from '../helpers/counters-moved.js';
 
 import { MINIMAL_ARD_CONFIG, MINIMAL_SKILL_SURFACE, createArdOracle } from './ard-test-helpers.js';
 

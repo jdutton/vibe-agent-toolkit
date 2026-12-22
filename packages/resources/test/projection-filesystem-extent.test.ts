@@ -5,7 +5,7 @@ import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { withReaddirSyncRefused , CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import { extentDigest, type ExtentContribution } from '../src/projection/contributor.js';
@@ -512,11 +512,18 @@ describe('unlistableRowStillHolds', () => {
 
   it('opens the directory once, reads at most one name, and closes it', () => {
     writeFixtureFile(`${NESTED_DIR}/second.md`, '# second\n');
-    const opened = vi.spyOn(nodeFs, 'opendirSync');
+    const realOpen = nodeFs.opendirSync;
+    let reads: MockInstance<Dir['readSync']> | undefined;
+    const opened = vi.spyOn(nodeFs, 'opendirSync').mockImplementation((...args) => {
+      const directory = realOpen(...args);
+      reads = vi.spyOn(directory, 'readSync');
+      return directory;
+    });
     try {
       expect(unlistableRowStillHolds(unlistableRowFor(NESTED_DIR), root)).toBe(false);
 
       expect(opened.mock.calls.map(([path]) => path)).toEqual([safePath.resolve(root, NESTED_DIR)]);
+      expect(reads?.mock.calls.length, 'names read').toBe(1);
       const directory = opened.mock.results[0]?.value as Dir;
       expect(() => directory.readSync(), 'the directory is closed').toThrow(/closed/i);
     } finally {

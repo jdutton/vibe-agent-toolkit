@@ -223,8 +223,8 @@ These return **OS-native** separators, because they resolve real filesystem iden
 
 - `safeExecSync()` / `safeExecResult()` / `safeExecFromString()` - cross-platform command execution with no shell injection
 - `spawnHardened()` - async spawn with streaming stdio and correct Windows `.cmd`/`.bat` launching
-- `spawn(command, args, options)` - `child_process.spawn`, counted; its `stdio` array also takes a `ChildOutput`'s `slot`
-- `openChildOutput(purpose, path)` - a file a child writes its output to and this process copies from, mode 0600: `{ slot, closeWriteEnd(), copyFrom(position, write), closeReadEnd() }`. It shows no file descriptor; every read `copyFrom` makes is counted, and it answers the new offset. Close the write end right after the spawn (the child holds its own copy) and the read end before removing the file's directory
+- `spawn(command, args, options)` - `child_process.spawn`, counted; its `stdio` array also takes a `ChildOutput`'s `slot`. It does not launch a Windows `.cmd`/`.bat`/`.ps1` wrapper, which is what an npm-installed CLI is there: use `spawnHardened()` for one
+- `openChildOutput(purpose, path)` - a new file a child writes its output to and this process copies from, mode 0600; a file or link already at `path` is refused (`EEXIST`): `{ slot, closeWriteEnd(), copyFrom(position, write), closeReadEnd() }`. It shows no file descriptor; every read `copyFrom` makes is counted, and it answers the new offset. Close the write end right after the spawn (the child holds its own copy) and the read end before removing the file's directory
 - `shouldUseShell()` / `windowsShellQuote()` / `buildWindowsShellLine()` - Windows shell-invocation helpers
 - `isToolAvailable()` / `getToolVersion()` / `hasShellSyntax()`
 - `makeStdioBlocking()` - stop `process.exit()` truncating output in a published bin

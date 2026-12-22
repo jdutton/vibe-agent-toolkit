@@ -9,10 +9,10 @@
  */
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { discoverOkfBundle } from '../../src/okf/discovery.js';
-import { ioMovedBy } from '../helpers/counters-moved.js';
 
 import {
   NFD_CAFE_DOC,

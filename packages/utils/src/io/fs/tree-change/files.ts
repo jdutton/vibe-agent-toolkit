@@ -53,19 +53,24 @@ function renameTrying(purpose: IoPurpose | null, from: string, to: string, attem
  * @throws the rename's raw errno, for the caller to classify on the side it knows
  */
 export async function renameFileAtomic(from: string, to: string): Promise<void> {
-  await renameFileAtomicAs(null, from, to);
+  await renameAtomic(null, from, to);
 }
 
 /**
- * {@link renameFileAtomic} with its purpose stated: `null` is the ordinary rename, a purpose makes
- * every try an `outside` call for that purpose. Each try counts one rename, at `to`.
+ * {@link renameFileAtomic} with its purpose stated: every try is an `outside` call for that purpose.
+ * Each try counts one rename, at `to`.
  *
- * @param purpose - Why the rename may land outside the root, or `null`
+ * @param purpose - Why the rename may land outside the root
  * @param from - The entry to move
  * @param to - Its new name, on the same filesystem
  * @throws As {@link renameFileAtomic}
  */
-export async function renameFileAtomicAs(purpose: IoPurpose | null, from: string, to: string): Promise<void> {
+export async function renameFileAtomicAs(purpose: IoPurpose, from: string, to: string): Promise<void> {
+  await renameAtomic(purpose, from, to);
+}
+
+/** {@link renameFileAtomic} (`null`: an ordinary rename) and {@link renameFileAtomicAs}, as one. */
+async function renameAtomic(purpose: IoPurpose | null, from: string, to: string): Promise<void> {
   assertNoSnapshotCovers(from);
   assertNoSnapshotCovers(to);
   await renameTrying(purpose, from, to, 0);

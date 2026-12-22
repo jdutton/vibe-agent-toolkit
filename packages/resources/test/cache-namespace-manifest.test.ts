@@ -57,7 +57,7 @@ describe('vatCacheNamespace — the manifest read', () => {
     vi.resetModules();
     // The counters of the module graph the fresh import builds, not of the one this file loaded.
     const { withPlaceKindSnapshot } = await import('@vibe-agent-toolkit/utils/io');
-    const { ioMovedBy } = await import('./helpers/counters-moved.js');
+    const { ioMovedBy } = await import('@vibe-agent-toolkit/utils/testing');
     const { ownManifest } = await import('../src/cache-namespace.js');
     const elsewhere = withPlaceKindSnapshot(safePath.resolve('no-such-project-root'), () => ioMovedBy(() => [ownManifest(), ownManifest()]));
 

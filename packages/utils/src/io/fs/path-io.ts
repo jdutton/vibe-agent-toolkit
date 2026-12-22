@@ -151,26 +151,30 @@ export function mkdirSyncReal(
   dirPath: string,
   options?: MakeDirectoryOptions
 ): string {
-  return mkdirSyncRealAs(null, dirPath, options);
+  return madeRealDirectory(null, dirPath, options);
 }
 
 /**
- * {@link mkdirSyncReal} with its purpose stated: `null` is the ordinary mkdir (counted wherever the
- * directory is), a purpose makes it an `outside` call for that purpose, so VAT's own state created
- * where it was configured is never an unintended write. The realpath is the same walked one either
+ * {@link mkdirSyncReal} with its purpose stated: an `outside` call for that purpose, so VAT's own
+ * state created where it was configured is never an unintended write. The realpath is the same walked one either
  * way: it runs with the new directory as its own given root, so it counts inside that root, never
  * unintended, and its link chain is read before the kernel is asked.
  *
- * @param purpose - Why the directory may be outside the root, or `null` for an ordinary mkdir
+ * @param purpose - Why the directory may be outside the root
  * @param dirPath - Directory path to create
  * @param options - Options for mkdirSync (e.g., recursive: true)
  * @returns As {@link mkdirSyncReal}
  */
 export function mkdirSyncRealAs(
-  purpose: IoPurpose | null,
+  purpose: IoPurpose,
   dirPath: string,
   options: MakeDirectoryOptions | undefined,
 ): string {
+  return madeRealDirectory(purpose, dirPath, options);
+}
+
+/** {@link mkdirSyncReal} (`null`: an ordinary mkdir) and {@link mkdirSyncRealAs}, as one. */
+function madeRealDirectory(purpose: IoPurpose | null, dirPath: string, options: MakeDirectoryOptions | undefined): string {
   assertNoSnapshotCovers(dirPath);
   if (purpose === null) mkdirSync(dirPath, options);
   else outside.mkdirSync(purpose, dirPath, options);

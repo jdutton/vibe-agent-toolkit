@@ -10,7 +10,7 @@ describe('expandMacro reads macros.yaml', () => {
   it('on first use, once, as a file of VAT\'s own install', async () => {
     vi.resetModules();
     // One module graph for the counters and the module under test.
-    const [{ withPlaceKindSnapshot }, counting] = await Promise.all([import('@vibe-agent-toolkit/utils/io'), import('../helpers/counters-moved.js')]);
+    const [{ withPlaceKindSnapshot }, counting] = await Promise.all([import('@vibe-agent-toolkit/utils/io'), import('@vibe-agent-toolkit/utils/testing')]);
     const moved = await withPlaceKindSnapshot(safePath.resolve('no-such-project-root'), async () => {
       let fresh: { expandMacro: typeof expandMacro } | undefined;
       const onImport = await counting.ioMovedBy(async () => { fresh = await import('../../src/link-auth/expand-macro.js'); });

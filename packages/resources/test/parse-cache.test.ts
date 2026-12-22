@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
 
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { CACHE_ENV, normalizedTmpdir, outside, recogniseVatCacheRoot, VAT_CACHE_DIR_ENV, vatCacheRoot, withPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
-import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
+import { CACHE_ENV, normalizedTmpdir, recogniseVatCacheRoot, VAT_CACHE_DIR_ENV, vatCacheRoot } from '@vibe-agent-toolkit/utils/io';
+import { ioBesideProject, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,8 +21,6 @@ import {
   vatCacheNamespaceRoot,
 } from '../src/parse-cache.js';
 import { parseContentCached } from '../src/parse-dispatcher.js';
-
-import { ioMovedBy } from './helpers/counters-moved.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures — external constants, never derived from the code under test.
@@ -970,27 +968,7 @@ describe('ParseCache enable toggle', () => {
   });
 });
 
-/**
- * The io operations `work` counted (byte counts left out), with a project directory beside the cache
- * as the root: an operation on the cache that states no purpose is then unintended, as it is in a
- * run over a project.
- *
- * @param scratch - The test's directory, which holds the project and the cache
- * @param work - The cache calls to measure
- * @returns The counters that moved, with how much
- */
-async function cacheIoOf(scratch: string, work: () => Promise<unknown>): Promise<Record<string, number>> {
-  const project = safePath.join(scratch, 'project');
-  await fs.mkdir(project, { recursive: true });
-  return withPlaceKindSnapshot(project, async () => {
-    // Counting resolves VAT's state roots once per process, and counts that; have it done first.
-    await outside.lstat('vatState', scratch);
-    const moved = await ioMovedBy(work);
-    return Object.fromEntries(Object.entries(moved).filter(([name, count]) => count !== 0 && !name.endsWith('Bytes')));
-  });
-}
-
-/** A cache beside the measured project ({@link cacheIoOf}), and one document for it. */
+/** A cache beside the measured project ({@link ioBesideProject}), and one document for it. */
 function cacheAndDocument(suite: ParseCacheTestSuite): { cache: ParseCache; keyed: KeyedContent; shardDir: string } {
   const cacheDir = safePath.join(suite.dir(), 'cache');
   const keyed = keyedFromText(SIMPLE_DOC);
@@ -1011,7 +989,7 @@ describe('ParseCache io states its purpose', () => {
   it('counts a cold write at vatState, none of it unintended', async () => {
     const { cache, keyed } = cacheAndDocument(suite);
 
-    const io = await cacheIoOf(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
+    const io = await ioBesideProject(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
 
     expect(cache.stats.writeFailures).toBe(0);
     expect(io).toEqual({ ...shardLooks, 'io.fs.mkdir': 1, 'io.fs.writes': 1, 'io.fs.rename': 1, 'io.place.vatState': shardLookCount + 3 });
@@ -1021,7 +999,7 @@ describe('ParseCache io states its purpose', () => {
     const { cache, keyed } = cacheAndDocument(suite);
     await cache.set(keyed, freshParse(keyed));
 
-    const io = await cacheIoOf(suite.dir(), () => cache.get(keyed));
+    const io = await ioBesideProject(suite.dir(), () => cache.get(keyed));
 
     expect(cache.stats.hits).toBe(1);
     expect(io).toEqual(ONE_READ);
@@ -1030,7 +1008,7 @@ describe('ParseCache io states its purpose', () => {
   it('counts a miss as one read at vatState', async () => {
     const { cache, keyed } = cacheAndDocument(suite);
 
-    const io = await cacheIoOf(suite.dir(), () => cache.get(keyed));
+    const io = await ioBesideProject(suite.dir(), () => cache.get(keyed));
 
     expect(cache.stats.misses).toBe(1);
     expect(io).toEqual(ONE_READ);
@@ -1042,7 +1020,7 @@ describe('ParseCache io states its purpose', () => {
     const refusal = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
     const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(refusal);
 
-    const io = await cacheIoOf(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
+    const io = await ioBesideProject(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
 
     expect(rename).toHaveBeenCalledTimes(1);
     expect(cache.stats.writeFailures).toBe(1);
@@ -1085,7 +1063,7 @@ describe('ParseCache io states its purpose', () => {
     const contention = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
     const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(contention);
 
-    const io = await cacheIoOf(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
+    const io = await ioBesideProject(suite.dir(), () => cache.set(keyed, freshParse(keyed)));
 
     expect(rename).toHaveBeenCalledTimes(2);
     expect(cache.stats.writeFailures).toBe(0);

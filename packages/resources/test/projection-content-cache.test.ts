@@ -2,6 +2,7 @@ import nodeFs, { mkdtempSync, readFileSync, truncateSync, writeFileSync } from '
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { MAX_DECODABLE_BYTES, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readContentWithKey } from '../src/content-key.js';
@@ -172,9 +173,12 @@ describe('RunContentCache.openRefusal', () => {
     const opened = vi.spyOn(nodeFs.promises, 'open');
     const cache = new RunContentCache(NO_GIT_MEMBERS);
 
-    expect(await cache.openRefusal(docPath())).toBeNull();
-    expect(await cache.openRefusal(docPath())).toBeNull();
+    const moved = await ioMovedBy(async () => {
+      expect(await cache.openRefusal(docPath())).toBeNull();
+      expect(await cache.openRefusal(docPath())).toBeNull();
+    });
 
+    expect(moved).toMatchObject({ 'io.fs.open': 1, 'io.fs.reads': 0 });
     expect(opened.mock.calls.map(([path, flags]) => [path, flags])).toEqual([[docPath(), 'r']]);
     const handle = await (opened.mock.results[0]?.value as ReturnType<typeof nodeFs.promises.open>);
     expect(handle.fd, 'a closed handle has no descriptor').toBe(-1);

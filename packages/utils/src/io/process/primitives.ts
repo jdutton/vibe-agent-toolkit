@@ -102,7 +102,8 @@ function descriptorOf(slot: ChildOutputSlot): number {
 }
 
 /**
- * `child_process.spawn`, counted at the place of the child's cwd.
+ * `child_process.spawn`, counted at the place of the child's cwd. It does not launch a Windows
+ * `.cmd`/`.bat`/`.ps1` wrapper, which is what an npm-installed CLI is there: `spawnHardened` does.
  *
  * @param command - The executable
  * @param args - Its arguments
@@ -123,7 +124,9 @@ export interface ChildOutput {
   /** Close this process's write end; a child already spawned holds its own copy. Closes once: a later call does nothing. */
   closeWriteEnd(): void;
   /**
-   * Hand `write` everything the file holds past `position`, read until a read finds the end.
+   * Hand `write` everything the file holds past `position`, read until a read finds the end. When
+   * `write` throws, so does this, and no new offset is answered: a copy asked again from the same
+   * `position` hands over again the chunks `write` had already taken.
    *
    * @param position - The offset already copied
    * @param write - Where the bytes go; each chunk is a fresh buffer it may keep
@@ -144,19 +147,20 @@ const CHILD_OUTPUT_READ_BYTES = 64 * 1024;
 const OPEN_CHILD_OUTPUT = 'openChildOutput';
 
 /**
- * Create (or empty) the file at `path` for a child to write its output to, readable by this user
- * alone, and open it a second time to read it from here. Counts two opens; each read of a copy
- * counts one. Both ends must be closed: Windows refuses to remove the directory of an open file.
+ * Create the file at `path` for a child to write its output to, readable by this user alone, and
+ * open it a second time to read it from here. A file or link already there is refused: a file would
+ * keep its own mode, and a link would send the output elsewhere. Counts two opens; each read of a
+ * copy counts one. Both ends must be closed: Windows refuses to remove the directory of an open file.
  *
  * @param purpose - Why the file may be outside the root
  * @param path - The file
  * @returns The open output
- * @throws What either open throws; the write end is closed first when it is the second
+ * @throws What either open throws (`EEXIST` when something is at `path` already); the write end is closed first when it is the second
  */
 export function openChildOutput(purpose: IoPurpose, path: string): ChildOutput {
-  const open = (flags: 'w' | 'r', mode?: number): number =>
+  const open = (flags: 'wx' | 'r', mode?: number): number =>
     performSync(OPEN_CHILD_OUTPUT, 'io.fs.open', path, purpose, () => nodeFs.openSync(path, flags, mode));
-  const writeEnd = open('w', CHILD_OUTPUT_MODE);
+  const writeEnd = open('wx', CHILD_OUTPUT_MODE);
   let readEnd: number | null;
   try {
     readEnd = open('r');

@@ -57,12 +57,13 @@ export type ContentDemand = (typeof CONTENT_DEMANDS)[number];
  * produce a row indistinguishable from an observed one. Here the only thing
  * expressible is what git's index can answer.
  *
- * ⚠️ **A bare shape carries no `mtime`, and cannot.** A source that states one
- * never asked the filesystem, and the modification time exists nowhere else — a
- * tree object has none, and the index's stat cache is a deliberately-stale
- * cache-validation stamp rather than the truth. So a realization built from a
- * bare shape records `mtime: null`, which the column has always allowed. A
- * source that DID ask states a {@link StatedShape} instead.
+ * ⚠️ **A bare shape carries no `mtime`.** Git's answer has none to give: a tree
+ * object holds no modification time, and the index's stat cache is a
+ * deliberately-stale cache-validation stamp rather than the truth. A source may
+ * also state a bare shape for a path it did look at, when it kept the shape
+ * alone (the git source's look at a listed name does). Either way the
+ * realization records `mtime: null`, which the column has always allowed. A
+ * source that kept the time its look read states a {@link StatedShape} instead.
  */
 export type PathShape = 'file' | 'directory';
 
@@ -70,16 +71,15 @@ export type PathShape = 'file' | 'directory';
  * What an enumerator's own `lstat` of a path said: its shape, with the
  * modification time the same call read.
  *
- * One record, so an enumerator that looked cannot hand over the shape alone:
- * `mtime` is a queried column, and a row built from the shape without it would
- * read null for a file whose time was known.
+ * One record, so the time travels with the shape: `mtime` is a queried column,
+ * and a row built from the shape alone reads null for it.
  */
 export interface StatedShape {
   readonly shape: PathShape;
   readonly mtime: Date;
 }
 
-/** What an enumerator knows a path to be: a bare {@link PathShape} it never stat'ed, or its own look. */
+/** What an enumerator knows a path to be: a bare {@link PathShape}, with no time, or its own look with the time it read. */
 export type ObservedShape = PathShape | StatedShape;
 
 /** Everything needed to answer the realization questions for a path. */
