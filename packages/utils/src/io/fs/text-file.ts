@@ -25,7 +25,7 @@ import { constants } from 'node:buffer';
 import { decodeTextContent, TextTooLargeError, type DecodedText } from '../../text-content.js';
 import type { IoPurpose } from '../place/purposes.js';
 
-import { type CountedReaderSync, openForReading, openForReadingSync, outsideFs } from './primitives.js';
+import { type CountedReaderSync, openForReading, openForReadingSync, outside } from './primitives.js';
 
 /**
  * The most bytes that can be decoded into one JS string: the engine's own
@@ -91,7 +91,7 @@ export function readTextContentSync(filePath: string): DecodedText {
  * @throws As {@link readTextContentSync}
  */
 export function readTextContentSyncOutside(purpose: IoPurpose, filePath: string): DecodedText {
-  return decodeOpenedSync(outsideFs.openForReadingSync(purpose, filePath));
+  return decodeOpenedSync(outside.openForReadingSync(purpose, filePath));
 }
 
 /** Decode the whole of an opened reader, refusing an undecodable size first; closes it. */

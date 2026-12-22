@@ -42,8 +42,10 @@ import { type DocumentParserKind, parserKindForPath } from '@vibe-agent-toolkit/
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { packageSources } from './package-sources.js';
-import { nodesOf, shippingImporters, sourceOf } from './typescript-ast.js';
+import { packageSources } from '../src/package-sources.js';
+import { nodesOf, sourceOf } from '../src/typescript-ast.js';
+
+import { shippingImporters } from './shipping-importers.js';
 
 /** The document parser kinds, bound to the type: a kind added there and not here fails to compile. */
 const KIND_SET = { markdown: true, html: true } as const satisfies Record<DocumentParserKind, true>;

@@ -5,10 +5,12 @@
  */
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 
-import { isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE, withPlaceKindSnapshot, mkdirSyncReal, writeFileUnder, withTempDir, HOST_PATH_FLAVOR, VAT_CACHE_DIR_ENV, assertLocalChain } from '@vibe-agent-toolkit/utils/io';
+import { errnoError, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it, vi } from 'vitest';
 
+import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../src/utils/resource-loader.js';
 
 /** The `fs.lstat` count one walk of `path` beneath `root` costs. */
@@ -88,6 +90,32 @@ describe('withRunContext tree', () => {
       } finally {
         vi.unstubAllEnvs();
       }
+    });
+  });
+
+  it.each(['EACCES', 'EIO'] as const)('a read-only run whose root the OS refuses to resolve (%s) is refused as its input, and no work runs', async (errno) => {
+    await withTempDir('vat-run-tree-', async (root) => {
+      const work = vi.fn(() => Promise.resolve());
+      const session = installFaultFs({ within: root, faults: [{ op: 'realpath', path: (path) => path === root, errno }] });
+      let refused: unknown;
+      try {
+        refused = await withRunContext({ ...RUN, root, tree: 'read-only', outputs: [] }, work).then(() => undefined, (error: unknown) => error);
+      } finally {
+        session.restore();
+      }
+      expect(refused).toMatchObject({ code: FS_FAULT_CODE, side: 'source', errno, path: root });
+      expect(refusalCodeOf(refused)).toBe('INPUT_UNREADABLE');
+      expect(work).not.toHaveBeenCalled();
+    });
+  });
+
+  it("leaves an errno the run's work threw unclassified: only the root's own refusal is the input's", async () => {
+    await withTempDir('vat-run-tree-', async (root) => {
+      const thrown = errnoError('EACCES', 'open', safePath.join(root, 'out'));
+      const work = (): Promise<void> => {
+        throw thrown;
+      };
+      await expect(withRunContext({ ...RUN, root, tree: 'read-only', outputs: [] }, work)).rejects.toBe(thrown);
     });
   });
 

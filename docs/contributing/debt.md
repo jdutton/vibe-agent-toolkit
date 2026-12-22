@@ -18,13 +18,13 @@ companies. Line numbers drift: search for the symbol.
 ## Filesystem and I/O
 
 ### File I/O is done directly in most of the code, not through one counted module
-- **Where:** most shipping source files that touch the disk import `node:fs` themselves; only the
-  `utils` io module counts every operation it makes (the `io.*` work counters), and the content
-  cache, realizations and the link-chain walk count their own. Network calls are not counted
-  anywhere.
-- **Survives:** one I/O module in `utils` that counts every operation.
-- **Removed by:** the one-I/O-path migration (`utils/io`).
-- **Effort:** L.
+- **Where:** every entry of `IO_BOUNDARY_TEMPORARY`
+  (`packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`): a shipping file outside the
+  io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
+- **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
+  `/crawl`, `/archive`).
+- **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
+  **Effort:** L.
 
 ### Real-path containment is computed in several places
 - **Where:** `isUnderRoot` (`utils/src/io/fs/path-containment.ts`) is the relation; these compare real
@@ -81,14 +81,6 @@ companies. Line numbers drift: search for the symbol.
 - **Survives:** the libraries.
 - **Removed by:** nothing planned. **Effort:** M.
 
-### Two names for the purpose-taking fs operations: outside and outsideFs
-- **Where:** `outside` (`utils/src/io/outside.ts`, the published name, `outside.readFileSync(purpose,
-  path)`) is a frozen copy of `outsideFs` (`utils/src/io/fs/primitives.ts`), which the io module's
-  own files call directly (`cache-root.ts`). One operation, two spellings to search for.
-- **Survives:** one of them, picked by the enforcement change, which judges a purpose call by its
-  spelling.
-- **Removed by:** that change moving every caller onto the survivor. **Effort:** S.
-
 ### zipOfLocalFolder counts two operations at one place and no bytes
 - **Where:** `zipOfLocalFolder` (`utils/src/io/archive/primitives.ts`) counts one `io.fs.readdir`
   at the folder's place and one `io.fs.reads` for the whole tree `adm-zip` lists and reads; it
@@ -116,6 +108,66 @@ companies. Line numbers drift: search for the symbol.
   kept from a reply that could not be posted, are dropped.
 - **Survives:** the tally on every reply.
 - **Removed by:** answering every shutdown request, timings or not. **Effort:** S.
+
+### Parser modules are not pure zones yet
+- **Where:** only the stored-reduce subjects (`packages/dev-tools/src/io-boundary/reduce-subjects.cjs`,
+  verified against the step modules' imports) are closure-checked. The parser modules loaded by
+  `resources/src/parser-loader.ts` are not. Their closures reach `parse-timing.ts`,
+  `vendored-typescript.ts`, `VatError` through the `utils` root barrel, `parse5`
+  (`html-link-parser.ts`) and `marked` (`projection/claude-memory.ts`).
+- **Survives:** pure zones derived from the parser loader.
+- **Removed by:** the parser-zones change. **Effort:** M.
+
+### Shipped test support does raw I/O
+- **Where:** `utils/src/testing.ts`, `utils/src/testing/*` and `utils/src/test-helpers.ts` use
+  `node:fs` and `node:child_process` directly and are outside the io-boundary scan, which refuses a
+  shipping file that loads one of them.
+- **Survives:** both; test support is never reached from a run.
+- **Removed by:** moving test support onto the io module, if its counts are ever wanted.
+  **Effort:** M.
+
+### The ESLint plugin lists its rule directory
+- **Where:** `packages/utils/eslint/index.cjs` reads its `rules/` directory with `readdirSync`
+  when ESLint loads it; the plugin runs inside ESLint and is outside the io-boundary scan.
+- **Survives:** the plugin.
+- **Removed by:** a generated rule index. **Effort:** S.
+
+### Process-wide hooks reached through globalThis or process (permanent exception)
+- **Where:** `utils/src/work-counters.ts` (a test-setup flag on `globalThis`),
+  `utils/src/errors/suppressed-faults.ts` (a registry on `globalThis`),
+  `utils/src/io/place/counting-window.ts` (the counting window on `globalThis`),
+  `resources/src/projection/io-window.ts` (the lab io window), `resources/src/parse-collector.ts`
+  (`globalThis.gc`), `utils/src/terminating-signals.ts` (`process.kill` on itself),
+  `cli/src/bin.ts` (`process.chdir`) and `cli/src/utils/sqlite-experimental-warning.ts` (patches
+  `process.emitWarning`).
+- **Survives:** each, as listed in `IO_BOUNDARY_PERMANENT`
+  (`packages/dev-tools/src/io-boundary/permanent.ts`).
+- **Removed by:** nothing planned. **Effort:** S.
+
+### Code loading by createRequire beside io/resolve (permanent exception)
+- **Where:** `resources/src/projection/data-extractor.ts` and `data-ini.ts` load `jsonc-parser` and
+  `ini` with `createRequire`; the wrapper `packages/vibe-agent-toolkit/bin/vat` resolves the cli the
+  same way, then loads it with an `import()` of the path it found.
+- **Survives:** both. **Removed by:** an ESM build of either library, or io/resolve. **Effort:** S.
+
+### Worker threads outside the io module (permanent exception)
+- **Where:** `node:worker_threads` in `resources/src/parse-{pool,worker,cache,collector,timing}.ts`.
+- **Survives:** the parse pool; its file I/O goes through io, and its counts return in `IoTally`.
+- **Removed by:** nothing planned. **Effort:** M.
+
+### SQLite files opened outside the io module (permanent exception)
+- **Where:** `node:sqlite` `DatabaseSync` in `projection-sqlite/src/run-database.ts` and `store.ts`,
+  counted by `store.*` and `hydration.*`.
+- **Survives:** the store's counters.
+- **Removed by:** an io/sqlite open primitive. **Effort:** S.
+
+### Output written by writeSync outside the io module (permanent exception)
+- **Where:** `cli/src/utils/output.ts` writes stdout and stderr with `node:fs` `writeSync`.
+- **Survives:** the one stdout writer. **Removed by:** nothing planned. **Effort:** S.
+
+### LanceDB's native addon does its own I/O (permanent exception)
+- **Where:** `@lancedb/lancedb` in `rag-lancedb/src`.
+- **Survives:** the addon. **Removed by:** nothing planned. **Effort:** L.
 
 ## Caching
 

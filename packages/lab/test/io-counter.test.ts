@@ -642,18 +642,22 @@ describe('the window — only calls made between open and close are bucketed', (
 
 describe('nextDumpPath', () => {
   it('takes the first free index so a recycled pid cannot clobber an earlier dump', () => {
-    const taken = new Set(['io-77-0.json', 'io-77-1.json']);
-    const chosen = internals.nextDumpPath('/logs', 77, (file) =>
+    const taken = new Set(['io-77-0-0.json', 'io-77-0-1.json']);
+    const chosen = internals.nextDumpPath('/logs', 77, 0, (file) =>
       taken.has(toForwardSlash(file).split('/').pop() ?? ''),
     );
 
-    expect(toForwardSlash(chosen)).toBe('/logs/io-77-2.json');
+    expect(toForwardSlash(chosen)).toBe('/logs/io-77-0-2.json');
   });
 
-  it('uses index 0 in an empty directory', () => {
-    expect(toForwardSlash(internals.nextDumpPath('/logs', 5, () => false))).toBe(
-      '/logs/io-5-0.json',
-    );
+  it('gives two threads of one process different names, though each finds nothing there', () => {
+    const names = [0, 1].map((thread) => toForwardSlash(internals.nextDumpPath('/logs', 5, thread, () => false)));
+
+    expect(names).toEqual(['/logs/io-5-0-0.json', '/logs/io-5-1-0.json']);
+  });
+
+  it('refuses rather than overwrite a dump when every index is taken', () => {
+    expect(() => internals.nextDumpPath('/logs', 5, 0, () => true)).toThrow(/no free name/);
   });
 });
 

@@ -1,13 +1,13 @@
 /**
- * The side of a raw filesystem error the packager's link walk lets through: the destination's when
- * the project holds the run's output, else the source's. Deciding it resolves the project root and
+ * The side the packager gives a filesystem error out of its link walk: the destination's when the
+ * project holds the run's output, else the source's. Deciding it resolves the project root and
  * every output of the run, so it is decided only once the walk has thrown: a walk that succeeds
  * looks nothing up.
  */
 
 import { writeFileSync } from 'node:fs';
 
-import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type * as CrawlModule from '@vibe-agent-toolkit/utils/crawl';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as WalkModule from '../src/walk-link-graph.js';
 import { walkLinkGraph } from '../src/walk-link-graph.js';
 
-import { createFrontmatter, packageSkillInRun, setupTempDir } from './test-helpers.js';
+import { createFrontmatter, nextWalkThrows, packageSkillInRun, refusedRealpath, setupTempDir } from './test-helpers.js';
 
 vi.mock('@vibe-agent-toolkit/utils/crawl', async (importOriginal) => {
   const real = await importOriginal<typeof CrawlModule>();
@@ -57,19 +57,19 @@ describe("the packager's link walk decides a fault's side only when it throws", 
     ['source', 'outside'],
   ] as const)("a raw errno out of the walk is the %s's when the output is %s the project", async (side, where) => {
     const made = project();
-    vi.mocked(walkLinkGraph).mockImplementationOnce(() => {
-      throw Object.assign(new Error(`EACCES: permission denied, realpath '${made.root}'`), { code: 'EACCES', syscall: 'realpath', path: made.root });
+    await nextWalkThrows(refusedRealpath(made.root));
+    await expect(packaged(made.skillPath, made[where])).rejects.toMatchObject({
+      code: FS_FAULT_CODE,
+      side,
+      message: `Could not walk the links of ${made.skillPath} (EACCES): ${toForwardSlash(made.root)}`,
     });
-    await expect(packaged(made.skillPath, made[where])).rejects.toMatchObject({ code: FS_FAULT_CODE, side });
     expect(onCrawlOutput).toHaveBeenCalledTimes(1);
   });
 
   it('a defect out of the walk stays the defect it is', async () => {
     const { skillPath, inside } = project();
     const defect = new TypeError('a bug in the walk');
-    vi.mocked(walkLinkGraph).mockImplementationOnce(() => {
-      throw defect;
-    });
+    await nextWalkThrows(defect);
     await expect(packaged(skillPath, inside)).rejects.toBe(defect);
   });
 });

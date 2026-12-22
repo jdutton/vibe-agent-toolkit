@@ -10,6 +10,8 @@ import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
 import type { GitRunResult } from '../src/io/git/git-run.js';
 import { safePath } from '../src/path-core.js';
 
+import { goneCurrentDirectory, thrownBy } from './helpers/gone-cwd.js';
+
 /**
  * The seam is `runGit`, not `spawnSync`.
  *
@@ -180,6 +182,19 @@ describe('isGitIgnored', () => {
     });
 
     expect(isGitIgnored('file.md', CWD)).toBe(false);
+  });
+
+  it('runs in the current directory when no cwd is given', () => {
+    vi.mocked(runGit).mockReturnValue(makeRunResult(0));
+    vi.spyOn(process, 'cwd').mockReturnValue(CWD);
+    expect(isGitIgnored('file.md')).toBe(true);
+    expect(vi.mocked(runGit)).toHaveBeenCalledWith(['check-ignore', '-q', 'file.md'], { cwd: CWD });
+  });
+
+  it('throws what process.cwd() throws when no cwd is given and the current directory is gone', () => {
+    const gone = goneCurrentDirectory();
+    expect(thrownBy(() => isGitIgnored('file.md'))).toBe(gone);
+    expect(vi.mocked(runGit)).not.toHaveBeenCalled();
   });
 });
 

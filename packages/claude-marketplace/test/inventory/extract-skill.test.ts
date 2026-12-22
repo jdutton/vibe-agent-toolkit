@@ -1,19 +1,23 @@
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+import type * as AgentSkillsModule from '@vibe-agent-toolkit/agent-skills';
+import { walkLinkGraph } from '@vibe-agent-toolkit/agent-skills';
 import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
-import { CRAWL_PASS_INSIDE, CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, safePath } from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { findProjectRoot, resetProjectRootCaches, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import {
   __readCrawlTimingSnapshot,
   __setCrawlTimingForTest,
+  CANNOT_DENY_READS,
+  installFaultFs,
   overOutputRowsMarkdown,
   setupAsyncTempDirSuite,
   withReaddirSyncRefused,
 } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	crawlSkillLinkRegistry,
@@ -21,6 +25,12 @@ import {
 	NO_GIT_TRACKER,
 	type GitTrackerSource,
 } from '../../src/inventory/extract-skill.js';
+
+/** Every walk is the real one, watched: the side it gives a fault reaches no inventory row. */
+vi.mock('@vibe-agent-toolkit/agent-skills', async (importOriginal) => {
+	const real = await importOriginal<typeof AgentSkillsModule>();
+	return { ...real, walkLinkGraph: vi.fn(real.walkLinkGraph) };
+});
 
 const SKILL_FILENAME = 'SKILL.md';
 const REFERENCE_FILENAME = 'reference.md';
@@ -363,9 +373,11 @@ describe('crawlSkillLinkRegistry on a directory it cannot list', () => {
 		const inv = await withReaddirSyncRefused(locked, 'EACCES', () =>
 			extractClaudeSkillInventory(safePath.join(root, SKILL_FILENAME), { dispatcher: undefined, gitTrackerSource: NO_GIT_TRACKER }),
 		);
-		expect(inv.parseErrors.map(e => e.message)).toEqual([
-			expect.stringMatching(/^link walk failed: Listing the directory 'locked' was refused \(EACCES\)/),
-		]);
+		expect(inv.parseErrors).toEqual([{
+			path: safePath.join(root, SKILL_FILENAME),
+			message: expect.stringMatching(/^link walk failed: Listing the directory 'locked' was refused \(EACCES\)/),
+			unreadable: true,
+		}]);
 	});
 });
 
@@ -376,6 +388,77 @@ describe('crawlSkillLinkRegistry on a directory it cannot list', () => {
  * refusal code. The seed is `overOutputRowsMarkdown`: over the default
  * `outputRows` and under the heap limit whatever `--max-old-space-size` runs.
  */
+/** A staged repository under `parent` holding one skill with one link; returns the repository and the SKILL.md. */
+function linkedSkill(parent: string): { root: string; skillPath: string } {
+	const root = safePath.join(parent, 'repo');
+	const skillDir = safePath.join(root, 'skills', 'one');
+	writeRepoFile(skillDir, SKILL_FILENAME, `---\nname: one\ndescription: Links one document\n---\n\n[Reference](./${REFERENCE_FILENAME})\n`);
+	writeRepoFile(skillDir, REFERENCE_FILENAME, REFERENCE_BODY);
+	stageRepo(root);
+	resetProjectRootCaches();
+	return { root, skillPath: safePath.join(skillDir, SKILL_FILENAME) };
+}
+
+describe('a filesystem error out of the link walk', () => {
+	it("is one unreadable row on the skill, classified as the source's, and does not throw", async () => {
+		const root = findProjectRoot(FIXTURE_DIR) ?? FIXTURE_DIR;
+		const registry = new ResourceRegistry({ baseDir: root });
+		await registry.addResource(SKILL_MD);
+		vi.spyOn(registry, 'getResourceById').mockImplementation(() => {
+			throw Object.assign(new Error(`EACCES: permission denied, realpath '${root}'`), { code: 'EACCES', syscall: 'realpath', path: root });
+		});
+
+		const { linked, parseErrors } = await extractWith(SKILL_MD, registry, NO_GIT_TRACKER);
+
+		expect(linked).toEqual([]);
+		expect(parseErrors).toEqual([{
+			path: SKILL_MD,
+			message: `link walk failed: Could not walk the links of ${toForwardSlash(SKILL_MD)} (EACCES): ${toForwardSlash(root)}`,
+			unreadable: true,
+		}]);
+		expect(vi.mocked(walkLinkGraph).mock.results.at(-1)).toMatchObject({ type: 'throw', value: { code: FS_FAULT_CODE, side: 'source' } });
+	});
+});
+
+describe('a SKILL.md the registry crawl could not read', () => {
+	const suite = setupAsyncTempDirSuite('extract-skill-unread');
+
+	beforeAll(suite.beforeAll);
+	afterAll(suite.afterAll);
+	beforeEach(suite.beforeEach);
+
+	const extract = (skillPath: string) => extractClaudeSkillInventory(skillPath, { dispatcher: undefined, gitTrackerSource: NO_GIT_TRACKER });
+
+	it('is an unreadable row on the skill when the OS refuses the project root, never an empty link list alone', async () => {
+		const { root, skillPath } = linkedSkill(suite.getTempDir());
+		const session = installFaultFs({ within: root, faults: [{ op: 'realpath', path: (path) => path === root, errno: 'EACCES' }] });
+		let inv: Awaited<ReturnType<typeof extract>>;
+		try {
+			inv = await extract(skillPath);
+		} finally {
+			session.restore();
+		}
+
+		expect(inv.manifest.name).toBe('one');
+		expect(inv.files.linked).toEqual([]);
+		expect(inv.parseErrors).toEqual([{ path: skillPath, message: expect.stringContaining('EACCES'), unreadable: true }]);
+
+		// The same skill, nothing refused: its link, and no row.
+		const clean = await extract(skillPath);
+		expect(clean.files.linked).toEqual([safePath.join(root, 'skills', 'one', REFERENCE_FILENAME)]);
+		expect(clean.parseErrors).toEqual([]);
+	});
+
+	it.skipIf(CANNOT_DENY_READS)('is one row when the frontmatter read met the same refusal', async () => {
+		const { skillPath } = linkedSkill(suite.getTempDir());
+		chmodSync(skillPath, 0o000);
+
+		const { parseErrors } = await extract(skillPath);
+
+		expect(parseErrors).toEqual([{ path: skillPath, message: expect.stringContaining('EACCES'), unreadable: true }]);
+	});
+});
+
 describe('a linked document whose parse the registry refused', () => {
 	const suite = setupAsyncTempDirSuite('extract-skill-parse-refused');
 	let root = '';

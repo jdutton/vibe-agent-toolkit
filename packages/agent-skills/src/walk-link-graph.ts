@@ -34,7 +34,7 @@ import {
   resolveLocalHref,
 } from '@vibe-agent-toolkit/resources';
 import type { DeferredArtifacts, ResourceLink, ResourceMetadata } from '@vibe-agent-toolkit/resources';
-import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, crawlTimingStart, recordCrawlPass, relativeEscapesRoot, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, classifyFsFault, crawlTimingStart, type FsSide, recordCrawlPass, relativeEscapesRoot, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
 import { type GitTracker, isGitIgnored } from '@vibe-agent-toolkit/utils/git';
 import { withWalkPlaceKindSnapshot, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
@@ -186,6 +186,12 @@ export interface WalkLinkGraphOptions {
    * bundle as gitignored leaks.
    */
   ownOutputDir: string | undefined;
+  /**
+   * The side a filesystem error out of the walk belongs to (the OS refusing to resolve
+   * {@link projectRoot}, before any link is read). Asked only once the walk has thrown,
+   * so deciding it may cost I/O a clean walk never pays.
+   */
+  faultSide: () => FsSide;
   /**
    * Optional pre-populated {@link GitTracker} for O(1) gitignore checks.
    *
@@ -907,6 +913,7 @@ function processRegistryResource(
  * @param registry - A walkable registry with pre-parsed resources
  * @param options - Walk options (depth, excludes, etc.)
  * @returns Graph walk result with bundled resources, assets, and exclusions
+ * @throws FsFaultError on `options.faultSide()` for a filesystem error; anything else as thrown
  */
 export function walkLinkGraph(
   skillResourceId: string,
@@ -933,6 +940,8 @@ export function walkLinkGraph(
   const startedAt = crawlTimingStart();
   try {
     return withWalkPlaceKindSnapshot(options.projectRoot, () => walkLinkGraphBody(skillResourceId, registry, options));
+  } catch (error: unknown) {
+    throw classifyFsFault(error, { side: options.faultSide(), action: `walk the links of ${options.skillRootPath}`, path: options.projectRoot });
   } finally {
     recordCrawlPass(CRAWL_WALKER_ID, 'crawl', CRAWL_PASS_INSIDE, startedAt);
   }

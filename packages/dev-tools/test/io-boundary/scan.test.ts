@@ -1,0 +1,322 @@
+/**
+ * Every form a file can use I/O by, planted in memory, and what the scan reports for it.
+ * The real tree is held by the integration tier.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+
+import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
+import { Scope } from '../../src/io-boundary/lexical-scope.js';
+import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
+
+const FILE = 'packages/planted/src/a.ts';
+
+/** `body`'s uses as `<kind> <member>`, in the scan's order. */
+function usesIn(body: string, file = FILE): string[] {
+  return scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
+}
+
+describe('scanSources: loading a module', () => {
+  it.each([
+    ['named', "import { readFileSync } from 'node:fs';", ['builtin node:fs#readFileSync']],
+    ['named, without node:', "import { readFileSync } from 'fs';", ['builtin node:fs#readFileSync']],
+    ['named and renamed', "import { readFileSync as r } from 'node:fs';", ['builtin node:fs#readFileSync']],
+    ['two names', "import { readFileSync, writeFileSync } from 'node:fs';", ['builtin node:fs#readFileSync', 'builtin node:fs#writeFileSync']],
+    ['a value beside a type', "import { type Stats, lstatSync } from 'node:fs';", ['builtin node:fs#lstatSync']],
+    ['namespace', "import * as fs from 'node:fs';", ['builtin node:fs#*']],
+    ['deferred namespace', "import defer * as fs from 'node:fs';", ['builtin node:fs#*']],
+    ['default', "import fs from 'node:fs';", ['builtin node:fs#*']],
+    ['default by name', "import { default as fs } from 'node:fs';", ['builtin node:fs#*']],
+    ['bare import', "import 'node:fs';", ['builtin node:fs#*']],
+    ['empty import', "import {} from 'node:fs';", ['builtin node:fs#*']],
+    ['named re-export', "export { readFileSync as read } from 'node:fs';", ['builtin node:fs#readFileSync']],
+    ['star re-export', "export * from 'node:fs';", ['builtin node:fs#*']],
+    ['namespace re-export', "export * as fs from 'node:fs';", ['builtin node:fs#*']],
+    ['import equals', "import fs = require('node:fs');", ['builtin node:fs#*']],
+    ['require', "const { readFileSync } = require('node:fs');", ['builtin node:fs#*']],
+    ['module.require', "module.require('node:fs');", ['builtin node:fs#*']],
+    ['dynamic import', "const fs = await import('node:fs');", ['builtin node:fs#*']],
+    ['dynamic import by template', 'await import(`node:fs`);', ['builtin node:fs#*']],
+    ['deferred dynamic import', "await import.defer('node:fs');", ['builtin node:fs#*']],
+    ['getBuiltinModule', "process.getBuiltinModule('node:fs');", ['builtin node:fs#*', 'process getBuiltinModule']],
+    ['a package', "import { glob } from 'glob';", ['package glob']],
+    ['a package subpath', "import x from '@lancedb/lancedb/embedding';", ['package @lancedb/lancedb']],
+    ['a package by require', "const { OpenAI } = require('openai');", ['package openai']],
+    ['a pure package', "import { z } from 'zod';", []],
+    ['a pure built-in', "import path from 'node:path'; path.join('a');", []],
+    ['a relative module', "import { x } from './fs.js'; await import('./fs.js');", []],
+  ])('%s', (_form, body, expected) => {
+    expect(usesIn(body)).toEqual(expected);
+  });
+
+  it.each([
+    ['import type', "import type { Stats } from 'node:fs'; import type fs from 'node:fs';"],
+    ['all names type-only', "import { type Stats, type Dirent } from 'node:fs';"],
+    ['export type', "export type { Stats } from 'node:fs'; export { type Dirent } from 'node:fs';"],
+    ['type import equals', "import type fs = require('node:fs');"],
+    ['type positions', "type A = import('node:fs').Stats; let p: NodeJS.Process; let f: typeof fetch; let q: typeof process.env;"],
+    ['an interface and implements', 'interface A extends process.B { fetch: 1 } class C implements process.B {}'],
+    ['a comment', "// import fs from 'node:fs'\n/** process.cwd() */"],
+  ])('a type is not a use: %s', (_form, body) => {
+    expect(usesIn(body)).toEqual([]);
+  });
+
+  it('a computed specifier is a load', () => {
+    expect(usesIn('await import(where);')).toEqual(['load import()']);
+    expect(usesIn('await import(`./${where}.js`);')).toEqual(['load import()']);
+    expect(usesIn('require(where);')).toEqual(['load require()']);
+    expect(usesIn('process.getBuiltinModule(where);')).toEqual(['load process.getBuiltinModule()', 'process getBuiltinModule']);
+  });
+
+  it('module resolution, and a loader handed on, are loads', () => {
+    expect(usesIn("import.meta.resolve('x');")).toEqual(['load import.meta.resolve()']);
+    expect(usesIn("require.resolve('x');")).toEqual(['load require.resolve()']);
+    expect(usesIn('take(require);')).toEqual(['load require()']);
+    expect(usesIn("require.call(null, 'node:fs');")).toEqual(['load require()']);
+    expect(usesIn('take(import.meta.url, import.meta.dirname);')).toEqual([]);
+  });
+
+  it.each([
+    ['the published entry', FILE, "import { plantFiles } from '@vibe-agent-toolkit/utils/testing';"],
+    ['the published entry, loaded late', FILE, "await import('@vibe-agent-toolkit/utils/testing');"],
+    ['a re-export', FILE, "export * from '@vibe-agent-toolkit/utils/testing';"],
+    ['a relative file', 'packages/utils/src/a.ts', "import { x } from './testing/plant-files.js';"],
+    ['a relative entry', 'packages/utils/src/io/fs/a.ts', "import { x } from '../../testing.js';"],
+    ['the older helpers', 'packages/utils/src/a.ts', "const x = require('./test-helpers.js');"],
+  ])("utils' test support is a load, by %s", (_form, file, body) => {
+    expect(usesIn(body, file)).toEqual([`load ${TEST_SUPPORT_LOAD}`]);
+  });
+
+  it.each([
+    ['its types', FILE, "import type { FaultSpec } from '@vibe-agent-toolkit/utils/testing';"],
+    ["another package's testing module", 'packages/resources/src/a.ts', "import { x } from './testing/a.js'; import { y } from './testing.js';"],
+  ])('not a load of it: %s', (_form, file, body) => {
+    expect(usesIn(body, file)).toEqual([]);
+  });
+
+  it('follows a require made by createRequire', () => {
+    const imported = "import { createRequire } from 'node:module';\n";
+    const created = 'builtin node:module#createRequire';
+    expect(usesIn(`${imported}const load = createRequire(import.meta.url); load('node:fs'); load.resolve('x');`)).toEqual(['builtin node:fs#*', created]);
+    expect(usesIn(`${imported}createRequire(import.meta.url)('glob');`)).toEqual([created, 'package glob']);
+    expect(usesIn(`${imported}const load = createRequire(import.meta.url); load(where);`)).toEqual([created, 'load require()']);
+    expect(usesIn("import m from 'node:module'; const load = m.createRequire('/'); load('node:fs');")).toEqual(['builtin node:fs#*', created]);
+  });
+});
+
+describe('scanSources: a module judged member by member', () => {
+  it.each([
+    ['a pure named import', "import { platform } from 'node:os';", []],
+    ['an I/O named import', "import { tmpdir } from 'node:os';", ['builtin node:os#tmpdir']],
+    ['members of a default import', "import os from 'node:os'; os.cpus(); os.homedir(); os['tmpdir']();", ['builtin node:os#homedir', 'builtin node:os#tmpdir']],
+    ['members of a namespace import', "import * as os from 'node:os'; os.homedir(); os.default.tmpdir();", ['builtin node:os#homedir', 'builtin node:os#tmpdir']],
+    ['a destructured namespace', "import * as os from 'node:os'; const { homedir: h } = os;", ['builtin node:os#homedir']],
+    ['a namespace handed on', "import * as os from 'node:os'; take(os);", ['builtin node:os#*']],
+    ['a namespace exported', "import * as os from 'node:os'; export { os };", ['builtin node:os#*']],
+    ['a computed member', "import * as os from 'node:os'; os[which]();", ['builtin node:os#*']],
+    ['a star re-export', "export * from 'node:os';", ['builtin node:os#*']],
+    ['an awaited import', "(await import('node:os')).homedir(); const os = await import('node:os'); os.cpus();", ['builtin node:os#homedir']],
+    ['a promised import', "import('node:os').then((os) => os.homedir());", ['builtin node:os#*']],
+    ['a required member', "require('node:os').homedir();", ['builtin node:os#homedir']],
+    ['import equals', "import os = require('node:os'); os.homedir();", ['builtin node:os#homedir']],
+    ['an entity alias', "import * as os from 'node:os'; import home = os.homedir;", ['builtin node:os#*']],
+    ['node:module, pure members', "import { isBuiltin, builtinModules } from 'node:module';", []],
+    ['node:module, any other member', "import { register } from 'node:module';", ['builtin node:module#register']],
+    ['ts.sys', "import ts from 'typescript'; ts.resolveModuleName(a, b, c, ts.sys);", ['package typescript#sys']],
+    ['ts.factory', "import ts from 'typescript'; ts.factory.createNull();", []],
+  ])('%s', (_form, body, expected) => {
+    expect(usesIn(body)).toEqual(expected);
+  });
+});
+
+describe('scanSources: process', () => {
+  it.each([
+    ['an I/O member', 'process.cwd();', ['process cwd']],
+    ['standard input', "process.stdin.on('data', take);", ['process stdin']],
+    ['a pure member', "process.exit(1); process.stdout.write('x');", []],
+    ['a member nobody has classified', "process.loadEnvFile('.env');", ['process loadEnvFile']],
+    ['bracket access', "process['cwd']();", ['process cwd']],
+    ['optional chaining', 'process?.cwd?.();', ['process cwd']],
+    ['parentheses and !', '(process)!.cwd();', ['process cwd']],
+    ['globalThis.process', "globalThis.process.cwd(); globalThis['process'].chdir('/'); global.process.umask();", ['process chdir', 'process cwd', 'process umask']],
+    ['a member destructured', 'const { cwd, exit, env: { HOME } } = process;', ['process cwd', 'process env:HOME']],
+    ['a rest destructured', 'const { exit, ...rest } = process;', ['value process']],
+    ['a destructured parameter default', 'function f({ cwd } = process) {}', ['process cwd']],
+    ['node:process, default', "import p from 'node:process'; p.cwd(); p.exit();", ['process cwd']],
+    ['node:process, named', "import { cwd as here, env, exit } from 'node:process'; env.HOME;", ['process cwd', 'process env:HOME']],
+    ['node:process, required', "require('process').cwd();", ['process cwd']],
+    ['node:process, re-exported', "export { env, cwd } from 'node:process';", ['process cwd', 'process env']],
+    ['a type test', "typeof process === 'undefined';", []],
+  ])('%s', (_form, body, expected) => {
+    expect(usesIn(body)).toEqual(expected);
+  });
+
+  it.each([
+    ['a literal read', 'process.env.HOME;', ['process env:HOME']],
+    ['a bracket read', "process.env['HOME']; process.env?.[`USER`];", ['process env:HOME', 'process env:USER']],
+    ['a destructured read', 'const { HOME, USER: user } = process.env;', ['process env:HOME', 'process env:USER']],
+    ['a write', "process.env['X'] = '1'; (process.env.Y) = '2'; process.env.Z! = '3';", ['process env=:X', 'process env=:Y', 'process env=:Z']],
+    ['a delete', "delete process.env['X'];", ['process env=:X']],
+    ['a read and write', "process.env.X ??= '1';", ['process env:X', 'process env=:X']],
+    ['a write whose value is read', 'process.env.X = process.env.Y;', ['process env:Y', 'process env=:X']],
+    ['a computed name', 'process.env[name];', ['process env']],
+    ['the whole object', 'const all = { ...process.env };', ['process env']],
+    ['the whole object, destructured', 'const { env } = process;', ['process env']],
+    ['a cast', '(process.env as Vars).HOME;', ['process env']],
+  ])('env: %s', (_form, body, expected) => {
+    expect(usesIn(body)).toEqual(expected);
+  });
+});
+
+describe('scanSources: globals and whole objects', () => {
+  it.each([
+    ['fetch', "await fetch('https://example.com');", ['global fetch']],
+    ['fetch as a value', 'take(fetch); const o = { fetch };', ['global fetch']],
+    ['a constructor', "new WebSocket('wss://example.com');", ['global WebSocket']],
+    ['globalThis.fetch', 'globalThis.fetch(u);', ['global fetch']],
+    ["globalThis['fetch']", "globalThis['fetch'](u); globalThis?.EventSource;", ['global EventSource', 'global fetch']],
+    ['fetch destructured', 'const { fetch: get } = globalThis;', ['global fetch']],
+    ['a property called fetch', 'client.fetch(u); const o = { fetch: 1 }; class C { fetch() {} }', []],
+    ['another global', 'globalThis.structuredClone(x);', []],
+    ["the host runtime's own API", "Bun.file('x').text(); globalThis.Bun.spawnSync(['ls']);", ['global Bun']],
+    ['a test for the runtime', "typeof Bun === 'undefined';", []],
+    ['a channel to other threads', "new BroadcastChannel('x');", ['global BroadcastChannel']],
+    ['process assigned', 'const p = process;', ['value process']],
+    ['process passed', 'take(process);', ['value process']],
+    ['process defaulted', 'function f(host = process) {}', ['value process']],
+    ['process cast', '(process as Host).cwd();', ['value process']],
+    ['process in a shorthand', 'take({ process });', ['value process']],
+    ['process by a computed member', 'process[name]();', ['value process']],
+    ['globalThis cast', '(globalThis as { gc?: unknown }).gc;', ['value globalThis']],
+    ['globalThis passed', "Reflect.get(globalThis, 'fetch');", ['value globalThis']],
+    ['extends', 'class A extends process.Base {}', ['process Base']],
+    ['a parameter decorator', 'class A { constructor(@inject(fetch) a) {} }', ['global fetch']],
+  ])('%s', (_form, body, expected) => {
+    expect(usesIn(body)).toEqual(expected);
+  });
+});
+
+describe('scanSources: a local name is not the global', () => {
+  it.each([
+    ['a const', 'const process = make(); process.cwd();'],
+    ['a parameter', 'const f = (process) => process.cwd();'],
+    ['a destructured parameter', 'function f({ fetch, a: [process] }) { fetch(process.cwd()); }'],
+    ['an import', "import { process } from './p.js'; process.cwd();"],
+    ['a function', 'function fetch() {} fetch();'],
+    ['a function used before it is declared', 'fetch(); function fetch() {}'],
+    ['a hoisted var', 'function f() { process.cwd(); if (a) { var process = make(); } }'],
+    ['a loop variable', 'for (const process of list) process.kill();'],
+    ['a caught error', 'try { a(); } catch (process) { process.kill(); }'],
+    ['a class', 'const a = class fetch { x = fetch; };'],
+    ['a function called require', "function require(name) {} require('node:fs');"],
+  ])('%s', (_form, body) => {
+    expect(usesIn(body)).toEqual([]);
+  });
+
+  it('only where it is in scope: the same file still reaches the global elsewhere', () => {
+    expect(usesIn('function f(process) { process.cwd(); }\nprocess.chdir(x);')).toEqual(['process chdir']);
+    expect(usesIn('{ const fetch = make(); }\nfetch(x);')).toEqual(['global fetch']);
+  });
+
+  it('an ambient declaration declares the global, not a local', () => {
+    expect(usesIn('declare const process: Host; process.cwd();')).toEqual(['process cwd']);
+  });
+});
+
+describe('scanSources: what it reports', () => {
+  it('reports a use once per file, at its first line, sorted by file, kind and member', () => {
+    const { uses } = scanSources(
+      new Map([
+        ['packages/planted/src/b.ts', 'process.cwd();'],
+        [FILE, "import { statSync } from 'node:fs';\nprocess.cwd();\nfetch(process.cwd());"],
+      ]),
+    );
+    expect(uses).toEqual([
+      { file: FILE, kind: 'builtin', member: 'node:fs#statSync', line: 1 },
+      { file: FILE, kind: 'global', member: 'fetch', line: 3 },
+      { file: FILE, kind: 'process', member: 'cwd', line: 2 },
+      { file: 'packages/planted/src/b.ts', kind: 'process', member: 'cwd', line: 1 },
+    ]);
+  });
+
+  it('lists every non-relative module loaded at run time, however it is loaded', () => {
+    const body = "import a from 'a'; import type t from 't'; export * from 'b/sub'; import c = require('c'); require('d'); import('node:path'); import './x.js'; process.getBuiltinModule('e');";
+    expect([...scanSources(new Map([[FILE, body]])).specifiers]).toEqual([
+      ['a', FILE], ['b/sub', FILE], ['c', FILE], ['d', FILE], ['node:path', FILE], ['e', FILE],
+    ]);
+  });
+
+  it('inside the io module only the primitives and env.ts may use the I/O set', () => {
+    const body = "import fs from 'node:fs';";
+    expect(usesIn(body, 'packages/utils/src/io/fs/text-file.ts')).toEqual(['builtin node:fs#*']);
+    expect(usesIn(body, 'packages/utils/src/io/fs/tree-change/primitives.ts')).toEqual(['builtin node:fs#*']);
+    expect(usesIn(body, 'packages/utils/src/primitives.ts')).toEqual(['builtin node:fs#*']);
+    expect(usesIn(body, 'packages/utils/src/io/fs/primitives.ts')).toEqual([]);
+    expect(usesIn(body, 'packages/utils/src/io/env.ts')).toEqual([]);
+  });
+
+  it('still lists what the primitives load, so the I/O set is closed over them', () => {
+    const { specifiers } = scanSources(new Map([['packages/utils/src/io/process/primitives.ts', "import which from 'which';"]]));
+    expect([...specifiers.keys()]).toEqual(['which']);
+  });
+});
+
+describe('scanSources: cost', () => {
+  // Asking a chain's base again at every link doubles the work per link. The count is of names looked
+  // up, so a regression fails on it; at this many links it is still quick enough to finish.
+  it('a long call chain costs a fixed number of looks per link', () => {
+    const links = 16;
+    const lookup = vi.spyOn(Scope.prototype, 'lookup');
+    try {
+      expect(usesIn(`z${'.optional()'.repeat(links)}; process.cwd();`)).toEqual(['process cwd']);
+      expect(lookup.mock.calls.length).toBeGreaterThan(0);
+      expect(lookup.mock.calls.length).toBeLessThan(links * 8);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+});
+
+describe('the scan scope', () => {
+  const packages: ScopePackage[] = [
+    { dir: 'planted', isPrivate: false, manifest: { bin: { a: './bin/a', b: 'dist/b.js' } } },
+    { dir: 'single', isPrivate: false, manifest: { bin: './bin/single' } },
+    { dir: 'utils', isPrivate: false, manifest: {} },
+    { dir: 'tools', isPrivate: true, manifest: { bin: './bin/tools' } },
+  ];
+
+  it('takes a published package bin that is not build output', () => {
+    expect(publishedBins(packages)).toEqual(['packages/planted/bin/a', 'packages/single/bin/single']);
+  });
+
+  it('refuses a JSX source of a published package, which it cannot read, instead of skipping it', () => {
+    expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/test/a.tsx'], packages)).toBeUndefined();
+    expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/src/a.tsx', 'packages/planted/src/deep/b.jsx'], packages)).toBe(
+      'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.ts to read them',
+    );
+  });
+
+  it.each([
+    ['packages/planted/src/a.ts', true],
+    ['packages/planted/src/deep/a.cts', true],
+    ['packages/planted/src/a.mts', true],
+    ['packages/planted/src/a.js', true],
+    ['packages/planted/bin/a', true],
+    ['packages/planted/bin/other', false],
+    ['packages/planted/src/types/a.d.ts', false],
+    ['packages/planted/src/types/a.d.cts', false],
+    ['packages/planted/src/a.json', false],
+    ['packages/planted/test/a.test.ts', false],
+    ['packages/tools/src/a.ts', false],
+    ['packages/tools/bin/tools', false],
+    ['packages/unknown/src/a.ts', false],
+    ['packages/utils/src/io/fs/primitives.ts', true],
+    ['packages/utils/src/testing.ts', false],
+    ['packages/utils/src/testing/plant-files.ts', false],
+    ['packages/utils/src/test-helpers.ts', false],
+    ['packages/planted/src/testing.ts', true],
+    ['packages/utils/eslint/rules/a.cjs', false],
+  ])('%s: %s', (file, expected) => {
+    expect(inScope(file, packages)).toBe(expected);
+  });
+});

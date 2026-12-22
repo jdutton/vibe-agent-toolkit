@@ -39,8 +39,10 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { shippingCodeSources } from './package-sources.js';
-import { loadedSpecifier, nodesOf, shippingImporters, sourceOf } from './typescript-ast.js';
+import { shippingCodeSources } from '../src/package-sources.js';
+import { loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.js';
+
+import { shippingImporters } from './shipping-importers.js';
 
 /** Parser libraries named exactly. */
 const PARSER_LIBRARY_NAMES: ReadonlySet<string> = new Set(['remark', 'unified', 'marked', 'jsonc-parser', 'ini', 'typescript']);

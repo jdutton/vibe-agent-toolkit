@@ -175,6 +175,7 @@ export {
 // so a following stat, a raw mkdir or a tree removal taken from here is judged at its call.
 export {
   chmod,
+  currentDirectory,
   existsSync,
   homeDirectory,
   lstat,
@@ -186,6 +187,7 @@ export {
   openForReading,
   openForReadingSync,
   opendirNamesSync,
+  outside,
   readdir,
   readdirSync,
   readFileSync,
@@ -215,5 +217,4 @@ export {
   type SymlinkType,
   type WriteOptions,
 } from './io/fs/primitives.js';
-export { outside } from './io/outside.js';
 export type { IoPurpose } from './io/place/purposes.js';

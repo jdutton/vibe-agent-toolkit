@@ -57,6 +57,13 @@ describe('WorkDumpSchema', () => {
     expect(WorkDumpSchema.safeParse(value).success).toBe(true);
   });
 
+  it('accepts however many intent paths the writer kept, up to the count', () => {
+    const paths = Array.from({ length: 21 }, (_, index) => `/p${String(index)}`);
+    const unintended = { count: paths.length, paths };
+    const value = { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended } } };
+    expect(WorkDumpSchema.safeParse(value).success).toBe(true);
+  });
+
   it.each([
     ['a counter this build does not know', { pid: 1, role: 'cli', counters: { ...counters(), 'store.rows.decoded.future': 1 }, ioIntent: {} }],
     ['a negative count', { pid: 1, role: 'cli', counters: counters({ 'git.calls': -1 }), ioIntent: {} }],
@@ -68,7 +75,6 @@ describe('WorkDumpSchema', () => {
     ['an intent entry missing a list', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { unintended: INTENT_ENTRY.unintended } } }],
     ['an intent list with an unknown field', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: 1, paths: ['/a'], first: '/a' } } } }],
     ['an intent count that is negative', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: -1, paths: [] } } } }],
-    ['an intent list of more than 20 paths', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: 21, paths: Array.from({ length: 21 }, (_, index) => `/p${String(index)}`) } } } }],
     ['an intent list holding more paths than its count', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: 1, paths: ['/a', '/b'] } } } }],
     ['an empty entry-point name', { pid: 1, role: 'cli', counters: counters(), ioIntent: { '': INTENT_ENTRY } }],
   ])('refuses %s', (_label, value) => {

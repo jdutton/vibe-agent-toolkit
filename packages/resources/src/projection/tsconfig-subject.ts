@@ -5,7 +5,7 @@
  * (`subject-handle.ts`): the config's own text, the tree TypeScript's host reads, the case rule and the
  * document limits. The same record therefore serves a computed answer and validates a stored one. The
  * function reads no disk, holds no state between subjects, and decides nothing about a synthetic path
- * except through `synthetic-root.ts` (the closure check holds all three: `stored-reduce-closure.test.ts`,
+ * except through `synthetic-root.ts` (the reduce zones hold all three: dev-tools `io-boundary/zones.ts`,
  * and the `sole-recording-handle` lint rule on {@link parseTsconfigSubject}).
  *
  * It is its own module so its closure holds no loader state: it imports TypeScript as a type only, and

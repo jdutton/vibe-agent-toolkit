@@ -60,7 +60,7 @@ interface CounterInternals {
   toDump(state: CounterState): Dump;
   parseFrameLocation(frame: string): string | null;
   classifyStack(stack: string, selfFile: string): { cls: 'user' | 'loader'; site: string };
-  nextDumpPath(dir: string, pid: number, exists: (file: string) => boolean): string;
+  nextDumpPath(dir: string, pid: number, thread: number, exists: (file: string) => boolean): string;
   wrapFunction(state: CounterState, owner: object, key: string, label: string): void;
   toRows(state: CounterState): DumpRow[];
 }

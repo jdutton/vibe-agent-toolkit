@@ -79,13 +79,20 @@ the file that ships with the pack.
 
 ## Rules this repo turns on beyond `recommended`
 
-Most are listed with their exempt files in `eslint.config.js`. One has no exemption and no backlog:
+Most are listed with their exempt files in `eslint.config.js`. These need more than that list says:
 
 - **`no-spread-push`**, over product source: `target.push(...items)` is an argument list, which
   overflows the call stack past roughly 125,000 items. A gitignored 200,000-file `.venv` walk did
   exactly that in the projection crawl, and three agent-skills walks had the same shape. Every
   append goes through `appendAll(target, items)` from `@vibe-agent-toolkit/utils`; a spread into an
   array literal (`appendAll(lines, ['header', ...rows])`) is not an argument list and is allowed.
+- **`io-shape`**, over the `src/` of every published package except `packages/utils/src/io/`: the
+  purpose given to an `outside.*` operation, and the module name given to `import()`, `require()` or
+  `import.meta.resolve()`, is a string literal written in the call, so that a search of the source
+  finds it. The repo-wide I/O checks also fail on a purpose or a module name they cannot read; this
+  rule says so in the editor. An `outside.*` operation handed on as a value is reported too, which
+  only this rule does. It does not follow a copy of the namespace (`const o = outside`). The io modules are left out because they thread a purpose and load
+  a computed path by design; everything else goes through them (`dynamicImportPath(path)`).
 - **`content-key-opaque`**, type-aware, over every package's `.ts`/`.cts`, `src` and `test` alike:
   a `ContentKey` (`string & { readonly __brand: 'ContentKey' }`) is opaque outside the files that
   own its format. It reports a type assertion to the brand, or to an array, record, object or

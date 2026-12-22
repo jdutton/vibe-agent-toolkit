@@ -276,3 +276,10 @@ export function isTypeScriptProject(pkg: WorkspacePackage, repoRoot: string): bo
     typeof scripts === 'object' && scripts !== null && typeof (scripts as Record<string, unknown>)['build'] === 'string';
   return hasBuild && existsSync(safePath.join(repoRoot, 'packages', pkg.dir, 'tsconfig.json'));
 }
+
+/** The package a bare specifier names: `glob/x` is `glob`, `@a/b/x` is `@a/b`. */
+export function packageNameOf(specifier: string): string {
+  const first = specifier.indexOf('/');
+  const end = specifier.startsWith('@') && first !== -1 ? specifier.indexOf('/', first + 1) : first;
+  return end === -1 ? specifier : specifier.slice(0, end);
+}

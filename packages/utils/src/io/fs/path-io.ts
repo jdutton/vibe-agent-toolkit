@@ -7,7 +7,7 @@ import { resolvedTempRootSpellings } from '../place/primitives.js';
 import type { IoPurpose } from '../place/purposes.js';
 
 import { walkedRealpathSync } from './link-following.js';
-import { mkdirSync, outsideFs, tempDirectoryName } from './primitives.js';
+import { mkdirSync, outside, tempDirectoryName } from './primitives.js';
 import { assertNoSnapshotCovers } from './tree-change/host-chain.js';
 
 /**
@@ -169,6 +169,6 @@ export function mkdirSyncRealAs(
 ): string {
   assertNoSnapshotCovers(dirPath);
   if (purpose === null) mkdirSync(dirPath, options);
-  else outsideFs.mkdirSync(purpose, dirPath, options);
+  else outside.mkdirSync(purpose, dirPath, options);
   return realpathOrSelf(dirPath, dirPath);
 }

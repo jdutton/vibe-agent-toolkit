@@ -50,7 +50,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { packageSources } from './package-sources.js';
+import { packageSources } from '../src/package-sources.js';
 
 /** The registry's own crawl entry points, called as methods. */
 const CRAWL_METHODS = ['crawl', 'addResources', 'fromCrawl'] as const;

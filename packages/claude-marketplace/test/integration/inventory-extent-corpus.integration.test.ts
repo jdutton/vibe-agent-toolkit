@@ -65,20 +65,22 @@ import {
   FilesystemExtentContributor,
   ProjectionBuilder,
   populate,
+  ResourceRegistry,
   type JsonValue,
   type Projection,
   type ProjectionBase,
   RunContentCache,
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { atLeastTierTimeout, refuseUnreadableFixture } from '@vibe-agent-toolkit/utils/testing';
+import { atLeastTierTimeout, type InjectedErrno, refuseUnreadableFixture } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, describe, expect, inject, it } from 'vitest';
 
-import { crawlSkillLinkRegistry, INVENTORY_REFUSED_GITIGNORED, inventoryExtentContributorId, inventoryExtentDeclaration, InventorySkillExtentContributor } from '../../src/index.js';
+import { crawlSkillLinkRegistry, extractClaudeSkillInventory, INVENTORY_REFUSED_GITIGNORED, inventoryExtentContributorId, inventoryExtentDeclaration, InventorySkillExtentContributor, NO_GIT_TRACKER } from '../../src/index.js';
+import { rejectionOf, underFaults } from '../test-helpers.js';
 
 // ============================================================================
 // The corpora
@@ -464,6 +466,7 @@ function walkOptionsFor(corpus: Corpus, skill: CorpusSkill): WalkLinkGraphOption
     skillRootPath: skill.absolutePath,
     excludeNavigationFiles: true,
     ownOutputDir: undefined,
+    faultSide: () => 'source',
   };
   if (corpus.gitTracker !== undefined) {
     options.gitTracker = corpus.gitTracker;
@@ -831,4 +834,35 @@ describe('inventory extent as a shadow of collectLinkedFiles', () => {
     }
     expect(divergence?.walkerOnly).toEqual([]);
   }, atLeastTierTimeout(inject('tierTestTimeout'), 600_000));
+});
+
+/** One parsed skill, and its extraction while the project root's `realpath` fails with `errno`. */
+async function refusedRoot(errno: InjectedErrno): Promise<{ root: string; skill: string; run: () => ReturnType<typeof extractClaudeSkillInventory> }> {
+  const outer = toForwardSlash(mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-inventory-refused-root-')));
+  const root = safePath.join(outer, 'project');
+  mkdirSyncReal(root);
+  const skill = safePath.join(root, 'SKILL.md');
+  writeFileSync(skill, FIXTURE_FILES['skills/demo/SKILL.md'] ?? '');
+  // Parsed under the parent: a root that resolved once in this process is never resolved again.
+  const registry = ResourceRegistry.fromResources(root, [await new ResourceRegistry({ baseDir: outer }).addResource(skill)]);
+  const run = (): ReturnType<typeof extractClaudeSkillInventory> => underFaults(
+    root,
+    { faults: [{ op: 'realpath', path: (path) => path === root, errno }] },
+    () => extractClaudeSkillInventory(skill, { dispatcher: undefined, sharedRegistry: registry, gitTrackerSource: NO_GIT_TRACKER }),
+  );
+  return { root, skill, run };
+}
+
+describe('collectLinkedFiles over a project root the OS refuses to resolve', () => {
+  it('records a refusal as the walk\'s classified fault, naming the skill and the root', async () => {
+    const { root, skill, run } = await refusedRoot('EACCES');
+    expect((await run()).parseErrors).toEqual([
+      { path: skill, message: `link walk failed: Could not walk the links of ${skill} (EACCES): ${root}`, unreadable: true },
+    ]);
+  });
+
+  it('throws a failing device as a fault of the source, never a raw errno', async () => {
+    const { root, run } = await refusedRoot('EIO');
+    expect(await rejectionOf(run)).toMatchObject({ code: FS_FAULT_CODE, side: 'source', errno: 'EIO', path: root });
+  });
 });

@@ -78,8 +78,7 @@ import { decodeUtf8Exactly } from '../../text-content.js';
 import { probeCaseFolding } from '../fs/case-rule.js';
 import type { DirectoryRefusal } from '../fs/fs-utils.js';
 import { normalizePath } from '../fs/path-io.js';
-import { lstatSync } from '../fs/primitives.js';
-import { outside } from '../outside.js';
+import { lstatSync, outside } from '../fs/primitives.js';
 
 import { type GitBytesRunResult, runGit, runGitBytes } from './git-run.js';
 import { type GitHiddenEntry, type GitTreeKeyFailure, gitTreeSnapshot } from './git-snapshot.js';

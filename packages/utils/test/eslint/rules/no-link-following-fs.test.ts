@@ -50,6 +50,7 @@ const CASES: RuleCases = {
     { code: "import fs from 'node:fs/promises'; await fs.stat(p);", filename: SRC, errors: ERR },
     { code: "import * as fs from 'node:fs'; fs.statSync(p);", filename: SRC, errors: ERR },
     { code: "import fs from 'node:fs'; await fs.promises.stat(p);", filename: SRC, errors: ERR },
+    { code: "await (await import('node:fs')).promises.stat(p);", filename: SRC, errors: ERR },
     { code: "import { promises } from 'node:fs'; await promises.realpath(p);", filename: SRC, errors: ERR },
     { code: "import { promises as fsp } from 'node:fs'; await fsp.stat(p);", filename: SRC, errors: ERR },
     { code: "const { stat } = require('node:fs/promises'); stat(p);", filename: SRC, errors: ERR },

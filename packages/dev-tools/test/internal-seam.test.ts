@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { packageSources } from './package-sources.js';
+import { packageSources } from '../src/package-sources.js';
 
 const SEAM = '__internal';
 

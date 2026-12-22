@@ -28,7 +28,7 @@ import {
 import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { type InventoryPopulation } from './inventory-population.js';
-import { recordedFailure } from './recorded-failure.js';
+import { recordedFailure, recordOnce } from './recorded-failure.js';
 import { ClaudeSkillInventory } from './types.js';
 
 type ParseErrors = ClaudeSkillInventory['parseErrors'];
@@ -41,7 +41,7 @@ type ParseErrors = ClaudeSkillInventory['parseErrors'];
  * crawl, and a plugin of only commands/ and agents/ walks no links at all.
  *
  * The provider is invoked from INSIDE the link walk's try/catch, which is what
- * keeps both extractors' "never throws" contract intact: a crawl that fails
+ * keeps an unreadable path from ending either extractor: a crawl that meets one
  * (one unreadable markdown file under the root is enough) degrades that skill's
  * `files.linked` to empty and surfaces as a parseErrors entry, exactly as it did
  * when the crawl was unconditionally inline.
@@ -176,8 +176,8 @@ export interface ClaudeSkillInventoryOptions {
  * Build a SkillInventory for a single SKILL.md.
  *
  * Consumes existing link-graph and frontmatter machinery — does not
- * re-walk or re-parse. Failures inside those parsers are surfaced via
- * parseErrors[]; nothing here throws on bad input.
+ * re-walk or re-parse. Bad input, and a path that is absent, refused or of the
+ * wrong type, is a parseErrors[] row; any other fault (a failing device) throws.
  */
 export async function extractClaudeSkillInventory(
 	skillMdPath: string,
@@ -342,6 +342,12 @@ function parseRefusedRow(entry: ParseRefusedResource): ParseErrors[number] {
 	return { path: entry.filePath, message: entry.reason, parseRefused: entry.code };
 }
 
+/** The row for a SKILL.md the crawl met and could not read: it is not in the registry, so none of its links are walked. */
+function recordUnreadSkill(absolute: string, registry: ResourceRegistry, parseErrors: ParseErrors): void {
+	const unread = registry.getUnreadableResources().find((entry) => safePath.resolve(entry.filePath) === absolute);
+	if (unread !== undefined) recordOnce(parseErrors, absolute, Object.assign(new Error(unread.reason), { code: unread.code }));
+}
+
 async function walkLinkedFiles(
 	absolute: string,
 	parseErrors: ParseErrors,
@@ -370,19 +376,20 @@ async function walkLinkedFiles(
 
 		const registry = await registryFor(projectRoot, options.sharedRegistry);
 		const skillResource = registry.getResource(absolute);
-		if (skillResource !== undefined) {
+		if (skillResource === undefined) {
+			recordUnreadSkill(absolute, registry, parseErrors);
+		} else {
 			const gitTracker = await gitTrackerFor(projectRoot, options.gitTrackerSource);
 			collectLinkedFiles(skillResource.id, registry, absolute, projectRoot, linked, gitTracker);
 		}
-		// A file the crawl refused to parse is not admitted, so the walk met it on
-		// disk as an opaque asset: its links never walked, nothing in it checked.
+		// A file the crawl refused to parse is not admitted: the walk met it as an opaque asset, unchecked.
 		for (const entry of refusedAmong(registry.getParseRefusedResources(), [absolute, ...linked])) {
 			pushRow(parseErrors, parseRefusedRow(entry));
 		}
 	} catch (e) {
 		// A row only for an unlistable directory or what the classifier allowlists.
 		if (!(e instanceof DirectoryListingRefusedError)) classifyParseFailure(e);
-		parseErrors.push({ path: absolute, message: `link walk failed: ${(e as Error).message}` });
+		parseErrors.push(recordedFailure(absolute, `link walk failed: ${(e as Error).message}`, e));
 	}
 	return linked;
 }
@@ -512,6 +519,7 @@ function collectLinkedFiles(
 		excludeNavigationFiles: true,
 		// An inventory walks the installed skill as SOURCE: nothing under it is this run's output.
 		ownOutputDir: undefined,
+		faultSide: () => 'source',
 	};
 	if (gitTracker !== undefined) {
 		walkOptions.gitTracker = gitTracker;

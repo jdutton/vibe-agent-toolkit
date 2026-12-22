@@ -3,7 +3,8 @@
  *
  * The lab injects this with `NODE_OPTIONS=--require <counter.cjs>`, so it loads
  * before anything else and can replace the filesystem and child-process entry
- * points with wrappers that count. On exit it writes one JSON dump per process.
+ * points with wrappers that count. On exit it writes one JSON dump per process,
+ * and one more per worker thread, which loads the counter for itself.
  *
  * ## Why this file is `.cts`
  *
@@ -93,6 +94,7 @@ import type * as ChildProcessModule from 'node:child_process';
 import type * as FsModule from 'node:fs';
 import type * as FsPromisesModule from 'node:fs/promises';
 import path = require('node:path');
+import workerThreads = require('node:worker_threads');
 
 /**
  * Largest distinct-argument set kept per bucket.
@@ -214,7 +216,7 @@ interface CounterState {
   windowsOpened: number;
 }
 
-/** One process's dump file. `windows` is present only when a window was requested. */
+/** One dump file: one process's, or one of its worker threads'. `windows` is present only when a window was requested. */
 interface Dump {
   readonly pid: number;
   readonly rows: readonly DumpRow[];
@@ -710,29 +712,32 @@ function toRows(state: CounterState): DumpRow[] {
   return rows;
 }
 
-/** How many `io-<pid>-<n>.json` names to try before giving up on a free one. */
+/** How many indexes to try before giving up on a free dump name. */
 const DUMP_INDEX_LIMIT = 10_000;
 
 /**
- * The first unused `io-<pid>-<n>.json` in a directory.
+ * The first unused `io-<pid>-<thread>-<n>.json` in a directory.
  *
- * pids are recycled, and repeats of one command share a log directory, so a
- * name keyed on pid alone would let a later run silently overwrite an earlier
- * measurement.
+ * The threads of one process share its pid and can exit together, so the name
+ * carries the thread: without it two threads look, both find one name free, and
+ * the second erases the first's rows. The index is for what is already on disk:
+ * pids are recycled, and repeats of one command can share a log directory.
  *
  * @param dir - Log directory
  * @param pid - The dumping process
+ * @param thread - The dumping thread's id, 0 for the main thread
  * @param exists - Predicate for "this file is already there"
  * @returns A path to write
+ * @throws When every index is taken, rather than overwrite a dump
  */
-function nextDumpPath(dir: string, pid: number, exists: (file: string) => boolean): string {
+function nextDumpPath(dir: string, pid: number, thread: number, exists: (file: string) => boolean): string {
   for (let index = 0; index < DUMP_INDEX_LIMIT; index++) {
-    const candidate = path.join(dir, `io-${pid}-${index}.json`);
+    const candidate = path.join(dir, `io-${pid}-${thread}-${index}.json`);
     if (!exists(candidate)) {
       return candidate;
     }
   }
-  return path.join(dir, `io-${pid}-${DUMP_INDEX_LIMIT}.json`);
+  throw new Error(`no free name for process ${pid}, thread ${thread} in '${dir}' after ${DUMP_INDEX_LIMIT} tries`);
 }
 
 /**
@@ -749,7 +754,7 @@ function nextDumpPath(dir: string, pid: number, exists: (file: string) => boolea
 function writeDump(state: CounterState, captured: CapturedFs): void {
   try {
     captured.mkdirSync(state.logDir, { recursive: true });
-    const file = nextDumpPath(state.logDir, process.pid, captured.existsSync);
+    const file = nextDumpPath(state.logDir, process.pid, workerThreads.threadId, captured.existsSync);
     // No version field, and adding one back is a defect: `dump.ts`'s strict
     // schema refuses anything that is not exactly this shape, and it moves the
     // instant a row's fields move — where an integer moved only when a human

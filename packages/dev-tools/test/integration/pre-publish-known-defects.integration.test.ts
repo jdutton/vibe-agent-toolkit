@@ -49,10 +49,14 @@ describe('pre-publish-check --release-readiness: Check 16 (known defects)', () =
     expect(status).toBe(ExitCode.OK);
   });
 
-  it('passes a stable version whose register blocks nothing', async () => {
-    const { status, stdout } = await run('1.0.0', false);
+  it('passes a stable version whose register blocks nothing, and runs the changelog checks', async () => {
+    // Not the exit code: the last check may refuse a stable version for its own reason.
+    const { stdout } = await run('1.0.0', false);
     expect(stdout).toContain('No known defect blocks this version');
-    expect(status).toBe(ExitCode.OK);
+    expect(stdout).not.toContain(BLOCKING_ENTRY);
+    expect(stdout).toContain('No stale unreleased content');
+    expect(stdout).toContain('CHANGELOG section for v1.0.0 has content');
+    expect(stdout).toContain('Checking temporary I/O entries that block the stable tag');
   });
 
   it('refuses to run without --root rather than checking whatever tree it stands in', () => {

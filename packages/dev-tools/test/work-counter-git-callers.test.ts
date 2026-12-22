@@ -25,7 +25,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
-import { packageSources } from './package-sources.js';
+import { packageSources } from '../src/package-sources.js';
 
 /** The package every git spawn goes through. */
 const GIT_PACKAGE = '@vibe-validate/git';

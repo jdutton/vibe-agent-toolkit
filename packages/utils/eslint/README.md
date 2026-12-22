@@ -73,7 +73,7 @@ The table is **generated** from each rule's `meta.docs` by `bun run generate:cla
 **The auto-fix writes the import to the subpath in that column**, not to the barrel — `--fix` on a raw `path.join()` inserts `import { safePath } from '@vibe-agent-toolkit/utils/path'`. A file that already reaches the helper through the barrel keeps its existing import and only has the call rewritten: adding a second binding of the same name is a `SyntaxError`, not a redundant import.
 
 <!-- gen:eslint-rules -->
-49 rules; 4 auto-fix. `configs.recommended` enables 17 of them (15 at `error`, 2 at `warn`); `—` in the last column means the rule ships but must be enabled by name.
+50 rules; 4 auto-fix. `configs.recommended` enables 17 of them (15 at `error`, 2 at `warn`); `—` in the last column means the rule ships but must be enabled by name.
 
 #### Path handling
 
@@ -157,6 +157,7 @@ The table is **generated** from each rule's `meta.docs` by `bun run generate:cla
 | Rule | Bans | Use instead | Subpath | Fix | `recommended` |
 |---|---|---|---|---|---|
 | `content-key-opaque` | a cast to `ContentKey` or to an array/object of them (or an `as never`/`as any` cast where one is expected), a user-written `x is ContentKey` guard, any member access, index, spread, destructure, iteration or regex call on a `ContentKey`, `compareCodeUnits`/`localeCompare` with one (type-aware) | `parseContentKey`, `formatContentKey`, `contentKeyParts`, `orderContentKeys`; `===` compares two | — |  | — |
+| `io-shape` | `outside.stat(purpose, p)`, `outside.*` handed on as a value, `import(name)`, `require(name)`, `import.meta.resolve(name)` | the purpose or module name spelled out in the call; `dynamicImportPath(path)` for a module whose path is only known at run time | `/io` |  | — |
 | `no-spread-push` | `target.push(...items)` | `appendAll(target, items)` | — |  | — |
 | `registry-iteration` | `Object.values`/`keys`/`entries`/`getOwnPropertyNames(X)`, `Reflect.ownKeys(X)`, `for (… in X)` over `PROJECTION_TABLES`, `ROW_SET_TABLES` or `DERIVED_TABLES` (renamed and namespace imports included) | `storedRelationSpecs()`, `queryableRelationSpecs()`, `allDerivedSpecs()` filtered by `kind`; named access stays legal | — |  | — |
 
@@ -300,6 +301,8 @@ Every rule marked `—` in the table ships without riding in `recommended`, and 
 **Test-style opinions** — `no-test-scoped-functions` (where a helper may be declared) and `require-justified-skip` (the annotation grammar for a disabled test). Neither is a portability or correctness fact, and installing this package for `safePath.join()` should not also import someone else's test conventions. Both are worth turning on deliberately.
 
 **A cost only some codebases should pay** — `no-spread-push`. `target.push(...items)` throws `RangeError: Maximum call stack size exceeded` past roughly 125,000 items, because a spread argument is an argument list. Whether an array is bounded cannot be read off the code, so the rule refuses every spread but an array literal written in place, and names `appendAll(target, items)` from `@vibe-agent-toolkit/utils`. That is worth it where arrays come from unbounded walks of a working tree, as they do throughout this repo, and noise where they do not.
+
+**A closed program, not every program**: `io-shape`. It requires two arguments to be string literals written in the call: the purpose given to an `outside.*` operation from `@vibe-agent-toolkit/utils/io` (why the program reaches outside its root), and the module name given to `import()`, `require()` or `import.meta.resolve()`. With both spelled out, a search of the source finds the purpose and the module by name. The rule does not follow values: a copy of the namespace (`const o = outside`), `require.resolve(name)` and a `require` under another name are not reported. Loading a module by a computed name is ordinary in a plugin host, so turn the rule on where that list is meant to be closed. A module whose path is only known at run time goes through `dynamicImportPath(path)`. The rule takes no options: leave a file that loads or forwards by design out with your config's `ignores`.
 
 **Names a value only your runner config can provide** — `no-literal-test-timeout`. Its remedy is a multiple of the tier timeout your vitest config hands its tests (`provide`/`inject`); this pack cannot supply that value, so the rule cannot ride in `recommended`.
 

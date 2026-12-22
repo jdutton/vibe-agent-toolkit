@@ -93,6 +93,8 @@ const PROBE_FILES: Readonly<Record<string, string>> = {
   'fact-store-access-boundary': 'packages/resources/src/projection/merge.ts',
   // Scoped to the subject modules; the first of the two it names (`tsconfig-subject.ts`) is the probe.
   'sole-recording-handle': 'packages/resources/src/projection/tsconfig-subject.ts',
+  // Scoped to published `src/` outside utils' io modules; the scope is held both ways below.
+  'io-shape': 'packages/resources/src/parser-loader.ts',
   // Deliberately scoped to the skill-test staging code, so it needs its own.
   'no-unsafe-root-join': 'packages/utils/src/io/process/skill-test/spawn-claude.ts',
   'require-justified-skip': REPO_WIDE_PROBE,
@@ -225,11 +227,33 @@ describe('local ESLint rules excluded from `recommended` are enabled in this rep
   });
 });
 
-/** The purity rule's severity for one repository path, or `undefined` when it is not configured there. */
-async function puritySeverityAt(relative: string): Promise<unknown> {
+/** One local rule's severity for one repository path, or `undefined` when it is not configured there. */
+async function severityAt(name: string, relative: string): Promise<unknown> {
   const config = await eslint.calculateConfigForFile(`${REPO_ROOT}/${relative}`);
-  return config.rules?.['local/skill-text-core-purity']?.[0];
+  return config.rules?.[`local/${name}`]?.[0];
 }
+
+const puritySeverityAt = (relative: string): Promise<unknown> => severityAt('skill-text-core-purity', relative);
+
+describe('`local/io-shape` governs published source outside the io modules', () => {
+  it.each([
+    'packages/utils/src/io.ts',
+    'packages/utils/src/testing.ts',
+    'packages/cli/src/a-module-not-yet-written.ts',
+    'packages/a-package-not-yet-added/src/index.ts',
+  ])('holds %s', async (path) => {
+    expect(await severityAt('io-shape', path)).toBe(ERROR);
+  });
+
+  it.each([
+    'packages/utils/src/io/fs/tree-change/host-chain.ts',
+    'packages/dev-tools/src/run-vat.ts',
+    'packages/lab/src/store.ts',
+    'packages/utils/test/barrel-exports.test.ts',
+  ])('does not hold %s', async (path) => {
+    expect(await severityAt('io-shape', path)).toBeUndefined();
+  });
+});
 
 describe('`local/skill-text-core-purity` governs the skill-text directory by glob, the declaration aside', () => {
   const directory = 'packages/resources/src/skill-text';

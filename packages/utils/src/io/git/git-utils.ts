@@ -11,6 +11,7 @@ import { requireUnreadablePolicy, settleRefusal, type UnreadablePolicy } from '.
 import { safePath } from '../../path-core.js';
 import { directoryRefusalFor, listingFailure } from '../fs/fs-utils.js';
 import { entryPresentIn } from '../fs/path-present.js';
+import { currentDirectory } from '../fs/primitives.js';
 
 import { lookupGitRoot, rememberGitRoot } from './git-root-cache.js';
 import { runGit } from './git-run.js';
@@ -293,10 +294,10 @@ export function gitLsOthers(options: GitListingOptions & {
  * {@link GitTracker} once and use `isIgnoredByActiveSet()` for O(1) in-repo lookups.
  *
  * @param filePath - Absolute or relative path to check
- * @param cwd - Working directory (defaults to process.cwd())
+ * @param cwd - Working directory (defaults to the current directory)
  * @returns true if file is gitignored, false otherwise
  */
-export function isGitIgnored(filePath: string, cwd: string = process.cwd()): boolean {
+export function isGitIgnored(filePath: string, cwd: string = currentDirectory()): boolean {
   // `git check-ignore` exits 128 for two unrelated conditions: "not a git repository"
   // and "beyond a symbolic link". The exit code alone cannot distinguish them, and the
   // symlink recovery below (walk the ancestors, re-spawning git for each) is exactly
