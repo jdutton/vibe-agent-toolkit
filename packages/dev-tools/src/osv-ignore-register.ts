@@ -37,6 +37,12 @@ export interface AcceptedAdvisory {
 export const ACCEPTED_ADVISORIES: Readonly<Record<string, AcceptedAdvisory>> = {
   // zod 3 has no fixed release; the fix is the zod 4 migration. See the entry's comment.
   'GHSA-mrhx-c7xc-m3w5': { package: 'zod', accepted: ['3.25.76'] },
+  // domutils 3 has no fixed release, and cheerio throws on domutils 4. See the entries' comment.
+  'GHSA-42h4-gpjh-8xhf': { package: 'domutils', accepted: ['3.2.2'] },
+  'GHSA-5pwf-qwq7-cwxj': { package: 'domutils', accepted: ['3.2.2'] },
+  'GHSA-f3vc-4w2g-4762': { package: 'domutils', accepted: ['3.2.2'] },
+  'GHSA-pvqx-4ghw-x6gp': { package: 'domutils', accepted: ['3.2.2'] },
+  'GHSA-qx47-vpjg-465w': { package: 'domutils', accepted: ['3.2.2'] },
 };
 
 /** One well-formed `[[IgnoredVulns]]` entry. */

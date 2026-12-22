@@ -9,12 +9,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { workingTreeScanFiles } from '../../src/built-output-edges.js';
-import { scanTestTree } from '../../src/built-output-scan.js';
+import { REPOSITORY_LIMITS, scanTestTree } from '../../src/built-output-scan.js';
 import { PROJECT_ROOT } from '../../src/common.js';
 import { readWorkspaceGraph } from '../../src/workspace-graph.js';
 
 describe('scanTestTree on the real tree (integration)', () => {
-  const result = scanTestTree(PROJECT_ROOT, readWorkspaceGraph(PROJECT_ROOT), workingTreeScanFiles(PROJECT_ROOT));
+  const result = scanTestTree(PROJECT_ROOT, readWorkspaceGraph(PROJECT_ROOT), workingTreeScanFiles(PROJECT_ROOT), REPOSITORY_LIMITS);
   const reaches = result.reaches.map(({ site, dir, subpath, open }) => ({ site, dir, subpath, open }));
 
   it('finds the reaches this repository is known to have', () => {

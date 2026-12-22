@@ -9,7 +9,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { judgeScriptWord, scanTestTree } from '../src/built-output-scan.js';
+import { PathEvaluator, ScanIndex } from '../src/built-output-paths.js';
+import { evaluated, judgeScriptWord, REPOSITORY_LIMITS, scanTestTree } from '../src/built-output-scan.js';
 import type { WorkspaceGraph, WorkspacePackage } from '../src/workspace-graph.js';
 
 import { cleanupTestTempDir, createTestTempDir, writeFiles } from './test-helpers.js';
@@ -50,7 +51,7 @@ describe('scanTestTree on fixture sources', () => {
   });
 
   const scan = (text: string, extra: Record<string, string> = {}): ReturnType<typeof scanTestTree> =>
-    scanTestTree(root, graphOf('alpha', 'beta'), writeFiles(root, { [SITE]: PRELUDE + text, ...extra }));
+    scanTestTree(root, graphOf('alpha', 'beta'), writeFiles(root, { [SITE]: PRELUDE + text, ...extra }), REPOSITORY_LIMITS);
   /** The reaches, without the site fields every fixture shares, and the findings. */
   const reachesOf = (text: string): { reaches: Array<{ dir: string; subpath: string; open: boolean }>; findings: readonly unknown[] } => {
     const { reaches, findings } = scan(text);
@@ -153,8 +154,104 @@ describe('scanTestTree on fixture sources', () => {
     expect(result.reaches).toMatchObject([{ site: 'vitest.setup.ts', dir: 'alpha', subpath: 'dist/s.js' }]);
   });
 
+  it('traces a parameter to a call in a file read later, and keeps the reaches in file order', () => {
+    const helper = 'packages/beta/test/a-helper.ts';
+    const caller = 'packages/beta/test/z.test.ts';
+    const result = scan("safePath.join(ROOT, 'packages/alpha/dist/own.js');", {
+      [helper]: `${PRELUDE}export function bin(pkg: string) { return safePath.join(ROOT, 'packages', pkg, 'dist/a.js'); }`,
+      [caller]: "import { bin } from './a-helper.js';\nbin('alpha');",
+    });
+
+    expect(result.findings).toEqual([]);
+    expect(result.reaches.map(({ site, subpath }) => [site, subpath])).toEqual([[helper, 'dist/a.js'], [SITE, 'dist/own.js']]);
+  });
+
+  // None of these files has an import or export, so TypeScript would put their names in one global scope.
+  it.each([
+    ['var', 'ts'],
+    ['const', 'ts'],
+    ['let', 'ts'],
+    ['const', 'mts'],
+    ['const', 'cts'],
+    ['const', 'js'],
+  ])("reads each file's own `%s` when several .%s files without an import declare the same name", (keyword, extension) => {
+    const script = (file: string): string => `${keyword} BIN = '../../alpha/dist/${file}.js';\nrequire(BIN);`;
+    const result = scan('expect(1).toBe(1);', {
+      [`packages/beta/test/a.${extension}`]: script('a'),
+      [`packages/beta/test/b.${extension}`]: script('b'),
+    });
+
+    expect(result.reaches.map(({ subpath }) => subpath)).toEqual(['dist/a.js', 'dist/b.js']);
+    expect(result.findings).toEqual([]);
+  });
+
+  it('gives JavaScript files that assign a global one answer each, whichever is read first', () => {
+    const script = "process.env.X = 'x';\nrequire('node:fs').readFileSync(`${process.cwd()}/dist/x.js`);";
+    const [a, b] = ['a', 'b'].map((name) => scan('expect(1).toBe(1);', { [`packages/beta/test/${name}.js`]: script }));
+    const both = scan('expect(1).toBe(1);', { 'packages/beta/test/a.js': script, 'packages/beta/test/b.js': script });
+
+    expect(both.reaches).toEqual([...(a?.reaches ?? []), ...(b?.reaches ?? [])]);
+    expect(both.findings).toEqual([...(a?.findings ?? []), ...(b?.findings ?? [])]);
+    expect(both.reaches.length + both.findings.length).toBe(2);
+  });
+
+  it('reads a global another JavaScript file assigns as the global itself', () => {
+    const reader = { 'packages/beta/test/b.js': "require('node:fs').readFileSync(`${process.cwd()}/dist/x.js`);" };
+    const alone = scan('expect(1).toBe(1);', reader);
+    const both = scan('expect(1).toBe(1);', { 'packages/beta/test/a.js': "process.env.X = 'x';", ...reader });
+
+    expect(alone.reaches).toMatchObject([{ site: 'packages/beta/test/b.js', dir: 'beta', subpath: 'dist/x.js' }]);
+    expect(both.reaches).toEqual(alone.reaches);
+    expect(both.findings).toEqual([]);
+  });
+
+  it('answers the same whatever it holds at once', () => {
+    const files = writeFiles(root, {
+      'packages/beta/test/a-helper.ts': `${PRELUDE}export function bin(pkg: string) { return safePath.join(ROOT, 'packages', pkg, 'dist/a.js'); }`,
+      'packages/beta/test/b.test.ts': `${PRELUDE}safePath.join(ROOT, 'packages/alpha/dist/b.js');`,
+      'packages/beta/test/c-helper.ts': `${PRELUDE}export function skill(name: string) { return safePath.join(ROOT, 'packages/alpha/dist/skills', name); }`,
+      'packages/beta/test/d.test.ts': "import { bin } from './a-helper.js';\nimport { skill } from './c-helper.js';\nbin('alpha');\nskill('one');",
+      'packages/beta/test/e.test.ts': "import { bin } from './a-helper.js';\nimport { skill } from './c-helper.js';\nbin('beta');\nskill('two');\nconst = ;",
+    });
+    const least = scanTestTree(root, graphOf('alpha', 'beta'), files, { filesTogether: 1, evaluatorSource: 1 });
+
+    expect(least.reaches.map(({ site, dir, subpath }) => [site.slice('packages/beta/test/'.length), dir, subpath])).toEqual([
+      ['a-helper.ts', 'alpha', 'dist/a.js'],
+      ['a-helper.ts', 'beta', 'dist/a.js'],
+      ['b.test.ts', 'alpha', 'dist/b.js'],
+      ['c-helper.ts', 'alpha', 'dist/skills/one'],
+      ['c-helper.ts', 'alpha', 'dist/skills/two'],
+    ]);
+    expect(least.findings.length).toBeGreaterThan(0);
+    expect([...least.imports.keys()]).toEqual(files.toSorted((a, b) => a.localeCompare(b)));
+    expect(least).toEqual(scanTestTree(root, graphOf('alpha', 'beta'), files, REPOSITORY_LIMITS));
+  });
+
+  it('gives the files a fresh evaluator each time one has parsed past its limit', () => {
+    const files = writeFiles(root, Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`packages/beta/test/${name}.ts`, `export const ${name} = 1;`])));
+    const index = new ScanIndex(new Set(files), new Set(files));
+    const made: PathEvaluator[] = [];
+    const fresh = (): PathEvaluator => {
+      const evaluator = new PathEvaluator(root, new Map(), index);
+      made.push(evaluator);
+      return evaluator;
+    };
+
+    const judged = [...evaluated(files, fresh, { filesTogether: 1, evaluatorSource: 1 })].map(({ module, evaluator }) => [module.rel, made.indexOf(evaluator)]);
+
+    // The first file sets the limit, the second passes it, the third gets the next evaluator.
+    expect(judged).toEqual(files.map((rel, at) => [rel, Math.floor(at / 2)]));
+  });
+
+  it('follows an import through a product file that re-exports it', () => {
+    const product = 'packages/beta/src/paths.ts';
+    const result = scan("import { at } from '../src/paths.js';\nat.join(ROOT, 'packages/alpha/dist');", { [product]: "export * as at from 'node:path';" });
+
+    expect(result.reaches).toMatchObject([{ site: SITE, dir: 'alpha', subpath: 'dist' }]);
+  });
+
   it('throws when a listed file is one the parser never read', () => {
-    expect(() => scanTestTree(root, graphOf('alpha', 'beta'), ['packages/beta/test/missing.test.ts'])).toThrow(/read back 0 of 1 scanned files; not read: packages\/beta\/test\/missing\.test\.ts/);
+    expect(() => scanTestTree(root, graphOf('alpha', 'beta'), ['packages/beta/test/missing.test.ts'], REPOSITORY_LIMITS)).toThrow(/did not read the scanned file packages\/beta\/test\/missing\.test\.ts/);
   });
 
   it('reports a file that does not parse, rather than skipping it', () => {

@@ -41,10 +41,10 @@
  * and strings that reach no sink (plain test data), never count.
  */
 
-import { compareCodeUnits, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, appendAll } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 
-import { calleeName, literalPieces, locate, Module, nameOnlyProgram, PathEvaluator, type Piece, type Pieces, type Values } from './built-output-paths.js';
+import { calleeName, IndexIncompleteError, literalPieces, locate, type Module, PathEvaluator, type Piece, type Pieces, ScanIndex, type Values } from './built-output-paths.js';
 import type { WorkspaceGraph } from './workspace-graph.js';
 
 /** A path into a workspace package's built output, as one file writes it. */
@@ -305,7 +305,15 @@ function withoutAnchor(pieces: Pieces): Pieces {
 const EXPRESSION_SHOWN = 160;
 
 /** Everything one scanned module contributes. */
-function scanModule(module: Module, evaluator: PathEvaluator, workspace: Workspace) {
+interface ModuleScan {
+  readonly reaches: readonly FileReach[];
+  readonly findings: readonly ScanFinding[];
+  /** The known files it loads by a literal specifier. */
+  readonly loads: readonly string[];
+}
+
+/** Judge every path sink of one module. */
+function scanModule(module: Module, evaluator: PathEvaluator, workspace: Workspace): ModuleScan {
   const owner = PACKAGE_DIR.exec(module.rel)?.[1];
   const reaches: FileReach[] = [];
   const findings: ScanFinding[] = [];
@@ -338,38 +346,57 @@ function dedupe<T>(items: readonly T[]): T[] {
   return [...new Map(items.map((item) => [JSON.stringify(item), item] as const)).values()];
 }
 
-/** A path as a key: absolute, forward slashes, the drive letter upper-cased (TypeScript and Node disagree on its case). */
-function pathKey(path: string): string {
-  return safePath.resolve(path).replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+/** A finding for each place a module does not parse. */
+function syntaxFindings({ rel, file, syntaxErrors }: Module): ScanFinding[] {
+  return syntaxErrors.map(({ start, messageText }) => ({
+    site: `${rel}:${(file.getLineAndCharacterOfPosition(start).line + 1).toString()}`,
+    message: `does not parse, so the rule cannot read it: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`,
+  }));
 }
 
 /**
- * The scanned files parsed in one program, and a finding for each that does not parse.
- *
- * @throws When the parser read back fewer files than it was given: a file the
- *   rule never read would otherwise pass unchecked
+ * How much the scan holds parsed at once. The limits trade memory for speed, not answers, save that a
+ * value inside mutually recursive helpers can depend on the order they are evaluated in.
  */
-function parseScanned(repoRoot: string, files: readonly string[]): { modules: Map<string, Module>; findings: ScanFinding[] } {
-  const byPath = new Map(files.map((rel) => [pathKey(safePath.join(repoRoot, rel)), rel] as const));
-  const program = nameOnlyProgram(files.map((rel) => safePath.join(repoRoot, rel)));
-  const checker = program.getTypeChecker();
-  const modules = new Map<string, Module>();
-  for (const file of program.getSourceFiles()) {
-    const rel = byPath.get(pathKey(file.fileName));
-    if (rel !== undefined) modules.set(rel, new Module(file, rel, checker));
+export interface ScanLimits {
+  /** How many scanned files are parsed together. */
+  readonly filesTogether: number;
+  /**
+   * How many characters of source one evaluator may parse beyond what its first files needed, before the
+   * next ones get a fresh one. Counted past the first files because the next ones mostly need the same
+   * helpers: a fresh evaluator would only load them again.
+   */
+  readonly evaluatorSource: number;
+}
+
+/** The limits for a whole repository. */
+export const REPOSITORY_LIMITS: ScanLimits = { filesTogether: 50, evaluatorSource: 3_000_000 };
+
+/**
+ * Each scanned module with the evaluator to judge it by, in the order of `files`. An evaluator is let go
+ * as it passes its limit, so what is held parsed grows with what one batch needs, not with every file scanned.
+ */
+export function* evaluated(files: readonly string[], fresh: () => PathEvaluator, limits: ScanLimits): Generator<{ module: Module; evaluator: PathEvaluator }> {
+  let evaluator = fresh();
+  let limit = Infinity;
+  for (let start = 0; start < files.length; start += limits.filesTogether) {
+    if (evaluator.sourceLoaded > limit) {
+      evaluator = fresh();
+      limit = Infinity;
+    }
+    for (const module of evaluator.modulesOf(files.slice(start, start + limits.filesTogether))) yield { module, evaluator };
+    if (limit === Infinity) limit = evaluator.sourceLoaded + limits.evaluatorSource;
   }
-  const dropped = files.filter((rel) => !modules.has(rel));
-  if (dropped.length > 0) {
-    throw new Error(`the parser read back ${modules.size.toString()} of ${files.length.toString()} scanned files; not read: ${dropped.slice(0, 5).join(', ')}`);
+}
+
+/** What a module contributes, or `undefined` when judging it asks about files not read yet. */
+function scanIfAnswerable(module: Module, evaluator: PathEvaluator, workspace: Workspace): ModuleScan | undefined {
+  try {
+    return scanModule(module, evaluator, workspace);
+  } catch (error) {
+    if (error instanceof IndexIncompleteError) return undefined;
+    throw error;
   }
-  const relOf = new Map([...modules.values()].map((module) => [module.file, module.rel] as const));
-  const findings = program.getSyntacticDiagnostics().map((diagnostic) => {
-    const { file, start } = diagnostic;
-    const line = file.getLineAndCharacterOfPosition(start).line + 1;
-    const rel = relOf.get(file) ?? file.fileName;
-    return { site: `${rel}:${line.toString()}`, message: `does not parse, so the rule cannot read it: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}` };
-  });
-  return { modules, findings };
 }
 
 /** The workspace as the classifier reads it. */
@@ -405,19 +432,34 @@ export function judgeScriptWord(word: string, owner: string | undefined, graph: 
  * @param repoRoot - Absolute repository root the files are relative to
  * @param graph - The workspace: its directories are what a reach can name, its names what a specifier can
  * @param files - Every file of the packages; the scanned ones are picked out, the rest resolve imports
+ * @param limits - How much to hold parsed at once
  */
-export function scanTestTree(repoRoot: string, graph: WorkspaceGraph, files: readonly string[]): TestTreeScan {
+export function scanTestTree(repoRoot: string, graph: WorkspaceGraph, files: readonly string[], limits: ScanLimits): TestTreeScan {
   const workspace = workspaceOf(graph);
   const scanned = files.filter((rel) => isScanned(rel)).sort(compareCodeUnits);
-  const { modules, findings } = parseScanned(repoRoot, scanned);
-  const evaluator = new PathEvaluator(repoRoot, new Set(files), workspace.names, modules);
+  const index = new ScanIndex(new Set(files), new Set(scanned));
+  const fresh = (): PathEvaluator => new PathEvaluator(repoRoot, workspace.names, index);
+  const findings: ScanFinding[] = [];
+  // A file is judged when it is read, unless that asks who else calls a function: then it waits until
+  // every file's names are known, and is read again.
+  const scans = new Map<string, ModuleScan>();
+  const waiting: string[] = [];
+  for (const { module, evaluator } of evaluated(scanned, fresh, limits)) {
+    index.add(module);
+    appendAll(findings, syntaxFindings(module));
+    const scan = scanIfAnswerable(module, evaluator, workspace);
+    if (scan === undefined) waiting.push(module.rel);
+    else scans.set(module.rel, scan);
+  }
+  for (const { module, evaluator } of evaluated(waiting, fresh, limits)) scans.set(module.rel, scanModule(module, evaluator, workspace));
+
   const reaches: FileReach[] = [];
   const imports = new Map<string, readonly string[]>();
-  for (const module of modules.values()) {
-    const result = scanModule(module, evaluator, workspace);
-    appendAll(reaches, result.reaches);
-    appendAll(findings, result.findings);
-    imports.set(module.rel, result.loads.filter((loaded) => modules.has(loaded)));
+  for (const rel of scanned) {
+    const scan = scans.get(rel);
+    appendAll(reaches, scan?.reaches ?? []);
+    appendAll(findings, scan?.findings ?? []);
+    imports.set(rel, (scan?.loads ?? []).filter((loaded) => index.has(loaded)));
   }
   return {
     reaches: dedupe(reaches),
