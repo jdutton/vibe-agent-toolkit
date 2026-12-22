@@ -30,6 +30,7 @@ import picomatch from 'picomatch';
 
 import { PLUGIN_SYMLINK_REFUSED_CODE } from '../../../utils/command-error-codes.js';
 import { copyFileIntoMarketplace } from '../../../utils/marketplace-io.js';
+import { isWithin } from '../../audit/distributed-tree.js';
 
 export interface TreeCopyOptions {
   sourceDir: string;
@@ -375,11 +376,6 @@ async function sweepSymlinks(
   return found;
 }
 
-/** Is `real` the source root itself, or beneath it? Both sides canonical. */
-function isUnderSource(real: string, realSource: string): boolean {
-  return real === realSource || real.startsWith(`${realSource}/`);
-}
-
 /**
  * Judge one symlink: the one shape that ships (`'file'`, in-tree, copied by
  * content) or the refusal that stops the copy.
@@ -418,7 +414,7 @@ async function classifySymlink(
     assertUnresolvableLink(error, { side: 'source', origin: 'content', action: `resolve the symbolic link ${link.rel}`, path: link.abs });
     return { path: link.rel, reason: 'unresolvable' };
   }
-  if (!isUnderSource(real, realSource)) return { path: link.rel, reason: 'escapes-source' };
+  if (!isWithin(realSource, real)) return { path: link.rel, reason: 'escapes-source' };
   const targetStat = await withFsFault({ side: 'source', origin: 'content', action: 'examine the symbolic link target', path: real }, () => requireFollowedStat(real, realSource));
   if (targetStat.isDirectory()) return { path: link.rel, reason: 'directory' };
   const target = toForwardSlash(safePath.relative(realSource, real));

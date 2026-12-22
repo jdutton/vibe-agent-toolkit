@@ -396,7 +396,7 @@ The change is **internal only** - metadata is now stored differently in LanceDB 
 - **Database**: LanceDB (Apache Arrow format)
 - **Storage**: Local file-based (`.lance` directory)
 - **Change Detection**: Content hashing (SHA-256)
-- **Updates**: Resource-level (delete old chunks, re-embed new)
+- **Updates**: Resource-level (chunk and embed the new content, then delete the old chunks and write the new ones, so a failed embed leaves the old chunks in place)
 
 ## Dependencies
 

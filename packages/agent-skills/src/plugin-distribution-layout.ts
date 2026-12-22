@@ -11,7 +11,7 @@
 import { dirname } from 'node:path';
 
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
-import { everywhere, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { everywhere, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectorySync } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot, isGitIgnored } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -339,8 +339,10 @@ export function indexSkillLocations(
   }
   const skillDirOf = (skillMdPath: string): string => safePath.resolve(dirname(safePath.resolve(skillMdPath)));
   const locationsOf = (skillMdPath: string): readonly DistributedSkillLocation[] => bySourceDir.get(skillDirOf(skillMdPath)) ?? [];
-  const isUnder = (dir: string, ancestor: string): boolean =>
-    toForwardSlash(dir).startsWith(`${toForwardSlash(safePath.resolve(ancestor))}/`);
+  const isUnder = (dir: string, ancestor: string): boolean => {
+    const rel = safePath.relative(ancestor, dir);
+    return rel !== '' && !relativeEscapesRoot(rel);
+  };
   let untracked: readonly UntrackedPluginSkillDir[] | undefined;
 
   return {

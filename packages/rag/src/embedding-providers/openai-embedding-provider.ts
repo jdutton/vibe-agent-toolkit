@@ -5,6 +5,9 @@
  * Requires API key and internet connection.
  */
 
+import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
+import { resolveAssetReference, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
+
 import type { EmbeddingProvider } from '../interfaces/embedding.js';
 
 /**
@@ -44,6 +47,45 @@ const MODEL_INPUT_TOKEN_LIMITS: Record<string, number> = {
 /** Lowest documented OpenAI embedding limit — the safe answer for an unknown model. */
 const FALLBACK_INPUT_TOKEN_LIMIT = 8191;
 
+/** The part of the OpenAI SDK's client this provider calls. */
+interface OpenAIClient {
+  embeddings: {
+    create: (params: {
+      model: string;
+      input: string | string[];
+      dimensions?: number;
+    }) => Promise<{
+      data: Array<{ embedding: number[] }>;
+    }>;
+  };
+}
+
+const OPENAI_MANIFEST = 'openai/package.json';
+
+/**
+ * Whether the `openai` package is there at all. A failed import has one code whether `openai` or
+ * something it imports is missing, so the package is looked up on its own: the resolver answers an
+ * absent unscoped package with the plain path, and throws only about a package it found.
+ */
+function openaiIsInstalled(): boolean {
+  const here = resolveFromImportMeta(import.meta.url, '.');
+  try {
+    return resolveAssetReference(OPENAI_MANIFEST, here) !== safePath.resolve(here, OPENAI_MANIFEST);
+  } catch (error) {
+    if (!isVatError(error)) throw error;
+    return true;
+  }
+}
+
+/** Import the optional `openai` peer and build its client; any failure but its absence is thrown as it came. */
+async function connect(apiKey: string): Promise<OpenAIClient> {
+  const { OpenAI } = await import('openai').catch((error: unknown): never => {
+    if (openaiIsInstalled()) throw error;
+    throw new Error('OpenAI SDK not installed. Install with: bun add openai', { cause: error });
+  });
+  return new OpenAI({ apiKey });
+}
+
 /**
  * OpenAIEmbeddingProvider
  *
@@ -67,20 +109,12 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions: number;
   readonly maxInputTokens: number;
 
-  private readonly client: {
-    embeddings: {
-      create: (params: {
-        model: string;
-        input: string | string[];
-        dimensions?: number;
-      }) => Promise<{
-        data: Array<{ embedding: number[] }>;
-      }>;
-    };
-  };
+  private readonly apiKey: string;
+  private client: Promise<OpenAIClient> | undefined;
 
   /**
-   * Create OpenAIEmbeddingProvider
+   * Create OpenAIEmbeddingProvider. The `openai` package is loaded by the first
+   * embed, so a missing package or a rejected key surfaces there.
    *
    * @param config - Configuration with API key
    */
@@ -88,20 +122,23 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
     this.model = config.model ?? 'text-embedding-3-small';
     this.dimensions = config.dimensions ?? MODEL_DIMENSIONS[this.model] ?? 1536;
     this.maxInputTokens = MODEL_INPUT_TOKEN_LIMITS[this.model] ?? FALLBACK_INPUT_TOKEN_LIMIT;
+    this.apiKey = config.apiKey;
+  }
 
-    // Lazy load OpenAI SDK (optional dependency)
-    // Using dynamic import in constructor requires synchronous initialization,
-    // so we throw an error if the import fails and provide installation instructions
-    try {
-      // Dynamic import in constructor context - this will fail at runtime if openai isn't installed
-      // eslint-disable-next-line @typescript-eslint/no-require-imports -- optional peer loaded lazily in a constructor; a static import would make openai required
-      const { OpenAI } = require('openai');
-      this.client = new OpenAI({ apiKey: config.apiKey });
-    } catch {
-      throw new Error(
-        'OpenAI SDK not installed. Install with: bun add openai'
-      );
-    }
+  /** The client the first call builds, kept for the rest. A failure to build it is not: the next call tries again. */
+  private connected(): Promise<OpenAIClient> {
+    this.client ??= connect(this.apiKey).catch((error: unknown): never => {
+      this.client = undefined;
+      throw error;
+    });
+    return this.client;
+  }
+
+  /** One API call. */
+  private async request(input: string | string[]): Promise<Array<{ embedding: number[] }>> {
+    const { embeddings } = await this.connected();
+    const { data } = await embeddings.create({ model: this.model, input, dimensions: this.dimensions });
+    return data;
   }
 
   /**
@@ -111,13 +148,7 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
    * @returns Vector embedding
    */
   async embed(text: string): Promise<number[]> {
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: text,
-      dimensions: this.dimensions,
-    });
-
-    const firstItem = response.data[0];
+    const [firstItem] = await this.request(text);
     if (!firstItem) {
       throw new Error('OpenAI API returned no embeddings');
     }
@@ -137,12 +168,6 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
       return [];
     }
 
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: texts,
-      dimensions: this.dimensions,
-    });
-
-    return response.data.map((item) => item.embedding);
+    return (await this.request(texts)).map((item) => item.embedding);
   }
 }

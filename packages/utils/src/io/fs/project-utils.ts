@@ -11,8 +11,9 @@ import { dirname, parse } from 'node:path';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
-import { resetGitRootCache } from '../git/git-root-cache.js';
+import { gitFindRoot, resetGitRoots } from '../git/git-root.js';
 
+import { nearestHolding, type NearestHolder } from './nearest-holding.js';
 import { entryPresentIn } from './path-present.js';
 import { readTextContentSyncOutside } from './text-file.js';
 
@@ -77,99 +78,24 @@ export function findNodeWorkspaceRoot(startDir: string): string | null {
   return null;
 }
 
-/**
- * Layer 1 cache for {@link findProjectRoot}.
- *
- * Each entry answers a property *of the keyed directory*: "what `projectRoot`
- * governs files at or below this dir?" Because the answer is independent of
- * where a walk-up started, entries can be safely shared across starting
- * points.
- *
- * Tests that mutate fixtures between runs (or in-process callers that
- * re-enter `vat audit` in the same process) must call
- * {@link resetProjectRootCaches} to invalidate this cache.
- */
-const walkUpCache: Map<string, { configRoot: string | null }> = new Map();
+/** Which config governs each directory {@link findProjectRoot} has climbed through. */
+const nearestConfig: NearestHolder = new Map();
 
 /**
- * Reset the module-level walk-up caches: {@link findProjectRoot}'s, and the git
- * root memo behind `gitFindRoot`.
+ * Reset the module-level walk-up memos: the config one here, and the git root
+ * one behind `gitFindRoot`, which {@link findProjectRoot} asks too.
  *
  * Call at the start of each independent CLI invocation so in-process callers
  * (and integration tests sharing a vitest worker) don't observe stale results.
  *
- * Both caches are cleared by this one function on purpose. They memoize the same
- * kind of fact — which ancestor governs a directory — and are invalidated by the
+ * They are cleared by this one function on purpose. They memoize the same
+ * kind of fact (which ancestor governs a directory) and are invalidated by the
  * same events, so a caller that had to remember two reset names would sooner or
  * later remember only one.
  */
 export function resetProjectRootCaches(): void {
-  walkUpCache.clear();
-  resetGitRootCache();
-}
-
-/** Write `entry` into walkUpCache for every dir in `visited`. */
-function propagateCache(visited: ReadonlyArray<string>, entry: { configRoot: string | null }): void {
-  for (const dir of visited) walkUpCache.set(dir, entry);
-}
-
-/**
- * Config-anchored walk-up phase. Walks ancestors of `startDir`, populating
- * `visited` and consulting/writing the walk-up cache.
- *
- * Returns one of three results:
- * - `{ kind: 'found', configRoot }` — a config or cache hit produced an
- *   answer; cache has already been propagated to all visited dirs.
- * - `{ kind: 'exhausted' }` — reached filesystem root without finding a
- *   config; the caller should run the git-anchored phase.
- *
- * @returns walk result
- */
-function configWalkPhase(
-  startDir: string,
-  visited: string[],
-): { kind: 'found'; configRoot: string | null } | { kind: 'exhausted' } {
-  let current = safePath.resolve(startDir);
-  while (true) {
-    const cached = walkUpCache.get(current);
-    if (cached !== undefined) {
-      propagateCache(visited, cached);
-      return { kind: 'found', configRoot: cached.configRoot };
-    }
-    visited.push(current);
-
-    if (entryPresentIn(current, CONFIG_FILENAME, 'projectRootSearch')) {
-      const entry = { configRoot: current };
-      propagateCache(visited, entry);
-      return { kind: 'found', configRoot: current };
-    }
-
-    const parent = dirname(current);
-    if (parent === current) return { kind: 'exhausted' };
-    current = parent;
-  }
-}
-
-/**
- * Git-anchored walk-up phase. Only runs after `configWalkPhase` reports
- * `exhausted`. Walks the same chain looking for `.git/` and writes the final
- * answer (the .git dir or null) into walkUpCache for every visited dir.
- */
-function gitWalkPhase(startDir: string, visited: ReadonlyArray<string>): string | null {
-  let current = safePath.resolve(startDir);
-  while (true) {
-    if (entryPresentIn(current, '.git', 'projectRootSearch')) {
-      const entry = { configRoot: current };
-      propagateCache(visited, entry);
-      return current;
-    }
-    const parent = dirname(current);
-    if (parent === current) {
-      propagateCache(visited, { configRoot: null });
-      return null;
-    }
-    current = parent;
-  }
+  nearestConfig.clear();
+  resetGitRoots();
 }
 
 /**
@@ -177,25 +103,17 @@ function gitWalkPhase(startDir: string, visited: ReadonlyArray<string>): string 
  *
  * Discovery ladder (checks startDir itself first, then each ancestor):
  *   1. Directory containing vibe-agent-toolkit.config.yaml → that directory
- *   2. Directory containing .git/                          → that directory
+ *   2. What `gitFindRoot` answers                          → that directory
  *   3. null
  *
- * The config-anchored ladder runs to completion first; only if no config is
- * found anywhere up the tree do we walk a second time looking for .git/.
- * This implements the "config wins over git, regardless of relative depth"
- * semantic from spec §4 (config-file placement is a stronger declaration of
- * intent than the git boundary).
- *
- * Cached at the module level via {@link walkUpCache}. The cache is keyed by
- * each walked directory; entries are written for every dir touched on the
- * walk so subsequent calls from siblings/descendants become Layer-1 hits.
+ * The config walk runs to completion first; only if no config is found anywhere
+ * up the tree is there a second walk for .git/. A config wins over git at any
+ * relative depth, because placing one is a stronger declaration of intent than
+ * the git boundary.
  *
  * @param startDir - Directory to start the walk from
  * @returns Project root directory, or null if neither config nor git root found
  */
 export function findProjectRoot(startDir: string): string | null {
-  const visited: string[] = [];
-  const configPhase = configWalkPhase(startDir, visited);
-  if (configPhase.kind === 'found') return configPhase.configRoot;
-  return gitWalkPhase(startDir, visited);
+  return nearestHolding(CONFIG_FILENAME, 'projectRootSearch', startDir, nearestConfig) ?? gitFindRoot(startDir);
 }

@@ -12,7 +12,7 @@
 import { type Dirent, promises as fs, lstatSync } from 'node:fs';
 
 import { parseCacheDirectory } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, direntKind, everywhere, type FsFaultContext, isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, direntKind, everywhere, type FsFaultContext, isPathAbsentError, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
 import { recogniseVatCacheRoot, vatCacheRoot, requireConfirmedAbsent, type EntryKind } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../utils/command-refusal.js';
@@ -51,7 +51,8 @@ export function recognisedCacheRoot(): string {
   const parseDir = parseCacheDirectory();
   // Lexical, not `isUnderRoot`: that walks the filesystem, and a root the OS will not
   // list must reach the clear, which reports it as the fault it is.
-  if (!toForwardSlash(parseDir).startsWith(`${toForwardSlash(root)}/`)) {
+  const below = safePath.relative(root, parseDir);
+  if (below === '' || relativeEscapesRoot(below)) {
     throw new Error(`The parse cache ${parseDir} is not under the cache root ${root}: refusing to delete from the root.`);
   }
   const recognition = recogniseVatCacheRoot(root);

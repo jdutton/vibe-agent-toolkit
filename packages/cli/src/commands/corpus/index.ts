@@ -40,6 +40,16 @@ Description:
     - SSH URL (git@host:owner/repo.git or ssh://...)
     - file:// URL (local bare-repo testing)
 
+  validation (optional) holds severity ({ CODE: level }) and allow
+  ([{ code, reason }]). While its entry is scanned it is used in place of every
+  validation block in the source's config (skills and resources), for a local
+  path and a URL alike, and reaches plugin and marketplace findings too; the rest
+  of the config, its project root and which skills it declares stay as they are.
+  As in 'vat audit', the audit still lists a finding allow accepts, unless it is
+  about a file it could not read or parse; the review does not. The block covers
+  every skill in the entry, so each skill that does not need an allow reports it
+  as ALLOW_UNUSED. The source is never written.
+
 Output:
   A YAML report on stdout (status ok, findings or error); examined counts the
   seed entries. Its data holds:
@@ -72,7 +82,7 @@ Exit Codes:
 
 Requirements:
   projectRoot: optional (tolerates absence)
-  config:      not used
+  config:      each source's own; an entry's validation block replaces its validation
 
   See docs/concepts/roots-and-config.md for terminology.
 

@@ -133,7 +133,7 @@ describe('vat audit — one run, one anchor base', () => {
   });
 
   it('emits exactly one absolute path — the top-level root — and re-bases every other path onto it', async () => {
-    const { report } = await buildAuditReport(scanRoot, {}, Date.now(), silentLogger);
+    const { report } = await buildAuditReport(scanRoot, { validation: undefined }, Date.now(), silentLogger);
     const root = report.data.root ?? '';
 
     expect(root).toBe(toForwardSlash(scanRoot));
@@ -152,7 +152,7 @@ describe('vat audit — one run, one anchor base', () => {
     // relativizes to the empty string. An empty path is a value every consumer
     // has to special-case; `.` is joinable and needs no special case.
     const pluginDir = safePath.join(scanRoot, PROJECTS[0], 'plugins', 'plugin-a');
-    const { report } = await buildAuditReport(pluginDir, {}, Date.now(), silentLogger);
+    const { report } = await buildAuditReport(pluginDir, { validation: undefined }, Date.now(), silentLogger);
 
     const anchors = anchorsBelowRoot(report);
     expect(anchors.map((a) => a.value)).toContain('.');
@@ -165,7 +165,7 @@ describe('vat audit — one run, one anchor base', () => {
     // scanner evidence. Both lanes must answer "relative to what?" identically.
     const { report } = await buildAuditReport(
       scanRoot,
-      { verbose: true, compat: true },
+      { verbose: true, compat: true, validation: undefined },
       Date.now(),
       silentLogger,
     );
@@ -177,7 +177,7 @@ describe('vat audit — one run, one anchor base', () => {
   });
 
   it('gives the two same-named plugins distinct locations for their distinct manifests', async () => {
-    const { report } = await buildAuditReport(scanRoot, {}, Date.now(), silentLogger);
+    const { report } = await buildAuditReport(scanRoot, { validation: undefined }, Date.now(), silentLogger);
 
     // A collision collapses these two strings into one.
     expect(pluginManifestLocations(anchorsBelowRoot(report))).toEqual(

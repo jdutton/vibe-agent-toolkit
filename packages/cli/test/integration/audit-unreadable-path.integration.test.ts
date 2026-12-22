@@ -25,13 +25,7 @@ import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
-import {
-  deriveScanRoot,
-  getValidationResults,
-  resetAuditCaches,
-} from '../../src/commands/audit.js';
-import { silentLogger } from '../test-doubles.js';
-import { runAuditCli } from '../test-helpers.js';
+import { runAudit, runAuditCli } from '../test-helpers.js';
 
 const UNREADABLE = 0o000;
 const READABLE = 0o755;
@@ -81,8 +75,7 @@ afterAll(() => {
 });
 
 async function auditSkillDir() {
-  resetAuditCaches();
-  return getValidationResults(skillDir, true, {}, silentLogger, deriveScanRoot(skillDir));
+  return runAudit(skillDir);
 }
 
 describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', () => {
@@ -152,10 +145,9 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
   // subtree the detector enters (`--no-recursive`, an ignored or excluded dir).
   it('reports the unreadable sibling exactly once when the SKILL.md is named directly', async () => {
     fs.chmodSync(unreadableDir, UNREADABLE);
-    resetAuditCaches();
     const skillMd = safePath.join(skillDir, 'SKILL.md');
 
-    const results = await getValidationResults(skillMd, true, {}, silentLogger, deriveScanRoot(skillMd));
+    const results = await runAudit(skillMd);
 
     const codes = results.flatMap(r => r.issues.map(i => i.code));
     expect(codes).toContain('PACKAGED_AGENT_INSTRUCTION_FILE');
@@ -221,8 +213,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable file', () => {
   });
 
   async function auditScanRoot() {
-    resetAuditCaches();
-    return getValidationResults(scanRoot, true, {}, silentLogger, deriveScanRoot(scanRoot));
+    return runAudit(scanRoot);
   }
 
   it('baseline: both skills scan while the file is readable', async () => {
@@ -261,11 +252,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable file', () => {
   // DIRECTORY, so none of them reaches the dispatch path at all.
   it('degrades when the unreadable path is named directly, not reached by the walk', async () => {
     fs.chmodSync(lockedSkillMd, UNREADABLE);
-    resetAuditCaches();
-
-    const results = await getValidationResults(
-      lockedSkillMd, true, {}, silentLogger, deriveScanRoot(lockedSkillMd),
-    );
+    const results = await runAudit(lockedSkillMd);
 
     expect(results.flatMap(r => r.issues).map(i => i.code)).toContain('SCAN_PATH_UNREADABLE');
     expect(results.some(r => r.summary.errors > 0)).toBe(false);
@@ -276,11 +263,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable file', () => {
   // report as `location: ""` and rendered the detail as a bare ": EACCES …".
   it('never publishes an empty location, even when the scan target is the unreadable path', async () => {
     fs.chmodSync(lockedSkillMd, UNREADABLE);
-    resetAuditCaches();
-
-    const results = await getValidationResults(
-      lockedSkillMd, true, {}, silentLogger, deriveScanRoot(lockedSkillMd),
-    );
+    const results = await runAudit(lockedSkillMd);
 
     const issue = results.flatMap(r => r.issues).find(i => i.code === 'SCAN_PATH_UNREADABLE');
     expect(issue?.location).toBeTruthy();
@@ -479,8 +462,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it can
   ];
 
   async function audit(target: string) {
-    resetAuditCaches();
-    return getValidationResults(target, true, {}, silentLogger, deriveScanRoot(target));
+    return runAudit(target);
   }
 
   it.each(lanes)('$lane lane: files each fact ONCE, on the skill, under its own code — never as PLUGIN_INVALID_JSON on the plugin', async ({ target, prefix }) => {

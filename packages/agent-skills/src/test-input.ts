@@ -31,7 +31,7 @@ import { dirname } from 'node:path';
 import type { SkillPackagingConfig } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, isGlob, issueLocation, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { HOST_PATH_FLAVOR, isWithinUnder, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { type SkillFileEntry } from './files-config.js';
 import { DEFAULT_EVALS_SUBPATH } from './skill-test/eval-suite-isolation.js';
@@ -93,13 +93,10 @@ export function conventionalSuiteProbe(): ConventionalSuiteProbe {
  * outside the candidate loop.
  */
 function insideAnyOf(dirs: readonly string[]): (candidate: string) => boolean {
-  const roots = dirs.map((dir) => {
-    const d = safePath.resolve(dir);
-    return { d, prefix: `${d}/` };
-  });
+  const roots = dirs.map((dir) => safePath.resolve(dir));
   return (candidate) => {
     const c = safePath.resolve(candidate);
-    return roots.some(({ d, prefix }) => c === d || c.startsWith(prefix));
+    return roots.some((root) => isWithinUnder(c, root, HOST_PATH_FLAVOR));
   };
 }
 

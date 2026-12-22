@@ -964,11 +964,14 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       return;
     }
 
-    if (action === 'update') {
+    // Called only once everything that replaces the old rows is in hand: a document that will not
+    // chunk or embed (no package, no key, no network) keeps the rows and the record it had.
+    const removeOldRows = async (): Promise<void> => {
+      if (action !== 'update') return;
       await this.deleteResource(resource.id);
       result.chunksDeleted += deleteCount;
       result.resourcesUpdated++;
-    }
+    };
 
     // Chunk the resource
     const chunkingResult = chunkResource(
@@ -982,11 +985,9 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
 
     // Nothing to embed and nothing to write — see `recordEmptyResource`.
     if (chunkingResult.chunks.length === 0) {
-      await this.recordEmptyResource(
-        createDocumentRecord(resource, content, resourceContentHash, 0, this.tokenCounter, this.metadataSchema),
-        result,
-        documented,
-      );
+      const record = createDocumentRecord(resource, content, resourceContentHash, 0, this.tokenCounter, this.metadataSchema);
+      await removeOldRows();
+      await this.recordEmptyResource(record, result, documented);
       return;
     }
 
@@ -1011,6 +1012,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     const rows = chunksWithMetadata.map((chunk) =>
       chunkToLanceRow<TMetadata>(chunk, resourceContentHash, this.metadataSchema)
     );
+
+    await removeOldRows();
 
     // The document record goes in FIRST — see `upsertDocumentRecord`. Change
     // detection reads the chunk table, so the chunks are the marker that says

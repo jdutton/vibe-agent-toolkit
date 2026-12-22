@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
 
 import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
-import { gitFindRoot } from '../src/io/git/git-utils.js';
+import { gitFindRoot } from '../src/io/git/git-root.js';
 import { loadGitignoreRules } from '../src/io/git/gitignore-checker.js';
 import { CANNOT_DENY_READS } from '../src/testing/platform-gates.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';

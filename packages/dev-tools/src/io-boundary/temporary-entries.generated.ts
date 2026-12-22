@@ -153,8 +153,6 @@ packages/cli/src/commands/audit-settings.ts
 packages/cli/src/commands/audit.ts
   builtin node:fs#*
   process cwd
-packages/cli/src/commands/audit/hierarchical-output.ts
-  builtin node:os#homedir
 packages/cli/src/commands/build.ts
   builtin node:fs/promises#readdir
   process cwd
@@ -201,9 +199,6 @@ packages/cli/src/commands/claude/plugin/uninstall.ts
   process cwd
 packages/cli/src/commands/corpus/report.ts
   builtin node:fs#mkdirSync
-packages/cli/src/commands/corpus/runner.ts
-  builtin node:child_process#spawnSync
-  builtin node:fs#writeFileSync
 packages/cli/src/commands/corpus/scan.ts
   builtin node:fs#mkdirSync
   builtin node:fs#readFileSync

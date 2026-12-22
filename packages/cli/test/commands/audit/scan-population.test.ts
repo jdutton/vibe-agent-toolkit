@@ -159,6 +159,13 @@ describe('isExcludedByMatcher', () => {
     expect(isExcludedByMatcher(matcher, '/proj', '/proj/skills/x/SKILL.md')).toBe(false);
   });
 
+  it('excludes under a scan root that is the filesystem root, by a directory directly beneath it too', () => {
+    const atRoot = { ...matcher, base: '/' };
+    expect(isExcludedByMatcher(atRoot, '/', '/fixtures/x/SKILL.md')).toBe(true);
+    expect(isExcludedByMatcher(atRoot, '/', '/vendor/x/SKILL.md')).toBe(true);
+    expect(isExcludedByMatcher(atRoot, '/', '/skills/x/SKILL.md')).toBe(false);
+  });
+
   it('never tests the scan root itself or anything above it', () => {
     // The operator pointed the scan AT `vendor`; their intent wins, and the
     // ancestors between the project root and the scan root were never walked.

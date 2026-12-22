@@ -73,6 +73,7 @@ import {
   resolveFindings,
   type ValidationIssue,
   withAddedFindings,
+  type ValidationConfig,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, mapInOrder, relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
@@ -90,6 +91,7 @@ import {
   resolveProjectDeclaredEvalSuites,
   resolveSkillPackagingConfig,
   stripValidationAllowForDisplay,
+  withValidation,
 } from '../skill-resolution/packaging-config.js';
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../utils/command-refusal.js';
 import {
@@ -150,7 +152,13 @@ import {
  * with them to every lane that validates a skill, so each project root an audit
  * reaches is crawled once per run (see {@link withAuditRun}, which opens the run).
  */
-type AuditRunOptions = AuditCommandOptions & { readonly registries: RunSkillRegistries };
+type AuditRunOptions = AuditOptions & { readonly registries: RunSkillRegistries };
+
+/**
+ * An audit's options with the `validation:` its caller sets in place of every one the project's
+ * config holds, or `undefined` for none — the verb's case, which has no flag for it.
+ */
+type AuditOptions = AuditCommandOptions & { readonly validation: ValidationConfig | undefined };
 
 export interface AuditCommandOptions {
   compat?: boolean;
@@ -379,7 +387,7 @@ async function resolveGoverningConfig(
   skillPath: string,
   logger: ReturnType<typeof createLogger>,
   locationRoot: string,
-  run: SkillTextRun,
+  options: AuditRunOptions,
 ): Promise<ReturnType<typeof stripValidationAllowForDisplay> | null> {
   // The walk-up the resolver is about to do (cached), so the degrade handler can
   // name the config whose include reached the directory. `null` means no config
@@ -388,7 +396,7 @@ async function resolveGoverningConfig(
   if (configRoot === null) return null;
   let fullConfig: Awaited<ReturnType<typeof resolveSkillPackagingConfig>>;
   try {
-    fullConfig = await resolveSkillPackagingConfig(skillPath, degradingDiscovery(configRoot, logger, locationRoot), run);
+    fullConfig = await resolveSkillPackagingConfig(skillPath, degradingDiscovery(configRoot, logger, locationRoot), options.registries);
   } catch (err) {
     if (err instanceof ConfigLoadError) {
       recordUnloadableConfig(err, logger, locationRoot);
@@ -404,7 +412,12 @@ async function resolveGoverningConfig(
     }
     throw err;
   }
-  return fullConfig === null ? null : stripValidationAllowForDisplay(fullConfig);
+  return fullConfig === null ? null : stripValidationAllowForDisplay(withValidation(fullConfig, options.validation));
+}
+
+/** The caller's `validation:` for a skill no config declares: its severities, as {@link stripValidationAllowForDisplay} keeps. */
+function undeclaredSkillValidation({ validation }: AuditRunOptions): ValidationConfig {
+  return validation?.severity === undefined ? {} : { severity: validation.severity };
 }
 
 /**
@@ -646,7 +659,7 @@ async function validateSingleSkill(
   // disagree about that again. The warn-once ledger is run-scoped module state,
   // NOT a set minted here — a fresh `new Set()` on this line is what made a
   // 40-skill plugin print 40 identical warnings.
-  const skillConfig = await resolveGoverningConfig(skillPath, logger, locationRoot, options.registries);
+  const skillConfig = await resolveGoverningConfig(skillPath, logger, locationRoot, options);
   if (skillConfig !== null) {
     logger.debug(`  Using config-aware validation for: ${skillPath}`);
     const { gitTracker } = await resolveScanContext(safePath.resolve(skillPath), locationRoot, logger);
@@ -689,7 +702,7 @@ async function validateSingleSkill(
 
   // Fallback: basic validation. Severity is applied by `applySeverityFilter`.
   // The audited skill is the verb's input.
-  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: {}, resourcesValidation: {}, side: 'source', run: options.registries };
+  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
   if (options.warnUnreferencedFiles) {
     validateOptions.checkUnreferencedFiles = true;
   }
@@ -1005,14 +1018,14 @@ async function auditUserDirectories(
     // In order: the targets share the run and the logger.
     await forEachInOrder(userScanTargets(present, recursive), async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
-      appendAll(scanned, await auditSubject(target, recursive, inAuditRun(options, run), logger, scanRoot));
+      appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run), logger, scanRoot));
     });
 
     // The `--user` report is assembled here rather than by `buildAuditReport`, so
     // it needs its own append or the config findings would reach stderr and not the
     // document — see the same call in `buildAuditReport`. The misconfiguration
     // findings join the RESULTS, not only the hierarchy, so the envelope counts them.
-    const userResults = addMisconfigurationIssues(withDegradedConfigFindings(scanned), scanRoot);
+    const userResults = addMisconfigurationIssues(withDegradedConfigFindings(scanned), scanRoot, pluginsDir);
     // Run compatibility analysis if --compat flag is set; --settings is refused under --user.
     const userCompat = options.compat ? await runCompatAnalysis(userResults, logger, scanRoot, run.dispatcher) : undefined;
     return { results: userResults, compatMap: userCompat };
@@ -1053,11 +1066,8 @@ const SKILL_RESULT_TYPES: ReadonlySet<ValidationResult['type']> = new Set([RESOU
  *
  * A file target anchors at its containing directory, so its own `path` reads as
  * the bare filename rather than as an empty string.
- *
- * @internal Exported so tests and the corpus runner derive the run root the same
- *   way the command does, instead of hand-rolling a second answer.
  */
-export function deriveScanRoot(targetPath: string): string {
+function deriveScanRoot(targetPath: string): string {
   const resolved = safePath.resolve(targetPath);
   // The operator's own target: its own `within`.
   const isDirectory = followedKindSync(resolved, resolved) === 'directory';
@@ -1092,6 +1102,43 @@ function buildFilteredResult(
     // Counts are re-derived from the filtered issues, never inherited.
     ...describeIssues(filteredIssues, result.type),
     issues: filteredIssues,
+  };
+}
+
+/** The parts of a project config that decide how a finding is reported. */
+interface AuditedValidation {
+  readonly resources: ValidationConfig;
+  readonly skillDefaults: ValidationConfig;
+  /** The skill's own block, by its name. */
+  readonly ofSkill: (name: string) => ValidationConfig;
+}
+
+/**
+ * The caller's `validation:` in place of every one the audited project's config holds, or the
+ * config's own when the caller sets none.
+ *
+ * Reading the config is guarded: the scan has ALREADY run and collected every
+ * finding by now, and throwing would discard them to report a problem with a file
+ * that only decides which findings to *hide*. No config means default severities,
+ * which can only show more than the adopter asked for. It is said at `warn`, not
+ * `debug`: every override they wrote is then inert.
+ */
+function auditedValidation(
+  configRoot: string,
+  validation: ValidationConfig | undefined,
+  logger: ReturnType<typeof createLogger>,
+): AuditedValidation {
+  if (validation !== undefined) return { resources: validation, skillDefaults: validation, ofSkill: () => ({}) };
+  let config: ReturnType<typeof loadConfig>;
+  try {
+    config = loadConfig(configRoot, 'source');
+  } catch (err) {
+    logger.warn(`Config could not be read; severity overrides are not applied: ${String(err)}`);
+  }
+  return {
+    resources: config?.resources?.validation ?? {},
+    skillDefaults: config?.skills?.defaults?.validation ?? {},
+    ofSkill: (name) => config?.skills?.config?.[name]?.validation ?? {},
   };
 }
 
@@ -1141,27 +1188,21 @@ function buildFilteredResult(
  * marketplace config schemas are `.strict()` with no `validation` key at all.
  *
  * @param results - Raw validation results from skill/plugin validators
- * @param config - Parsed VATConfig (may be undefined if no config file)
+ * @param validation - What {@link auditedValidation} answered for the audited project
  * @returns New results array with ignored codes removed from issues
  */
 function applySeverityFilter(
   results: ValidationResult[],
-  config: ReturnType<typeof loadConfig>,
+  validation: AuditedValidation,
   roots: { readonly locationRoot: string; readonly projectRoot: string },
 ): ValidationResult[] {
-  const skillsConfig = config?.skills;
   // The one exception to "audit applies no allow list": a file the scan
   // enumerated and could not read or parse is resolved through the project's
   // `resources.validation` — its allow list AND its severity, and no other
   // config's — as in every other verb (`not-admitted.ts`).
-  const resourceValidation = config?.resources?.validation ?? {};
-  // NOT gated on `config.skills` existing. It was, and that made the resources
-  // dial below inert for exactly the projects that have only one — a repo of
-  // plugins declares no skills at all.
-  const resourceSeverity = resourceValidation.severity ?? {};
-  const defaultSeverity = skillsConfig?.defaults?.validation?.severity ?? {};
+  const resourceValidation = validation.resources;
   const projectSeverity: NonNullable<SeverityConfig['severity']> =
-    { ...resourceSeverity, ...defaultSeverity };
+    { ...resourceValidation.severity, ...validation.skillDefaults.severity };
 
   // `.filter` after `.map`, not `.map` alone: a synthetic unreadable-path result
   // exists ONLY to carry its finding, so once the adopter has set
@@ -1172,9 +1213,7 @@ function applySeverityFilter(
   // it is what "ignore" already means everywhere else.
   return results.map(result => {
     const skillName = SKILL_RESULT_TYPES.has(result.type) ? result.metadata?.name : undefined;
-    const perSkillSeverity = skillName === undefined
-      ? {}
-      : (skillsConfig?.config?.[skillName]?.validation?.severity ?? {});
+    const perSkillSeverity = skillName === undefined ? {} : validation.ofSkill(skillName).severity;
 
     // Merge, least specific first: resources → skills.defaults → skills.config.<name>
     const effectiveSeverity: NonNullable<SeverityConfig['severity']> =
@@ -1277,11 +1316,11 @@ interface AuditAtPathOverrides {
  * The zero-files refusal is NOT here: the writer adds it from the registry's
  * denominator on the way out, as it does for every report verb.
  *
- * @internal Exported for integration testing only — not part of the public CLI API.
+ * @internal Shared with the corpus runner, whose rows are this report; not part of the public CLI API.
  */
 export function buildAuditReport(
   scanPath: string,
-  options: AuditCommandOptions,
+  options: AuditOptions,
   startTime: number,
   logger: ReturnType<typeof createLogger>,
 ): Promise<{
@@ -1295,7 +1334,7 @@ export function buildAuditReport(
 async function auditReportInRun(
   run: RunContext,
   scanPath: string,
-  options: AuditCommandOptions,
+  options: AuditOptions,
   startTime: number,
   logger: ReturnType<typeof createLogger>,
 ): Promise<{
@@ -1322,37 +1361,11 @@ async function auditReportInRun(
   // See {@link withDegradedConfigFindings} for why these are appended, not merged.
   const rawResults = withDegradedConfigFindings(scanned);
 
-  // Load config for severity filtering (audit ignores allow but for a file it
-  // could not read or parse; otherwise only severity matters).
-  //
-  // Guarded, and the ordering is why: the scan above has ALREADY run and collected
-  // every finding by this point. An unreadable or malformed config here threw past
-  // all of it and ended the command with `status: error` and zero findings —
-  // discarding completed work to report a problem with a file that only decides
-  // which findings to *hide*. Every other `loadConfig` in this file is already
-  // wrapped for the same reason; this one was missed.
-  //
-  // Falling back to no config means no severity overrides are applied, so findings
-  // are reported at their default severity. That is the safe direction: it can
-  // only show more than the adopter asked for, never less.
-  let config: ReturnType<typeof loadConfig> | undefined;
-  try {
-    config = loadConfig(configRoot, 'source');
-  } catch (err) {
-    // `warn`, not `debug`. Falling back to no config is the safe direction — it
-    // can only show more than the adopter asked for, never less — but it means
-    // every `validation.severity` override they wrote is silently inert. Before
-    // this guard the command failed loudly and told them; degrading without a word
-    // would trade a crash for a config that quietly stopped working, which is the
-    // harder problem to notice.
-    logger.warn(`Config could not be read; severity overrides are not applied: ${String(err)}`);
-  }
-
   // Apply severity filtering: hide codes whose effective severity is 'ignore'.
   // Allow is deliberately NOT applied — audit shows every finding — except to a
   // file it could not read or parse, which the project's allow list excuses as
   // every other verb does (see `applySeverityFilter`).
-  const results = applySeverityFilter(rawResults, config, { locationRoot: scanRoot, projectRoot: configRoot });
+  const results = applySeverityFilter(rawResults, auditedValidation(configRoot, options.validation, logger), { locationRoot: scanRoot, projectRoot: configRoot });
 
   // Run compatibility analysis if --compat flag is set
   const compatMap = options.compat
@@ -1406,7 +1419,7 @@ async function buildAuditAtPath(
   const startTime = Date.now();
   const verbose = options.verbose ?? false;
 
-  const { results, report } = await buildAuditReport(scanPath, options, startTime, logger);
+  const { results, report } = await buildAuditReport(scanPath, { ...options, validation: undefined }, startTime, logger);
   const scanRoot = deriveScanRoot(scanPath);
 
   if (overrides.provenance !== undefined) {
@@ -1546,7 +1559,7 @@ async function unusableRootRefusal(scanPath: string): Promise<unknown> {
 
 /**
  * Dispatch a single surface to the matching validator. Keeps the multi-surface
- * branch of {@link getValidationResults} focused so cognitive complexity stays
+ * branch of {@link auditSubject} focused so cognitive complexity stays
  * within the ESLint budget.
  */
 function validateSurface(
@@ -1746,21 +1759,6 @@ function appendInventoryParseErrors(
 }
 
 /**
- * Validate ONE audit subject in a run of its own (see {@link auditSubject}).
- *
- * @internal Exported for integration testing only — not part of the public CLI API.
- */
-export function getValidationResults(
-	scanPath: string,
-	recursive: boolean,
-	options: AuditCommandOptions,
-	logger: ReturnType<typeof createLogger>,
-	locationRoot: string,
-): Promise<ValidationResult[]> {
-	return withAuditRun(locationRoot, (run) => auditSubject(scanPath, recursive, inAuditRun(options, run), logger, locationRoot));
-}
-
-/**
  * Run `work` in the audit's one run, opened as every verb opens its run: each project root
  * the audit reaches is crawled once, under audit's ruling. Every crawl degrades, and a degraded
  * enumeration is a listing that never opens the projection store, so audit stores nothing; the
@@ -1780,7 +1778,7 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 }
 
 /** The command's options inside `run`: its skill registries ride with them. */
-function inAuditRun(options: AuditCommandOptions, run: RunContext): AuditRunOptions {
+function inAuditRun(options: AuditOptions, run: RunContext): AuditRunOptions {
 	return { ...options, registries: runSkillRegistries(run) };
 }
 
@@ -2001,7 +1999,7 @@ async function validateAuditSubject(
  *
  * `false` for a file and for NOTHING — `validate()` then names the path as
  * unknown or absent, which is the answer the operator can act on. A refusal on
- * the stat is neither: it propagates to `getValidationResults`, whose own catch
+ * the stat is neither: it propagates to `auditSubject`, whose own catch
  * files it as `SCAN_PATH_UNREADABLE`, so the audit still degrades (the run
  * completes, the refusal a finding) rather than refusing the run.
  *
@@ -2831,7 +2829,7 @@ async function handleFileEntry(
     // ledger lives in `unloadableConfigResults` (module scope, cleared by
     // `resetAuditCaches`) rather than being threaded here, so BOTH lanes dedupe
     // against the same state.
-    const skillConfig = await resolveGoverningConfig(fullPath, logger, locationRoot, options.registries);
+    const skillConfig = await resolveGoverningConfig(fullPath, logger, locationRoot, options);
     if (skillConfig !== null) {
       logger.debug(`  Using config-aware validation for: ${fullPath}`);
       // Thread the per-scan tracker into packaging validation so gitignore
@@ -2870,7 +2868,7 @@ async function handleFileEntry(
 
     // Wild mode: basic validation. Severity is applied by `applySeverityFilter`.
     // The audited skill is the verb's input.
-    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: {}, resourcesValidation: {}, side: 'source', run: options.registries };
+    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
     if (options.warnUnreferencedFiles) {
       validateOptions.checkUnreferencedFiles = true;
     }
@@ -2974,8 +2972,8 @@ function getOrCreateInventoryRegistry(
  * A PROVIDER, not an awaited registry, and only when there is a project root — the same
  * two rules `vat inventory`'s `linkRegistryProviderFor` follows, for the same two reasons:
  *
- * 1. **Unresolved.** `extractClaudePluginInventory` promises "never throws — all failures
- *    surface via parseErrors[]", and that promise holds only while the crawl runs inside
+ * 1. **Unresolved.** `extractClaudePluginInventory` files an unreadable path as a
+ *    parseErrors[] row (a failing device throws), but only while the crawl runs inside
  *    `walkLinkedFiles`'s try/catch. Awaiting it here moved the crawl outside that catch,
  *    so one unreadable markdown file anywhere under the root aborted the WHOLE audit with
  *    `status: error` and exit code 2 instead of degrading three link walks. The extractor

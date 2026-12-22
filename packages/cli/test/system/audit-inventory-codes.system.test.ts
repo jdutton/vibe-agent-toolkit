@@ -1,7 +1,7 @@
 /**
  * System test: `vat audit` emits inventory-detector codes (Task 3.4).
  *
- * Exercises the four inventory-driven detectors wired into `getValidationResults`
+ * Exercises the four inventory-driven detectors wired into `vat audit`
  * in Task 3.4. Uses the loader-semantics research fixtures for declared-but-missing
  * and a small inline fixture under test/fixtures/inventory-codes/ for the
  * present-but-undeclared and marketplace-missing-source cases.

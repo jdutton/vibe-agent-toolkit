@@ -500,3 +500,13 @@ describe('symlinked project root (real-filesystem)', () => {
     }
   });
 });
+
+describe('isWithinProject for a project at the filesystem root', () => {
+  const root = toForwardSlash(path.parse(safePath.resolve('.')).root);
+  const file = safePath.join(root, 'vat-no-such-directory', 'guide.md');
+
+  it('holds every path on that root, asked live or from the filled table', async () => {
+    expect(isWithinProject(file, root)).toBe(true);
+    expect(isWithinProjectFrom(await fillRealpaths([file, root], new FsLookupCache(root)), file, root)).toBe(true);
+  });
+});

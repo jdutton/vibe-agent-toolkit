@@ -6,14 +6,8 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { AuditCommandOptions } from '../../src/commands/audit.js';
-import {
-  buildAuditReport,
-  deriveScanRoot,
-  getValidationResults,
-  resetAuditCaches,
-} from '../../src/commands/audit.js';
-import { silentLogger } from '../test-doubles.js';
+import { buildAuditReport } from '../../src/commands/audit.js';
+import { runAudit, silentLogger } from '../test-helpers.js';
 
 // Constants for test fixtures
 const CLAUDE_PLUGIN_DIRNAME = '.claude-plugin';
@@ -28,26 +22,12 @@ const TEST_PLUGIN_NAME = 'test-plugin';
 const TEST_PLUGIN_DESCRIPTION = 'Test plugin';
 const TEST_AUTHOR_NAME = 'VAT Test Suite';
 
-// Silent logger for tests (no stderr output)
-// Helper to run audit validation directly (no CLI subprocess)
-// options.recursive defaults to true (recursive by default), set to false to disable
 /** Write a registry file, audit it, and expect one result with nothing actionable. */
 async function expectCleanRegistryAudit(registryFile: string, content: unknown): Promise<void> {
   fs.writeFileSync(registryFile, JSON.stringify(content));
   const results = await runAudit(registryFile);
   expect(results).toHaveLength(1);
   expect(results[0]?.summary).toMatchObject({ errors: 0, warnings: 0 });
-}
-
-async function runAudit(targetPath: string, options: AuditCommandOptions = {}) {
-  resetAuditCaches();
-  return getValidationResults(
-    targetPath,
-    options.recursive !== false,
-    options,
-    silentLogger,
-    deriveScanRoot(targetPath),
-  );
 }
 
 // Write a plugin.json into <parent>/<name>/.claude-plugin/plugin.json
@@ -229,7 +209,7 @@ describe('audit command (integration)', () => {
     it('names file counts and finding counts differently in the report document', async () => {
       const pluginDir = writeInventoryFindingsPlugin(tempDir, 'summary-denominator-plugin');
 
-      const { report } = await buildAuditReport(pluginDir, {}, Date.now(), silentLogger);
+      const { report } = await buildAuditReport(pluginDir, { validation: undefined }, Date.now(), silentLogger);
 
       // Files: how many were read, and by their own status.
       expect(report.examined).toBeGreaterThanOrEqual(1);

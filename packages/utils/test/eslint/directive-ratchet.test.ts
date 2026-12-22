@@ -43,7 +43,6 @@ const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..')
 const CEILINGS: Readonly<Record<string, number>> = {
   '@typescript-eslint/explicit-module-boundary-types': 6,
   '@typescript-eslint/no-explicit-any': 9,
-  '@typescript-eslint/no-require-imports': 1,
   '@typescript-eslint/prefer-nullish-coalescing': 2,
   'import/order': 1,
   'local/no-bare-symlink-in-tests': 1,

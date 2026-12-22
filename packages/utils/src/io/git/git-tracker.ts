@@ -16,6 +16,7 @@ import { linkResolutionFault } from '../../errors/fs-fault.js';
 import { promised } from '../../in-order.js';
 import { safePath, toForwardSlash } from '../../path-core.js';
 import { followedKindSync } from '../fs/link-following.js';
+import { isWithinUnder } from '../fs/tree-change/link-chain.js';
 
 import { peekGitTreeSnapshot } from './git-snapshot.js';
 import { gitLsFiles, isGitIgnored } from './git-utils.js';
@@ -345,7 +346,7 @@ export class GitTracker {
    * @returns True when the path lies strictly beneath a refused directory
    */
   private beneathUnlistable(normalizedAbsolutePath: string): boolean {
-    return this.unlistableDirectories.some((directory) => normalizedAbsolutePath.startsWith(`${directory}/`));
+    return this.unlistableDirectories.some((directory) => normalizedAbsolutePath !== directory && isWithinUnder(normalizedAbsolutePath, directory, 'posix'));
   }
 
   /**
@@ -494,11 +495,9 @@ export class GitTracker {
   }
 
   private isWithinProjectRoot(normalizedAbsolutePath: string): boolean {
-    const root = this.normalizedProjectRoot;
-    if (normalizedAbsolutePath === root) {
-      return true;
-    }
-    return normalizedAbsolutePath.startsWith(`${root}/`);
+    // Compared as spelled on every platform, as the active set is looked up: a Windows path in another
+    // case is absent from the set, so git must be asked about it.
+    return isWithinUnder(normalizedAbsolutePath, this.normalizedProjectRoot, 'posix');
   }
 
   /**

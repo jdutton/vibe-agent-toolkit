@@ -18,7 +18,7 @@ import { followedStatSync, withPlaceKindSnapshot, withWalkPlaceKindSnapshot } fr
 import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
 import { pathPresent } from '../src/io/fs/path-present.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
-import { gitFindRoot } from '../src/io/git/git-utils.js';
+import { gitFindRoot } from '../src/io/git/git-root.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';

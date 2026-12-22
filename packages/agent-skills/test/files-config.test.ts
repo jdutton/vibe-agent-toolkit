@@ -568,6 +568,11 @@ describe('globEntryDest', () => {
     expect(globEntryDest(globEntry, PROJECT_ROOT, abs('dist/packsX/data.json'))).toBeUndefined();
   });
 
+  it('rebases a source for a project at the filesystem root', () => {
+    const root = safePath.resolve('/');
+    expect(globEntryDest({ source: '*.json', dest: GLOB_PACKS_DEST }, root, safePath.join(root, 'data.json'))).toBe('packs/data.json');
+  });
+
   it('returns undefined when the magic remainder does not match', () => {
     // Under the static base, but the glob only takes .json — answering with a dest
     // here would re-point the path map at a file the copy never writes.

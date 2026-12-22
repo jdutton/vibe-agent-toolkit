@@ -3,12 +3,12 @@ import { writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 
-import type { AuditCommandOptions } from '../src/commands/audit.js';
-import { deriveScanRoot, getValidationResults, resetAuditCaches } from '../src/commands/audit.js';
+import { type AuditCommandOptions, buildAuditReport, resetAuditCaches } from '../src/commands/audit.js';
 
 import { type CliResult, executeCli } from './system/test-helpers/cli-runner.js';
 import { silentLogger } from './test-doubles.js';
@@ -21,24 +21,19 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export const binPath = safePath.resolve(__dirname, '../dist/bin.js');
 
 /**
- * Run `vat audit` validation directly against a target path (no CLI subprocess).
+ * What `vat audit <targetPath>` finds, per file, from its own pipeline (no CLI subprocess).
  * options.recursive defaults to true (recursive by default); set to false to disable.
  */
-export function runAudit(
+export async function runAudit(
   targetPath: string,
   options: AuditCommandOptions = {}
-): ReturnType<typeof getValidationResults> {
+): Promise<ValidationResult[]> {
   // Mirror auditCommand's cache reset so sibling tests sharing a vitest
   // worker (e.g. Windows fork pool with maxForks: 2) don't observe stale
   // GitTrackers / governing-config / skill-discovery caches.
   resetAuditCaches();
-  return getValidationResults(
-    targetPath,
-    options.recursive !== false,
-    options,
-    silentLogger,
-    deriveScanRoot(targetPath),
-  );
+  const { results } = await buildAuditReport(targetPath, { ...options, validation: undefined }, Date.now(), silentLogger);
+  return results;
 }
 
 /**

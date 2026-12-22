@@ -1107,7 +1107,7 @@ const SEVERITY_COUNTS_CONFORMING = new Set<string>([
   // Conforms on the audit side — the row's
   // `summary` is declared `SeverityCounts` and is the audit report's own `summary`,
   // with the file count beside it as `files_scanned`. `ReviewOutcome` deliberately carries no severity counts: its status is
-  // a lane-EXECUTION outcome (`'ok'` iff every `vat skill review` subprocess ran), and
+  // a lane-EXECUTION outcome (`'ok'` iff every skill review ran), and
   // `ReviewSummary` publishes that distribution — reviewed/failed/skills_scanned. The
   // review findings themselves live in the sibling review.md rather than being
   // recomputed here into a second, weaker answer.

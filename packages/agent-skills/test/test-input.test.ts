@@ -439,6 +439,12 @@ describe('testInputLinkIssues containment', () => {
     ).toHaveLength(1);
   });
 
+  it('counts every path as inside a dir that is the filesystem root', () => {
+    const skillDir = safePath.resolve('/');
+    const ownSuite = { skillDir, config: { test: { evals: 'evals/evals.json' } } };
+    expect(resolveTestInputDirs({}, SKILL_DIR, [ownSuite], () => false)).toEqual([safePath.join(skillDir, 'evals')]);
+  });
+
   it('does not count a sibling sharing the dir name as a prefix (/a/bc is not inside /a/b)', () => {
     expect(
       testInputLinkIssues([linkAt(`${DEFAULT_EVALS_DIR}-old/notes.md`)], [DEFAULT_EVALS_DIR], PROJECT_ROOT),

@@ -81,7 +81,7 @@ const NUL = String.fromCodePoint(0);
 
 /**
  * Whether `name` is in the directory `dir`, its link followed — the probe of each level of a
- * root-discovery walk (`project-utils.ts`, `git-utils.ts`). Those walks climb from inside CRAWLED
+ * root-discovery walk (`project-utils.ts`, `nearest-holding.ts`). Those walks climb from inside CRAWLED
  * trees (`vat audit` asks `findProjectRoot` of every skill directory it finds), so the entry can be
  * a link the tree's author planted.
  *
