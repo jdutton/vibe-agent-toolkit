@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as WalkModule from '../src/walk-link-graph.js';
 import { walkLinkGraph } from '../src/walk-link-graph.js';
 
-import { createFrontmatter, packageSkillInRun, setupTempDir } from './test-helpers.js';
+import { createFrontmatter, nextWalkThrows, packageSkillInRun, refusedRealpath, setupTempDir } from './test-helpers.js';
 
 vi.mock('@vibe-agent-toolkit/utils/crawl', async (importOriginal) => {
   const real = await importOriginal<typeof CrawlModule>();
@@ -35,17 +35,6 @@ function project(): { skillPath: string; root: string; inside: string; outside: 
   const skillPath = safePath.join(root, 'SKILL.md');
   writeFileSync(skillPath, `${createFrontmatter({ name: 'walked-skill' })}\n\n# Walked\n`);
   return { skillPath, root, inside: safePath.join(root, 'pkg'), outside: safePath.join(getTempDir(), 'elsewhere', 'pkg') };
-}
-
-/** The packager's next walk is the real one, under the packager's own options, over a registry that throws `error`. */
-async function nextWalkThrows(error: Error): Promise<void> {
-  const real = await vi.importActual<typeof WalkModule>('../src/walk-link-graph.js');
-  vi.mocked(walkLinkGraph).mockImplementationOnce((id, registry, options) => real.walkLinkGraph(id, {
-    getResource: (path) => registry.getResource(path),
-    getResourceById: () => {
-      throw error;
-    },
-  }, options));
 }
 
 const packaged = (skillPath: string, outputPath: string): ReturnType<typeof packageSkillInRun> =>
@@ -68,7 +57,7 @@ describe("the packager's link walk decides a fault's side only when it throws", 
     ['source', 'outside'],
   ] as const)("a raw errno out of the walk is the %s's when the output is %s the project", async (side, where) => {
     const made = project();
-    await nextWalkThrows(Object.assign(new Error(`EACCES: permission denied, realpath '${made.root}'`), { code: 'EACCES', syscall: 'realpath', path: made.root }));
+    await nextWalkThrows(refusedRealpath(made.root));
     await expect(packaged(made.skillPath, made[where])).rejects.toMatchObject({
       code: FS_FAULT_CODE,
       side,
