@@ -7,7 +7,7 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type * as CrawlModule from '@vibe-agent-toolkit/utils/crawl';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -72,7 +72,7 @@ describe("the packager's link walk decides a fault's side only when it throws", 
     await expect(packaged(made.skillPath, made[where])).rejects.toMatchObject({
       code: FS_FAULT_CODE,
       side,
-      message: `Could not walk the links of ${made.skillPath} (EACCES): ${made.root}`,
+      message: `Could not walk the links of ${made.skillPath} (EACCES): ${toForwardSlash(made.root)}`,
     });
     expect(onCrawlOutput).toHaveBeenCalledTimes(1);
   });

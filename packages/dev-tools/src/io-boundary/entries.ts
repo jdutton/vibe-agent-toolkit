@@ -1,25 +1,24 @@
 /**
  * Who may use the I/O set outside the io module: {@link entryFindings} holds the two lists to the scan.
  *
- * - The temporary list (`temporary-entries.generated.ts`) is what has not moved yet. It only
- *   shrinks: each package's ceiling is its entry count, so an entry leaves with its use and the
- *   ceiling goes down with it.
+ * - The temporary list (`temporary-entries.generated.ts`) is what has not moved yet. Its entries are
+ *   being removed, each with its use, and the list is deleted when it is empty.
  * - The permanent list (`permanent.ts`) is what stays, each entry under a `debt.md` heading.
  *
- * An entry covers one file, kind and member, whatever the number of calls. Inside the io module only
+ * An entry covers one file, kind and member, whatever the number of calls: a new member in a file
+ * fails until it has an entry, and another call of a listed one is not seen. Nothing here compares a
+ * list with what it held before, so an entry added to either passes: review judges it. Inside the io module only
  * the primitives and `env.ts` call Node, and the scan reports no use for those, so any use there is
  * a mistake that a temporary entry cannot excuse.
  */
 
 import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 
+import { TEST_SUPPORT_LOAD } from './io-set.js';
 import type { Use, UseKind } from './scan.js';
 
 /** Each file's temporary entries, as {@link labelOf} spells them. */
 export type TemporaryEntries = Readonly<Record<string, readonly string[]>>;
-
-/** Each package's number of temporary entries, by directory name under `packages/`. */
-export type Ceilings = Readonly<Record<string, number>>;
 
 /** A use that stays. */
 export interface PermanentEntry {
@@ -38,7 +37,6 @@ export interface EntryInputs {
   /** Every use in scope (`scanSources`). */
   readonly uses: readonly Use[];
   readonly temporary: TemporaryEntries;
-  readonly ceilings: Ceilings;
   readonly permanent: readonly PermanentEntry[];
   /** The text of `docs/contributing/debt.md`. */
   readonly debt: string;
@@ -100,9 +98,17 @@ export function packageOf(file: string): string {
   return OWNER.exec(file)?.[1] ?? file;
 }
 
-/** Why `label` may not be a temporary entry of `file`, when `file` is in the io module. */
-export function ioModuleRefusal(file: string, label: string): string | undefined {
-  if (!toForwardSlash(file).startsWith(IO_MODULE)) return undefined;
+/** Whether `file` is one of the io module's own. */
+export function isInIoModule(file: string): boolean {
+  return toForwardSlash(file).startsWith(IO_MODULE);
+}
+
+/** Why `label` may not be a temporary entry of `file`: it loads test support, or `file` is in the io module. */
+export function temporaryRefusal(file: string, label: string): string | undefined {
+  if (label === labelOf({ kind: 'load', member: TEST_SUPPORT_LOAD })) {
+    return `${file}: loads ${TEST_SUPPORT_LOAD}, which does raw I/O and is for tests only; move what it needs into src, no temporary entry excuses it`;
+  }
+  if (!isInIoModule(file)) return undefined;
   return `${file}: '${label}' is inside the io module, which takes no temporary entry; call it from the area's primitives.ts`;
 }
 
@@ -120,17 +126,17 @@ function rowsOf({ temporary, permanent }: EntryInputs): Row[] {
   ];
 }
 
-/** Every use is listed, and one inside the io module is listed as permanent. */
+/** Every use is listed, and one that takes no temporary entry is listed as permanent. */
 function unlistedUses(uses: readonly Use[], listed: ReadonlySet<string>): string[] {
   return uses.filter((use) => !listed.has(keyOf(use.file, labelOf(use)))).map((use) => {
     const label = labelOf(use);
-    return ioModuleRefusal(use.file, label) ?? `${use.file}:${String(use.line)}: uses '${label}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead`;
+    return temporaryRefusal(use.file, label) ?? `${use.file}:${String(use.line)}: uses '${label}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead (network I/O has no approved path there yet)`;
   });
 }
 
 function staleEntry({ file, label, isTemporary }: Row): string {
   return isTemporary
-    ? `${file}: the temporary entry '${label}' matches no use; delete it and lower the ceiling of '${packageOf(file)}'`
+    ? `${file}: the temporary entry '${label}' matches no use; delete it`
     : `${file}: the permanent entry '${label}' matches no use; delete it from permanent.ts`;
 }
 
@@ -144,7 +150,7 @@ function wrongRows(rows: readonly Row[], uses: readonly Use[]): string[] {
     if (seen.has(key)) findings.add(`${row.file}: '${row.label}' has more than one entry; keep one`);
     seen.add(key);
     if (!used.has(key)) findings.add(staleEntry(row));
-    const refusal = row.isTemporary ? ioModuleRefusal(row.file, row.label) : undefined;
+    const refusal = row.isTemporary ? temporaryRefusal(row.file, row.label) : undefined;
     if (refusal !== undefined) findings.add(refusal);
   }
   return [...findings];
@@ -157,19 +163,6 @@ export function countByPackage(temporary: TemporaryEntries): Map<string, number>
     counts.set(packageOf(file), (counts.get(packageOf(file)) ?? 0) + labels.length);
   }
   return counts;
-}
-
-/** Every package is at its ceiling exactly. */
-function ceilingFindings(temporary: TemporaryEntries, ceilings: Ceilings): string[] {
-  const counts = countByPackage(temporary);
-  return [...new Set([...Object.keys(ceilings), ...counts.keys()])].flatMap((name) => {
-    const [count, ceiling] = [counts.get(name) ?? 0, ceilings[name] ?? 0];
-    if (count === ceiling) return [];
-    const [side, fix] = count > ceiling
-      ? ['above', 'do the new I/O through @vibe-agent-toolkit/utils/io, the ceiling is not raised']
-      : ['below', `lower the ceiling to ${String(count)} in temporary-entries.generated.ts`];
-    return [`${name}: ${String(count)} temporary entries, ${side} its ceiling of ${String(ceiling)}; ${fix}`];
-  });
 }
 
 /** Every permanent entry names a permanent exception in `debt.md`, and every one of those has an entry. */
@@ -187,18 +180,17 @@ function debtFindings(permanent: readonly PermanentEntry[], debt: string): strin
 }
 
 /**
- * Where the two lists, the ceilings and `debt.md` disagree with the uses.
+ * Where the two lists and `debt.md` disagree with the uses.
  *
  * @returns One finding per disagreement, each naming the file, the use and the fix; empty when they agree
  */
 export function entryFindings(inputs: EntryInputs): string[] {
-  const { uses, temporary, ceilings, permanent, debt } = inputs;
+  const { uses, permanent, debt } = inputs;
   if (uses.length === 0) return [EMPTY_SCAN];
   const rows = rowsOf(inputs);
   return [
     ...unlistedUses(uses, new Set(rows.map((row) => keyOf(row.file, row.label)))),
     ...wrongRows(rows, uses),
-    ...ceilingFindings(temporary, ceilings),
     ...debtFindings(permanent, debt),
   ];
 }

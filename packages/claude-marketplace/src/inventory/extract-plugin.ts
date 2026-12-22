@@ -82,7 +82,7 @@ export interface ClaudePluginInventoryOptions
 
 /**
  * Build a PluginInventory for a directory containing a .claude-plugin/plugin.json manifest
- * and/or a root SKILL.md. Never throws — all failures surface via parseErrors[].
+ * and/or a root SKILL.md. A bad or unreadable path is a parseErrors[] row; a skill's failing device throws.
  */
 export async function extractClaudePluginInventory(
 	pluginPath: string,
@@ -306,8 +306,8 @@ async function discoverSkills(
 	const skillInventories: ClaudeSkillInventory[] = [];
 
 	// The provider is handed to the skill extractor UNRESOLVED, so the crawl happens
-	// inside its link-walk try/catch and a failure degrades to parseErrors instead of
-	// escaping this function — which documents that it never throws. It is also only
+	// inside its link-walk try/catch and an unreadable path degrades to parseErrors
+	// instead of escaping this function. It is also only
 	// ever reached from inside this loop, so a plugin owning no SKILL.md never asks for
 	// a registry: discovery decides, and the caller does not have to predict what
 	// discovery will find.
@@ -360,8 +360,8 @@ async function discoverSkills(
 	//   SUBJECT, and `audit.ts` renders every entry as an error-severity
 	//   `PLUGIN_INVALID_JSON` finding. A cache failure is neither invalid JSON
 	//   nor the plugin's fault, and routing it there would fail an audit over it.
-	// - A throw would break "never throws — all failures surface via
-	//   parseErrors[]", which `audit.ts` depends on by name: it records the
+	// - A throw would end an inventory the link walk can still answer, and
+	//   `audit.ts` depends on that by name: it records the
 	//   incident where moving a crawl outside this catch aborted a whole audit
 	//   with exit code 2 instead of degrading three link walks.
 	//

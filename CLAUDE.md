@@ -55,9 +55,10 @@ factor or a TODO. Tells and fixes: [`docs/contributing/drift-classes.md`](docs/c
   list is owned by `noRestrictedImportsConfig` in `eslint.config.js`, not by any doc.
   (enforced by: `no-restricted-imports`)
 - Shipping code does I/O (files, processes, network, environment) only through the `utils` io module
-  (`packages/utils/src/io/`). A new direct use is refused; the list of files not yet moved only
-  shrinks, so never re-seed it to admit one. (enforced by: `io-boundary.integration.test.ts`,
-  `local/io-shape`)
+  (`packages/utils/src/io/`); network I/O has no approved path there yet. A new member of the I/O
+  set in a file fails until it has an entry. The temporary entries are being removed and the list is
+  deleted when empty: move the code, never add or re-seed an entry to admit one. (enforced by:
+  `io-boundary.integration.test.ts`, `local/io-shape`; that nobody adds an entry is not)
 - Every config-supplied "where is this file?" value resolves through `resolveAssetReference` from
   `@vibe-agent-toolkit/utils/io` — never a parallel path-only resolver. Scope, exclusions and the
   call-site templates: [`.claude/rules/asset-references.md`](.claude/rules/asset-references.md).

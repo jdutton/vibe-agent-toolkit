@@ -67,6 +67,7 @@ const IO_EXPORTS = [
   'copyTree',
   'createSymlink',
   'createSymlinkAsync',
+  'currentDirectory',
   'direntKindFollowing',
   'direntKindFollowingSync',
   'disposeTempDir',

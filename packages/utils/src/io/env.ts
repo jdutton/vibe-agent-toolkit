@@ -144,6 +144,7 @@ export const TEST_USER_STATE_UNDER = 'VAT_TEST_USER_STATE_UNDER';
  * Every environment variable VAT names, in code-unit order. Closed: a variable VAT reads or writes
  * by name is listed here, so {@link readEnv} and {@link setEnv} refuse a name nobody declared at
  * compile time. Seeded from every literal `process.env` read and write in shipping source, every
+ * name read off a copy of it, every
  * constant above, and the knob names the parse dispatcher reads through its env helper. A variable
  * the operator names (a token source, npm's lifecycle config) is not VAT's name: read it with
  * {@link readOperatorEnv}.
@@ -151,6 +152,7 @@ export const TEST_USER_STATE_UNDER = 'VAT_TEST_USER_STATE_UNDER';
 export const ENV_NAMES = [
   'ANTHROPIC_ADMIN_API_KEY',
   'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
   'CLAUDE_CONFIG_DIR',
   'GH_TOKEN',
   'GITHUB_TOKEN',
@@ -159,6 +161,7 @@ export const ENV_NAMES = [
   'SystemRoot',
   'USER',
   'USERNAME',
+  'VAT_BIN',
   'VAT_CACHE',
   'VAT_CACHE_DIR',
   'VAT_CONTEXT',
@@ -168,6 +171,7 @@ export const ENV_NAMES = [
   'VAT_EXTENT_SOURCE',
   'VAT_GIT_SPAWNS',
   'VAT_INVENTORY_CRAWL',
+  'VAT_LINKAUTH_ALLOW_COMMAND',
   'VAT_PARSE_LOOK_AHEAD',
   'VAT_PARSE_POOL_MIN_MISSES',
   'VAT_PARSE_POOL_SIZE',
@@ -176,6 +180,7 @@ export const ENV_NAMES = [
   'VAT_PARSE_TRANSPORT',
   'VAT_PROJECTION_STORE',
   'VAT_REDUCE_OUTCOMES',
+  'VAT_ROOT_DIR',
   'VAT_TEST_CONFIG',
   'VAT_TEST_EVICT_REDUCE_BEFORE_COPY',
   'VAT_TEST_EVICT_ROW_SET',

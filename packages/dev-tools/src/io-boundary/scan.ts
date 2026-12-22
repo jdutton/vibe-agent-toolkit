@@ -11,8 +11,8 @@
  * - `value`: `process` or `globalThis` passed, assigned, defaulted, cast or read by a computed
  *   member: what is done with it can no longer be seen, so holding it is the use;
  * - `load`: a module that cannot be named (`import()`, `require()`, `process.getBuiltinModule()`
- *   with a computed argument, or `require` handed on), and `import.meta.resolve()` or
- *   `require.resolve()`, which search the disk.
+ *   with a computed argument, or `require` handed on), `import.meta.resolve()` or
+ *   `require.resolve()`, which search the disk, and `utils`' test support, which does raw I/O.
  *
  * A module judged by member (`node:os`, `node:module`, `node:process`, `typescript`) is followed
  * through its import, its `require`, a `const` and a destructuring to the members used; handed on
@@ -28,12 +28,15 @@
  *   function is reported where it is named, and `process` as a `value`;
  * - I/O inside a package listed as pure in `io-set.ts`, or through a method of an object an
  *   approved module returned;
- * - a relative import of a file outside the scope ({@link inScope}), such as `utils`' test support.
+ * - a relative import of any other file outside the scope ({@link inScope}). The vendored TypeScript
+ *   (`resources/src/vendor/typescript.cjs`) is one: `sys` read off it, or off what its loader
+ *   `loadVendoredTypeScript()` returns, is no use here, while the `typescript` package's `sys` is;
+ * - I/O through a global that `io-set.ts` does not list.
  */
 
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import ts from 'typescript';
 
@@ -42,8 +45,19 @@ import { shippingCodeSources } from '../package-sources.js';
 import { loadedSpecifier, sourceOf } from '../typescript-ast.js';
 import type { WorkspacePackage } from '../workspace-graph.js';
 
-import { classifyModule, IO_SET, memberDoesIo, type MemberRule } from './io-set.js';
+import { classifyModule, IO_SET, memberDoesIo, type MemberRule, TEST_SUPPORT_LOAD } from './io-set.js';
 import { type Declaration, isAmbient, type Scope, scopeInside } from './lexical-scope.js';
+
+// Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
+const {
+  isAwaitExpression, isBinaryExpression, isBindingElement, isCallExpression, isComputedPropertyName,
+  isDeleteExpression, isElementAccessExpression, isExportDeclaration, isExpressionWithTypeArguments,
+  isExternalModuleReference, isHeritageClause, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
+  isImportSpecifier, isInterfaceDeclaration, isMetaProperty, isNamedExports, isNamedImports, isNonNullExpression,
+  isObjectBindingPattern, isParameter, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
+  isPropertyAccessExpression, isQualifiedName, isShorthandPropertyAssignment, isStringLiteralLike,
+  isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isVariableDeclaration,
+} = ts;
 
 /** How a use reaches I/O; see the module header. */
 export type UseKind = 'builtin' | 'package' | 'global' | 'process' | 'value' | 'load';
@@ -72,8 +86,9 @@ export type ScopePackage = Pick<WorkspacePackage, 'dir' | 'isPrivate' | 'manifes
 /** The one place in the io module, per area, that may call Node, and the one that reads the environment. */
 const APPROVED = /^packages\/utils\/src\/io\/(?:[^/]+\/primitives|env)\.ts$/;
 
-/** `utils`' shipped test support, which no run reaches. */
-const TEST_SUPPORT = /^packages\/utils\/src\/(?:testing\/|testing\.ts$|test-helpers\.ts$)/;
+/** `utils`' shipped test support: out of scope, because loading it from a scanned file is a use. */
+const TEST_SUPPORT = /^packages\/utils\/src\/(?:testing\/|testing\.[jt]s$|test-helpers\.[jt]s$)/;
+const TEST_SUPPORT_ENTRY = '@vibe-agent-toolkit/utils/testing';
 
 const SOURCE_FILE = /^packages\/([^/]+)\/src\/.*\.[cm]?[jt]s$/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
@@ -96,12 +111,22 @@ export function inScope(file: string, packages: readonly ScopePackage[]): boolea
   return packages.some((each) => each.dir === dir && !each.isPrivate);
 }
 
+/** Why `files` cannot all be scanned: the JSX sources of published packages among them, or undefined when there is none. */
+export function jsxRefusal(files: readonly string[], packages: readonly ScopePackage[]): string | undefined {
+  const unread = files.filter((file) => /\.[jt]sx$/.test(file) && inScope(file.slice(0, -1), packages));
+  if (unread.length === 0) return undefined;
+  return `io-boundary: the scan does not read JSX, so these would ship unchecked: ${unread.join(', ')}; teach scan.ts and typescript-ast.ts to read them`;
+}
+
 /**
  * The real tree's sources in scope, bins included.
  *
  * @returns Repo-relative path to text
+ * @throws {Error} When a published package has a JSX source ({@link jsxRefusal})
  */
 export function readScanSources(packages: readonly ScopePackage[]): ReadonlyMap<string, string> {
+  const refusal = jsxRefusal(globSync('packages/*/src/**/*.{tsx,jsx}', { cwd: PROJECT_ROOT }).map((file) => toForwardSlash(file)), packages);
+  if (refusal !== undefined) throw new Error(refusal);
   const sources = new Map([...shippingCodeSources()].filter(([file]) => inScope(file, packages)));
   for (const bin of publishedBins(packages)) sources.set(bin, readFileSync(safePath.join(PROJECT_ROOT, bin), 'utf8'));
   return sources;
@@ -226,44 +251,44 @@ function wholeOf(origin: Origin): Found | undefined {
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 function isAccess(node: ts.Node): node is Access {
-  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+  return isPropertyAccessExpression(node) || isElementAccessExpression(node);
 }
 
 /** The member an access or a destructured property names, or undefined when it is computed. */
 function staticName(name: ts.Node): string | undefined {
-  if (ts.isComputedPropertyName(name)) return staticName(name.expression);
-  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+  if (isComputedPropertyName(name)) return staticName(name.expression);
+  return isIdentifier(name) || isStringLiteralLike(name) ? name.text : undefined;
 }
 
 function accessedName(node: Access): string | undefined {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
+  if (isPropertyAccessExpression(node)) return node.name.text;
+  return isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
 
 /** `node` without parentheses and `!`. A cast stays: it hides the members read through it. */
 function bare(node: ts.Expression): ts.Expression {
-  return ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? bare(node.expression) : node;
+  return isParenthesizedExpression(node) || isNonNullExpression(node) ? bare(node.expression) : node;
 }
 
 /** Whether `node` is erased when the file runs. */
 function isErased(node: ts.Node): boolean {
-  if (ts.isTypeNode(node)) return !ts.isExpressionWithTypeArguments(node);
+  if (isTypeNode(node)) return !isExpressionWithTypeArguments(node);
   return (
-    ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isTypeParameterDeclaration(node) || isAmbient(node) ||
-    (ts.isHeritageClause(node) && node.token === ts.SyntaxKind.ImplementsKeyword)
+    isInterfaceDeclaration(node) || isTypeAliasDeclaration(node) || isTypeParameterDeclaration(node) || isAmbient(node) ||
+    (isHeritageClause(node) && node.token === ts.SyntaxKind.ImplementsKeyword)
   );
 }
 
 /** Whether `child` only names something in `node`: a member, a declaration, a label. `{ process }` reads it too. */
 function onlyNames(node: ts.Node, child: ts.Node): boolean {
-  if (!ts.isIdentifier(child) || ts.isShorthandPropertyAssignment(node)) return false;
+  if (!isIdentifier(child) || isShorthandPropertyAssignment(node)) return false;
   const named = node as { name?: ts.Node; propertyName?: ts.Node; label?: ts.Node };
   return named.name === child || named.propertyName === child || named.label === child;
 }
 
 /** `import.meta`, against `import.defer`, which is a way to call `import()`. */
 function isImportMeta(node: ts.Node): boolean {
-  return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === 'meta';
+  return isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === 'meta';
 }
 
 function isAssignment(operator: ts.SyntaxKind): boolean {
@@ -279,7 +304,7 @@ function takenNames(elements: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifi
 
 function importedNames(clause: ts.ImportClause | undefined): string[] {
   const bindings = clause?.namedBindings;
-  const named = bindings !== undefined && ts.isNamedImports(bindings) ? takenNames(bindings.elements) : ['*'];
+  const named = bindings !== undefined && isNamedImports(bindings) ? takenNames(bindings.elements) : ['*'];
   return clause?.name === undefined || bindings === undefined ? named : ['*', ...named];
 }
 
@@ -328,7 +353,7 @@ class FileScan {
 
   private originOf(expression: ts.Expression, scope: Scope): Origin | undefined {
     const node = bare(expression);
-    if (ts.isIdentifier(node)) {
+    if (isIdentifier(node)) {
       const declaration = scope.lookup(node.text);
       return declaration === undefined ? AMBIENT.get(node.text) : this.heldBy(declaration);
     }
@@ -342,14 +367,14 @@ class FileScan {
       const [base, name] = [this.originOf(node.expression, scope), accessedName(node)];
       return base === undefined || name === undefined ? undefined : memberOf(base, name).origin;
     }
-    if (ts.isAwaitExpression(node)) return this.awaited(node, scope);
-    return ts.isCallExpression(node) ? this.returned(node, scope) : undefined;
+    if (isAwaitExpression(node)) return this.awaited(node, scope);
+    return isCallExpression(node) ? this.returned(node, scope) : undefined;
   }
 
   /** What `await import('x')` gives. */
   private awaited(node: ts.AwaitExpression, scope: Scope): Origin | undefined {
     const call = bare(node.expression);
-    const load = ts.isCallExpression(call) ? this.loadOf(call, scope) : undefined;
+    const load = isCallExpression(call) ? this.loadOf(call, scope) : undefined;
     return load?.by === 'import()' && load.specifier !== undefined ? moduleOrigin(load.specifier) : undefined;
   }
 
@@ -372,7 +397,7 @@ class FileScan {
   private imported(binding: ts.Node, statement: ts.ImportDeclaration): Origin | undefined {
     const specifier = loadedSpecifier(statement);
     const module = specifier === undefined ? undefined : moduleOrigin(specifier);
-    if (module === undefined || !ts.isImportSpecifier(binding)) return module;
+    if (module === undefined || !isImportSpecifier(binding)) return module;
     return memberOf(module, (binding.propertyName ?? binding.name).text).origin;
   }
 
@@ -381,14 +406,14 @@ class FileScan {
    * followed under a new name: `const p = process` is a use of its own.
    */
   private assigned({ node, isConst, scope }: Declaration): Origin | undefined {
-    if (ts.isImportEqualsDeclaration(node)) return this.requiredBy(node);
-    if (!isConst || !ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || node.initializer === undefined) return undefined;
+    if (isImportEqualsDeclaration(node)) return this.requiredBy(node);
+    if (!isConst || !isVariableDeclaration(node) || !isIdentifier(node.name) || node.initializer === undefined) return undefined;
     const origin = this.originOf(node.initializer, scope);
     return origin?.is === 'module' || origin?.is === 'createdRequire' ? origin : undefined;
   }
 
   private requiredBy({ moduleReference }: ts.ImportEqualsDeclaration): Origin | undefined {
-    return ts.isExternalModuleReference(moduleReference) && ts.isStringLiteralLike(moduleReference.expression)
+    return isExternalModuleReference(moduleReference) && isStringLiteralLike(moduleReference.expression)
       ? moduleOrigin(moduleReference.expression.text)
       : undefined;
   }
@@ -397,11 +422,11 @@ class FileScan {
     const callee = bare(call.expression);
     const by = this.loaderOf(callee, scope);
     const [argument] = call.arguments;
-    return by && { by, specifier: argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : undefined };
+    return by && { by, specifier: argument !== undefined && isStringLiteralLike(argument) ? argument.text : undefined };
   }
 
   private loaderOf(callee: ts.Expression, scope: Scope): Load['by'] | undefined {
-    if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isMetaProperty(callee) && callee.keywordToken === ts.SyntaxKind.ImportKeyword && !isImportMeta(callee))) return 'import()';
+    if (callee.kind === ts.SyntaxKind.ImportKeyword || (isMetaProperty(callee) && callee.keywordToken === ts.SyntaxKind.ImportKeyword && !isImportMeta(callee))) return 'import()';
     const origin = this.originOf(callee, scope);
     if (origin === REQUIRE || origin === CREATED_REQUIRE) return LOADED_BY_REQUIRE[1];
     return origin === GET_BUILTIN_MODULE ? 'process.getBuiltinModule()' : undefined;
@@ -418,23 +443,23 @@ class FileScan {
   private visit(node: ts.Node, outer: Scope, consumer: Consumer): void {
     if (isErased(node)) return;
     if (this.moduleSyntax(node, outer) || this.expression(node, outer, consumer) || this.operator(node, outer)) return;
-    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) this.declaration(node, outer);
+    if (isVariableDeclaration(node) || isParameter(node) || isBindingElement(node)) this.declaration(node, outer);
     else this.children(node, scopeInside(node, outer));
   }
 
   /** An import, an export or an `import x =`. @returns Whether `node` was one */
   private moduleSyntax(node: ts.Node, scope: Scope): boolean {
-    if (ts.isImportDeclaration(node)) {
+    if (isImportDeclaration(node)) {
       const specifier = loadedSpecifier(node);
       if (specifier !== undefined) this.take(specifier, importedNames(node.importClause), node);
-    } else if (ts.isExportDeclaration(node)) this.exported(node, scope);
-    else if (ts.isImportEqualsDeclaration(node)) this.importEquals(node, scope);
+    } else if (isExportDeclaration(node)) this.exported(node, scope);
+    else if (isImportEqualsDeclaration(node)) this.importEquals(node, scope);
     else return false;
     return true;
   }
 
   private exported(node: ts.ExportDeclaration, scope: Scope): void {
-    const elements = node.exportClause !== undefined && ts.isNamedExports(node.exportClause) ? node.exportClause.elements : undefined;
+    const elements = node.exportClause !== undefined && isNamedExports(node.exportClause) ? node.exportClause.elements : undefined;
     if (node.moduleSpecifier === undefined && !node.isTypeOnly) {
       for (const { isTypeOnly, propertyName, name } of elements ?? []) if (!isTypeOnly) this.visit(propertyName ?? name, scope, 'whole');
     }
@@ -454,15 +479,17 @@ class FileScan {
   private importEquals(node: ts.ImportEqualsDeclaration, scope: Scope): void {
     if (node.isTypeOnly) return;
     const reference = node.moduleReference;
-    if (!ts.isExternalModuleReference(reference)) {
+    if (!isExternalModuleReference(reference)) {
       let root: ts.EntityName = reference;
-      while (ts.isQualifiedName(root)) root = root.left;
+      while (isQualifiedName(root)) root = root.left;
       this.visit(root, scope, 'whole');
-    } else if (ts.isStringLiteralLike(reference.expression)) this.take(reference.expression.text, ['*'], node);
+    } else if (isStringLiteralLike(reference.expression)) this.take(reference.expression.text, ['*'], node);
   }
 
   /** Record that `specifier` is loaded for `names`, and the uses that alone makes. */
   private take(specifier: string, names: readonly string[], node: ts.Node): void {
+    const target = specifier.startsWith('.') ? safePath.join(this.file, '..', specifier) : specifier;
+    if (target === TEST_SUPPORT_ENTRY || TEST_SUPPORT.test(target)) this.report(['load', TEST_SUPPORT_LOAD], node);
     if (specifier.startsWith('.')) return;
     if (!this.specifiers.has(specifier)) this.specifiers.set(specifier, this.file);
     const { table, name, rule } = classifyModule(specifier);
@@ -475,12 +502,12 @@ class FileScan {
 
   /** An expression that can be, or lead to, an {@link Origin}. @returns Whether `node` was one */
   private expression(node: ts.Node, scope: Scope, consumer: Consumer): boolean {
-    if (ts.isIdentifier(node)) this.identifier(node, scope, consumer);
+    if (isIdentifier(node)) this.identifier(node, scope, consumer);
     else if (isAccess(node)) this.access(node, scope, consumer);
-    else if (ts.isCallExpression(node)) this.call(node, scope, consumer);
-    else if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) this.visit(node.expression, scope, consumer);
-    else if (ts.isMetaProperty(node)) this.release(this.originOf(node, scope), consumer, node);
-    else if (ts.isAwaitExpression(node)) {
+    else if (isCallExpression(node)) this.call(node, scope, consumer);
+    else if (isParenthesizedExpression(node) || isNonNullExpression(node)) this.visit(node.expression, scope, consumer);
+    else if (isMetaProperty(node)) this.release(this.originOf(node, scope), consumer, node);
+    else if (isAwaitExpression(node)) {
       const origin = this.originOf(node, scope);
       this.visit(node.expression, scope, origin === undefined ? 'whole' : 'followed');
       this.release(origin, consumer, node);
@@ -494,7 +521,7 @@ class FileScan {
   }
 
   private access(node: Access, scope: Scope, consumer: Consumer): void {
-    if (ts.isElementAccessExpression(node)) this.visit(node.argumentExpression, scope, 'whole');
+    if (isElementAccessExpression(node)) this.visit(node.argumentExpression, scope, 'whole');
     const [origin, name] = [this.originOf(node.expression, scope), accessedName(node)];
     if (origin === undefined || name === undefined) {
       this.visit(node.expression, scope, 'whole');
@@ -522,11 +549,11 @@ class FileScan {
 
   /** An operator that decides what happens to its operand. @returns Whether `node` was one */
   private operator(node: ts.Node, scope: Scope): boolean {
-    if (ts.isDeleteExpression(node)) this.visit(node.expression, scope, 'write');
-    else if (ts.isTypeOfExpression(node)) this.visit(node.expression, scope, 'typeof');
-    else if (ts.isPostfixUnaryExpression(node)) this.visit(node.operand, scope, 'update');
-    else if (ts.isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) this.visit(node.operand, scope, 'update');
-    else if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind)) {
+    if (isDeleteExpression(node)) this.visit(node.expression, scope, 'write');
+    else if (isTypeOfExpression(node)) this.visit(node.expression, scope, 'typeof');
+    else if (isPostfixUnaryExpression(node)) this.visit(node.operand, scope, 'update');
+    else if (isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) this.visit(node.operand, scope, 'update');
+    else if (isBinaryExpression(node) && isAssignment(node.operatorToken.kind)) {
       this.visit(node.left, scope, node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? 'write' : 'update');
       this.visit(node.right, scope, 'whole');
     } else return false;
@@ -535,19 +562,19 @@ class FileScan {
 
   private declaration(node: ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement, scope: Scope): void {
     if (node.initializer !== undefined) this.initialized(node.name, node.initializer, node, scope);
-    if (ts.isParameter(node)) for (const modifier of node.modifiers ?? []) this.visit(modifier, scope, 'whole');
+    if (isParameter(node)) for (const modifier of node.modifiers ?? []) this.visit(modifier, scope, 'whole');
     this.children(node.name, scope);
-    if (ts.isBindingElement(node) && node.propertyName !== undefined && ts.isComputedPropertyName(node.propertyName)) this.visit(node.propertyName, scope, 'whole');
+    if (isBindingElement(node) && node.propertyName !== undefined && isComputedPropertyName(node.propertyName)) this.visit(node.propertyName, scope, 'whole');
   }
 
   private initialized(name: ts.BindingName, initializer: ts.Expression, node: ts.Node, scope: Scope): void {
     const origin = this.originOf(initializer, scope);
-    if (ts.isObjectBindingPattern(name) && origin !== undefined) {
+    if (isObjectBindingPattern(name) && origin !== undefined) {
       this.visit(initializer, scope, 'followed');
       this.destructured(origin, name);
       return;
     }
-    const followed = ts.isIdentifier(name) && this.isFollowedAs(name.text, node, scope);
+    const followed = isIdentifier(name) && this.isFollowedAs(name.text, node, scope);
     this.visit(initializer, scope, followed ? 'followed' : 'whole');
   }
 
@@ -566,7 +593,7 @@ class FileScan {
       }
       const member = memberOf(origin, name);
       this.report(member.found, element);
-      if (member.origin !== undefined && ts.isObjectBindingPattern(element.name)) this.destructured(member.origin, element.name);
+      if (member.origin !== undefined && isObjectBindingPattern(element.name)) this.destructured(member.origin, element.name);
       else this.release(member.origin, 'whole', element);
     }
   }

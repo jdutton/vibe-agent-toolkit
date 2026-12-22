@@ -43,8 +43,8 @@ Releases are cut from `main` after merge — never from a branch.
    guard (every package removed from the repo is deprecated on npm; on an RC, a prerelease or
    missing `latest` is a warning), and (stable only) a non-empty, stamped CHANGELOG section with
    nothing left under `[Unreleased]` and no entry in [`known-defects.md`](known-defects.md)
-   marked `- **Blocks:** the stable tag`, and no package with a temporary I/O entry left (every
-   ceiling in `packages/dev-tools/src/io-boundary/temporary-entries.generated.ts` is 0). It needs
+   marked `- **Blocks:** the stable tag`, and no temporary I/O entry left in
+   `packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`. It needs
    network access to npmjs.org.
 2. Only then `git tag v<version>` and `git push origin main v<version>` — the tag push triggers
    `publish.yml`, which re-runs the same check against the pushed tag.

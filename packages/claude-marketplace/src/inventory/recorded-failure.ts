@@ -1,5 +1,5 @@
 import type { InventoryParseError } from '@vibe-agent-toolkit/agent-skills';
-import { everywhere, fsFaultOf, isFsFaultError } from '@vibe-agent-toolkit/utils';
+import { everywhere, FS_FAULT_CODE, fsFaultOf, isVatError } from '@vibe-agent-toolkit/utils';
 import { isLinkChainRefusedError, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
@@ -8,7 +8,7 @@ import { isLinkChainRefusedError, pathPresent } from '@vibe-agent-toolkit/utils/
  * by `pathPresent`), so the consumer files it as a refusal, not a defect.
  */
 export function recordedFailure(path: string, message: string, cause: unknown): InventoryParseError {
-	const refused = fsFaultOf(cause) !== undefined || isFsFaultError(cause) || isLinkChainRefusedError(cause);
+	const refused = fsFaultOf(cause) !== undefined || isVatError(cause, FS_FAULT_CODE) || isLinkChainRefusedError(cause);
 	return refused ? { path, message, unreadable: true } : { path, message };
 }
 
@@ -29,7 +29,7 @@ type Presence = 'present' | 'absent' | 'refused';
 
 /**
  * What is at `path` (followed: a dangling link is absent). A `refused` probe has
- * its row recorded, since the extractors never throw; `absent` has none.
+ * its row recorded, since the extractors go on past it; `absent` has none.
  *
  * @param path - The path to probe
  * @param within - The tree it is read in: the plugin, marketplace or install root the operator named

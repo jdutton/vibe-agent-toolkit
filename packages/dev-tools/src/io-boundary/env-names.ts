@@ -3,8 +3,13 @@
  * reads or writes is in it and can be read off the source.
  *
  * A name is used by a string literal that spells it, an import of the `env.ts` constant that holds
- * it, or a `process.env` use of a package not yet migrated. A name the operator chose goes through
- * `readOperatorEnv`, which this does not judge.
+ * it, a `process.env` use of a package not yet migrated, or a member of a copied environment: a
+ * value called `env`, `environment` or `...Env`, or declared `ProcessEnv`.
+ *
+ * Not seen: a name the operator chose, which goes through `readOperatorEnv`; a copied environment
+ * under any other name or type; and, off a copy, a name computed at run time, one that does not start
+ * with a capital, one tested with `in` or destructured from a parameter, and one written in an
+ * object literal that becomes a child's environment.
  */
 
 import { appendAll } from '@vibe-agent-toolkit/utils';
@@ -14,7 +19,14 @@ import { sourceOf } from '../typescript-ast.js';
 
 import type { Scope } from './lexical-scope.js';
 import type { Use } from './scan.js';
-import { constantIn, topLevelVariables, ValueNames } from './value-names.js';
+import { constantIn, topLevelVariables, unwrapped, ValueNames } from './value-names.js';
+
+// Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
+const {
+  isArrayLiteralExpression, isCallExpression, isElementAccessExpression, isIdentifier, isImportSpecifier,
+  isObjectBindingPattern, isPropertyAccessExpression, isShorthandPropertyAssignment, isStringLiteralLike,
+  isVariableDeclaration,
+} = ts;
 
 /** What {@link envNameFindings} reads. */
 export interface EnvNameInputs {
@@ -29,6 +41,14 @@ const ACCESSORS: ReadonlySet<string> = new Set(['readEnv', 'setEnv']);
 /** A named `process.env` use, read or written; a computed one is a plain `env`. */
 const NAMED_USE = /^env=?:(.+)$/;
 
+/** What a value that holds a copy of the environment is called. */
+const COPY_NAME = /(?:^e|E)nv(?:ironment)?$/;
+/** A text that may name one, by name or type. */
+const COPY_MENTION = /(?:\be|E)nv(?:ironment)?\b/;
+const COPY_TYPE = /^(?:Readonly<)?(?:NodeJS\.)?ProcessEnv>?$/;
+/** How an environment variable is spelled, against the other members of a value (`env.length`). */
+const VARIABLE = /^[A-Z]\w*$/;
+
 /** What `env.ts` declares. */
 interface Registry {
   readonly names: ReadonlySet<string>;
@@ -39,17 +59,17 @@ interface Registry {
 function readRegistry(body: string): Registry {
   const source = sourceOf(body, ENV_FILE);
   const tuple = constantIn(source, 'ENV_NAMES');
-  const names = tuple !== undefined && ts.isArrayLiteralExpression(tuple) ? tuple.elements.filter((element) => ts.isStringLiteralLike(element)).map(({ text }) => text) : [];
+  const names = tuple !== undefined && isArrayLiteralExpression(tuple) ? tuple.elements.filter((element) => isStringLiteralLike(element)).map(({ text }) => text) : [];
   const constants = topLevelVariables(source).flatMap(({ name, initializer }): [string, string][] =>
-    ts.isIdentifier(name) && initializer !== undefined && ts.isStringLiteralLike(initializer) ? [[name.text, initializer.text]] : []);
+    isIdentifier(name) && initializer !== undefined && isStringLiteralLike(initializer) ? [[name.text, initializer.text]] : []);
   return { names: new Set(names), constants: new Map(constants) };
 }
 
 /** Whether `parent` only names or aliases `node`, which is followed from there, rather than hands it on. A `let` is not followed. */
 function isFollowed(node: ts.Node, parent: ts.Node, scope: Scope): boolean {
-  if (ts.isShorthandPropertyAssignment(parent)) return false;
-  if (ts.isCallExpression(parent)) return parent.expression === node;
-  if (ts.isVariableDeclaration(parent)) return !ts.isIdentifier(parent.name) || parent.name === node || scope.lookup(parent.name.text)?.isConst === true;
+  if (isShorthandPropertyAssignment(parent)) return false;
+  if (isCallExpression(parent)) return parent.expression === node;
+  if (isVariableDeclaration(parent)) return !isIdentifier(parent.name) || parent.name === node || scope.lookup(parent.name.text)?.isConst === true;
   const named = parent as { name?: ts.Node; propertyName?: ts.Node };
   return named.name === node || named.propertyName === node;
 }
@@ -67,10 +87,13 @@ class FileNames {
   ) {
     this.names = new ValueNames(file, body);
     this.names.walk((node, parent, scope) => {
-      if (ts.isStringLiteralLike(node)) this.used.add(node.text);
-      else if (ts.isImportSpecifier(node)) this.imported(node);
-      else if (ts.isCallExpression(node)) this.called(node, scope);
-      if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) this.handedOn(node, parent, scope);
+      if (isStringLiteralLike(node)) this.used.add(node.text);
+      else if (isImportSpecifier(node)) this.imported(node);
+      else if (isCallExpression(node)) this.called(node, scope);
+      else if (isPropertyAccessExpression(node)) this.copied(node.expression, [node.name.text], node, scope);
+      else if (isElementAccessExpression(node)) this.copied(node.expression, this.names.stringsOf(node.argumentExpression, scope, this.registry.constants).texts, node, scope);
+      else if (isVariableDeclaration(node)) this.destructured(node, scope);
+      if (isIdentifier(node) || isPropertyAccessExpression(node)) this.handedOn(node, parent, scope);
     });
   }
 
@@ -96,6 +119,32 @@ class FileNames {
       this.used.add(text);
       if (!this.registry.names.has(text)) this.findings.push(unlisted(at, text));
     }
+  }
+
+  /** The `names` read off or written to `holder`, when it is a copied environment. */
+  private copied(holder: ts.Expression, names: readonly string[], at: ts.Node, scope: Scope): void {
+    const variables = names.filter((name) => VARIABLE.test(name));
+    if (variables.length === 0 || !this.isCopy(holder, scope)) return;
+    for (const name of variables) {
+      this.used.add(name);
+      if (!this.registry.names.has(name)) this.findings.push(unlisted(`${this.file}:${this.names.lineOf(at)}`, name));
+    }
+  }
+
+  private destructured({ name: pattern, initializer }: ts.VariableDeclaration, scope: Scope): void {
+    if (initializer === undefined || !isObjectBindingPattern(pattern)) return;
+    for (const element of pattern.elements) {
+      const name = element.propertyName ?? element.name;
+      if (isIdentifier(name) || isStringLiteralLike(name)) this.copied(initializer, [name.text], element, scope);
+    }
+  }
+
+  private isCopy(holder: ts.Expression, scope: Scope): boolean {
+    const node = unwrapped(holder);
+    if (isPropertyAccessExpression(node)) return COPY_NAME.test(node.name.text);
+    if (!isIdentifier(node)) return false;
+    const declared = scope.lookup(node.text)?.node as { type?: ts.TypeNode } | undefined;
+    return COPY_NAME.test(node.text) || (declared?.type !== undefined && COPY_TYPE.test(declared.type.getText(this.names.source)));
   }
 
   private handedOn(node: ts.Identifier | ts.PropertyAccessExpression, parent: ts.Node, scope: Scope): void {
@@ -126,10 +175,10 @@ export function envNameFindings({ sources, uses }: EnvNameInputs): string[] {
   const findings = [...registry.constants].filter(([, held]) => !registry.names.has(held))
     .map(([constant, held]) => `${ENV_FILE}: ${constant} holds '${held}', which ENV_NAMES does not list; add it`);
   const used = new Set<string>();
-  // Walking a file is the cost: one that spells no name, constant or accessor can use none.
+  // Walking a file is the cost: one that spells no name, constant, accessor or environment can use none.
   const spellings = [...registry.names, ...registry.constants.keys(), ...ACCESSORS];
   for (const [file, body] of sources) {
-    if (file === ENV_FILE || !spellings.some((spelling) => body.includes(spelling))) continue;
+    if (file === ENV_FILE || !(COPY_MENTION.test(body) || spellings.some((spelling) => body.includes(spelling)))) continue;
     const read = new FileNames(file, body, registry);
     for (const name of read.used) used.add(name);
     appendAll(findings, read.findings);
@@ -141,5 +190,6 @@ export function envNameFindings({ sources, uses }: EnvNameInputs): string[] {
   for (const name of registry.names) {
     if (!used.has(name)) findings.push(`${ENV_FILE}: ENV_NAMES lists '${name}', which no scanned source reads or writes; delete it`);
   }
-  return findings;
+  // A read of `process.env` itself is met twice: as a use, and as a member of something called `env`.
+  return [...new Set(findings)];
 }

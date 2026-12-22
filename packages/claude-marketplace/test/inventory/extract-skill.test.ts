@@ -365,9 +365,11 @@ describe('crawlSkillLinkRegistry on a directory it cannot list', () => {
 		const inv = await withReaddirSyncRefused(locked, 'EACCES', () =>
 			extractClaudeSkillInventory(safePath.join(root, SKILL_FILENAME), { dispatcher: undefined, gitTrackerSource: NO_GIT_TRACKER }),
 		);
-		expect(inv.parseErrors.map(e => e.message)).toEqual([
-			expect.stringMatching(/^link walk failed: Listing the directory 'locked' was refused \(EACCES\)/),
-		]);
+		expect(inv.parseErrors).toEqual([{
+			path: safePath.join(root, SKILL_FILENAME),
+			message: expect.stringMatching(/^link walk failed: Listing the directory 'locked' was refused \(EACCES\)/),
+			unreadable: true,
+		}]);
 	});
 });
 

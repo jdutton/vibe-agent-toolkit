@@ -23,8 +23,8 @@ companies. Line numbers drift: search for the symbol.
   io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
 - **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
   `/crawl`, `/archive`).
-- **Removed by:** migrating each file and deleting its entries; every package's ceiling falls to
-  zero. **Effort:** L.
+- **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
+  **Effort:** L.
 
 ### Real-path containment is computed in several places
 - **Where:** `isUnderRoot` (`utils/src/io/fs/path-containment.ts`) is the relation; these compare real
@@ -120,7 +120,8 @@ companies. Line numbers drift: search for the symbol.
 
 ### Shipped test support does raw I/O
 - **Where:** `utils/src/testing.ts`, `utils/src/testing/*` and `utils/src/test-helpers.ts` use
-  `node:fs` and `node:child_process` directly and are outside the io-boundary scan.
+  `node:fs` and `node:child_process` directly and are outside the io-boundary scan, which refuses a
+  shipping file that loads one of them.
 - **Survives:** both; test support is never reached from a run.
 - **Removed by:** moving test support onto the io module, if its counts are ever wanted.
   **Effort:** M.

@@ -371,13 +371,11 @@
     // whole repository, lint or compile all of it, so the cli build is ordered first and the tree
     // they read is their input, as for the integration tier above.
     // `system/io-lab-attribution.system.test.ts` preloads the lab's built I/O counter
-    // (`lab/dist/facets/io/counter.cjs`) into that `vat` and validates `docs/`, so the lab build is
-    // ordered first too and the docs are an input.
+    // (`lab/dist/facets/io/counter.cjs`) into that `vat`, so the lab build is ordered first too.
     "@vibe-agent-toolkit/dev-tools#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build", "@vibe-agent-toolkit/lab#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/docs/**",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/src/**",
         "!$TURBO_ROOT$/packages/*/src/vendor/**",

@@ -50,7 +50,7 @@ import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { log, safeExecSync } from './common.js';
 import { ioBoundaryRefusal } from './io-boundary/stable-tag-gate.js';
-import { IO_BOUNDARY_CEILINGS } from './io-boundary/temporary-entries.generated.js';
+import { IO_BOUNDARY_TEMPORARY } from './io-boundary/temporary-entries.generated.js';
 import { isPrereleaseVersion, readKnownDefects, releaseReadinessDefectRefusal } from './known-defects-gate.js';
 import {
   checkBeforePublish,
@@ -794,12 +794,12 @@ if (releaseReadiness) {
     }
   }
 
-  // Check 18: temporary I/O entries. The ceilings are this script's own, not the --root tree's. Last,
+  // Check 18: temporary I/O entries. The list is this script's own, not the --root tree's. Last,
   // so a stable version it refuses has still been through every check above.
   console.log('');
   console.log('Checking temporary I/O entries that block the stable tag...');
   {
-    const refusal = ioBoundaryRefusal({ version: currentVersion, releaseReadiness, ceilings: IO_BOUNDARY_CEILINGS });
+    const refusal = ioBoundaryRefusal({ version: currentVersion, releaseReadiness, temporary: IO_BOUNDARY_TEMPORARY });
     if (refusal !== undefined) {
       log(`✗ ${refusal}`, 'red');
       process.exit(ExitCode.FINDINGS);

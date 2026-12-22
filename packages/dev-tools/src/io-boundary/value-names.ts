@@ -9,9 +9,18 @@
 
 import ts from 'typescript';
 
-import { loadedSpecifier, sourceOf } from '../typescript-ast.js';
+import { loadedSpecifier, nodesOf, sourceOf } from '../typescript-ast.js';
 
 import { type Declaration, type Scope, scopeInside } from './lexical-scope.js';
+
+// Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
+const {
+  isArrowFunction, isAsExpression, isAwaitExpression, isBindingElement, isConditionalExpression,
+  isElementAccessExpression, isExpressionWithTypeArguments, isFunctionDeclaration, isFunctionExpression, isIdentifier,
+  isImportSpecifier, isInterfaceDeclaration, isNamespaceImport, isNonNullExpression, isObjectBindingPattern,
+  isParenthesizedExpression, isPropertyAccessExpression, isSatisfiesExpression, isStringLiteralLike,
+  isTypeAliasDeclaration, isTypeNode, isVariableDeclaration, isVariableStatement,
+} = ts;
 
 /** What an expression refers to. */
 export type Referent =
@@ -36,21 +45,21 @@ const COMPUTED: StringValues = { texts: [], computed: true };
 
 /** `node` without parentheses, `!`, casts and `satisfies`. */
 export function unwrapped(node: ts.Expression): ts.Expression {
-  return ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)
+  return isParenthesizedExpression(node) || isNonNullExpression(node) || isAsExpression(node) || isSatisfiesExpression(node)
     ? unwrapped(node.expression)
     : node;
 }
 
 function isErased(node: ts.Node): boolean {
-  return (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node);
+  return (isTypeNode(node) && !isExpressionWithTypeArguments(node)) || isInterfaceDeclaration(node) || isTypeAliasDeclaration(node);
 }
 
 /** The function `node` declares: itself, or the one a variable holds. */
 export function functionOf(node: ts.Node): ts.SignatureDeclaration | undefined {
-  if (ts.isFunctionDeclaration(node)) return node;
-  if (!ts.isVariableDeclaration(node) || node.initializer === undefined) return undefined;
+  if (isFunctionDeclaration(node)) return node;
+  if (!isVariableDeclaration(node) || node.initializer === undefined) return undefined;
   const held = unwrapped(node.initializer);
-  return ts.isArrowFunction(held) || ts.isFunctionExpression(held) ? held : undefined;
+  return isArrowFunction(held) || isFunctionExpression(held) ? held : undefined;
 }
 
 function vatModule(specifier: string | undefined): Referent | undefined {
@@ -63,22 +72,30 @@ function memberOf(base: Referent | undefined, name: string | undefined): Referen
 
 function imported(binding: ts.Node, statement: ts.ImportDeclaration): Referent | undefined {
   const module = vatModule(loadedSpecifier(statement));
-  if (ts.isNamespaceImport(binding)) return module;
-  return memberOf(module, ts.isImportSpecifier(binding) ? (binding.propertyName ?? binding.name).text : 'default');
+  if (isNamespaceImport(binding)) return module;
+  return memberOf(module, isImportSpecifier(binding) ? (binding.propertyName ?? binding.name).text : 'default');
 }
 
 /** One file's names. */
 export class ValueNames {
   readonly source: ts.SourceFile;
   /** The variable each top-level element of an object destructuring belongs to. */
-  private readonly destructured = new Map<ts.Node, ts.VariableDeclaration>();
+  private holders: ReadonlyMap<ts.Node, ts.VariableDeclaration> | undefined;
 
   constructor(file: string, body: string) {
     this.source = sourceOf(body, file);
-    this.walk((node) => {
-      if (!ts.isVariableDeclaration(node) || !ts.isObjectBindingPattern(node.name)) return;
-      for (const element of node.name.elements) this.destructured.set(element, node);
-    });
+  }
+
+  /** Worked out when a name first turns out to be destructured: it takes a walk of its own. */
+  private get destructured(): ReadonlyMap<ts.Node, ts.VariableDeclaration> {
+    if (this.holders !== undefined) return this.holders;
+    const holders = new Map<ts.Node, ts.VariableDeclaration>();
+    for (const node of nodesOf(this.source)) {
+      if (!isVariableDeclaration(node) || !isObjectBindingPattern(node.name)) continue;
+      for (const element of node.name.elements) holders.set(element, node);
+    }
+    this.holders = holders;
+    return holders;
   }
 
   walk(visit: Visitor): void {
@@ -101,58 +118,59 @@ export class ValueNames {
   /** What `expression` refers to, or undefined when it is neither a VAT module's name nor a function of this file. */
   referentOf(expression: ts.Expression, scope: Scope, following: ReadonlySet<ts.Node> = new Set()): Referent | undefined {
     const node = unwrapped(expression);
-    if (ts.isIdentifier(node)) {
+    if (isIdentifier(node)) {
       const declaration = scope.lookup(node.text);
       return declaration === undefined || following.has(declaration.node) ? undefined : this.declared(declaration, new Set([...following, declaration.node]));
     }
-    if (ts.isPropertyAccessExpression(node)) return memberOf(this.referentOf(node.expression, scope, following), node.name.text);
-    if (ts.isElementAccessExpression(node)) {
+    if (isPropertyAccessExpression(node)) return memberOf(this.referentOf(node.expression, scope, following), node.name.text);
+    if (isElementAccessExpression(node)) {
       const { argumentExpression: name } = node;
-      return memberOf(this.referentOf(node.expression, scope, following), ts.isStringLiteralLike(name) ? name.text : undefined);
+      return memberOf(this.referentOf(node.expression, scope, following), isStringLiteralLike(name) ? name.text : undefined);
     }
-    return ts.isAwaitExpression(node) ? vatModule(loadedSpecifier(unwrapped(node.expression))) : undefined;
+    return isAwaitExpression(node) ? vatModule(loadedSpecifier(unwrapped(node.expression))) : undefined;
   }
 
   private declared({ node, importedBy, isConst, scope }: Declaration, following: ReadonlySet<ts.Node>): Referent | undefined {
     if (importedBy !== undefined) return imported(node, importedBy);
     const local = functionOf(node);
     if (local !== undefined) return { is: 'function', node: local };
-    if (ts.isVariableDeclaration(node)) return isConst && node.initializer !== undefined ? this.referentOf(node.initializer, scope, following) : undefined;
+    if (isVariableDeclaration(node)) return isConst && node.initializer !== undefined ? this.referentOf(node.initializer, scope, following) : undefined;
     const holder = this.destructured.get(node);
-    if (holder?.initializer === undefined || !ts.isBindingElement(node) || node.dotDotDotToken !== undefined) return undefined;
+    if (holder?.initializer === undefined || !isBindingElement(node) || node.dotDotDotToken !== undefined) return undefined;
     const name = node.propertyName ?? node.name;
-    return memberOf(this.referentOf(holder.initializer, scope, following), ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined);
+    return memberOf(this.referentOf(holder.initializer, scope, following), isIdentifier(name) || isStringLiteralLike(name) ? name.text : undefined);
   }
 
   /**
-   * The strings `expression` can be.
+   * The strings `expression` can be. `null` is none, and is read.
    *
    * @param constants - The string each exported VAT constant holds, by its exported name
    */
   stringsOf(expression: ts.Expression | undefined, scope: Scope, constants: ReadonlyMap<string, string>, following: ReadonlySet<ts.Node> = new Set()): StringValues {
     if (expression === undefined) return COMPUTED;
     const node = unwrapped(expression);
-    if (ts.isStringLiteralLike(node)) return { texts: [node.text], computed: false };
-    if (ts.isConditionalExpression(node)) {
+    if (isStringLiteralLike(node)) return { texts: [node.text], computed: false };
+    if (node.kind === ts.SyntaxKind.NullKeyword) return { texts: [], computed: false };
+    if (isConditionalExpression(node)) {
       const [yes, no] = [node.whenTrue, node.whenFalse].map((branch) => this.stringsOf(branch, scope, constants, following)) as [StringValues, StringValues];
       return { texts: [...yes.texts, ...no.texts], computed: yes.computed || no.computed };
     }
     const referent = this.referentOf(node, scope);
     const constant = referent?.is === 'imported' ? constants.get(referent.path.at(-1) ?? '') : undefined;
     if (constant !== undefined) return { texts: [constant], computed: false };
-    const declaration = ts.isIdentifier(node) ? scope.lookup(node.text) : undefined;
-    if (declaration === undefined || !declaration.isConst || !ts.isVariableDeclaration(declaration.node) || following.has(declaration.node)) return COMPUTED;
+    const declaration = isIdentifier(node) ? scope.lookup(node.text) : undefined;
+    if (declaration === undefined || !declaration.isConst || !isVariableDeclaration(declaration.node) || following.has(declaration.node)) return COMPUTED;
     return this.stringsOf(declaration.node.initializer, declaration.scope, constants, new Set([...following, declaration.node]));
   }
 }
 
 /** The initializer of the top-level `const name` in `source`, unwrapped. */
 export function constantIn(source: ts.SourceFile, name: string): ts.Expression | undefined {
-  const declared = topLevelVariables(source).find((variable) => ts.isIdentifier(variable.name) && variable.name.text === name);
+  const declared = topLevelVariables(source).find((variable) => isIdentifier(variable.name) && variable.name.text === name);
   return declared?.initializer === undefined ? undefined : unwrapped(declared.initializer);
 }
 
 /** Every variable `source` declares at its top level. */
 export function topLevelVariables(source: ts.SourceFile): ts.VariableDeclaration[] {
-  return source.statements.flatMap((statement) => (ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : []));
+  return source.statements.flatMap((statement) => (isVariableStatement(statement) ? [...statement.declarationList.declarations] : []));
 }

@@ -400,6 +400,8 @@ describe('a declared source never leaves the marketplace root', () => {
 		const restore = refuseSyncFs('statSync', pluginDir, 'EACCES');
 		try {
 			await expectRefusedByName(root, 'plugins/locked', 'EACCES');
+			const { parseErrors } = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			expect(parseErrors).toEqual([expect.objectContaining({ unreadable: true })]);
 		} finally {
 			restore();
 		}

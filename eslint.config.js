@@ -1098,7 +1098,8 @@ export default [
     },
   },
   // A purpose passed to `outside.*`, and the module a loader is given, are literals in every
-  // published package, so the repo-wide I/O checks can read both off the source. utils' own io
+  // published package, so a search of the source finds both, and the editor says so before the
+  // repo-wide I/O checks do. utils' own io
   // modules are where a purpose is threaded and a computed path is loaded; the private packages
   // are not covered by those checks. No backlog, no allowlist.
   {

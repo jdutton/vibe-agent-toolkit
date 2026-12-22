@@ -34,10 +34,10 @@ Every top-level script under `src/`, by basename (generated from the directory; 
 `test/integration/io-boundary.integration.test.ts` holds shipping code to. It takes exactly one flag:
 
 - `--seed` writes `temporary-entries.generated.ts`: every direct I/O use that `permanent.ts` does
-  not list, and a ceiling per published package. It refuses when the file exists.
-- `--reseed` replaces that file, printing each entry it adds or removes and each ceiling it moves.
-  It is the one operation that can admit a new use, so it is not the fix for a red test: move the
-  file onto the io module, delete its entries and lower the ceiling by hand.
+  not list. It refuses when the file exists.
+- `--reseed` replaces that file, printing each entry it adds or removes. It lists every use it finds,
+  new ones included, so it is not the fix for a red test: move the file onto the io module and delete
+  its entries by hand. The entries are being removed; the file is deleted when none is left.
 - `--purposes` writes `purpose-callers.generated.ts`: every file that states each purpose for
   leaving the root. Run it after reviewing a new purpose call.
 

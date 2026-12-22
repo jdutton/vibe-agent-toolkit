@@ -857,7 +857,7 @@ describe('collectLinkedFiles over a project root the OS refuses to resolve', () 
   it('records a refusal as the walk\'s classified fault, naming the skill and the root', async () => {
     const { root, skill, run } = await refusedRoot('EACCES');
     expect((await run()).parseErrors).toEqual([
-      { path: skill, message: `link walk failed: Could not walk the links of ${skill} (EACCES): ${root}` },
+      { path: skill, message: `link walk failed: Could not walk the links of ${skill} (EACCES): ${root}`, unreadable: true },
     ]);
   });
 

@@ -3,9 +3,11 @@
  * The real tree is held by the integration tier.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { inScope, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
+import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
+import { Scope } from '../../src/io-boundary/lexical-scope.js';
+import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
 
 const FILE = 'packages/planted/src/a.ts';
 
@@ -74,6 +76,24 @@ describe('scanSources: loading a module', () => {
     expect(usesIn('take(import.meta.url, import.meta.dirname);')).toEqual([]);
   });
 
+  it.each([
+    ['the published entry', FILE, "import { plantFiles } from '@vibe-agent-toolkit/utils/testing';"],
+    ['the published entry, loaded late', FILE, "await import('@vibe-agent-toolkit/utils/testing');"],
+    ['a re-export', FILE, "export * from '@vibe-agent-toolkit/utils/testing';"],
+    ['a relative file', 'packages/utils/src/a.ts', "import { x } from './testing/plant-files.js';"],
+    ['a relative entry', 'packages/utils/src/io/fs/a.ts', "import { x } from '../../testing.js';"],
+    ['the older helpers', 'packages/utils/src/a.ts', "const x = require('./test-helpers.js');"],
+  ])("utils' test support is a load, by %s", (_form, file, body) => {
+    expect(usesIn(body, file)).toEqual([`load ${TEST_SUPPORT_LOAD}`]);
+  });
+
+  it.each([
+    ['its types', FILE, "import type { FaultSpec } from '@vibe-agent-toolkit/utils/testing';"],
+    ["another package's testing module", 'packages/resources/src/a.ts', "import { x } from './testing/a.js'; import { y } from './testing.js';"],
+  ])('not a load of it: %s', (_form, file, body) => {
+    expect(usesIn(body, file)).toEqual([]);
+  });
+
   it('follows a require made by createRequire', () => {
     const imported = "import { createRequire } from 'node:module';\n";
     const created = 'builtin node:module#createRequire';
@@ -112,6 +132,7 @@ describe('scanSources: a module judged member by member', () => {
 describe('scanSources: process', () => {
   it.each([
     ['an I/O member', 'process.cwd();', ['process cwd']],
+    ['standard input', "process.stdin.on('data', take);", ['process stdin']],
     ['a pure member', "process.exit(1); process.stdout.write('x');", []],
     ['a member nobody has classified', "process.loadEnvFile('.env');", ['process loadEnvFile']],
     ['bracket access', "process['cwd']();", ['process cwd']],
@@ -157,6 +178,9 @@ describe('scanSources: globals and whole objects', () => {
     ['fetch destructured', 'const { fetch: get } = globalThis;', ['global fetch']],
     ['a property called fetch', 'client.fetch(u); const o = { fetch: 1 }; class C { fetch() {} }', []],
     ['another global', 'globalThis.structuredClone(x);', []],
+    ["the host runtime's own API", "Bun.file('x').text(); globalThis.Bun.spawnSync(['ls']);", ['global Bun']],
+    ['a test for the runtime', "typeof Bun === 'undefined';", []],
+    ['a channel to other threads', "new BroadcastChannel('x');", ['global BroadcastChannel']],
     ['process assigned', 'const p = process;', ['value process']],
     ['process passed', 'take(process);', ['value process']],
     ['process defaulted', 'function f(host = process) {}', ['value process']],
@@ -238,9 +262,18 @@ describe('scanSources: what it reports', () => {
 });
 
 describe('scanSources: cost', () => {
-  // Asking a chain's base again at every link doubles the work per link: this never finishes.
-  it('a long call chain costs one look per link', () => {
-    expect(usesIn(`z${'.optional()'.repeat(60)}; process.cwd();`)).toEqual(['process cwd']);
+  // Asking a chain's base again at every link doubles the work per link. The count is of names looked
+  // up, so a regression fails on it; at this many links it is still quick enough to finish.
+  it('a long call chain costs a fixed number of looks per link', () => {
+    const links = 16;
+    const lookup = vi.spyOn(Scope.prototype, 'lookup');
+    try {
+      expect(usesIn(`z${'.optional()'.repeat(links)}; process.cwd();`)).toEqual(['process cwd']);
+      expect(lookup.mock.calls.length).toBeGreaterThan(0);
+      expect(lookup.mock.calls.length).toBeLessThan(links * 8);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 });
 
@@ -254,6 +287,13 @@ describe('the scan scope', () => {
 
   it('takes a published package bin that is not build output', () => {
     expect(publishedBins(packages)).toEqual(['packages/planted/bin/a', 'packages/single/bin/single']);
+  });
+
+  it('refuses a JSX source of a published package, which it cannot read, instead of skipping it', () => {
+    expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/test/a.tsx'], packages)).toBeUndefined();
+    expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/src/a.tsx', 'packages/planted/src/deep/b.jsx'], packages)).toBe(
+      'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.ts to read them',
+    );
   });
 
   it.each([

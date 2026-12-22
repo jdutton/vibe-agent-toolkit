@@ -91,6 +91,30 @@ describe('purposeFindings', () => {
     ]);
   });
 
+  const PASSED = ': passes a purpose that cannot be read off the source; write it as a string literal in the call';
+
+  it.each([
+    ['a parameter', `${IMPORT} export const f = (why, p) => outside.statSync(why, p);`],
+    ['a parameter, through an alias of outside', `${IMPORT} const o = outside; export const f = (why, p) => o.statSync(why, p);`],
+    ['a parameter, through the relative entry', "import { outside } from './io.js'; export const f = (why, p) => outside.statSync(why, p);"],
+    ['one branch of a choice', `${IMPORT} outside.stat(own ? 'vatState' : why, p);`],
+    ['a built text', `${IMPORT} outside.stat(\`vat${'${kind}'}\`, p);`],
+    ['spread arguments', `${IMPORT} outside.stat(...args);`],
+    ['a function of the io module', "import { entryPresentIn } from '@vibe-agent-toolkit/utils/io'; entryPresentIn(dir, name, why);"],
+    ['a function of the io module, spread', "import { entryPresentIn } from '@vibe-agent-toolkit/utils/io'; entryPresentIn(...args);"],
+  ])('red: a purpose outside the io module that cannot be read: %s', (_form, body) => {
+    const found = purposeFindings(planted(body), { ...recorded, vatState: body.includes("'vatState'") ? [FILE] : [] });
+    expect(found).toEqual([`${FILE}:1${PASSED}`]);
+  });
+
+  it.each([
+    ['one threaded inside the io module', `${IMPORT} export const f = (why, p) => outside.statSync(why, p);`, PRESENT.replace('path-present', 'other')],
+    ['no purpose, said with null', "import { entryPresentIn } from '@vibe-agent-toolkit/utils/io'; entryPresentIn(dir, name, null);", FILE],
+    ['a purpose left to its default', "import { probe } from '@vibe-agent-toolkit/utils/io'; probe();", FILE],
+  ])('accepts %s', (_form, body, file) => {
+    expect(purposeFindings(planted(body, file), { ...recorded, vatState: [] })).toEqual([]);
+  });
+
   it('red: a recorded caller that is gone', () => {
     expect(purposeFindings(planted(''), recorded)).toEqual([
       `${FILE}: no longer states the purpose 'vatState', which PURPOSE_CALLERS lists; run \`bun run io-boundary --purposes\``,

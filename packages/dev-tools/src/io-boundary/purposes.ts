@@ -8,9 +8,12 @@
  *   the scanned sources declare.
  *
  * So `place === 'vatState'`, `log('vatState')` and the third argument of `outside.writeFileSync`
- * are not purposes. Not seen: a purpose held in a `let`, a parameter or an object property (inside
- * the io module one may be threaded; elsewhere `local/io-shape` requires the literal), and a
- * method that takes a purpose: declare such a function at the top level of its module.
+ * are not purposes. A purpose that is no literal (a `let`, a parameter, an object property) is a
+ * finding of its own outside the io module, where one may be threaded.
+ *
+ * Not seen: a method that takes a purpose (declare such a function at the top level of its module);
+ * a purpose the io module threads; and an operation whose own name is computed (`outside[name]`) or
+ * that is handed on as a value, which `local/io-shape` refuses where it follows the name.
  */
 
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
@@ -18,6 +21,7 @@ import ts from 'typescript';
 
 import { sourceOf } from '../typescript-ast.js';
 
+import { isInIoModule } from './entries.js';
 import { constantIn, functionOf, topLevelVariables, type Referent, ValueNames } from './value-names.js';
 
 /** Each purpose, in the registry's order, to the files that state it, sorted. */
@@ -98,20 +102,67 @@ function statedAt(callee: Referent | undefined, typeNames: ReadonlySet<string>, 
   return [...(takers.get(first) ?? [])];
 }
 
-/** The purposes one file states. */
-function statedIn(file: string, body: string, purposes: readonly string[], takers: ReadonlyMap<string, ReadonlySet<number>>): ReadonlySet<string> {
+/** What a purpose is called, and what takes one. */
+interface Vocabulary {
+  readonly purposes: readonly string[];
+  readonly takers: ReadonlyMap<string, ReadonlySet<number>>;
+  /** The names of `takers`, and `outside`. */
+  readonly names: ReadonlySet<string>;
+}
+
+/** What one file passes as purposes. */
+interface Stated {
+  readonly file: string;
+  readonly purposes: ReadonlySet<string>;
+  /** One finding per call outside the io module whose purpose cannot be read. */
+  readonly unreadable: readonly string[];
+}
+
+/** The argument at `position`, or the spread that may hold it; undefined when the call leaves it out. */
+function argumentAt({ arguments: passed }: ts.CallExpression, position: number): ts.Expression | undefined {
+  return passed[position] ?? passed.find((argument) => ts.isSpreadElement(argument));
+}
+
+/** A name where a destructuring or a member access puts it. */
+const TAKEN_OFF = /[{,.]\s*(\w+)/g;
+
+/** Whether a file comes by one of `names`, by import or off a module it holds: a taker it does not declare. */
+function bringsIn(file: string, body: string, names: ReadonlySet<string>): boolean {
+  return importSpecifiers(sourceOf(body, file)).some(({ propertyName, name }) => names.has((propertyName ?? name).text))
+    || [...body.matchAll(TAKEN_OFF)].some(([, name = '']) => names.has(name));
+}
+
+function statedIn(file: string, body: string, { purposes, takers, names: known }: Vocabulary): Stated {
   const stated = new Set<string>();
-  // Parsing apart, following names is the cost: a file that spells no purpose states none.
-  if (!purposes.some((purpose) => body.includes(purpose))) return stated;
+  const unreadable: string[] = [];
+  const threads = isInIoModule(file);
+  // Parsing apart, following names is the cost, so a file that can pass no purpose is not walked.
+  const mayPass = threads ? purposes.some((purpose) => body.includes(purpose)) : body.includes(PURPOSE_TYPE) || bringsIn(file, body, known);
+  if (!mayPass) return { file, purposes: stated, unreadable };
   const names = new ValueNames(file, body);
   const typeNames = purposeTypeNames(names.source);
   names.walk((node, _parent, scope) => {
     if (!ts.isCallExpression(node)) return;
     for (const position of statedAt(names.referentOf(node.expression, scope), typeNames, takers)) {
-      for (const text of names.stringsOf(node.arguments[position], scope, NO_CONSTANTS).texts) stated.add(text);
+      const argument = argumentAt(node, position);
+      if (argument === undefined) continue;
+      const { texts, computed } = names.stringsOf(argument, scope, NO_CONSTANTS);
+      for (const text of texts) stated.add(text);
+      if (computed && !threads) unreadable.push(`${file}:${String(names.lineOf(node))}: passes a purpose that cannot be read off the source; write it as a string literal in the call`);
     }
   });
-  return stated;
+  return { file, purposes: stated, unreadable };
+}
+
+/** What every file states, and the record of it. */
+function callersIn(sources: ReadonlyMap<string, string>, purposes: readonly string[]): { readonly callers: PurposeCallers; readonly unreadable: readonly string[] } {
+  const takers = purposeTakers(sources);
+  const vocabulary = { purposes, takers, names: new Set([PURPOSE_NAMESPACE, ...takers.keys()]) };
+  const stated = [...sources].map(([file, body]) => statedIn(file, body, vocabulary));
+  const callers = Object.fromEntries(
+    purposes.map((purpose) => [purpose, stated.filter((each) => each.purposes.has(purpose)).map(({ file }) => file).toSorted(compareCodeUnits)]),
+  );
+  return { callers, unreadable: stated.flatMap((each) => each.unreadable) };
 }
 
 /**
@@ -123,19 +174,19 @@ function statedIn(file: string, body: string, purposes: readonly string[], taker
 export function purposeCallers(sources: ReadonlyMap<string, string>): PurposeCallers {
   const purposes = purposeNames(sources);
   if (purposes.length === 0) throw new Error(NO_PURPOSES);
-  const takers = purposeTakers(sources);
-  const stated = [...sources].map(([file, body]) => [file, statedIn(file, body, purposes, takers)] as const);
-  return Object.fromEntries(
-    purposes.map((purpose) => [purpose, stated.filter(([, found]) => found.has(purpose)).map(([file]) => file).toSorted(compareCodeUnits)]),
-  );
+  return callersIn(sources, purposes).callers;
 }
 
-/** Hold the committed record of {@link purposeCallers} to what `sources` state now, both ways. */
+/** Hold the committed record of {@link purposeCallers} to what `sources` state now, both ways, and every purpose to a literal. */
 export function purposeFindings(sources: ReadonlyMap<string, string>, recorded: PurposeCallers): string[] {
-  if (purposeNames(sources).length === 0) return [NO_PURPOSES];
-  const scanned = purposeCallers(sources);
-  const findings = Object.keys(recorded).filter((purpose) => scanned[purpose] === undefined)
-    .map((purpose) => `PURPOSE_CALLERS: lists '${purpose}', which is not an ${PURPOSE_TYPE}; ${REGENERATE}`);
+  const purposes = purposeNames(sources);
+  if (purposes.length === 0) return [NO_PURPOSES];
+  const { callers: scanned, unreadable } = callersIn(sources, purposes);
+  const findings = [
+    ...unreadable,
+    ...Object.keys(recorded).filter((purpose) => scanned[purpose] === undefined)
+      .map((purpose) => `PURPOSE_CALLERS: lists '${purpose}', which is not an ${PURPOSE_TYPE}; ${REGENERATE}`),
+  ];
   for (const [purpose, files] of Object.entries(scanned)) {
     const listed = recorded[purpose];
     if (listed === undefined) findings.push(`PURPOSE_CALLERS: does not list the purpose '${purpose}'; ${REGENERATE}`);

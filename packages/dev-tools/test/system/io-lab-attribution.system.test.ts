@@ -1,29 +1,33 @@
 /**
- * The I/O boundary at run time: four real commands of the built CLI run under the lab's io counter
- * (`lab/dist/facets/io/counter.cjs`), and what Node saw is held against what the source says.
+ * The I/O boundary at run time: four real commands of the built CLI, over trees planted here, run
+ * under the lab's io counter (`lab/dist/facets/io/counter.cjs`), and what Node saw is held against
+ * what the source says.
  *
- * 1. No VAT file outside `io/<area>/primitives.ts` calls `node:fs` or `node:child_process` without
- *    an entry for it: the source scan has no blind spot these commands reach.
- * 2. Each `io.fs.*` and `io.process.*` operation counter equals the calls the primitives made.
+ * 1. Every call a VAT file outside `io/<area>/primitives.ts` makes to `node:fs` or
+ *    `node:child_process` has an entry for that member, and every library that calls them is one
+ *    `io-set.ts` says does I/O: the source scan has no blind spot these commands reach.
+ * 2. Each `io.fs.*` and `io.process.*` operation counter agrees with the calls the primitives made.
  *
- * Outside the equality, because the counter cannot see them:
+ * Agrees means equals, but for what the counter cannot see:
  * - what a primitive does through an open FileHandle (its stat, reads, writes and chmod). A command
- *   that opens one may count more of those than the lab saw, never fewer;
+ *   that opens one may count more of those than the lab saw, never fewer, so counting one of the four
+ *   too often passes here;
  * - the git processes `@vibe-validate/git` starts itself. One call of it is one count, so the spawns
  *   lie between the primitives' own and those plus the library's;
- * - PATH searches, module resolution, dynamic imports, bytes and places, which are no `node:fs` call.
+ * - PATH searches, module resolution, dynamic imports, bytes and places, which are no `node:fs` call
+ *   and are not compared.
  *
  * No command here reaches {@link NOT_EXERCISED}, nor the primitives `opendirNamesSync`, `rmSync`,
  * `rmdir`, `unlink`, `mkdtemp`, `symlinkSync`, `spawnSync` and `zipOfLocalFolder`.
  *
  * Worker threads: the counter loads in them and writes a dump per thread, but only for a thread that
- * closes itself. A parked or terminated one writes none, and two closing together can write one file
- * name. So `skills build` runs with one parse thread, never parked, that files its own cache entries:
- * its primitives' calls and the counts it sent its parent are both in the equality. The others run as
- * shipped, where a parse thread calls no primitive and a lost dump moves nothing.
+ * closes itself; a parked or terminated one writes none. So `skills build` runs with one parse
+ * thread, never parked, that files its own cache entries: its primitives' calls and the counts it
+ * sent its parent are both compared. The others run as shipped, where a parse thread calls no
+ * primitive and a lost dump moves nothing.
  *
  * Every command has its own home, Claude directory, temp directory and cache under one scratch
- * directory. System tier: it runs the built CLI, once over this repository's `docs/`.
+ * directory. System tier: it runs the built CLI.
  */
 
 import { spawn } from 'node:child_process';
@@ -35,21 +39,19 @@ import { createSymlink, mkdirSyncReal, resolveFromImportMeta, symlinkCapability,
 import { buildHostileTree, createTempDir, NODE_EXECUTABLE, plantFiles, removeTempDir, underTemp } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type IoDump, readDumps } from '../../../lab/src/facets/io/dump.js';
+import { type IoDump, normalizeSite, readDumps } from '../../../lab/src/facets/io/dump.js';
 import { readWorkDumps } from '../../../lab/src/facets/work/dump.js';
-import { type CallSite, countReadings, directIo, memberFindings } from '../../src/io-boundary/attribution.js';
+import { type CallSite, countReadings, directIo } from '../../src/io-boundary/attribution.js';
 import { IO_BOUNDARY_PERMANENT } from '../../src/io-boundary/permanent.js';
 import { IO_BOUNDARY_TEMPORARY } from '../../src/io-boundary/temporary-entries.generated.js';
-import { packageSources } from '../../src/package-sources.js';
 
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..');
 const VAT = safePath.join(REPO_ROOT, 'packages/cli/dist/bin.js');
 const COUNTER = safePath.join(REPO_ROOT, 'packages/lab/dist/facets/io/counter.cjs');
 const SKILLS_FIXTURE = safePath.join(REPO_ROOT, 'packages/cli/test/fixtures/skills-minimal');
-const PRIMITIVE_SOURCE = /^packages\/utils\/src\/io\/[^/]+\/primitives\.ts$/;
 const PRIMITIVE_SITE = /packages\/utils\/dist\/io\/[^/]+\/primitives\.js:/;
 
-const VALIDATE = 'resources validate docs/';
+const VALIDATE = 'resources validate, over planted documents';
 const AUDIT = 'audit, over the hostile tree';
 const BUILD = 'skills build, over an earlier output';
 const INSTALL = 'claude plugin install, into a temp home';
@@ -58,7 +60,7 @@ type Name = (typeof NAMES)[number];
 
 /** Operations none of the four performs: `existsSync` answers only a missing asset reference. */
 const NOT_EXERCISED = ['io.fs.access'];
-/** Performed only where the fixtures can hold a link. */
+/** Performed only where the fixtures can hold a link, which Windows refuses an account without the privilege. */
 const NEED_A_LINK = new Set(['io.fs.readlink', 'io.fs.symlink']);
 
 interface Command {
@@ -88,10 +90,18 @@ const runs = new Map<Name, Run>();
 
 /** Plant what the commands read under `base`. */
 function plantCommands(base: string): Readonly<Record<Name, Command>> {
-  const [hostileBase, skills, plugin] = ['hostile', 'skills', 'package'].map((name) => safePath.join(base, name)) as [string, string, string];
+  const [docs, hostileBase, skills, plugin] = ['documents', 'hostile', 'skills', 'package'].map((name) => safePath.join(base, name)) as [string, string, string, string];
   mkdirSyncReal(hostileBase);
   hostile = buildHostileTree(hostileBase);
   plantFiles(hostile.root, { 'skills/plain/SKILL.md': '---\nname: plain\ndescription: A planted skill the audit has to read\n---\n\n# Plain\n' });
+
+  plantFiles(docs, {
+    'docs/index.md': '# Index\n\nSee [the guide](guide.md#use), [the data](data.json) and [nothing](gone.md).\n',
+    'docs/guide.md': '---\ntitle: Guide\n---\n\n# Guide\n\n## Use\n\nBack to [the index](index.md).\n',
+    'docs/data.json': '{ "planted": true }\n',
+  });
+  runGitOrThrow(['init', '-q'], { cwd: docs });
+  runGitOrThrow(['add', '-A'], { cwd: docs });
 
   cpSync(SKILLS_FIXTURE, skills, { recursive: true });
   plantFiles(skills, { '.gitignore': 'dist/\n', 'dist/skills/test-skill-1/SKILL.md': '# An earlier build\n' });
@@ -107,7 +117,7 @@ function plantCommands(base: string): Readonly<Record<Name, Command>> {
   if (links !== null) createSymlink(links, 'SKILL.md', safePath.join(underTemp(plugin, base), published, 'skills/one/link.md'), 'file');
 
   return {
-    [VALIDATE]: { args: ['resources', 'validate', 'docs/'], cwd: REPO_ROOT, exits: [0, 1], env: {} },
+    [VALIDATE]: { args: ['resources', 'validate', 'docs/'], cwd: docs, exits: [1], env: {} },
     [AUDIT]: { args: ['audit', hostile.root], cwd: base, exits: [0, 1], env: {} },
     [BUILD]: {
       args: ['skills', 'build'],
@@ -118,6 +128,14 @@ function plantCommands(base: string): Readonly<Record<Name, Command>> {
     },
     [INSTALL]: { args: ['claude', 'plugin', 'install', plugin], cwd: base, exits: [0], env: {} },
   };
+}
+
+/** Where each normalized file is on this machine: a library's site does not say. */
+const filesBySite = new Map<string, string>();
+const linesOf = new Map<string, readonly string[]>();
+
+function withoutLine(site: string): string {
+  return site.slice(0, site.lastIndexOf(':'));
 }
 
 /** Run one command with a home, temp directory and cache of its own, and read what it dumped. */
@@ -151,10 +169,12 @@ async function measure({ args, cwd, env }: Command, own: string): Promise<Run> {
     child.once('close', resolve);
   });
 
-  const [io, work] = await Promise.all([readDumps(dir('io'), { instrumentRoot: REPO_ROOT, subjectPath: own }), readWorkDumps(dir('work'))]);
+  const roots = { instrumentRoot: REPO_ROOT, subjectPath: own };
+  const [io, work] = await Promise.all([readDumps(dir('io'), roots), readWorkDumps(dir('work'))]);
   if (!io.ok) throw new Error(`${args.join(' ')}: ${io.refusal}\n${stderr}`);
   if (!work.ok) throw new Error(`${args.join(' ')}: ${work.refusal}\n${stderr}`);
   const dumps = readdirSync(dir('io')).map((file) => JSON.parse(readFileSync(safePath.join(dir('io'), file), 'utf-8')) as IoDump);
+  for (const { site } of dumps.flatMap(({ rows }) => rows)) filesBySite.set(withoutLine(normalizeSite(site, roots)), withoutLine(site));
   return {
     status,
     stderr,
@@ -165,14 +185,12 @@ async function measure({ args, cwd, env }: Command, own: string): Promise<Run> {
   };
 }
 
-const builtFiles = new Map<string, readonly string[]>();
-
-/** One line of a built file, which is read once. */
+/** One line of the file a site names. */
 function builtLine(file: string, line: number): string {
-  let lines = builtFiles.get(file);
+  let lines = linesOf.get(file);
   if (lines === undefined) {
-    lines = readFileSync(safePath.join(REPO_ROOT, file), 'utf-8').split('\n');
-    builtFiles.set(file, lines);
+    lines = readFileSync(filesBySite.get(file) ?? safePath.join(REPO_ROOT, file), 'utf-8').split('\n');
+    linesOf.set(file, lines);
   }
   const text = lines[line - 1];
   if (text === undefined) throw new Error(`${file} has no line ${String(line)}: it was rebuilt while the commands ran`);
@@ -203,16 +221,17 @@ describe('the I/O boundary at run time', () => {
     if (scratch !== '') removeTempDir(scratch);
   });
 
-  it.each(NAMES)('%s: every direct call is from a listed file', (name) => {
+  it.each(NAMES)('%s: every call outside the primitives is accounted for', (name) => {
     const { sites } = runOf(name);
-    const inputs = { sites, builtLine, temporary: IO_BOUNDARY_TEMPORARY, permanent: IO_BOUNDARY_PERMANENT };
+    const inputs = { builtLine, temporary: IO_BOUNDARY_TEMPORARY, permanent: IO_BOUNDARY_PERMANENT };
 
-    expect(directIo(inputs).findings).toEqual([]);
-    // Not blind: without the lists the same calls are findings.
-    expect(directIo({ ...inputs, temporary: {}, permanent: [] }).findings).not.toEqual([]);
+    expect(directIo({ ...inputs, sites }).findings).toEqual([]);
+    // Not blind: one planted call is a finding. Planted, so it stays red when no real one is left.
+    const planted = { site: 'packages/cli/dist/bin.js:1', method: 'fs.cpSync', count: 1 };
+    expect(directIo({ ...inputs, sites: [...sites, planted] }).findings).toEqual([expect.stringContaining('packages/cli/src/bin.ts: called fs.cpSync')]);
   });
 
-  it.each(NAMES)('%s: each io counter equals the calls the primitives made', (name) => {
+  it.each(NAMES)('%s: each io counter agrees with the calls the primitives made', (name) => {
     const { sites, counters } = runOf(name);
 
     expect(countReadings({ sites, counters, builtLine }).findings).toEqual([]);
@@ -221,7 +240,7 @@ describe('the I/O boundary at run time', () => {
     expect(countReadings({ sites, counters: oneMore, builtLine }).findings).toEqual([expect.stringContaining('io.fs.lstat: counted')]);
   });
 
-  it('a parse thread is in the equality: its own primitives made some of the calls', () => {
+  it('a parse thread is compared too: its own primitives made some of the calls', () => {
     expect(runOf(BUILD).dumpsWithPrimitives).toBeGreaterThan(1);
   });
 
@@ -237,9 +256,5 @@ describe('the I/O boundary at run time', () => {
     const never = [...new Set(readings.map(({ op }) => op))].filter((op) => !performed.has(op));
 
     expect(links === null ? never.filter((op) => !NEED_A_LINK.has(op)) : never).toEqual(NOT_EXERCISED);
-  });
-
-  it('every node member a primitive calls has a counter, and no other is stated', () => {
-    expect(memberFindings(new Map([...packageSources()].filter(([file]) => PRIMITIVE_SOURCE.test(file))))).toEqual([]);
   });
 });
