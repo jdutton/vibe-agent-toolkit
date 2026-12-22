@@ -23,7 +23,7 @@ import { normalizePath } from '../src/io/fs/path-io.js';
 import { statSync } from '../src/io/fs/primitives.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
-import { gitFindRoot } from '../src/io/git/git-utils.js';
+import { gitFindRoot } from '../src/io/git/git-root.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 

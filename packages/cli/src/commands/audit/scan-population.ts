@@ -18,7 +18,7 @@
  * tests of its own.
  */
 
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
 import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
@@ -198,11 +198,12 @@ export interface AuditScanOptions {
 export function isExcludedByMatcher(matcher: ExcludeMatcher, scanDir: string, absolutePath: string): boolean {
   const scanRoot = toForwardSlash(safePath.resolve(scanDir));
   const target = toForwardSlash(safePath.resolve(absolutePath));
-  if (!target.startsWith(`${scanRoot}/`)) return false;
+  const belowScan = safePath.relative(scanRoot, target);
+  if (belowScan === '' || relativeEscapesRoot(belowScan)) return false;
 
   // Every ancestor strictly below the scan root (each prefix ending at a
   // separator), then the file itself.
-  for (const [candidate, isDirectory] of prefixesBelow(target, scanRoot.length + 1)) {
+  for (const [candidate, isDirectory] of prefixesBelow(target, target.length - belowScan.length)) {
     const relative = toForwardSlash(safePath.relative(matcher.base, candidate));
     if (matcher.isMatch(relative) || (isDirectory && matcher.isMatch(`${relative}/`))) return true;
   }

@@ -16,12 +16,11 @@
 import fsPromises from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { getValidationResults, resetAuditCaches } from '../../../src/commands/audit.js';
 import { errno, refuseOnDefault } from '../../helpers/refusal-doubles.js';
 import { createTempDirTracker } from '../../system/test-common.js';
-import { silentLogger } from '../../test-helpers.js';
+import { runAudit } from '../../test-helpers.js';
 
 // The subject's stat goes through utils' link-following, which reaches the kernel through the
 // DEFAULT `node:fs/promises` object, so the refusal is injected there.
@@ -29,10 +28,6 @@ import { silentLogger } from '../../test-helpers.js';
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('audit-scan-path-stat-');
 
 describe('the audit subject stat', () => {
-  beforeEach(() => {
-    resetAuditCaches();
-  });
-
   afterEach(() => {
     vi.restoreAllMocks();
     cleanupTempDirs();
@@ -41,7 +36,7 @@ describe('the audit subject stat', () => {
   it('files a subject that is not there as an unknown resource — the case the fallthrough is for', async () => {
     const root = createTempDir();
 
-    const results = await getValidationResults(safePath.join(root, 'nowhere'), true, {}, silentLogger, root);
+    const results = await runAudit(safePath.join(root, 'nowhere'));
 
     expect(results).toHaveLength(1);
     expect(results[0]?.issues.map((issue) => issue.code)).toEqual(['UNKNOWN_FORMAT']);
@@ -51,7 +46,7 @@ describe('the audit subject stat', () => {
     const root = createTempDir();
     refuseOnDefault(fsPromises, 'stat', root, errno('EACCES'));
 
-    const results = await getValidationResults(root, true, {}, silentLogger, root);
+    const results = await runAudit(root);
 
     expect(results).toHaveLength(1);
     expect(results[0]?.issues.map((issue) => issue.code)).toEqual(['SCAN_PATH_UNREADABLE']);
@@ -61,6 +56,6 @@ describe('the audit subject stat', () => {
     const root = createTempDir();
     refuseOnDefault(fsPromises, 'stat', root, new TypeError('not the filesystem'));
 
-    await expect(getValidationResults(root, true, {}, silentLogger, root)).rejects.toThrow('not the filesystem');
+    await expect(runAudit(root)).rejects.toThrow('not the filesystem');
   });
 });

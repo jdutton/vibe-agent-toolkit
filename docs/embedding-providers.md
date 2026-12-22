@@ -343,6 +343,7 @@ npm install openai
 ```typescript
 // Without 'openai' installed:
 const provider = new OpenAIEmbeddingProvider({ apiKey: 'sk-...' });
+await provider.embed('What is RAG?');
 // Error: OpenAI SDK not installed. Install with: bun add openai
 ```
 

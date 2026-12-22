@@ -60,6 +60,7 @@ function createErrorResult(path: string): ValidationResult {
 const homeDir = os.homedir();
 // The run root a `--user` audit states once: paths below it are relative to it.
 const runRoot = `${homeDir}/.claude`;
+const pluginsDir = `${runRoot}/plugins`;
 const CACHE_VERSION = '1.2.3';
 
 /** Claude Code's real installed layout, with its extra `plugins/` segment. */
@@ -149,7 +150,7 @@ describe('buildHierarchicalOutput', () => {
 
     // The misconfiguration finding joins the RESULTS first (the `--user` lane
     // does this), so the envelope counts it — then the hierarchy shows it.
-    const withMisconfig = addMisconfigurationIssues(results, runRoot);
+    const withMisconfig = addMisconfigurationIssues(results, runRoot, pluginsDir);
     const output = buildHierarchicalOutput(withMisconfig, false, runRoot);
 
     expect(output.standaloneSkills).toHaveLength(1);
@@ -179,7 +180,7 @@ describe('buildHierarchicalOutput', () => {
   it('files the misconfigured-location finding on a SKILL only — a plugin directory under plugins/ is where it belongs', () => {
     const plugin: ValidationResult = { ...resultOf(`${homeDir}/.claude/plugins/some-plugin`, []), type: 'claude-plugin' };
 
-    expect(addMisconfigurationIssues([plugin], runRoot)).toEqual([plugin]);
+    expect(addMisconfigurationIssues([plugin], runRoot, pluginsDir)).toEqual([plugin]);
   });
 
   it('does not flag a skill-claude-plugin — a root SKILL.md beside its own plugin manifest', () => {
@@ -187,7 +188,7 @@ describe('buildHierarchicalOutput', () => {
     const skill = createTestResult(`${pluginDir}/SKILL.md`, SEVERITY_WARNING, TEST_WARNING_CODE, TEST_WARNING_MESSAGE);
     const plugin: ValidationResult = { ...resultOf(pluginDir, []), type: 'claude-plugin' };
 
-    expect(addMisconfigurationIssues([skill, plugin], runRoot)).toEqual([skill, plugin]);
+    expect(addMisconfigurationIssues([skill, plugin], runRoot, pluginsDir)).toEqual([skill, plugin]);
   });
 
   it('anchors the misconfigured-location finding at the run root too', () => {
@@ -200,10 +201,24 @@ describe('buildHierarchicalOutput', () => {
       ),
     ];
 
-    const misconfig = addMisconfigurationIssues(results, runRoot)[0]?.issues.find(
+    const misconfig = addMisconfigurationIssues(results, runRoot, pluginsDir)[0]?.issues.find(
       (i) => i.code === 'SKILL_MISCONFIGURED_LOCATION',
     );
     expect(misconfig?.location).toBe('plugins/standalone-skill/SKILL.md');
+  });
+
+  it.each([
+    ['an unrelated directory', '/work/claude-config'],
+    ['a directory beneath one named like a Claude subdirectory', '/work/skills/cache/config'],
+  ])('finds a misplaced skill when the Claude config directory is %s', (_label, configDir) => {
+    const misplaced = createCleanResult(`${configDir}/plugins/standalone-skill/SKILL.md`);
+    const elsewhere = createCleanResult(`${runRoot}/plugins/standalone-skill/SKILL.md`);
+
+    const [flagged, untouched] = addMisconfigurationIssues([misplaced, elsewhere], configDir, `${configDir}/plugins`);
+
+    expect(flagged?.issues.map((i) => [i.code, i.location])).toEqual([['SKILL_MISCONFIGURED_LOCATION', 'plugins/standalone-skill/SKILL.md']]);
+    expect(flagged?.issues[0]?.fix).toContain('CLAUDE_CONFIG_DIR');
+    expect(untouched).toBe(elsewhere);
   });
 
   // ── "nothing to show" must mean "no findings", never "status success" ──────

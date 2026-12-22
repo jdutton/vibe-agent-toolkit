@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   classifyScannedSkillTree,
   distributedTreeFindings,
+  isWithin,
   resetGitTrackerCache,
 } from '../../../src/commands/audit/distributed-tree.js';
 import { createTempDirTracker } from '../../system/test-common.js';
@@ -287,5 +288,17 @@ describe('distributedTreeFindings', () => {
     breakGitMetadata(root);
 
     expect(await distributedTreeFindings(skillMd, root, true)).toEqual([]);
+  });
+});
+
+describe('isWithin', () => {
+  it.each([
+    ['/repo', '/repo', true],
+    ['/repo', '/repo/skills/a', true],
+    ['/repo', '/repo-other', false],
+    ['/', '/', true],
+    ['/', '/skills/a', true],
+  ])('%s holds %s: %s', (root, path, expected) => {
+    expect(isWithin(root, path)).toBe(expected);
   });
 });

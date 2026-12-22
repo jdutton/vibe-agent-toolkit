@@ -22,6 +22,7 @@
  * tracker a refusal directly so the seam is exercised on every platform.
  */
 import { chmodSync, writeFileSync } from 'node:fs';
+import { parse } from 'node:path';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -165,5 +166,42 @@ describe('GitTracker adopts the listing\'s unreadable policy (mocked listing)', 
     // still authoritative, so this is ignored with no spawn.
     expect(tracker.isIgnoredByActiveSet(safePath.join(root, 'docs', 'stray.md'))).toBe(true);
     expect(gitUtils.isGitIgnored).not.toHaveBeenCalled();
+  });
+});
+
+/** A filesystem root (`/`, `C:/`) already ends in the separator every prefix test adds. */
+describe('GitTracker over a repository at the filesystem root', () => {
+  const ROOT = toForwardSlash(parse(safePath.resolve('.')).root);
+  const LISTED = safePath.join(ROOT, 'vat-listed', 'a.md');
+  const UNLISTED = safePath.join(ROOT, 'vat-unlisted', 'b.log');
+
+  beforeEach(() => {
+    vi.spyOn(gitUtils, 'isGitIgnored').mockReturnValue(false);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('answers from the active set, without a spawn', async () => {
+    vi.spyOn(gitUtils, 'gitLsFiles').mockReturnValue(['vat-listed/a.md']);
+    const tracker = new GitTracker(ROOT);
+    await tracker.initialize();
+
+    expect(tracker.isIgnoredByActiveSet(LISTED)).toBe(false);
+    expect(tracker.isIgnoredByActiveSet(UNLISTED, true)).toBe(true);
+    expect(gitUtils.isGitIgnored).not.toHaveBeenCalled();
+  });
+
+  it('asks git about everything beneath it when git could not list the root itself', async () => {
+    vi.spyOn(gitUtils, 'gitLsFiles').mockImplementation((options) => {
+      settleRefusal(options.unreadable, { kind: 'directory_unreadable', code: 'EACCES', directory: ROOT, transient: false });
+      return [];
+    });
+    const tracker = new GitTracker(ROOT);
+    await tracker.initialize();
+
+    expect(tracker.hasActiveDescendant(UNLISTED)).toBe(true);
+    expect(tracker.isIgnoredByActiveSet(UNLISTED, true)).toBe(false);
+    expect(gitUtils.isGitIgnored).toHaveBeenCalledTimes(1);
   });
 });

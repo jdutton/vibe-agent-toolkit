@@ -2,10 +2,9 @@
  * Tests for OpenAIEmbeddingProvider
  *
  * These tests are primarily type and configuration tests.
- * Real API tests require OPENAI_API_KEY and are skipped by default.
+ * Real API tests require OPENAI_API_KEY and are skipped by default. How the `openai`
+ * package is loaded is tested under plain Node: `integration/openai-loading.integration.test.ts`.
  */
-
-import Module from 'node:module';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -55,13 +54,6 @@ describe('OpenAIEmbeddingProvider - Unit Tests', () => {
     expect(provider.dimensions).toBe(512);
   });
 
-  it('should create provider successfully when OpenAI SDK is installed', () => {
-    // This test verifies provider can be created when openai package is available
-    const provider = new OpenAIEmbeddingProvider({ apiKey: TEST_API_KEY });
-    expect(provider).toBeDefined();
-    expect(provider.name).toBe('openai');
-  });
-
   it('should publish the real input-token limit per model', () => {
     const small = new OpenAIEmbeddingProvider({ apiKey: TEST_API_KEY, model: SMALL_MODEL });
     const large = new OpenAIEmbeddingProvider({
@@ -96,31 +88,6 @@ describe('OpenAIEmbeddingProvider - Unit Tests', () => {
     });
 
     expect(provider.dimensions).toBe(1536); // fallback default
-  });
-
-  it('should throw an install hint when the OpenAI SDK is not installed', () => {
-    // The provider `require()`s `openai` lazily in its constructor because the SDK is an
-    // optional dependency. `vi.mock` cannot intercept that: `openai` is externalized, so
-    // the require reaches Node's real loader. Simulate the SDK being absent by making the
-    // loader itself fail for that one specifier.
-    const loader = Module as unknown as {
-      _load: (request: string, ...rest: unknown[]) => unknown;
-    };
-    const originalLoad = loader._load;
-    loader._load = function patchedLoad(request: string, ...rest: unknown[]): unknown {
-      if (request === 'openai') {
-        throw new Error("Cannot find module 'openai'");
-      }
-      return originalLoad.call(this, request, ...rest);
-    };
-
-    try {
-      expect(() => new OpenAIEmbeddingProvider({ apiKey: TEST_API_KEY })).toThrow(
-        'OpenAI SDK not installed. Install with: bun add openai'
-      );
-    } finally {
-      loader._load = originalLoad;
-    }
   });
 });
 

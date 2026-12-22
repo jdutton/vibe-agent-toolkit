@@ -70,7 +70,7 @@ function writeProject(configYaml: string): string {
 
 /** Every issue the audit reported, across every result. */
 async function auditIssues(root: string): Promise<ValidationIssue[]> {
-  const { results } = await buildAuditReport(root, {}, Date.now(), silentLogger as never);
+  const { results } = await buildAuditReport(root, { validation: undefined }, Date.now(), silentLogger as never);
   return results.flatMap((r) => r.issues);
 }
 

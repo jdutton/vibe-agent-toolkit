@@ -206,7 +206,7 @@ describe('isGitIgnored', () => {
 // the code under test in after the `vi.mock` factories above are registered.
 // `gitFindRoot` touches neither mock — it is pure `existsSync` — but sharing one
 // module instance with `isGitIgnored` matters: they share the memo.
-const { gitFindRoot } = await import('../src/io/git/git-utils.js');
+const { gitFindRoot } = await import('../src/io/git/git-root.js');
 const { resetProjectRootCaches } = await import('../src/io/fs/project-utils.js');
 
 /** Fixture roots created by the memoization suite, torn down together. */

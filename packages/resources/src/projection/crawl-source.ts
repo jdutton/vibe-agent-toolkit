@@ -87,7 +87,7 @@ import {
   gitTreeSnapshot,
   isGitIgnored,
 } from '@vibe-agent-toolkit/utils/git';
-import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
+import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinUnder, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { populationMemberFilter, type MemberAdmission, type PopulationMembers } from './population-members.js';
 import type { PathShape } from './realizations.js';
@@ -1016,7 +1016,7 @@ function ancestorDirectories(absolutePaths: readonly string[], root: string): st
     // Stop at the root, and stop the moment an ancestor is already recorded —
     // every ancestor above it necessarily is too, which turns a per-path walk to
     // the root into an amortized constant on a deep tree.
-    while (current.length > normalizedRoot.length && current.startsWith(`${normalizedRoot}/`)) {
+    while (isStrictlyBeneath(current, normalizedRoot)) {
       if (directories.has(current)) break;
       directories.add(current);
       current = parentOf(current);
@@ -1038,7 +1038,13 @@ function ancestorDirectories(absolutePaths: readonly string[], root: string): st
  */
 function parentOf(absolutePath: string): string {
   const lastSlash = absolutePath.lastIndexOf('/');
-  return lastSlash <= 0 ? absolutePath : absolutePath.slice(0, lastSlash);
+  if (lastSlash === 0) return '/';
+  return lastSlash === -1 ? absolutePath : absolutePath.slice(0, lastSlash);
+}
+
+/** Whether one forward-slashed absolute path is beneath another, and not it; compared as spelled, as this module's sets are. */
+function isStrictlyBeneath(path: string, directory: string): boolean {
+  return path !== directory && isWithinUnder(path, directory, 'posix');
 }
 
 /**
@@ -1052,7 +1058,7 @@ function parentOf(absolutePath: string): string {
  * @returns True when the path is a strict descendant
  */
 function isPathUnderRoot(absolutePath: string, root: string): boolean {
-  return toForwardSlash(absolutePath).startsWith(`${toForwardSlash(safePath.resolve(root))}/`);
+  return isStrictlyBeneath(toForwardSlash(absolutePath), toForwardSlash(safePath.resolve(root)));
 }
 
 /**
@@ -1476,7 +1482,9 @@ class NameSet {
 
   constructor(root: string) {
     this.#root = root;
-    this.#prefix = `${toForwardSlash(safePath.resolve(root))}/`;
+    const resolved = toForwardSlash(safePath.resolve(root));
+    // A filesystem root (`/`, `C:/`) already ends in its slash.
+    this.#prefix = resolved.endsWith('/') ? resolved : `${resolved}/`;
   }
 
   get names(): ListedName[] {

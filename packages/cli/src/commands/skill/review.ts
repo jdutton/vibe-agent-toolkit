@@ -25,12 +25,13 @@ import {
   withDurationMs,
   type Gate,
   type SeverityCounts,
+  type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
 import { Command } from 'commander';
 
-import { resolveProjectDeclaredEvalSuites, resolveProjectResourcesValidation, resolveSkillPackagingConfig } from '../../skill-resolution/packaging-config.js';
+import { resolveProjectDeclaredEvalSuites, resolveProjectResourcesValidation, resolveSkillPackagingConfig, withValidation } from '../../skill-resolution/packaging-config.js';
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../../utils/document-writer.js';
 import { formatIssueLines } from '../../utils/issue-rendering.js';
@@ -241,12 +242,73 @@ function renderFooter(result: PackagingValidationResult, summary: SeverityCounts
   renderSkillQualityFooter(logger, summary.errors + summary.warnings > 0, emittedCodes);
 }
 
+/** How {@link reviewSkill} judges and renders. */
+interface SkillReviewOptions {
+  readonly gate: Gate;
+  /** Whether to render the human report as well as the footer. */
+  readonly human: boolean;
+  /** The `validation:` the caller sets in place of every one the project's config holds, or `undefined` for none. */
+  readonly validation: ValidationConfig | undefined;
+}
+
+/** Review one skill (a file, or a directory holding SKILL.md), rendering through `logger`; every refusal is thrown. */
+export async function reviewSkill(pathArg: string, options: SkillReviewOptions, logger: Logger): Promise<SkillReviewReport> {
+  const { gate, human, validation } = options;
+  const startTime = Date.now();
+  // Spec §7: `vat skill review` uses `tolerate null` (single-skill review
+  // operates with or without a governing project). Per-skill config now flows
+  // through the shared resolveSkillPackagingConfig walk-up (the same one audit
+  // uses), so review, audit, and skill test stay in lockstep.
+  const projectRoot = projectRootOrNull(process.cwd());
+
+  const skillPath = resolveSkillPath(pathArg);
+  logger.debug(`Reviewing SKILL.md at: ${skillPath}`);
+
+  // `'refuse'` on both: a review that cannot tell whether this skill is
+  // declared, or which suites are the project's, would report against the
+  // wrong rules at exit 0. The throw becomes the caller's refusal
+  // (`CONFIG_INVALID` for a broken config, `INPUT_UNREADABLE` for a refused
+  // listing), exit 2.
+  const packagingConfig = withValidation((await resolveSkillPackagingConfig(skillPath, 'refuse', undefined)) ?? {}, validation);
+  // Project-wide test input: a review of skill A must not count skill B's eval
+  // suite as content A ships. Memoized per config root; `[]` in wild mode.
+  const projectSkills = await resolveProjectDeclaredEvalSuites(skillPath, 'refuse', undefined);
+  // One run for the review, rooted at the project when there is one and at the
+  // skill's own directory when there is none.
+  const result = await withRunContext({ verb: VERB, projectionStore: 'on-demand', root: projectRoot ?? dirname(skillPath), tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
+    validateSkillForPackaging(skillPath, validation ?? resolveProjectResourcesValidation(skillPath), packagingConfig, 'source', {
+      projectSkills,
+      registries: runSkillRegistries(run),
+      // Same ruling as the discovery above: a review is acted on whole, so a
+      // directory the registry crawl cannot list refuses it by name.
+      unreadable: 'refuse',
+      // A review only reads the project.
+      outputs: [],
+    }),
+  );
+  // The anchor root for a single-skill review is the skill's own project
+  // boundary — the same base the packaging validator anchored its issues
+  // against, so one report speaks one coordinate system.
+  applyConfigVerdicts(
+    result,
+    packagingConfig.targets as readonly Target[] | undefined,
+    skillPath,
+    resolveAnchorRoot(undefined, dirname(skillPath)),
+  );
+
+  const grouped = groupIssuesBySection(result.allErrors);
+
+  const report = withDurationMs(buildReviewReport(result, skillPath, grouped, gate), Date.now() - startTime);
+  if (human) renderHumanReport(result, skillPath, grouped, logger);
+  renderFooter(result, report.summary, logger);
+  return report;
+}
+
 export async function reviewCommand(
   pathArg: string | undefined,
   options: SkillReviewCommandOptions,
 ): Promise<void> {
   const logger = createLogger(options.debug ? { debug: true } : {});
-  const startTime = Date.now();
   const format = options.yaml === true ? 'yaml' : 'text';
   const gate: Gate = { strict: options.strict === true };
 
@@ -255,52 +317,7 @@ export async function reviewCommand(
       throw new CommandRefusalError('USAGE_INVALID', 'Missing required argument: <path> (path to SKILL.md or a skill directory)');
     }
 
-    // Spec §7: `vat skill review` uses `tolerate null` (single-skill review
-    // operates with or without a governing project). Per-skill config now flows
-    // through the shared resolveSkillPackagingConfig walk-up (the same one audit
-    // uses), so review, audit, and skill test stay in lockstep.
-    const projectRoot = projectRootOrNull(process.cwd());
-
-    const skillPath = resolveSkillPath(pathArg);
-    logger.debug(`Reviewing SKILL.md at: ${skillPath}`);
-
-    // `'refuse'` on both: a review that cannot tell whether this skill is
-    // declared, or which suites are the project's, would report against the
-    // wrong rules at exit 0. The throw lands in the catch below → a refusal
-    // (`CONFIG_INVALID` for a broken config, `INPUT_UNREADABLE` for a refused
-    // listing), exit 2.
-    const packagingConfig = (await resolveSkillPackagingConfig(skillPath, 'refuse', undefined)) ?? undefined;
-    // Project-wide test input: a review of skill A must not count skill B's eval
-    // suite as content A ships. Memoized per config root; `[]` in wild mode.
-    const projectSkills = await resolveProjectDeclaredEvalSuites(skillPath, 'refuse', undefined);
-    // One run for the review, rooted at the project when there is one and at the
-    // skill's own directory when there is none.
-    const result = await withRunContext({ verb: VERB, projectionStore: 'on-demand', root: projectRoot ?? dirname(skillPath), tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
-      validateSkillForPackaging(skillPath, resolveProjectResourcesValidation(skillPath), packagingConfig, 'source', {
-        projectSkills,
-        registries: runSkillRegistries(run),
-        // Same ruling as the discovery above: a review is acted on whole, so a
-        // directory the registry crawl cannot list refuses it by name.
-        unreadable: 'refuse',
-        // A review only reads the project.
-        outputs: [],
-      }),
-    );
-    // The anchor root for a single-skill review is the skill's own project
-    // boundary — the same base the packaging validator anchored its issues
-    // against, so one report speaks one coordinate system.
-    applyConfigVerdicts(
-      result,
-      packagingConfig?.targets as readonly Target[] | undefined,
-      skillPath,
-      resolveAnchorRoot(undefined, dirname(skillPath)),
-    );
-
-    const grouped = groupIssuesBySection(result.allErrors);
-
-    const report = withDurationMs(buildReviewReport(result, skillPath, grouped, gate), Date.now() - startTime);
-    if (!options.yaml) renderHumanReport(result, skillPath, grouped, logger);
-    renderFooter(result, report.summary, logger);
+    const report = await reviewSkill(pathArg, { gate, human: options.yaml !== true, validation: undefined }, logger);
 
     // The code derives from the written document. Errors fail; warnings fail
     // only under `--strict`, which the report records as its `gate` — this

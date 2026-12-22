@@ -428,9 +428,9 @@ describe('extractClaudePluginInventory', () => {
  * violates in its own header — *an opted-in cache that quietly does nothing is
  * worse than no cache* — so a failure on this lane must be observable.
  *
- * It must also stay a *degradation*: `extractClaudePluginInventory` promises
- * "never throws — all failures surface via parseErrors[]", and `audit.ts` relies
- * on that promise (its `pluginInventoryAt` docstring records the incident where
+ * It must also stay a *degradation*: `extractClaudePluginInventory` files an
+ * unreadable path as a parseErrors[] row (a failing device throws), and `audit.ts`
+ * relies on that (its `pluginInventoryAt` docstring records the incident where
  * one unreadable file aborted a whole audit with exit code 2). So both halves
  * are asserted: it says so, and it carries on.
  */

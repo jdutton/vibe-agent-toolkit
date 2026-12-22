@@ -10,10 +10,9 @@ import { errnoForGitReason } from '../../errors/git-errno.js';
 import { requireUnreadablePolicy, settleRefusal, type UnreadablePolicy } from '../../listing-refusal.js';
 import { safePath } from '../../path-core.js';
 import { directoryRefusalFor, listingFailure } from '../fs/fs-utils.js';
-import { entryPresentIn } from '../fs/path-present.js';
 import { currentDirectory } from '../fs/primitives.js';
 
-import { lookupGitRoot, rememberGitRoot } from './git-root-cache.js';
+import { gitFindRoot } from './git-root.js';
 import { runGit } from './git-run.js';
 
 
@@ -127,44 +126,6 @@ function runListing(
   return result.stdout.split('\0').filter((line) => line.length > 0);
 }
 
-
-/**
- * Find the git repository root by walking up from the given directory.
- *
- * Memoized module-wide via `git-root-cache.ts`: the walk seeds an entry for
- * every directory it climbs, not just for `startDir`, because the redundancy
- * this removes is overlapping walks from *different* start directories rather
- * than repeated calls with the same one. A `null` answer is memoized too — that
- * is the case that costs a walk to the filesystem root.
- *
- * The memo therefore does NOT see a `.git` directory created or removed after
- * the fact. Anything that mutates repositories in-process (tests; a host that
- * re-enters a command) must call `resetProjectRootCaches()`, which clears this
- * cache along with the project-root one.
- *
- * @param startDir - Directory to start searching from
- * @returns Path to git root, or null if not in a git repository
- */
-export function gitFindRoot(startDir: string): string | null {
-  let currentDir = safePath.resolve(startDir);
-  const root = parse(currentDir).root;
-  const climbed: string[] = [];
-
-  while (currentDir !== root) {
-    const memoized = lookupGitRoot(currentDir);
-    if (memoized !== undefined) return rememberGitRoot(climbed, memoized);
-    climbed.push(currentDir);
-
-    // Climbed from inside a crawled tree (a skill directory an audit found, a plugin install's
-    // source), so `.git` may be a planted link: its chain is read before the kernel follows it.
-    if (entryPresentIn(currentDir, '.git', 'gitMetadata')) {
-      return rememberGitRoot(climbed, currentDir);
-    }
-    currentDir = dirname(currentDir);
-  }
-
-  return rememberGitRoot(climbed, null);
-}
 
 /**
  * List files tracked by git, optionally filtered by patterns.

@@ -28,8 +28,8 @@ useScratchTmpdir('vat-scratch-cli-4-');
 const { auditSpy } = vi.hoisted(() => ({ auditSpy: vi.fn() }));
 vi.mock('../../src/commands/audit.js', async (importOriginal) => {
   const real = await importOriginal<typeof Audit>();
-  auditSpy.mockImplementation(real.getValidationResults);
-  return { ...real, getValidationResults: auditSpy };
+  auditSpy.mockImplementation(real.buildAuditReport);
+  return { ...real, buildAuditReport: auditSpy };
 });
 
 const URL_META = { bucket: 'official', confidence: 'first-party', maturity: 'production' } as const;

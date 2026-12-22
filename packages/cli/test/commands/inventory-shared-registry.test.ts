@@ -175,7 +175,7 @@ function messagesOf(parseErrors: { message: string }[]): string {
 async function auditPlugin(dir: string): Promise<unknown[]> {
   resetAuditCaches();
   crawlBaseDirs.length = 0;
-  const { results } = await buildAuditReport(dir, {}, Date.now(), silentLogger as never);
+  const { results } = await buildAuditReport(dir, { validation: undefined }, Date.now(), silentLogger as never);
   return results;
 }
 

@@ -231,7 +231,6 @@ const COMMANDS_IMPORT_BOUNDARY_RATCHET = { allowFiles: [
   'packages/cli/src/commands/claude/plugin/plugin-validators.ts',     // ENUM: readdir; readFile
   'packages/cli/src/commands/claude/plugin/tree-copy.ts',             // ENUM: readdir; realpath/lstat/copyFile — tree copy
   'packages/cli/src/commands/corpus/report.ts',                       // mkdirSync — the run directory
-  'packages/cli/src/commands/corpus/runner.ts',                       // writeFileSync — review.md and the validation overlay
   'packages/cli/src/commands/corpus/scan.ts',                         // mkdirSync/readFileSync
   DOCTOR_COMMAND_FILE,                                                // readFileSync/existsSync probes
   'packages/cli/src/commands/resources/check-progress.ts',            // appendFileSync — cost log
@@ -392,7 +391,6 @@ export const NO_UNSAFE_BACKLOG = [
   BUMP_VERSION_FILE, // 15
   'packages/dev-tools/src/determine-publish-tags.ts', // 3
   PRE_PUBLISH_CHECK_FILE, // 3
-  'packages/rag/src/embedding-providers/openai-embedding-provider.ts', // 2
   'packages/resource-compiler/src/language-service/completions.ts', // 20
   'packages/resource-compiler/src/language-service/definitions.ts', // 15
   'packages/resource-compiler/src/language-service/diagnostics.ts', // 38

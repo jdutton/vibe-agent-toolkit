@@ -19,7 +19,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
   claudeSettings: [],
   gitMetadata: [
     'packages/utils/src/io/git/git-changed-files.ts',
-    'packages/utils/src/io/git/git-utils.ts',
+    'packages/utils/src/io/git/git-root.ts',
   ],
   packageResolution: [
     'packages/utils/src/io/resolve/asset-reference.ts',

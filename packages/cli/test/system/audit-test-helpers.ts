@@ -10,7 +10,7 @@ import * as path from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 
-import { getValidationResults } from '../../src/commands/audit.js';
+import { buildAuditReport } from '../../src/commands/audit.js';
 import { createLogger } from '../../src/utils/logger.js';
 
 // ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ export function sortTuples(tuples: FindingTuple[]): FindingTuple[] {
  */
 export async function collectFindings(corpus: string): Promise<FindingTuple[]> {
 	const logger = createLogger({});
-	const results = await getValidationResults(corpus, true, {}, logger, corpus);
+	const { results } = await buildAuditReport(corpus, { validation: undefined }, Date.now(), logger);
 
 	const tuples: FindingTuple[] = [];
 	for (const result of results) {
