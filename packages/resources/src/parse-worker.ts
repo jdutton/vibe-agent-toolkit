@@ -49,7 +49,7 @@
 import v8 from 'node:v8';
 import { parentPort, resourceLimits, workerData } from 'node:worker_threads';
 
-import { deferIoCounting, forbidWorkCounting, type IoTally, takeIoTally } from '@vibe-agent-toolkit/utils';
+import { deferWorkerIo, forbidWorkCounting, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolkit/utils';
 
 import type { ParseResult } from './link-parser.js';
 import { ParseCache, persistFromWorker, type ParserModuleKind } from './parse-cache.js';
@@ -105,43 +105,26 @@ const port = parentPort;
 // and settled; a count here would reach no dump and could double one there. The
 // parent said what a count here does: reported once, or thrown under a test.
 forbidWorkCounting((workerData as ParseWorkerData).forbiddenCount);
-// This thread's io is still the run's: counted into a tally that every reply hands the parent
-// ({@link reply}), never into counters no dump reads.
-deferIoCounting();
-
-/**
- * A tally taken for a reply that could not be posted ({@link reply}), handed on with the next one.
- */
-let unsent: IoTally = {};
+// This thread's io is still the run's: every reply hands it to the parent ({@link reply}), never to
+// counters no dump reads.
+deferWorkerIo((workerData as ParseWorkerData).timeIo);
 
 /**
  * Post one reply to the parent, with the io this thread made since its last reply: the one way
- * anything leaves this thread, so no reply goes without its tally (`ParseWorkerResponse`).
+ * anything leaves this thread, so no reply goes without it (`ParseWorkerResponse`).
  *
  * @param body - The reply
- * @throws Whatever `postMessage` throws for a value structured clone refuses; the tally is then
- *   kept for the next reply
+ * @throws Whatever `postMessage` throws for a value structured clone refuses; the io then goes
+ *   with the next reply
  */
 function reply(body: ParseWorkerReplyBody): void {
-  const io = mergedTally(unsent, takeIoTally());
-  unsent = {};
+  const io = takeWorkerIo();
   try {
     port.postMessage({ ...body, io });
   } catch (error) {
-    unsent = io;
+    giveBackWorkerIo(io);
     throw error;
   }
-}
-
-/**
- * @param first - One tally
- * @param second - Another
- * @returns Their sum, counter by counter
- */
-function mergedTally(first: IoTally, second: IoTally): IoTally {
-  const sum: Record<string, number> = { ...first };
-  for (const [counter, n] of Object.entries(second)) sum[counter] = (sum[counter] ?? 0) + n;
-  return sum as IoTally;
 }
 
 /**

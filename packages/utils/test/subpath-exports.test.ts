@@ -30,6 +30,7 @@ const IO_EXPORTS = [
   'GIT_SPAWNS_ENV',
   'HOST_PATH_FLAVOR',
   'INVENTORY_CRAWL_ENV',
+  'IO_TIMING_ENV',
   'MAX_DECODABLE_BYTES',
   'NON_ABSOLUTE_ANY_PLATFORM_RE',
   'NON_BARE_SPECIFIER_RE',
@@ -476,7 +477,6 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'IoIntent',
     'IoIntentEntry',
     'IoIntentList',
-    'IoTally',
     'LoggedGitSpawn',
     'SideOfPath',
     'SkillScope',
@@ -487,6 +487,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'WorkCounter',
     'WorkCounterDump',
     'WorkCounterRole',
+    'WorkerIo',
     'ZodTypeName',
   ],
   './archive': [

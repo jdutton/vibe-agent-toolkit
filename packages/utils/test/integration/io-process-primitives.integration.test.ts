@@ -10,6 +10,7 @@ import nodeChildProcess from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import which from 'which';
 
+import { CHILD_RUNNING, ioTimer } from '../../src/io/place/io-timing.js';
 import { resolvedRootSpellingsOf } from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
 import { kill, spawn, spawnAt, spawnSync, whichSync } from '../../src/io/process/primitives.js';
@@ -51,6 +52,7 @@ describe('process primitives', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     resetWorkCounterState();
+    ioTimer.reset();
     hostile.clear();
   });
 
@@ -91,6 +93,44 @@ describe('process primitives', () => {
     const child = inRoot(() => spawnAt('git', process.execPath, QUIT, { cwd: tree().outside, stdio: 'ignore' }));
     await closed(child);
     expect(moved()).toEqual({ 'io.process.spawns': 1, 'io.place.git': 1 });
+  });
+
+  describe('timed', () => {
+    /** `work` in the root, timed from there: the root's own realpath is made before. */
+    const timedInRoot = <T>(work: () => T): T =>
+      inRoot(() => {
+        ioTimer.start();
+        return work();
+      });
+
+    /** The mode of each op timed, in dump order. */
+    const modes = (): string[] => ioTimer.read().rows.map(({ op, mode, calls }) => `${op} ${mode} ${String(calls)}`);
+    /** The ops with a call still open. */
+    const running = (): string[] => ioTimer.read().inFlight.filter(({ open }) => open > 0).map(({ op }) => op);
+
+    it("a child's running time is waited for, from its start to its exit; only starting it blocks", async () => {
+      const child = timedInRoot(() => spawn(process.execPath, QUIT, { cwd: tree().member, stdio: 'ignore' }));
+      expect(modes()).toEqual(['io.process.spawns sync 1']);
+      expect(running()).toEqual(['all', CHILD_RUNNING]);
+      await closed(child);
+      expect(modes()).toEqual(['io.process.spawns sync 1', `${CHILD_RUNNING} async 1`]);
+      expect(running()).toEqual([]);
+    });
+
+    it('a command that cannot start is never running, and raises the error it raised untimed', async () => {
+      const child = timedInRoot(() => spawn(safePath.join(tree().root, 'no-such-executable'), [], { cwd: tree().root, stdio: 'ignore' }));
+      // An error listener of the timer's own would swallow a failed start nobody listens for.
+      expect(child.listenerCount('error')).toBe(0);
+      const error = await new Promise((resolve) => child.once('error', resolve));
+      expect(error).toMatchObject({ code: 'ENOENT', syscall: expect.stringContaining('spawn') as string });
+      expect(modes()).toEqual(['io.process.spawns sync 1']);
+      expect(running()).toEqual([]);
+    });
+
+    it("a child at place git is not timed running: its caller times each request", async () => {
+      await closed(timedInRoot(() => spawnAt('git', process.execPath, QUIT, { cwd: tree().root, stdio: 'ignore' })));
+      expect(modes()).toEqual(['io.process.spawns sync 1']);
+    });
   });
 
   it('looks the node function up at call time, so a patch of the module object sees the call', () => {

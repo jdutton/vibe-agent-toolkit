@@ -18,6 +18,12 @@ export const WORK_COUNTERS_ENV = 'VAT_WORK_COUNTERS';
 export const GIT_SPAWNS_ENV = 'VAT_GIT_SPAWNS';
 
 /**
+ * The variable naming the directory a process writes its io times to. Unset, no io call is timed: a
+ * count repeats exactly and costs nothing to keep, a time never repeats and is a contributor's question.
+ */
+export const IO_TIMING_ENV = 'VAT_IO_TIMING';
+
+/**
  * The variable naming the directory a process writes its stored-reduce outcomes dump to. Named here, beside
  * {@link WORK_COUNTERS_ENV}, so the CLI's startup check, which must not load the
  * resources package to read it, and the dump that obeys it spell it once.
@@ -171,6 +177,7 @@ export const ENV_NAMES = [
   'VAT_EXTENT_SOURCE',
   'VAT_GIT_SPAWNS',
   'VAT_INVENTORY_CRAWL',
+  'VAT_IO_TIMING',
   'VAT_LINKAUTH_ALLOW_COMMAND',
   'VAT_PARSE_LOOK_AHEAD',
   'VAT_PARSE_POOL_MIN_MISSES',

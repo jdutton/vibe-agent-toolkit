@@ -6,9 +6,9 @@
 
 import { afterAll, beforeAll, beforeEach } from 'vitest';
 
+import { __resetWorkCountersForTest } from '../../src/exit-dumps.js';
 import { vatStateSpellings } from '../../src/io/place/primitives.js';
 import type { setupAsyncTempDirSuite } from '../../src/testing/temp-dir.js';
-import { __resetWorkCountersForTest } from '../../src/work-counter-dump.js';
 import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters } from '../../src/work-counters.js';
 
 /** The io counters that moved, with how much. */

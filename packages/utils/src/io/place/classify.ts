@@ -37,9 +37,6 @@ import { relativeEscapesRoot, safePath, toForwardSlash } from '../../path-core.j
 /** Where an io operation's path is. `git` and `network` are set by construction (git objects, fetches), never by a path. */
 export type IoPlace = 'git' | 'root' | 'package' | 'vatInstall' | 'vatState' | 'host' | 'network';
 
-/** The counter each place moves. */
-export type IoPlaceCounter = `io.place.${IoPlace | 'unclassified'}`;
-
 /** What {@link classifyPlace} hands the io module. */
 interface PlaceClass {
   readonly place: IoPlace | 'unclassified';

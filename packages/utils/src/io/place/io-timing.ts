@@ -1,0 +1,311 @@
+/**
+ * How long each counted io call takes: the timing half of the io primitives, off unless a process
+ * entry point (or the thread that started this one) turned it on. INTERNAL to the io module, its
+ * exit dump and the worker reply: no elapsed value is on a barrel, so no VAT answer can depend on one.
+ *
+ * What a row's time means depends on its mode:
+ * - `sync`: the call blocked its thread. Self time: what a timed call made inside it took is
+ *   charged to that one alone, so a thread's sync rows add up.
+ * - `async`: the caller waited while the thread did other work. Rows overlap one another, so their
+ *   sum can exceed the wall; `inFlight` is the time with at least one call open. Both include the
+ *   wait for a busy thread to run the completion, so they are upper bounds on what the disk took.
+ *
+ * While off, a call costs one boolean test and never a clock read. The place classification a
+ * primitive makes is never inside the time.
+ */
+
+import { IO_COUNTER_NAMES, type IoCounter } from '../../work-counters.js';
+
+import type { IoPlace } from './classify.js';
+
+/** Where a timed call acted: a place, or `unclassified` with no root open. */
+export type TimedPlace = IoPlace | 'unclassified';
+
+/** The counters that count calls: every io counter but the places, the intents and the byte counts. */
+export type IoOperation = Exclude<IoCounter, `io.place.${string}` | `io.${string}Bytes` | 'io.net.bytes'>;
+
+/** An async child process from its start to its exit. The start itself is a sync `io.process.spawns`. */
+export const CHILD_RUNNING = 'child running';
+
+/** One object asked of the long-lived `git cat-file` child, whose own lifetime says nothing. */
+export const GIT_OBJECT_REQUEST = 'git object request';
+
+/** What is waited for and is no counted operation of its own. */
+type IoWait = typeof CHILD_RUNNING | typeof GIT_OBJECT_REQUEST;
+
+type TimedOp = IoOperation | IoWait;
+
+/** The calls of one op at one place in one mode. No path and no file text. */
+export interface IoTimeRow {
+  readonly op: TimedOp;
+  readonly place: TimedPlace;
+  readonly mode: 'sync' | 'async';
+  readonly calls: number;
+  readonly ms: number;
+  readonly longestMs: number;
+}
+
+/** The time with at least one async call open: of one op, or of any (`all`). These overlap too. */
+export interface IoInFlight {
+  readonly op: TimedOp | 'all';
+  /** Up to the reading, for calls still open. */
+  readonly ms: number;
+  /** Calls open at the reading; they are in no row. */
+  readonly open: number;
+}
+
+/** What one thread timed. */
+export interface IoTime {
+  readonly rows: readonly IoTimeRow[];
+  readonly inFlight: readonly IoInFlight[];
+}
+
+const isOperation = (name: IoCounter): name is IoOperation => !name.startsWith('io.place.') && !name.toLowerCase().endsWith('bytes');
+
+const OPS: readonly TimedOp[] = [...IO_COUNTER_NAMES.filter((name) => isOperation(name)), CHILD_RUNNING, GIT_OBJECT_REQUEST];
+const PLACE_INDEX: Readonly<Record<TimedPlace, number>> = { git: 0, root: 1, package: 2, vatInstall: 3, vatState: 4, host: 5, network: 6, unclassified: 7 };
+const PLACES = Object.keys(PLACE_INDEX) as TimedPlace[];
+const MODES = ['sync', 'async'] as const;
+type Mode = (typeof MODES)[number];
+
+const OP_INDEX: ReadonlyMap<string, number> = new Map(OPS.map((op, index) => [op, index]));
+
+/** Each row's three numbers: calls, summed ms, longest ms. */
+const FIELDS = 3;
+
+/** Every (op, place, mode) in dump order: the key of the slot at the same index. */
+const KEYS = OPS.flatMap((op) => PLACES.flatMap((place) => MODES.map((mode) => ({ op, place, mode }))));
+
+/** One total per (op, place, mode), flat so recording allocates nothing. */
+class Totals {
+  readonly #values = new Float64Array(KEYS.length * FIELDS);
+
+  add(op: TimedOp, place: TimedPlace, mode: Mode, calls: number, ms: number, longestMs: number): void {
+    const key = ((OP_INDEX.get(op) ?? 0) * PLACES.length + PLACE_INDEX[place]) * MODES.length + (mode === 'sync' ? 0 : 1);
+    const at = key * FIELDS;
+    this.#values[at] = (this.#values[at] ?? 0) + calls;
+    this.#values[at + 1] = (this.#values[at + 1] ?? 0) + ms;
+    this.#values[at + 2] = Math.max(this.#values[at + 2] ?? 0, longestMs);
+  }
+
+  addAll(rows: readonly IoTimeRow[]): void {
+    for (const { op, place, mode, calls, ms, longestMs } of rows) this.add(op, place, mode, calls, ms, longestMs);
+  }
+
+  rows(): IoTimeRow[] {
+    return KEYS.map((key, index) => {
+      const [calls = 0, ms = 0, longestMs = 0] = this.#values.subarray(index * FIELDS, (index + 1) * FIELDS);
+      return { ...key, calls, ms, longestMs };
+    }).filter(({ calls }) => calls > 0);
+  }
+
+  clear(): void {
+    this.#values.fill(0);
+  }
+}
+
+/** The time with at least one call open. */
+class InFlight {
+  open = 0;
+  #since = 0;
+  #ms = 0;
+
+  opened(now: number): void {
+    if (this.open === 0) this.#since = now;
+    this.open += 1;
+  }
+
+  closed(now: number): void {
+    this.open -= 1;
+    if (this.open === 0) this.#ms += now - this.#since;
+  }
+
+  msAt(now: number): number {
+    return this.open === 0 ? this.#ms : this.#ms + now - this.#since;
+  }
+}
+
+/** Whether `value` is one row another thread's {@link IoTimer.take} made. */
+function isRow(value: unknown): value is IoTimeRow {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Readonly<Record<string, unknown>>;
+  return (
+    OP_INDEX.has(String(row['op'])) &&
+    Object.hasOwn(PLACE_INDEX, String(row['place'])) &&
+    (MODES as readonly unknown[]).includes(row['mode']) &&
+    [row['calls'], row['ms'], row['longestMs']].every((n) => Number.isFinite(n))
+  );
+}
+
+/** How many empty calls {@link IoTimer.clockPairMs} averages. */
+const CLOCK_PAIRS = 1000;
+
+/** One thread's io times. */
+export class IoTimer {
+  readonly #clock: () => number;
+  readonly #own = new Totals();
+  readonly #workers = new Totals();
+  readonly #inFlight = new Map<TimedOp | 'all', InFlight>();
+  #on = false;
+  /** What the timed calls made inside the open sync call have taken so far. */
+  #inner = 0;
+
+  constructor(clock: () => number) {
+    this.#clock = clock;
+  }
+
+  get on(): boolean {
+    return this.#on;
+  }
+
+  start(): void {
+    this.#on = true;
+  }
+
+  /** Off, and everything recorded forgotten. */
+  reset(): void {
+    this.#on = false;
+    this.#inner = 0;
+    this.#own.clear();
+    this.#workers.clear();
+    this.#inFlight.clear();
+  }
+
+  /** Time `call`, which blocks this thread; it is handed its place. */
+  sync<T>(op: IoOperation, place: TimedPlace, call: (place: TimedPlace) => T): T {
+    if (!this.#on) return call(place);
+    return this.#self(() => call(place), (ms) => {
+      this.#own.add(op, place, 'sync', 1, ms, ms);
+    });
+  }
+
+  /**
+   * Time `call`, whose place is known only once it ended: `placeAfter` is asked with the clock
+   * stopped, always and once, because asking it is also what counts the call.
+   */
+  syncPlacedAfter<T>(op: IoOperation, placeAfter: () => TimedPlace, call: () => T): T {
+    if (this.#on) {
+      return this.#self(call, (ms) => {
+        this.#own.add(op, placeAfter(), 'sync', 1, ms, ms);
+      });
+    }
+    try {
+      return call();
+    } finally {
+      placeAfter();
+    }
+  }
+
+  /** One call made in several blocking steps, whose caller runs between them: only the steps are timed. */
+  steps(op: IoOperation, place: TimedPlace): <T>(call: () => T) => T {
+    if (!this.#on) return (call) => call();
+    let calls = 1;
+    let total = 0;
+    return (call) =>
+      this.#self(call, (ms) => {
+        total += ms;
+        this.#own.add(op, place, 'sync', calls, ms, total);
+        calls = 0;
+      });
+  }
+
+  /** Time `call`, which this thread waits for. */
+  async<T>(op: TimedOp, place: TimedPlace, call: () => Promise<T>): Promise<T> {
+    return this.#on ? this.#awaited(this.wait(op, place), call) : call();
+  }
+
+  /** Open one wait, and answer what ends it: call that once. */
+  wait(op: TimedOp, place: TimedPlace): () => void {
+    if (!this.#on) return () => undefined;
+    const started = this.#clock();
+    const flights = [this.#flightOf('all'), this.#flightOf(op)];
+    for (const flight of flights) flight.opened(started);
+    return () => {
+      const now = this.#clock();
+      for (const flight of flights) flight.closed(now);
+      this.#own.add(op, place, 'async', 1, now - started, now - started);
+    };
+  }
+
+  /** This thread's own times so far. */
+  read(): IoTime {
+    const now = this.#clock();
+    const inFlight = (['all', ...OPS] as const).flatMap((op) => {
+      const flight = this.#inFlight.get(op);
+      return flight === undefined ? [] : [{ op, ms: flight.msAt(now), open: flight.open }];
+    });
+    return { rows: this.#own.rows(), inFlight };
+  }
+
+  /** What {@link settle} added: time its workers' threads spent, never this thread's. */
+  readWorkers(): readonly IoTimeRow[] {
+    return this.#workers.rows();
+  }
+
+  /** Drain this thread's rows, for the reply that hands them to its parent; `null` while off. */
+  take(): readonly IoTimeRow[] | null {
+    if (!this.#on) return null;
+    const rows = this.#own.rows();
+    this.#own.clear();
+    return rows;
+  }
+
+  /** Put back what {@link take} took for a reply that was never sent. */
+  giveBack(rows: readonly IoTimeRow[] | null): void {
+    this.#own.addAll(rows ?? []);
+  }
+
+  /**
+   * Add what a worker's {@link take} answered, under workers. Checked whole before any is added.
+   *
+   * @param time - What the worker sent, unchecked
+   * @throws TypeError when it is neither `null` nor rows
+   */
+  settle(time: unknown): void {
+    if (time === null) return;
+    if (!Array.isArray(time) || !time.every((each) => isRow(each))) throw new TypeError("a worker's io time must be null or its rows");
+    this.#workers.addAll(time);
+  }
+
+  /** What one timed call's two clock reads cost now, in ms: the reads alone, no closure and no bookkeeping. */
+  clockPairMs(): number {
+    const started = this.#clock();
+    for (let pair = 0; pair < CLOCK_PAIRS; pair += 1) {
+      this.#clock();
+      this.#clock();
+    }
+    return (this.#clock() - started) / CLOCK_PAIRS;
+  }
+
+  /** Run `call` and hand `after` its self time, however it ends. */
+  #self<T>(call: () => T, after: (ms: number) => void): T {
+    const outer = this.#inner;
+    this.#inner = 0;
+    const started = this.#clock();
+    try {
+      return call();
+    } finally {
+      const elapsed = this.#clock() - started;
+      const own = elapsed - this.#inner;
+      this.#inner = outer + elapsed;
+      after(own);
+    }
+  }
+
+  async #awaited<T>(end: () => void, call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } finally {
+      end();
+    }
+  }
+
+  #flightOf(op: TimedOp | 'all'): InFlight {
+    const held = this.#inFlight.get(op) ?? new InFlight();
+    this.#inFlight.set(op, held);
+    return held;
+  }
+}
+
+/** This thread's io times, on its monotonic clock: what every io primitive records in. */
+export const ioTimer = new IoTimer(() => performance.now());

@@ -134,7 +134,7 @@ const OUTSIDE: Layout = {
  * `members` admitted files: every entry it writes, but one of a home's (measured: a home writes
  * {@link DECOY_FILES} + 2 entries and notes one fewer rename). The unnoted one is the entry a
  * parse worker writes: the worker's `renameFileAtomic` runs with no place-root frame open, so its
- * rename counts `io.place.unclassified` and notes no intent (a worker's `IoTally` carries counts
+ * rename counts `io.place.unclassified` and notes no intent (a worker's reply carries counts
  * only). The day the worker opens a frame, or its intent crosses to the parent, this reds.
  */
 function coldRenames(members: number): number {

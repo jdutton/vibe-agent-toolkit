@@ -109,8 +109,9 @@ import {
   countWork,
   forbiddenWorkCountPolicy,
   type ForbiddenWorkCountPolicy,
-  type IoTally,
-  settleIoTally,
+  ioIsTimed,
+  settleWorkerIo,
+  type WorkerIo,
 } from '@vibe-agent-toolkit/utils';
 import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -422,7 +423,7 @@ export type ParseWorkerRequest = ParseWorkerDispatch | ParseWorkerShutdownReques
 interface ParseWorkerReuseCheck {
   id: number;
   reuseCheck: ReuseCheck;
-  readonly io: IoTally;
+  readonly io: WorkerIo;
 }
 
 /**
@@ -515,19 +516,19 @@ type ParseWireFacts = Omit<ParseResult, 'content' | 'sizeBytes' | 'frontmatter'>
  * union here rather than a second response TYPE: the parent asked for one and
  * must handle either.
  *
- * Every arm carries the thread's io tally (`io`, required): the io counts it made since its last
- * reply, deferred on the thread (`deferIoCounting`) and added here before anything else reads the
+ * Every arm carries the thread's io (`io`, required): what it counted, and timed when told to, since
+ * its last reply, deferred on the thread (`deferWorkerIo`) and added here before anything else reads the
  * reply (the pool's `#settle`). A thread that dies loses only what it had not yet sent.
  */
 export type ParseWorkerResponse =
-  | { id: number; facts: ParseWireFacts; readonly io: IoTally }
-  | { id: number; stored: string; readonly io: IoTally }
-  | { id: number; harnessFacts: HarnessContentFacts; readonly io: IoTally }
-  | { id: number; dataRows: DataRowsAnswer; readonly io: IoTally }
-  | { id: number; tsRows: TsRowsAnswer; readonly io: IoTally }
-  | { id: number; tsconfig: TsconfigJobAnswer; readonly io: IoTally }
-  | { id: number; failure: ParseWorkerFailure; readonly io: IoTally }
-  | { id: number; breach: ParseLimitName; found?: number; readonly io: IoTally }
+  | { id: number; facts: ParseWireFacts; readonly io: WorkerIo }
+  | { id: number; stored: string; readonly io: WorkerIo }
+  | { id: number; harnessFacts: HarnessContentFacts; readonly io: WorkerIo }
+  | { id: number; dataRows: DataRowsAnswer; readonly io: WorkerIo }
+  | { id: number; tsRows: TsRowsAnswer; readonly io: WorkerIo }
+  | { id: number; tsconfig: TsconfigJobAnswer; readonly io: WorkerIo }
+  | { id: number; failure: ParseWorkerFailure; readonly io: WorkerIo }
+  | { id: number; breach: ParseLimitName; found?: number; readonly io: WorkerIo }
   | ParseWorkerReuseCheck
   | ParseWorkerReady
   | ParseWorkerParserLoaded
@@ -548,7 +549,7 @@ interface ParseWorkerReady {
    */
   collector: boolean;
   /** The io the thread's module load made: see {@link ParseWorkerResponse}. */
-  readonly io: IoTally;
+  readonly io: WorkerIo;
 }
 
 /**
@@ -564,7 +565,7 @@ interface ParseWorkerParserLoaded {
   id: number;
   parserLoaded: ParserModuleKind;
   /** The io the parser's load made: see {@link ParseWorkerResponse}. */
-  readonly io: IoTally;
+  readonly io: WorkerIo;
 }
 
 /**
@@ -578,12 +579,12 @@ interface ParseWorkerParserLoaded {
 interface ParseWorkerTimingReport {
   timing: ParseThreadTiming;
   /** The io the thread made since its last reply: see {@link ParseWorkerResponse}. */
-  readonly io: IoTally;
+  readonly io: WorkerIo;
 }
 
 /**
  * A reply as the worker builds it: any {@link ParseWorkerResponse} arm before its `reply` adds the
- * io tally every reply carries, so no reply can be posted without one.
+ * io every reply carries, so no reply can be posted without one.
  */
 export type ParseWorkerReplyBody = ParseWorkerResponse extends infer Arm
   ? Arm extends ParseWorkerResponse ? Omit<Arm, 'io'> : never
@@ -812,10 +813,12 @@ export interface ParseWorkerData {
    * reaches the thread it guards.
    */
   forbiddenCount: ForbiddenWorkCountPolicy;
+  /** Whether the thread times its io, as the starting thread does (`ioIsTimed()`), read when it starts. */
+  timeIo: boolean;
 }
 
-/** What a pool holds for every thread it starts; the count policy is read per start. */
-type PoolWorkerData = Omit<ParseWorkerData, 'forbiddenCount'>;
+/** What a pool holds for every thread it starts; the count policy and the io timing are read per start. */
+type PoolWorkerData = Omit<ParseWorkerData, 'forbiddenCount' | 'timeIo'>;
 
 /**
  * The one lock, per copy of this module, under which a parse thread sets V8's `--expose-gc`, takes
@@ -1775,7 +1778,7 @@ class WorkerParsePool implements ParsePool {
       entry = resolveWorkerEntry();
       // Read per start, not per pool: a test turns the throw on after the shared
       // pool exists. It is in the key, so a parked thread told otherwise is not adopted.
-      const workerData: ParseWorkerData = { ...this.#workerData, forbiddenCount: forbiddenWorkCountPolicy() };
+      const workerData: ParseWorkerData = { ...this.#workerData, forbiddenCount: forbiddenWorkCountPolicy(), timeIo: ioIsTimed() };
       key = workerKey(entry, workerData);
       const parked = source === 'may-adopt' ? adoptParkedWorker(key) : undefined;
       if (parked !== undefined) return this.#track(parked.worker, entry, key, parked.parsersLoaded);
@@ -1904,10 +1907,10 @@ class WorkerParsePool implements ParsePool {
   /** Hand one worker's answer to the job that asked for it. */
   #settle(poolWorker: PoolWorker, response: ParseWorkerResponse): void {
     // First, before any arm is read: the thread's io is the run's whatever the reply says, from a
-    // retired thread or for a job it no longer holds too. A reply without a valid tally is not this
+    // retired thread or for a job it no longer holds too. A reply without its whole io is not this
     // protocol (a thread from another build): the thread is stopped and its job fails with why.
     try {
-      settleIoTally(response.io);
+      settleWorkerIo(response.io);
     } catch (error) {
       this.#terminate(poolWorker, error as Error);
       return;

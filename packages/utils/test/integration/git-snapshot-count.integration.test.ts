@@ -11,11 +11,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { __resetWorkCountersForTest } from '../../src/exit-dumps.js';
 import { freshGitTreeKey, gitTreeKey } from '../../src/git-tree-key.js';
 import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
 import { withGitSnapshotCache } from '../../src/io/git/git-snapshot.js';
 import { safePath } from '../../src/path-core.js';
-import { __resetWorkCountersForTest } from '../../src/work-counter-dump.js';
 import { readWorkCounters } from '../../src/work-counters.js';
 import { createGitRepo } from '../test-helpers.js';
 

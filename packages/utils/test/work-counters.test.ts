@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { installExitDumps } from '../src/exit-dumps.js';
 import { GIT_SPAWNS_ENV, WORK_COUNTERS_ENV } from '../src/io/env.js';
 import { safePath } from '../src/path-core.js';
 import {
@@ -17,7 +18,6 @@ import {
   __resetWorkCountersForTest,
   __throwOnForbiddenWorkCountForTest,
 } from '../src/testing.js';
-import { installWorkCounterDump } from '../src/work-counter-dump.js';
 import {
   countGitSpawn,
   countWork,
@@ -138,7 +138,7 @@ describe('work counters', () => {
     vi.stubEnv(WORK_COUNTERS_ENV, '');
     vi.stubEnv(GIT_SPAWNS_ENV, '');
     const listeners = process.listenerCount('exit');
-    installWorkCounterDump('cli');
+    installExitDumps('cli');
     expect(process.listenerCount('exit')).toBe(listeners);
   });
 
@@ -146,7 +146,7 @@ describe('work counters', () => {
     vi.stubEnv(WORK_COUNTERS_ENV, '');
     vi.stubEnv(GIT_SPAWNS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
     const listeners = process.listenerCount('exit');
-    installWorkCounterDump('cli');
+    installExitDumps('cli');
     expect(process.listenerCount('exit')).toBe(listeners + 1);
   });
 
@@ -166,7 +166,7 @@ describe('work counters', () => {
   it('counts git.calls only through countGitSpawn, which logs each spawn with its phase once the log is installed', async () => {
     vi.stubEnv(WORK_COUNTERS_ENV, '');
     vi.stubEnv(GIT_SPAWNS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
-    installWorkCounterDump('cli');
+    installExitDumps('cli');
     countGitSpawn({ via: 'snapshot', args: [], cwd: '/repo' });
     await withWorkPhase('resources', async () => {
       countGitSpawn({ via: 'runGit', args: ['ls-files', '-z'], cwd: '/repo/sub' });
@@ -185,7 +185,7 @@ describe('work counters', () => {
   it.runIf(process.platform === 'win32')('logs a spawn\'s working directory with forward slashes, a native spelling included', () => {
     vi.stubEnv(WORK_COUNTERS_ENV, '');
     vi.stubEnv(GIT_SPAWNS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
-    installWorkCounterDump('cli');
+    installExitDumps('cli');
     countGitSpawn({ via: 'runGit', args: ['status'], cwd: String.raw`C:\repo\sub` });
     expect(readGitSpawns().map((spawn) => spawn.cwd)).toEqual(['C:/repo/sub']);
   });
@@ -197,7 +197,7 @@ describe('work counters', () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const listeners = process.listenerCount('exit');
 
-    installWorkCounterDump('cli');
+    installExitDumps('cli');
 
     expect(stderr).toHaveBeenCalledTimes(1);
     expect(String(stderr.mock.calls[0]?.[0])).toMatch(/^vat: work-counter dump failed for /);
@@ -231,10 +231,10 @@ describe('workCountsObserved', () => {
   it('is false in a process that installed no counts dump', async () => {
     vi.resetModules();
     const fresh = await import('../src/work-counters.js');
-    const freshDump = await import('../src/work-counter-dump.js');
+    const freshDump = await import('../src/exit-dumps.js');
     vi.stubEnv(WORK_COUNTERS_ENV, '');
     vi.stubEnv(GIT_SPAWNS_ENV, '');
-    freshDump.installWorkCounterDump('cli');
+    freshDump.installExitDumps('cli');
 
     expect(fresh.workCountsObserved(), 'no dump: the decode ledger costs nothing').toBe(false);
   });
@@ -250,12 +250,12 @@ describe('workCountsObserved', () => {
   it('is true once the counts dump is installed', async () => {
     vi.resetModules();
     const fresh = await import('../src/work-counters.js');
-    const freshDump = await import('../src/work-counter-dump.js');
+    const freshDump = await import('../src/exit-dumps.js');
     const freshTesting = await import('../src/testing.js');
     vi.stubEnv(GIT_SPAWNS_ENV, '');
     vi.stubEnv(WORK_COUNTERS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
     try {
-      freshDump.installWorkCounterDump('cli');
+      freshDump.installExitDumps('cli');
       expect(fresh.workCountsObserved()).toBe(true);
     } finally {
       // Takes back the dump's exit write, so the suite writes no file.

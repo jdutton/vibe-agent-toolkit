@@ -1,7 +1,9 @@
 /**
- * The place half of every io primitive: {@link perform} classifies the path an operation acts on,
- * counts the operation and its place, and notes its intent. Every `io/<area>/primitives.ts` export
- * calls it once, BEFORE the node function, so an operation counts whether it succeeds or throws.
+ * The place half of every io primitive: {@link performSync} and {@link performAsync} classify the
+ * path an operation acts on, count the operation and its place, note its intent, and then make the
+ * node call they are handed, timed (`io-timing.ts`). A count without its call does not compile, so
+ * nothing is counted and left untimed. Every `io/<area>/primitives.ts` export goes through one of the
+ * forms here, which count BEFORE the node call, so an operation counts whether it succeeds or throws.
  * The one exception is a lookup (`whichSync`, `resolvePackage`): its path is the one it finds, so
  * it counts after, in a `finally`, through {@link performLookup}.
  *
@@ -23,48 +25,53 @@
  * the node function directly, never a classifying primitive, so they cannot recurse.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import nodeFs from 'node:fs';
 import nodeOs from 'node:os';
 
 import { fsFaultOf, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../../errors/errno-table.js';
 import { safePath, toForwardSlash } from '../../path-core.js';
-import { countIo, type IoCounter, noteIntent } from '../../work-counters.js';
+import { countIo, noteIntent } from '../../work-counters.js';
 import { readEnv, VAT_CACHE_DIR_ENV } from '../env.js';
 
-import { classifyPlace, type IoPlaceCounter, type PlaceGiven, VAT_INSTALL_DIRECTORIES } from './classify.js';
+import { classifyPlace, type PlaceGiven, VAT_INSTALL_DIRECTORIES } from './classify.js';
 import { asCountingsOwnIo } from './counting-window.js';
+import { type IoOperation, ioTimer, type TimedPlace } from './io-timing.js';
 import { type IoPurpose, purposeReaches } from './purposes.js';
 import { currentRootSpellings, keepResolvedRoot, namedSpellingOf, resolvedRoot, type RootSpellings } from './root-store.js';
-
-/** The counters that count an operation, as opposed to the place it touched or its intent. */
-export type IoOpCounter = Exclude<IoCounter, `io.place.${string}`>;
 
 /** The directory name of the default cache root under the temp directory. */
 const VAT_CACHE_DEFAULT_NAME = '.vat-cache';
 
 /** The place VAT's own state roots' realpaths count at. */
-const STATE_PLACE = 'io.place.vatState';
+const STATE_PLACE = 'vatState';
+
+/** The operation counting's own realpaths count as. */
+const REALPATH = 'io.fs.realpath';
+
+/** Count one operation at a place that is known without classifying a path. */
+function countAt(op: IoOperation, place: TimedPlace): TimedPlace {
+  countIo(op, 1);
+  countIo(`io.place.${place}`, 1);
+  return place;
+}
 
 /**
  * The kernel's realpath of `path`, native first and the JS walk where the native call cannot answer
  * (the one fallback rule, {@link nativeRealpathNeedsJsWalk}, with the node functions called directly
- * so this module imports no fs module). Each node call counts `io.fs.realpath` and `place`.
+ * so this module imports no fs module). Each node call counts `io.fs.realpath` and `place`, and is timed there.
  */
-function countedRealpath(path: string, place: IoPlaceCounter): string {
-  countIo('io.fs.realpath', 1);
-  countIo(place, 1);
+function countedRealpath(path: string, place: TimedPlace): string {
   try {
-    return nodeFs.realpathSync.native(path);
+    return ioTimer.sync(REALPATH, countAt(REALPATH, place), () => nodeFs.realpathSync.native(path));
   } catch (error: unknown) {
     if (!nativeRealpathNeedsJsWalk(error)) throw error;
-    countIo('io.fs.realpath', 1);
-    countIo(place, 1);
-    return nodeFs.realpathSync(path);
+    return ioTimer.sync(REALPATH, countAt(REALPATH, place), () => nodeFs.realpathSync(path));
   }
 }
 
 /** `named`'s spellings: named, then real when it resolves and differs. Never throws. */
-function spellingsOf(named: string, place: IoPlaceCounter): RootSpellings {
+function spellingsOf(named: string, place: TimedPlace): RootSpellings {
   try {
     const real = toForwardSlash(countedRealpath(named, place));
     return { spellings: real === named ? [named] : [named, real], failure: null };
@@ -91,7 +98,7 @@ export function resolvedRootSpellingsOf(root: string): RootSpellings {
   const named = namedSpellingOf(root);
   const known = resolvedRoot(named);
   if (known !== undefined) return known;
-  const made = spellingsOf(named, 'io.place.root');
+  const made = spellingsOf(named, 'root');
   if (made.failure === null) keepResolvedRoot(named, made);
   return made;
 }
@@ -247,49 +254,103 @@ export function classifiedAtWalked<T>(handed: string, walked: string, call: () =
 }
 
 /**
- * Classify, count and note one io operation. Called by every primitive before its node function.
- *
+ * Classify, count and note one io operation:
  * - counts `op` and the place's counter, once each;
  * - an ordinary call (`purpose` null) outside the root notes `unintended`;
  * - a purpose call outside the root whose place is not among its purpose's places notes
  *   `purposeMismatch`, under the entry point `outside.<entryPoint>`; inside the root it is never one;
  * - an `unclassified` operation (no root) notes nothing: it is not known to be outside.
  *
+ * Kept in this module: every exported form makes the call it counts.
+ */
+function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null): TimedPlace {
+  const at = walkedTo?.handed === path ? walkedTo.walked : path;
+  const { place, inside } = classifyPlace(at, currentGiven());
+  countAt(op, place);
+  if (inside || place === 'unclassified') return place;
+  if (purpose === null) noteIntent('unintended', entryPoint, at);
+  else if (!purposeReaches(purpose, place)) noteIntent('purposeMismatch', `outside.${entryPoint}`, at);
+  return place;
+}
+
+/**
+ * Count one io operation, then make its blocking node call, timed. The count, and the realpaths
+ * classifying may need, come first and are never in the time.
+ *
  * @param entryPoint - The primitive's export name, as the dump lists it
  * @param op - The operation's counter
  * @param path - The path acted on (a two-path operation's written path; a spawn's cwd); inside
  *   {@link classifiedAtWalked}, the walk's end stands for it
  * @param purpose - The purpose an `io.outside.*` call states, or `null` for an ordinary call
+ * @param call - The node call, and nothing else; it is handed the place it counted at
+ * @returns What `call` returned; what it throws is thrown
  */
-export function perform(entryPoint: string, op: IoOpCounter, path: string, purpose: IoPurpose | null): void {
-  const at = walkedTo?.handed === path ? walkedTo.walked : path;
-  const placed = classifyPlace(at, currentGiven());
-  countIo(op, 1);
-  countIo(`io.place.${placed.place}`, 1);
-  if (placed.inside || placed.place === 'unclassified') return;
-  if (purpose === null) noteIntent('unintended', entryPoint, at);
-  else if (!purposeReaches(purpose, placed.place)) noteIntent('purposeMismatch', `outside.${entryPoint}`, at);
+export function performSync<T>(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null, call: (place: TimedPlace) => T): T {
+  return ioTimer.sync(op, countPlaced(entryPoint, op, path, purpose), call);
+}
+
+/** {@link performSync} for a node call that answers a promise: its time is waiting, not blocking. */
+export function performAsync<T>(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null, call: () => Promise<T>): Promise<T> {
+  return ioTimer.async(op, countPlaced(entryPoint, op, path, purpose), call);
 }
 
 /**
- * Count one lookup (a PATH search, a module resolution), the exception to {@link perform}'s
- * count-first rule: the path a lookup acts on is the one it finds, known only after it, so its
- * primitive calls this in a `finally`. A lookup that found something is {@link perform} on that
- * path; one that found nothing acted on no known path and counts `op` once with `io.place.host`
- * inside a root (the host's search space), `io.place.unclassified` with no root (none open, or a
- * given root the process could not resolve), noting nothing.
+ * {@link performSync} for one operation made in several blocking node calls with its caller running
+ * between them (a listing read name by name): counted once, here, and timed call by call.
+ *
+ * @returns What makes each node call
+ */
+export function performSteps(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null): <T>(call: () => T) => T {
+  return ioTimer.steps(op, countPlaced(entryPoint, op, path, purpose));
+}
+
+/** Makes the later operations of an open file, each counted and timed. */
+interface LaterOperations {
+  sync<T>(op: IoOperation, call: () => T): T;
+  async<T>(op: IoOperation, call: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * How an open file makes its later operations: counted against the path it was opened by, classified
+ * against the root it was opened under (the async context of the open), wherever the operation is
+ * later asked from. A copy reads its source inside the frame of the destination it writes; the
+ * source's reads are still the source's. Only the count runs in the open's context: the node call
+ * runs in its caller's.
+ */
+export function performLater(entryPoint: string, path: string, purpose: IoPurpose | null): LaterOperations {
+  const inOpenContext = AsyncLocalStorage.snapshot();
+  const placed = (op: IoOperation): TimedPlace => inOpenContext(countPlaced, entryPoint, op, path, purpose);
+  return {
+    sync: (op, call) => ioTimer.sync(op, placed(op), call),
+    async: (op, call) => ioTimer.async(op, placed(op), call),
+  };
+}
+
+/** {@link performSync} for a git process, at place git by construction: its cwd is never classified. */
+export function performAtGit<T>(op: IoOperation, call: () => T): T {
+  return ioTimer.sync(op, countAt(op, 'git'), call);
+}
+
+/**
+ * Make one lookup (a PATH search, a module resolution) and count it, the exception to the count-first
+ * rule: the path a lookup acts on is the one it finds, known only after it. One that found something
+ * counts and notes as {@link performSync} does on that path; one that found nothing (it threw) acted
+ * on no known path and counts `op` once with `io.place.host` inside a root (the host's search space),
+ * `io.place.unclassified` with no root (none open, or a given root the process could not resolve),
+ * noting nothing.
  *
  * @param entryPoint - The primitive's export name
  * @param op - The lookup's counter
- * @param found - The path the lookup found, or `null` when it found nothing (it threw)
  * @param purpose - The purpose every lookup states
+ * @param find - The lookup's node call, and nothing else
+ * @returns The path `find` answered; what it throws is thrown
  */
-export function performLookup(entryPoint: string, op: IoOpCounter, found: string | null, purpose: IoPurpose): void {
-  if (found !== null) {
-    perform(entryPoint, op, found, purpose);
-    return;
-  }
-  countIo(op, 1);
-  // A given root the process could not resolve is no root: its operations are unclassified.
-  countIo(currentRootSpellings() === null ? 'io.place.unclassified' : 'io.place.host', 1);
+export function performLookup(entryPoint: string, op: IoOperation, purpose: IoPurpose, find: () => string): string {
+  let found: string | null = null;
+  const place = (): TimedPlace => {
+    if (found !== null) return countPlaced(entryPoint, op, found, purpose);
+    // A given root the process could not resolve is no root: its operations are unclassified.
+    return countAt(op, currentRootSpellings() === null ? 'unclassified' : 'host');
+  };
+  return ioTimer.syncPlacedAfter(op, place, () => (found = find()));
 }

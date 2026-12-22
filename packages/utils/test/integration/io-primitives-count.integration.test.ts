@@ -4,7 +4,8 @@
  * against a hostile tree, moves exactly the io delta it names: each op counter by its per-call
  * amount (a byte counter by its driver's bytes) and each operation's place by its operations, at
  * the place the driver acts on. The io family is accounted for both ways: every io counter is
- * reached by the table or declared not yet reached. Integration tier: real files, real children.
+ * reached by the table or declared not yet reached. Every counted call is also a timed one, at the
+ * same place, whether it answers or throws. Integration tier: real files, real children.
  */
 
 import { cpSync, readdirSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import * as archivePrimitives from '../../src/io/archive/primitives.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import * as fsPrimitives from '../../src/io/fs/primitives.js';
 import * as gitPrimitives from '../../src/io/git/primitives.js';
+import { CHILD_RUNNING, ioTimer } from '../../src/io/place/io-timing.js';
 import * as placePrimitives from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
 import * as processPrimitives from '../../src/io/process/primitives.js';
@@ -76,6 +78,13 @@ function primitiveAreas(): string[] {
 /** One call of an entry against a fresh tree, counted from a reset inside the tree's root. */
 type Driver = (t: HostileTree) => Promise<unknown>;
 
+/** Every counter and every time at zero, and the timer on. */
+function resetIo(): void {
+  resetWorkCounterState();
+  ioTimer.reset();
+  ioTimer.start();
+}
+
 /**
  * Run `work` in a place-root bracket over `t.root`. The root's spellings and VAT's state roots'
  * memos are made before the reset: their realpaths are the place entries' own, driven by them, and
@@ -84,7 +93,7 @@ type Driver = (t: HostileTree) => Promise<unknown>;
 async function inRoot(t: HostileTree, work: () => unknown): Promise<unknown> {
   const made = placePrimitives.resolvedRootSpellingsOf(t.root);
   placePrimitives.vatStateSpellings();
-  resetWorkCounterState();
+  resetIo();
   return await withPlaceRoot(made, async () => await work());
 }
 
@@ -205,8 +214,12 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     stripGitEnv: op(() => gitPrimitives.stripGitEnv({ GIT_DIR: '/x', PATH: '/bin' })),
   },
   place: {
-    perform: op((t) => placePrimitives.perform('probe', 'io.fs.access', t.member, null)),
-    performLookup: op((t) => placePrimitives.performLookup('probe', 'io.fs.access', t.member, 'packageResolution')),
+    performSync: op((t) => placePrimitives.performSync('probe', 'io.fs.access', t.member, null, () => undefined)),
+    performAsync: op((t) => placePrimitives.performAsync('probe', 'io.fs.access', t.member, null, () => Promise.resolve())),
+    performSteps: op((t) => placePrimitives.performSteps('probe', 'io.fs.access', t.member, null)(() => undefined)),
+    performLater: op((t) => placePrimitives.performLater('probe', t.member, null).sync('io.fs.access', () => undefined)),
+    performAtGit: op(() => placePrimitives.performAtGit('io.process.spawns', () => undefined)),
+    performLookup: op((t) => placePrimitives.performLookup('probe', 'io.fs.access', 'packageResolution', () => t.member)),
     classifiedAtWalked: op((t) => placePrimitives.classifiedAtWalked(t.member, t.outside, () => undefined)),
     // A root no answer has resolved in this process.
     resolvedRootSpellingsOf: op((t) => placePrimitives.resolvedRootSpellingsOf(t.member)),
@@ -332,12 +345,39 @@ function eachOf(counting: PrimitiveCounting): readonly Placed[] {
 
 // ---- what moved -----------------------------------------------------------------------------
 
+/** The one counter a label moves with no call of its own timed: the library's reads, timed in its listing. */
+const TIMED_ELSEWHERE: Readonly<Record<string, IoCounter>> = { 'archive zipOfLocalFolder': 'io.fs.reads' };
+
+/** The calls `delta` counts, by operation and by place: no bytes and no intents. */
+function callsOf(delta: IoDelta, except: IoCounter | undefined): IoDelta {
+  const apart = new Set<string>([...BYTE_COUNTERS, ...IO_INTENT_COUNTERS, ...(except === undefined ? [] : [except])]);
+  return Object.fromEntries(Object.entries(delta).filter(([counter]) => !apart.has(counter)));
+}
+
+/** The calls timed since the reset, by the counter each op and place has. A child's run is no call: its start is. */
+function timedCalls(): Record<string, number> {
+  const timed: Record<string, number> = {};
+  for (const { op: name, place, calls } of ioTimer.read().rows) {
+    if (name === CHILD_RUNNING) continue;
+    for (const counter of [name, `io.place.${place}`]) timed[counter] = (timed[counter] ?? 0) + calls;
+  }
+  return timed;
+}
+
+/** Assert that every call counted since the reset was timed, once and where it was counted, and has ended. */
+function expectTimedAsCounted(label: string): void {
+  expect(timedCalls(), `${label}: timed`).toEqual(callsOf(ioDeltaSinceReset(), TIMED_ELSEWHERE[label]));
+  expect(ioTimer.read().inFlight.filter(({ open }) => open > 0), `${label}: still in flight`).toEqual([]);
+}
+
 /**
- * Assert the io delta since the reset is exactly `expected`. Every driver acts inside the root or
- * within its purpose's places, so no intent counter is in it unless a test states one.
+ * Assert the io delta since the reset is exactly `expected`, and timed as it is counted. Every
+ * driver acts inside the root or within its purpose's places, so no intent counter is in it unless
+ * a test states one.
  */
 function expectCounted(label: string, expected: IoDelta): void {
   expect(ioDeltaSinceReset(), label).toEqual(expected);
+  expectTimedAsCounted(label);
 }
 
 /** The kinds the drive tests below select, one test per kind group: every row is one of them. */
@@ -399,6 +439,7 @@ describe('PRIMITIVE_COUNTERS', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     resetWorkCounterState();
+    ioTimer.reset();
     own.clear();
   });
 
@@ -453,7 +494,32 @@ describe('PRIMITIVE_COUNTERS', () => {
       const driver = (DRIVERS[area] as Readonly<Record<string, Driver>>)[name];
       if (driver === undefined) throw new Error(`no driver for ${area} ${name}`);
       await driver(treeFor(area, name));
-      expect(ioDeltaSinceReset()).toEqual({});
+      expectCounted(`${area} ${name}`, {});
+    });
+
+    it.each(Object.entries(FS_OPERATIONS))('fs %s is timed as it is counted when the OS refuses it', async (name, call) => {
+      const t = shared.tree();
+      const missing = safePath.join(t.root, 'missing');
+      const answer = await inRoot(t, () => settled(() => call(ORDINARY, { ...t, root: missing, member: missing, linkIn: null })));
+      if (name !== 'existsSync') expect(answer, `${name} was refused`).toBeInstanceOf(Error);
+      expect(Object.keys(timedCalls()).length, `${name} was timed`).toBeGreaterThan(0);
+      expectTimedAsCounted(`refused ${name}`);
+    });
+
+    it('a listing read name by name is not charged what its consumer does between names', async () => {
+      const t = ownTree();
+      let now = 0;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const names = await inRoot(t, () => {
+        const listed: string[] = [];
+        for (const name of fsPrimitives.opendirNamesSync(t.member)) {
+          now += 1000;
+          listed.push(name);
+        }
+        return listed;
+      });
+      expect(names).toEqual(['file.txt']);
+      expect(ioTimer.read().rows).toEqual([{ op: 'io.fs.readdir', place: 'root', mode: 'sync', calls: 1, ms: 0, longestMs: 0 }]);
     });
 
     it('a rename counts at its destination, never its source', async () => {
@@ -513,7 +579,7 @@ describe('PRIMITIVE_COUNTERS', () => {
       'io.place.vatState': op((t) => fsPrimitives.outside.existsSync('vatState', t.outside)),
       'io.place.host': op(() => fsPrimitives.outside.existsSync('claudeSettings', fsPrimitives.homeDirectory())),
       'io.place.unclassified': async (t) => {
-        resetWorkCounterState();
+        resetIo();
         return fsPrimitives.existsSync(t.member);
       },
     };
@@ -538,6 +604,7 @@ describe('PRIMITIVE_COUNTERS', () => {
         for await (const chunk of reader.chunks()) expect(chunk.byteLength).toBe(7);
         await reader.close();
       });
+      expectTimedAsCounted('a counted handle');
       const counters = readWorkCounters();
       expect([counters['io.fs.reads'], counters['io.fs.readBytes']]).toEqual([2, 7]);
     });
@@ -549,6 +616,7 @@ describe('PRIMITIVE_COUNTERS', () => {
         expect((await reader.readAll()).toString()).toBe(MEMBER_TEXT);
         await reader.close();
       });
+      expectTimedAsCounted('a counted handle');
       const counters = readWorkCounters();
       expect([counters['io.fs.reads'], counters['io.fs.readBytes']]).toEqual([2, Buffer.byteLength(MEMBER_TEXT)]);
     });
@@ -563,6 +631,7 @@ describe('PRIMITIVE_COUNTERS', () => {
         await file.chmod(0o644);
         await file.close();
       });
+      expectTimedAsCounted('a counted handle');
       const counters = readWorkCounters();
       expect({
         open: counters['io.fs.open'],

@@ -67,9 +67,9 @@ companies. Line numbers drift: search for the symbol.
   I/O".
 - **Removed by:** a ruling that one question is no longer asked. **Effort:** S.
 
-### Library I/O inside the io module is counted once at its edge
-- **Where:** libraries called from io primitives do I/O that io counts once per call, not per
-  operation:
+### Library I/O inside the io module is counted and timed once at its edge
+- **Where:** libraries called from io primitives do I/O that io counts, and times, once per
+  call, not per operation:
   - `@vibe-validate/git` (`utils/src/io/git/primitives.ts`: git spawns, the snapshot's processes);
   - `which` (`utils/src/io/process/primitives.ts`, `whichSync`: the PATH search);
   - `adm-zip` (`utils/src/io/archive/primitives.ts`, `zipOfLocalFolder`, behind `zipOfDirectory`:

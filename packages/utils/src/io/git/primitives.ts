@@ -21,16 +21,16 @@ import {
   type GitTreeSnapshotOptions,
 } from '@vibe-validate/git';
 
-import { countGitSpawn, countIo, type GitSpawn } from '../../work-counters.js';
+import { countGitSpawn, type GitSpawn } from '../../work-counters.js';
+import { performAtGit } from '../place/primitives.js';
 import { spawnHardenedAt } from '../process/spawn-hardened.js';
 
 export { GIT_MODE_GITLINK, GIT_MODE_SYMLINK, stripGitEnv } from '@vibe-validate/git';
 
-/** Count one git process this module starts itself: its named spawn and the io family's spawn at place git. */
-function countGitProcess(spawn: GitSpawn): void {
+/** Count one git process this module runs itself, its named spawn and the io family's spawn at place git, then run it, timed. */
+function runGitProcess<T>(spawn: GitSpawn, run: () => T): T {
   countGitSpawn(spawn);
-  countIo('io.process.spawns', 1);
-  countIo('io.place.git', 1);
+  return performAtGit('io.process.spawns', run);
 }
 
 /**
@@ -43,8 +43,7 @@ function countGitProcess(spawn: GitSpawn): void {
  * @throws What `@vibe-validate/git` throws; the spawn is counted first
  */
 export function executeGitCommand(args: string[], options: GitExecutionOptions): GitExecutionResult {
-  countGitProcess({ via: 'runGit', args, cwd: options.cwd ?? process.cwd() });
-  return executeGitCommandOf(args, options);
+  return runGitProcess({ via: 'runGit', args, cwd: options.cwd ?? process.cwd() }, () => executeGitCommandOf(args, options));
 }
 
 /**
@@ -56,8 +55,7 @@ export function executeGitCommand(args: string[], options: GitExecutionOptions):
  * @returns The snapshot, or `null` where `@vibe-validate/git` has none
  */
 export function getGitTreeSnapshot(options: GitTreeSnapshotOptions): GitTreeSnapshot | null {
-  countGitProcess({ via: 'snapshot', args: [], cwd: options.cwd });
-  return getGitTreeSnapshotOf(options);
+  return runGitProcess({ via: 'snapshot', args: [], cwd: options.cwd }, () => getGitTreeSnapshotOf(options));
 }
 
 /** Where and with what environment an object reader child runs. */

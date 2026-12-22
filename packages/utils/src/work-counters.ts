@@ -11,7 +11,7 @@
  *
  * This is the pure counting core: it imports no io module, so every io
  * primitive can count through it without an import cycle. The exit dump that files the
- * counts is `work-counter-dump.ts`, outside io, and reads them through the internal hooks
+ * counts is `exit-dumps.ts`, outside io, and reads them through the internal hooks
  * below ({@link observeWorkCounts}, {@link installGitSpawnLog},
  * {@link readWorkCountersByPhase}, {@link readIoIntent}, {@link resetWorkCounterState}).
  *

@@ -1,6 +1,6 @@
 /**
  * io/resolve's primitives: Node's module resolver and dynamic import, each counted and classified
- * through {@link perform}. The only place utils calls `createRequire(...).resolve` or `import()` on
+ * through `io/place/primitives.ts`. The only place utils calls `createRequire(...).resolve` or `import()` on
  * a computed path.
  *
  * - {@link resolvePackage} is always a `packageResolution` purpose call (design 2.2: every Node
@@ -15,7 +15,7 @@
 import nodeModule from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { perform, performLookup } from '../place/primitives.js';
+import { performAsync, performLookup } from '../place/primitives.js';
 
 /**
  * Resolve `specifier` as Node's `require.resolve` would from `from`.
@@ -30,26 +30,19 @@ import { perform, performLookup } from '../place/primitives.js';
  * @throws Node's resolution error (`MODULE_NOT_FOUND`, `ERR_PACKAGE_PATH_NOT_EXPORTED`, ...), unchanged
  */
 export function resolvePackage(from: string | URL, specifier: string): string {
-  let resolved: string | null = null;
-  try {
-    resolved = nodeModule.createRequire(from).resolve(specifier);
-    return resolved;
-  } finally {
-    performLookup('resolvePackage', 'io.resolve.calls', resolved, 'packageResolution');
-  }
+  return performLookup('resolvePackage', 'io.resolve.calls', 'packageResolution', () => nodeModule.createRequire(from).resolve(specifier));
 }
 
 /**
  * Dynamically import the module at `absPath` (through its `file:` URL, which Windows requires).
  *
  * Counts `io.import.dynamic` once and the module path's place, whether the import succeeds or throws.
+ * Its time is waiting, though evaluating the module blocks this thread inside it.
  *
  * @param absPath - The module's absolute path, either separator
  * @returns The module namespace
  * @throws The import's own error (a missing module, a syntax error, a throw at evaluation), unchanged
  */
 export async function importModule<T = unknown>(absPath: string): Promise<T> {
-  perform('importModule', 'io.import.dynamic', absPath, null);
-  const mod: unknown = await import(pathToFileURL(absPath).href);
-  return mod as T;
+  return await performAsync('importModule', 'io.import.dynamic', absPath, null, () => import(pathToFileURL(absPath).href) as Promise<T>);
 }
