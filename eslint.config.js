@@ -792,10 +792,10 @@ const restrictedSpecifierSyntax = (pattern, message) => {
 };
 const ARCHIVE_LIBRARY_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(ARCHIVE_LIBRARY_SPECIFIER, ARCHIVE_LIBRARY_MESSAGE);
 
-// How long io took is for the exit dump, so that no answer VAT gives is built on an elapsed value. Two
-// modules could hand one out, each refused to every file but the ones named beside it. `specifier` is
-// what an import writes, and both halves of a ban are made from it. The dynamic half has no exemption:
-// the files a ban lets through import statically.
+// How long io took is for the exit dump, so that no answer VAT gives is built on an elapsed value. The
+// timer module and the worker entry could hand one out, so an import of either is refused to every file
+// but the ones named beside it. `specifier` is what an import writes, and both halves of a ban are made
+// from it. The dynamic half has no exemption: the files a ban lets through import statically.
 const WORKER_IO = {
   specifier: String.raw`^@vibe-agent-toolkit\u002futils\u002fworker-io$`,
   message: 'Only the parse pool and its worker hand io across threads, by a static import. Read counts with readWorkCounters; times go to the exit dump alone.',
