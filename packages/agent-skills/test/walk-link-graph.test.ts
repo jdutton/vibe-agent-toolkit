@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DeferredArtifacts } from '@vibe-agent-toolkit/resources';
 import type { ResourceLink, ResourceMetadata, SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
-import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, FS_FAULT_CODE, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { withPlaceKindSnapshot, createSymlink, mkdirSyncReal, symlinkCapability, withoutPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 import { __readCrawlTimingSnapshot, __setCrawlTimingForTest, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -72,6 +72,9 @@ const EXISTING_SOURCE_MJS = 'existing-source.mjs';
 
 const { getTempDir } = setupTempDir('walk-link-graph-test-');
 
+/** The side of a fault in a tree the verb reads. */
+const SOURCE_SIDE = (): 'source' => 'source';
+
 // ============================================================================
 // Module-scope helpers
 // ============================================================================
@@ -123,6 +126,7 @@ function walkOnDiskLink(opts: {
     maxDepth: 5,
     excludeRules: [],
     ownOutputDir: undefined,
+    faultSide: SOURCE_SIDE,
     projectRoot: opts.tmpDir,
     skillRootPath: skillPath,
     ...opts.overrides,
@@ -218,6 +222,7 @@ function walkDeclaredAgentInstruction(sources: string[]): ReturnType<typeof walk
     maxDepth: 5,
     excludeRules: [],
     ownOutputDir: undefined,
+    faultSide: SOURCE_SIDE,
     projectRoot: tmpDir,
     skillRootPath: skillPath,
     deferredArtifacts: makeDeferredArtifactsFromRelPaths({
@@ -390,6 +395,7 @@ function walkThroughHtml(overrides?: Partial<WalkLinkGraphOptions>): {
     maxDepth: 5,
     excludeRules: [],
     ownOutputDir: undefined,
+    faultSide: SOURCE_SIDE,
     projectRoot: root,
     skillRootPath: skillPath,
     ...overrides,
@@ -411,6 +417,7 @@ function defaultOptions(overrides?: Partial<WalkLinkGraphOptions>): WalkLinkGrap
     maxDepth: 5,
     excludeRules: [],
     ownOutputDir: undefined,
+    faultSide: SOURCE_SIDE,
     projectRoot: PROJECT_ROOT,
     skillRootPath: SKILL_PATH,
     ...overrides,
@@ -643,7 +650,7 @@ function plantedSkill(root: string): { registry: WalkableRegistry; skillPath: st
 function walkCost(root: string, around: (walk: () => void) => void): { lstat: number; stat: number } {
   const { registry, skillPath } = plantedSkill(root);
   const walk = (): void => {
-    walkLinkGraph(SKILL_ID, registry, { maxDepth: 5, excludeRules: [], projectRoot: root, skillRootPath: skillPath, ownOutputDir: undefined });
+    walkLinkGraph(SKILL_ID, registry, { maxDepth: 5, excludeRules: [], projectRoot: root, skillRootPath: skillPath, ownOutputDir: undefined, faultSide: SOURCE_SIDE });
   };
   const stat = vi.spyOn(nodeFs, 'statSync');
   const before = readWorkCounters()['fs.lstat'];
@@ -654,6 +661,53 @@ function walkCost(root: string, around: (walk: () => void) => void): { lstat: nu
     stat.mockRestore();
   }
 }
+
+/** Walk a one-link skill whose project root the OS refuses to resolve, and return what it threw. */
+function refusedRootWalk(faultSide: WalkLinkGraphOptions['faultSide']): { thrown: unknown; root: string } {
+  const root = getTempDir();
+  const session = installFaultFs({ within: root, faults: [{ op: 'realpath', path: (path) => path === root, errno: 'EACCES' }] });
+  try {
+    walkOnDiskLink({ tmpDir: root, linkText: 'guide', linkRel: 'guide.md', overrides: { faultSide } });
+  } catch (error: unknown) {
+    return { thrown: error, root };
+  } finally {
+    session.restore();
+  }
+  throw new Error('the walk did not throw');
+}
+
+describe('walkLinkGraph: a filesystem error out of the walk', () => {
+  it.each(['source', 'destination'] as const)("is a classified fault on the caller's %s side", (side) => {
+    const { thrown, root } = refusedRootWalk(() => side);
+    expect(thrown).toMatchObject({
+      code: FS_FAULT_CODE,
+      side,
+      errno: 'EACCES',
+      path: root,
+      action: `walk the links of ${safePath.join(root, 'SKILL.md')}`,
+    });
+  });
+
+  it('asks for the side once when it throws, and never when it does not', () => {
+    const faultSide = vi.fn(SOURCE_SIDE);
+    // The refused walk first: a root that resolved once is never resolved again in this process.
+    const { root } = refusedRootWalk(faultSide);
+    expect(faultSide).toHaveBeenCalledTimes(1);
+    walkOnDiskLink({ tmpDir: root, linkText: 'gone', linkRel: 'gone.md', overrides: { faultSide } });
+    expect(faultSide).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a defect as it was thrown', () => {
+    const defect = new TypeError('a bug in the registry');
+    const registry: WalkableRegistry = {
+      getResourceById: () => {
+        throw defect;
+      },
+      getResource: () => undefined,
+    };
+    expect(() => walkLinkGraph(SKILL_ID, registry, defaultOptions())).toThrow(defect);
+  });
+});
 
 describe('walkLinkGraph', () => {
   describe('skill resource not found', () => {
@@ -1536,7 +1590,7 @@ describe('walkLinkGraph', () => {
         const registry = createMockRegistry([skill]);
         const before = readWorkCounters()['fs.lstat'];
         around(root, () => {
-          walkLinkGraph(SKILL_ID, registry, { maxDepth: 5, excludeRules: [], projectRoot: root, skillRootPath: skillPath, ownOutputDir: undefined });
+          walkLinkGraph(SKILL_ID, registry, { maxDepth: 5, excludeRules: [], projectRoot: root, skillRootPath: skillPath, ownOutputDir: undefined, faultSide: SOURCE_SIDE });
         });
         return readWorkCounters()['fs.lstat'] - before;
       };
@@ -1761,6 +1815,7 @@ describe('walkLinkGraph', () => {
         projectRoot: PROJECT_ROOT,
         skillRootPath: SKILL_PATH,
         ownOutputDir: undefined,
+        faultSide: SOURCE_SIDE,
       });
 
       expect(__readCrawlTimingSnapshot().entries).toEqual([]);
@@ -1775,6 +1830,7 @@ describe('walkLinkGraph', () => {
         projectRoot: root,
         skillRootPath: skillPath,
         ownOutputDir: undefined,
+        faultSide: SOURCE_SIDE,
       };
 
       walkLinkGraph(SKILL_ID, registry, options);
@@ -1801,6 +1857,7 @@ describe('walkLinkGraph', () => {
         projectRoot: PROJECT_ROOT,
         skillRootPath: SKILL_PATH,
         ownOutputDir: undefined,
+        faultSide: SOURCE_SIDE,
       });
 
       // The early return is a real (cheap) call. A bracket repeated at each
@@ -1819,6 +1876,7 @@ describe('walkLinkGraph', () => {
         projectRoot: root,
         skillRootPath: skillPath,
         ownOutputDir: undefined,
+        faultSide: SOURCE_SIDE,
         gitTracker: makeGitTrackerStub(() => {
           asked += 1;
           return false;
@@ -1844,6 +1902,7 @@ describe('walkLinkGraph', () => {
         projectRoot: root,
         skillRootPath: skillPath,
         ownOutputDir: undefined,
+        faultSide: SOURCE_SIDE,
         gitTracker: makeGitTrackerStub(() => false),
       });
 

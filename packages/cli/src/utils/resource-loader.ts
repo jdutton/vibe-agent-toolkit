@@ -20,7 +20,7 @@ import {
   type ProjectConfig,
   type RunPopulation,
 } from '@vibe-agent-toolkit/resources';
-import { relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, safePath, toForwardSlash, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { GitTracker, gitTreeSnapshot } from '@vibe-agent-toolkit/utils/git';
 import { withPlaceKindSnapshot, withoutPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 
@@ -239,15 +239,16 @@ function questionStoreOf(root: string, holdsStore: boolean): {
  */
 export async function withRunContext<T>(options: RunContextOptions, work: (run: RunContext) => Promise<T>): Promise<T> {
   const root = safePath.resolve(options.root);
-  const open = (): Promise<T> => openRunContext(root, options, work);
+  // Async, so all the bracket below can throw is the root's own refusal: a fault of the run's work rejects, as it was.
+  const open = async (): Promise<T> => await openRunContext(root, options, work);
   // A run that writes nothing under its tree reads each path component's kind once
   // (`withPlaceKindSnapshot`, which refuses any write beneath the tree); a run that writes must
   // see its own writes, so it walks afresh (`withoutPlaceKindSnapshot`), whatever snapshot an
   // enclosing run holds. So does a read-only verb whose VAT cache root lies inside its tree
   // (noticed to the operator, not refused): VAT writes its own state there.
-  // Async, so a refused root realpath rejects like every other run failure, never throws.
   const keepsReads = options.tree === 'read-only' && !cacheRootInsideTree(root);
-  return await (keepsReads ? withPlaceKindSnapshot(root, open) : withoutPlaceKindSnapshot(open));
+  if (!keepsReads) return await withoutPlaceKindSnapshot(open);
+  return await withFsFaultSync({ side: 'source', action: 'examine the path', path: root }, () => withPlaceKindSnapshot(root, open));
 }
 
 /**

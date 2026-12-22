@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import eslint from '@eslint/js';
 import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
@@ -11,6 +11,7 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import unicorn from 'eslint-plugin-unicorn';
 
 import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefusal, workspacePackages } from './eslint-config-support.js';
+import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
 
 /**
@@ -428,6 +429,13 @@ function declaredDependencies() {
   }));
 }
 
+/** The `src/` of every workspace package that is not published. */
+function privatePackageSources() {
+  return workspacePackages()
+    .filter(({ dir }) => JSON.parse(readFileSync(new URL(`packages/${dir}/package.json`, import.meta.url), 'utf8')).private === true)
+    .map(({ dir }) => `packages/${dir}/src/**`);
+}
+
 /** `off` for every sonarjs and security rule a {@link LIBRARY_RULE_MARKERS} entry claims for an absent library. */
 function unusedLibraryRulesOff() {
   const declared = declaredDependencies();
@@ -571,7 +579,7 @@ const localRulesConfig = {
       'packages/utils/src/testing.ts',
       // Test-support files beside the specs (fixtures, helpers): test code that is not a
       // `*.test.ts`, so the rule's own test-file category does not reach it. Every package's.
-      ...workspacePackages().map(({ dir }) => `packages/${dir}/test/`),
+      ...workspacePackages().map(({ dir }) => `packages/${dir}/test/`).filter((dir) => existsSync(new URL(dir, import.meta.url))),
       // Bootstrap: it builds utils, so it cannot import the primitive it would ask. It keeps
       // per-FILE promotion (its documented invariant), never a tree swap.
       CLEAN_BUILD_FILE,
@@ -1089,6 +1097,16 @@ export default [
       'local/no-spread-push': 'error',
     },
   },
+  // A purpose passed to `outside.*`, and the module a loader is given, are literals in every
+  // published package, so the repo-wide I/O checks can read both off the source. utils' own io
+  // modules are where a purpose is threaded and a computed path is loaded; the private packages
+  // are not covered by those checks. No backlog, no allowlist.
+  {
+    files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    ignores: ['packages/utils/src/io/**', ...privatePackageSources()],
+    plugins: { local: localRules },
+    rules: { 'local/io-shape': 'error' },
+  },
   // The base class itself is the one legitimate `extends Error` in `src`: the error-contract
   // selectors are lifted for it, and the specifier bans every other file carries are not.
   {
@@ -1192,7 +1210,7 @@ export default [
   // tier's total) existed for the five rules relaxed here. Tests are held to
   // every other production rule.
   {
-    files: ['packages/*/test/**/*.ts', 'test/**/*.ts'],
+    files: ['packages/*/test/**/*.ts'],
     rules: {
       'sonarjs/cognitive-complexity': ['error', 20],
       '@typescript-eslint/no-explicit-any': 'off',
@@ -1367,20 +1385,13 @@ export default [
   },
   // A subject function's only input is its recording handle. Each module is held to its one
   // function by name (a configured name the file lacks is itself a report).
-  {
-    files: ['packages/resources/src/projection/tsconfig-subject.ts'],
+  ...REDUCE_SUBJECTS.map(({ subject, fn }) => ({
+    files: [subject],
     plugins: { local: localRules },
     rules: {
-      'local/sole-recording-handle': ['error', { functions: ['parseTsconfigSubject'] }],
+      'local/sole-recording-handle': ['error', { functions: [fn] }],
     },
-  },
-  {
-    files: ['packages/resources/src/projection/ts-resolve-subject.ts'],
-    plugins: { local: localRules },
-    rules: {
-      'local/sole-recording-handle': ['error', { functions: ['resolveConfigSubject'] }],
-    },
-  },
+  })),
   // A ContentKey's text has one owner (see CONTENT_KEY_OPAQUE_ALLOW). Type-aware, so exactly the
   // files `typedProgramConfigs()` gives a program: every package's `.ts`/`.cts`, src and test alike.
   {

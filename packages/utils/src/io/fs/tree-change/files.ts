@@ -14,13 +14,12 @@ import { classifyFsFault, everywhere, isFsFaultError, withFsFault } from '../../
 import { recordSuppressedFault } from '../../../errors/suppressed-faults.js';
 import { mapWithConcurrency } from '../../../in-order.js';
 import { safePath, toForwardSlash } from '../../../path-core.js';
-import { outside } from '../../outside.js';
 import { withGivenRoot } from '../../place/root-store.js';
 import { requireConfirmedAbsent } from '../confirmed-absent.js';
 import { realpathNative, requireFollowedStat } from '../link-following.js';
 import { isUnderRoot } from '../path-containment.js';
 import { normalizedTmpdir } from '../path-io.js';
-import { chmod, type CountedFile, lstat, mkdir, openFile, readdir, rename, rm, rmdir, unlink, writeFile } from '../primitives.js';
+import { chmod, type CountedFile, lstat, mkdir, openFile, outside, readdir, rename, rm, rmdir, unlink, writeFile } from '../primitives.js';
 
 import { entryInTheWayFault, renameRetryDelay, tempDirRefusal } from './apply-decisions.js';
 import { assertNoSnapshotCovers } from './host-chain.js';

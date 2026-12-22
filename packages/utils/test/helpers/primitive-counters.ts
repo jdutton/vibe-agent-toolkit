@@ -187,8 +187,9 @@ export const PRIMITIVE_COUNTERS = {
     openFile: once('io.fs.open'),
     openForReading: OPEN_FOR_READING,
     openForReadingSync: OPEN_FOR_READING,
-    outsideFs: { kind: 'purposeVariants' },
+    outside: { kind: 'purposeVariants' },
     homeDirectory: PROCESS_STATE,
+    currentDirectory: PROCESS_STATE,
     tempDirectoryName: PROCESS_STATE,
   },
   git: {

@@ -22,6 +22,7 @@ import { withGivenRoot } from '../../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../../src/path.js';
 import { removeScratchDir } from '../../src/testing.js';
 import { readIoIntent, resetWorkCounterState } from '../../src/work-counters.js';
+import { goneCurrentDirectory, thrownBy } from '../helpers/gone-cwd.js';
 
 /** The standard cache-directory tag another tool (cargo, for one) writes. */
 const FOREIGN_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n';
@@ -166,7 +167,13 @@ describe('recogniseVatCacheRoot', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(inner);
     const recognition = recogniseVatCacheRoot(root);
     expect(recognition.kind).toBe('refused');
-    expect(recognition.kind === 'refused' ? recognition.reason : '').toMatch(/current directory/u);
+    expect(recognition.kind === 'refused' ? recognition.reason : '').toContain(`it contains the current directory (${inner})`);
+  });
+
+  it('throws what process.cwd() throws when the current directory is gone, never a recognition', async () => {
+    const root = await taggedRoot('gone-cwd');
+    const gone = goneCurrentDirectory();
+    expect(thrownBy(() => recogniseVatCacheRoot(root))).toBe(gone);
   });
 
   it.each([

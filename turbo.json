@@ -118,8 +118,8 @@
     //   (a shared test helper, a dev-tools generator), and what those import in
     //   turn: listed per package in a generated `packages/<pkg>/turbo.json`
     //   (`bun run generate:lint-config`; `validate-structure` checks it);
-    // - the rule sources, `eslint-config-support.js` and the ignore files
-    //   (`eslint.config.js` reads all of them for every package);
+    // - the rule sources, `eslint-config-support.js`, the reduce subjects and the
+    //   ignore files (`eslint.config.js` reads all of them for every package);
     // - `bun.lock`: a program reaching another package's source reads that
     //   package's external types, which this package's own external-dependency
     //   hash does not cover; and the installed linter and TypeScript manifests,
@@ -139,6 +139,7 @@
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/bun.lock",
         "$TURBO_ROOT$/eslint-config-support.js",
+        "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/reduce-subjects.cjs",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/packages/dev-tools/corpus/compat-empirical/run/.gitignore",
         "$TURBO_ROOT$/node_modules/typescript/package.json",
@@ -171,7 +172,7 @@
       "inputs": [
         "*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "package.json", "packages/*/package.json", ".gitignore", "packages/dev-tools/corpus/compat-empirical/run/.gitignore",
-        "packages/utils/eslint/**",
+        "packages/utils/eslint/**", "packages/dev-tools/src/io-boundary/reduce-subjects.cjs",
         "node_modules/typescript/package.json",
         "node_modules/eslint/package.json",
         "node_modules/@eslint/js/package.json",
@@ -336,10 +337,22 @@
     // and dependsOn, and its inputs as a superset: the parity check enforces it. The two
     // check-port proofs run this checkout's built `vat` (`check-port-differential.ts`), so the
     // cli build is ordered before it, as the lab's tasks order it.
+    // `io-boundary.integration.test.ts` reads every shipping source, the hand-written bins, every
+    // manifest and `debt.md`; `config-paths.integration.test.ts` loads the root ESLint config, with
+    // the support file, manifests and ignore file that one reads, and asks whether each path it names
+    // exists. Deleting or renaming a named file changes this hash because every such path is under a
+    // package's `src/`, `test/` or manifest here, or in `utils`, whose build is upstream. The root
+    // configs themselves are in `globalDependencies`.
     "@vibe-agent-toolkit/dev-tools#test:integration": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.gitignore",
+        "$TURBO_ROOT$/docs/contributing/debt.md",
+        "$TURBO_ROOT$/eslint-config-support.js",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/packages/*/bin/**",
+        "$TURBO_ROOT$/packages/*/tsconfig.json",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/src/**",
         "!$TURBO_ROOT$/packages/*/src/vendor/**",
@@ -357,10 +370,14 @@
     // (`system/ts-resolve-repository.system.test.ts`) run this checkout's built `vat` over the
     // whole repository, lint or compile all of it, so the cli build is ordered first and the tree
     // they read is their input, as for the integration tier above.
+    // `system/io-lab-attribution.system.test.ts` preloads the lab's built I/O counter
+    // (`lab/dist/facets/io/counter.cjs`) into that `vat` and validates `docs/`, so the lab build is
+    // ordered first too and the docs are an input.
     "@vibe-agent-toolkit/dev-tools#test:system": {
-      "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
+      "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build", "@vibe-agent-toolkit/lab#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/**",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/src/**",
         "!$TURBO_ROOT$/packages/*/src/vendor/**",

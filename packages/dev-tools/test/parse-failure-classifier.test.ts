@@ -34,7 +34,7 @@
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { packageSources } from './package-sources.js';
+import { packageSources } from '../src/package-sources.js';
 
 /** The module that defines the predicate. */
 const DEFINITION = 'packages/resources/src/parse-cache.ts';

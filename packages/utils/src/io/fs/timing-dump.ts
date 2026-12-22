@@ -52,7 +52,7 @@ import { isAlreadyExistsError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
 
 import { mkdirSyncReal } from './path-io.js';
-import { outsideFs } from './primitives.js';
+import { outside } from './primitives.js';
 
 /**
  * Process-level wall and CPU time, read ONCE when a dump is written.
@@ -223,7 +223,7 @@ function claimTimingDump(directory: string, basename: string, contents: string):
     const candidate = timingDumpCandidate(directory, stem, collision);
     try {
       // A dump is VAT's own state, wherever the operator pointed the seam.
-      outsideFs.writeFileSync('vatState', candidate, contents, { encoding: 'utf-8', flag: EXCLUSIVE_CREATE });
+      outside.writeFileSync('vatState', candidate, contents, { encoding: 'utf-8', flag: EXCLUSIVE_CREATE });
       return { outcome: 'written', path: candidate };
     } catch (error) {
       if (!isAlreadyExistsError(error)) return { outcome: 'failed', path: candidate, error };

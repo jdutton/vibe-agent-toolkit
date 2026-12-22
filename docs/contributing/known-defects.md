@@ -169,6 +169,16 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** have preflight prove the credential with a cheap authenticated call, and code a spawn
   that fails on authentication as the preflight's auth refusal rather than a harness defect.
 
+### The `vat` launcher dies with a raw errno when the project root refuses `realpath`
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes (exit 2, no document)
+- **Mechanism:** the launcher probes the project root for a development build before it starts any
+  command, and nothing classifies what the probe throws. Stdout is empty and stderr is a stack.
+- **Reproduce:** run any verb from inside a project whose root refuses `realpath`. Reproduced by
+  injecting `EACCES` on that call: exit 2, no document.
+- **Where:** [`vat.ts`](../../packages/cli/src/bin/vat.ts) (`getDevModeBinary`)
+- **Fix:** classify the probe's fault and print the refusal.
+
 ### Code-hygiene leftovers
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** no
@@ -718,6 +728,33 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** build a one-skill population for the single-skill branch, as the plugin lane does, so
   the walk never builds a registry; then update the pinning test to the block alone.
 
+### `vat inventory` says nothing about a linked document it could not read
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (links missing, exit 0)
+- **Mechanism:** a linked document the crawl could not read is not admitted to the registry, so the
+  link walk lists it as an opaque asset and never follows its links. `walkLinkedFiles` files a row
+  for a refused parse and for an unreadable SKILL.md, but none for an unreadable linked document.
+  Only stderr mentions the file.
+- **Reproduce:** in a plugin whose skill links `ref.md`, which links `deep.md`, `chmod 000 ref.md`
+  and run `vat inventory <plugin>`: exit 0, `status: ok`, `parseErrors: []`, and `deep.md` is gone
+  from `linked`. Reproduced, with either `VAT_INVENTORY_CRAWL` setting.
+- **Where:** [`extract-skill.ts`](../../packages/claude-marketplace/src/inventory/extract-skill.ts)
+  (`walkLinkedFiles`)
+- **Fix:** file a row for every `getUnreadableResources()` entry among the linked files, and the
+  same from the projection lane.
+
+### `vat inventory` lists no links for a gitignored skill, and does not say why
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the link crawl lists what git does not ignore, so an ignored SKILL.md is in no
+  registry and its links are never walked. The skill itself is still listed.
+- **Reproduce:** gitignore a plugin's skill directory and run `vat inventory <plugin>`: exit 0, and
+  the skill has `linked: []` and `parseErrors: []`. Reproduced, with either `VAT_INVENTORY_CRAWL`
+  setting.
+- **Where:** [`extract-skill.ts`](../../packages/claude-marketplace/src/inventory/extract-skill.ts)
+  (`walkLinkedFiles`)
+- **Fix:** record that the skill was not walked, or walk it from its own file.
+
 ## Git and crawl
 
 ### A real repository with no `git` on `PATH` fails the whole scan
@@ -928,6 +965,28 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   (`withQueriedProjection`); the parent's in the validate orchestrator.
 - **Fix:** a tracked cost, not yet designed: the child is a process of its own so its budget can
   stop it, which is the reason the rows are not shared today.
+
+### A parse worker that writes the cache itself warns, and its `fs.lstat` counts are dropped
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, one stderr line per worker, only with
+  `VAT_PARSE_TRANSPORT=cache`
+- **Mechanism:** with that transport the worker stores each parse. Its first write marks the cache
+  root (`markVatCacheRoot`), whose check that the cache does not contain the working directory walks
+  both paths' link chains, and `lstatPlaceKind` counts each `lstat` with `countWork('fs.lstat', 1)`.
+  A parse worker forbids that count, because its parent counts its jobs, so the thread prints
+  `work counter 'fs.lstat' counted on a thread that forbids work counting` once and drops every one.
+  `io.fs.lstat` is right: a worker's io counts travel to the parent with its replies. The parse
+  results, the stored entries and the exit code are not affected. The default transport stores from
+  the parent and does not warn.
+- **Reproduce:** in a git repository with one Markdown file and an empty `VAT_CACHE_DIR`, run
+  `vat resources validate .` with `VAT_PARSE_TRANSPORT=cache` and `VAT_PARSE_POOL_MIN_MISSES=1`.
+  Reproduced: exit 0 and the warning, and more `io.fs.lstat` than the default transport with the same
+  `fs.lstat`.
+- **Where:** [`host-chain.ts`](../../packages/utils/src/io/fs/tree-change/host-chain.ts)
+  (`lstatPlaceKind`), reached from [`parse-cache.ts`](../../packages/resources/src/parse-cache.ts)
+  (`persistFromWorker`)
+- **Fix:** mark the cache root on the parent before the pool starts, so no worker walks a chain to
+  write; or carry `fs.lstat` in the worker's tally as the io counters are.
 
 ### A tracked file deleted but not yet staged is enumerated, then reported unreadable
 

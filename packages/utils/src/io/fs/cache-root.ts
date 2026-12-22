@@ -65,7 +65,7 @@ import { configuredVatCacheRoot, defaultCacheRootUnder } from '../place/primitiv
 
 import { isUnderRoot } from './path-containment.js';
 import { mkdirSyncRealAs, normalizedTmpdir } from './path-io.js';
-import { homeDirectory, outsideFs } from './primitives.js';
+import { currentDirectory, homeDirectory, outside } from './primitives.js';
 import { refuseSharedTempState } from './test-scratch-guard.js';
 
 /** The tag file's name, fixed by the Cache Directory Tagging specification. */
@@ -170,7 +170,7 @@ function protectedLocationReason(root: string): string | undefined {
   if (samePath(root, safePath.resolve(root, '..'))) return 'it is the filesystem root';
   if (samePath(root, homeDirectory())) return 'it is the home directory';
   if (samePath(root, normalizedTmpdir())) return 'it is the temp directory itself';
-  const cwd = process.cwd();
+  const cwd = currentDirectory();
   if (samePath(root, cwd) || containsPath(root, cwd)) return `it contains the current directory (${toForwardSlash(cwd)})`;
   return undefined;
 }
@@ -206,7 +206,7 @@ function isSystemError(error: unknown): boolean {
 function hasVatTag(root: string): boolean {
   let content: string;
   try {
-    content = decodeTextContent(outsideFs.readFileSync('vatState', safePath.join(root, VAT_CACHE_TAG_FILE))).text;
+    content = decodeTextContent(outside.readFileSync('vatState', safePath.join(root, VAT_CACHE_TAG_FILE))).text;
   } catch (error) {
     // Unreadable (absent, a directory, refused) withholds recognition; anything else is a defect.
     if (isSystemError(error)) return false;
@@ -218,7 +218,7 @@ function hasVatTag(root: string): boolean {
 /** Whether anything is at `root` at all, without following a link. */
 function entryPresent(root: string): boolean {
   try {
-    outsideFs.lstatSync('vatState', root);
+    outside.lstatSync('vatState', root);
     return true;
   } catch (error) {
     // Present but not statable (a permission refusal): there is something
@@ -240,7 +240,7 @@ function isDefaultLocation(root: string): boolean {
 function defaultLocationHazard(root: string): string | undefined {
   let stats;
   try {
-    stats = outsideFs.lstatSync('vatState', root);
+    stats = outside.lstatSync('vatState', root);
   } catch (error) {
     if (isPathAbsentError(error)) return undefined;
     if (isSystemError(error)) return 'its type and owner cannot be read';
@@ -303,12 +303,12 @@ export function markVatCacheRoot(): void {
     const isDefault = isDefaultLocation(root);
     if (isDefault && defaultLocationHazard(root) !== undefined) return;
     if (hasVatTag(root)) return;
-    const tagless = outsideFs.readdirSync('vatState', root);
+    const tagless = outside.readdirSync('vatState', root);
     if (tagless.length > 0 && !isDefault) return;
     // Known race, accepted: another process can write into the directory between the
     // empty listing above and the tag write below. The window is one syscall wide, and
     // closing it would need a lock no other tool honours.
-    outsideFs.writeFileSync('vatState', safePath.join(root, VAT_CACHE_TAG_FILE), VAT_TAG_CONTENT, { encoding: 'utf-8', flag: 'wx' });
+    outside.writeFileSync('vatState', safePath.join(root, VAT_CACHE_TAG_FILE), VAT_TAG_CONTENT, { encoding: 'utf-8', flag: 'wx' });
   } catch (error) {
     // Another process tagged it first: the same bytes are there.
     if (isAlreadyExistsError(error)) return;

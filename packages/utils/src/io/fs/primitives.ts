@@ -17,12 +17,12 @@
  * a FileHandle, a file descriptor or a Dir.
  *
  * Each operation is written once, taking the purpose first (`null` for an ordinary call): the
- * exports here are the ordinary calls, and {@link outsideFs} is the same operations with a REQUIRED
- * purpose, which `io/outside.ts` offers as `outside.*`.
+ * exports here are the ordinary calls, and {@link outside} is the same operations with a REQUIRED
+ * purpose.
  *
- * Uncounted by design: {@link homeDirectory} and {@link tempDirectoryName} read process state, as
- * the environment does; a later primitive acting on a path built from them is classified. Closing a
- * file is not counted: it moves no bytes and touches no new place.
+ * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName} and {@link currentDirectory}
+ * read process state, as the environment does; a later primitive acting on a path built from them is
+ * classified. Closing a file is not counted: it moves no bytes and touches no new place.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -601,11 +601,13 @@ export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
 
 /**
- * The same operations with a REQUIRED first `purpose`: why a call goes outside the root. Offered to
- * callers as `outside.*` (`io/outside.ts`); a place outside the purpose's places counts
- * `io.place.purposeMismatch`, never `io.place.unintended`.
+ * The same operations with a REQUIRED first `purpose`, no default: the calls made outside the root
+ * ON PURPOSE (`outside.readFileSync('vatState', path)`). Each is performed and counted exactly as
+ * the ordinary call. A place outside the purpose's places counts `io.place.purposeMismatch`, never
+ * `io.place.unintended`; a call that lands inside the root counts by its inside place. Counting
+ * only: nothing is refused.
  */
-export const outsideFs = {
+export const outside = Object.freeze({
   lstatSync: purposed(lstatSyncAs),
   statSync: purposed(statSyncAs),
   lstat: purposed(lstatAs),
@@ -635,7 +637,7 @@ export const outsideFs = {
   openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),
-} as const;
+});
 
 // ---- process state, uncounted ---------------------------------------------------------------
 
@@ -647,4 +649,13 @@ export function homeDirectory(): string {
 /** The temp directory's name (`os.tmpdir()`), as Node spells it, unresolved. Counts nothing. */
 export function tempDirectoryName(): string {
   return nodeOs.tmpdir();
+}
+
+/**
+ * The current directory (`process.cwd()`), as Node spells it, read at call time. Counts nothing.
+ *
+ * @throws What `process.cwd()` throws, unchanged, when the current directory is gone
+ */
+export function currentDirectory(): string {
+  return process.cwd();
 }

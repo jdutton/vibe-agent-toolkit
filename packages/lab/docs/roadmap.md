@@ -84,7 +84,7 @@ Six measured facts shape it, and each one is a way the number can be a confident
   ambiguous exactly when it matters most: one process reading each path twice, and two processes
   reading each path once, produce the identical row. That is the confound `distinctArgs` exists to
   detect, and the rendered report cannot resolve it. Measured on `vat audit .` at `119f4d5b`: five
-  sites looked redundant, and only the raw per-PID dumps (`io-<pid>-<n>.json` under
+  sites looked redundant, and only the raw per-PID dumps (`io-<pid>-<thread>-<n>.json` under
   `VAT_LAB_IO_LOG`) showed all five living entirely in the worker process, with the launcher
   contributing 331 calls and none of them. The 2.00× rows were real — **but the report was not what
   established that.** Until a per-process view exists, treat any ratio near the process count as

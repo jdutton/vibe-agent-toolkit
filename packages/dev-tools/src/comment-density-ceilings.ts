@@ -22,8 +22,8 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   // 29.7 → 31.7 when the 565-row unused-exports allowlist moved out of src
   // into a data file: those rows counted as CODE, so the seed was inflated by
   // ~1,000 lines of data and the ratio rose with no prose added. Banked to
-  // 30.6 when the built-output path evaluator landed.
-  'dev-tools': 30.6,
+  // 30.6 when the built-output path evaluator landed, and to 28.3 when the I/O boundary checks did.
+  'dev-tools': 28.3,
   'discovery': 42.1,
   'lab': 50.1,
   'projection-sqlite': 56.6,

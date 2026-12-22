@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
@@ -9,11 +9,13 @@ import { findProjectRoot, resetProjectRootCaches, mkdirSyncReal } from '@vibe-ag
 import {
   __readCrawlTimingSnapshot,
   __setCrawlTimingForTest,
+  CANNOT_DENY_READS,
+  installFaultFs,
   overOutputRowsMarkdown,
   setupAsyncTempDirSuite,
   withReaddirSyncRefused,
 } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	crawlSkillLinkRegistry,
@@ -376,6 +378,56 @@ describe('crawlSkillLinkRegistry on a directory it cannot list', () => {
  * refusal code. The seed is `overOutputRowsMarkdown`: over the default
  * `outputRows` and under the heap limit whatever `--max-old-space-size` runs.
  */
+/** A staged repository under `parent` holding one skill with one link; returns the repository and the SKILL.md. */
+function linkedSkill(parent: string): { root: string; skillPath: string } {
+	const root = safePath.join(parent, 'repo');
+	const skillDir = safePath.join(root, 'skills', 'one');
+	writeRepoFile(skillDir, SKILL_FILENAME, `---\nname: one\ndescription: Links one document\n---\n\n[Reference](./${REFERENCE_FILENAME})\n`);
+	writeRepoFile(skillDir, REFERENCE_FILENAME, REFERENCE_BODY);
+	stageRepo(root);
+	resetProjectRootCaches();
+	return { root, skillPath: safePath.join(skillDir, SKILL_FILENAME) };
+}
+
+describe('a SKILL.md the registry crawl could not read', () => {
+	const suite = setupAsyncTempDirSuite('extract-skill-unread');
+
+	beforeAll(suite.beforeAll);
+	afterAll(suite.afterAll);
+	beforeEach(suite.beforeEach);
+
+	const extract = (skillPath: string) => extractClaudeSkillInventory(skillPath, { dispatcher: undefined, gitTrackerSource: NO_GIT_TRACKER });
+
+	it('is an unreadable row on the skill when the OS refuses the project root, never an empty link list alone', async () => {
+		const { root, skillPath } = linkedSkill(suite.getTempDir());
+		const session = installFaultFs({ within: root, faults: [{ op: 'realpath', path: (path) => path === root, errno: 'EACCES' }] });
+		let inv: Awaited<ReturnType<typeof extract>>;
+		try {
+			inv = await extract(skillPath);
+		} finally {
+			session.restore();
+		}
+
+		expect(inv.manifest.name).toBe('one');
+		expect(inv.files.linked).toEqual([]);
+		expect(inv.parseErrors).toEqual([{ path: skillPath, message: expect.stringContaining('EACCES'), unreadable: true }]);
+
+		// The same skill, nothing refused: its link, and no row.
+		const clean = await extract(skillPath);
+		expect(clean.files.linked).toEqual([safePath.join(root, 'skills', 'one', REFERENCE_FILENAME)]);
+		expect(clean.parseErrors).toEqual([]);
+	});
+
+	it.skipIf(CANNOT_DENY_READS)('is one row when the frontmatter read met the same refusal', async () => {
+		const { skillPath } = linkedSkill(suite.getTempDir());
+		chmodSync(skillPath, 0o000);
+
+		const { parseErrors } = await extract(skillPath);
+
+		expect(parseErrors).toEqual([{ path: skillPath, message: expect.stringContaining('EACCES'), unreadable: true }]);
+	});
+});
+
 describe('a linked document whose parse the registry refused', () => {
 	const suite = setupAsyncTempDirSuite('extract-skill-parse-refused');
 	let root = '';

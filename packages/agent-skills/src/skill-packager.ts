@@ -58,7 +58,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, type FsSide, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent, applyTreePlan, type Ownership, followedKindSync, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, direntKindFollowingSync, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
@@ -798,13 +798,16 @@ async function preparePackage(
     deferredArtifacts,
     // The packager walks SOURCE: no output of its own is under the walk yet.
     ownOutputDir: undefined,
+    // The project may hold this run's output. Deciding it resolves the root and every output.
+    faultSide: () => (onCrawlOutput(projectRoot, runOutputs) ? 'destination' : 'source'),
   };
   if (options.gitTracker !== undefined) {
     packagerWalkOptions.gitTracker = options.gitTracker;
   }
-  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, deferredAssets } = walkPackagedLinks(
-    { skillPath, projectRoot, runOutputs },
-    () => walkLinkGraph(skillResourceId, registry as WalkableRegistry, packagerWalkOptions),
+  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, deferredAssets } = walkLinkGraph(
+    skillResourceId,
+    registry as WalkableRegistry,
+    packagerWalkOptions,
   );
   // A reached file whose parse the crawl refused is no asset: it would ship
   // verbatim with its links unwalked and unrewritten. Refused before anything is
@@ -1465,21 +1468,6 @@ function runPostBuildValidation(
     // everything else the run writes (`outputs`, the previous output beside a staged one).
     { allowLedger, registries, unreadable: 'refuse', outputs },
   );
-}
-
-/**
- * Run the packager's link walk. A raw errno it lets through (resolving the project root its snapshot
- * is kept under, before any link is read) is a crawl fault like the registry's: the destination's
- * when the project holds this run's output, else the source's. Never a defect. The side is decided
- * only once the walk has thrown: deciding it resolves the project root and every output.
- */
-function walkPackagedLinks<T>(run: { skillPath: string; projectRoot: string; runOutputs: readonly string[] }, walk: () => T): T {
-  try {
-    return walk();
-  } catch (error: unknown) {
-    const side: FsSide = onCrawlOutput(run.projectRoot, run.runOutputs) ? 'destination' : 'source';
-    throw classifyFsFault(error, { side, action: `walk the links of ${run.skillPath}`, path: run.projectRoot });
-  }
 }
 
 /**

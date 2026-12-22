@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 
 import { VatError } from '../../errors/vat-error.js';
 import { isAbsolutePath, safePath } from '../../path-core.js';
-import { outside } from '../outside.js';
+import { outside } from '../fs/primitives.js';
 
 import { resolvePackage } from './primitives.js';
 

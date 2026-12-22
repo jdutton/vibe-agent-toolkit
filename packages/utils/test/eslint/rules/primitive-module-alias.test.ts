@@ -127,11 +127,10 @@ describe('the published io subpath is the fs module it re-exports', () => {
 });
 
 describe('a purpose call is the node:fs call of the same name', () => {
-  const OUTSIDE = "import { outside } from '../io/outside.js';";
-  const OUTSIDE_FS = "import { outsideFs } from '../io/fs/primitives.js';";
+  const OUTSIDE = "import { outside } from '../io/fs/primitives.js';";
   it.each([
     ['a following stat', `${OUTSIDE} outside.statSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-link-following-fs']],
-    ['existsSync off outsideFs', `${OUTSIDE_FS} outsideFs.existsSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-existssync', 'local/no-link-following-fs']],
+    ['existsSync', `${OUTSIDE} outside.existsSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-existssync', 'local/no-link-following-fs']],
     ['outside from the subpath', `import { outside } from ${UTILS_IO}; outside.mkdirSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-fs-mkdirSync']],
     ['outside through the subpath namespace', `import * as io from ${UTILS_IO}; io.outside.realpathSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-fs-realpathSync', 'local/no-link-following-fs']],
     ['a native realpath', `${OUTSIDE} outside.realpathSync.native('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-fs-realpathSync', 'local/no-link-following-fs']],
@@ -139,6 +138,9 @@ describe('a purpose call is the node:fs call of the same name', () => {
     ['a rename', `${OUTSIDE} await outside.rename('vatState', a, b);`, OUTSIDE_IO_FILE, ['local/no-destructive-fs']],
     ['an untyped symlink: the third argument is the link path', `${OUTSIDE} outside.symlinkSync('vatState', t, p);`, OUTSIDE_IO_FILE, ['local/no-bare-symlink-in-tests', 'local/no-link-following-fs']],
     ['a destructured outside', `import { outside } from ${UTILS_IO}; const { existsSync } = outside; existsSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-existssync', 'local/no-link-following-fs']],
+    ['outside read straight off an awaited import', `await (await import(${UTILS_IO})).outside.stat('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-link-following-fs']],
+    ['outside read straight off a require', `require(${UTILS_IO}).outside.mkdirSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-fs-mkdirSync']],
+    ['a destructure of outside read straight off an awaited import', `const { existsSync } = (await import(${UTILS_IO})).outside; existsSync('vatState', p);`, OUTSIDE_IO_FILE, ['local/no-existssync', 'local/no-link-following-fs']],
   ])('reports %s', (_label, code, filename, expected) => {
     expect(reportingRules(code, filename)).toEqual(expected);
   });
@@ -146,7 +148,8 @@ describe('a purpose call is the node:fs call of the same name', () => {
   it.each([
     ['a one-file rm: the options follow the purpose and the path', `${OUTSIDE} outside.rmSync('vatState', p, { force: true });`, OUTSIDE_IO_FILE],
     ['what follows nothing', `${OUTSIDE} outside.lstatSync('vatState', p); outside.readFileSync('vatState', p);`, OUTSIDE_IO_FILE],
-    ['an outside from another module', "import { outside } from './outside.js'; outside.statSync('vatState', p);", OUTSIDE_IO_FILE],
+    ['an outside from another module', "import { outside } from '../io/outside.js'; outside.statSync('vatState', p);", OUTSIDE_IO_FILE],
+    ['any other name from the primitives', "import { elsewhere } from '../io/fs/primitives.js'; elsewhere.statSync('vatState', p);", OUTSIDE_IO_FILE],
     ['a local named outside', "const outside = { statSync() {} }; outside.statSync('vatState', p);", OUTSIDE_IO_FILE],
   ])('does not report %s', (_label, code, filename) => {
     expect(reportingRules(code, filename)).toEqual([]);

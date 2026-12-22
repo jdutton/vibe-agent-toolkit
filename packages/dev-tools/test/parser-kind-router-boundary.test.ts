@@ -34,7 +34,9 @@
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { importIsTypeOnly, nodesOf, shippingImporters, sourceOf } from './typescript-ast.js';
+import { importIsTypeOnly, nodesOf, sourceOf } from '../src/typescript-ast.js';
+
+import { shippingImporters } from './shipping-importers.js';
 
 /** The two names that, composed, decide a path's parser kind. */
 const GUARDED: ReadonlySet<string> = new Set(['parserKindForMimeType', 'mimeTypeForPath']);

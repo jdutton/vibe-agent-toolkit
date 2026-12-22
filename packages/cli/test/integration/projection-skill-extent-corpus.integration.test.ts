@@ -1061,6 +1061,7 @@ function walkOptionsFor(
     projectRoot: corpus.root,
     skillRootPath: skill.absolutePath,
     ownOutputDir: undefined,
+    faultSide: () => 'source',
     excludeNavigationFiles: config.excludeNavigationFiles ?? DEFAULT_EXCLUDE_NAVIGATION,
     gitTracker: corpus.gitTracker,
   };

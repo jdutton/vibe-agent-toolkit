@@ -88,6 +88,16 @@ async function main() {
 main();
 `;
 
+/** Two threads: the first reads one of the files it is given, the second two. */
+const THREADS_SOURCE = `'use strict';
+const { isMainThread, Worker, workerData } = require('node:worker_threads');
+if (isMainThread) {
+  for (const n of [1, 2]) new Worker(__filename, { workerData: process.argv.slice(2, 2 + n) });
+} else {
+  for (const file of workerData) require('node:fs').readFileSync(file);
+}
+`;
+
 /** Scratch tree for the end-to-end runs, created once in `beforeAll`. */
 let scratch = '';
 /** Where the activated runs write their dumps. */
@@ -319,6 +329,34 @@ describe('end to end: injected into a real node process', () => {
     const names = readdirSync(dir).filter((name) => name.endsWith('.json'));
     expect(names).toHaveLength(3);
     expect(names.some((name) => name.startsWith(`io-${pid}-`))).toBe(true);
+  });
+
+  it('keeps every thread\'s dump when threads of one process exit together', () => {
+    // The threads share a pid. Preloaded before the counter, a probe that always
+    // answers "nothing there" is what a thread sees when another takes the name
+    // between its look and its write, so the names must differ without looking.
+    const dir = safePath.join(scratch, 'thread-logs');
+    const blind = safePath.join(scratch, 'blind.cjs');
+    const program = safePath.join(scratch, 'threads.cjs');
+    writeFileSync(blind, "require('node:fs').existsSync = () => false;\n", 'utf8');
+    writeFileSync(program, THREADS_SOURCE, 'utf8');
+
+    const result = spawnSync(process.execPath, [program, ...files], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NODE_OPTIONS: `--require "${toForwardSlash(blind)}" --require "${COUNTER_PRELOAD}"`,
+        [internals.LOG_DIR_ENV]: dir,
+      },
+    });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+
+    const dumps = readdirSync(dir).map((name) => JSON.parse(readFileSync(safePath.join(dir, name), 'utf8')) as Dump);
+    expect(dumps.map(({ pid }) => pid)).toEqual([result.pid, result.pid, result.pid]);
+    // Thread n reads n files and the main thread reads none: no thread's rows are another's.
+    const reads = dumps.map((dump) => userRows(dump, FS_READ_FILE_SYNC).reduce((sum, { count }) => sum + count, 0));
+    expect(reads.toSorted((a, b) => a - b)).toEqual([0, 1, 2]);
   });
 
   it('buckets only the two reads made inside the window, and records one window', () => {

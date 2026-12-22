@@ -51,8 +51,7 @@ import { fsFaultOf, isPathAbsentError } from '../../errors/errno-table.js';
 import { toForwardSlash , safePath } from '../../path-core.js';
 import { countWork } from '../../work-counters.js';
 import { normalizedTmpdir } from '../fs/path-io.js';
-import { lstatSync, openForReadingSync } from '../fs/primitives.js';
-import { outside } from '../outside.js';
+import { lstatSync, openForReadingSync, outside } from '../fs/primitives.js';
 
 import { type GitRunResult, runGit } from './git-run.js';
 import { gitFindRoot, gitLsFiles } from './git-utils.js';

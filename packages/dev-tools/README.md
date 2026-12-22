@@ -20,13 +20,26 @@ Every top-level script under `src/`, by basename (generated from the directory; 
 `generate-workflow`, `import-marketplace`, `index`, `jscpd-check-new`, `jscpd-update-baseline`,
 `known-defects-gate`, `link-all`, `link-workspace-packages`, `markdown-it-parser`,
 `npm-registry-guard`, `osv-ignore-register`, `osv-ignore-scan`, `override-register`,
-`parser-bakeoff`, `pin-barrel-exports`, `pin-emitted-schemas`, `pre-publish-check`, `prepare-bin`,
-`print-failed-step-output`, `publish-with-rollback`, `resolve-workspace-deps`, `run-vat`,
-`structure-finding`, `test-tier-budget-allowlist`, `test-tier-budget-reporter`,
-`test-tier-budget-seed`, `tsc-clean-build`, `unlink-all`, `unused-exports-allowlist`,
-`unused-exports`, `validate-repo-structure`, `validate-version`, `vendor-typescript`,
-`work-counter-register`, `workspace-graph`
+`package-sources`, `parser-bakeoff`, `pin-barrel-exports`, `pin-emitted-schemas`,
+`pre-publish-check`, `prepare-bin`, `print-failed-step-output`, `publish-with-rollback`,
+`resolve-workspace-deps`, `run-vat`, `structure-finding`, `test-tier-budget-allowlist`,
+`test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `typescript-ast`,
+`unlink-all`, `unused-exports-allowlist`, `unused-exports`, `validate-repo-structure`,
+`validate-version`, `vendor-typescript`, `work-counter-register`, `workspace-graph`
 <!-- /gen:dev-tools-scripts -->
+
+## The I/O boundary lists
+
+`bun run io-boundary <flag>` writes the two generated files under `src/io-boundary/` that
+`test/integration/io-boundary.integration.test.ts` holds shipping code to. It takes exactly one flag:
+
+- `--seed` writes `temporary-entries.generated.ts`: every direct I/O use that `permanent.ts` does
+  not list, and a ceiling per published package. It refuses when the file exists.
+- `--reseed` replaces that file, printing each entry it adds or removes and each ceiling it moves.
+  It is the one operation that can admit a new use, so it is not the fix for a red test: move the
+  file onto the io module, delete its entries and lower the ceiling by hand.
+- `--purposes` writes `purpose-callers.generated.ts`: every file that states each purpose for
+  leaving the root. Run it after reviewing a new purpose call.
 
 ## Upgrading the vendored TypeScript
 

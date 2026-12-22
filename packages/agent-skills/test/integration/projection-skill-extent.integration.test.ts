@@ -391,6 +391,7 @@ function walkerBundleOver(registry: ResourceRegistry, root: string, config: Skil
     projectRoot: root,
     skillRootPath: skillAbsolute,
     ownOutputDir: undefined,
+    faultSide: () => 'source',
     excludeNavigationFiles: config.excludeNavigationFiles ?? true,
     // Built exactly as `skill-packager.ts:599` builds it — per skill, against
     // the skill's own directory. Without it the walker's `files:` escape hatch

@@ -10,10 +10,10 @@
  * `no-existssync`, `no-link-following-fs` and every rule the factory builds ban functions of
  * a module, and all must see the same shapes — a named import (aliased too) that is called
  * or handed on as a value, a namespace, default, `require()` or `await import()`
- * binding read as `fs.name` (or `fs.promises.name`), the same read straight off the
- * loading expression (`require('node:fs').name`), a destructure of it out of any
- * of those, and a re-export. One copy, so the rules cannot drift apart on what
- * counts as a use.
+ * binding read as `fs.name` (or `fs.promises.name`), the same reads straight off the
+ * loading expression (`require('node:fs').name`, `(await import(m)).outside.name`), a
+ * destructure of it out of any of those, and a re-export. One copy, so the rules cannot
+ * drift apart on what counts as a use.
  *
  * It follows bindings through scope, not values through data flow: an fs namespace
  * copied first (`const f = fs`) or passed as an argument, `import('node:fs').then`,
@@ -127,8 +127,8 @@ const PRIMITIVE_MODULE_ALIASES = [
  * an alias as `io.outside`.
  */
 const PURPOSE_NAMESPACES = {
-  names: new Set(['outside', 'outsideFs']),
-  hosts: [{ suffix: '/io/outside.js' }, { suffix: '/io/fs/primitives.js' }, { specifier: '@vibe-agent-toolkit/utils/io' }],
+  names: new Set(['outside']),
+  hosts: [{ suffix: '/io/fs/primitives.js' }, { specifier: '@vibe-agent-toolkit/utils/io' }],
   wraps: FS_MODULES,
 };
 
@@ -266,9 +266,16 @@ function fsBindingVisitors(context, { modules, banned, report }) {
     }
   }
 
-  /** `<ns>.name`, `<ns>['name']`, `<ns>.promises.name` and `<ns>.outside.name` off one namespace expression. */
-  function scanMember(node, argsFrom) {
+  /**
+   * One namespace expression, a binding's read or the load itself: a destructure of it, or
+   * `<ns>.name`, `<ns>['name']`, `<ns>.promises.name` and `<ns>.outside.name` off it.
+   */
+  function scanNamespaceExpression(node, argsFrom) {
     const parent = node.parent;
+    if (parent.type === 'VariableDeclarator' && parent.init === node) {
+      reportDestructured(parent, argsFrom);
+      return;
+    }
     if (parent.type !== 'MemberExpression' || parent.object !== node) {
       return;
     }
@@ -277,22 +284,15 @@ function fsBindingVisitors(context, { modules, banned, report }) {
     if (banned.has(name)) {
       report(parent, name, argsFrom);
     } else if (nested !== null) {
-      scanMember(parent, nested);
+      scanNamespaceExpression(parent, nested);
     }
   }
 
-  /** A binding of the whole fs module (or a purpose namespace): `fs.name` / `fs['name']`, and a destructure of it. */
+  /** A binding of the whole fs module (or a purpose namespace): every read of it is a namespace expression. */
   function scanNamespace(variable, argsFrom) {
     for (const ref of variable?.references ?? []) {
-      const id = ref.identifier;
-      const parent = id.parent;
-      if (!ref.isRead()) {
-        continue;
-      }
-      if (parent.type === 'VariableDeclarator' && parent.init === id) {
-        reportDestructured(parent, argsFrom);
-      } else {
-        scanMember(id, argsFrom);
+      if (ref.isRead()) {
+        scanNamespaceExpression(ref.identifier, argsFrom);
       }
     }
   }
@@ -341,11 +341,10 @@ function fsBindingVisitors(context, { modules, banned, report }) {
         reportDestructured(node, 0);
       }
     },
-    // `require('node:fs').name` / `(await import('node:fs')).name`: no binding to follow.
+    // `require('node:fs').name`, `(await import('node:fs')).promises.name`: no binding to follow.
     MemberExpression(node) {
-      const name = spelledName(node.property, node.computed);
-      if (banned.has(name) && loads(loadedModuleOf(node.object))) {
-        report(node, name, 0);
+      if (loads(loadedModuleOf(node.object))) {
+        scanNamespaceExpression(node.object, 0);
       }
     },
     ExportNamedDeclaration(node) {

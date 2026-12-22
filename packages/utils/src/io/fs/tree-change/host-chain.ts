@@ -15,7 +15,7 @@ import { visibleText } from '../../../shown-text.js';
 import { countWork } from '../../../work-counters.js';
 import type { IoPurpose } from '../../place/purposes.js';
 import { type RootSpellings, withPlaceRoot } from '../../place/root-store.js';
-import { lstatSync, outsideFs, readlinkSync } from '../primitives.js';
+import { lstatSync, outside, readlinkSync } from '../primitives.js';
 
 import { type ChainProbe, type ChainRule, type LinkChain, type PlaceKind, walkLinkChain } from './link-chain.js';
 
@@ -203,7 +203,7 @@ function lstatPlaceKind(path: string, purpose: IoPurpose | null): PlaceKind {
   try {
     // Counted at the call, refused or not: `fs.lstat` counts syscalls.
     countWork('fs.lstat', 1);
-    const stats = purpose === null ? lstatSync(path) : outsideFs.lstatSync(purpose, path);
+    const stats = purpose === null ? lstatSync(path) : outside.lstatSync(purpose, path);
     if (stats.isSymbolicLink()) return 'link';
     return stats.isDirectory() ? 'directory' : 'file';
   } catch (error: unknown) {
@@ -214,7 +214,7 @@ function lstatPlaceKind(path: string, purpose: IoPurpose | null): PlaceKind {
 
 /** The `readlink` of this host's filesystem, stating `purpose` when one is given. */
 function readlinkFor(path: string, purpose: IoPurpose | null): string {
-  return purpose === null ? readlinkSync(path) : outsideFs.readlinkSync(purpose, path);
+  return purpose === null ? readlinkSync(path) : outside.readlinkSync(purpose, path);
 }
 
 /** The probe of this host's filesystem: `lstat` and `readlink` alone, each stating `purpose` when one is given. */

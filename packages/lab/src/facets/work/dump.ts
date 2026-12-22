@@ -19,18 +19,14 @@ import { type WorkCounterReading, WorkCounterNameSchema } from './types.js';
 /** The role whose dump a repeat must hold. */
 const CLI_ROLE: WorkCounterRole = 'cli';
 
-/** How many paths the utils seam keeps per intent list: the first ones seen (utils' `IO_INTENT_PATHS_KEPT`, on no barrel). */
-const INTENT_PATHS_KEPT = 20;
-
 /**
  * One intent list of one entry point: how many calls it counted, and the first
- * paths seen. Every list keeps at most {@link INTENT_PATHS_KEPT} paths and never
- * more than its count.
+ * paths seen, never more than its count. How many are kept is the writer's cap.
  */
 const IoIntentListSchema = z
   .object({
     count: z.number().int().nonnegative(),
-    paths: z.array(z.string()).max(INTENT_PATHS_KEPT),
+    paths: z.array(z.string()),
   })
   .strict()
   .refine((list) => list.paths.length <= list.count, { message: 'an intent list holds more paths than its count' });

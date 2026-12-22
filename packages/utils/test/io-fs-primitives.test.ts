@@ -1,5 +1,5 @@
 /**
- * The fs primitives (io/fs/primitives.ts) and their purpose variants (io/outside.ts): each one counts
+ * The fs primitives (io/fs/primitives.ts) and their purpose variants (`outside`): each one counts
  * its operation and exactly one place, whether the node call succeeds or throws; byte counters count
  * the bytes moved; every node member is looked up at call time on the default `node:fs` object, so a
  * spy (and fault-fs, and the lab's io counter) sees the call. mkdtemp is not called here (the unit
@@ -12,6 +12,7 @@ import nodeFs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  currentDirectory,
   homeDirectory,
   lstat,
   lstatSync,
@@ -19,6 +20,7 @@ import {
   openFile,
   openForReading,
   openForReadingSync,
+  outside,
   readdir,
   readdirSync,
   readFileSync,
@@ -32,12 +34,12 @@ import {
   writeFileSync,
 } from '../src/io/fs/primitives.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
-import { outside } from '../src/io/outside.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath } from '../src/path-core.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
 import type { IoCounter } from '../src/work-counters.js';
 
+import { goneCurrentDirectory, thrownBy } from './helpers/gone-cwd.js';
 import { type IoDelta, ioDeltaOf, useCountedTempSuite } from './helpers/io-delta.js';
 
 const suite = setupAsyncTempDirSuite('io-fs-primitives');
@@ -368,9 +370,25 @@ describe('io/fs/primitives', () => {
     });
   });
 
+  it('the purpose variants cannot be replaced: the object is frozen', () => {
+    expect(Object.getOwnPropertyDescriptor(outside, 'lstatSync')).toMatchObject({ writable: false, configurable: false });
+  });
+
   it('the home and temp directory names count nothing', async () => {
     expect(await ioDeltaIn(root, () => [homeDirectory(), tempDirectoryName()])).toEqual({});
     expect(homeDirectory()).not.toBe('');
     expect(tempDirectoryName()).not.toBe('');
+  });
+
+  it('the current directory counts nothing and is read at call time', async () => {
+    expect(currentDirectory()).toBe(process.cwd());
+    vi.spyOn(process, 'cwd').mockReturnValue('/moved/here');
+    expect(await ioDeltaIn(root, () => currentDirectory())).toEqual({});
+    expect(currentDirectory()).toBe('/moved/here');
+  });
+
+  it('a current directory that is gone throws what process.cwd() throws', () => {
+    const gone = goneCurrentDirectory();
+    expect(thrownBy(() => currentDirectory())).toBe(gone);
   });
 });

@@ -53,7 +53,7 @@ import { nonDeletedGitListing } from './comment-density.js';
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
 import { formatTsconfig } from './generate-tsconfig-refs.js';
 import { ERROR_TYPES, type ValidationError } from './structure-finding.js';
-import { readWorkspaceGraph } from './workspace-graph.js';
+import { packageNameOf, readWorkspaceGraph } from './workspace-graph.js';
 
 /**
  * The one per-package lint invocation. `VAT_LINT_TASK=1` tells `eslint.config.js` this is a cached
@@ -299,13 +299,6 @@ export function gitignoredLintFindings(repoRoot: string, plans: readonly Package
     return plan.lintable.filter((rel) => !hashed.has(rel)).map((rel) =>
       finding(rel, 'ESLint lints this file but git ignores it, so turbo does not hash it and a cached lint replays over an edit to it. Make eslint.config.js ignore what git ignores (`gitignoredPatterns()`).'));
   });
-}
-
-/** The package a bare specifier names: `@scope/name` or `name`, without any subpath. */
-function packageNameOf(specifier: string): string {
-  const first = specifier.indexOf('/');
-  const end = specifier.startsWith('@') && first !== -1 ? specifier.indexOf('/', first + 1) : first;
-  return end === -1 ? specifier : specifier.slice(0, end);
 }
 
 /** Every static import specifier of the root-level script `fileRel`. */

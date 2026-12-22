@@ -17,7 +17,6 @@ import * as archivePrimitives from '../../src/io/archive/primitives.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import * as fsPrimitives from '../../src/io/fs/primitives.js';
 import * as gitPrimitives from '../../src/io/git/primitives.js';
-import { outside } from '../../src/io/outside.js';
 import * as placePrimitives from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
 import * as processPrimitives from '../../src/io/process/primitives.js';
@@ -108,17 +107,17 @@ async function settled(work: () => unknown): Promise<unknown> {
 }
 
 /** The fs operations a purpose variant mirrors, as callable without a purpose. */
-type FsSurface = Pick<typeof fsPrimitives, keyof typeof fsPrimitives.outsideFs>;
+type FsSurface = Pick<typeof fsPrimitives, keyof typeof fsPrimitives.outside>;
 
-/** `outsideFs` with `purpose` bound: the same calls as the ordinary surface. */
-function boundTo(purpose: Parameters<typeof outside.statSync>[0]): FsSurface {
+/** `outside` with `purpose` bound: the same calls as the ordinary surface. */
+function boundTo(purpose: Parameters<typeof fsPrimitives.outside.statSync>[0]): FsSurface {
   const bind = (fn: unknown): unknown => {
     const call = fn as (...args: unknown[]) => unknown;
     const bound = (...args: unknown[]): unknown => call(purpose, ...args);
     const members = Object.entries(call).filter(([, member]) => typeof member === 'function');
     return Object.assign(bound, Object.fromEntries(members.map(([name, member]) => [name, bind(member)])));
   };
-  return Object.fromEntries(Object.entries(fsPrimitives.outsideFs).map(([name, fn]) => [name, bind(fn)])) as FsSurface;
+  return Object.fromEntries(Object.entries(fsPrimitives.outside).map(([name, fn]) => [name, bind(fn)])) as FsSurface;
 }
 
 const fileIn = (t: HostileTree): string => safePath.join(t.member, 'file.txt');
@@ -187,8 +186,9 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
   fs: {
     ...(Object.fromEntries(Object.entries(FS_OPERATIONS).map(([name, call]) => [name, op((t) => call(ORDINARY, t))])) as Record<keyof typeof FS_OPERATIONS, Driver>),
     // Driven per operation below: each purpose variant against its ordinary call's counters.
-    outsideFs: op(() => fsPrimitives.outsideFs),
+    outside: op(() => fsPrimitives.outside),
     homeDirectory: op(() => fsPrimitives.homeDirectory()),
+    currentDirectory: op(() => fsPrimitives.currentDirectory()),
     tempDirectoryName: op(() => fsPrimitives.tempDirectoryName()),
   },
   git: {
@@ -478,20 +478,15 @@ describe('PRIMITIVE_COUNTERS', () => {
       expect(surfaceOf(MODULES[area][name] as object)).toEqual(operationsOf(area));
     });
 
-    it('outside offers exactly outsideFs', () => {
-      expect(surfaceOf(outside)).toEqual(surfaceOf(fsPrimitives.outsideFs));
-      for (const [name, fn] of Object.entries(fsPrimitives.outsideFs)) expect(outside[name as keyof typeof outside], name).toBe(fn);
-    });
-
-    it.each(Object.keys(FS_OPERATIONS))('outsideFs.%s counts as its ordinary call', async (name) => {
+    it.each(Object.keys(FS_OPERATIONS))('outside.%s counts as its ordinary call', async (name) => {
       const counting = PRIMITIVE_COUNTERS.fs[name as keyof typeof FS_OPERATIONS];
       const call = FS_OPERATIONS[name as keyof typeof FS_OPERATIONS];
       const t = treeFor('fs', name);
       await inRoot(t, () => call(boundTo('projectRootSearch'), t));
-      expectCounted(`outsideFs.${name}`, deltaOf(`fs ${name}`, asEach(counting)));
+      expectCounted(`outside.${name}`, deltaOf(`fs ${name}`, asEach(counting)));
     });
 
-    it.each(Object.keys(FS_OPERATIONS))('outsideFs.%s at VAT state under another purpose counts a purpose mismatch per operation', async (name) => {
+    it.each(Object.keys(FS_OPERATIONS))('outside.%s at VAT state under another purpose counts a purpose mismatch per operation', async (name) => {
       const counting = PRIMITIVE_COUNTERS.fs[name as keyof typeof FS_OPERATIONS];
       const call = FS_OPERATIONS[name as keyof typeof FS_OPERATIONS];
       const t = ownTree();
@@ -499,7 +494,7 @@ describe('PRIMITIVE_COUNTERS', () => {
       await inRoot(t, () => call(boundTo('claudeSettings'), state));
       const { 'io.place.root': placings = 0, ...ops } = deltaOf(`fs ${name}`, asEach(counting));
       expect(placings, `fs ${name}: an ordinary call in the root is placed there`).toBeGreaterThan(0);
-      expectCounted(`outsideFs.${name} at VAT state`, { ...ops, 'io.place.vatState': placings, 'io.place.purposeMismatch': placings });
+      expectCounted(`outside.${name} at VAT state`, { ...ops, 'io.place.vatState': placings, 'io.place.purposeMismatch': placings });
     });
   });
 
@@ -515,8 +510,8 @@ describe('PRIMITIVE_COUNTERS', () => {
       'io.place.root': op((t) => fsPrimitives.existsSync(t.member)),
       'io.place.package': op((t) => fsPrimitives.existsSync(safePath.join(t.root, 'node_modules', 'x'))),
       'io.place.vatInstall': op((t) => fsPrimitives.existsSync(safePath.join(t.root, 'node_modules', '@vibe-agent-toolkit', 'x'))),
-      'io.place.vatState': op((t) => outside.existsSync('vatState', t.outside)),
-      'io.place.host': op(() => outside.existsSync('claudeSettings', fsPrimitives.homeDirectory())),
+      'io.place.vatState': op((t) => fsPrimitives.outside.existsSync('vatState', t.outside)),
+      'io.place.host': op(() => fsPrimitives.outside.existsSync('claudeSettings', fsPrimitives.homeDirectory())),
       'io.place.unclassified': async (t) => {
         resetWorkCounterState();
         return fsPrimitives.existsSync(t.member);
@@ -530,7 +525,7 @@ describe('PRIMITIVE_COUNTERS', () => {
 
     it.each(IO_INTENT_COUNTERS)('a classified operation reaches %s', async (intent) => {
       const home = fsPrimitives.homeDirectory();
-      await inRoot(shared.tree(), () => (intent === 'io.place.unintended' ? fsPrimitives.existsSync(home) : outside.existsSync('vatState', home)));
+      await inRoot(shared.tree(), () => (intent === 'io.place.unintended' ? fsPrimitives.existsSync(home) : fsPrimitives.outside.existsSync('vatState', home)));
       expect(readWorkCounters()[intent]).toBe(1);
     });
   });

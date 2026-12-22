@@ -4,7 +4,7 @@ import { fsFaultOf, isSymlinkUnsupportedError } from '../../errors/errno-table.j
 import { safePath } from '../../path-core.js';
 
 import { normalizedTmpdir } from './path-io.js';
-import { outsideFs, symlink, symlinkSync, type SymlinkType } from './primitives.js';
+import { outside, symlink, symlinkSync, type SymlinkType } from './primitives.js';
 
 declare const symlinkCapabilityBrand: unique symbol;
 
@@ -53,7 +53,7 @@ export function symlinkCapability(): SymlinkCapability | null {
   if (cachedCapability === undefined) {
     const probe = safePath.join(normalizedTmpdir(), `.vat-symlink-probe-${randomBytes(4).toString('hex')}`);
     try {
-      outsideFs.symlinkSync('vatState', '.', probe, 'dir');
+      outside.symlinkSync('vatState', '.', probe, 'dir');
       cachedCapability = {} as SymlinkCapability;
     } catch (error) {
       if (!isSymlinkUnsupportedError(error)) throw error;
@@ -66,7 +66,7 @@ export function symlinkCapability(): SymlinkCapability | null {
       // into a memoized, process-wide "no". Only the filesystem refusing the
       // delete is that case; a bug is not, and stays loud.
       try {
-        outsideFs.rmSync('vatState', probe, { force: true });
+        outside.rmSync('vatState', probe, { force: true });
       } catch (error) {
         if (fsFaultOf(error) === undefined) throw error;
       }
