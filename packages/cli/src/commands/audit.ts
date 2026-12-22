@@ -1012,7 +1012,7 @@ async function auditUserDirectories(
     // it needs its own append or the config findings would reach stderr and not the
     // document — see the same call in `buildAuditReport`. The misconfiguration
     // findings join the RESULTS, not only the hierarchy, so the envelope counts them.
-    const userResults = addMisconfigurationIssues(withDegradedConfigFindings(scanned), scanRoot);
+    const userResults = addMisconfigurationIssues(withDegradedConfigFindings(scanned), scanRoot, pluginsDir);
     // Run compatibility analysis if --compat flag is set; --settings is refused under --user.
     const userCompat = options.compat ? await runCompatAnalysis(userResults, logger, scanRoot, run.dispatcher) : undefined;
     return { results: userResults, compatMap: userCompat };

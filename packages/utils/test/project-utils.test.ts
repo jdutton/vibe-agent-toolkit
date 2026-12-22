@@ -9,6 +9,8 @@ import {
   findNodeWorkspaceRoot,
   findProjectRoot,
   resetProjectRootCaches,
+  substituteConfigText,
+  withSubstituteConfig,
 } from '../src/io/fs/project-utils.js';
 import { gitFindRoot } from '../src/io/git/git-utils.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
@@ -402,5 +404,50 @@ describe('createGitRepo() test helper (git-root memo reset)', () => {
     // A later crawl in the SAME test/process must observe the new repo, not
     // the stale memoized `null` from before `git init`.
     expect(gitFindRoot(tempDir)).toBe(tempDir);
+  });
+});
+
+/** `<tempDir>/project/skills/a`, with `<tempDir>` itself holding a real config. */
+function projectBelowAConfig(tempDir: string): { project: string; skill: string } {
+  fs.writeFileSync(safePath.join(tempDir, CONFIG_FILENAME), CONFIG_CONTENT, 'utf-8');
+  const project = safePath.join(tempDir, 'project');
+  const skill = safePath.join(project, 'skills', 'a');
+  mkdirSyncReal(skill, { recursive: true });
+  return { project, skill };
+}
+
+describe('withSubstituteConfig', () => {
+  let tempDir: string;
+  wireTempDirSuiteWithRootCacheReset('substitute-config', (dir) => { tempDir = dir; });
+
+  it('governs the directory while its work runs, writing nothing, and no longer', async () => {
+    const { project, skill } = projectBelowAConfig(tempDir);
+    const config = safePath.join(project, CONFIG_FILENAME);
+    expect(findProjectRoot(skill)).toBe(tempDir);
+
+    const during = await withSubstituteConfig(project, 'text: 1\n', () =>
+      Promise.resolve([findProjectRoot(skill), findConfigFile(skill), substituteConfigText(config), fs.existsSync(config)]));
+
+    expect(during).toEqual([project, config, 'text: 1\n', false]);
+    expect([findProjectRoot(skill), substituteConfigText(config)]).toEqual([tempDir, undefined]);
+  });
+
+  it('leaves a config beneath the directory governing its own subtree', async () => {
+    const { project, skill } = projectBelowAConfig(tempDir);
+    const nested = safePath.join(skill, CONFIG_FILENAME);
+    fs.writeFileSync(nested, CONFIG_CONTENT, 'utf-8');
+
+    await withSubstituteConfig(project, '', () => {
+      expect([findProjectRoot(skill), substituteConfigText(nested)]).toEqual([skill, undefined]);
+      return Promise.resolve();
+    });
+  });
+
+  it('ends when the work throws, and refuses a second one meanwhile', async () => {
+    const { project, skill } = projectBelowAConfig(tempDir);
+
+    await expect(withSubstituteConfig(project, '', () => withSubstituteConfig(skill, '', () => Promise.resolve()))).rejects.toThrow('already in force');
+
+    expect(findProjectRoot(skill)).toBe(tempDir);
   });
 });

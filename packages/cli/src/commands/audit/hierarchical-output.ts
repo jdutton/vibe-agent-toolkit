@@ -1,5 +1,3 @@
-import * as os from 'node:os';
-
 import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { anchoredAt, summarizeIssues, type SeverityCounts, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -419,20 +417,20 @@ function isMisplacedStandaloneSkill(result: ValidationResult, pluginsPath: strin
   // Only a SKILL can be misplaced this way; a plugin directory under
   // `plugins/` is exactly where it belongs.
   if (result.type !== 'agent-skill') return false;
-  const { marketplace, plugin, isCached } = parsePathStructure(result.path);
-  // Only standalone skills (no marketplace, no plugin structure).
-  if (marketplace !== undefined || plugin !== undefined || isCached) return false;
   const normalizedPath = toForwardSlash(result.path);
   if (!normalizedPath.startsWith(pluginsPath)) return false;
+  // Read from `plugins/` down: the config directory's own ancestors may be named `skills` or `cache`.
+  const { marketplace, plugin, isCached } = parsePathStructure(`plugins/${normalizedPath.slice(pluginsPath.length)}`);
+  // Only standalone skills (no marketplace, no plugin structure).
+  if (marketplace !== undefined || plugin !== undefined || isCached) return false;
   return !pluginDirs.has(normalizedPath.slice(0, normalizedPath.lastIndexOf('/')));
 }
 
 /**
  * Add misconfiguration issues to standalone skills in wrong locations
  *
- * Detects standalone SKILL.md files in ~/.claude/plugins/ that won't be recognized
- * by Claude Code. These should be either moved to ~/.claude/skills/ or properly
- * configured as plugins with .claude-plugin/plugin.json.
+ * Detects standalone SKILL.md files in the plugins directory, which Claude Code won't
+ * recognize: each belongs in the skills directory, or needs a .claude-plugin/plugin.json.
  *
  * Applied to the `--user` run's RESULTS, before the report is built, so the
  * finding reaches the envelope's `findings` and `summary` and the `files[]` row
@@ -442,22 +440,21 @@ function isMisplacedStandaloneSkill(result: ValidationResult, pluginsPath: strin
  * @param results - Validation results to check — every result of the run, so a
  *   skill-claude-plugin's own plugin result is among them
  * @param locationRoot - Run root the emitted `location` is expressed relative to
+ * @param pluginsDir - The plugins directory the run scanned (`getClaudeUserPaths`)
  * @returns Results with misconfiguration issues added
  */
-export function addMisconfigurationIssues(results: ValidationResult[], locationRoot: string): ValidationResult[] {
-  const homeDir = toForwardSlash(os.homedir());
-  const pluginsPath = `${homeDir}/.claude/plugins/`;
+export function addMisconfigurationIssues(results: ValidationResult[], locationRoot: string, pluginsDir: string): ValidationResult[] {
+  const pluginsPath = `${toForwardSlash(pluginsDir)}/`;
   const pluginDirs = new Set(results.filter((r) => r.type === 'claude-plugin').map((r) => toForwardSlash(r.path)));
 
   return results.map((result) => {
     if (!isMisplacedStandaloneSkill(result, pluginsPath, pluginDirs)) return result;
 
-    // This is a standalone SKILL.md in ~/.claude/plugins/ - add misconfiguration issue
     const misconfigIssue: ValidationIssue = {
       severity: 'error',
       code: 'SKILL_MISCONFIGURED_LOCATION',
       ...anchoredAt('Standalone skill in plugins directory won\'t be recognized by Claude Code', issueLocation(result.path, locationRoot)),
-      fix: 'Move to ~/.claude/skills/ for standalone skills, or add .claude-plugin/plugin.json for a proper plugin',
+      fix: 'Move it to the skills/ directory beside plugins/ (~/.claude/skills/, or $CLAUDE_CONFIG_DIR/skills/ when that is set), or add .claude-plugin/plugin.json to make it a plugin',
     };
 
     // Clone result and add issue. The status and the counts are DERIVED from the

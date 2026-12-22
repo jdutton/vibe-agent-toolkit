@@ -268,18 +268,23 @@ export function endWithLeftoverRefusal(verb: ReportVerb, leftover: unknown, form
 }
 
 /**
- * A refusal's human half: its message on stderr — the code's own description
- * when the thrown value carries none — plus the stack for a VAT defect, or for
- * any refusal under `--debug`, which exists to name the throw site.
- *
- * @returns The message the published document carries
+ * A refusal's message — the code's own description when the thrown value carries
+ * none — and the stack, for a VAT defect or under `--debug`.
  */
-function announceRefusal(code: RefusalCode, error: unknown): string {
+export function refusalText(code: RefusalCode, error: unknown): { message: string; diagnostics: string | undefined } {
   const raw = errorMessageOf(error);
-  const message = raw === '' ? CODE_REGISTRY[code].description : withFsFaultRemedy(raw, error);
+  return {
+    message: raw === '' ? CODE_REGISTRY[code].description : withFsFaultRemedy(raw, error),
+    diagnostics: code === 'INTERNAL_ERROR' || debugDiagnosticsEnabled() ? errorDiagnostics(error) : undefined,
+  };
+}
+
+/** Say {@link refusalText} on stderr, and return the message the published document carries. */
+function announceRefusal(code: RefusalCode, error: unknown): string {
+  const { message, diagnostics } = refusalText(code, error);
   // A supervised child leaves the message to the supervisor that forwards its document.
   if (!supervisorSaysFindings) process.stderr.write(`${message}\n`);
-  if (code === 'INTERNAL_ERROR' || debugDiagnosticsEnabled()) process.stderr.write(`${errorDiagnostics(error)}\n`);
+  if (diagnostics !== undefined) process.stderr.write(`${diagnostics}\n`);
   return message;
 }
 

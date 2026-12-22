@@ -40,6 +40,13 @@ Description:
     - SSH URL (git@host:owner/repo.git or ssh://...)
     - file:// URL (local bare-repo testing)
 
+  validation (optional) holds severity ({ CODE: level }) and allow
+  ([{ code, reason }]), applied to every skill in the source; as in 'vat audit',
+  the audit still lists a finding allow accepts, the review does not. An entry with
+  a block is audited and reviewed as if it were the source's whole
+  vibe-agent-toolkit.config.yaml: the source's own config at that directory, if
+  any, is ignored, for a local path and a URL alike. The source is never written.
+
 Output:
   A YAML report on stdout (status ok, findings or error); examined counts the
   seed entries. Its data holds:
@@ -72,7 +79,7 @@ Exit Codes:
 
 Requirements:
   projectRoot: optional (tolerates absence)
-  config:      not used
+  config:      each source's own, unless its entry has a validation block
 
   See docs/concepts/roots-and-config.md for terminology.
 

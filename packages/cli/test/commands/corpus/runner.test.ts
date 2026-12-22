@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { countBySeverity, resultStatus, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { recordSuppressedFault, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -9,6 +9,7 @@ import * as yaml from 'yaml';
 
 import { AUDIT_REPORT_SCHEMA } from '../../../src/commands/audit-schema.js';
 import type * as Audit from '../../../src/commands/audit.js';
+import type { PluginRow } from '../../../src/commands/corpus/report.js';
 import {
   auditOnePlugin,
   buildAuditOutcome,
@@ -73,7 +74,7 @@ function makePluginDir(skillBody: string): string {
 /**
  * Create a plugin directory with SKILL.md at the root — the shape `vat skill
  * review` expects (a single skill directory, not a multi-skill plugin tree).
- * Used by --with-review tests where the runner subprocesses `vat skill review`
+ * Used by --with-review tests where the runner runs `vat skill review`'s own review
  * against the plugin source directly.
  */
 function makeReviewablePluginDir(name: string, skillBody: string): string {
@@ -185,49 +186,69 @@ describe('auditOnePlugin — a defect inside the audit', () => {
   });
 });
 
+/** The source's own config, which a scan must neither change nor apply when the entry has a `validation:` block. */
+const OWN_CONFIG = `skills:
+  include: ['**/SKILL.md']
+  defaults:
+    validation:
+      severity:
+        LINK_MISSING_TARGET: warning
+`;
+
+/** One skill linking a file that is not there, beside {@link OWN_CONFIG}. */
+function makeBrokenLinkPluginDir(): string {
+  const root = makePluginDir('Audits one broken link so a severity override has something to act on in the runner unit test.');
+  appendFileSync(safePath.join(root, 'plugins', 'foo', 'SKILL.md'), '\nRead [the guide](missing.md).\n');
+  writeFileSync(safePath.join(root, CONFIG_FILE), OWN_CONFIG, 'utf-8');
+  return root;
+}
+
+const CONFIG_FILE = 'vibe-agent-toolkit.config.yaml';
+const MISSING_TARGET = 'LINK_MISSING_TARGET';
+
+/** Audit `pluginDir` and answer its row with the severities its one broken link was given. */
+async function auditBrokenLink(pluginDir: string, validation: PluginEntry['validation']): Promise<{ row: PluginRow; severities: string[] }> {
+  const runDir = makeRunDir();
+  const entry: PluginEntry = { source: pluginDir, name: 'overlay', ...META, ...(validation === undefined ? {} : { validation }) };
+  const row = await auditOnePlugin(entry, { runDir, withReview: false, debug: false, leftovers: [] });
+  const document = AUDIT_REPORT_SCHEMA.parse(yaml.parse(readFileSync(safePath.join(runDir, 'overlay-audit.yaml'), 'utf-8')));
+  return { row, severities: document.findings.filter((f) => f.code === MISSING_TARGET).map((f) => f.severity) };
+}
+
 describe('auditOnePlugin — validation overlay', () => {
-  it('writes skills.defaults.validation into the audit target before audit runs', async () => {
-    // Use a local plugin so we can inspect the overlay file post-audit.
-    // Audit runs in-process so the file remains after auditOnePlugin returns
-    // (cleanup is only for cloned tempdirs).
-    const pluginDir = makePluginDir(
-      'Skill that triggers a known warning we will silence via the validation overlay block.'
-    );
-    const runDir = makeRunDir();
+  it('never writes to a local source: its own config is byte-identical and no file is added', async () => {
+    const pluginDir = makeBrokenLinkPluginDir();
 
-    const entry: PluginEntry = {
-      source: pluginDir,
-      name: 'overlay',
-      ...META,
-      validation: {
-        severity: { LINK_TO_NAVIGATION_FILE: 'ignore' },
-      },
-    };
-
-    const row = await auditOnePlugin(entry, { runDir, withReview: false, debug: false, leftovers: [] });
+    const { row } = await auditBrokenLink(pluginDir, { severity: { [MISSING_TARGET]: 'info' } });
 
     expect(row.validation_applied).toBe(true);
-
-    const overlayPath = safePath.join(pluginDir, 'vibe-agent-toolkit.config.yaml');
-    const written = yaml.parse(readFileSync(overlayPath, 'utf-8')) as Record<string, unknown>;
-    expect((written['skills'] as Record<string, unknown>)['defaults']).toEqual({
-      validation: { severity: { LINK_TO_NAVIGATION_FILE: 'ignore' } },
-    });
+    expect(readFileSync(safePath.join(pluginDir, CONFIG_FILE), 'utf-8')).toBe(OWN_CONFIG);
+    expect(readdirSync(pluginDir).sort((a, b) => a.localeCompare(b))).toEqual(['plugins', CONFIG_FILE]);
   });
 
-  it('does not write an overlay when validation is omitted', async () => {
-    const pluginDir = makePluginDir(
-      'Skill that triggers no warnings; no validation overlay should be written by the runner.'
+  it('applies the block in place of the whole source config, for that entry only', async () => {
+    const pluginDir = makeBrokenLinkPluginDir();
+
+    const own = await auditBrokenLink(pluginDir, undefined);
+    const overridden = await auditBrokenLink(pluginDir, { severity: { [MISSING_TARGET]: 'info' } });
+    const emptied = await auditBrokenLink(pluginDir, {});
+    const after = await auditBrokenLink(pluginDir, undefined);
+
+    expect(own).toMatchObject({ severities: ['warning'], row: { validation_applied: false } });
+    expect(overridden.severities).toEqual(['info']);
+    // The registry default, not the source's `warning`: nothing of its own config is merged in.
+    expect(emptied.severities).toEqual(['error']);
+    expect(after.severities).toEqual(['warning']);
+  });
+
+  it('makes a block no project config would accept that entry\'s unloadable row', async () => {
+    const pluginDir = makeBrokenLinkPluginDir();
+    const row = await auditOnePlugin(
+      { source: pluginDir, name: 'typo', ...META, validation: { severity: { NOT_A_CODE: 'info' } } },
+      { runDir: makeRunDir(), withReview: false, debug: false, leftovers: [] },
     );
-    const runDir = makeRunDir();
 
-    const entry: PluginEntry = { source: pluginDir, name: 'no-overlay', ...META };
-
-    const row = await auditOnePlugin(entry, { runDir, withReview: false, debug: false, leftovers: [] });
-
-    expect(row.validation_applied).toBe(false);
-    const overlayPath = safePath.join(pluginDir, 'vibe-agent-toolkit.config.yaml');
-    expect(existsSync(overlayPath)).toBe(false);
+    expect(row).toMatchObject({ validation_applied: false, audit: { status: 'unloadable', error: expect.stringContaining('severity.NOT_A_CODE') } });
   });
 });
 
@@ -245,13 +266,13 @@ function makeMultiSkillPluginDir(skillNames: string[]): string {
   return root;
 }
 
-async function runReviewedAudit(pluginDir: string, name: string): Promise<string> {
+async function runReviewedAudit(pluginDir: string, name: string, validation?: PluginEntry['validation']): Promise<string> {
   const runDir = makeRunDir();
-  const entry: PluginEntry = { source: pluginDir, name, ...META };
+  const entry: PluginEntry = { source: pluginDir, name, ...META, ...(validation === undefined ? {} : { validation }) };
   const row = await auditOnePlugin(entry, { runDir, withReview: true, debug: false, leftovers: [] });
   expect(row.review.status).toBe('ok');
   expect(row.review.output_path).toBe(`${name}-review.md`);
-  // A real (subprocess-backed) clean run carries the distribution too.
+  // A real clean run carries the distribution too.
   expect(row.review.summary?.failed).toBe(0);
   expect(row.review.summary?.reviewed).toBe(row.review.summary?.skills_scanned);
   return safePath.join(runDir, `${name}-review.md`);
@@ -312,6 +333,34 @@ describe('auditOnePlugin — --with-review', () => {
     expect(row.review.status).toBe('error');
     expect(row.review.error).toMatch(/No SKILL\.md/i);
     expect(row.review.summary).toEqual({ skills_scanned: 0, reviewed: 0, failed: 0 });
+  });
+
+  it('reviews under the entry\'s validation block, naming the real source', async () => {
+    const pluginDir = makeReviewablePluginDir('overlaid', 'Reviews one skill under a validation block so the runner test exercises both together.');
+    const reviewPath = await runReviewedAudit(pluginDir, 'overlaid', { severity: { SKILL_DESCRIPTION_FILLER_OPENER: 'ignore' } });
+
+    expect(readFileSync(reviewPath, 'utf-8')).toContain(`Source: ${pluginDir}/SKILL.md`);
+    expect(readdirSync(pluginDir)).toEqual(['SKILL.md']);
+  });
+
+  it('drops a finding the entry allows from the review, on every path', async () => {
+    const pluginDir = makeBrokenLinkPluginDir();
+    const plain = readFileSync(await runReviewedAudit(pluginDir, 'plain', {}), 'utf-8');
+    const allowed = readFileSync(await runReviewedAudit(pluginDir, 'allowed', { allow: [{ code: MISSING_TARGET, reason: 'known upstream' }] }), 'utf-8');
+
+    expect(plain).toContain(`[${MISSING_TARGET}]`);
+    expect(allowed).not.toContain(MISSING_TARGET);
+  });
+
+  it('records a skill whose review refuses as a failed section carrying the refusal', async () => {
+    const pluginDir = makeReviewablePluginDir('refused', 'Refuses its review because the config governing this skill cannot be loaded.');
+    writeFileSync(safePath.join(pluginDir, CONFIG_FILE), 'skills: {}\n', 'utf-8');
+    const runDir = makeRunDir();
+
+    const row = await auditOnePlugin({ source: pluginDir, name: 'refused', ...META }, { runDir, withReview: true, debug: false, leftovers: [] });
+
+    expect(row.review).toMatchObject({ status: 'error', summary: { skills_scanned: 1, reviewed: 0, failed: 1 } });
+    expect(readFileSync(safePath.join(runDir, 'refused-review.md'), 'utf-8')).toMatch(/\*\*\[review failed\]\*\*\n\nFailed to load config: .*\n {2}skills\.include/);
   });
 
   it('records review.status=skipped when audit was unloadable', async () => {

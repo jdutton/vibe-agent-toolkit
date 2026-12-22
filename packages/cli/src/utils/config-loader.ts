@@ -15,7 +15,7 @@ import {
   type ProjectConfig,
 } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
-import { requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { requireConfirmedAbsent, requireFollowedStatSync, substituteConfigText } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
 import { errorMessageOf } from './command-refusal.js';
@@ -139,6 +139,7 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
  * verb's own side for the project (`projectSide`).
  */
 function configPresent(configPath: string, within: string, projectSide: FsSide): boolean {
+  if (substituteConfigText(configPath) !== undefined) return true;
   const ctx = { origin: 'config', action: 'find the project config', path: configPath } as const;
   const sideOf = sideWithin(configPath, 'source', projectSide);
   try {

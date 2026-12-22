@@ -137,8 +137,7 @@ export function runDirectoryName(report: RunReport): string {
  * `--out` (a full disk and a failing device included) means the scan could not
  * finish its output — `RUN_INCOMPLETE`, in every lane — while anything else (a
  * schema the writer rejects, a bug) is not the environment's and propagates as
- * VAT's defect. Only `--out` writes go through here: the validation overlay
- * writes into the SOURCE, and a refusal there is the entry's unloadable row.
+ * VAT's defect. Only `--out` is ever written: a source never is.
  *
  * @param what - The file or directory being written, for the message
  * @param write - The write

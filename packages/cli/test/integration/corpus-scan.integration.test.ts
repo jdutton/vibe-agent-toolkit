@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -17,6 +17,10 @@ const META = {
   confidence: 'first-party',
   maturity: 'production',
 } as const;
+
+const CONFIG_FILE = 'vibe-agent-toolkit.config.yaml';
+/** The `validation:` block an entry carries when a case asks for one. */
+const OVERLAY = { severity: { LINK_MISSING_TARGET: 'ignore' } };
 
 let workspace: string;
 let seedPath: string;
@@ -39,7 +43,7 @@ const EXITED = 'process.exit called';
  * Run the scan in-process, as the CLI would: it publishes its report on stdout
  * and ends on the code the report derives. Both are captured.
  */
-async function runScan(seed: string, out: string): Promise<{ exitCode: number | undefined; document: Record<string, unknown> }> {
+async function runScan(seed: string, out: string, withReview = false): Promise<{ exitCode: number | undefined; document: Record<string, unknown> }> {
   const chunks: string[] = [];
   let exitCode: number | undefined;
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
@@ -51,7 +55,7 @@ async function runScan(seed: string, out: string): Promise<{ exitCode: number | 
     throw new Error(EXITED);
   }) as never);
   try {
-    await expect(corpusScanCommand(seed, { out, withReview: false, debug: false })).rejects.toThrow(EXITED);
+    await expect(corpusScanCommand(seed, { out, withReview, debug: false })).rejects.toThrow(EXITED);
   } finally {
     stdout.mockRestore();
     exit.mockRestore();
@@ -153,14 +157,13 @@ describe('vat corpus scan — integration', () => {
 });
 
 /**
- * A plugin whose root holds a DIRECTORY named `vibe-agent-toolkit.config.yaml`,
- * so the validation overlay the seed asks for cannot be written into it (EISDIR)
- * — a refusal of the SOURCE, on every platform, with no mode bits.
+ * A plugin whose root holds a DIRECTORY named `vibe-agent-toolkit.config.yaml`: a source nothing
+ * could be written into at that path (EISDIR), on every platform, with no mode bits.
  */
-function pluginRefusingTheOverlay(name: string): string {
+function pluginWithADirectoryForConfig(name: string): string {
   const root = safePath.join(workspace, name);
   makeSkill(safePath.join(root, 'plugins', 'clean'), 'A clean fixture skill that should pass audit without findings.');
-  writeFileSync(safePath.join(mkdirIn(root, 'vibe-agent-toolkit.config.yaml'), 'keep'), 'x', 'utf-8');
+  writeFileSync(safePath.join(mkdirIn(root, CONFIG_FILE), 'keep'), 'x', 'utf-8');
   return root;
 }
 
@@ -173,7 +176,7 @@ function mkdirIn(root: string, name: string): string {
 /** A one-entry seed file for `source`, asking for a validation overlay when `validation` is set. */
 function seedFor(file: string, source: string, validation: boolean): string {
   const path = safePath.join(workspace, file);
-  const entry = { source, name: 'entry', ...META, ...(validation ? { validation: { severity: { LINK_DROPPED_BY_DEPTH: 'ignore' } } } : {}) };
+  const entry = { source, name: 'entry', ...META, ...(validation ? { validation: OVERLAY } : {}) };
   writeFileSync(path, yaml.stringify({ plugins: [entry] }), 'utf-8');
   return path;
 }
@@ -201,23 +204,77 @@ describe('vat corpus scan — which failures are an entry, and which are the run
     expect(exitCode).toBe(2);
   });
 
-  // The overlay writes into the SOURCE, not --out: in both lanes a source that
-  // refuses it is that entry's unloadable row, and the scan finishes.
+  // The entry's `validation:` block is applied without writing it into either kind of source.
   it.each([
-    { lane: 'local', source: (): string => pluginRefusingTheOverlay('overlay-local') },
+    { lane: 'local', source: (): string => pluginWithADirectoryForConfig('overlay-local') },
     {
       lane: 'git-URL',
       source: (): string => {
-        const origin = pluginRefusingTheOverlay('overlay-url');
+        const origin = pluginWithADirectoryForConfig('overlay-url');
         commitTestFixture(origin);
         return pathToFileURL(origin).href;
       },
     },
-  ])('a $lane entry whose validation overlay the source refuses is that entry\'s unloadable row', async ({ lane, source }) => {
+  ])('a $lane entry with a validation block is audited even when its source could not be written to', async ({ lane, source }) => {
     const { exitCode, document } = await runScan(seedFor(`seed-overlay-${lane}.yaml`, source(), true), safePath.join(workspace, `runs-overlay-${lane}`));
 
-    expect(document).toMatchObject({ status: 'findings', findings: [{ code: 'CORPUS_ENTRY_INCOMPLETE' }] });
-    expect((document['data'] as { entries: unknown[] }).entries).toEqual([expect.objectContaining({ audit: 'unloadable' })]);
+    expect(document).toMatchObject({ status: 'ok', findings: [] });
+    expect((document['data'] as { entries: unknown[] }).entries).toEqual([expect.objectContaining({ audit: 'ok' })]);
     expect(exitCode).toBe(0);
+  });
+});
+
+/** Every file beneath `root` with its bytes, `.git` aside. */
+function treeOf(root: string): Array<[string, string]> {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isSymbolicLink() || entry.isFile())
+    .map((entry) => safePath.join(entry.parentPath, entry.name))
+    .filter((path) => !path.includes('/.git/'))
+    .sort((a, b) => a.localeCompare(b))
+    .map((path) => [path, readFileSync(path, 'utf-8')]);
+}
+
+/** The audit document, without its duration, and the review of a one-entry scan. */
+async function scanWithReview(seed: string, out: string): Promise<{ audit: Record<string, unknown>; review: string }> {
+  await runScan(seed, out, true);
+  const runDir = safePath.join(out, firstEntry(out));
+  const audit = yaml.parse(readFileSync(safePath.join(runDir, 'entry-audit.yaml'), 'utf-8')) as Record<string, unknown>;
+  delete audit['durationMs'];
+  return { audit, review: readFileSync(safePath.join(runDir, 'entry-review.md'), 'utf-8') };
+}
+
+describe('vat corpus scan — a validation block on a local source', () => {
+  // The oracle is VAT itself: the same source audited with that config really on disk. Anything the
+  // block failed to reach (a root, a reader, git's ignore rules, a link out of the source) differs.
+  it('gives the audit and the review a config file in the source would, and leaves the source as it was', async () => {
+    const repo = safePath.join(workspace, 'overlay-oracle');
+    const source = safePath.join(repo, 'plugin');
+    makeSkill(safePath.join(source, 'skills', 'linker'), 'Links to an ignored file, a file outside the source and a file that is not there.');
+    makeSkill(safePath.join(source, 'ignored', 'hidden'), 'Sits in an ignored directory, so neither lane may report it.');
+    appendFileSync(
+      safePath.join(source, 'skills', 'linker', 'SKILL.md'),
+      '\n[ignored](../../ignored/notes.md) [outside](../../../shared.md) [gone](missing.md)\n',
+    );
+    writeFileSync(safePath.join(source, 'ignored', 'notes.md'), '# Notes\n');
+    writeFileSync(safePath.join(repo, 'shared.md'), '# Shared\n');
+    writeFileSync(safePath.join(repo, '.gitignore'), 'ignored/\n');
+    const ownConfig = safePath.join(source, CONFIG_FILE);
+    writeFileSync(ownConfig, 'resources:\n  exclude: ["skills/**"]\n');
+    commitTestFixture(repo);
+    const before = treeOf(repo);
+
+    const applied = await scanWithReview(seedFor('seed-oracle-block.yaml', source, true), safePath.join(workspace, 'runs-oracle-block'));
+    expect(treeOf(repo)).toEqual(before);
+
+    writeFileSync(ownConfig, yaml.stringify({ skills: { include: ['**/SKILL.md'], defaults: { validation: OVERLAY } } }));
+    const onDisk = await scanWithReview(seedFor('seed-oracle-disk.yaml', source, false), safePath.join(workspace, 'runs-oracle-disk'));
+
+    expect(applied).toEqual(onDisk);
+    const codes = (applied.audit['findings'] as Array<{ code: string }>).map((finding) => finding.code);
+    expect(codes).toEqual(expect.arrayContaining(['LINK_TO_GITIGNORED_FILE', 'LINK_OUTSIDE_PROJECT']));
+    expect(codes).not.toContain('LINK_MISSING_TARGET');
+    expect(applied.audit).toMatchObject({ examined: 1, data: { root: source } });
+    expect(applied.review).toContain('Reviewed 1 of 1 skills (0 errors)');
+    expect(applied.review).toContain(`Source: ${source}/skills/linker/SKILL.md`);
   });
 });

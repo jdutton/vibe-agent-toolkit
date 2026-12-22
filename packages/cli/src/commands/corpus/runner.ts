@@ -1,34 +1,27 @@
 /**
  * Per-plugin orchestrator for `vat corpus scan`.
  *
- * Phase 1 scope: resolve source (local or URL), optionally overlay a
- * synthetic `vibe-agent-toolkit.config.yaml` from the entry's `validation:`
- * block, run `vat audit` in-process, optionally invoke `vat skill review`,
- * write per-plugin sibling files into the run directory, and return a
- * PluginRow. Per-plugin failures never abort the loop.
- *
- * URL handling clones via Layer 1's `withClonedRepo` helper. Validation
- * overlay (Task 5) is added on top of this base.
+ * Resolve the source (local, or cloned with `withClonedRepo`), run `vat audit`
+ * and optionally `vat skill review` in-process, write per-plugin sibling files
+ * into the run directory, and return a PluginRow. Per-plugin failures never
+ * abort the loop.
  */
 
-import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { scan } from '@vibe-agent-toolkit/discovery';
-import { ExitCode, exitCodeOfChild } from '@vibe-agent-toolkit/schema';
-import { everywhere, fsFaultOf, safePath, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
+import { everywhere, forEachInOrder, safePath, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
-import { transientRefusalClause, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { transientRefusalClause, pathPresent, withSubstituteConfig, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
-import { errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
-import { writeArtifactFile } from '../../utils/document-writer.js';
+import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
+import { refusalText, writeArtifactFile } from '../../utils/document-writer.js';
 import { createLogger } from '../../utils/logger.js';
 import { withRunIntegrity } from '../../utils/run-integrity.js';
-import { resolveVatBinPath } from '../../utils/vat-bin-path.js';
 import { withClonedRepo } from '../audit/git-url-clone.js';
 import type { Provenance } from '../audit/provenance.js';
 import { AUDIT_EXAMINED } from '../audit-schema.js';
@@ -36,13 +29,15 @@ import {
   buildAuditDocument,
   deriveScanRoot,
   getValidationResults,
+  resetAuditCaches,
   urlAuditReport,
   type AuditReport,
   type CompletedAuditReport,
 } from '../audit.js';
+import { reviewSkill } from '../skill/review.js';
 
 import { writeRunOutput, type AuditOutcome, type PluginRow, type ReviewOutcome, type ReviewSummary } from './report.js';
-import type { PluginEntry } from './seed.js';
+import type { PluginEntry, ValidationBlock } from './seed.js';
 
 export interface RunnerOptions {
   runDir: string;
@@ -190,20 +185,42 @@ async function runUrlEntry(entry: PluginEntry, opts: RunnerOptions): Promise<Plu
   }
 }
 
+/**
+ * Audit and review one source, under the entry's `validation:` block when it has one. The block
+ * replaces the source's own config in memory: a source, a user's own directory, is never written.
+ */
 async function auditAndRecord(
   entry: PluginEntry,
   scanPath: string,
   opts: RunnerOptions,
   cloned?: ClonedSource,
 ): Promise<PluginRow> {
+  const record = (): Promise<PluginRow> => {
+    resetAuditCaches();
+    return recordAudit(entry, scanPath, opts, cloned);
+  };
+  if (entry.validation === undefined) return await record();
+
+  let config: string;
+  let root: string;
+  try {
+    config = configFor(entry.validation);
+    root = deriveScanRoot(scanPath);
+  } catch (error) {
+    if (!isEntryRefusal(error)) throw error;
+    return unloadableRow(entry, errorMessageOf(error), 0);
+  }
+  return await withSubstituteConfig(root, config, record);
+}
+
+async function recordAudit(
+  entry: PluginEntry,
+  scanPath: string,
+  opts: RunnerOptions,
+  cloned: ClonedSource | undefined,
+): Promise<PluginRow> {
   const logger = createLogger(opts.debug ? { debug: true } : {});
   const start = Date.now();
-
-  const overlay = applyValidationOverlay(entry, scanPath);
-  // The overlay goes into the SOURCE, not --out: a source that refuses it is this
-  // entry's unloadable row in both lanes, and the scan carries on.
-  if (overlay.refused !== undefined) return unloadableRow(entry, overlay.refused, Date.now() - start);
-  const validationApplied = overlay.applied;
 
   const outputPath = `${entry.name}-audit.yaml`;
   let outcome: ReturnType<typeof buildAuditOutcome> | undefined;
@@ -233,13 +250,13 @@ async function auditAndRecord(
   // Skip review when audit was unloadable — nothing meaningful to review.
   const review =
     opts.withReview && audit.status !== 'unloadable'
-      ? await runSkillReview(entry, scanPath, opts.runDir)
+      ? await runSkillReview(entry, scanPath, opts)
       : SKIPPED_REVIEW;
 
   return {
     source: entry.source,
     name: entry.name,
-    validation_applied: validationApplied,
+    validation_applied: entry.validation !== undefined,
     audit,
     review,
   };
@@ -252,32 +269,22 @@ export interface SkillReviewSection {
 }
 
 /**
- * Spawn `vat skill review <skillDir>` for one skill and return a markdown
- * section describing the result. Subprocess failure is captured as an
- * error section rather than thrown — one bad skill must not abort siblings.
+ * Review one skill as `vat skill review` does, as a markdown section of what that
+ * verb prints. A review that does not finish is a failed section rather than a
+ * throw — one bad skill must not abort siblings.
  */
-function reviewOneSkill(bin: string, skillDir: string, relativePath: string): SkillReviewSection {
-  // The node running this process, never a PATH lookup.
-  const result = spawnSync(process.execPath, [bin, 'skill', 'review', skillDir], {
-    encoding: 'utf-8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
-  // Findings (exit 1) are still a review that ran; only ERROR — or a status off the
-  // contract, which `exitCodeOfChild` reads as ERROR — means it did not finish.
-  const reviewRan = exitCodeOfChild(result.status) !== ExitCode.ERROR;
-
-  if (!reviewRan) {
-    const stderr = (result.stderr ?? '').trim();
-    const message = stderr || `vat skill review exited with code ${result.status ?? 'unknown'}`;
-    const stdout = (result.stdout ?? '').trim();
-    const stdoutBlock = stdout ? `\n\n${stdout}` : '';
-    const body = `**[review failed]**\n\n${message}${stdoutBlock}`;
-    return { relativePath, ok: false, body };
+async function reviewOneSkill(skillDir: string, relativePath: string, leftovers: unknown[]): Promise<SkillReviewSection> {
+  const lines: string[] = [];
+  const say = (line: string): void => { lines.push(line); };
+  try {
+    await reviewSkill(skillDir, { strict: false }, true, { info: say, warn: say, error: say, debug: () => undefined });
+    return { relativePath, ok: true, body: lines.join('\n').trim() };
+  } catch (error) {
+    appendAll(leftovers, suppressedFaultsOf(error));
+    const { message, diagnostics } = refusalText(refusalCodeOf(error), error);
+    const said = [message, ...(diagnostics === undefined ? [] : [diagnostics])].join('\n');
+    return { relativePath, ok: false, body: `**[review failed]**\n\n${said}` };
   }
-
-  const body = ((result.stdout ?? '') + (result.stderr ?? '')).trim();
-  return { relativePath, ok: true, body };
 }
 
 function renderAggregatedReview(
@@ -367,23 +374,22 @@ export function buildReviewOutcome(
 
 /**
  * Discover every SKILL.md under `scanPath` (recursive, gitignore-aware) and
- * invoke `vat skill review` once per skill directory. Concatenate the
+ * review each skill directory once. Concatenate the
  * outputs into `<name>-review.md` with a section per skill keyed by the
  * skill's path relative to the plugin root.
  *
- * Per-skill subprocess failures become error sections; the aggregate is
+ * Per-skill failures become error sections; the aggregate is
  * still written so users can see which skills passed and which failed.
- * Returns `status: 'error'` when no skills were discovered or ANY subprocess
+ * Returns `status: 'error'` when no skills were discovered or ANY review
  * failed — see `buildReviewOutcome`.
  */
 async function runSkillReview(
   entry: PluginEntry,
   scanPath: string,
-  runDir: string
+  opts: RunnerOptions
 ): Promise<ReviewOutcome> {
   const start = Date.now();
-  const bin = resolveVatBinPath();
-  const reviewPath = safePath.join(runDir, `${entry.name}-review.md`);
+  const reviewPath = safePath.join(opts.runDir, `${entry.name}-review.md`);
 
   const summary = await scan({ path: scanPath, recursive: true });
   const skills = summary.results.filter(
@@ -405,49 +411,33 @@ async function runSkillReview(
   }
 
   const sections: SkillReviewSection[] = [...unlisted];
-  for (const skill of skills) {
-    const skillDir = dirname(skill.path);
-    sections.push(reviewOneSkill(bin, skillDir, skill.relativePath));
-  }
+  await forEachInOrder(skills, async (skill) => {
+    sections.push(await reviewOneSkill(dirname(skill.path), skill.relativePath, opts.leftovers));
+  });
 
   const aggregated = renderAggregatedReview(entry, sections, summarizeReview(sections));
 
-  writeRunOutput(reviewPath, () => writeFileSync(reviewPath, aggregated, 'utf-8'));
+  writeRunOutput(reviewPath, () => writeFileSync(reviewPath, aggregated));
 
   return buildReviewOutcome(sections, `${entry.name}-review.md`, Date.now() - start);
 }
 
-/** Whether the overlay was written, or why the source refused it. */
-type OverlayOutcome = { applied: boolean; refused?: undefined } | { applied: false; refused: string };
-
 /**
- * Write a synthetic `vibe-agent-toolkit.config.yaml` at the audit target,
- * placing the entry's `validation:` block under `skills.defaults.validation`.
+ * The project config an entry's `validation:` block stands for, as YAML: the block over every
+ * skill in the source, and nothing else. A seed's `allow` names no paths, so it covers them all.
  *
- * A write the OS refuses (classified by errno) is the SOURCE's — the entry's
- * outcome, not the run's; anything else propagates as a defect.
- *
- * Phase 1: clobbers any pre-existing config in the cloned tree. Merging
- * with author-shipped configs is a follow-up.
+ * @throws {CommandRefusalError} `CONFIG_INVALID` when the block is not one a project config accepts
  */
-function applyValidationOverlay(entry: PluginEntry, scanPath: string): OverlayOutcome {
-  if (!entry.validation) return { applied: false };
-
-  const overlayPath = safePath.join(scanPath, 'vibe-agent-toolkit.config.yaml');
-  const overlay = {
-    skills: {
-      defaults: {
-        validation: entry.validation,
-      },
-    },
-  };
-  try {
-    writeFileSync(overlayPath, yaml.stringify(overlay, { lineWidth: 0, aliasDuplicateObjects: false }), 'utf-8');
-  } catch (error) {
-    if (fsFaultOf(error) === undefined) throw error;
-    return { applied: false, refused: `Could not write the validation overlay ${overlayPath}: ${errorMessageOf(error)}` };
+function configFor(block: ValidationBlock): string {
+  const allow: Record<string, Array<{ reason: string }>> = {};
+  for (const { code, reason } of block.allow ?? []) allow[code] = [...(allow[code] ?? []), { reason }];
+  const validation = { ...block, allow };
+  const checked = ValidationConfigSchema.safeParse(validation);
+  if (!checked.success) {
+    const why = checked.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
+    throw new CommandRefusalError('CONFIG_INVALID', `The entry's validation block is not valid: ${why}`);
   }
-  return { applied: true };
+  return yaml.stringify({ skills: { include: ['**/SKILL.md'], defaults: { validation } } }, { lineWidth: 0, aliasDuplicateObjects: false });
 }
 
 function unloadableRow(entry: PluginEntry, error: string, durationMs: number): PluginRow {

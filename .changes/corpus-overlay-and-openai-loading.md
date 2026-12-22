@@ -1,0 +1,14 @@
+### Fixed
+
+- **`vat corpus scan` overwrote `vibe-agent-toolkit.config.yaml` in a local source whose seed entry
+  has a `validation:` block.** A source is no longer written. Restore a config an earlier scan
+  replaced from version control.
+- **A seed entry's `validation:` block never took effect, and with `--with-review` every review of
+  that entry failed.** It now applies, in place of the source's whole config, for local and URL
+  sources, so an entry that has one may report different findings. A block naming an unknown code
+  makes its entry `unloadable`.
+- **`OpenAIEmbeddingProvider` always said "OpenAI SDK not installed" under Node, installed or not.**
+  Any other failure to load it now reports its own cause. Both surface on the first `embed` or
+  `embedBatch`, no longer from the constructor: move a `try` around `new` to cover the first call.
+- **`vat audit --user` missed `SKILL_MISCONFIGURED_LOCATION` when `CLAUDE_CONFIG_DIR` is set.**
+  Re-run it there: a skill placed directly under `plugins/`, which Claude Code ignores, is now an error.

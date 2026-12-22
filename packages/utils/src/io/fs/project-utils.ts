@@ -13,11 +13,55 @@ import { isPathAbsentError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
 import { resetGitRootCache } from '../git/git-root-cache.js';
 
+import { canonicalPath } from './path-containment.js';
 import { entryPresentIn } from './path-present.js';
 import { readTextContentSyncOutside } from './text-file.js';
 
 const CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';
 const PACKAGE_JSON_FILENAME = 'package.json';
+
+/** The config {@link withSubstituteConfig} stands in for, while its work runs. */
+let substitute: { readonly paths: ReadonlySet<string>; readonly text: string } | undefined;
+
+/**
+ * Run `work` with `text` standing in for the project config at `dir`, whether or not a file is
+ * there. Nothing is written: every root walk finds a config at `dir`, and every config reader
+ * that asks {@link substituteConfigText} gets `text`. A config in another directory is unaffected.
+ *
+ * It holds for the whole process until `work` settles, so it is refused while another is in force.
+ *
+ * @param dir - The directory the config governs
+ * @param text - The config's YAML
+ * @param work - What runs under it
+ * @returns What `work` returned
+ */
+export async function withSubstituteConfig<T>(dir: string, text: string, work: () => Promise<T>): Promise<T> {
+  if (substitute !== undefined) throw new Error('withSubstituteConfig: another substitute config is already in force');
+  const root = safePath.resolve(dir);
+  substitute = { paths: new Set([root, canonicalPath(root, root)].map((spelling) => safePath.join(spelling, CONFIG_FILENAME))), text };
+  resetProjectRootCaches();
+  try {
+    return await work();
+  } finally {
+    substitute = undefined;
+    resetProjectRootCaches();
+  }
+}
+
+/**
+ * The text standing in for the config at `configPath`, or `undefined` when the file itself is to be read.
+ *
+ * @param configPath - Path to the config file
+ * @returns The substitute text, if one is in force there
+ */
+export function substituteConfigText(configPath: string): string | undefined {
+  return substitute?.paths.has(safePath.resolve(configPath)) === true ? substitute.text : undefined;
+}
+
+/** Whether `dir` holds a project config, a substitute one included. */
+function holdsConfig(dir: string): boolean {
+  return substituteConfigText(safePath.join(dir, CONFIG_FILENAME)) !== undefined || entryPresentIn(dir, CONFIG_FILENAME, 'projectRootSearch');
+}
 
 /**
  * Find the nearest vibe-agent-toolkit.config.yaml by walking up from startDir.
@@ -32,7 +76,7 @@ export function findConfigFile(startDir: string): string | null {
   let current = safePath.resolve(startDir);
   const root = parse(current).root;
   while (true) {
-    if (entryPresentIn(current, CONFIG_FILENAME, 'projectRootSearch')) return safePath.join(current, CONFIG_FILENAME);
+    if (holdsConfig(current)) return safePath.join(current, CONFIG_FILENAME);
     if (current === root) return null;
     const parent = dirname(current);
     if (parent === current) return null;
@@ -138,7 +182,7 @@ function configWalkPhase(
     }
     visited.push(current);
 
-    if (entryPresentIn(current, CONFIG_FILENAME, 'projectRootSearch')) {
+    if (holdsConfig(current)) {
       const entry = { configRoot: current };
       propagateCache(visited, entry);
       return { kind: 'found', configRoot: current };
