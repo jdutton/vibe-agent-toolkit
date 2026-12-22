@@ -214,6 +214,13 @@ export interface IoCommandStats {
    */
   readonly processes: number;
   /**
+   * Worker threads started by each compared repeat, in capture order: the last is the reported one's.
+   *
+   * vat sizes its parse pool from how long the run's own parses took, so two repeats of one command
+   * can start different numbers, and each thread adds its own module loads to the counts.
+   */
+  readonly threadsPerRepeat: readonly number[];
+  /**
    * Calls attributed to Node's own ESM module loader, in aggregate.
    *
    * **This must never be hidden.** Measured on `vat resources scan docs/`:
@@ -291,6 +298,7 @@ export const IoBodySchema = z
           // to remember to bump. `null` is a value, not an absence.
           extentSource: z.string().min(1).nullable(),
           processes: z.number().int().nonnegative(),
+          threadsPerRepeat: z.array(z.number().int().nonnegative()),
           loaderCalls: z.number().int().nonnegative(),
           userCalls: z.number().int().nonnegative(),
           sites: z.array(

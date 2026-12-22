@@ -230,6 +230,7 @@ function verdictFor(
 const POPULATION_CONTRACT = {
   facet: POPULATION_FACET,
   schema: PopulationBodySchema,
+  threads: { notCounted: 'the files a command enumerates are the same at any number of threads' },
 } as const;
 
 /**

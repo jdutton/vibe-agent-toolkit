@@ -349,6 +349,14 @@ describe('captureParse — one dump directory per repeat', () => {
     expect(row.totalMs).toBe(200);
   });
 
+  it("records every repeat's worker threads, not only the reported one's", async () => {
+    const probe = setupProbe(PREFIX);
+
+    const row = onlyRow(await capture(probe, { env: { [DUMPS_ENV]: '1,3,2', [SAME_PID_ENV]: '1' } }));
+
+    expect(row.threadsPerRepeat).toEqual([0, 2, 1]);
+  });
+
   it('reports one process running three threads as one lifetime', async () => {
     const probe = setupProbe(PREFIX);
 

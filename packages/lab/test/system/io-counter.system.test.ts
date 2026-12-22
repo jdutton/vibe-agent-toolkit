@@ -357,6 +357,8 @@ describe('end to end: injected into a real node process', () => {
     // Thread n reads n files and the main thread reads none: no thread's rows are another's.
     const reads = dumps.map((dump) => userRows(dump, FS_READ_FILE_SYNC).reduce((sum, { count }) => sum + count, 0));
     expect(reads.toSorted((a, b) => a - b)).toEqual([0, 1, 2]);
+    // The thread that started the others counted them.
+    expect(dumps.map(({ threads }) => threads).toSorted((a, b) => a - b)).toEqual([0, 0, 2]);
   });
 
   it('buckets only the two reads made inside the window, and records one window', () => {

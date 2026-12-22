@@ -8,11 +8,11 @@ import { describe, expect, it } from 'vitest';
 import { foldRepeat, foldRepeats } from '../src/facets/memory/capture.js';
 import type { RssDump } from '../src/facets/memory/types.js';
 
-const vat = (maxRssKb: number): RssDump => ({ pid: 2, maxRssKb });
+const vat = (maxRssKb: number, threads = 0): RssDump => ({ pid: 2, maxRssKb, threads });
 
 describe('foldRepeat', () => {
-  it('takes the largest vat peak and counts the vat processes', () => {
-    expect(foldRepeat([vat(300_000), vat(500_000)], 0)).toEqual({ peakKb: 500_000, processes: 2 });
+  it('takes the largest vat peak with the worker threads of the process that held it, and counts the vat processes', () => {
+    expect(foldRepeat([vat(300_000, 9), vat(500_000, 3)], 0)).toEqual({ peakKb: 500_000, processes: 2, threads: 3 });
   });
 
   it('refuses a repeat where no vat process wrote a peak', () => {
@@ -21,8 +21,12 @@ describe('foldRepeat', () => {
 });
 
 describe('foldRepeats', () => {
-  it('collects every repeat\'s sample and process count', () => {
-    expect(foldRepeats([[vat(100)], [vat(120)]])).toEqual({ samplesKb: [100, 120], processesPerRepeat: [1, 1] });
+  it('collects every repeat\'s sample, process count and threads, which may differ between repeats', () => {
+    expect(foldRepeats([[vat(100, 1)], [vat(120, 4)]])).toEqual({
+      samplesKb: [100, 120],
+      processesPerRepeat: [1, 1],
+      threadsPerRepeat: [1, 4],
+    });
   });
 
   it('fails the row when the repeats disagree on how many vat processes ran', () => {

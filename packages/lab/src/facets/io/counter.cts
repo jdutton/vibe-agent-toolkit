@@ -214,12 +214,16 @@ interface CounterState {
   windowDepth: number;
   /** Windows opened over the process's life. */
   windowsOpened: number;
+  /** Worker threads this thread has started. */
+  threads: number;
 }
 
 /** One dump file: one process's, or one of its worker threads'. `windows` is present only when a window was requested. */
 interface Dump {
   readonly pid: number;
   readonly rows: readonly DumpRow[];
+  /** Worker threads started from here. Counted where they start: a thread that is terminated can leave no dump. */
+  readonly threads: number;
   readonly windows?: number;
 }
 
@@ -414,6 +418,7 @@ function createState(logDir: string, selfFile: string, windowed = false): Counte
     windowed,
     windowDepth: 0,
     windowsOpened: 0,
+    threads: 0,
   };
 }
 
@@ -451,10 +456,8 @@ function installWindow(state: CounterState, host: object): void {
  * @returns Rows, plus the window count when a window was requested
  */
 function toDump(state: CounterState): Dump {
-  const rows = toRows(state);
-  return state.windowed
-    ? { pid: process.pid, rows, windows: state.windowsOpened }
-    : { pid: process.pid, rows };
+  const dump = { pid: process.pid, rows: toRows(state), threads: state.threads };
+  return state.windowed ? { ...dump, windows: state.windowsOpened } : dump;
 }
 
 /**
@@ -802,6 +805,9 @@ function activate(logDir: string, windowed: boolean): void {
   wrapAll(state, fs, FS_CALLBACK_METHODS, 'fs.');
   wrapAll(state, childProcess, CHILD_PROCESS_METHODS, 'child_process.');
 
+  process.on('worker', () => {
+    state.threads += 1;
+  });
   process.once('exit', () => {
     writeDump(state, captured);
   });

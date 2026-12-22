@@ -1,8 +1,8 @@
 /**
- * The two doubles a `ParseDispatcher` policy test needs, and nothing more.
+ * The doubles a `ParseDispatcher` policy test needs, and nothing more.
  *
  * Both suites that drive activation directly — the environment surface and the
- * byte sizing — need a cache whose outcomes they control and a pool the
+ * sizing — need a cache whose outcomes they control and a pool the
  * dispatcher can merely hold. Neither wants a REAL one: a real `ParseCache`
  * cannot be given a miss count without doing real parses, which would make an
  * activation test depend on the parser rather than on the policy, and a real
@@ -10,13 +10,14 @@
  *
  * Distinct from `parse-pool-fixture.ts`, deliberately. That file's `fakePool`
  * runs the real parsers and records how the loop drove it, because the suites it
- * serves assert on derived rows and on fan-out. Nothing here is ever dispatched
- * to; {@link inertPool} exists only so `considerActivation` has something to
- * assign.
+ * serves assert on derived rows and on fan-out. Nothing here runs a parser:
+ * {@link sizingPool} answers with nothing, and {@link inertPool} refuses.
  */
 
+import type { ParsableContent } from '../src/content-key.js';
 import type { ParseResult } from '../src/link-parser.js';
 import type { ParseCache } from '../src/parse-cache.js';
+import type { ParsableRemainder } from '../src/parse-pool-width.js';
 import type { ParsePool } from '../src/parse-pool.js';
 
 /**
@@ -76,6 +77,55 @@ export function mutableCache(): {
       stats.misses = misses;
     },
   };
+}
+
+/**
+ * A cache every lookup misses, counting each: a parse through it reaches the pool.
+ *
+ * @returns The double, the setter that overrides its counts, and the keys written to it
+ */
+export function missingCache(): ReturnType<typeof mutableCache> & { written: string[] } {
+  const { cache, accrue } = mutableCache();
+  const written: string[] = [];
+  Object.assign(cache, {
+    get: (): Promise<null> => {
+      accrue({ hits: cache.stats.hits, misses: cache.stats.misses + 1 });
+      return Promise.resolve(null);
+    },
+    set: (keyed: ParsableContent): Promise<void> => {
+      written.push(keyed.key);
+      return Promise.resolve();
+    },
+  });
+  return { cache, accrue, written };
+}
+
+/** A {@link sizingPool} and the questions it was asked. */
+export interface SizingPool {
+  pool: ParsePool;
+  /** The documents left, and the width reached, each time a width was asked for, in order. */
+  asked: { remaining: ParsableRemainder; width: number }[];
+}
+
+/**
+ * A pool that answers every parse with nothing, and every sizing question with a stated width.
+ *
+ * @param size - The pool's bound
+ * @param affords - The width it says the documents left pay for
+ * @returns The pool, and what it was asked
+ */
+export function sizingPool(size: number, affords: () => number): SizingPool {
+  const asked: SizingPool['asked'] = [];
+  const pool = {
+    size,
+    parse: () => Promise.resolve(CANNED_PARSE),
+    affordableWidth: (remaining: ParsableRemainder, width: number): number => {
+      asked.push({ remaining, width });
+      return affords();
+    },
+    shutdown: () => Promise.resolve(),
+  } as unknown as ParsePool;
+  return { pool, asked };
 }
 
 /**

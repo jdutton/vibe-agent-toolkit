@@ -13,7 +13,7 @@
  */
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
-import { coordinateLines } from '../../harness/render.js';
+import { coordinateLines, quantityPerRepeat } from '../../harness/render.js';
 
 import type { PerfComparisonResult } from './compare.js';
 import type { GateDeclinedBy, PerfBody, PerfCommandStats, PerfStats } from './types.js';
@@ -85,7 +85,7 @@ function probeLines(row: PerfCommandStats): string[] {
   const cpu =
     row.cpuMs === null
       ? '    CPU: NOT MEASURED (no vat process wrote a record): unknown, not zero'
-      : `    CPU: ${spread(row.cpuMs)}, summed over ${String(row.processes[0]?.length ?? 0)} vat process(es); wall is never summed`;
+      : `    CPU: ${spread(row.cpuMs)}, summed over ${String(row.processes[0]?.length ?? 0)} vat process(es) with ${quantityPerRepeat(row.threadsPerRepeat, 'worker thread', 'worker threads')}; wall is never summed`;
   const surfaces = Object.entries(row.surfaces).map(([name, stats]) => `    surface ${name}: ${spread(stats)}`);
   let overlap = '    checks child: unknown (this build wrote no debug facts; that is not "did not overlap")';
   if (row.checksOverlapped === 1) overlap = '    checks child: overlapped';
@@ -187,5 +187,5 @@ export function renderPerfComparison(comparison: PerfComparisonResult): string {
   const warning = comparison.contaminated
     ? '\n⚠  At least one side was captured on a contaminated machine. Every delta below is suspect.'
     : '';
-  return [heading + warning, '', ...comparison.commands.map((diff) => verdictLine(diff))].join('\n');
+  return [heading + warning, '', ...comparison.commands.flatMap((diff) => (diff.caveat === null ? [verdictLine(diff)] : [verdictLine(diff), `      note: ${diff.caveat}.`]))].join('\n');
 }

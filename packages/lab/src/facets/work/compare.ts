@@ -37,7 +37,11 @@ import type { WorkCounterReading } from '../../harness/work-dump.js';
 import { comparedExactly, WORK_FACET, WorkBodySchema, type WorkCommandStats } from './types.js';
 
 /** This facet's body contract, as the shared comparison gates need it. */
-const WORK_CONTRACT = { facet: WORK_FACET, schema: WorkBodySchema } as const;
+const WORK_CONTRACT = {
+  facet: WORK_FACET,
+  schema: WorkBodySchema,
+  threads: { notCounted: 'the work vat does is the same at any number of threads, and its counters count that' },
+} as const;
 
 /** What happened to one counter between two reports. */
 export interface WorkCounterMovement {

@@ -93,6 +93,8 @@ export interface IoDumpRow {
 export interface IoDump {
   readonly pid: number;
   readonly rows: readonly IoDumpRow[];
+  /** Worker threads the dumping thread started. */
+  readonly threads: number;
   /**
    * Windows this process opened, present only when the run requested a window
    * (`VAT_LAB_IO_WINDOW`). Absent means every call was counted.
@@ -126,6 +128,7 @@ export const IoDumpSchema = z
   .object({
     pid: z.number().int().nonnegative(),
     rows: z.array(IoDumpRowSchema),
+    threads: z.number().int().nonnegative(),
     windows: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -152,6 +155,8 @@ export interface MergedDumps {
    * `fs.` site at all (`measuredLauncherOnly` in `render.ts`).
    */
   readonly processes: number;
+  /** Worker threads started, over every process. */
+  readonly threads: number;
   /** Total loader-class calls, kept in aggregate and never dropped. */
   readonly loaderCalls: number;
   /** Total user-class calls — the sum over {@link MergedDumps.sites}. */
@@ -355,9 +360,11 @@ export function mergeDumps(dumps: readonly IoDump[], roots: SiteRoots): MergedDu
   const byKey = new Map<string, Bucket>();
   const pids = new Set<number>();
   let windows: number | null = null;
+  let threads = 0;
 
   for (const dump of dumps) {
     pids.add(dump.pid);
+    threads += dump.threads;
     if (dump.windows !== undefined) windows = (windows ?? 0) + dump.windows;
     for (const row of dump.rows) {
       accumulate(byKey, row, row.cls === 'loader' ? '' : normalizeSite(row.site, roots));
@@ -386,7 +393,7 @@ export function mergeDumps(dumps: readonly IoDump[], roots: SiteRoots): MergedDu
   }
 
   sites.sort(compareSites);
-  return { processes: pids.size, loaderCalls, userCalls, sites, buckets, windows };
+  return { processes: pids.size, threads, loaderCalls, userCalls, sites, buckets, windows };
 }
 
 /**
@@ -452,6 +459,10 @@ export async function readDumps(directory: string, roots: SiteRoots): Promise<Me
  * `distinctArgs` and `argsCapped` are deliberately not compared: they describe a
  * site rather than the calls, and a capped site can report a different bound run
  * to run without the work having changed.
+ *
+ * Two repeats of one command can differ with nothing about the subject changed: vat widens its parse
+ * pool by how long that run's parses took, and each worker thread loads its own modules. A thread
+ * that is terminated can also leave no dump.
  *
  * Pure, so a capture can call it per repeat without touching the disk again.
  *

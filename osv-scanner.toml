@@ -140,6 +140,9 @@
 # through markdown-link-check) and its parse5 adapters declare `^7`, so parse5
 # 8.1.1 is pinned in `overrides`. parse5 8 is ESM-only; cheerio's CommonJS build
 # loads it through require(esm), unflagged on every Node `engines` admits.
+#
+# Reconciled 2026-12-22: six domutils advisories, fixed only in 4.1.0. Rule 1 was
+# tried and fails, so all six are listed below, the first since zod's.
 # ---------------------------------------------------------------------------
 
 # --- zod 3 (GHSA-mrhx-c7xc-m3w5) ---------------------------------------------
@@ -161,3 +164,57 @@
 id = "GHSA-mrhx-c7xc-m3w5"
 ignoreUntil = 2026-12-31
 reason = "Only zod@3.25.76 remains affected (nested zod 4 copies resolve to a patched 4.x). VAT's workspaces declare zod ^3.25; the only fix is zod 4.6.6, a Breaking migration scheduled as its own PR after the next feature PR. Exposure: a CLI validating the operator's own config and files, no remote input."
+
+# --- domutils 3 (six advisories published 2026-12-22, fixed only in 4.1.0) ------
+# Scope: domutils@3.2.2 ONLY, reached only through markdown-link-check ->
+# markdown-link-extractor -> html-link-extractor -> cheerio 1.2.0 (with its
+# cheerio-select 2.1.0, css-select 5.2.2 and htmlparser2 10.1.0).
+# Why it cannot be fixed now: there is no fixed 3.x. All four declare domutils ^3, each
+# is the newest release its parent takes, and css-select 6 still declares ^3. An
+# `overrides` pin to 4.1.2 installs, and cheerio loads, but every selector then throws
+# `adapter.isTag is not a function`: domutils 4 no longer exports `isTag`, which
+# cheerio-select and css-select call. Tried on Node 22.16.0 and 26.7.0, through both the
+# ESM and the CommonJS builds; the GHSA-42h4-gpjh-8xhf text says the same of cheerio.
+# So DO NOT pin domutils 4 here: it breaks every external link check.
+# Exposure: only `vat resources validate --check-external-urls` (off by default) and
+# callers of ExternalLinkValidator. VAT hands the library `[link](${url})`, one URL at a
+# time, taken from the operator's own files, with no angle brackets round the URL; no
+# fetched page is parsed. A URL holding a `)` or a space ends the link there, and any tags
+# after it are parsed as HTML. So a crafted link DOES reach the slow case of find(): 20,000
+# nested tags (60 KB) take about 2 s and 100,000 (300 KB) about 45 s, all of it in find().
+# removeSubsets() is reached too, but only ever with one root. A hostile link in a checked
+# file can slow that run; it cannot change an answer or reach data. getFeed() is called only
+# by htmlparser2's parseFeed(), which nothing installed here calls.
+# An adopter installing @vibe-agent-toolkit/resources resolves the same domutils 3.2.2,
+# with the same exposure.
+# BLOCKER TO RE-CHECK (rule 4): a cheerio release that takes domutils 4.1 or later, or
+# a domutils 3.x backport. Then delete the six entries and their rows.
+[[IgnoredVulns]]
+id = "GHSA-42h4-gpjh-8xhf"
+ignoreUntil = 2027-01-31
+reason = "No fixed domutils 3.x, and cheerio 1.2.0 (its newest, through markdown-link-check) throws on domutils 4. Exposure: slow removeSubsets() on many roots; the link extractor passes it one root, from one URL in the operator's own files, only under --check-external-urls."
+
+[[IgnoredVulns]]
+id = "GHSA-5pwf-qwq7-cwxj"
+ignoreUntil = 2027-01-31
+reason = "No fixed domutils 3.x, and cheerio 1.2.0 (its newest, through markdown-link-check) throws on domutils 4. Exposure: a stack overflow in findOne(), existsOne() and getElementById(), none of which the link extractor's plain tag selectors reach."
+
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr"
+ignoreUntil = 2027-01-31
+reason = "No fixed domutils 3.x, and cheerio 1.2.0 (its newest, through markdown-link-check) throws on domutils 4. Exposure: memory exhaustion in getFeed(), also through htmlparser2's parseFeed(), neither of which the link extractor, cheerio or VAT calls: no feed is read."
+
+[[IgnoredVulns]]
+id = "GHSA-f3vc-4w2g-4762"
+ignoreUntil = 2027-01-31
+reason = "No fixed domutils 3.x, and cheerio 1.2.0 (its newest, through markdown-link-check) throws on domutils 4. Exposure: a stack overflow in getText(), textContent() and innerText(), none of which the link extractor reaches: it reads attributes only."
+
+[[IgnoredVulns]]
+id = "GHSA-pvqx-4ghw-x6gp"
+ignoreUntil = 2027-01-31
+reason = "No fixed domutils 3.x, and cheerio 1.2.0 (its newest, through markdown-link-check) throws on domutils 4. Exposure: slow compareDocumentPosition() and uniqueSort(), neither of which the link extractor's single-tag selectors reach."
+
+[[IgnoredVulns]]
+id = "GHSA-qx47-vpjg-465w"
+ignoreUntil = 2027-01-31
+reason = "No fixed domutils 3.x, and cheerio 1.2.0 (its newest, through markdown-link-check) throws on domutils 4. Exposure: find() is reached, so a link in the operator's own files written to carry very deep markup can slow a --check-external-urls run; it cannot change an answer."

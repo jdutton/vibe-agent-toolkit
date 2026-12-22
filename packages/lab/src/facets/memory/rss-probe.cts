@@ -22,7 +22,9 @@
  * - **Worker threads: included.** `maxRSS` is a high-water mark for the whole
  *   process, and workers share it. Measured: a 400 MB buffer allocated in a
  *   worker raises the main thread's `maxRSS` by ~400 MB. So a parse pool's
- *   per-worker heaps are in the number, as they must be.
+ *   per-worker heaps are in the number, as they must be. How many threads the
+ *   process started is written beside it: vat chooses that from how long the
+ *   run's own parses took, so it can differ from one repeat to the next.
  * - **Child processes: NOT included in a process's own figure,** and that is
  *   why this is a preload rather than a reading taken by the lab around
  *   `spawnSync`. vat's launcher starts a second node process to do the work; a
@@ -85,9 +87,13 @@ function peakRssKb(): number {
 
 const configuredLogDir = process.env[LOG_DIR_ENV];
 if (workerThreads.isMainThread && typeof configuredLogDir === 'string' && configuredLogDir !== '') {
+  let threads = 0;
+  process.on('worker', () => {
+    threads += 1;
+  });
   process.once('exit', () => {
     if (!vatProcess.isVatMainScript(PROBE_NAME, process.argv[1])) return;
-    vatProcess.writeProbeRecord(PROBE_NAME, configuredLogDir, 'rss', () => ({ pid: process.pid, maxRssKb: peakRssKb() }));
+    vatProcess.writeProbeRecord(PROBE_NAME, configuredLogDir, 'rss', () => ({ pid: process.pid, maxRssKb: peakRssKb(), threads }));
   });
 }
 

@@ -60,6 +60,8 @@ export function surfaceWalls(record: PerfProcessDump): SurfaceWall[] {
 interface FoldedProcesses {
   readonly cpuMs: PerfStats | null;
   readonly surfaces: Record<string, PerfStats>;
+  /** Worker threads each repeat's processes started, added up; empty when no process wrote a record. */
+  readonly threadsPerRepeat: number[];
 }
 
 /**
@@ -98,7 +100,7 @@ export function foldProcessRepeats(recordsPerRepeat: readonly (readonly PerfProc
       'samples of one thing'
     );
   }
-  if (counts[0] === undefined || counts[0] === 0) return { cpuMs: null, surfaces: {} };
+  if (counts[0] === undefined || counts[0] === 0) return { cpuMs: null, surfaces: {}, threadsPerRepeat: [] };
 
   const wallsPerRepeat: SurfaceWall[][] = [];
   for (const [index, records] of recordsPerRepeat.entries()) {
@@ -115,7 +117,11 @@ export function foldProcessRepeats(recordsPerRepeat: readonly (readonly PerfProc
   for (const [position, first] of (wallsPerRepeat[0] ?? []).entries()) {
     surfaces[first.name] = summarize(wallsPerRepeat.map((walls) => walls[position]?.wallMs ?? 0));
   }
-  return { cpuMs: summarize(recordsPerRepeat.map((records) => totalCpuMs(records))), surfaces };
+  return {
+    cpuMs: summarize(recordsPerRepeat.map((records) => totalCpuMs(records))),
+    surfaces,
+    threadsPerRepeat: recordsPerRepeat.map((records) => records.reduce((sum, record) => sum + record.threads, 0)),
+  };
 }
 
 /** The mode a command's repeats reported. */

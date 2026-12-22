@@ -229,3 +229,19 @@ describe('comparePerf — the exit-code check does not displace its neighbours',
     expect(reasonOf(verdict)).not.toContain('exit codes differ');
   });
 });
+
+describe('comparePerf, the worker threads each repeat ran', () => {
+  it.each([
+    { what: 'between the sides', before: [1, 1, 1], after: [4, 4, 4] },
+    { what: "within one side's repeats", before: [1, 1, 1], after: [1, 4, 1] },
+  ])('qualifies a CHANGED verdict when the counts differ $what', ({ before, after }) => {
+    const result = comparePerf(
+      perfReport(perfRow({ threadsPerRepeat: before })),
+      perfReport(perfRow({ threadsPerRepeat: after, medianMs: 500, samplesMs: [490, 500, 510] })),
+    );
+    if (!result.ok) throw new Error(result.refusal);
+
+    expect(result.commands[0]?.verdict.kind).toBe('changed');
+    expect(result.commands[0]?.caveat).toContain('VAT_PARSE_POOL_SIZE=1');
+  });
+});

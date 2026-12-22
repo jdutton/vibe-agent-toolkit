@@ -508,6 +508,20 @@ describe('compareIo — nothing to measure', () => {
     expect(verdict.kind === 'unmeasurable' ? verdict.reason : '').toContain('cache mode');
   });
 
+  it('refuses a delta when the two sides started different numbers of worker threads, naming both', () => {
+    const verdict = verdictFor(ioCommand({ threadsPerRepeat: [1, 1] }), ioCommand({ threadsPerRepeat: [4, 4] }));
+
+    expect(verdict.kind).toBe('unwarranted');
+    expect(verdict.kind === 'unwarranted' ? verdict.reason : '').toMatch(/worker threads \(baseline 1, compared side 4\).*VAT_PARSE_POOL_SIZE=1/);
+  });
+
+  it("refuses a delta when one side's repeats started different numbers of worker threads", () => {
+    const verdict = verdictFor(ioCommand(), ioCommand({ threadsPerRepeat: [4, 1], stable: false }));
+
+    expect(verdict.kind).toBe('unwarranted');
+    expect(verdict.kind === 'unwarranted' ? verdict.reason : '').toMatch(/worker threads \(baseline 1, compared side 4\/1\)/);
+  });
+
   it('ranks unmeasurable above unwarranted — no measurement outranks no warrant', () => {
     const before = ioCommand({ stable: false, failed: true, failure: 'exited 2' });
 

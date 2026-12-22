@@ -239,7 +239,8 @@ describe('the perf probe, what it must not do', () => {
     const result = spawnSync(NODE_EXECUTABLE, [script], { env: probeEnv(dir, true, safePath.join(dir, 'unused')) });
     expect(result.status, result.stderr.toString()).toBe(0);
 
-    expect(dumpsIn(dir)).toHaveLength(1);
+    // The thread is counted in its process's record.
+    expect(dumpsIn(dir).map((dump) => dump.threads)).toEqual([1]);
   });
 
   itKeepsTheProbeContract(PROBE_DIST, LOG_DIR_ENV);

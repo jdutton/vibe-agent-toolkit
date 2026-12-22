@@ -7,7 +7,8 @@
  * reasons, in the same order, as `perf` — and otherwise the MEDIAN peaks are
  * subtracted and judged by {@link magnitudeDelta}, with a floor no smaller than
  * the two arms' combined spread, and a change in how many vat processes ran is a
- * change in its own right; one side out of heap against a measured other is
+ * change in its own right (worker threads are carried, not judged: vat picks their number from how
+ * long the run's parses took); one side out of heap against a measured other is
  * CHANGED with no peak. Two reports from different hosts are refused.
  */
 
@@ -46,9 +47,20 @@ interface ProcessCounts {
   readonly after: number;
 }
 
+/** The worker threads each side's repeats started: one count per repeat, since a row's repeats may differ. */
+interface ThreadCounts {
+  readonly before: readonly number[];
+  readonly after: readonly number[];
+}
+
 /** What happened to one command present on both sides. */
 export type MemoryCommandVerdict =
-  | { readonly kind: 'changed' | 'unchanged'; readonly peak: MagnitudeDelta; readonly processes: ProcessCounts }
+  | {
+      readonly kind: 'changed' | 'unchanged';
+      readonly peak: MagnitudeDelta;
+      readonly processes: ProcessCounts;
+      readonly threads: ThreadCounts;
+    }
   /** One side ran out of heap; `measuredKb` is the other side's median peak. */
   | { readonly kind: 'changed'; readonly outOfHeap: 'before' | 'after'; readonly measuredKb: number }
   | { readonly kind: 'unmeasurable'; readonly reason: string };
@@ -66,6 +78,7 @@ export type CompareMemoryOptions = DecideComparisonOptions;
 const MEMORY_CONTRACT = {
   facet: MEMORY_FACET,
   schema: MemoryBodySchema,
+  threads: { perRepeat: (row: MemoryCommandStats) => row.threadsPerRepeat },
 } as const;
 
 /**
@@ -130,7 +143,8 @@ function verdictFor(before: MemoryCommandStats, after: MemoryCommandStats): Memo
   const peak = magnitudeDelta(before.medianKb, after.medianKb, MIN_RELATIVE, floorKb);
   const processes = { before: before.processesPerRepeat[0] ?? 0, after: after.processesPerRepeat[0] ?? 0 };
   const changed = peak.significant || processes.before !== processes.after;
-  return { kind: changed ? 'changed' : 'unchanged', peak, processes };
+  const threads = { before: before.threadsPerRepeat, after: after.threadsPerRepeat };
+  return { kind: changed ? 'changed' : 'unchanged', peak, processes, threads };
 }
 
 /**

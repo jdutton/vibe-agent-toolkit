@@ -17,7 +17,7 @@ import type { PerfProcessDump, ValidateDebugFacts } from '../src/facets/perf/typ
  * @returns A complete record
  */
 function record(over: Partial<PerfProcessDump> = {}): PerfProcessDump {
-  return { pid: 10, ppid: 1, startMs: 1000, endMs: 2000, userCpuUs: 0, systemCpuUs: 0, banners: [], ...over };
+  return { pid: 10, ppid: 1, startMs: 1000, endMs: 2000, userCpuUs: 0, systemCpuUs: 0, threads: 0, banners: [], ...over };
 }
 
 /**
@@ -94,7 +94,7 @@ describe('foldProcessRepeats', () => {
   });
 
   it('says no CPU was measured, not zero, when no repeat has a vat process record', () => {
-    expect(foldProcessRepeats([[], []])).toEqual({ cpuMs: null, surfaces: {} });
+    expect(foldProcessRepeats([[], []])).toEqual({ cpuMs: null, surfaces: {}, threadsPerRepeat: [] });
   });
 
   it('refuses repeats that ran a different number of vat processes', () => {
@@ -141,5 +141,13 @@ describe('foldDebugFacts', () => {
     const b = facts({ checksOverlapped: 0, gateDeclinedBy: { condition: 'cores' } });
 
     expect(foldDebugFacts([a, b])).toContain('disagree');
+  });
+});
+
+describe('foldProcessRepeats, worker threads', () => {
+  it("adds each repeat's processes' threads, one count per repeat", () => {
+    const folded = foldProcessRepeats([[record({ threads: 1 }), record({ pid: 11, threads: 3 })], [record({ threads: 1 }), record({ pid: 11 })]]);
+
+    expect(folded).toMatchObject({ threadsPerRepeat: [4, 1] });
   });
 });
