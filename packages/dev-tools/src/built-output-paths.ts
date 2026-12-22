@@ -22,7 +22,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { safePath, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlashAnyPlatform, appendAll, VatError } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 
 /** Where an evaluated path starts. */
@@ -191,7 +191,16 @@ function isNamed(member: ts.ObjectLiteralElementLike, name: string): boolean {
   return member.name !== undefined && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && member.name.text === name;
 }
 
-/** One module: its syntax tree, its checker, and the bindings it imports and exports. */
+/** What a file imports and exports, as names. */
+interface FileBindings {
+  readonly imports: ReadonlyMap<string, ImportBinding>;
+  readonly reexports: ReadonlyMap<string, ImportBinding>;
+  readonly starReexports: readonly string[];
+  /** The export names {@link Module.exportedDeclaration} finds a declaration for. */
+  readonly declared: ReadonlySet<string>;
+}
+
+/** One module: its syntax tree, and the bindings it imports and exports. */
 export class Module {
   readonly imports = new Map<string, ImportBinding>();
   /** Exported name → local name, for `export { a as b }`. */
@@ -201,14 +210,17 @@ export class Module {
   /** The specifiers of `export * from '…'`. */
   readonly starReexports: string[] = [];
   /** `export default <expression>` or `export default function …`. */
-  readonly defaultExport: ts.Node | undefined;
+  private readonly defaultExport: ts.Node | undefined;
   readonly dir: string;
+  /** Getting it binds the program's files, which is what gives every node its parent. */
+  readonly checker: ts.TypeChecker;
 
   constructor(
     readonly file: ts.SourceFile,
     readonly rel: string,
-    readonly checker: ts.TypeChecker,
+    private readonly program: ts.Program,
   ) {
+    this.checker = program.getTypeChecker();
     // A root-level file (a vitest setup file) sits in the repo root itself.
     this.dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     let defaultExport: ts.Node | undefined;
@@ -248,8 +260,13 @@ export class Module {
     }
   }
 
+  /** Why the file does not parse; empty when it does. */
+  get syntaxErrors(): readonly ts.DiagnosticWithLocation[] {
+    return this.program.getSyntacticDiagnostics(this.file);
+  }
+
   /** The top-level declaration of `name`: a function, or a variable's declaration. */
-  topLevel(name: string): ts.FunctionDeclaration | ts.VariableDeclaration | undefined {
+  private topLevel(name: string): ts.FunctionDeclaration | ts.VariableDeclaration | undefined {
     for (const statement of this.file.statements) {
       if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement;
       if (ts.isVariableStatement(statement)) {
@@ -268,6 +285,16 @@ export class Module {
     return value !== undefined && ts.isIdentifier(value) ? this.topLevel(value.text) : value;
   }
 
+  /** The bindings alone, holding no part of the syntax tree. */
+  bindings(): FileBindings {
+    const named = this.file.statements.flatMap((statement): string[] => {
+      const declarations = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
+      return declarations.flatMap((decl) => ((ts.isFunctionDeclaration(decl) || ts.isVariableDeclaration(decl)) && decl.name !== undefined && ts.isIdentifier(decl.name) ? [decl.name.text] : []));
+    });
+    const declared = new Set([...named, ...this.exported.keys(), 'default'].filter((name) => this.exportedDeclaration(name) !== undefined));
+    return { imports: this.imports, reexports: this.reexports, starReexports: this.starReexports, declared };
+  }
+
   /** `<file>:<line>` of a node. */
   siteOf(node: ts.Node): string {
     const { line } = this.file.getLineAndCharacterOfPosition(node.getStart(this.file));
@@ -275,9 +302,163 @@ export class Module {
   }
 }
 
-/** A program over files parsed for syntax and names only: no lib, no module resolution. */
-export function nameOnlyProgram(paths: readonly string[]): ts.Program {
-  return ts.createProgram({ rootNames: paths, options: { noResolve: true, noLib: true, allowJs: true, types: [], noEmit: true } });
+/** A file's syntax tree. Its JSDoc is left unread: no rule here asks for it, and parsing it costs time. */
+function parseSource(name: string, text: string, setParents: boolean): ts.SourceFile {
+  return ts.createSourceFile(name, text, { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone }, setParents);
+}
+
+/**
+ * A program over files parsed for syntax and names only: no lib, no module resolution. Its host knows
+ * those files and nothing else, so the compiler looks for no `package.json` or real path around them.
+ */
+function nameOnlyProgram(paths: readonly string[]): ts.Program {
+  const options: ts.CompilerOptions = { noResolve: true, noLib: true, allowJs: true, types: [], noEmit: true };
+  const known = new Set(paths);
+  const host: ts.CompilerHost = {
+    getSourceFile: (name) => {
+      const text = known.has(name) ? ts.sys.readFile(name) : undefined;
+      return text === undefined ? undefined : parseSource(name, text, false);
+    },
+    fileExists: (name) => known.has(name),
+    readFile: () => undefined,
+    writeFile: () => undefined,
+    getDefaultLibFileName: () => '',
+    getCurrentDirectory: () => '',
+    getCanonicalFileName: (name) => name,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => '\n',
+  };
+  return ts.createProgram({ rootNames: paths, options, host });
+}
+
+/** The relative specifier's module among `known` files, seen from the file `from`. */
+function resolveAmong(known: ReadonlySet<string>, from: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('.')) return undefined;
+  const target = safePath.join(from.slice(0, from.lastIndexOf('/')), specifier);
+  const stem = target.replace(/\.[cm]?jsx?$/, '');
+  const candidates = [target, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`, `${target}.ts`, `${target}/index.ts`];
+  return candidates.find((candidate) => known.has(candidate));
+}
+
+/** `<object>.<name>(…)`: the name called, or `undefined` for any other node. */
+function calledProperty(node: ts.Node): string | undefined {
+  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined;
+}
+
+/** A scanned module that imports an export, and the local names it imports it by. */
+interface Importer {
+  readonly rel: string;
+  readonly locals: Set<string>;
+}
+
+/** A question across files, asked before every scanned file has been added: its asker is to be judged again after that. */
+export class IndexIncompleteError extends VatError {
+  constructor(message: string) {
+    super('SCAN_INDEX_INCOMPLETE', message);
+  }
+}
+
+/**
+ * Which file names what: enough to load, for a question across files, only the modules that can answer
+ * it. It holds names, never a node, so no module's syntax tree outlives its reading.
+ */
+export class ScanIndex {
+  private readonly bindings = new Map<string, FileBindings>();
+  private readonly added = new Set<string>();
+  private readonly callers = new Map<string, string[]>();
+  private importerIndex: Map<string, Importer[]> | undefined;
+
+  /**
+   * @param known - Every repo-relative file a relative specifier may name
+   * @param scanned - The ones that are scanned
+   */
+  constructor(
+    readonly known: ReadonlySet<string>,
+    private readonly scanned: ReadonlySet<string>,
+  ) {}
+
+  /** Add one scanned file's names. Answers across files keep the order the files are added in. */
+  add(module: Module): void {
+    const called = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      const name = calledProperty(node);
+      if (name !== undefined) called.add(name);
+      ts.forEachChild(node, visit);
+    };
+    visit(module.file);
+    for (const name of called) appendTo(this.callers, name, module.rel);
+    this.bindingsOf(module.rel, () => module);
+    this.added.add(module.rel);
+  }
+
+  /** Whether a repo-relative file is a scanned one. */
+  has(rel: string): boolean {
+    return this.scanned.has(rel);
+  }
+
+  /** A file's bindings, read from its module the first time only. */
+  bindingsOf(rel: string, read: () => Module): FileBindings {
+    const known = this.bindings.get(rel);
+    if (known !== undefined) return known;
+    const found = read().bindings();
+    this.bindings.set(rel, found);
+    return found;
+  }
+
+  /**
+   * The scanned modules with a `<object>.<name>(…)` call.
+   *
+   * @throws IndexIncompleteError before every scanned file is added
+   */
+  callersOf(name: string): readonly string[] {
+    this.requireComplete();
+    return this.callers.get(name) ?? [];
+  }
+
+  /**
+   * The scanned modules that import the export `name` of `rel`, through `export { … } from` re-exports.
+   *
+   * @throws IndexIncompleteError before every scanned file is added
+   */
+  importersOf(rel: string, name: string): readonly Importer[] {
+    this.requireComplete();
+    this.importerIndex ??= this.indexImporters();
+    return this.importerIndex.get(`${rel}#${name}`) ?? [];
+  }
+
+  private requireComplete(): void {
+    if (this.added.size < this.scanned.size) throw new IndexIncompleteError(`${this.added.size.toString()} of ${this.scanned.size.toString()} scanned files are indexed`);
+  }
+
+  private indexImporters(): Map<string, Importer[]> {
+    const index = new Map<string, Importer[]>();
+    for (const rel of this.added) {
+      const imports = this.bindings.get(rel)?.imports ?? [];
+      const byOrigin = new Map<string, Set<string>>();
+      for (const [local, binding] of imports) {
+        const origin = this.origin(rel, binding);
+        byOrigin.set(origin, (byOrigin.get(origin) ?? new Set()).add(local));
+      }
+      for (const [origin, locals] of byOrigin) appendTo(index, origin, { rel, locals });
+    }
+    return index;
+  }
+
+  /** `<module>#<export>` where an imported binding is declared, through `export { … } from` re-exports. */
+  private origin(from: string, binding: ImportBinding): string {
+    let at = from;
+    let current = binding;
+    for (const seen = new Set<string>(); ; ) {
+      const target = resolveAmong(this.known, at, current.specifier);
+      const key = `${target ?? '?'}#${current.name}`;
+      // Only a scanned module's functions are followed, so only scanned barrels are followed through.
+      const reexport = target === undefined || seen.has(key) || !this.scanned.has(target) ? undefined : this.bindings.get(target)?.reexports.get(current.name);
+      if (target === undefined || reexport === undefined) return key;
+      seen.add(key);
+      at = target;
+      current = reexport;
+    }
+  }
 }
 
 /** Parameters bound to the arguments of the calls being evaluated. */
@@ -378,12 +559,23 @@ function declaredValue(decl: ts.Node): ts.Expression | undefined {
   return ts.isExpression(decl) ? decl : undefined;
 }
 
-/** Where an import leads: a declaration in a known module (`decl` undefined for the whole module), or a bare specifier's export. */
-type Followed = { readonly module: Module; readonly decl: ts.Node | undefined } | ImportBinding;
+/** Where an import leads: an export a known file declares (`*` for the whole module), or a bare specifier's export. */
+type Followed = { readonly rel: string; readonly name: string } | ImportBinding;
 
-/** Reads modules lazily and evaluates expressions in them. */
+/** What one walk of a module's tree finds by name, in the order it meets them. */
+interface ModuleNames {
+  readonly identifiers: ReadonlyMap<string, readonly ts.Identifier[]>;
+  /** The `<object>.<name>(…)` calls. */
+  readonly propertyCalls: ReadonlyMap<string, readonly ts.CallExpression[]>;
+}
+
+/**
+ * Reads modules lazily and evaluates expressions in them. It holds every module it has read, and a value
+ * for each expression, until it is dropped: a caller with many files to judge replaces it as it grows
+ * ({@link sourceLoaded}), and a fresh one gives the same answers.
+ */
 export class PathEvaluator {
-  private readonly modules = new Map<string, Module | undefined>();
+  private readonly modules = new Map<string, Module>();
   private readonly active = new Set<ts.Node>();
   private readonly memo = new Map<ts.Node, Values>();
   private readonly literalMemo = new Map<ts.Node, Array<FoundLiteral | Opaque>>();
@@ -394,35 +586,49 @@ export class PathEvaluator {
   private readonly nodeIds = new Map<ts.Node, number>();
   /** Per literal and member name, the calls on it; `undefined` while they are being enumerated. */
   private readonly memberCallMemo = new Map<ts.ObjectLiteralExpression, Map<string, CallSite[] | undefined>>();
-  /** Each module's identifiers by text: one walk per module, not one per reference lookup. */
-  private readonly identifierIndex = new Map<Module, Map<string, ts.Identifier[]>>();
+  /** One walk per module, not one per reference lookup. */
+  private readonly nameIndex = new Map<Module, ModuleNames>();
   /** The arguments of the calls being evaluated, by parameter: a call's returns are read with its own arguments. */
   private bound: Bound = new Map();
-  private importIndex: Map<string, Reference[]> | undefined;
-  private propertyCallIndex: Map<string, CallSite[]> | undefined;
   /** Whether a cycle was cut short under the evaluation in progress: its value is partial, so it is not kept. */
   private cut = false;
   private callsEvaluated = 0;
+  private charactersLoaded = 0;
 
   /**
    * @param repoRoot - Absolute repository root
-   * @param known - Every repo-relative file a relative specifier may name
    * @param packages - Workspace package name → its directory under `packages/`
-   * @param scanned - The scanned modules, already parsed in one program
+   * @param scanned - The names in the files, and which are scanned
    */
   constructor(
     private readonly repoRoot: string,
-    private readonly known: ReadonlySet<string>,
     private readonly packages: ReadonlyMap<string, string>,
-    private readonly scanned: ReadonlyMap<string, Module>,
+    private readonly scanned: ScanIndex,
   ) {}
 
-  /** The module of a repo-relative file, parsing one outside the scanned set on first use. */
+  /** The module of a repo-relative file, parsed on first use; `undefined` for a file that is not known. */
   moduleOf(rel: string): Module | undefined {
-    const found = this.scanned.get(rel);
-    if (found !== undefined) return found;
-    if (!this.modules.has(rel)) this.modules.set(rel, this.known.has(rel) ? this.parseAlone(rel) : undefined);
-    return this.modules.get(rel);
+    return this.modulesOf([rel])[0];
+  }
+
+  /**
+   * The modules of the known files among `rels`, in that order. The ones not held are parsed together:
+   * a program and its checker cost more memory than a small file's syntax tree, so many share one.
+   */
+  modulesOf(rels: readonly string[]): Module[] {
+    const missing = rels.filter((rel) => this.scanned.known.has(rel) && !this.modules.has(rel));
+    if (missing.length > 0) {
+      for (const module of this.parse(missing)) {
+        this.modules.set(module.rel, module);
+        this.charactersLoaded += module.file.text.length;
+      }
+    }
+    return rels.flatMap((rel) => this.modules.get(rel) ?? []);
+  }
+
+  /** The characters of source text this evaluator holds parsed: what its memory grows with. */
+  get sourceLoaded(): number {
+    return this.charactersLoaded;
   }
 
   /** How many function calls were evaluated rather than read back from the memo: a measure of the work, not of time. */
@@ -430,20 +636,27 @@ export class PathEvaluator {
     return this.callsEvaluated;
   }
 
-  private parseAlone(rel: string): Module | undefined {
-    const path = safePath.join(this.repoRoot, rel);
-    const program = nameOnlyProgram([path]);
-    const file = program.getSourceFile(path) ?? ts.createSourceFile(rel, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
-    return new Module(file, rel, program.getTypeChecker());
+  /** @throws When the parser did not read a scanned file: the rule would otherwise pass it unchecked */
+  private parse(rels: readonly string[]): Module[] {
+    const program = nameOnlyProgram(rels.map((rel) => safePath.join(this.repoRoot, rel)));
+    return rels.map((rel) => {
+      const path = safePath.join(this.repoRoot, rel);
+      const parsed = program.getSourceFile(path);
+      if (parsed === undefined && this.scanned.has(rel)) throw new Error(`the parser did not read the scanned file ${rel}`);
+      return new Module(parsed ?? parseSource(rel, readFileSync(path, 'utf8'), true), rel, program);
+    });
+  }
+
+  /** A product file is parsed for its bindings and let go: its values are seldom asked for. */
+  private readForBindings(rel: string): Module {
+    const [module] = this.scanned.has(rel) ? this.modulesOf([rel]) : this.parse([rel]);
+    if (module === undefined) throw new Error(`${rel} is not a known file`);
+    return module;
   }
 
   /** The repo-relative module a relative specifier names, among known files. */
   resolveModule(from: string, specifier: string): string | undefined {
-    if (!specifier.startsWith('.')) return undefined;
-    const target = safePath.join(from.slice(0, from.lastIndexOf('/')), specifier);
-    const stem = target.replace(/\.[cm]?jsx?$/, '');
-    const candidates = [target, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`, `${target}.ts`, `${target}/index.ts`];
-    return candidates.find((candidate) => this.known.has(candidate));
+    return resolveAmong(this.scanned.known, from, specifier);
   }
 
   /** The pieces a module specifier names: file-relative, a workspace package's file, or nothing (a dependency). */
@@ -624,9 +837,9 @@ export class PathEvaluator {
   private bindingOrigin(module: Module, binding: ImportBinding): Binding | undefined {
     // The utils package's own tests import its sources by relative specifier.
     if (this.resolveModule(module.rel, binding.specifier)?.startsWith(UTILS_SOURCE) === true) return `utils#${binding.name}`;
-    const found = this.follow(module, binding);
+    const found = this.follow(module.rel, binding);
     if (found === undefined) return undefined;
-    if ('module' in found) return found.module.rel.startsWith(UTILS_SOURCE) ? `utils#${binding.name}` : undefined;
+    if ('rel' in found) return found.rel.startsWith(UTILS_SOURCE) ? `utils#${binding.name}` : undefined;
     return `${libraryOf(found.specifier)}#${found.name}`;
   }
 
@@ -636,20 +849,28 @@ export class PathEvaluator {
    * `export *` supplies comes from a relative module that has it, or else from
    * the one bare specifier that may.
    */
-  private follow(from: Module, binding: ImportBinding, hops = 0): Followed | undefined {
+  private follow(from: string, binding: ImportBinding, hops = 0): Followed | undefined {
     if (!binding.specifier.startsWith('.')) return binding;
-    const target = hops < MAX_REEXPORT_HOPS ? this.resolveModule(from.rel, binding.specifier) : undefined;
-    const module = target === undefined ? undefined : this.moduleOf(target);
-    if (module === undefined) return undefined;
-    if (binding.name === '*') return { module, decl: undefined };
-    const reexport = module.reexports.get(binding.name);
-    if (reexport !== undefined) return this.follow(module, reexport, hops + 1);
-    const decl = module.exportedDeclaration(binding.name);
-    if (decl !== undefined) return { module, decl };
-    const stars = module.starReexports.map((specifier) => ({ specifier, name: binding.name }));
-    const local = stars.filter(({ specifier }) => specifier.startsWith('.')).map((star) => this.follow(module, star, hops + 1));
+    const target = hops < MAX_REEXPORT_HOPS ? this.resolveModule(from, binding.specifier) : undefined;
+    if (target === undefined) return undefined;
+    if (binding.name === '*') return { rel: target, name: '*' };
+    const bindings = this.scanned.bindingsOf(target, () => this.readForBindings(target));
+    const reexport = bindings.reexports.get(binding.name);
+    if (reexport !== undefined) return this.follow(target, reexport, hops + 1);
+    if (bindings.declared.has(binding.name)) return { rel: target, name: binding.name };
+    const stars = bindings.starReexports.map((specifier) => ({ specifier, name: binding.name }));
+    const local = stars.filter(({ specifier }) => specifier.startsWith('.')).map((star) => this.follow(target, star, hops + 1));
     const bare = stars.filter(({ specifier }) => !specifier.startsWith('.'));
     return local.find((found) => found !== undefined) ?? (bare.length === 1 ? bare[0] : undefined);
+  }
+
+  /** The declaration an import leads to in a known file, with its module; `undefined` for a whole module or a bare specifier. */
+  private followedDeclaration(module: Module, binding: ImportBinding, wanted: (rel: string) => boolean = () => true): { module: Module; decl: ts.Node } | undefined {
+    const found = this.follow(module.rel, binding);
+    if (found === undefined || !('rel' in found) || !wanted(found.rel)) return undefined;
+    const from = this.moduleOf(found.rel);
+    const decl = from?.exportedDeclaration(found.name);
+    return from === undefined || decl === undefined ? undefined : { module: from, decl };
   }
 
   /**
@@ -761,15 +982,13 @@ export class PathEvaluator {
   }
 
   /**
-   * Where a name is declared in its own module, seen through a shorthand
-   * property. A declaration in another file of the program is a script global
-   * (a `process.env.X = …` in a setup file declares `process` there), so the
-   * name is a global this module never declares.
+   * Where a name is declared in its own module, seen through a shorthand property. A program merges its
+   * scripts' globals, so another file's declaration of the same name may come with it: never an answer
+   * here, whichever files share the program.
    */
   private declarationOf(module: Module, id: ts.Identifier): ts.Declaration | undefined {
     const symbol = ts.isShorthandPropertyAssignment(id.parent) ? module.checker.getShorthandAssignmentValueSymbol(id.parent) : module.checker.getSymbolAtLocation(id);
-    const decl = symbol?.declarations?.[0];
-    return decl?.getSourceFile() === module.file ? decl : undefined;
+    return symbol?.declarations?.find((decl) => decl.getSourceFile() === module.file);
   }
 
   private declared(module: Module, decl: ts.Declaration): Values {
@@ -849,8 +1068,8 @@ export class PathEvaluator {
 
   /** An imported binding's value, followed to its declaration among the known files. */
   private imported(module: Module, binding: ImportBinding): Values {
-    const found = this.follow(module, binding);
-    if (found === undefined || !('module' in found) || found.decl === undefined) return HOLE;
+    const found = this.followedDeclaration(module, binding);
+    if (found === undefined) return HOLE;
     const { module: from, decl } = found;
     if (ts.isVariableDeclaration(decl)) return this.guarded(decl, () => this.variable(from, decl));
     return ts.isExpression(decl) ? this.values(from, decl) : HOLE;
@@ -976,8 +1195,8 @@ export class PathEvaluator {
   /** An imported binding's literals, from the value its declaration holds; `undefined` for anything else. */
   private importedLiterals(module: Module, decl: ts.ImportSpecifier | ts.ImportClause): Array<FoundLiteral | Opaque> | undefined {
     const binding = importBindingOf(module, decl);
-    const found = binding === undefined ? undefined : this.follow(module, binding);
-    if (found === undefined || !('module' in found) || found.decl === undefined) return undefined;
+    const found = binding === undefined ? undefined : this.followedDeclaration(module, binding);
+    if (found === undefined) return undefined;
     const { module: from } = found;
     const value = declaredValue(found.decl);
     return value === undefined ? undefined : this.withBound(new Map(), () => this.objectLiterals(from, value));
@@ -1065,12 +1284,12 @@ export class PathEvaluator {
   }
 
   private importedFunction(module: Module, binding: ImportBinding): FoundFunction[] {
-    const found = this.follow(module, binding);
-    if (found === undefined || !('module' in found)) return [];
-    const { module: from, decl } = found;
-    const fn = decl !== undefined && ts.isVariableDeclaration(decl) ? decl.initializer : decl;
     // Product code's functions are not followed: a path the test never wrote is not the test's reach.
-    return isFunctionNode(fn) && this.scanned.has(from.rel) ? [{ module: from, fn, bound: new Map() }] : [];
+    const found = this.followedDeclaration(module, binding, (rel) => this.scanned.has(rel));
+    if (found === undefined) return [];
+    const { module: from, decl } = found;
+    const fn = ts.isVariableDeclaration(decl) ? decl.initializer : decl;
+    return isFunctionNode(fn) ? [{ module: from, fn, bound: new Map() }] : [];
   }
 
   /** The expressions a function returns: its concise body, or each `return` not inside a nested function. */
@@ -1205,8 +1424,10 @@ export class PathEvaluator {
       if (known === undefined) this.cut = true;
       return known;
     }
+    // Asked before the name is marked as being enumerated: an incomplete index throws here.
+    const calls = this.propertyCalls(name);
     byName.set(name, undefined);
-    const sites = (this.propertyCalls().get(name) ?? []).filter(({ module, call }) => this.mayCallOn(module, call, literal));
+    const sites = calls.filter(({ module, call }) => this.mayCallOn(module, call, literal));
     byName.set(name, sites);
     return sites;
   }
@@ -1259,83 +1480,55 @@ export class PathEvaluator {
     return sites;
   }
 
-  /** Every `<object>.<name>(…)` call in the scanned modules, by `name`. */
-  private propertyCalls(): Map<string, CallSite[]> {
-    if (this.propertyCallIndex !== undefined) return this.propertyCallIndex;
-    const index = new Map<string, CallSite[]>();
-    for (const module of this.scanned.values()) {
-      const visit = (node: ts.Node): void => {
-        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-          appendTo(index, node.expression.name.text, { module, call: node });
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(module.file);
-    }
-    this.propertyCallIndex = index;
-    return index;
+  /** Every `<object>.<name>(…)` call in the scanned modules. */
+  private propertyCalls(name: string): CallSite[] {
+    return this.modulesOf(this.scanned.callersOf(name)).flatMap((module) => (this.namesOf(module).propertyCalls.get(name) ?? []).map((call) => ({ module, call })));
   }
 
   /** References to a declaration's name in its own module, the declaration itself excluded. */
   private localReferences(module: Module, named: ts.Identifier): Reference[] {
     const symbol = module.checker.getSymbolAtLocation(named);
     if (symbol === undefined) return [];
-    return (this.identifiersOf(module).get(named.text) ?? [])
+    return (this.namesOf(module).identifiers.get(named.text) ?? [])
       .filter((node) => node !== named && !ts.isExportSpecifier(node.parent) && module.checker.getSymbolAtLocation(node) === symbol)
       .map((node) => ({ module, node }));
   }
 
-  /** A module's identifiers, by text. */
-  private identifiersOf(module: Module): Map<string, ts.Identifier[]> {
-    const known = this.identifierIndex.get(module);
+  /** A module's identifiers and property calls, by name. */
+  private namesOf(module: Module): ModuleNames {
+    const known = this.nameIndex.get(module);
     if (known !== undefined) return known;
-    const index = new Map<string, ts.Identifier[]>();
+    const identifiers = new Map<string, ts.Identifier[]>();
+    const propertyCalls = new Map<string, ts.CallExpression[]>();
     const visit = (node: ts.Node): void => {
-      if (ts.isIdentifier(node)) appendTo(index, node.text, node);
+      if (ts.isIdentifier(node)) appendTo(identifiers, node.text, node);
+      const called = calledProperty(node);
+      if (called !== undefined) appendTo(propertyCalls, called, node as ts.CallExpression);
       ts.forEachChild(node, visit);
     };
     visit(module.file);
-    this.identifierIndex.set(module, index);
-    return index;
+    const names = { identifiers, propertyCalls };
+    this.nameIndex.set(module, names);
+    return names;
   }
 
   /** References in OTHER scanned modules to an export of `module` named `name`. */
   private importedReferences(module: Module, name: string): Reference[] {
     const exportedAs = [...module.exported].filter(([, local]) => local === name).map(([as]) => as);
-    return [name, ...exportedAs].flatMap((as) => this.index().get(`${module.rel}#${as}`) ?? []);
+    const importers = [name, ...exportedAs].flatMap((as) => this.scanned.importersOf(module.rel, as));
+    this.modulesOf([...new Set(importers.map(({ rel }) => rel))]);
+    return importers.flatMap((importer) => this.usesIn(importer));
   }
 
-  /** `<module>#<export>` where an imported binding is declared, through `export { … } from` re-exports. */
-  private origin(from: string, binding: ImportBinding): string {
-    let at = from;
-    let current = binding;
-    for (const seen = new Set<string>(); ; ) {
-      const target = this.resolveModule(at, current.specifier);
-      const key = `${target ?? '?'}#${current.name}`;
-      // Only a scanned module's functions are followed, so only scanned barrels are worth parsing through.
-      const reexport = target === undefined || seen.has(key) ? undefined : this.scanned.get(target)?.reexports.get(current.name);
-      if (target === undefined || reexport === undefined) return key;
-      seen.add(key);
-      at = target;
-      current = reexport;
-    }
-  }
-
-  /** Every use of a name imported by a relative specifier, across the scanned modules, by `<module>#<export>` of its declaration. */
-  private index(): Map<string, Reference[]> {
-    if (this.importIndex !== undefined) return this.importIndex;
-    const index = new Map<string, Reference[]>();
-    for (const module of this.scanned.values()) {
-      const targets = new Map([...module.imports].map(([local, binding]) => [local, this.origin(module.rel, binding)] as const));
-      const visit = (node: ts.Node): void => {
-        const target = ts.isIdentifier(node) && !ts.isImportSpecifier(node.parent) && !ts.isImportClause(node.parent) ? targets.get(node.text) : undefined;
-        if (target !== undefined) appendTo(index, target, { module, node: node as ts.Identifier });
-        ts.forEachChild(node, visit);
-      };
-      visit(module.file);
-    }
-    this.importIndex = index;
-    return index;
+  /** Every use, in source order, of the names one module imports an export by. */
+  private usesIn({ rel, locals }: Importer): Reference[] {
+    return this.modulesOf([rel]).flatMap((module) =>
+      [...locals]
+        .flatMap((local) => this.namesOf(module).identifiers.get(local) ?? [])
+        .filter((node) => !ts.isImportSpecifier(node.parent) && !ts.isImportClause(node.parent))
+        .sort((a, b) => a.pos - b.pos)
+        .map((node) => ({ module, node })),
+    );
   }
 }
 

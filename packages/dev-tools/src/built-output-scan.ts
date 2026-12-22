@@ -41,10 +41,10 @@
  * and strings that reach no sink (plain test data), never count.
  */
 
-import { compareCodeUnits, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, appendAll } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 
-import { calleeName, literalPieces, locate, Module, nameOnlyProgram, PathEvaluator, type Piece, type Pieces, type Values } from './built-output-paths.js';
+import { calleeName, IndexIncompleteError, literalPieces, locate, type Module, PathEvaluator, type Piece, type Pieces, ScanIndex, type Values } from './built-output-paths.js';
 import type { WorkspaceGraph } from './workspace-graph.js';
 
 /** A path into a workspace package's built output, as one file writes it. */
@@ -305,7 +305,15 @@ function withoutAnchor(pieces: Pieces): Pieces {
 const EXPRESSION_SHOWN = 160;
 
 /** Everything one scanned module contributes. */
-function scanModule(module: Module, evaluator: PathEvaluator, workspace: Workspace) {
+interface ModuleScan {
+  readonly reaches: readonly FileReach[];
+  readonly findings: readonly ScanFinding[];
+  /** The known files it loads by a literal specifier. */
+  readonly loads: readonly string[];
+}
+
+/** Judge every path sink of one module. */
+function scanModule(module: Module, evaluator: PathEvaluator, workspace: Workspace): ModuleScan {
   const owner = PACKAGE_DIR.exec(module.rel)?.[1];
   const reaches: FileReach[] = [];
   const findings: ScanFinding[] = [];
@@ -338,38 +346,46 @@ function dedupe<T>(items: readonly T[]): T[] {
   return [...new Map(items.map((item) => [JSON.stringify(item), item] as const)).values()];
 }
 
-/** A path as a key: absolute, forward slashes, the drive letter upper-cased (TypeScript and Node disagree on its case). */
-function pathKey(path: string): string {
-  return safePath.resolve(path).replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+/** A finding for each place a module does not parse. */
+function syntaxFindings({ rel, file, syntaxErrors }: Module): ScanFinding[] {
+  return syntaxErrors.map(({ start, messageText }) => ({
+    site: `${rel}:${(file.getLineAndCharacterOfPosition(start).line + 1).toString()}`,
+    message: `does not parse, so the rule cannot read it: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`,
+  }));
 }
 
 /**
- * The scanned files parsed in one program, and a finding for each that does not parse.
- *
- * @throws When the parser read back fewer files than it was given: a file the
- *   rule never read would otherwise pass unchecked
+ * How much source text one evaluator may parse beyond what its first files needed, before the next ones
+ * get a fresh one. It decides memory and speed, never an answer: less holds fewer syntax trees at once
+ * and parses shared helpers again more often. Counted past the first files because the next ones mostly
+ * need the same helpers: a fresh evaluator would only load them again.
  */
-function parseScanned(repoRoot: string, files: readonly string[]): { modules: Map<string, Module>; findings: ScanFinding[] } {
-  const byPath = new Map(files.map((rel) => [pathKey(safePath.join(repoRoot, rel)), rel] as const));
-  const program = nameOnlyProgram(files.map((rel) => safePath.join(repoRoot, rel)));
-  const checker = program.getTypeChecker();
-  const modules = new Map<string, Module>();
-  for (const file of program.getSourceFiles()) {
-    const rel = byPath.get(pathKey(file.fileName));
-    if (rel !== undefined) modules.set(rel, new Module(file, rel, checker));
+const EVALUATOR_SOURCE = 3_000_000;
+/** How many scanned files are parsed together. */
+const FILES_TOGETHER = 50;
+
+/** Each scanned module with the evaluator to judge it by, so the scan's memory does not grow with the repository. */
+function* evaluated(files: readonly string[], fresh: () => PathEvaluator): Generator<{ module: Module; evaluator: PathEvaluator }> {
+  let evaluator = fresh();
+  let limit = Infinity;
+  for (let start = 0; start < files.length; start += FILES_TOGETHER) {
+    if (evaluator.sourceLoaded > limit) {
+      evaluator = fresh();
+      limit = Infinity;
+    }
+    for (const module of evaluator.modulesOf(files.slice(start, start + FILES_TOGETHER))) yield { module, evaluator };
+    if (limit === Infinity) limit = evaluator.sourceLoaded + EVALUATOR_SOURCE;
   }
-  const dropped = files.filter((rel) => !modules.has(rel));
-  if (dropped.length > 0) {
-    throw new Error(`the parser read back ${modules.size.toString()} of ${files.length.toString()} scanned files; not read: ${dropped.slice(0, 5).join(', ')}`);
+}
+
+/** What a module contributes, or `undefined` when judging it asks about files not read yet. */
+function scanIfAnswerable(module: Module, evaluator: PathEvaluator, workspace: Workspace): ModuleScan | undefined {
+  try {
+    return scanModule(module, evaluator, workspace);
+  } catch (error) {
+    if (error instanceof IndexIncompleteError) return undefined;
+    throw error;
   }
-  const relOf = new Map([...modules.values()].map((module) => [module.file, module.rel] as const));
-  const findings = program.getSyntacticDiagnostics().map((diagnostic) => {
-    const { file, start } = diagnostic;
-    const line = file.getLineAndCharacterOfPosition(start).line + 1;
-    const rel = relOf.get(file) ?? file.fileName;
-    return { site: `${rel}:${line.toString()}`, message: `does not parse, so the rule cannot read it: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}` };
-  });
-  return { modules, findings };
 }
 
 /** The workspace as the classifier reads it. */
@@ -409,15 +425,29 @@ export function judgeScriptWord(word: string, owner: string | undefined, graph: 
 export function scanTestTree(repoRoot: string, graph: WorkspaceGraph, files: readonly string[]): TestTreeScan {
   const workspace = workspaceOf(graph);
   const scanned = files.filter((rel) => isScanned(rel)).sort(compareCodeUnits);
-  const { modules, findings } = parseScanned(repoRoot, scanned);
-  const evaluator = new PathEvaluator(repoRoot, new Set(files), workspace.names, modules);
+  const index = new ScanIndex(new Set(files), new Set(scanned));
+  const fresh = (): PathEvaluator => new PathEvaluator(repoRoot, workspace.names, index);
+  const findings: ScanFinding[] = [];
+  // Most files are judged when they are read, and their syntax trees let go. The few that ask who else
+  // calls a function are judged once every file's names are known.
+  const scans = new Map<string, ModuleScan>();
+  const waiting: string[] = [];
+  for (const { module, evaluator } of evaluated(scanned, fresh)) {
+    index.add(module);
+    appendAll(findings, syntaxFindings(module));
+    const scan = scanIfAnswerable(module, evaluator, workspace);
+    if (scan === undefined) waiting.push(module.rel);
+    else scans.set(module.rel, scan);
+  }
+  for (const { module, evaluator } of evaluated(waiting, fresh)) scans.set(module.rel, scanModule(module, evaluator, workspace));
+
   const reaches: FileReach[] = [];
   const imports = new Map<string, readonly string[]>();
-  for (const module of modules.values()) {
-    const result = scanModule(module, evaluator, workspace);
-    appendAll(reaches, result.reaches);
-    appendAll(findings, result.findings);
-    imports.set(module.rel, result.loads.filter((loaded) => modules.has(loaded)));
+  for (const rel of scanned) {
+    const scan = scans.get(rel);
+    appendAll(reaches, scan?.reaches ?? []);
+    appendAll(findings, scan?.findings ?? []);
+    imports.set(rel, (scan?.loads ?? []).filter((loaded) => index.has(loaded)));
   }
   return {
     reaches: dedupe(reaches),

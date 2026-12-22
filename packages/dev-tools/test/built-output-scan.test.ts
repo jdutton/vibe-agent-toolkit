@@ -153,8 +153,34 @@ describe('scanTestTree on fixture sources', () => {
     expect(result.reaches).toMatchObject([{ site: 'vitest.setup.ts', dir: 'alpha', subpath: 'dist/s.js' }]);
   });
 
+  it('traces a parameter to a call in a file read later, and keeps the reaches in file order', () => {
+    const helper = 'packages/beta/test/a-helper.ts';
+    const caller = 'packages/beta/test/z.test.ts';
+    const result = scan("safePath.join(ROOT, 'packages/alpha/dist/own.js');", {
+      [helper]: `${PRELUDE}export function bin(pkg: string) { return safePath.join(ROOT, 'packages', pkg, 'dist/a.js'); }`,
+      [caller]: "import { bin } from './a-helper.js';\nbin('alpha');",
+    });
+
+    expect(result.findings).toEqual([]);
+    expect(result.reaches.map(({ site, subpath }) => [site, subpath])).toEqual([[helper, 'dist/a.js'], [SITE, 'dist/own.js']]);
+  });
+
+  it("reads a script's own name, not the one another script declares globally", () => {
+    const script = (file: string): string => `var BIN = '../../alpha/dist/${file}.js';\nrequire(BIN);`;
+    const result = scan('expect(1).toBe(1);', { 'packages/beta/test/a.ts': script('a'), 'packages/beta/test/b.ts': script('b') });
+
+    expect(result.reaches.map(({ subpath }) => subpath)).toEqual(['dist/a.js', 'dist/b.js']);
+  });
+
+  it('follows an import through a product file that re-exports it', () => {
+    const product = 'packages/beta/src/paths.ts';
+    const result = scan("import { at } from '../src/paths.js';\nat.join(ROOT, 'packages/alpha/dist');", { [product]: "export * as at from 'node:path';" });
+
+    expect(result.reaches).toMatchObject([{ site: SITE, dir: 'alpha', subpath: 'dist' }]);
+  });
+
   it('throws when a listed file is one the parser never read', () => {
-    expect(() => scanTestTree(root, graphOf('alpha', 'beta'), ['packages/beta/test/missing.test.ts'])).toThrow(/read back 0 of 1 scanned files; not read: packages\/beta\/test\/missing\.test\.ts/);
+    expect(() => scanTestTree(root, graphOf('alpha', 'beta'), ['packages/beta/test/missing.test.ts'])).toThrow(/did not read the scanned file packages\/beta\/test\/missing\.test\.ts/);
   });
 
   it('reports a file that does not parse, rather than skipping it', () => {
