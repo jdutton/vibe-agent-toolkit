@@ -22,6 +22,7 @@ import { pathToFileURL } from 'node:url';
 import { isParserUnavailable, parseFileCached } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { EMPTY_WORKER_IO } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createFrontmatter, packageInPlace } from '../test-helpers.js';
@@ -62,7 +63,7 @@ describe('registerBundledAssets on a broken install', () => {
     const entry = safePath.join(dir, 'dying-worker.mjs');
     writeFileSync(
       entry,
-      "import { parentPort } from 'node:worker_threads';\nparentPort.postMessage({ io: {}, ready: true, collector: true });\nparentPort.on('message', () => { process.exit(3); });\n",
+      `import { parentPort } from 'node:worker_threads';\nparentPort.postMessage({ io: ${EMPTY_WORKER_IO}, ready: true, collector: true });\nparentPort.on('message', () => { process.exit(3); });\n`,
       'utf-8',
     );
     seam = (await import(BUILT_POOL)) as PoolTestSeam;

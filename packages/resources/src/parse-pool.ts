@@ -109,11 +109,9 @@ import {
   countWork,
   forbiddenWorkCountPolicy,
   type ForbiddenWorkCountPolicy,
-  ioIsTimed,
-  settleWorkerIo,
-  type WorkerIo,
 } from '@vibe-agent-toolkit/utils';
 import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { ioIsTimed, settleWorkerIo, type WorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
 import type { ContentKey } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue } from './frontmatter-codec.js';

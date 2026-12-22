@@ -320,8 +320,17 @@ const YAML_EXPORTS = [
   'verifyConfinedYamlEdit',
 ];
 
+const WORKER_IO_EXPORTS = [
+  'deferWorkerIo',
+  'giveBackWorkerIo',
+  'ioIsTimed',
+  'settleWorkerIo',
+  'takeWorkerIo',
+] as const;
+
 const TESTING_EXPORTS = [
   'CANNOT_DENY_READS',
+  'EMPTY_WORKER_IO',
   'HOSTILE_NAMES',
   'INHERITED_GIT_ENV',
   'INJECTED_ERRNOS',
@@ -396,6 +405,7 @@ const TESTING_EXPORTS = [
   'withZipStub',
   'workSpentNow',
   'workSpentSince',
+  'workerIoText',
   'zipFixture',
 ];
 
@@ -446,6 +456,7 @@ const PINNED: Readonly<Record<string, readonly string[]>> = {
   './reduce-outcomes': REDUCE_OUTCOMES_EXPORTS,
   './testing': TESTING_EXPORTS,
   './text': TEXT_EXPORTS,
+  './worker-io': WORKER_IO_EXPORTS,
   './yaml': YAML_EXPORTS,
   './zod': ZOD_EXPORTS,
 };
@@ -487,7 +498,6 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'WorkCounter',
     'WorkCounterDump',
     'WorkCounterRole',
-    'WorkerIo',
     'ZodTypeName',
   ],
   './archive': [
@@ -671,6 +681,9 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'TextEncoding',
     'TextProvenance',
   ],
+  './worker-io': [
+    'WorkerIo',
+  ],
   './yaml': [
     'YamlPath',
     'YamlScalarValue',
@@ -764,6 +777,7 @@ const LOADERS: Readonly<Record<string, () => Promise<Record<string, unknown>>>> 
   './reduce-outcomes': async () => await import('../src/reduce-outcomes.js'),
   './testing': async () => await import('../src/testing.js'),
   './text': async () => await import('../src/text.js'),
+  './worker-io': async () => await import('../src/worker-io.js'),
   './yaml': async () => await import('../src/yaml.js'),
   './zod': async () => await import('../src/zod.js'),
 };

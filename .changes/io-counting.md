@@ -22,9 +22,9 @@
   nothing is refused for its place.
 - **The `VAT_WORK_COUNTERS` dump gains `ioIntent`:** per io entry point, the unintended and
   purpose-mismatch counts and the first 20 paths of each.
-- **`@vibe-agent-toolkit/utils`: `ioIsTimed`, `deferWorkerIo`, `takeWorkerIo`, `giveBackWorkerIo`
-  and `settleWorkerIo`**, with the type `WorkerIo`, for a thread whose io its parent counts, and
-  `IO_COUNTER_NAMES` with the types `IoCounter`, `IoIntent`, `IoIntentEntry` and `IoIntentList`.
+- **`@vibe-agent-toolkit/utils/worker-io`: `ioIsTimed`, `deferWorkerIo`, `takeWorkerIo`, `giveBackWorkerIo`
+  and `settleWorkerIo`**, with the type `WorkerIo`, for a thread whose io its parent counts, and on
+  `@vibe-agent-toolkit/utils`, `IO_COUNTER_NAMES` with the types `IoCounter`, `IoIntent`, `IoIntentEntry` and `IoIntentList`.
   `WORK_COUNTER_NAMES` holds the io family.
 - **`@vibe-agent-toolkit/utils/io`: the counted fs operations and `outside`**, the same operations
   each taking a required purpose (`IoPurpose`) for a call that leaves the project root on purpose:

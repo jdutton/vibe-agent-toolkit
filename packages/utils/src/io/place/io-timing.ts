@@ -1,7 +1,9 @@
 /**
  * How long each counted io call takes: the timing half of the io primitives, off unless a process
  * entry point (or the thread that started this one) turned it on. INTERNAL to the io module, its
- * exit dump and the worker reply: no elapsed value is on a barrel, so no VAT answer can depend on one.
+ * exit dump and the worker reply. The one elapsed value that leaves utils in a type is a worker reply's,
+ * on `utils/worker-io`, which lint keeps to the parse pool and its worker and whose type shows no
+ * number (`WorkerIo`): no VAT answer can read one.
  *
  * What a row's time means depends on its mode:
  * - `sync`: the call blocked its thread. Self time: what a timed call made inside it took is
@@ -137,6 +139,19 @@ function isRow(value: unknown): value is IoTimeRow {
   );
 }
 
+/**
+ * What a worker's {@link IoTimer.take} answered, checked whole.
+ *
+ * @param time - What the worker sent
+ * @returns The same value
+ * @throws TypeError when it is neither `null` nor rows
+ */
+export function checkedIoTime(time: unknown): readonly IoTimeRow[] | null {
+  if (time === null) return null;
+  if (!Array.isArray(time) || !time.every((each) => isRow(each))) throw new TypeError("a worker's io time must be null or its rows");
+  return time;
+}
+
 /** How many empty calls {@link IoTimer.clockPairMs} averages. */
 const CLOCK_PAIRS = 1000;
 
@@ -149,6 +164,7 @@ export class IoTimer {
   #on = false;
   /** What the timed calls made inside the open sync call have taken so far. */
   #inner = 0;
+  #clockPairs = 0;
 
   constructor(clock: () => number) {
     this.#clock = clock;
@@ -156,6 +172,11 @@ export class IoTimer {
 
   get on(): boolean {
     return this.#on;
+  }
+
+  /** How many times the clock was read around something: every call, every step of one, and every wait. */
+  get clockPairs(): number {
+    return this.#clockPairs;
   }
 
   start(): void {
@@ -166,6 +187,7 @@ export class IoTimer {
   reset(): void {
     this.#on = false;
     this.#inner = 0;
+    this.#clockPairs = 0;
     this.#own.clear();
     this.#workers.clear();
     this.#inFlight.clear();
@@ -217,6 +239,7 @@ export class IoTimer {
   /** Open one wait, and answer what ends it: call that once. */
   wait(op: TimedOp, place: TimedPlace): () => void {
     if (!this.#on) return () => undefined;
+    this.#clockPairs += 1;
     const started = this.#clock();
     const flights = [this.#flightOf('all'), this.#flightOf(op)];
     for (const flight of flights) flight.opened(started);
@@ -255,19 +278,12 @@ export class IoTimer {
     this.#own.addAll(rows ?? []);
   }
 
-  /**
-   * Add what a worker's {@link take} answered, under workers. Checked whole before any is added.
-   *
-   * @param time - What the worker sent, unchecked
-   * @throws TypeError when it is neither `null` nor rows
-   */
-  settle(time: unknown): void {
-    if (time === null) return;
-    if (!Array.isArray(time) || !time.every((each) => isRow(each))) throw new TypeError("a worker's io time must be null or its rows");
-    this.#workers.addAll(time);
+  /** Add what a worker's {@link take} answered ({@link checkedIoTime}), under workers. */
+  settle(time: readonly IoTimeRow[] | null): void {
+    this.#workers.addAll(time ?? []);
   }
 
-  /** What one timed call's two clock reads cost now, in ms: the reads alone, no closure and no bookkeeping. */
+  /** What one pair of clock reads costs now, in ms: the reads alone, no closure and no bookkeeping. */
   clockPairMs(): number {
     const started = this.#clock();
     for (let pair = 0; pair < CLOCK_PAIRS; pair += 1) {
@@ -281,6 +297,7 @@ export class IoTimer {
   #self<T>(call: () => T, after: (ms: number) => void): T {
     const outer = this.#inner;
     this.#inner = 0;
+    this.#clockPairs += 1;
     const started = this.#clock();
     try {
       return call();

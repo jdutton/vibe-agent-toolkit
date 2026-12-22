@@ -13,6 +13,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { EMPTY_WORKER_IO } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ParseCache } from '../../src/parse-cache.js';
@@ -152,7 +153,7 @@ async function dyingWorkerEntry(): Promise<string> {
     [
       "import { parentPort } from 'node:worker_threads';",
       `await import(${JSON.stringify(realWorker)});`,
-      "parentPort.on('message', (request) => { if (request?.content?.startsWith?.('# DIE')) { parentPort.postMessage({ io: { counts: {}, time: null }, id: request.id, parserLoaded: request.kind }); process.exit(1); } });",
+      `parentPort.on('message', (request) => { if (request?.content?.startsWith?.('# DIE')) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); process.exit(1); } });`,
     ].join('\n'),
     'utf-8',
   );

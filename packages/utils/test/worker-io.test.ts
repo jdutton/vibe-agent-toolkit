@@ -18,8 +18,14 @@ function read(): void {
   ioTimer.sync(READS, 'root', () => undefined);
 }
 
-/** The calls timed, whatever they took. */
-const calls = (rows: readonly { readonly op: string; readonly calls: number }[] | null | undefined): unknown => rows?.map((row) => [row.op, row.calls]);
+/** The calls timed under workers, whatever they took: a worker's io says nothing of its times itself. */
+const workerCalls = (): unknown => ioTimer.readWorkers().map((row) => [row.op, row.calls]);
+
+/** Become the parent: everything this thread did as a worker is forgotten, and io is timed. */
+function becomeParent(): void {
+  __resetWorkCountersForTest();
+  ioTimer.start();
+}
 
 describe('worker io', () => {
   afterEach(() => {
@@ -41,20 +47,28 @@ describe('worker io', () => {
     read();
     const io = takeWorkerIo();
     expect(io.counts).toEqual({ [READS]: 2 });
-    expect(calls(io.time)).toEqual([[READS, 2]]);
     expect(takeWorkerIo()).toEqual({ counts: {}, time: [] });
+    becomeParent();
+    settleWorkerIo(io);
+    expect(workerCalls()).toEqual([[READS, 2]]);
   });
 
   it("settles into the parent's counters, and its time under workers, never the parent's own", () => {
     deferWorkerIo(true);
     read();
     const io = takeWorkerIo();
-    __resetWorkCountersForTest();
-    ioTimer.start();
+    becomeParent();
     settleWorkerIo(io);
     expect(readWorkCounters()[READS]).toBe(1);
     expect(ioTimer.read().rows).toEqual([]);
-    expect(calls(ioTimer.readWorkers())).toEqual([[READS, 1]]);
+    expect(workerCalls()).toEqual([[READS, 1]]);
+  });
+
+  it('refuses to take on a thread that never deferred, and leaves its own times where they are', () => {
+    ioTimer.start();
+    read();
+    expect(() => takeWorkerIo()).toThrow(/never deferred/);
+    expect(ioTimer.read().rows.map(({ op }) => op)).toEqual([READS]);
   });
 
   it.each<[string, unknown]>([
@@ -63,6 +77,7 @@ describe('worker io', () => {
     ['a bare tally', { [READS]: 1 }],
     ['counts without a time', { counts: { [READS]: 1 } }],
     ['a time without counts', { time: null }],
+    ['good counts and a time that is none', { counts: { [READS]: 1 }, time: 'soon' }],
   ])('refuses %s, and adds none of it', (_what, io) => {
     expect(() => settleWorkerIo(io)).toThrow(TypeError);
     expect(readWorkCounters()[READS]).toBe(0);

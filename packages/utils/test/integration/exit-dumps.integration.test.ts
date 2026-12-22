@@ -56,7 +56,7 @@ describe('the io timing dump', () => {
       process: { wallMs: aNumber, cpuUserMs: aNumber, cpuSystemMs: aNumber },
       startupMs: aNumber,
       idleMs: aNumber,
-      clockPairMs: aNumber,
+      clock: { pairs: aNumber, pairMs: aNumber },
       own: { rows: expect.any(Array) as unknown[], inFlight: [] },
       workers: [],
     });

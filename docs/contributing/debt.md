@@ -102,11 +102,11 @@ companies. Line numbers drift: search for the symbol.
   sibling's scope directory. **Effort:** S.
 
 ### A parse thread's io reaches its parent only with a reply
-- **Where:** a parse thread hands its io tally over with every reply (`reply` in
+- **Where:** a parse thread hands its io (counts, and times when timed) over with every reply (`reply` in
   `resources/src/parse-worker.ts`). At shutdown it replies only when it has parse timings to hand
-  over (`readThreadTiming()` not `null`); with none, the io made since its last reply, and a tally
+  over (`readThreadTiming()` not `null`); with none, the io made since its last reply, and the io
   kept from a reply that could not be posted, are dropped.
-- **Survives:** the tally on every reply.
+- **Survives:** the io on every reply.
 - **Removed by:** answering every shutdown request, timings or not. **Effort:** S.
 
 ### Parser modules are not pure zones yet
@@ -152,7 +152,7 @@ companies. Line numbers drift: search for the symbol.
 
 ### Worker threads outside the io module (permanent exception)
 - **Where:** `node:worker_threads` in `resources/src/parse-{pool,worker,cache,collector,timing}.ts`.
-- **Survives:** the parse pool; its file I/O goes through io, and its counts return in `IoTally`.
+- **Survives:** the parse pool; its file I/O goes through io, and its counts and times return in `WorkerIo`.
 - **Removed by:** nothing planned. **Effort:** M.
 
 ### SQLite files opened outside the io module (permanent exception)

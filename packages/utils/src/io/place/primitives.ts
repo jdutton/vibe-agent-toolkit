@@ -1,8 +1,9 @@
 /**
  * The place half of every io primitive: {@link performSync} and {@link performAsync} classify the
  * path an operation acts on, count the operation and its place, note its intent, and then make the
- * node call they are handed, timed (`io-timing.ts`). A count without its call does not compile, so
- * nothing is counted and left untimed. Every `io/<area>/primitives.ts` export goes through one of the
+ * node call they are handed, timed (`io-timing.ts`). That nothing is counted and left untimed is held by
+ * `io-primitives-count.integration.test.ts`, which runs every primitive and compares its timed calls
+ * with its counts. Every `io/<area>/primitives.ts` export goes through one of the
  * forms here, which count BEFORE the node call, so an operation counts whether it succeeds or throws.
  * The one exception is a lookup (`whichSync`, `resolvePackage`): its path is the one it finds, so
  * it counts after, in a `finally`, through {@link performLookup}.
@@ -286,7 +287,9 @@ function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose:
  * @returns What `call` returned; what it throws is thrown
  */
 export function performSync<T>(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null, call: (place: TimedPlace) => T): T {
-  return ioTimer.sync(op, countPlaced(entryPoint, op, path, purpose), call);
+  const place = countPlaced(entryPoint, op, path, purpose);
+  // Asked here too, though the timer would ask: a refusal's stack then keeps one more frame of its caller's.
+  return ioTimer.on ? ioTimer.sync(op, place, call) : call(place);
 }
 
 /** {@link performSync} for a node call that answers a promise: its time is waiting, not blocking. */

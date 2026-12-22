@@ -67,6 +67,7 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'text.ts', thirdParty: [] },
     { entry: 'recorded-calls.ts', thirdParty: [] },
     { entry: 'reduce-outcomes.ts', thirdParty: [] },
+    { entry: 'worker-io.ts', thirdParty: [] },
     { entry: 'glob.ts', thirdParty: [] },
     { entry: 'io.ts', thirdParty: [] },
     { entry: 'testing.ts', thirdParty: [] },

@@ -797,7 +797,16 @@ const ARCHIVE_LIBRARY_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(ARCHIVE_LIBR
 // Every file carries the dynamic half; only the archive primitives file drops it.
 const RESTRICTED_SPECIFIER_SYNTAX = ARCHIVE_LIBRARY_RESTRICTED_SYNTAX;
 
-const noRestrictedImportsConfig = ['error', { paths: [...YAML_LIBRARY_BAN, ...ARCHIVE_LIBRARY_BAN], patterns: ARCHIVE_LIBRARY_SUBPATH_BAN }];
+// A worker thread's io, times included, is between the two ends of the parse pool's reply. Nothing else
+// may obtain an elapsed value, so no answer VAT gives can depend on one.
+const WORKER_IO_ENDS = ['packages/resources/src/parse-pool.ts', 'packages/resources/src/parse-worker.ts'];
+const WORKER_IO_BAN = [
+  { name: '@vibe-agent-toolkit/utils/worker-io', message: 'Only the parse pool and its worker hand io across threads. Read counts with readWorkCounters; times go to the exit dump alone.' },
+];
+
+/** What every file may not import, but for `paths` a block of its own adds. */
+const restrictedImports = (paths) => ['error', { paths: [...YAML_LIBRARY_BAN, ...ARCHIVE_LIBRARY_BAN, ...paths], patterns: ARCHIVE_LIBRARY_SUBPATH_BAN }];
+const noRestrictedImportsConfig = restrictedImports(WORKER_IO_BAN);
 
 // No dispatch on error PROSE, and no bare `Error` subclass: the `src`-only
 // restrictions, named so the archive module's block below can keep them while
@@ -1065,6 +1074,8 @@ export default [
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
     rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
+  // The two ends of the parse pool's reply (see WORKER_IO_BAN).
+  { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports([]) } },
   // The archive primitives: the one file `tar` and `adm-zip` may be imported in (see
   // ARCHIVE_LIBRARY_BAN). It keeps every other restriction its neighbours carry.
   {

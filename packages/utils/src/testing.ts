@@ -64,6 +64,7 @@ export * from './testing/tier-timeout.js';
 export * from './testing/tree-snapshot.js';
 export * from './testing/verdict-normalize.js';
 export * from './testing/work-spent.js';
+export * from './testing/worker-io-fixture.js';
 
 /** A planted fixture tree and the means to remove it. */
 export interface TempCorpus {

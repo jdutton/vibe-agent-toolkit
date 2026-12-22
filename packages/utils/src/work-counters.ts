@@ -586,8 +586,10 @@ export function deferIoCounting(): void {
  * Drain this thread's io tally ({@link deferIoCounting}): what a worker's reply carries.
  *
  * @returns The counts since the last take, only counters with a positive count; `{}` when none
+ * @throws Error on a thread that never deferred: its io is in its own counters, and is nobody else's
  */
 export function takeIoTally(): IoTally {
+  if (!ioDeferred) throw new Error('this thread never deferred its io, so there is none to take');
   const taken = Object.fromEntries(ioTally) as IoTally;
   ioTally.clear();
   return taken;

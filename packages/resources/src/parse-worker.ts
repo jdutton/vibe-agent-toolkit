@@ -49,7 +49,8 @@
 import v8 from 'node:v8';
 import { parentPort, resourceLimits, workerData } from 'node:worker_threads';
 
-import { deferWorkerIo, forbidWorkCounting, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolkit/utils';
+import { forbidWorkCounting } from '@vibe-agent-toolkit/utils';
+import { deferWorkerIo, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
 import type { ParseResult } from './link-parser.js';
 import { ParseCache, persistFromWorker, type ParserModuleKind } from './parse-cache.js';

@@ -6,16 +6,26 @@
  * defers at startup ({@link deferWorkerIo}) and takes what it did with each reply
  * ({@link takeWorkerIo}), and the parent settles it ({@link settleWorkerIo}). Outside io, like
  * `exit-dumps.ts`, because it joins the counting core to the timing one.
+ *
+ * An entry of its own (`utils/worker-io`) and on no other: lint refuses it to every module but the
+ * parse pool and its worker, the two ends of the reply.
  */
 
-import { ioTimer, type IoTimeRow } from './io/place/io-timing.js';
+import { checkedIoTime, ioTimer, type IoTimeRow } from './io/place/io-timing.js';
 import { countIo, deferIoCounting, type IoCounter, type IoTally, settleIoTally, takeIoTally } from './work-counters.js';
+
+declare const sealed: unique symbol;
+
+/** A thread's io times, whose numbers this module alone reads. */
+interface SealedIoTime {
+  readonly [sealed]: true;
+}
 
 /** The io one thread did since its last reply. */
 export interface WorkerIo {
   readonly counts: IoTally;
-  /** `null` when io is not timed: said, never left out. For the exit dump alone. */
-  readonly time: readonly IoTimeRow[] | null;
+  /** `null` when io is not timed: said, never left out. For the exit dump alone, so its type shows no number. */
+  readonly time: SealedIoTime | null;
 }
 
 /** Whether this thread times its io: what it tells each thread it starts. */
@@ -33,27 +43,34 @@ export function deferWorkerIo(timed: boolean): void {
   if (timed) ioTimer.start();
 }
 
-/** Drain this thread's io since the last take. */
+/**
+ * Drain this thread's io since the last take.
+ *
+ * @throws Error on a thread that never deferred ({@link deferWorkerIo}), with nothing drained
+ */
 export function takeWorkerIo(): WorkerIo {
-  return { counts: takeIoTally(), time: ioTimer.take() };
+  const counts = takeIoTally();
+  return { counts, time: ioTimer.take() as unknown as SealedIoTime | null };
 }
 
 /** Put back what was taken for a reply that could not be posted: it goes with the next one. */
 export function giveBackWorkerIo(io: WorkerIo): void {
   for (const [counter, n] of Object.entries(io.counts)) countIo(counter as IoCounter, n);
-  ioTimer.giveBack(io.time);
+  ioTimer.giveBack(io.time as unknown as readonly IoTimeRow[] | null);
 }
 
 /**
- * Add a worker's io to this thread's: its counts to the counters, its time under workers.
+ * Add a worker's io to this thread's: its counts to the counters, its time under workers. Both are
+ * checked before either is added.
  *
  * @param io - What the worker sent, unchecked
- * @throws TypeError when it does not carry both; RangeError for a count that is not an io count
+ * @throws TypeError when it does not carry both, or its time is none; RangeError for a count that is not an io count
  */
 export function settleWorkerIo(io: unknown): void {
   if (typeof io !== 'object' || io === null || !('counts' in io) || !('time' in io)) {
     throw new TypeError("a worker's io must carry its counts and its time");
   }
+  const time = checkedIoTime(io.time);
   settleIoTally(io.counts);
-  ioTimer.settle(io.time);
+  ioTimer.settle(time);
 }

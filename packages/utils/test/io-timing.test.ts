@@ -5,7 +5,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { CHILD_RUNNING, IoTimer, type IoTimeRow } from '../src/io/place/io-timing.js';
+import { CHILD_RUNNING, checkedIoTime, IoTimer, type IoTimeRow } from '../src/io/place/io-timing.js';
+import { performSync } from '../src/io/place/primitives.js';
 
 const LSTAT = 'io.fs.lstat';
 const READS = 'io.fs.reads';
@@ -173,9 +174,9 @@ describe('a worker\'s time', () => {
   it('settled in its parent lands under workers and never under the parent\'s own', () => {
     const { timer, pass } = timerAt();
     timer.sync(READS, 'root', () => pass(1));
-    timer.settle([row(READS, 'sync', 2, 30, 20)]);
+    timer.settle(checkedIoTime([row(READS, 'sync', 2, 30, 20)]));
     timer.settle([row(READS, 'sync', 1, 25, 25)]);
-    timer.settle(null);
+    timer.settle(checkedIoTime(null));
     expect(timer.read().rows).toEqual([row(READS, 'sync', 1, 1, 1)]);
     expect(timer.readWorkers()).toEqual([row(READS, 'sync', 3, 55, 25)]);
   });
@@ -188,10 +189,8 @@ describe('a worker\'s time', () => {
     ['an unknown mode', [{ ...row(READS, 'sync', 1, 1, 1), mode: 'both' }]],
     ['a time that is no number', [{ ...row(READS, 'sync', 1, 1, 1), ms: '1' }]],
     ['a row that is no object', [null]],
-  ])('is refused when it is %s, and none of it is added', (_what, time) => {
-    const { timer } = timerAt();
-    expect(() => timer.settle(Array.isArray(time) ? [row(READS, 'sync', 1, 1, 1), ...(time as unknown[])] : time)).toThrow(TypeError);
-    expect(timer.readWorkers()).toEqual([]);
+  ])('is refused when it is %s', (_what, time) => {
+    expect(() => checkedIoTime(Array.isArray(time) ? [row(READS, 'sync', 1, 1, 1), ...(time as unknown[])] : time)).toThrow(TypeError);
   });
 });
 
@@ -216,8 +215,35 @@ describe('a timer that is off', () => {
   });
 });
 
-it('prices one timed call as a pair of clock reads', () => {
-  let now = 0;
-  const timer = new IoTimer(() => (now += 0.5));
-  expect(timer.clockPairMs()).toBeCloseTo(1, 2);
+describe('what the clock costs', () => {
+  it('counts a pair of reads for every step, call and wait, so a call made in steps is more than one', () => {
+    const { timer } = timerAt();
+    const step = timer.steps('io.fs.readdir', 'root');
+    for (let each = 0; each < 3; each += 1) step(() => undefined);
+    timer.sync(LSTAT, 'root', () => undefined);
+    timer.wait(CHILD_RUNNING, 'root')();
+    expect(timer.clockPairs).toBe(5);
+    timer.reset();
+    expect(timer.clockPairs).toBe(0);
+  });
+
+  it('is one pair of reads each', () => {
+    let now = 0;
+    const timer = new IoTimer(() => (now += 0.5));
+    expect(timer.clockPairMs()).toBeCloseTo(1, 2);
+  });
+});
+
+it('adds no frame of the timer to the stack of a blocking call it does not time', () => {
+  const stackOf = (): string => {
+    try {
+      return performSync('lstatSync', LSTAT, process.cwd(), null, () => {
+        throw new Error('refused');
+      });
+    } catch (error: unknown) {
+      return (error as Error).stack ?? '';
+    }
+  };
+  expect(stackOf()).toContain('performSync');
+  expect(stackOf()).not.toContain('IoTimer');
 });

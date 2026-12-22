@@ -56,12 +56,12 @@ interface IoTimingDump {
   readonly pid: number;
   readonly role: WorkCounterRole;
   readonly process: TimingProcess;
-  /** From the process's start to the install: loading the entry point's own modules. No io in it is timed. */
+  /** From the process's start to the install: loading the entry point's own modules, and what it runs first. No io in it is timed. */
   readonly startupMs: number;
   /** Since the install, how long the main thread's event loop had nothing to run. */
   readonly idleMs: number;
-  /** What the clock costs per timed call, measured at exit. */
-  readonly clockPairMs: number;
+  /** How many pairs of clock reads the own times took, and what one costs, measured at exit. */
+  readonly clock: { readonly pairs: number; readonly pairMs: number };
   readonly own: IoTime;
   readonly workers: readonly IoTimeRow[];
 }
@@ -100,7 +100,7 @@ function startIoTiming(role: WorkCounterRole): () => IoTimingDump {
     idleMs: performance.eventLoopUtilization(atInstall).idle,
     own: ioTimer.read(),
     workers: ioTimer.readWorkers(),
-    clockPairMs: ioTimer.clockPairMs(),
+    clock: { pairs: ioTimer.clockPairs, pairMs: ioTimer.clockPairMs() },
   });
 }
 

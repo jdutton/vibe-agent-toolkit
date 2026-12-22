@@ -42,6 +42,10 @@
       "types": "./dist/reduce-outcomes.d.ts",
       "import": "./dist/reduce-outcomes.js"
     },
+    "./worker-io": {
+      "types": "./dist/worker-io.d.ts",
+      "import": "./dist/worker-io.js"
+    },
     "./recorded-calls": {
       "types": "./dist/recorded-calls.d.ts",
       "import": "./dist/recorded-calls.js"
