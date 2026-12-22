@@ -78,6 +78,10 @@
       "types": "./dist/archive.d.ts",
       "import": "./dist/archive.js"
     },
+    "./net": {
+      "types": "./dist/net.d.ts",
+      "import": "./dist/net.js"
+    },
     "./crawl": {
       "types": "./dist/crawl.d.ts",
       "import": "./dist/crawl.js"
@@ -108,6 +112,7 @@
     "adm-zip": "^0.6.1",
     "ignore": "^7.0.5",
     "picomatch": "^4.0.3",
+    "proxy-agent": "^8.0.3",
     "tar": "^8.1.2",
     "which": "^5.0.0",
     "yaml": "^2.9.0"

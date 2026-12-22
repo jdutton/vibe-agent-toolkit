@@ -1,0 +1,207 @@
+/** Runs one parity row and compares what it did with what the captured data says it did. */
+
+import { execFile } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
+import { vi } from 'vitest';
+
+import type { LinkValidationResult } from '../../src/external-link-validator.js';
+import { ResourceRegistry } from '../../src/resource-registry.js';
+
+import { probeLink, recordRetryWaits, type ProbeOutcome, type ProbeRequest } from './external-link-parity-probe.js';
+import { DEFAULT_TIMEOUT_MS, siteAnswers, type ParityRow } from './external-link-parity-rows.js';
+import { startParityServers } from './external-link-parity-servers.js';
+
+/** Everything a row records. A field that does not apply to the outcome is `null`. */
+export interface Observation {
+  readonly outcome: ProbeOutcome['outcome'];
+  readonly alive: boolean | null;
+  readonly status: number | null;
+  /** The finding a validation run reports; `null` when it reports none. */
+  readonly code: string | null;
+  /** That finding's text, or the error when the check itself failed. */
+  readonly message: string | null;
+  /** What the servers saw, in order. */
+  readonly requests: readonly string[];
+  /** Waits of 30 s or more asked for before a retry. */
+  readonly waitsMs: readonly number[];
+  /** Whether the answer was stored for the next run. */
+  readonly cached: boolean | null;
+}
+
+/**
+ * Why an adopter sees something other than what was captured. V7 and V8 are about authenticated
+ * links, which no row checks, so they can explain nothing here.
+ */
+const CHANGE_NAMES = {
+  V1: 'a server that never answers is a timeout',
+  V2: 'the URL is requested as written',
+  V3: 'a malformed URL is one finding, not a failed run',
+  V4: 'a redirect to a bad target is one finding, not a crash',
+  V5: 'the status decides and the body is not read',
+  V6: 'Retry-After dates are honoured and the wait is capped',
+  V9: 'only Basic answers a challenge',
+  V10: 'a proxy that refuses or fails is an error, never stored',
+} as const;
+
+type ChangeName = keyof typeof CHANGE_NAMES;
+
+/**
+ * One field that no longer matches the capture. `text only` may explain a message and nothing else,
+ * so a changed verdict can never pass as a wording change.
+ */
+export type NamedDifference = {
+  readonly [Field in keyof Observation]: {
+    readonly field: Field;
+    readonly now: Observation[Field];
+    readonly because: Field extends 'message' ? ChangeName | 'text only' : ChangeName;
+  };
+}[keyof Observation];
+
+export interface CapturedRow {
+  /** What markdown-link-check did. History, once it is gone: never recapture it from other code. */
+  readonly captured: Observation;
+  /** The same finding as other Node versions word it; `null` when every version agrees. */
+  readonly otherNodeMessage: string | null;
+  readonly differences: readonly NamedDifference[];
+}
+
+const FIELDS = ['outcome', 'alive', 'status', 'code', 'message', 'requests', 'waitsMs', 'cached'] as const satisfies ReadonlyArray<keyof Observation>;
+
+const nameOf = (because: NamedDifference['because']): string =>
+  because === 'text only' ? because : `${because} (${CHANGE_NAMES[because]})`;
+
+/** Windows words a connection failure its own way, so there the code speaks for the message. */
+function comparesMessage(captured: Observation): boolean {
+  return process.platform !== 'win32' || captured.status !== 0;
+}
+
+/**
+ * Every way `now` departs from the data: a difference nobody named, a named one with another value,
+ * and a named one that does not occur. Empty when the data tells the whole story.
+ */
+export function unexplained(row: CapturedRow, now: Observation): string[] {
+  const captured =
+    row.otherNodeMessage !== null && now.message === row.otherNodeMessage
+      ? { ...row.captured, message: row.otherNodeMessage }
+      : row.captured;
+  const fields = FIELDS.filter((field) => field !== 'message' || comparesMessage(captured));
+  return fields.flatMap((field) => {
+    const [named, ...repeats] = row.differences.filter((difference) => difference.field === field);
+    if (repeats.length > 0) return [`${field}: named more than once`];
+    const seen = `captured ${JSON.stringify(captured[field])}, now ${JSON.stringify(now[field])}`;
+    const changed = !isDeepStrictEqual(captured[field], now[field]);
+    if (named === undefined) return changed ? [`${field}: unnamed difference, ${seen}`] : [];
+    if (!changed) return [`${field}: ${nameOf(named.because)} no longer occurs, ${seen}`];
+    if (isDeepStrictEqual(named.now, now[field])) return [];
+    return [`${field}: ${nameOf(named.because)} expects ${JSON.stringify(named.now)}, ${seen}`];
+  });
+}
+
+const PROXY_VARIABLES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((name) => [
+  name,
+  name.toLowerCase(),
+  `npm_config_${name.toLowerCase()}`,
+]);
+
+/** This process's environment with only the row's own proxy settings in it. */
+function proxyEnvironment(settings: Readonly<Record<string, string>>): Record<string, string | undefined> {
+  return { ...Object.fromEntries(PROXY_VARIABLES.map((name) => [name, undefined])), ...settings };
+}
+
+async function probeHere(request: ProbeRequest, env: Record<string, string | undefined>): Promise<ProbeOutcome> {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  const { waitsMs, restore } = recordRetryWaits();
+  try {
+    return await probeLink(request, waitsMs);
+  } finally {
+    restore();
+    vi.unstubAllEnvs();
+  }
+}
+
+const CHILD_SCRIPT = safePath.join(import.meta.dirname, 'external-link-parity-child.ts');
+const PACKAGE_DIR = safePath.resolve(import.meta.dirname, '..', '..');
+
+/** Only stops a runaway child. A check that never settles ends by itself, well before this. */
+const CHILD_BOUND_MS = 50_000;
+
+async function probeInChild(request: ProbeRequest, env: Record<string, string | undefined>): Promise<ProbeOutcome> {
+  const args = ['--import', 'tsx', CHILD_SCRIPT, JSON.stringify(request)];
+  const options = { cwd: PACKAGE_DIR, env: { ...process.env, ...env }, timeout: CHILD_BOUND_MS };
+  const ending = await new Promise<{ failed: boolean; stdout: string; stderr: string }>((resolve) => {
+    execFile(NODE_EXECUTABLE, args, options, (error, stdout, stderr) => {
+      resolve({ failed: error !== null, stdout, stderr });
+    });
+  });
+  if (ending.stdout === '') throw new Error(`the child reported nothing: ${ending.stderr}`);
+  const outcome = JSON.parse(ending.stdout) as ProbeOutcome;
+  const endsInFailure = outcome.outcome === 'crashed' || outcome.outcome === 'never settled';
+  if (ending.failed !== endsInFailure) {
+    throw new Error(`the child reported "${outcome.outcome}" but ended ${ending.failed ? 'in failure' : 'cleanly'}: ${ending.stderr}`);
+  }
+  return outcome;
+}
+
+/** Stands in for the document's link, so a URL that Markdown cannot carry still gets its finding. */
+const PLACEHOLDER_URL = 'https://page.invalid/';
+const VALIDATOR_MODULE = '../../src/external-link-validator.js';
+
+/** The finding a validation run makes of `result`, from the registry itself. */
+async function findingFor(
+  result: LinkValidationResult,
+  directory: string,
+): Promise<Pick<Observation, 'code' | 'message'>> {
+  const document = safePath.join(directory, 'page.md');
+  writeFileSync(document, `[link](${PLACEHOLDER_URL})\n`);
+  vi.doMock(VALIDATOR_MODULE, () => ({
+    ExternalLinkValidator: class {
+      validateLinks(): Promise<LinkValidationResult[]> {
+        return Promise.resolve([{ ...result, url: PLACEHOLDER_URL }]);
+      }
+    },
+  }));
+  try {
+    const registry = new ResourceRegistry({ baseDir: directory });
+    await registry.addResource(document);
+    const { issues } = await registry.validate({ checkExternalUrls: true });
+    if (issues.length > 1) throw new Error(`one link made ${String(issues.length)} findings`);
+    return { code: issues[0]?.code ?? null, message: issues[0]?.message ?? null };
+  } finally {
+    vi.doUnmock(VALIDATOR_MODULE);
+  }
+}
+
+/** Run `row` against servers of its own and record what happened. */
+export async function observe(row: ParityRow, scratch: string): Promise<Observation> {
+  const servers = await startParityServers(siteAnswers);
+  try {
+    const directory = mkdtempSync(safePath.join(scratch, 'row-'));
+    const request: ProbeRequest = {
+      url: row.url(servers.at),
+      cacheDir: safePath.join(directory, 'cache'),
+      timeoutMs: row.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    };
+    const probe = row.ownProcess === true ? probeInChild : probeHere;
+    const outcome = await probe(request, proxyEnvironment(row.env?.(servers.at) ?? {}));
+    const seen = { outcome: outcome.outcome, requests: servers.requests(), waitsMs: outcome.waitsMs };
+    if (outcome.outcome !== 'answered') {
+      const message = 'message' in outcome ? servers.normalise(outcome.message) : null;
+      return { ...seen, alive: null, status: null, code: null, message, cached: null };
+    }
+    const { code, message } = await findingFor(outcome.result, directory);
+    return {
+      ...seen,
+      alive: outcome.result.status === 'ok',
+      status: outcome.result.statusCode,
+      code,
+      message: message === null ? null : servers.normalise(message),
+      cached: outcome.cached,
+    };
+  } finally {
+    await servers.close();
+  }
+}

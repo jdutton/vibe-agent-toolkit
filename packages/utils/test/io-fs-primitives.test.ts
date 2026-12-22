@@ -8,6 +8,7 @@
 
 /* eslint-disable local/no-fs-mkdirSync, local/no-fs-realpathSync -- the subject: these rules read an import of io/fs/primitives as node:fs, and every flagged call here is the primitive under test */
 import nodeFs from 'node:fs';
+import nodeOs from 'node:os';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +21,7 @@ import {
   openFile,
   openForReading,
   openForReadingSync,
+  operatorUserName,
   outside,
   readdir,
   readdirSync,
@@ -396,6 +398,44 @@ describe('io/fs/primitives', () => {
     expect(await ioDeltaIn(root, () => [homeDirectory(), tempDirectoryName()])).toEqual({});
     expect(homeDirectory()).not.toBe('');
     expect(tempDirectoryName()).not.toBe('');
+  });
+
+  describe('the operator\'s user name', () => {
+    const accountIs = (name: string): void => {
+      vi.spyOn(nodeOs, 'userInfo').mockReturnValue({ ...nodeOs.userInfo(), username: name });
+    };
+    const accountThrows = (error: Error): void => {
+      vi.spyOn(nodeOs, 'userInfo').mockImplementation(() => {
+        throw error;
+      });
+    };
+    const NO_ENTRY = Object.assign(new Error('uv_os_get_passwd returned ENOENT'), { code: 'ERR_SYSTEM_ERROR' });
+
+    it('is the account\'s, and counts nothing', async () => {
+      accountIs('ann');
+      vi.stubEnv('USER', 'other');
+      expect(await ioDeltaIn(root, () => operatorUserName())).toEqual({});
+      expect(operatorUserName()).toBe('ann');
+    });
+
+    it.each([
+      [{ USER: 'u', USERNAME: 'w' }, 'u'],
+      [{ USER: '', USERNAME: 'w' }, 'w'],
+      [{ USER: '', USERNAME: '' }, undefined],
+    ])('of a user with no account entry, or an empty one, is read from %j', (env, name) => {
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      accountThrows(NO_ENTRY);
+      expect(operatorUserName()).toBe(name);
+      vi.restoreAllMocks();
+      accountIs('');
+      expect(operatorUserName()).toBe(name);
+    });
+
+    it('throws any other failure to read the account', () => {
+      const failure = new Error('out of memory');
+      accountThrows(failure);
+      expect(() => operatorUserName()).toThrow(failure);
+    });
   });
 
   it('the current directory counts nothing and is read at call time', async () => {

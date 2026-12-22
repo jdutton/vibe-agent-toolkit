@@ -34,6 +34,7 @@ import { fsFaultOf, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../../e
 import { safePath, toForwardSlash } from '../../path-core.js';
 import { countIo, noteIntent } from '../../work-counters.js';
 import { readEnv, VAT_CACHE_DIR_ENV } from '../env.js';
+import type { HostClass } from '../net/policy.js';
 
 import { classifyPlace, type PlaceGiven, VAT_INSTALL_DIRECTORIES } from './classify.js';
 import { asCountingsOwnIo } from './counting-window.js';
@@ -330,6 +331,25 @@ export function performLater(entryPoint: string, path: string, purpose: IoPurpos
 /** {@link performSync} for a git process, at place git by construction: its cwd is never classified. */
 export function performAtGit<T>(op: IoOperation, call: () => T): T {
   return ioTimer.sync(op, countAt(op, 'git'), call);
+}
+
+/** Where every request acts. */
+const NETWORK = 'network';
+
+/**
+ * {@link performAsync} for one request, at place network by construction. It is told which class of
+ * host is asked and nothing else: a URL can hold a login, and counts and times are written to disk.
+ *
+ * @param entryPoint - The primitive's export name
+ * @param purpose - Why the request is made; one not expected to reach the network notes `purposeMismatch`
+ * @param host - The class of the host asked
+ * @param call - The request, to the end of whatever is read of its answer
+ */
+export function performAtNetwork<T>(entryPoint: string, purpose: IoPurpose, host: HostClass, call: () => Promise<T>): Promise<T> {
+  const place = countAt('io.net.requests', NETWORK);
+  countIo(`io.net.requests.${host}`, 1);
+  if (!purposeReaches(purpose, NETWORK)) noteIntent('purposeMismatch', `outside.${entryPoint}`, NETWORK);
+  return ioTimer.async('io.net.requests', place, call);
 }
 
 /**

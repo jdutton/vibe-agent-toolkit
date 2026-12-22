@@ -35,8 +35,11 @@
  * count through the internal {@link countIo}, never through {@link countWork}, which refuses
  * an io name at compile time and at run time.
  *
- * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.net.*`,
+ * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.net.requests`,
  *   `io.resolve.calls`, `io.import.dynamic`.
+ * - Beside a request, no operation of its own: `io.net.requests.loopback` or
+ *   `io.net.requests.remote`, by the host as written, and `io.net.redirects`, one per redirect
+ *   followed. `io.net.requests` counts every request made: each redirect, retry and answer to a login challenge.
  * - Per place: `io.place.*`, one per operation, by the place the operation touched: the place
  *   classifier's answer (`io/place/classify.ts`), or `io.place.git` by construction for the git
  *   primitives.
@@ -54,7 +57,8 @@
  *   (d) a git-tracked file read from disk counts as root; (e) VAT packages in other
  *   `node_modules` count as host, and other programs' temp files count as vatState.
  * - Library I/O inside the io module is counted once at its edge, per call, not per operation
- *   the library makes (`@vibe-validate/git`, `which`, `adm-zip`, Node's resolver). A child
+ *   the library makes (`@vibe-validate/git`, `which`, `adm-zip`, Node's resolver; `proxy-agent`'s
+ *   own request to a proxy, and its download of a PAC file, are part of the one request). A child
  *   process's own I/O counts once, as its `io.process.spawns`; objects read through an open git
  *   `cat-file` child add no io counter.
  * - Environment reads and writes, `os.homedir()` and the temp root's name read process state and
@@ -114,6 +118,9 @@ export const IO_COUNTER_NAMES = [
   'io.fs.chmod',
   'io.process.spawns',
   'io.net.requests',
+  'io.net.requests.loopback',
+  'io.net.requests.remote',
+  'io.net.redirects',
   'io.net.bytes',
   'io.resolve.calls',
   'io.import.dynamic',

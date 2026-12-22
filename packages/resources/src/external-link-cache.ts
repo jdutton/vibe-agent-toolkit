@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { threadId } from 'node:worker_threads';
 
-import { fsFaultOf, safePath } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { outside, renameFileAtomicAs } from '@vibe-agent-toolkit/utils/io';
 
 import {
 	type ExternalLinkCacheEntry,
@@ -33,12 +34,18 @@ const CACHE_DIR_MODE = 0o700;
  */
 type CacheEntry = ExternalLinkCacheEntry;
 
-/**
- * Cache storage format
- */
-interface CacheData {
-	[url: string]: CacheEntry;
+/** Entries by cache key: a hash of the URL, never the URL itself. */
+type CacheEntries = Map<string, CacheEntry>;
+
+/** What the file does not hold yet. */
+interface UnsavedChanges {
+	/** True after a `clear`: the next write starts from nothing instead of from the file. */
+	readonly replacesFile: boolean;
+	readonly entries: CacheEntries;
 }
+
+/** Tells apart the temporary files of one thread; the process and thread ids do the rest. */
+let tempFileCounter = 0;
 
 /**
  * Keep only the entries this build can account for.
@@ -51,7 +58,7 @@ interface CacheData {
  * yields `NaN > ttlMs === false`, so it is silently reported as a *live* cached
  * result, forever, and no lookup ever touches it to find out otherwise.
  * Filtering once, where the bytes enter the process, is what makes
- * {@link CacheData}'s type honest for every reader rather than for one of them.
+ * {@link CacheEntries}'s type honest for every reader rather than for one of them.
  *
  * ## Per entry, not per file
  *
@@ -61,26 +68,23 @@ interface CacheData {
  * internet re-fetch. Each entry stands or falls alone; a rejected one is simply
  * absent, and the next `set` for that URL rewrites it.
  *
- * ⚠️ Rejected entries are dropped from memory, not eagerly rewritten to disk.
- * They vanish from the file the next time anything calls `saveCache`, which is
- * a `set` or a `clear`. A read-only run leaves them where they lie — harmless,
- * since nothing in this process can see them, and cheaper than a disk write on
- * every lookup (which is what the removed version check did).
+ * ⚠️ Rejected entries are dropped as they are read, not eagerly rewritten to
+ * disk: the next write leaves them out, and a read-only run leaves them where
+ * they lie, since nothing in this process can see them.
  *
- * `Object.fromEntries` rather than assignment into a literal, deliberately: the
- * keys come from a file any local user can write, and `entries['__proto__'] =`
- * on an object literal mutates the prototype instead of adding a property.
- * `fromEntries` defines an own data property, so a hostile key is inert data.
+ * A `Map`, deliberately: the keys come from a file any local user can write,
+ * and assigning `__proto__` on an object literal mutates the prototype. In a
+ * map a hostile key is inert data.
  *
  * @param value - The `JSON.parse` product of the cache file, unvalidated
  * @returns Every well-formed entry, keyed as stored
  */
-function readEntries(value: unknown): CacheData {
+function readEntries(value: unknown): CacheEntries {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return {};
+		return new Map();
 	}
 
-	return Object.fromEntries(
+	return new Map(
 		Object.entries(value).flatMap(([key, candidate]) => {
 			const parsed = ExternalLinkCacheEntrySchema.safeParse(candidate);
 			return parsed.success ? [[key, parsed.data] as const] : [];
@@ -89,13 +93,46 @@ function readEntries(value: unknown): CacheData {
 }
 
 /**
+ * Add `changes` to what the file holds, keeping the newer entry of each key:
+ * another process may have checked the same URL later than this one did.
+ *
+ * A stored entry dated in the future does not count as newer. It never expires,
+ * so letting it win would pin its verdict against every later check.
+ */
+function mergeNewest(stored: CacheEntries, changes: CacheEntries): CacheEntries {
+	const now = Date.now();
+	const merged = new Map(stored);
+	for (const [key, entry] of changes) {
+		const existing = stored.get(key);
+		const storedIsNewer = existing !== undefined && existing.timestamp > entry.timestamp && existing.timestamp <= now;
+		if (!storedIsNewer) merged.set(key, entry);
+	}
+	return merged;
+}
+
+/** Remove a temporary file after a failed write, whose own fault is the one that matters. */
+async function removeTempQuietly(path: string): Promise<void> {
+	try {
+		await outside.rm('vatState', path, { force: true });
+	} catch (error) {
+		if (fsFaultOf(error) === undefined) throw error;
+	}
+}
+
+/**
  * External link validation cache
  *
  * Stores results of external URL checks to minimize redundant network requests.
  * Uses file-based storage for persistence across runs.
  *
- * Cache keys are SHA-256 hashes of normalized URLs to handle long URLs and
- * special characters safely in filenames.
+ * Cache keys are SHA-256 hashes of normalized URLs, so the file never spells out
+ * a URL, which may carry a login or a token.
+ *
+ * Many checks finish at once, and other processes share the file. So one load
+ * serves every caller, one write runs at a time and takes every result waiting
+ * for it, and each write adds to what the file holds by then and replaces it in
+ * one step. Two processes writing at the same instant can still lose an entry,
+ * which costs one repeated request.
  *
  * Example:
  * ```typescript
@@ -115,7 +152,12 @@ export class ExternalLinkCache {
 	private readonly cacheDir: string;
 	private readonly ttlHours: number;
 	private readonly cacheFile: string;
-	private cache: CacheData | null = null;
+	private readonly entries: CacheEntries = new Map();
+	private loading: Promise<void> | null = null;
+	private unsaved: UnsavedChanges = { replacesFile: false, entries: new Map() };
+	/** The write that has not begun, which later changes can still join. */
+	private waitingWrite: Promise<void> | null = null;
+	private lastWrite: Promise<void> = Promise.resolve();
 
 	/**
 	 * Create a new external link cache
@@ -130,58 +172,95 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * Load cache from disk. Fail-soft: any IO error (ENOENT, EACCES, EROFS,
-	 * corrupted JSON, …) degrades to an empty cache instead of throwing, and
-	 * every surviving entry is put through {@link readEntries} — fail-soft
-	 * covers unreadable bytes, the schema covers readable ones this build
-	 * cannot account for, and neither is a substitute for the other.
-	 *
-	 * Why no error propagation: `vat resources validate` should keep running
-	 * when the cache file isn't reachable (read-only filesystem, permission
-	 * mismatch, full disk) — a missing cache costs an extra network round-trip,
-	 * an exception costs the whole run.
+	 * Load the file into memory, once: every caller shares the one load, since a
+	 * second one finishing late would discard what was stored in between.
 	 */
-	private async loadCache(): Promise<CacheData> {
-		if (this.cache !== null) {
-			return this.cache;
-		}
+	private load(): Promise<void> {
+		this.loading ??= this.fillFromFile();
+		return this.loading;
+	}
 
+	/**
+	 * Fail-soft: a filesystem fault leaves the cache empty instead of throwing. A
+	 * missing cache costs an extra network round-trip, an exception costs the
+	 * whole run. A bug in this class is not a fault, and stays loud.
+	 */
+	private async fillFromFile(): Promise<void> {
 		try {
-			await fs.mkdir(this.cacheDir, { recursive: true, mode: CACHE_DIR_MODE });
-			 
-			// eslint-disable-next-line local/no-raw-text-decode -- reading back this cache's own JSON, written as UTF-8 by `save()` below
-			const data = await fs.readFile(this.cacheFile, 'utf-8');
-			this.cache = readEntries(JSON.parse(data));
-			return this.cache;
+			for (const [key, entry] of await this.readFile()) this.entries.set(key, entry);
 		} catch (error) {
-			// All IO and parse errors degrade to an empty cache. Subsequent
-			// reads see the same empty cache (this.cache is set), so we don't
-			// re-spam mkdir/read on every lookup within the same run. A bug in
-			// this class is neither, and stays loud.
-			if (fsFaultOf(error) === undefined && !(error instanceof SyntaxError)) throw error;
-			this.cache = {};
-			return this.cache;
+			if (fsFaultOf(error) === undefined) throw error;
 		}
 	}
 
 	/**
-	 * Save cache to disk. Fail-soft: any IO error becomes a no-op instead of
-	 * throwing. Same rationale as `loadCache` — a non-persisted entry costs an
-	 * extra fetch on the next run, an exception costs the whole current run.
+	 * What the file holds now. No file, or one that is not JSON, holds nothing;
+	 * a file that cannot be read is the caller's to judge.
 	 */
-	private async saveCache(): Promise<void> {
-		if (this.cache === null) {
-			return;
-		}
-
+	private async readFile(): Promise<CacheEntries> {
 		try {
-			await fs.mkdir(this.cacheDir, { recursive: true, mode: CACHE_DIR_MODE });
-			await fs.writeFile(this.cacheFile, JSON.stringify(this.cache, null, 2), 'utf-8');
+			const bytes = await outside.readFile('vatState', this.cacheFile);
+			// eslint-disable-next-line local/no-raw-text-decode -- reading back this cache's own JSON, written as UTF-8 by `replaceFile()` below
+			return readEntries(JSON.parse(bytes.toString('utf-8')));
 		} catch (error) {
-			// No-op on IO failure. The in-memory cache (`this.cache`) is still
-			// authoritative for the current run; only the disk persistence is
-			// lost. Anything that is not the filesystem refusing is a bug.
+			if (isPathAbsentError(error) || error instanceof SyntaxError) return new Map();
+			throw error;
+		}
+	}
+
+	/**
+	 * Write the unsaved changes, after any write already running.
+	 *
+	 * @returns A promise that settles when the write holding them has finished
+	 */
+	private save(): Promise<void> {
+		this.waitingWrite ??= this.writeAfter(this.lastWrite);
+		this.lastWrite = this.waitingWrite;
+		return this.waitingWrite;
+	}
+
+	/** The previous write's own callers hear how it ended; this one only waits its turn. */
+	private async writeAfter(previous: Promise<void>): Promise<void> {
+		await Promise.allSettled([previous]);
+		this.waitingWrite = null;
+		await this.writeUnsaved();
+	}
+
+	/**
+	 * Fail-soft like the load. Changes that could not be written stay unsaved, so
+	 * the next write takes them along, unless a `clear` came in between.
+	 */
+	private async writeUnsaved(): Promise<void> {
+		const changes = this.unsaved;
+		this.unsaved = { replacesFile: false, entries: new Map() };
+		try {
+			await outside.mkdir('vatState', this.cacheDir, { recursive: true, mode: CACHE_DIR_MODE });
+			// A file that cannot be read fails the write: replacing it would drop
+			// entries this process never saw.
+			const stored = changes.replacesFile ? new Map<string, CacheEntry>() : await this.readFile();
+			const live = [...mergeNewest(stored, changes.entries)].filter(([, entry]) => !this.isExpired(entry));
+			await this.replaceFile(JSON.stringify(Object.fromEntries(live), null, 2));
+		} catch (error) {
+			if (!this.unsaved.replacesFile) {
+				this.unsaved = {
+					replacesFile: changes.replacesFile,
+					entries: new Map([...changes.entries, ...this.unsaved.entries]),
+				};
+			}
 			if (fsFaultOf(error) === undefined) throw error;
+		}
+	}
+
+	/** Replace the file in one step, so no reader ever sees half of it. */
+	private async replaceFile(json: string): Promise<void> {
+		tempFileCounter += 1;
+		const tempPath = `${this.cacheFile}.${String(process.pid)}.${String(threadId)}.${String(tempFileCounter)}.tmp`;
+		try {
+			await outside.writeFile('vatState', tempPath, json, { encoding: 'utf-8' });
+			await renameFileAtomicAs('vatState', tempPath, this.cacheFile);
+		} catch (error) {
+			await removeTempQuietly(tempPath);
+			throw error;
 		}
 	}
 
@@ -246,7 +325,7 @@ export class ExternalLinkCache {
 	 *
 	 * There is no version field to check. Shape is settled before an entry ever
 	 * reaches here — {@link readEntries} ran at load, so anything still in
-	 * `cache` is an entry this build can account for, and the only question
+	 * `entries` is an entry this build can account for, and the only question
 	 * left at lookup time is age. Ordering the two that way is deliberate: a
 	 * foreign entry is not merely unusable for *this* URL, it is unusable for
 	 * every reader, so rejecting it per-lookup would have been the narrower fix.
@@ -255,17 +334,17 @@ export class ExternalLinkCache {
 	 * @returns Cache entry or null if not found/expired
 	 */
 	async get(url: string): Promise<CacheEntry | null> {
-		const cache = await this.loadCache();
+		await this.load();
 		const key = this.getCacheKey(url);
-		const entry = cache[key];
+		const entry = this.entries.get(key);
 
 		if (!entry) {
 			return null;
 		}
 
 		if (this.isExpired(entry)) {
-			delete cache[key];
-			await this.saveCache();
+			// From memory only: the next write leaves it out of the file too.
+			this.entries.delete(key);
 			return null;
 		}
 
@@ -273,51 +352,45 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * Store validation result in cache
+	 * Store validation result in cache. Resolves when a write holding the result
+	 * has finished, or the disk has refused it.
 	 *
 	 * @param url - URL to cache
 	 * @param statusCode - HTTP status code
 	 * @param statusMessage - HTTP status message
 	 */
 	async set(url: string, statusCode: number, statusMessage: string): Promise<void> {
-		const cache = await this.loadCache();
+		await this.load();
 		const key = this.getCacheKey(url);
+		const entry: CacheEntry = { statusCode, statusMessage, timestamp: Date.now() };
 
-		cache[key] = {
-			statusCode,
-			statusMessage,
-			timestamp: Date.now(),
-		};
+		this.entries.set(key, entry);
+		this.unsaved.entries.set(key, entry);
 
-		await this.saveCache();
+		await this.save();
 	}
 
 	/**
-	 * Clear all cache entries
+	 * Clear all cache entries, those other processes stored included
 	 */
 	async clear(): Promise<void> {
-		this.cache = {};
-		await this.saveCache();
+		// Loaded first, so a load in progress cannot bring entries back.
+		await this.load();
+		this.entries.clear();
+		this.unsaved = { replacesFile: true, entries: new Map() };
+		await this.save();
 	}
 
 	/**
 	 * Get cache statistics
 	 */
 	async getStats(): Promise<{ total: number; expired: number }> {
-		const cache = await this.loadCache();
-		const keys = Object.keys(cache);
-		const expired = keys.filter((key) => {
-			const entry = cache[key];
-			// Type guard: ensure entry exists before checking expiration
-			if (entry === undefined) {
-				return false;
-			}
-			return this.isExpired(entry);
-		}).length;
+		await this.load();
+		const entries = [...this.entries.values()];
 
 		return {
-			total: keys.length,
-			expired,
+			total: entries.length,
+			expired: entries.filter((entry) => this.isExpired(entry)).length,
 		};
 	}
 }

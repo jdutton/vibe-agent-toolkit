@@ -32,6 +32,38 @@ async function writeRawCache(dir: string, contents: unknown): Promise<void> {
 	await fs.writeFile(safePath.join(dir, CACHE_FILE), JSON.stringify(contents));
 }
 
+const RUN_SIZE = 200;
+const RUN_URLS = Array.from({ length: RUN_SIZE }, (_, index) => `https://site-${String(index)}.example.com`);
+
+/** Store every URL at once, the way a run of link checks does. */
+async function setAll(target: ExternalLinkCache): Promise<void> {
+	await Promise.all(RUN_URLS.map((url) => target.set(url, 200, 'OK')));
+}
+
+/** How many of the run's URLs a cache that starts from the file can answer. */
+async function countOnDisk(dir: string): Promise<number> {
+	const { total } = await new ExternalLinkCache(dir, 24).getStats();
+	return total;
+}
+
+/** Hold the first file write open until `release`, and say when it has begun. */
+function holdFirstWrite(): { begun: Promise<void>; release: () => void; calls: () => number; restore: () => void } {
+	const begun = Promise.withResolvers<void>();
+	const held = Promise.withResolvers<void>();
+	const original = fs.writeFile.bind(fs);
+	const spy = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (...args) => {
+		begun.resolve();
+		await held.promise;
+		await original(...args);
+	});
+	return {
+		begun: begun.promise,
+		release: () => held.resolve(),
+		calls: () => spy.mock.calls.length,
+		restore: () => spy.mockRestore(),
+	};
+}
+
 describe('ExternalLinkCache', () => {
 	let tempDir: string;
 	const suite = setupTempDirTestSuite('link-cache-test-');
@@ -399,6 +431,239 @@ describe('ExternalLinkCache', () => {
 		} finally {
 			writeFile.mockRestore();
 		}
+	});
+
+	describe('results that overlap', () => {
+		it('keeps every result of overlapping writes on disk', async () => {
+			await cache.getStats(); // Loaded already, so only the writes overlap.
+
+			await setAll(cache);
+
+			expect(await countOnDisk(tempDir)).toBe(RUN_SIZE);
+		});
+
+		it('keeps a later result when an earlier write is slow', async () => {
+			const write = holdFirstWrite();
+			try {
+				const slow = cache.set(EXAMPLE_URL, 200, 'OK');
+				await write.begun;
+				const later = cache.set(GITHUB_URL, 200, 'OK');
+				// Give a writer that does not wait its turn every chance to finish first.
+				for (let turn = 0; turn < 50; turn += 1) await fs.stat(tempDir);
+				write.release();
+				await Promise.all([slow, later]);
+			} finally {
+				write.restore();
+			}
+
+			expect(await countOnDisk(tempDir)).toBe(2);
+		});
+
+		it('never has two writes of the file in flight', async () => {
+			await cache.getStats();
+			const original = fs.writeFile.bind(fs);
+			let inFlight = 0;
+			let most = 0;
+			const writeFile = vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
+				inFlight += 1;
+				most = Math.max(most, inFlight);
+				await original(...args);
+				inFlight -= 1;
+			});
+			try {
+				await setAll(cache);
+			} finally {
+				writeFile.mockRestore();
+			}
+
+			expect(most).toBe(1);
+		});
+
+		it('keeps every result in memory when the first lookups overlap', async () => {
+			await setAll(cache);
+
+			expect(await cache.getStats()).toEqual({ total: RUN_SIZE, expired: 0 });
+		});
+
+		it('reads the file once for lookups that overlap', async () => {
+			const readFile = vi.spyOn(fs, 'readFile');
+			try {
+				await Promise.all(RUN_URLS.map((url) => cache.get(url)));
+				expect(readFile).toHaveBeenCalledTimes(1);
+			} finally {
+				readFile.mockRestore();
+			}
+		});
+
+		it('writes a burst of results once', async () => {
+			const writeFile = vi.spyOn(fs, 'writeFile');
+			try {
+				await setAll(cache);
+				expect(writeFile).toHaveBeenCalledTimes(1);
+			} finally {
+				writeFile.mockRestore();
+			}
+		});
+
+		it('combines results that arrive during a write into the next one', async () => {
+			const write = holdFirstWrite();
+			try {
+				const first = cache.set(EXAMPLE_URL, 200, 'OK');
+				await write.begun;
+				const later = setAll(cache);
+				write.release();
+				await Promise.all([first, later]);
+				expect(write.calls()).toBe(2);
+			} finally {
+				write.restore();
+			}
+
+			expect(await countOnDisk(tempDir)).toBe(RUN_SIZE + 1);
+		});
+
+		it('keeps the entries of another instance on the same file', async () => {
+			const other = new ExternalLinkCache(tempDir, 24);
+			await Promise.all([cache.getStats(), other.getStats()]);
+
+			await cache.set(EXAMPLE_URL, 200, 'OK');
+			await other.set(GITHUB_URL, 200, 'OK');
+
+			const reader = new ExternalLinkCache(tempDir, 24);
+			expect(await reader.get(EXAMPLE_URL)).not.toBeNull();
+			expect(await reader.get(GITHUB_URL)).not.toBeNull();
+		});
+
+		it('clears a result whose write is still in flight', async () => {
+			const write = holdFirstWrite();
+			try {
+				const storing = cache.set(EXAMPLE_URL, 200, 'OK');
+				await write.begun;
+				const clearing = cache.clear();
+				write.release();
+				await Promise.all([storing, clearing]);
+			} finally {
+				write.restore();
+			}
+
+			expect(await cache.get(EXAMPLE_URL)).toBeNull();
+			expect(await countOnDisk(tempDir)).toBe(0);
+		});
+
+		it('clears what another instance stored since this one loaded', async () => {
+			await cache.getStats();
+			await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200, 'OK');
+
+			await cache.clear();
+
+			expect(await countOnDisk(tempDir)).toBe(0);
+		});
+	});
+
+	describe('a write that fails', () => {
+		const refusal = (): Error => Object.assign(new Error('refused'), { code: 'ENOSPC', syscall: 'write' });
+
+		it('resolves, and a later write stores its result too', async () => {
+			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
+			try {
+				await cache.set(EXAMPLE_URL, 200, 'OK');
+				await cache.set(GITHUB_URL, 200, 'OK');
+			} finally {
+				writeFile.mockRestore();
+			}
+
+			const reader = new ExternalLinkCache(tempDir, 24);
+			expect(await reader.get(EXAMPLE_URL)).not.toBeNull();
+			expect(await reader.get(GITHUB_URL)).not.toBeNull();
+		});
+
+		it('does not stop the writes waiting behind a defect', async () => {
+			const bug = new TypeError('simulated defect inside writeFile');
+			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(bug);
+			try {
+				const failing = cache.set(EXAMPLE_URL, 200, 'OK');
+				await expect(failing).rejects.toBe(bug);
+				await cache.set(GITHUB_URL, 200, 'OK');
+			} finally {
+				writeFile.mockRestore();
+			}
+
+			expect(await new ExternalLinkCache(tempDir, 24).get(GITHUB_URL)).not.toBeNull();
+		});
+
+		it('keeps the newer result another instance stored in the meantime', async () => {
+			vi.useFakeTimers({ toFake: ['Date'] });
+			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
+			try {
+				await cache.set(EXAMPLE_URL, 404, 'Not Found');
+				vi.setSystemTime(Date.now() + 1000);
+				await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200, 'OK');
+				await cache.set(GITHUB_URL, 200, 'OK');
+
+				const stored = await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL);
+				expect(stored?.statusCode).toBe(200);
+			} finally {
+				writeFile.mockRestore();
+				vi.useRealTimers();
+			}
+		});
+
+		it('leaves the file whole and no temporary file behind', async () => {
+			await cache.set(EXAMPLE_URL, 200, 'OK');
+			const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(refusal());
+			try {
+				await cache.set(GITHUB_URL, 200, 'OK');
+				expect(rename).toHaveBeenCalledTimes(1);
+			} finally {
+				rename.mockRestore();
+			}
+
+			expect(await fs.readdir(tempDir)).toEqual([CACHE_FILE]);
+			expect(await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL)).not.toBeNull();
+		});
+
+		it('does not replace a file it could not read back', async () => {
+			await cache.set(EXAMPLE_URL, 200, 'OK');
+			const refused = Object.assign(new Error('refused'), { code: 'EACCES', syscall: 'open' });
+			const readFile = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(refused);
+			try {
+				await cache.set(GITHUB_URL, 200, 'OK');
+				expect(readFile).toHaveBeenCalledTimes(1);
+			} finally {
+				readFile.mockRestore();
+			}
+
+			expect(await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL)).not.toBeNull();
+		});
+	});
+
+	it('drops an expired entry without a write, and the next write leaves it out', async () => {
+		const hour = 60 * 60 * 1000;
+		await writeRawCache(tempDir, {
+			[entryKey(BROKEN_URL)]: { statusCode: 404, statusMessage: 'Not Found', timestamp: Date.now() - 25 * hour },
+		});
+		const writeFile = vi.spyOn(fs, 'writeFile');
+		try {
+			expect(await cache.get(BROKEN_URL)).toBeNull();
+			expect(await cache.getStats()).toEqual({ total: 0, expired: 0 });
+			expect(writeFile).not.toHaveBeenCalled();
+		} finally {
+			writeFile.mockRestore();
+		}
+
+		await cache.set(EXAMPLE_URL, 200, 'OK');
+		expect(await new ExternalLinkCache(tempDir, 24).getStats()).toEqual({ total: 1, expired: 0 });
+	});
+
+	it('replaces a stored entry dated in the future', async () => {
+		// Newest wins, but a wrong clock must not pin a verdict no later check can replace.
+		await writeRawCache(tempDir, {
+			[entryKey(EXAMPLE_URL)]: { statusCode: 404, statusMessage: 'Not Found', timestamp: Date.now() + 1e9 },
+		});
+
+		await cache.set(EXAMPLE_URL, 200, 'OK');
+
+		const stored = await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL);
+		expect(stored?.statusCode).toBe(200);
 	});
 
 	it('should clear all cache entries', async () => {
