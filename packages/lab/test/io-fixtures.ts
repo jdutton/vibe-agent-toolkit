@@ -63,6 +63,7 @@ export function ioCommand(over: Partial<IoCommandStats> = {}): IoCommandStats {
     stable: true,
     extentSource: null,
     processes: 2,
+    threadsPerRepeat: [1, 1],
     loaderCalls: 6371,
     userCalls: 436,
     sites: [ioSite()],

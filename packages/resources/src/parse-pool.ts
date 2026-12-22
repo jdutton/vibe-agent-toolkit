@@ -113,7 +113,7 @@ import {
 import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import { ioIsTimed, settleWorkerIo, type WorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
-import type { ContentKey } from './content-key.js';
+import { type ContentKey, DOCUMENT_PARSER_KINDS } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
@@ -142,7 +142,7 @@ import {
   workerHeapCeilingMb,
   workerHeapGeometry,
 } from './parse-limits.js';
-import { affordableWidth, type ParseBytes, type ParseCost } from './parse-pool-width.js';
+import { affordableWidth, observeParse, type ParsableRemainder, unparsedCosts } from './parse-pool-width.js';
 import {
   type ParseThreadTiming,
   parseTimingEnabled,
@@ -503,6 +503,17 @@ type ParseWireFacts = Omit<ParseResult, 'content' | 'sizeBytes' | 'frontmatter'>
   frontmatterValue?: string;
 };
 
+/** A job's answer as the worker decides it, before the time it took and the thread's io are added. */
+export type ParseWorkerAnswerBody =
+  | { id: number; facts: ParseWireFacts }
+  | { id: number; stored: string }
+  | { id: number; harnessFacts: HarnessContentFacts }
+  | { id: number; dataRows: DataRowsAnswer }
+  | { id: number; tsRows: TsRowsAnswer }
+  | { id: number; tsconfig: TsconfigJobAnswer }
+  | { id: number; failure: ParseWorkerFailure }
+  | { id: number; breach: ParseLimitName; found?: number };
+
 /**
  * Everything a worker sends back.
  *
@@ -520,14 +531,15 @@ type ParseWireFacts = Omit<ParseResult, 'content' | 'sizeBytes' | 'frontmatter'>
  * reply (the pool's `#settle`). A thread that dies loses only what it had not yet sent.
  */
 export type ParseWorkerResponse =
-  | { id: number; facts: ParseWireFacts; readonly io: WorkerIo }
-  | { id: number; stored: string; readonly io: WorkerIo }
-  | { id: number; harnessFacts: HarnessContentFacts; readonly io: WorkerIo }
-  | { id: number; dataRows: DataRowsAnswer; readonly io: WorkerIo }
-  | { id: number; tsRows: TsRowsAnswer; readonly io: WorkerIo }
-  | { id: number; tsconfig: TsconfigJobAnswer; readonly io: WorkerIo }
-  | { id: number; failure: ParseWorkerFailure; readonly io: WorkerIo }
-  | { id: number; breach: ParseLimitName; found?: number; readonly io: WorkerIo }
+  | (ParseWorkerAnswerBody & {
+      /**
+       * What the job took on the thread once its parser had loaded, in ms by the worker's clock, or
+       * `null` when the parser never loaded. For the pool's own width alone (`parse-pool-width.ts`):
+       * a clock read on the parent would time how late the parent read the answer.
+       */
+      readonly ranMs: number | null;
+      readonly io: WorkerIo;
+    })
   | ParseWorkerReuseCheck
   | ParseWorkerReady
   | ParseWorkerParserLoaded
@@ -563,6 +575,11 @@ interface ParseWorkerParserLoaded {
   /** The job the parser loaded for: only that job's clock moves. */
   id: number;
   parserLoaded: ParserModuleKind;
+  /**
+   * What that took, in ms by the worker's clock: the thread's own start, and the parser's load. What
+   * one more thread would cost this run (`parse-pool-width.ts`).
+   */
+  loadMs: number;
   /** The io the parser's load made: see {@link ParseWorkerResponse}. */
   readonly io: WorkerIo;
 }
@@ -759,10 +776,11 @@ export interface ParsePool {
    * parses it has finished cost (`parse-pool-width.ts`). It answers a width and never the time
    * behind it: how long a parse took stays inside the pool.
    *
-   * @param remaining - Bytes still to parse, by kind
-   * @returns A width from 1 to {@link size}; 1 until a parse has finished
+   * @param remaining - Documents still to parse, by kind
+   * @param width - The width already reached
+   * @returns A width from `width` to {@link size}; `width` until a parse has finished
    */
-  affordableWidth(remaining: ParseBytes): number;
+  affordableWidth(remaining: ParsableRemainder, width: number): number;
   /**
    * The worker ceiling. Threads are spawned lazily up to it and never beyond,
    * so a pool that parses one document owns one thread regardless of this.
@@ -823,10 +841,16 @@ export interface ParseWorkerData {
   forbiddenCount: ForbiddenWorkCountPolicy;
   /** Whether the thread times its io, as the starting thread does (`ioIsTimed()`), read when it starts. */
   timeIo: boolean;
+  /**
+   * When the thread was started, on the clock every thread shares (`performance.timeOrigin +
+   * performance.now()`): a thread cannot see its own start, and its module graph loads before any
+   * line of it runs. Never in {@link workerKey}: it tells no two threads apart.
+   */
+  startedAt: number;
 }
 
-/** What a pool holds for every thread it starts; the count policy and the io timing are read per start. */
-type PoolWorkerData = Omit<ParseWorkerData, 'forbiddenCount' | 'timeIo'>;
+/** What a pool holds for every thread it starts; the rest is read per start. */
+type PoolWorkerData = Omit<ParseWorkerData, 'forbiddenCount' | 'startedAt' | 'timeIo'>;
 
 /**
  * The one lock, per copy of this module, under which a parse thread sets V8's `--expose-gc`, takes
@@ -1010,8 +1034,8 @@ interface PendingJob {
    * fresh thread; see {@link #stopAtLoadDeadline} for what bounds them.
    */
   loadStops: number;
-  /** When the clock in force started (`performance.now()`): see {@link LoadStopRun} and `#observeCost`. */
-  clockFrom: number;
+  /** When this job's current load clock started (`performance.now()`): see {@link LoadStopRun}. */
+  loadClockFrom?: number;
   /**
    * The heap sampler — see {@link HEAP_SAMPLE_INTERVAL_MS}. Started at dispatch on a fresh thread,
    * and on a reused one only once its heap check has reported (`#afterReuseCheck`), so no job is
@@ -1090,7 +1114,7 @@ interface PoolWorker {
    * The parser kinds that have loaded on this thread ({@link ParseWorkerParserLoaded}):
    * a time breach on a job whose kind is not here is counted toward its parser kind's load-stop run.
    */
-  parsersLoaded: Set<ParserModuleKind>;
+  parsersLoaded: Map<ParserModuleKind, number>;
   /**
    * Set once the pool is done with this thread — terminated at a limit, closed
    * at shutdown, or already counted as dead — so its later `error` or `exit`
@@ -1158,10 +1182,7 @@ class WorkerParsePool implements ParsePool {
   #unavailable: Error | undefined;
   readonly #drainWaiters: (() => void)[] = [];
   /** What the documents this pool has parsed cost: read by {@link affordableWidth} alone. */
-  readonly #costs: Readonly<Record<DocumentParserKind, ParseCost>> = {
-    markdown: { bytes: 0, ms: 0 },
-    html: { bytes: 0, ms: 0 },
-  };
+  readonly #costs = unparsedCosts();
 
   #nextId = 0;
   #closed = false;
@@ -1242,23 +1263,33 @@ class WorkerParsePool implements ParsePool {
   }
 
   /** @inheritdoc */
-  affordableWidth(remaining: ParseBytes): number {
-    return affordableWidth(remaining, this.#costs, this.size);
+  affordableWidth(remaining: ParsableRemainder, width: number): number {
+    return affordableWidth(remaining, this.#costs, { width, ceiling: this.size });
   }
 
   /**
-   * Add an answered document to what this pool's parses have cost.
+   * Add an answered document to what this pool's parses have cost, whatever the answer: a document
+   * refused, or one its parser threw over, took its time too. One the pool stopped at a limit never
+   * answers, so it is not priced.
    *
-   * Timed on the job's parse clock, which excludes its thread's start, its parser's load and any
-   * wait in the queue ({@link JobClock}): none of those recurs for the documents still to come.
-   *
-   * @param job - The job, answered with facts
+   * @param request - The job
+   * @param ranMs - What it took by its worker's clock, or `null` when its parser never loaded
    */
-  #observeCost({ request, clock, clockFrom }: PendingJob): void {
-    if (request.type !== 'parse' || clock !== 'parse') return;
-    const cost = this.#costs[request.kind];
-    cost.bytes += request.byteLength;
-    cost.ms += performance.now() - clockFrom;
+  #observeCost(request: ParseWorkerJobRequest, ranMs: number | null): void {
+    if (request.type === 'parse' && ranMs !== null) observeParse(this.#costs[request.kind], ranMs);
+  }
+
+  /**
+   * Take what a thread's parsers took to load as what one more thread would cost. An adopted thread
+   * brings its own, having told the pool it came from.
+   *
+   * @param poolWorker - A thread adopted, or one that has just loaded a parser
+   */
+  #observeLoads({ parsersLoaded }: PoolWorker): void {
+    for (const kind of DOCUMENT_PARSER_KINDS) {
+      const loadMs = parsersLoaded.get(kind);
+      if (loadMs !== undefined) this.#costs[kind].loadMs = loadMs;
+    }
   }
 
   /**
@@ -1289,7 +1320,7 @@ class WorkerParsePool implements ParsePool {
     const request: ParseWorkerJobRequest = { ...job, id: this.#nextId };
 
     return new Promise<JobAnswer>((resolve, reject) => {
-      this.#queue.push({ request, resolve, reject, dispatchedAt: 0, clock: 'load', clockFrom: 0, loadStops: 0, thread: 'any' });
+      this.#queue.push({ request, resolve, reject, dispatchedAt: 0, clock: 'load', loadStops: 0, thread: 'any' });
       this.#pump();
     });
   }
@@ -1446,7 +1477,7 @@ class WorkerParsePool implements ParsePool {
     clearTimeout(job.deadline);
     job.clock = clock;
     const armedAt = performance.now();
-    job.clockFrom = armedAt;
+    if (clock === 'load') job.loadClockFrom = armedAt;
     const limitMs = clock === 'load' ? this.#limits.loadMs : this.#limits.timeMs;
     const dueAt = armedAt + limitMs;
     job.deadline = setTimeout(() => {
@@ -1766,7 +1797,7 @@ class WorkerParsePool implements ParsePool {
    */
   #countLoadStop(poolWorker: PoolWorker, job: PendingJob, kind: ParserModuleKind, stop: Error): void {
     const run = this.#loadStopRuns.get(kind);
-    if (run !== undefined && job.clockFrom < run.lastCountedAt) return;
+    if (run !== undefined && (job.loadClockFrom ?? 0) < run.lastCountedAt) return;
     const count = (run?.count ?? 0) + 1;
     this.#loadStopRuns.set(kind, { count, lastCountedAt: performance.now() });
     if (count < DEATHS_BEFORE_UNAVAILABLE) return;
@@ -1811,7 +1842,7 @@ class WorkerParsePool implements ParsePool {
       entry = resolveWorkerEntry();
       // Read per start, not per pool: a test turns the throw on after the shared
       // pool exists. It is in the key, so a parked thread told otherwise is not adopted.
-      const workerData: ParseWorkerData = { ...this.#workerData, forbiddenCount: forbiddenWorkCountPolicy(), timeIo: ioIsTimed() };
+      const workerData: Omit<ParseWorkerData, 'startedAt'> = { ...this.#workerData, forbiddenCount: forbiddenWorkCountPolicy(), timeIo: ioIsTimed() };
       key = workerKey(entry, workerData);
       const parked = source === 'may-adopt' ? adoptParkedWorker(key) : undefined;
       if (parked !== undefined) return this.#track(parked.worker, entry, key, parked.parsersLoaded);
@@ -1821,7 +1852,7 @@ class WorkerParsePool implements ParsePool {
       // V8's ceiling can kill the whole process, so the sampler enforces
       // `heapMb` and V8's ceiling is headroom past it (`workerHeapCeilingMb`).
       worker = new Worker(entry, {
-        workerData,
+        workerData: { ...workerData, startedAt: performance.timeOrigin + performance.now() } satisfies ParseWorkerData,
         resourceLimits: {
           maxOldGenerationSizeMb: workerHeapCeilingMb(this.#limits.heapMb),
           stackSizeMb: this.#limits.stackMb,
@@ -1841,11 +1872,11 @@ class WorkerParsePool implements ParsePool {
    * @param worker - The thread
    * @param entry - The entry it was started from
    * @param key - Its {@link workerKey}
-   * @param loaded - The parser kinds a parked thread already loaded; `undefined` for a new thread,
+   * @param loaded - The parser kinds a parked thread already loaded, with what each took; `undefined` for a new thread,
    *   which has posted nothing yet. A parked thread posted {@link ParseWorkerReady} to the pool it came from.
    * @returns The tracked thread
    */
-  #track(worker: Worker, entry: string, key: string, loaded: ReadonlySet<ParserModuleKind> | undefined): PoolWorker {
+  #track(worker: Worker, entry: string, key: string, loaded: ReadonlyMap<ParserModuleKind, number> | undefined): PoolWorker {
     let markGone: () => void = () => undefined;
     const gone = new Promise<void>((resolve) => {
       markGone = resolve;
@@ -1857,7 +1888,7 @@ class WorkerParsePool implements ParsePool {
       gone,
       dying: false,
       ready: loaded !== undefined,
-      parsersLoaded: new Set(loaded),
+      parsersLoaded: new Map(loaded),
       retired: false,
       entry,
       heapBounds: undefined,
@@ -1915,6 +1946,7 @@ class WorkerParsePool implements ParsePool {
     };
 
     this.#workers.push(poolWorker);
+    this.#observeLoads(poolWorker);
     return poolWorker;
   }
 
@@ -1988,10 +2020,8 @@ class WorkerParsePool implements ParsePool {
     // failure also shows its parser ran, so a run of load stops waiting for that parser is over; a
     // failure may be the parser's own load failing, which shows nothing of the kind.
     this.#consecutiveDeaths = 0;
-    if (!('failure' in response)) {
-      this.#loadStopRuns.delete(moduleKindOf(job.request));
-      this.#observeCost(job);
-    }
+    if (!('failure' in response)) this.#loadStopRuns.delete(moduleKindOf(job.request));
+    this.#observeCost(job.request, response.ranMs);
     poolWorker.job = null;
     poolWorker.reused = true;
     poolWorker.worker.unref();
@@ -2016,7 +2046,8 @@ class WorkerParsePool implements ParsePool {
     // sound, so a run of stops waiting for that parser is over. That is load evidence only: a
     // retired thread is never credited with an answer.
     this.#loadStopRuns.delete(loaded.parserLoaded);
-    poolWorker.parsersLoaded.add(loaded.parserLoaded);
+    poolWorker.parsersLoaded.set(loaded.parserLoaded, loaded.loadMs);
+    this.#observeLoads(poolWorker);
     const held = poolWorker.job;
     // The document's own clock starts now, for the job the parser loaded for: see JobClock. A
     // thread the pool is done with holds no job, so nothing it says arms a clock.
@@ -2317,7 +2348,7 @@ interface ParkedWorker {
   readonly worker: Worker;
   readonly key: string;
   /** The parser kinds it loaded, so the adopting pool's death count reads its stops right. */
-  readonly parsersLoaded: ReadonlySet<ParserModuleKind>;
+  readonly parsersLoaded: ReadonlyMap<ParserModuleKind, number>;
   /** Removes the parked listeners and cancels the idle timer ({@link PARKED_IDLE_MS}). */
   readonly release: () => void;
 }
@@ -2349,7 +2380,7 @@ const parkedWorkers: ParkedWorker[] = [];
  * @param workerData - What the thread is told at construction
  * @returns A string equal for two threads exactly when either may serve the other's pool
  */
-function workerKey(entry: string, workerData: ParseWorkerData): string {
+function workerKey(entry: string, workerData: Omit<ParseWorkerData, 'startedAt'>): string {
   const env = Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify([entry, workerData, process.execArgv, env]);
 }
@@ -2370,7 +2401,7 @@ async function closeParked(parked: ParkedWorker): Promise<void> {
  *
  * @param worker - A healthy idle thread whose pool has detached from it
  * @param key - Its {@link workerKey}
- * @param parsersLoaded - The parser kinds it loaded
+ * @param parsersLoaded - The parser kinds it loaded, with what each took
  * @param cap - The parking pool's cap: {@link defaultParsePoolSize}, lowered to what memory
  *   leaves beside a bounded pool ({@link parkedThreadRoom})
  * @returns Resolves once any thread evicted for it has closed
@@ -2378,7 +2409,7 @@ async function closeParked(parked: ParkedWorker): Promise<void> {
 async function parkWorker(
   worker: Worker,
   key: string,
-  parsersLoaded: ReadonlySet<ParserModuleKind>,
+  parsersLoaded: ReadonlyMap<ParserModuleKind, number>,
   cap: number,
 ): Promise<void> {
   const unpark = (): boolean => {
@@ -2398,7 +2429,7 @@ async function parkWorker(
   const record: ParkedWorker = {
     worker,
     key,
-    parsersLoaded: new Set(parsersLoaded),
+    parsersLoaded: new Map(parsersLoaded),
     release: () => {
       clearTimeout(idle);
       worker.off('error', drop);

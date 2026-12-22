@@ -7,7 +7,7 @@
  */
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
-import { renderFacetComparison, renderFacetReport, tally, verdictBlock } from '../../harness/render.js';
+import { renderFacetComparison, renderFacetReport, tally, tallyPerRepeat, verdictBlock } from '../../harness/render.js';
 
 import type { MemoryComparisonResult } from './compare.js';
 import type { MemoryBody, MemoryCommandStats } from './types.js';
@@ -50,11 +50,11 @@ export function formatKb(kb: number): string {
 function rowLines(row: MemoryCommandStats): readonly string[] {
   if (row.failed) return [`  ${row.name}: FAILED — ${row.failure ?? 'unknown'}`];
   const exit = row.exitCode === 0 || row.exitCode === null ? '' : `, exit ${String(row.exitCode)}`;
-  const processes = [...new Set(row.processesPerRepeat)].map((count) => tally(count)).join('/');
   return [
     `  ${row.name}: ${formatKb(row.medianKb)} median peak RSS ` +
       `(±${formatKb(row.iqrKb)} IQR, ${formatKb(row.minKb)}–${formatKb(row.maxKb)}, ` +
-      `${tally(row.runs)} runs, ${row.cache}, ${processes} vat processes${exit})`,
+      `${tally(row.runs)} runs, ${row.cache}, ${tallyPerRepeat(row.processesPerRepeat)} vat processes, ` +
+      `${tallyPerRepeat(row.threadsPerRepeat)} worker threads${exit})`,
   ];
 }
 
@@ -86,7 +86,9 @@ function diffLines(diff: MemoryComparisonResult['commands'][number]): readonly s
     const factor = ratio === null ? '' : ` (×${ratio.toFixed(2)})`;
     const { before: was, after: now } = verdict.processes;
     const processes = was === now ? `${tally(now)} vat processes` : `vat processes ${tally(was)} -> ${tally(now)}`;
-    return `median peak RSS ${formatKb(before)} -> ${formatKb(after)}${factor}, ${processes}`;
+    const [had, has] = [tallyPerRepeat(verdict.threads.before), tallyPerRepeat(verdict.threads.after)];
+    const threads = had === has ? `${has} worker threads` : `worker threads ${had} -> ${has}`;
+    return `median peak RSS ${formatKb(before)} -> ${formatKb(after)}${factor}, ${processes}, ${threads}`;
   };
   return verdictBlock(diff.name, verdict, totals, () => (diff.caveat === null ? [] : [`      note: ${diff.caveat}.`]));
 }

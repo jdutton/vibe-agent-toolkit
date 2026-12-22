@@ -13,7 +13,7 @@
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';
 import type { DocumentParserKind } from '../src/mime-type.js';
-import { affordableWidth } from '../src/parse-pool-width.js';
+import { affordableWidth, observeParse, unparsedCosts } from '../src/parse-pool-width.js';
 import type { ParsePool } from '../src/parse-pool.js';
 import { skillTextFactsOf } from '../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../src/skill-text/declaration.js';
@@ -79,10 +79,11 @@ function emptyParse(content: string, sizeBytes: number, kind: DocumentParserKind
 }
 
 /**
- * What this pool says its parses cost, per megabyte: a stated figure, so a lane's width follows its
- * fixture's bytes and never this machine's speed.
+ * What this pool says a parse costs per megabyte, and a thread to load, in ms: stated figures, so a
+ * lane's width follows its fixture's bytes and never this machine's speed.
  */
-const FAKE_COSTS = { markdown: { bytes: 1_048_576, ms: 400 }, html: { bytes: 1_048_576, ms: 40 } };
+const FAKE_MS_PER_MEGABYTE = { markdown: 400, html: 40 };
+const FAKE_LOAD_MS = 700;
 
 /** Milliseconds per step of the reversed-completion ladder. */
 const COMPLETION_STEP_MS = 4;
@@ -128,6 +129,8 @@ export function fakePool(
 ): { pool: ParsePool; record: PoolRecord } {
   const record: PoolRecord = { calls: 0, inFlight: 0, maxInFlight: 0, shutdowns: 0 };
 
+  const costs = unparsedCosts();
+
   const pool: ParsePool = {
     size,
     parse: async (
@@ -155,6 +158,8 @@ export function fakePool(
         );
         const failure = behaviour.failWith?.(content);
         if (failure !== undefined) throw failure;
+        costs[kind].loadMs = FAKE_LOAD_MS;
+        observeParse(costs[kind], (byteLength / 1_048_576) * FAKE_MS_PER_MEGABYTE[kind]);
         if (behaviour.emptyFacts === true) return emptyParse(content, byteLength, kind);
         return kind === 'html'
           ? parseHtmlContent(content, byteLength)
@@ -163,7 +168,7 @@ export function fakePool(
         record.inFlight -= 1;
       }
     },
-    affordableWidth: (remaining): number => affordableWidth(remaining, FAKE_COSTS, size),
+    affordableWidth: (remaining, width): number => affordableWidth(remaining, costs, { width, ceiling: size }),
     // Never reached by either suite: both drive a DISABLED cache, and
     // `ParseDispatcher` forces the wire transport when the cache cannot BE one.
     // It throws rather than answering `null`, so a change that starts routing

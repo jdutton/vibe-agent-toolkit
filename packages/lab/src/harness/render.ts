@@ -144,6 +144,16 @@ export function tally(value: number): string {
 }
 
 /**
+ * One count per repeat, for reading: each different count once, in the order first seen.
+ *
+ * @param counts - One count per repeat
+ * @returns `4`, or `1/4` when the repeats differ
+ */
+export function tallyPerRepeat(counts: readonly number[]): string {
+  return [...new Set(counts)].map((count) => tally(count)).join('/');
+}
+
+/**
  * Name a subject version for a header.
  *
  * @param version - Axis B

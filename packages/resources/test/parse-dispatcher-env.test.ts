@@ -15,7 +15,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ParseDispatcher, type ParsableRemainder, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
+import { ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
+import type { ParsableRemainder } from '../src/parse-pool-width.js';
 import type { ParsePool } from '../src/parse-pool.js';
 
 import { inertPool, mutableCache } from './parse-dispatcher-fixture.js';
@@ -96,7 +97,7 @@ describe('ParsePoolPolicy.size — reachable from the environment', () => {
   it('applies that same test to an explicit policy size', () => {
     // The OTHER half of a two-route field. The case above pins the guarded
     // route; a policy route that skipped the test would build a pool of NaN
-    // workers, because `NaN < 1` is false and the decline guard never fires.
+    // workers, because nothing that compares a width with NaN is ever true.
     expect(widthFromActivation({ size: Number.NaN }, 1000, 4096)).toBe(1);
     expect(widthFromActivation({ size: 2.5 }, 1000, 4096)).toBe(1);
     expect(widthFromActivation({ size: 0 }, 1000, 4096)).toBe(1);

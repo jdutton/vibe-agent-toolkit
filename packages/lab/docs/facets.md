@@ -50,8 +50,17 @@ change in that count is a CHANGED verdict on its own, across instrument kinds to
 Node build's V8 as much as vat's, so two reports whose envelopes record a different `host`
 (`process.platform`, `process.arch`, `process.version`, the `NODE_OPTIONS` the arm hands its
 children, the V8 heap limit a child of the arm gets — a `--max-old-space-size`, or a different
-machine's memory, moves a peak — and `os.availableParallelism()`, from which vat sizes its parse
-pool, each thread with its own heap) are refused, naming both. The host's total memory is recorded too.
+machine's memory, moves a peak — and `os.availableParallelism()`, which caps vat's parse pool, each
+thread with its own heap) are refused, naming both. The host's total memory is recorded too.
+
+Within that cap vat chooses how many parse threads to start from how long the run's own parses took, so
+two repeats of one command on one host can start different numbers. Every `memory` row records how many
+its peak process started in each repeat, and a comparison prints both sides' beside the peaks; the
+verdict is on the peak. Every `io` row records them too, and there a difference, between the two sides
+or between one side's repeats, leaves the delta without a warrant, because each thread loads its own
+modules. A capture leaves the choice to vat, so it measures a real run;
+`--env VAT_PARSE_POOL_SIZE=1` on both sides pins it when the counts must match exactly. One is the
+width to pin: vat may terminate the threads of a wider pool, and a terminated thread can leave no dump.
 
 A repeat that leaves no vat peak — killed, out of heap, or no process with a vat main script —
 fails the row; it is never read as a small number. A row any of whose runs vat says a parse failed in

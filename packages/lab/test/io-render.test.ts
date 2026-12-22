@@ -137,6 +137,10 @@ describe('renderIoReport — aggregates that must never be hidden', () => {
     expect(text).toContain('6,371 loader calls');
   });
 
+  it('shows how many worker threads each compared repeat started', () => {
+    expect(render({ threadsPerRepeat: [1, 4] })).toContain('2 processes, 1/4 worker threads');
+  });
+
   it('CONTROL: a healthy two-process run carries no propagation warning', () => {
     // The negative half of the case below. Without it, an unconditional warning
     // would pass the positive assertion while shouting on every clean report.

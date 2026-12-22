@@ -417,7 +417,7 @@ export async function populateBlobs(
     // the single authority so this cannot drift from what `prepareBlob`
     // decides, and which answers without touching the file. A served key reaches
     // no parser, so it is tallied as one that has none.
-    (from) => tallyParsable(pending, from, (target) => (served.has(target.contentKey) ? 'none' : contentKeyParts(target.contentKey).parserKind)),
+    tallyParsable(pending, (target) => (served.has(target.contentKey) ? 'none' : contentKeyParts(target.contentKey).parserKind)),
   );
 
   return counts;

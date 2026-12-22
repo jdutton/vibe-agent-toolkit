@@ -45,11 +45,12 @@ import {
 } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { computeContentKey, type KeyedContent } from '../src/content-key.js';
+import { computeContentKey, type KeyedContent, keyContent } from '../src/content-key.js';
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';
 import type { DocumentParserKind } from '../src/mime-type.js';
 import { isParserUnavailable, ParseCache } from '../src/parse-cache.js';
+import { driveInOrder, ParseDispatcher, tallyParsable } from '../src/parse-dispatcher.js';
 import {
   type HeapBounds,
   heapBounds,
@@ -57,6 +58,7 @@ import {
   isParserThrewError,
   isParseWorkerDiedError,
   ParseLimitError,
+  type ParseLimits,
   resolveParseLimits,
   reusedThreadHeapMb,
   v8HeapFlags,
@@ -83,6 +85,7 @@ import {
 } from '../src/parse-timing.js';
 
 import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled, tsOnPool } from './helpers/ts-nesting.js';
+import { missingCache } from './parse-dispatcher-fixture.js';
 import { limitStoppedAt, TIGHT_LIMITS } from './parse-limit-fixtures.js';
 import { stubParkingMachine, widestLiveWorkerThreads, workerThreadCount } from './test-helpers.js';
 
@@ -470,7 +473,7 @@ const READY_LINE = `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, ready: true
  * as the real worker does before it parses), and the thread exits. One that exits before saying so
  * died before any parser ran over the document, which is never the document's death.
  */
-const DIES_PARSING = `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); process.exit(3);`;
+const DIES_PARSING = `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 }); process.exit(3);`;
 
 /** The built worker, which a seeded entry can import to answer real parses. */
 const BUILT_WORKER = pathToFileURL(safePath.resolve(import.meta.dirname, '..', 'dist', 'parse-worker.js')).href;
@@ -805,7 +808,7 @@ describe('a broken install is loud', () => {
       'const on = parentPort.on.bind(parentPort);',
       "parentPort.on = (event, listener) => on(event, event === 'message' ? (request) => {",
       "  if (!request?.content?.startsWith?.('# SLOW')) return listener(request);",
-      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`,
       "  writeFileSync(new URL(`./${request.content.trim().replace('# ', '').replace(' ', '-')}`, import.meta.url), '');",
       '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
       '} : listener);',
@@ -912,7 +915,7 @@ describe('a thread that dies holding a row-set job', () => {
     await seedWorkerEntry([
       "import { parentPort } from 'node:worker_threads';",
       READY_LINE,
-      `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.type }); process.exit(3); });`,
+      `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.type, loadMs: 1 }); process.exit(3); });`,
     ].join('\n'));
 
     expect(isParseWorkerDiedError(await settled(job(trackedPool(1))))).toBe(true);
@@ -1064,7 +1067,7 @@ describe('a thread V8 stops at its own heap ceiling', () => {
       "import { parentPort } from 'node:worker_threads';",
       READY_LINE,
       "const die = new URL('./die', import.meta.url);",
-      `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); const poll = setInterval(() => { if (!existsSync(die)) return; clearInterval(poll); const error = new Error('out of memory'); error.code = 'ERR_WORKER_OUT_OF_MEMORY'; throw error; }, 5); });`,
+      `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 }); const poll = setInterval(() => { if (!existsSync(die)) return; clearInterval(poll); const error = new Error('out of memory'); error.code = 'ERR_WORKER_OUT_OF_MEMORY'; throw error; }, 5); });`,
     ].join('\n'));
     let landed: HeapBounds | undefined;
     const sample = Worker.prototype.getHeapStatistics;
@@ -1222,7 +1225,7 @@ async function heapRefusalUnder(
   await seedWorkerEntry([
     "import { parentPort } from 'node:worker_threads';",
     READY_LINE,
-    `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); });`,
+    `parentPort.on('message', (request) => { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 }); });`,
   ].join('\n'));
   const heap = scriptedHeap(script, ceiling);
   try {
@@ -1787,7 +1790,7 @@ describe('the pool\'s bookkeeping is never a verdict', () => {
       READY_LINE,
       "parentPort.on('message', (request) => {",
       "  if (request?.type === 'shutdown') { parentPort.close(); return; }",
-      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
+      `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`,
       `  parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id + 1000, facts: { links: [], headings: [], estimatedTokenCount: 0 } });`,
       '  setTimeout(() => process.exit(3), 20);',
       '});',
@@ -1825,7 +1828,7 @@ describe('the pool\'s bookkeeping is never a verdict', () => {
     // stopped thread's exit, held here, is all its shutdown still has to wait for.
     vi.useFakeTimers(TEST_CLOCK);
     const entry = await seedWorkerEntry(intercepting(contentStartsWith('# SLOW'), [
-      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
+      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`,
       "process.getBuiltinModule('node:fs').writeFileSync(new URL('./slow', import.meta.url), '');",
       'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
     ]));
@@ -2286,38 +2289,149 @@ function heldLoadAndAnswer(): string {
   ].join('\n');
 }
 
+/** The load each thread of {@link statedCosts} says it took, in ms. */
+const STATED_LOAD_MS = 100;
+
+/**
+ * A seeded worker whose real worker parses, and which states what each document cost: the number
+ * its content carries after `cost=`, in ms. So a pool's price follows the fixture, never how fast
+ * this machine is.
+ *
+ * @param loadMs - The load it states, or `null` to leave what the real worker measured
+ * @returns The entry's source
+ */
+function statedCosts(loadMs: number | null = STATED_LOAD_MS): string {
+  return [
+    "import { parentPort } from 'node:worker_threads';",
+    'const stated = new Map();',
+    'const post = parentPort.postMessage.bind(parentPort);',
+    'parentPort.postMessage = (message) => {',
+    ...(loadMs === null ? [] : [`  if (message?.loadMs !== undefined) return post({ ...message, loadMs: ${String(loadMs)} });`]),
+    '  return post(message?.ranMs === undefined ? message : { ...message, ranMs: stated.get(message.id) });',
+    '};',
+    'const on = parentPort.on.bind(parentPort);',
+    "parentPort.on = (event, listener) => on(event, event === 'message' ? (request) => {",
+    String.raw`stated.set(request.id, Number(/cost=(\d+)/.exec(request.content ?? '')?.[1]));`,
+    '  return listener(request);',
+    '} : listener);',
+    `await import(${JSON.stringify(BUILT_WORKER)});`,
+  ].join('\n');
+}
+
+/**
+ * A pool of exactly two threads of {@link statedCosts}, whatever this machine's memory.
+ *
+ * @param limits - The pool's limits, where a case names any
+ * @returns The pool
+ */
+async function twoStatedThreads(limits: Partial<ParseLimits> = {}): Promise<ParsePool> {
+  await seedWorkerEntry(statedCosts());
+  stubParkingMachine();
+  const pool = createParsePool({ size: 2, limits });
+  openPools.push(pool);
+  expect(pool.size).toBe(2);
+  return pool;
+}
+
+/** The width `documents` more markdown documents pay for on a pool one thread wide. */
+function widthForMore(pool: ParsePool, documents: number): number {
+  return pool.affordableWidth({ markdown: documents, html: 0 }, 1);
+}
+
 describe('ParsePool.affordableWidth', () => {
-  it('prices the bytes left at the parse clock of the documents it finished, never at a thread\'s start or load', async () => {
-    // On the test's clock the thread takes 5,000 ms to start and load, and the document 500 ms to
-    // parse. Four more like it are 2,000 ms of parse, which pays for two threads; charged the load
-    // too, they would be 22,000 ms, which pays for all three.
-    vi.useFakeTimers(TEST_CLOCK);
-    const directory = safePath.resolve(await seedWorkerEntry(heldLoadAndAnswer()), '..');
-    const release = (marker: string): Promise<void> => fs.writeFile(safePath.join(directory, marker), '');
-    const pool = trackedPool(3);
-    const content = '# a\n';
-    const fourMore = { markdown: 4 * content.length, html: 0 };
+  it('prices the documents left at the mean its workers said the finished ones took', async () => {
+    const pool = await twoStatedThreads();
+    expect(widthForMore(pool, 1_000_000)).toBe(1);
 
-    const before = pool.affordableWidth(fourMore);
-    let outcome: unknown;
-    try {
-      const pending = outcomeOf(pool, content);
-      await announcedParserLoaded(safePath.join(directory, 'dispatched'));
-      vi.advanceTimersByTime(5000);
-      await release('go');
-      await announcedParserLoaded(safePath.join(directory, 'loaded'));
-      vi.advanceTimersByTime(500);
-      await release('answer');
-      outcome = await pending;
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(await Promise.all([outcomeOf(pool, '# cost=100\n'), outcomeOf(pool, '# cost=300\n')])).toStrictEqual(['answered', 'answered']);
 
-    expect(outcome).toBe('answered');
-    expect(before).toBe(1);
-    expect(pool.affordableWidth(fourMore)).toBe(2);
+    // About 200 ms each. At the 300 ms of the dearer one alone, one more would pay for a thread;
+    // at the 100 ms of the cheaper, two would not.
+    expect(widthForMore(pool, 1)).toBe(1);
+    expect(widthForMore(pool, 2)).toBe(2);
     // No HTML document has finished here, so HTML has no price.
-    expect(pool.affordableWidth({ markdown: 0, html: Number.MAX_SAFE_INTEGER })).toBe(1);
+    expect(pool.affordableWidth({ markdown: 0, html: 1_000_000 }, 1)).toBe(1);
+  });
+
+  it('prices a document its worker refused: the time it took is spent all the same', async () => {
+    const pool = await twoStatedThreads({ outputRows: 1 });
+
+    expect(await outcomeOf(pool, '# cost=300\n\n## b\n\n## c\n')).toMatchObject({ limit: 'outputRows' });
+
+    expect(widthForMore(pool, 1)).toBe(2);
+  });
+
+  it('never answers less than the width already reached', async () => {
+    const pool = await twoStatedThreads();
+    expect(await outcomeOf(pool, '# cost=1\n')).toBe('answered');
+
+    expect(pool.affordableWidth({ markdown: 1, html: 0 }, 2)).toBe(2);
+  });
+
+  it('counts what a thread took to start as part of its load', async () => {
+    // The thread waits 200 ms before the worker's own module runs, so its load is more than that.
+    // At 540 ms a document, one more pays for a second thread only when a load is under 197 ms.
+    await seedWorkerEntry(`await new Promise((resolve) => { setTimeout(resolve, 200); });\n${statedCosts(null)}`);
+    stubParkingMachine();
+    const pool = trackedPool(2);
+
+    expect(await outcomeOf(pool, '# cost=540\n')).toBe('answered');
+
+    expect(widthForMore(pool, 1)).toBe(1);
+  });
+
+  it('is told a cost by the built worker itself', async () => {
+    stubParkingMachine();
+    const pool = trackedPool(2);
+
+    expect(await outcomeOf(pool, '# a\n')).toBe('answered');
+
+    expect(widthForMore(pool, Number.MAX_SAFE_INTEGER)).toBe(2);
+    expect(widthForMore(pool, 0)).toBe(1);
+  });
+
+  it('knows what a thread adopted from another pool took to load', async () => {
+    // It announces no load to the pool that adopts it. Priced at no load at all, any document
+    // left would pay for a second thread.
+    await seedWorkerEntry(statedCosts());
+    stubParkingMachine();
+    const first = createParsePool({ size: 2 });
+    openPools.push(first);
+    expect(await outcomeOf(first, '# cost=1\n')).toBe('answered');
+    await first.shutdown();
+    expect(__parkedParseWorkerCountForTest()).toBe(1);
+    const pool = trackedPool(2);
+
+    expect(await outcomeOf(pool, '# cost=1\n')).toBe('answered');
+
+    expect(__parkedParseWorkerCountForTest()).toBe(0);
+    expect(widthForMore(pool, 1)).toBe(1);
+  });
+});
+
+describe('a run whose expensive documents come last', () => {
+  it('starts a second thread among them, and answers in order', async () => {
+    const pool = await twoStatedThreads();
+    const documents = Array.from({ length: 60 }, (_unused, index) => `# ${String(index)} cost=${index < 40 ? '1' : '1000'}\n`);
+    const dispatcher = new ParseDispatcher(missingCache().cache, { missThreshold: 1, createPool: () => pool });
+    const widths: number[] = [];
+    const emitted: string[] = [];
+
+    const { widest } = await widestLiveWorkerThreads(() => driveInOrder(
+      documents,
+      dispatcher,
+      (content) => dispatcher.parse(keyContent(content, 'markdown')),
+      ({ content }) => {
+        emitted.push(content);
+        widths.push(dispatcher.width);
+      },
+      tallyParsable(documents, () => 'markdown'),
+    ));
+
+    expect(widths[39]).toBe(1);
+    expect(widths.at(-1)).toBe(2);
+    expect(widest).toBe(2);
+    expect(emitted).toStrictEqual(documents);
   });
 });
 
@@ -2334,7 +2448,7 @@ describe('a thread that dies uncontrolled', () => {
     // thread has always loaded before it throws, however slowly its module loaded.
     await seedWorkerEntry([
       "process.on('exit', () => { const until = Date.now() + 400; while (Date.now() < until); });",
-      intercepting(contentStartsWith('# DIE'), [`parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`, "throw new Error('seeded death');"]),
+      intercepting(contentStartsWith('# DIE'), [`parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`, "throw new Error('seeded death');"]),
     ].join('\n'));
     const pool = trackedPool(1);
 
@@ -2857,7 +2971,7 @@ describe('a parked thread', () => {
     const entry = await seedWorkerEntry([
       "import { writeFileSync } from 'node:fs';",
       intercepting(contentStartsWith('# SLOW'), [
-        `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind });`,
+        `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`,
         "writeFileSync(new URL('./slow', import.meta.url), '');",
         'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
       ]),
@@ -2914,7 +3028,7 @@ describe('a parked thread', () => {
     // `DIE` loads a parser the parked thread never had, says so, then kills the thread: the
     // document's doing, on a thread proven alive after adoption, so nothing runs it again.
     await seedWorkerEntry(intercepting(contentStartsWith('<p>DIE'), [
-      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: 'html' });`,
+      `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: 'html', loadMs: 1 });`,
       'setTimeout(() => process.exit(3), 200);',
     ]));
     await parkOne({ size: 1 });
@@ -3050,7 +3164,7 @@ describe('a parked thread', () => {
     const entry = await seedWorkerEntry([
       "import { writeFileSync } from 'node:fs';",
       intercepting(`${contentStartsWith('# SLOW')} || ${contentStartsWith('<p>DIE')}`, [
-        `if (request.content.startsWith('<p>DIE')) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); setTimeout(() => process.exit(3), 100); return; }`,
+        `if (request.content.startsWith('<p>DIE')) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 }); setTimeout(() => process.exit(3), 100); return; }`,
         'const post = parentPort.postMessage.bind(parentPort);',
         'parentPort.postMessage = (message) => {',
         '  post(message);',

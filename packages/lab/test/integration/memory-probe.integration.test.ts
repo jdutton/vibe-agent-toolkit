@@ -134,6 +134,13 @@ describe('the RSS probe', () => {
     expect(allocated - baseline).toBeGreaterThan(270 * MIB_KB);
   });
 
+  it('counts the worker threads the process started, one that has already ended included', () => {
+    const start = `new (require('node:worker_threads').Worker)('', { eval: true })`;
+    const [dump] = runWithProbe(mainScript(CLI_PACKAGE, 'dist/bin.js', `${start}.once('exit', () => { ${start}; });`), '');
+
+    expect(dump?.threads).toBe(2);
+  });
+
   /**
    * The Linux defect this figure exists to avoid: `maxRSS` survives `exec`, and a forked child
    * starts with its parent's resident set, so a vat launched by a 300 MiB parent read as 300 MiB

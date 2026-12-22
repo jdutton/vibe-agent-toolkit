@@ -17,7 +17,7 @@ import type { ParseCache } from '../src/parse-cache.js';
 import { type DataContent, ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
 import type { ParseLimits } from '../src/parse-limits.js';
 import { ParseLimitError } from '../src/parse-limits.js';
-import type { ParsePool, ParsePoolOptions } from '../src/parse-pool.js';
+import { defaultParsePoolSize, type ParsePool, type ParsePoolOptions } from '../src/parse-pool.js';
 import { __readParseTimingSnapshot } from '../src/parse-timing.js';
 import { POPULATION_PARSE_LIMITS } from '../src/projection/content-cache.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
@@ -118,6 +118,14 @@ describe('the dispatcher has one route, and it is bounded', () => {
     const pool = await parseOnce(missingCache().cache, { limits });
 
     expect(pool.built[0]?.limits).toStrictEqual(limits);
+  });
+
+  it('builds the pool at the default cap, or at the size someone named', async () => {
+    const unnamed = await parseOnce(missingCache().cache);
+    const named = await parseOnce(missingCache().cache, { size: 7 });
+
+    expect(unnamed.built[0]?.size).toBe(defaultParsePoolSize());
+    expect(named.built[0]?.size).toBe(7);
   });
 
   it('files nothing for a parse stopped at a limit, and re-attempts it on the next run', async () => {

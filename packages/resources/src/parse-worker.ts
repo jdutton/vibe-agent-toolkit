@@ -74,6 +74,7 @@ import {
 } from './parse-limits.js';
 import {
   describeParseFailure,
+  type ParseWorkerAnswerBody,
   type ParseWorkerData,
   type ParseWorkerReplyBody,
   type ParseWorkerRequest,
@@ -198,17 +199,31 @@ function fromTheBytes<T>(run: () => T): T {
 /** The parser modules this thread has told the parent are loaded. */
 const announcedKinds = new Set<ParserModuleKind>();
 
+/** What starting this thread took: its boot, and the module graph above. */
+const startMs = performance.timeOrigin + performance.now() - (workerData as ParseWorkerData).startedAt;
+
+/** When the job in hand started, and when its parser had loaded, by this thread's clock. One job runs at a time. */
+let jobClock: { readonly startedAt: number; loadedAt: number | null } = { startedAt: 0, loadedAt: null };
+
 /**
- * Tell the parent, once per kind, that a parser loaded — before it runs, so a
- * slow document is never taken for a parser load that hangs. See
- * `ParseWorkerParserLoaded` in `parse-pool.ts`.
+ * The job in hand has its parser, and runs from here. Tell the parent, once per kind, that the
+ * parser loaded, before it runs, so a slow document is never taken for a parser load that hangs,
+ * and what that took. See `ParseWorkerParserLoaded` in `parse-pool.ts`.
  *
  * @param kind - The parser kind that has just loaded
+ * @param id - The job
  */
 function announceLoaded(kind: ParserModuleKind, id: number): void {
+  const loadedAt = performance.now();
+  jobClock.loadedAt = loadedAt;
   if (announcedKinds.has(kind)) return;
   announcedKinds.add(kind);
-  reply({ id, parserLoaded: kind });
+  reply({ id, parserLoaded: kind, loadMs: startMs + loadedAt - jobClock.startedAt });
+}
+
+/** What the job in hand has taken since its parser loaded, in ms, or `null` when it never did. */
+function ranMs(): number | null {
+  return jobClock.loadedAt === null ? null : performance.now() - jobClock.loadedAt;
 }
 
 /** A job this thread runs: a document parse, a harness's memory-file read, a data or ts extraction or a tsconfig parse. */
@@ -219,7 +234,7 @@ type JobRequest = Exclude<ParseWorkerRequest, { type: 'shutdown' }>;
  * seam's output record — `undefined` for an answer with nothing admitted to measure.
  */
 interface Answered {
-  readonly response: ParseWorkerReplyBody;
+  readonly response: ParseWorkerAnswerBody;
   readonly measure?: () => ExpandedSize;
 }
 
@@ -237,7 +252,8 @@ interface Answered {
  */
 async function respond(request: JobRequest): Promise<void> {
   const jobStartedAt = parseTimingStart();
-  let response: ParseWorkerReplyBody;
+  jobClock = { startedAt: performance.now(), loadedAt: null };
+  let response: ParseWorkerAnswerBody;
   let measure: Answered['measure'];
   try {
     ({ response, measure } = await answerJob(request));
@@ -252,7 +268,7 @@ async function respond(request: JobRequest): Promise<void> {
       : { id: request.id, failure: describeParseFailure(thrown, byParser) };
   }
   const replyStartedAt = parseTimingStart();
-  reply(response);
+  reply({ ...response, ranMs: ranMs() });
   // The reply's serialization, charged on THIS thread. Under the wire transport
   // it is the whole fact graph; under cache transport it is one string. That
   // difference is half of what the transport experiment is asking about, and the
@@ -285,7 +301,7 @@ function outputJobOf(request: JobRequest): OutputJobName | undefined {
  * @param response - What was posted
  * @param measure - How to measure the admitted answer, when there is one
  */
-function recordOutput(job: OutputJobName, response: ParseWorkerReplyBody, measure: Answered['measure']): void {
+function recordOutput(job: OutputJobName, response: ParseWorkerAnswerBody, measure: Answered['measure']): void {
   if ('breach' in response) {
     if (isOutputLimit(response.breach) && response.found !== undefined) {
       const caps = job === 'data' ? (workerData as ParseWorkerData).dataCaps : workerLimits();
@@ -388,7 +404,7 @@ async function answerTs(request: Extract<JobRequest, { type: 'ts' }>): Promise<A
 function rowSetAnswered<Rows extends object, Code extends string>(
   id: number,
   extraction: RowSetExtraction<Rows, Code>,
-  answer: (settled: Exclude<RowSetExtraction<Rows, Code>, { readonly outcome: 'breach' }>) => ParseWorkerReplyBody,
+  answer: (settled: Exclude<RowSetExtraction<Rows, Code>, { readonly outcome: 'breach' }>) => ParseWorkerAnswerBody,
   depthOf: (rows: Rows) => number,
 ): Answered {
   if (extraction.outcome === 'breach') return { response: { id, breach: extraction.limit, found: extraction.found } };
@@ -458,7 +474,7 @@ async function answerHarness(request: Extract<JobRequest, { type: 'harness' }>):
 async function answerFor(
   request: Extract<ParseWorkerRequest, { type: 'parse' }>,
   result: ParseResult,
-): Promise<ParseWorkerReplyBody> {
+): Promise<ParseWorkerAnswerBody> {
   const { cacheKey } = request;
   const facts = toParseWire(result);
   // Checked BEFORE the cache write: a breach is filed nowhere (I6).
@@ -529,7 +545,7 @@ port.on('message', (request: ParseWorkerRequest) => {
     // settled; an unhandled rejection would kill the thread and take every
     // other job on it with it. The failure payload is plain data, so this
     // second post cannot fail the same way.
-    reply({ id: request.id, failure: describeParseFailure(error, false) });
+    reply({ id: request.id, failure: describeParseFailure(error, false), ranMs: ranMs() });
   });
 });
 

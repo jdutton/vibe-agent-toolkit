@@ -39,7 +39,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { driveInOrder, type ParsableRemainder, type ParseWindow } from '../src/parse-dispatcher.js';
+import { driveInOrder, type ParseWindow } from '../src/parse-dispatcher.js';
+import type { ParsableRemainder } from '../src/parse-pool-width.js';
 
 /**
  * A remainder carrying `count` markdown documents and nothing else.

@@ -2,7 +2,7 @@
  * The doubles a `ParseDispatcher` policy test needs, and nothing more.
  *
  * Both suites that drive activation directly — the environment surface and the
- * byte sizing — need a cache whose outcomes they control and a pool the
+ * sizing — need a cache whose outcomes they control and a pool the
  * dispatcher can merely hold. Neither wants a REAL one: a real `ParseCache`
  * cannot be given a miss count without doing real parses, which would make an
  * activation test depend on the parser rather than on the policy, and a real
@@ -17,7 +17,7 @@
 import type { ParsableContent } from '../src/content-key.js';
 import type { ParseResult } from '../src/link-parser.js';
 import type { ParseCache } from '../src/parse-cache.js';
-import type { ParseBytes } from '../src/parse-pool-width.js';
+import type { ParsableRemainder } from '../src/parse-pool-width.js';
 import type { ParsePool } from '../src/parse-pool.js';
 
 /**
@@ -103,25 +103,25 @@ export function missingCache(): ReturnType<typeof mutableCache> & { written: str
 /** A {@link sizingPool} and the questions it was asked. */
 export interface SizingPool {
   pool: ParsePool;
-  /** The bytes left each time a width was asked for, in order. */
-  asked: ParseBytes[];
+  /** The documents left, and the width reached, each time a width was asked for, in order. */
+  asked: { remaining: ParsableRemainder; width: number }[];
 }
 
 /**
  * A pool that answers every parse with nothing, and every sizing question with a stated width.
  *
  * @param size - The pool's bound
- * @param affords - The width it says the bytes left pay for
+ * @param affords - The width it says the documents left pay for
  * @returns The pool, and what it was asked
  */
-export function sizingPool(size: number, affords: (remaining: ParseBytes) => number): SizingPool {
-  const asked: ParseBytes[] = [];
+export function sizingPool(size: number, affords: () => number): SizingPool {
+  const asked: SizingPool['asked'] = [];
   const pool = {
     size,
     parse: () => Promise.resolve(CANNED_PARSE),
-    affordableWidth: (remaining: ParseBytes): number => {
-      asked.push(remaining);
-      return affords(remaining);
+    affordableWidth: (remaining: ParsableRemainder, width: number): number => {
+      asked.push({ remaining, width });
+      return affords();
     },
     shutdown: () => Promise.resolve(),
   } as unknown as ParsePool;

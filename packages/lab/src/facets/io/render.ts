@@ -55,6 +55,7 @@ import {
   noMeasurementLines,
   oneSidedLines,
   tally,
+  tallyPerRepeat,
 } from '../../harness/render.js';
 
 import type { IoComparisonResult, IoCountDelta, IoMovement, IoSiteMovement } from './compare.js';
@@ -237,7 +238,7 @@ function summaryLine(row: IoCommandStats): string {
     `  ${row.name} (${row.cache}, ${quantity(row.runs, 'run', 'runs')}, ` +
     `${tally(row.comparedRuns)} compared, arm: ${armLabel(row)}): ${tally(row.userCalls)} user calls across ` +
     `${quantity(row.sites.length, 'site', 'sites')}, ${tally(row.loaderCalls)} loader calls, ` +
-    `${quantity(row.processes, 'process', 'processes')}`
+    `${quantity(row.processes, 'process', 'processes')}, ${tallyPerRepeat(row.threadsPerRepeat)} worker threads`
   );
 }
 
