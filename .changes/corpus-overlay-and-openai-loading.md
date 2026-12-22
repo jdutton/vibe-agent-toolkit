@@ -33,7 +33,8 @@
   `gitFindRoot`, though `findProjectRoot` found it.** Both now do, as git does, so verbs run in such a
   repository now apply its `.gitignore`.
 - **A project, scan or repository at the filesystem root (`/`, or a drive root) was treated as holding
-  nothing.** Its links read as outside the project, its `resources.exclude` matched nothing, and in a
-  git repository the resource projection was empty. A link to a file shipped by a `files:` glob whose
-  first segment is a wildcard was not matched to its destination; the copy itself worked. Expect false
-  `LINK_OUTSIDE_PROJECT` findings to go away and findings that were missing before to appear.
+  nothing.** Its links read as outside the project; `vat audit` ignored its `resources.exclude`, and in
+  a git repository a bare directory given to `--exclude`; and a git repository's resource projection
+  was empty. A link to a file shipped by a `files:` glob whose first segment is a wildcard was not
+  matched to its destination; the copy itself worked. Expect false `LINK_OUTSIDE_PROJECT` findings to
+  go away and findings that were missing before to appear.
