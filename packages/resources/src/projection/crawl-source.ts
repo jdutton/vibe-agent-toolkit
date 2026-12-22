@@ -1482,7 +1482,9 @@ class NameSet {
 
   constructor(root: string) {
     this.#root = root;
-    this.#prefix = `${toForwardSlash(safePath.resolve(root))}/`;
+    const resolved = toForwardSlash(safePath.resolve(root));
+    // A filesystem root (`/`, `C:/`) already ends in its slash.
+    this.#prefix = resolved.endsWith('/') ? resolved : `${resolved}/`;
   }
 
   get names(): ListedName[] {
