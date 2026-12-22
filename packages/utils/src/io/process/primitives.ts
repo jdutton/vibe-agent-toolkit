@@ -137,7 +137,7 @@ export interface ChildOutput {
   closeReadEnd(): void;
 }
 
-/** The mode of a child's output: it can carry tree content, so only this user reads it. */
+/** The mode of a child's output: it can carry tree content, so only this user reads it. Windows ignores it: there the directory's permissions decide. */
 const CHILD_OUTPUT_MODE = 0o600;
 
 /** The most bytes one read of {@link ChildOutput.copyFrom} asks for. */
@@ -147,8 +147,8 @@ const CHILD_OUTPUT_READ_BYTES = 64 * 1024;
 const OPEN_CHILD_OUTPUT = 'openChildOutput';
 
 /**
- * Create the file at `path` for a child to write its output to, readable by this user alone, and
- * open it a second time to read it from here. A file or link already there is refused: a file would
+ * Create the file at `path` for a child to write its output to, readable by this user alone where
+ * files have modes, and open it a second time to read it from here. A file or link already there is refused: a file would
  * keep its own mode, and a link would send the output elsewhere. Counts two opens; each read of a
  * copy counts one. Both ends must be closed: Windows refuses to remove the directory of an open file.
  *
