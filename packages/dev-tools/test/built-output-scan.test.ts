@@ -195,6 +195,16 @@ describe('scanTestTree on fixture sources', () => {
     expect(both.reaches.length + both.findings.length).toBe(2);
   });
 
+  it('reads a global another JavaScript file assigns as the global itself', () => {
+    const reader = { 'packages/beta/test/b.js': "require('node:fs').readFileSync(`${process.cwd()}/dist/x.js`);" };
+    const alone = scan('expect(1).toBe(1);', reader);
+    const both = scan('expect(1).toBe(1);', { 'packages/beta/test/a.js': "process.env.X = 'x';", ...reader });
+
+    expect(alone.reaches).toMatchObject([{ site: 'packages/beta/test/b.js', dir: 'beta', subpath: 'dist/x.js' }]);
+    expect(both.reaches).toEqual(alone.reaches);
+    expect(both.findings).toEqual([]);
+  });
+
   it('answers the same whatever it holds at once', () => {
     const files = writeFiles(root, {
       'packages/beta/test/a-helper.ts': `${PRELUDE}export function bin(pkg: string) { return safePath.join(ROOT, 'packages', pkg, 'dist/a.js'); }`,

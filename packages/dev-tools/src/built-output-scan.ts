@@ -374,7 +374,7 @@ export const REPOSITORY_LIMITS: ScanLimits = { filesTogether: 50, evaluatorSourc
 
 /**
  * Each scanned module with the evaluator to judge it by, in the order of `files`. An evaluator is let go
- * as it passes its limit, so what is held grows with what one batch needs, not with every file scanned.
+ * as it passes its limit, so what is held parsed grows with what one batch needs, not with every file scanned.
  */
 export function* evaluated(files: readonly string[], fresh: () => PathEvaluator, limits: ScanLimits): Generator<{ module: Module; evaluator: PathEvaluator }> {
   let evaluator = fresh();

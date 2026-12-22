@@ -984,7 +984,8 @@ export class PathEvaluator {
   /**
    * Where a name is declared in its own module, seen through a shorthand property. A global that several
    * JavaScript files assign a property of (`process.env.X = …`) is one symbol declared in each of them,
-   * so the declaration is looked for in this file, not taken from the first.
+   * so the declaration is looked for in this file, not taken from the first. A file that only reads the
+   * global finds none, and sees the global itself, whichever files share its program.
    */
   private declarationOf(module: Module, id: ts.Identifier): ts.Declaration | undefined {
     const symbol = ts.isShorthandPropertyAssignment(id.parent) ? module.checker.getShorthandAssignmentValueSymbol(id.parent) : module.checker.getSymbolAtLocation(id);
