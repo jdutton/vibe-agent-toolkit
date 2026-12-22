@@ -226,7 +226,7 @@ describe('auditOnePlugin — validation overlay', () => {
     expect(readdirSync(pluginDir).sort((a, b) => a.localeCompare(b))).toEqual(['plugins', CONFIG_FILE]);
   });
 
-  it('applies the block in place of the whole source config, for that entry only', async () => {
+  it('applies the block in place of the source\'s own validation, for that entry only', async () => {
     const pluginDir = makeBrokenLinkPluginDir();
 
     const own = await auditBrokenLink(pluginDir, undefined);
@@ -236,7 +236,7 @@ describe('auditOnePlugin — validation overlay', () => {
 
     expect(own).toMatchObject({ severities: ['warning'], row: { validation_applied: false } });
     expect(overridden.severities).toEqual(['info']);
-    // The registry default, not the source's `warning`: nothing of its own config is merged in.
+    // The registry default, not the source's `warning`: the block replaces, never merges.
     expect(emptied.severities).toEqual(['error']);
     expect(after.severities).toEqual(['warning']);
   });

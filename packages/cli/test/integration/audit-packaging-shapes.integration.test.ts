@@ -2,23 +2,10 @@ import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import type { AuditCommandOptions } from '../../src/commands/audit.js';
-import { deriveScanRoot, getValidationResults, resetAuditCaches } from '../../src/commands/audit.js';
-import { silentLogger } from '../test-doubles.js';
+import { runAudit } from '../test-helpers.js';
 
 const MISMATCH_CODE = 'SKILL_CLAUDE_PLUGIN_NAME_MISMATCH';
 const SURFACE_TYPE_CLAUDE_PLUGIN = 'claude-plugin';
-
-async function runAudit(targetPath: string, options: AuditCommandOptions = {}) {
-  resetAuditCaches();
-  return getValidationResults(
-    targetPath,
-    options.recursive !== false,
-    options,
-    silentLogger,
-    deriveScanRoot(targetPath),
-  );
-}
 
 function expectNoMismatchOnPlugin(results: ValidationResult[]): void {
   const pluginResult = results.find((r) => r.type === SURFACE_TYPE_CLAUDE_PLUGIN);

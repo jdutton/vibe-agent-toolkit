@@ -41,11 +41,11 @@ Description:
     - file:// URL (local bare-repo testing)
 
   validation (optional) holds severity ({ CODE: level }) and allow
-  ([{ code, reason }]), applied to every skill in the source; as in 'vat audit',
-  the audit still lists a finding allow accepts, the review does not. An entry with
-  a block is audited and reviewed as if it were the source's whole
-  vibe-agent-toolkit.config.yaml: the source's own config at that directory, if
-  any, is ignored, for a local path and a URL alike. The source is never written.
+  ([{ code, reason }]). While its entry is scanned it is used in place of every
+  skill's own validation block, for a local path and a URL alike; the rest of the
+  source's config, its project root and which skills it declares stay as they are.
+  As in 'vat audit', the audit still lists a finding allow accepts; the review
+  does not. The source is never written.
 
 Output:
   A YAML report on stdout (status ok, findings or error); examined counts the
@@ -79,7 +79,7 @@ Exit Codes:
 
 Requirements:
   projectRoot: optional (tolerates absence)
-  config:      each source's own, unless its entry has a validation block
+  config:      each source's own; an entry's validation block replaces its validation
 
   See docs/concepts/roots-and-config.md for terminology.
 

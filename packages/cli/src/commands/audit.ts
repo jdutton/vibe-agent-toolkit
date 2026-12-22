@@ -73,6 +73,7 @@ import {
   resolveFindings,
   type ValidationIssue,
   withAddedFindings,
+  type ValidationConfig,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, mapInOrder, relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
@@ -90,6 +91,7 @@ import {
   resolveProjectDeclaredEvalSuites,
   resolveSkillPackagingConfig,
   stripValidationAllowForDisplay,
+  withValidation,
 } from '../skill-resolution/packaging-config.js';
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../utils/command-refusal.js';
 import {
@@ -150,7 +152,13 @@ import {
  * with them to every lane that validates a skill, so each project root an audit
  * reaches is crawled once per run (see {@link withAuditRun}, which opens the run).
  */
-type AuditRunOptions = AuditCommandOptions & { readonly registries: RunSkillRegistries };
+type AuditRunOptions = AuditOptions & { readonly registries: RunSkillRegistries };
+
+/**
+ * An audit's options with the `validation:` its caller sets in place of each skill's own, or
+ * `undefined` for none — the verb's case, which has no flag for it.
+ */
+export type AuditOptions = AuditCommandOptions & { readonly validation: ValidationConfig | undefined };
 
 export interface AuditCommandOptions {
   compat?: boolean;
@@ -379,7 +387,7 @@ async function resolveGoverningConfig(
   skillPath: string,
   logger: ReturnType<typeof createLogger>,
   locationRoot: string,
-  run: SkillTextRun,
+  options: AuditRunOptions,
 ): Promise<ReturnType<typeof stripValidationAllowForDisplay> | null> {
   // The walk-up the resolver is about to do (cached), so the degrade handler can
   // name the config whose include reached the directory. `null` means no config
@@ -388,7 +396,7 @@ async function resolveGoverningConfig(
   if (configRoot === null) return null;
   let fullConfig: Awaited<ReturnType<typeof resolveSkillPackagingConfig>>;
   try {
-    fullConfig = await resolveSkillPackagingConfig(skillPath, degradingDiscovery(configRoot, logger, locationRoot), run);
+    fullConfig = await resolveSkillPackagingConfig(skillPath, degradingDiscovery(configRoot, logger, locationRoot), options.registries);
   } catch (err) {
     if (err instanceof ConfigLoadError) {
       recordUnloadableConfig(err, logger, locationRoot);
@@ -404,7 +412,12 @@ async function resolveGoverningConfig(
     }
     throw err;
   }
-  return fullConfig === null ? null : stripValidationAllowForDisplay(fullConfig);
+  return fullConfig === null ? null : stripValidationAllowForDisplay(withValidation(fullConfig, options.validation));
+}
+
+/** The caller's `validation:` for a skill no config declares: its severities, as {@link stripValidationAllowForDisplay} keeps. */
+function undeclaredSkillValidation({ validation }: AuditRunOptions): ValidationConfig {
+  return validation?.severity === undefined ? {} : { severity: validation.severity };
 }
 
 /**
@@ -646,7 +659,7 @@ async function validateSingleSkill(
   // disagree about that again. The warn-once ledger is run-scoped module state,
   // NOT a set minted here — a fresh `new Set()` on this line is what made a
   // 40-skill plugin print 40 identical warnings.
-  const skillConfig = await resolveGoverningConfig(skillPath, logger, locationRoot, options.registries);
+  const skillConfig = await resolveGoverningConfig(skillPath, logger, locationRoot, options);
   if (skillConfig !== null) {
     logger.debug(`  Using config-aware validation for: ${skillPath}`);
     const { gitTracker } = await resolveScanContext(safePath.resolve(skillPath), locationRoot, logger);
@@ -689,7 +702,7 @@ async function validateSingleSkill(
 
   // Fallback: basic validation. Severity is applied by `applySeverityFilter`.
   // The audited skill is the verb's input.
-  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: {}, resourcesValidation: {}, side: 'source', run: options.registries };
+  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
   if (options.warnUnreferencedFiles) {
     validateOptions.checkUnreferencedFiles = true;
   }
@@ -1005,7 +1018,7 @@ async function auditUserDirectories(
     // In order: the targets share the run and the logger.
     await forEachInOrder(userScanTargets(present, recursive), async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
-      appendAll(scanned, await auditSubject(target, recursive, inAuditRun(options, run), logger, scanRoot));
+      appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run), logger, scanRoot));
     });
 
     // The `--user` report is assembled here rather than by `buildAuditReport`, so
@@ -1306,7 +1319,7 @@ async function auditReportInRun(
   logger.debug(`Auditing resources at: ${scanPath}`);
 
   const scanRoot = deriveScanRoot(scanPath);
-  const scanned = await auditSubject(scanPath, recursive, inAuditRun(options, run), logger, scanRoot);
+  const scanned = await auditSubject(scanPath, recursive, inAuditRun({ ...options, validation: undefined }, run), logger, scanRoot);
 
   // Build config-aware context scoped to the single derived config root —
   // used by compat analysis to resolve the plugin-level `targets` union.
@@ -1753,7 +1766,7 @@ function appendInventoryParseErrors(
 export function getValidationResults(
 	scanPath: string,
 	recursive: boolean,
-	options: AuditCommandOptions,
+	options: AuditOptions,
 	logger: ReturnType<typeof createLogger>,
 	locationRoot: string,
 ): Promise<ValidationResult[]> {
@@ -1780,7 +1793,7 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 }
 
 /** The command's options inside `run`: its skill registries ride with them. */
-function inAuditRun(options: AuditCommandOptions, run: RunContext): AuditRunOptions {
+function inAuditRun(options: AuditOptions, run: RunContext): AuditRunOptions {
 	return { ...options, registries: runSkillRegistries(run) };
 }
 
@@ -2831,7 +2844,7 @@ async function handleFileEntry(
     // ledger lives in `unloadableConfigResults` (module scope, cleared by
     // `resetAuditCaches`) rather than being threaded here, so BOTH lanes dedupe
     // against the same state.
-    const skillConfig = await resolveGoverningConfig(fullPath, logger, locationRoot, options.registries);
+    const skillConfig = await resolveGoverningConfig(fullPath, logger, locationRoot, options);
     if (skillConfig !== null) {
       logger.debug(`  Using config-aware validation for: ${fullPath}`);
       // Thread the per-scan tracker into packaging validation so gitignore
@@ -2870,7 +2883,7 @@ async function handleFileEntry(
 
     // Wild mode: basic validation. Severity is applied by `applySeverityFilter`.
     // The audited skill is the verb's input.
-    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: {}, resourcesValidation: {}, side: 'source', run: options.registries };
+    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
     if (options.warnUnreferencedFiles) {
       validateOptions.checkUnreferencedFiles = true;
     }

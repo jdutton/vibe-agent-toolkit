@@ -105,7 +105,7 @@ per-command CLI reference doc under `packages/cli/docs/` or `docs/cli/`.
 | `vat doctor` | tolerate null + report as finding | accept defaults | Diagnostic; runs anywhere. |
 | `vat inventory` | N/A | not used | User-level enumeration. |
 | `vat audit [target]` | per-skill walk-up (each scanned skill walks up to its own governing `projectRoot`) | accept defaults | Skills with no governing config or git ancestor are reported as ungoverned. External/community auditing supported. |
-| `vat corpus scan` | tolerate null | accept defaults | External corpus operations. A seed entry's `validation:` block stands in for its source's whole config while that entry is scanned, for local and URL sources alike; the source is never written. |
+| `vat corpus scan` | tolerate null | accept defaults | External corpus operations. A seed entry's `validation:` block is used in place of each skill's own `validation:`, for local and URL sources alike. It is not a config: it moves no `projectRoot`, declares no skill and leaves the rest of the source's config in force. The source is never written. |
 | `vat resources scan [path]` | `[path]` if given; else loud-cwd | accept defaults | Discovery only. |
 | `vat resources validate [path]` | `[path]` if given; else loud-cwd | accept defaults | `--frontmatter-schema` independent. Leading-`/` link resolution scopes to the discovered `projectRoot`. Once cwd-fallback fires, `projectRoot` is cwd and leading-`/` links resolve against cwd. |
 | `vat rag index [path]` | tolerate null | required fields (`rag.*`) | Cannot index without store config. |

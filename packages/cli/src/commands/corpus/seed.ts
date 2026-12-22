@@ -1,8 +1,8 @@
 /**
  * Seed schema + parser for `corpus/seed.yaml`. The seed is the committed
  * config of plugins tracked by `vat corpus scan`. Per-entry `validation:`
- * (severity overrides + allow entries) replaces the source's whole project
- * config while the entry is scanned; the source itself is never written.
+ * (severity overrides + allow entries) is used in place of each skill's own
+ * `validation:` while the entry is scanned; the source itself is never written.
  */
 
 import * as yaml from 'yaml';

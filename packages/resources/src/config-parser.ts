@@ -5,7 +5,7 @@
  */
 
 import { type FsFaultContext, type FsSide, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { readTextContent, readTextContentSync, findConfigFile, substituteConfigText } from '@vibe-agent-toolkit/utils/io';
+import { readTextContent, readTextContentSync, findConfigFile } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
 import { CONFIG_LOAD_CODE, parseConfigAllowingUnknownKeys } from './config-issues.js';
@@ -36,7 +36,7 @@ function configRead(configPath: string, side: FsSide): FsFaultContext {
  * @throws `FsFaultError` (origin `config`, on `side`) when the OS refuses the read
  */
 export function readConfigText(configPath: string, side: FsSide = 'source'): Promise<string> {
-  return withFsFault(configRead(configPath, side), async () => substituteConfigText(configPath) ?? (await readTextContent(configPath)).text);
+  return withFsFault(configRead(configPath, side), async () => (await readTextContent(configPath)).text);
 }
 
 /**
@@ -47,7 +47,7 @@ export function readConfigText(configPath: string, side: FsSide = 'source'): Pro
  * @throws `FsFaultError` (side `source`, origin `config`) when the OS refuses the read
  */
 export function readConfigTextSync(configPath: string): string {
-  return withFsFaultSync(configRead(configPath, 'source'), () => substituteConfigText(configPath) ?? readTextContentSync(configPath).text);
+  return withFsFaultSync(configRead(configPath, 'source'), () => readTextContentSync(configPath).text);
 }
 
 /**

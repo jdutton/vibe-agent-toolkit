@@ -187,6 +187,14 @@ export function resolveProjectResourcesValidation(path: string): ValidationConfi
 }
 
 /**
+ * `config` under the `validation:` a caller sets in place of the skill's own: the whole block, as a
+ * per-skill block replaces the defaults', and nothing else. `undefined` leaves `config` as it is.
+ */
+export function withValidation(config: SkillPackagingConfig, validation: ValidationConfig | undefined): SkillPackagingConfig {
+  return validation === undefined ? config : { ...config, validation };
+}
+
+/**
  * Audit's display variant: keep `validation.severity`, drop `validation.allow`
  * (audit shows every finding, including ones an `allow` entry would suppress).
  * Drops `validation` entirely when no severity is present.

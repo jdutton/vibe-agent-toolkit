@@ -11,12 +11,11 @@ import { dirname } from 'node:path';
 
 import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { scan } from '@vibe-agent-toolkit/discovery';
-import { ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
+import { type ValidationConfig, ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, safePath, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
-import { transientRefusalClause, pathPresent, withSubstituteConfig, writeFileSync } from '@vibe-agent-toolkit/utils/io';
-import * as yaml from 'yaml';
+import { transientRefusalClause, pathPresent, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
 import { refusalText, writeArtifactFile } from '../../utils/document-writer.js';
@@ -185,42 +184,24 @@ async function runUrlEntry(entry: PluginEntry, opts: RunnerOptions): Promise<Plu
   }
 }
 
-/**
- * Audit and review one source, under the entry's `validation:` block when it has one. The block
- * replaces the source's own config in memory: a source, a user's own directory, is never written.
- */
+/** Audit and review one source, under the entry's `validation:` block when it has one. */
 async function auditAndRecord(
   entry: PluginEntry,
   scanPath: string,
   opts: RunnerOptions,
   cloned?: ClonedSource,
 ): Promise<PluginRow> {
-  const record = (): Promise<PluginRow> => {
-    resetAuditCaches();
-    return recordAudit(entry, scanPath, opts, cloned);
-  };
-  if (entry.validation === undefined) return await record();
+  const logger = createLogger(opts.debug ? { debug: true } : {});
+  const start = Date.now();
+  resetAuditCaches();
 
-  let config: string;
-  let root: string;
+  let validation: ValidationConfig | undefined;
   try {
-    config = configFor(entry.validation);
-    root = deriveScanRoot(scanPath);
+    validation = entry.validation === undefined ? undefined : validationOf(entry.validation);
   } catch (error) {
     if (!isEntryRefusal(error)) throw error;
     return unloadableRow(entry, errorMessageOf(error), 0);
   }
-  return await withSubstituteConfig(root, config, record);
-}
-
-async function recordAudit(
-  entry: PluginEntry,
-  scanPath: string,
-  opts: RunnerOptions,
-  cloned: ClonedSource | undefined,
-): Promise<PluginRow> {
-  const logger = createLogger(opts.debug ? { debug: true } : {});
-  const start = Date.now();
 
   const outputPath = `${entry.name}-audit.yaml`;
   let outcome: ReturnType<typeof buildAuditOutcome> | undefined;
@@ -228,7 +209,7 @@ async function recordAudit(
   try {
     // The corpus run root is the scanned plugin itself — one root per row.
     const root = deriveScanRoot(scanPath);
-    const results = await getValidationResults(scanPath, true, {}, logger, root);
+    const results = await getValidationResults(scanPath, true, { validation }, logger, root);
     outcome = buildAuditOutcome(results, Date.now() - start, outputPath, root, cloned);
     audit = outcome.audit;
   } catch (err) {
@@ -250,7 +231,7 @@ async function recordAudit(
   // Skip review when audit was unloadable — nothing meaningful to review.
   const review =
     opts.withReview && audit.status !== 'unloadable'
-      ? await runSkillReview(entry, scanPath, opts)
+      ? await runSkillReview(entry, scanPath, opts, validation)
       : SKIPPED_REVIEW;
 
   return {
@@ -273,11 +254,16 @@ export interface SkillReviewSection {
  * verb prints. A review that does not finish is a failed section rather than a
  * throw — one bad skill must not abort siblings.
  */
-async function reviewOneSkill(skillDir: string, relativePath: string, leftovers: unknown[]): Promise<SkillReviewSection> {
+async function reviewOneSkill(
+  skillDir: string,
+  relativePath: string,
+  validation: ValidationConfig | undefined,
+  leftovers: unknown[],
+): Promise<SkillReviewSection> {
   const lines: string[] = [];
   const say = (line: string): void => { lines.push(line); };
   try {
-    await reviewSkill(skillDir, { strict: false }, true, { info: say, warn: say, error: say, debug: () => undefined });
+    await reviewSkill(skillDir, { gate: { strict: false }, human: true, validation }, { info: say, warn: say, error: say, debug: () => undefined });
     return { relativePath, ok: true, body: lines.join('\n').trim() };
   } catch (error) {
     appendAll(leftovers, suppressedFaultsOf(error));
@@ -386,7 +372,8 @@ export function buildReviewOutcome(
 async function runSkillReview(
   entry: PluginEntry,
   scanPath: string,
-  opts: RunnerOptions
+  opts: RunnerOptions,
+  validation: ValidationConfig | undefined,
 ): Promise<ReviewOutcome> {
   const start = Date.now();
   const reviewPath = safePath.join(opts.runDir, `${entry.name}-review.md`);
@@ -412,7 +399,7 @@ async function runSkillReview(
 
   const sections: SkillReviewSection[] = [...unlisted];
   await forEachInOrder(skills, async (skill) => {
-    sections.push(await reviewOneSkill(dirname(skill.path), skill.relativePath, opts.leftovers));
+    sections.push(await reviewOneSkill(dirname(skill.path), skill.relativePath, validation, opts.leftovers));
   });
 
   const aggregated = renderAggregatedReview(entry, sections, summarizeReview(sections));
@@ -423,21 +410,18 @@ async function runSkillReview(
 }
 
 /**
- * The project config an entry's `validation:` block stands for, as YAML: the block over every
- * skill in the source, and nothing else. A seed's `allow` names no paths, so it covers them all.
+ * An entry's `validation:` block as the audit and the review take it. A seed's `allow` names no
+ * paths, so it covers them all.
  *
  * @throws {CommandRefusalError} `CONFIG_INVALID` when the block is not one a project config accepts
  */
-function configFor(block: ValidationBlock): string {
+function validationOf(block: ValidationBlock): ValidationConfig {
   const allow: Record<string, Array<{ reason: string }>> = {};
   for (const { code, reason } of block.allow ?? []) allow[code] = [...(allow[code] ?? []), { reason }];
-  const validation = { ...block, allow };
-  const checked = ValidationConfigSchema.safeParse(validation);
-  if (!checked.success) {
-    const why = checked.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
-    throw new CommandRefusalError('CONFIG_INVALID', `The entry's validation block is not valid: ${why}`);
-  }
-  return yaml.stringify({ skills: { include: ['**/SKILL.md'], defaults: { validation } } }, { lineWidth: 0, aliasDuplicateObjects: false });
+  const checked = ValidationConfigSchema.safeParse({ ...block, allow });
+  if (checked.success) return checked.data;
+  const why = checked.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
+  throw new CommandRefusalError('CONFIG_INVALID', `The entry's validation block is not valid: ${why}`);
 }
 
 function unloadableRow(entry: PluginEntry, error: string, durationMs: number): PluginRow {

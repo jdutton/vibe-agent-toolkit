@@ -19,8 +19,9 @@ const META = {
 } as const;
 
 const CONFIG_FILE = 'vibe-agent-toolkit.config.yaml';
+const FILLER_OPENER = 'SKILL_DESCRIPTION_FILLER_OPENER';
 /** The `validation:` block an entry carries when a case asks for one. */
-const OVERLAY = { severity: { LINK_MISSING_TARGET: 'ignore' } };
+const OVERLAY = { severity: { LINK_MISSING_TARGET: 'ignore', [FILLER_OPENER]: 'ignore' } };
 
 let workspace: string;
 let seedPath: string;
@@ -243,38 +244,72 @@ async function scanWithReview(seed: string, out: string): Promise<{ audit: Recor
   return { audit, review: readFileSync(safePath.join(runDir, 'entry-review.md'), 'utf-8') };
 }
 
+/** A repository holding `<name>/plugin`, whose skill links an ignored file, a file outside the plugin and a missing one. */
+function repoWithLinkingPlugin(name: string, ownConfig: string | undefined): { repo: string; source: string } {
+  const repo = safePath.join(workspace, name);
+  const source = safePath.join(repo, 'plugin');
+  makeSkill(safePath.join(source, 'skills', 'linker'), 'A skill that links to an ignored file, a file outside the source and a file that is not there.');
+  makeSkill(safePath.join(source, 'ignored', 'hidden'), 'Sits in an ignored directory, so neither lane may report it.');
+  appendFileSync(
+    safePath.join(source, 'skills', 'linker', 'SKILL.md'),
+    '\n[ignored](../../ignored/notes.md) [outside](../../../shared.md) [gone](missing.md) [guide](guide.md)\n',
+  );
+  writeFileSync(safePath.join(source, 'skills', 'linker', 'guide.md'), '# Guide\n');
+  writeFileSync(safePath.join(source, 'ignored', 'notes.md'), '# Notes\n');
+  writeFileSync(safePath.join(repo, 'shared.md'), '# Shared\n');
+  writeFileSync(safePath.join(repo, '.gitignore'), 'ignored/\n');
+  if (ownConfig !== undefined) writeFileSync(safePath.join(source, CONFIG_FILE), ownConfig);
+  commitTestFixture(repo);
+  return { repo, source };
+}
+
+/** A project config whose `skills.defaults` carries `validation` beside a setting the block does not decide. */
+function configWith(validation: object): string {
+  return yaml.stringify({ skills: { include: ['skills/**/SKILL.md'], defaults: { linkFollowDepth: 0, validation } } });
+}
+
+const codesOf = (audit: Record<string, unknown>): string[] => (audit['findings'] as Array<{ code: string }>).map((finding) => finding.code);
+
 describe('vat corpus scan — a validation block on a local source', () => {
-  // The oracle is VAT itself: the same source audited with that config really on disk. Anything the
-  // block failed to reach (a root, a reader, git's ignore rules, a link out of the source) differs.
-  it('gives the audit and the review a config file in the source would, and leaves the source as it was', async () => {
-    const repo = safePath.join(workspace, 'overlay-oracle');
-    const source = safePath.join(repo, 'plugin');
-    makeSkill(safePath.join(source, 'skills', 'linker'), 'Links to an ignored file, a file outside the source and a file that is not there.');
-    makeSkill(safePath.join(source, 'ignored', 'hidden'), 'Sits in an ignored directory, so neither lane may report it.');
-    appendFileSync(
-      safePath.join(source, 'skills', 'linker', 'SKILL.md'),
-      '\n[ignored](../../ignored/notes.md) [outside](../../../shared.md) [gone](missing.md)\n',
-    );
-    writeFileSync(safePath.join(source, 'ignored', 'notes.md'), '# Notes\n');
-    writeFileSync(safePath.join(repo, 'shared.md'), '# Shared\n');
-    writeFileSync(safePath.join(repo, '.gitignore'), 'ignored/\n');
-    const ownConfig = safePath.join(source, CONFIG_FILE);
-    writeFileSync(ownConfig, 'resources:\n  exclude: ["skills/**"]\n');
-    commitTestFixture(repo);
+  // The oracle is VAT itself: the same source, its config's `validation:` really edited on disk.
+  // Both arms have a config at the same place, because adding one would also move the project root
+  // and declare skills, which the block does not promise.
+  it('gives the audit and the review that validation: on disk would, and leaves the source as it was', async () => {
+    const { repo, source } = repoWithLinkingPlugin('block-oracle', configWith({ severity: { LINK_TO_GITIGNORED_FILE: 'ignore' } }));
     const before = treeOf(repo);
 
     const applied = await scanWithReview(seedFor('seed-oracle-block.yaml', source, true), safePath.join(workspace, 'runs-oracle-block'));
     expect(treeOf(repo)).toEqual(before);
 
-    writeFileSync(ownConfig, yaml.stringify({ skills: { include: ['**/SKILL.md'], defaults: { validation: OVERLAY } } }));
+    writeFileSync(safePath.join(source, CONFIG_FILE), configWith(OVERLAY));
     const onDisk = await scanWithReview(seedFor('seed-oracle-disk.yaml', source, false), safePath.join(workspace, 'runs-oracle-disk'));
 
     expect(applied).toEqual(onDisk);
-    const codes = (applied.audit['findings'] as Array<{ code: string }>).map((finding) => finding.code);
-    expect(codes).toEqual(expect.arrayContaining(['LINK_TO_GITIGNORED_FILE', 'LINK_OUTSIDE_PROJECT']));
-    expect(codes).not.toContain('LINK_MISSING_TARGET');
+    // `linkFollowDepth` still holds, so the linked guide is not bundled.
+    expect(applied.review).toContain('across 1 file(s)');
+    expect(codesOf(applied.audit)).toEqual(expect.arrayContaining(['LINK_TO_GITIGNORED_FILE', 'LINK_OUTSIDE_PROJECT']));
+    expect(codesOf(applied.audit)).not.toContain('LINK_MISSING_TARGET');
+    expect(codesOf(applied.audit)).not.toContain(FILLER_OPENER);
     expect(applied.audit).toMatchObject({ examined: 1, data: { root: source } });
     expect(applied.review).toContain('Reviewed 1 of 1 skills (0 errors)');
     expect(applied.review).toContain(`Source: ${source}/skills/linker/SKILL.md`);
+  });
+
+  it('changes only the findings it names in a source with no config, whose project root stays its repository', async () => {
+    const { repo, source } = repoWithLinkingPlugin('block-no-config', undefined);
+    const before = treeOf(repo);
+
+    const plain = await scanWithReview(seedFor('seed-plain.yaml', source, false), safePath.join(workspace, 'runs-plain'));
+    const applied = await scanWithReview(seedFor('seed-block.yaml', source, true), safePath.join(workspace, 'runs-block'));
+
+    expect(treeOf(repo)).toEqual(before);
+    const findings = plain.audit['findings'] as Array<{ code: string }>;
+    expect(codesOf(plain.audit).sort((a, b) => a.localeCompare(b))).toEqual(['LINK_INTEGRITY_BROKEN', FILLER_OPENER]);
+    // LINK_INTEGRITY_BROKEN is the undeclared skill's broken link; no config can override that code.
+    expect(applied.audit['findings']).toEqual(findings.filter((finding) => finding.code !== FILLER_OPENER));
+    expect(plain.review).toContain('[LINK_MISSING_TARGET]');
+    expect(applied.review).not.toContain('LINK_MISSING_TARGET');
+    // A config at the source would have made this link one that leaves the project.
+    expect(applied.review).not.toContain('LINK_OUTSIDE_PROJECT');
   });
 });

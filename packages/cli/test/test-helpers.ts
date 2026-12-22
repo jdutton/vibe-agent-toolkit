@@ -35,7 +35,7 @@ export function runAudit(
   return getValidationResults(
     targetPath,
     options.recursive !== false,
-    options,
+    { ...options, validation: undefined },
     silentLogger,
     deriveScanRoot(targetPath),
   );

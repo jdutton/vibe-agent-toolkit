@@ -82,7 +82,7 @@ afterAll(() => {
 
 async function auditSkillDir() {
   resetAuditCaches();
-  return getValidationResults(skillDir, true, {}, silentLogger, deriveScanRoot(skillDir));
+  return getValidationResults(skillDir, true, { validation: undefined }, silentLogger, deriveScanRoot(skillDir));
 }
 
 describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', () => {
@@ -155,7 +155,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     resetAuditCaches();
     const skillMd = safePath.join(skillDir, 'SKILL.md');
 
-    const results = await getValidationResults(skillMd, true, {}, silentLogger, deriveScanRoot(skillMd));
+    const results = await getValidationResults(skillMd, true, { validation: undefined }, silentLogger, deriveScanRoot(skillMd));
 
     const codes = results.flatMap(r => r.issues.map(i => i.code));
     expect(codes).toContain('PACKAGED_AGENT_INSTRUCTION_FILE');
@@ -222,7 +222,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable file', () => {
 
   async function auditScanRoot() {
     resetAuditCaches();
-    return getValidationResults(scanRoot, true, {}, silentLogger, deriveScanRoot(scanRoot));
+    return getValidationResults(scanRoot, true, { validation: undefined }, silentLogger, deriveScanRoot(scanRoot));
   }
 
   it('baseline: both skills scan while the file is readable', async () => {
@@ -264,7 +264,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable file', () => {
     resetAuditCaches();
 
     const results = await getValidationResults(
-      lockedSkillMd, true, {}, silentLogger, deriveScanRoot(lockedSkillMd),
+      lockedSkillMd, true, { validation: undefined }, silentLogger, deriveScanRoot(lockedSkillMd),
     );
 
     expect(results.flatMap(r => r.issues).map(i => i.code)).toContain('SCAN_PATH_UNREADABLE');
@@ -279,7 +279,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable file', () => {
     resetAuditCaches();
 
     const results = await getValidationResults(
-      lockedSkillMd, true, {}, silentLogger, deriveScanRoot(lockedSkillMd),
+      lockedSkillMd, true, { validation: undefined }, silentLogger, deriveScanRoot(lockedSkillMd),
     );
 
     const issue = results.flatMap(r => r.issues).find(i => i.code === 'SCAN_PATH_UNREADABLE');
@@ -480,7 +480,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it can
 
   async function audit(target: string) {
     resetAuditCaches();
-    return getValidationResults(target, true, {}, silentLogger, deriveScanRoot(target));
+    return getValidationResults(target, true, { validation: undefined }, silentLogger, deriveScanRoot(target));
   }
 
   it.each(lanes)('$lane lane: files each fact ONCE, on the skill, under its own code — never as PLUGIN_INVALID_JSON on the plugin', async ({ target, prefix }) => {

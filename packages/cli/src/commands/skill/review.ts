@@ -25,12 +25,13 @@ import {
   withDurationMs,
   type Gate,
   type SeverityCounts,
+  type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
 import { Command } from 'commander';
 
-import { resolveProjectDeclaredEvalSuites, resolveProjectResourcesValidation, resolveSkillPackagingConfig } from '../../skill-resolution/packaging-config.js';
+import { resolveProjectDeclaredEvalSuites, resolveProjectResourcesValidation, resolveSkillPackagingConfig, withValidation } from '../../skill-resolution/packaging-config.js';
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../../utils/document-writer.js';
 import { formatIssueLines } from '../../utils/issue-rendering.js';
@@ -241,14 +242,18 @@ function renderFooter(result: PackagingValidationResult, summary: SeverityCounts
   renderSkillQualityFooter(logger, summary.errors + summary.warnings > 0, emittedCodes);
 }
 
-/**
- * Review one skill, rendering through `logger`; every refusal is thrown.
- *
- * @param pathArg - A skill file, or a directory holding SKILL.md
- * @param gate - The gate the review is judged by
- * @param human - Whether to render the human report as well as the footer
- */
-export async function reviewSkill(pathArg: string, gate: Gate, human: boolean, logger: Logger): Promise<SkillReviewReport> {
+/** How {@link reviewSkill} judges and renders. */
+export interface SkillReviewOptions {
+  readonly gate: Gate;
+  /** Whether to render the human report as well as the footer. */
+  readonly human: boolean;
+  /** The `validation:` the caller sets in place of the skill's own, or `undefined` for none. */
+  readonly validation: ValidationConfig | undefined;
+}
+
+/** Review one skill (a file, or a directory holding SKILL.md), rendering through `logger`; every refusal is thrown. */
+export async function reviewSkill(pathArg: string, options: SkillReviewOptions, logger: Logger): Promise<SkillReviewReport> {
+  const { gate, human, validation } = options;
   const startTime = Date.now();
   // Spec §7: `vat skill review` uses `tolerate null` (single-skill review
   // operates with or without a governing project). Per-skill config now flows
@@ -264,7 +269,7 @@ export async function reviewSkill(pathArg: string, gate: Gate, human: boolean, l
   // wrong rules at exit 0. The throw becomes the caller's refusal
   // (`CONFIG_INVALID` for a broken config, `INPUT_UNREADABLE` for a refused
   // listing), exit 2.
-  const packagingConfig = (await resolveSkillPackagingConfig(skillPath, 'refuse', undefined)) ?? undefined;
+  const packagingConfig = withValidation((await resolveSkillPackagingConfig(skillPath, 'refuse', undefined)) ?? {}, validation);
   // Project-wide test input: a review of skill A must not count skill B's eval
   // suite as content A ships. Memoized per config root; `[]` in wild mode.
   const projectSkills = await resolveProjectDeclaredEvalSuites(skillPath, 'refuse', undefined);
@@ -286,7 +291,7 @@ export async function reviewSkill(pathArg: string, gate: Gate, human: boolean, l
   // against, so one report speaks one coordinate system.
   applyConfigVerdicts(
     result,
-    packagingConfig?.targets as readonly Target[] | undefined,
+    packagingConfig.targets as readonly Target[] | undefined,
     skillPath,
     resolveAnchorRoot(undefined, dirname(skillPath)),
   );
@@ -312,7 +317,7 @@ export async function reviewCommand(
       throw new CommandRefusalError('USAGE_INVALID', 'Missing required argument: <path> (path to SKILL.md or a skill directory)');
     }
 
-    const report = await reviewSkill(pathArg, gate, options.yaml !== true, logger);
+    const report = await reviewSkill(pathArg, { gate, human: options.yaml !== true, validation: undefined }, logger);
 
     // The code derives from the written document. Errors fail; warnings fail
     // only under `--strict`, which the report records as its `gate` — this

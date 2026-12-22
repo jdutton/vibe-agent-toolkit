@@ -41,7 +41,7 @@ describe('the audit subject stat', () => {
   it('files a subject that is not there as an unknown resource — the case the fallthrough is for', async () => {
     const root = createTempDir();
 
-    const results = await getValidationResults(safePath.join(root, 'nowhere'), true, {}, silentLogger, root);
+    const results = await getValidationResults(safePath.join(root, 'nowhere'), true, { validation: undefined }, silentLogger, root);
 
     expect(results).toHaveLength(1);
     expect(results[0]?.issues.map((issue) => issue.code)).toEqual(['UNKNOWN_FORMAT']);
@@ -51,7 +51,7 @@ describe('the audit subject stat', () => {
     const root = createTempDir();
     refuseOnDefault(fsPromises, 'stat', root, errno('EACCES'));
 
-    const results = await getValidationResults(root, true, {}, silentLogger, root);
+    const results = await getValidationResults(root, true, { validation: undefined }, silentLogger, root);
 
     expect(results).toHaveLength(1);
     expect(results[0]?.issues.map((issue) => issue.code)).toEqual(['SCAN_PATH_UNREADABLE']);
@@ -61,6 +61,6 @@ describe('the audit subject stat', () => {
     const root = createTempDir();
     refuseOnDefault(fsPromises, 'stat', root, new TypeError('not the filesystem'));
 
-    await expect(getValidationResults(root, true, {}, silentLogger, root)).rejects.toThrow('not the filesystem');
+    await expect(getValidationResults(root, true, { validation: undefined }, silentLogger, root)).rejects.toThrow('not the filesystem');
   });
 });
