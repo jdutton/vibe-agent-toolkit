@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { basename } from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -368,6 +369,111 @@ describe('findProjectRoot Layer 1 cache (spec §8 / §13.5)', () => {
     // null or a git/config ancestor above tempDir, but NOT `proj`.
     const fresh = findProjectRoot(skill);
     expect(fresh).not.toBe(proj);
+  });
+});
+
+/** One tree holding every shape below, by directory: `config` and `git` say what each one holds. */
+const ROOT_TREE: ReadonlyArray<{ dir: string; config?: true; git?: true }> = [
+  { dir: 'a', git: true },
+  { dir: 'a/src' },
+  { dir: 'b', git: true },
+  { dir: 'b/src' },
+  { dir: 'outer', git: true },
+  { dir: 'outer/nested', git: true },
+  { dir: 'outer/nested/src' },
+  { dir: 'outer/other' },
+  { dir: 'plain/deep' },
+  { dir: 'cfg', config: true, git: true },
+  { dir: 'cfg/repo', git: true },
+  { dir: 'cfg/repo/src' },
+];
+
+/** Every directory asked about, with its project root and its git root (`null`: none). */
+const ROOT_ANSWERS: ReadonlyArray<readonly [dir: string, project: string | null, git: string | null]> = [
+  ['', null, null],
+  ['a', 'a', 'a'],
+  ['a/src', 'a', 'a'],
+  ['b', 'b', 'b'],
+  ['b/src', 'b', 'b'],
+  ['outer', 'outer', 'outer'],
+  ['outer/other', 'outer', 'outer'],
+  ['outer/nested', 'outer/nested', 'outer/nested'],
+  ['outer/nested/src', 'outer/nested', 'outer/nested'],
+  ['plain', null, null],
+  ['plain/deep', null, null],
+  ['cfg', 'cfg', 'cfg'],
+  ['cfg/repo', 'cfg', 'cfg/repo'],
+  ['cfg/repo/src', 'cfg', 'cfg/repo'],
+];
+
+function makeRootTree(top: string): void {
+  for (const { dir, config, git } of ROOT_TREE) {
+    const path = safePath.join(top, dir);
+    mkdirSyncReal(git ? safePath.join(path, '.git') : path, { recursive: true });
+    if (config) fs.writeFileSync(safePath.join(path, CONFIG_FILENAME), CONFIG_CONTENT);
+  }
+}
+
+/** Every `.git` and config entry examined while `work` runs, in order. */
+function rootProbesDuring(work: () => void): string[] {
+  const lstat = vi.spyOn(fs, 'lstatSync');
+  try {
+    work();
+    return lstat.mock.calls.map(([path]) => String(path)).filter((path) => ['.git', CONFIG_FILENAME].includes(basename(path)));
+  } finally {
+    lstat.mockRestore();
+  }
+}
+
+describe('root discovery answers for the directory asked about, whatever was asked before', () => {
+  let top: string;
+  wireTempDirSuiteWithRootCacheReset('root-order', (dir) => {
+    top = dir;
+    makeRootTree(dir);
+  });
+  afterEach(resetProjectRootCaches);
+
+  const under = (dir: string | null): string | null => (dir === null ? null : safePath.join(top, dir));
+
+  it.each([
+    ['a repository below a parent that has no project', ['', 'a/src']],
+    ['a repository after its sibling', ['a/src', 'b/src']],
+    ['the parent after a repository below it', ['a/src', '']],
+    ['a nested repository after the one around it', ['outer/other', 'outer/nested/src']],
+    ['the outer repository after the one nested in it', ['outer/nested/src', 'outer/other']],
+    ['a config above a nearer .git, asked from the top', ['', 'cfg', 'cfg/repo/src']],
+    ['a config above a nearer .git, asked from the bottom', ['cfg/repo/src', 'cfg', '']],
+  ])('%s', (_name, asked) => {
+    const expected = asked.map((dir) => under(ROOT_ANSWERS.find(([known]) => known === dir)?.[1] ?? null));
+
+    expect(asked.map((dir) => findProjectRoot(safePath.join(top, dir)))).toEqual(expected);
+  });
+
+  it.each([
+    ['findProjectRoot', findProjectRoot, 1],
+    ['gitFindRoot', gitFindRoot, 2],
+  ] as const)('%s gives the same answers in every order of asking', (_name, find, column) => {
+    const rows = ROOT_ANSWERS.map((row) => ({ dir: row[0], root: under(row[column]) }));
+    // Forward and backward, each starting from every directory in turn.
+    const orders = [rows, rows.toReversed()].flatMap((base) => base.map((_row, at) => [...base.slice(at), ...base.slice(0, at)]));
+
+    for (const order of orders) {
+      resetProjectRootCaches();
+      expect(order.map(({ dir }) => ({ dir, root: find(safePath.join(top, dir)) }))).toEqual(order);
+    }
+  });
+
+  it('examines each entry once however often it is asked, and only a new directory for its sibling', () => {
+    const askAll = (): void => {
+      for (const [dir] of ROOT_ANSWERS) findProjectRoot(safePath.join(top, dir));
+    };
+    const probed = rootProbesDuring(askAll);
+
+    expect(probed.length).toBeGreaterThan(0);
+    expect(probed).toHaveLength(new Set(probed).size);
+    expect(rootProbesDuring(askAll)).toEqual([]);
+    const sibling = safePath.join(top, 'a', 'other');
+    expect(rootProbesDuring(() => findProjectRoot(sibling))).toEqual([CONFIG_FILENAME, '.git'].map((name) => safePath.join(sibling, name)));
   });
 });
 

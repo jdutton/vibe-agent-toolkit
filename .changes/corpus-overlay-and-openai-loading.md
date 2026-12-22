@@ -12,3 +12,6 @@
   `embedBatch`, no longer from the constructor: move a `try` around `new` to cover the first call.
 - **`vat audit --user` missed `SKILL_MISCONFIGURED_LOCATION` when `CLAUDE_CONFIG_DIR` is set.**
   Re-run it there: a skill placed directly under `plugins/`, which Claude Code ignores, is now an error.
+- **`vat skill review` reported links inside a repository as `LINK_OUTSIDE_PROJECT` when run from a
+  directory above it and no VAT config was present.** The root found for one directory was reused for
+  others it does not govern. A failure of this kind goes away; drop any `allow` entry added for it.
