@@ -522,7 +522,7 @@ interface LifetimeBucket {
  * read as "parsing was free" — and, far more likely, it means the vat build
  * being measured has no seam in it at all.
  */
-const PARSE_DUMP_KIND: DumpKind<ParseDump> = {
+export const PARSE_DUMP_KIND: DumpKind<ParseDump> = {
   noun: 'parse-timing dump',
   producer: 'timing seam',
   schema: ParseDumpSchema,

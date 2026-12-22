@@ -89,9 +89,10 @@ compile-time exhaustiveness guards would assert nothing from there.
 
 These are two different answers, and the difference is not stylistic.
 
-**Wall timings belong in vat**, as an adopter-facing flag. They cost nothing to collect, they are
-meaningful without any lab-side interpretation, and "which phase is slow on my repo?" is a real user
-question. vat already captures `wallMs` per command internally.
+**Timings are taken in vat**, switched on by an environment variable and read by the lab: only vat's
+own code can say which operation or parser pass it was in. `VAT_PARSE_TIMING` times parsing,
+`VAT_IO_TIMING` times every operation of vat's io module, and `perf breakdown` shows them in one
+table. Neither is an adopter-facing flag, and no vat answer depends on a time.
 
 **I/O counting belongs in the lab**, via a `NODE_OPTIONS` preload, and *not* as a vat flag. Two
 reasons, both structural:

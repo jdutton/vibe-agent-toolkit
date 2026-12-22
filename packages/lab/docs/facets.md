@@ -195,6 +195,27 @@ sample to a cost bucket: the first rule in `src/facets/perf/profile-buckets.ts` 
 on the sample's stack takes it, unmatched samples are `other` with their frame named, and idle time
 is listed by the bucket that ran just before it.
 
+`perf breakdown <subject> --instrument <build>` says where one run's wall time went without a
+profiler. It takes every option `perf run` takes, runs each command with vat's io timing
+(`VAT_IO_TIMING`) and parse timing (`VAT_PARSE_TIMING`) on, and reports the repeat with the median
+wall whole, one block per vat process:
+
+- **MAIN THREAD** rows are disjoint. Blocking io is self time per operation and place; parser passes,
+  startup (process start to the entry point's first line) and idle (the event loop had nothing to
+  run) stand beside it. `UNATTRIBUTED` is the wall less all of them. It is always printed and never
+  clamped: below zero, something was counted twice. It holds computing, garbage collection, SQLite,
+  console output, modules loaded after startup, and io done outside vat's io module.
+- **WAITING** rows are awaited operations. They overlap, so `in flight` (at least one open) and
+  `summed` are shown and neither is added to the wall. Both include the wait for a busy main thread,
+  so they are upper bounds on what the disk took.
+- **WORKER THREADS** rows are other threads' time. `worker-job` holds that thread's passes and io.
+
+A process with one of the two dumps and not the other is refused (the `vat` wrapper, which parses
+nothing, may have io times alone), and so is a parse pass the breakdown does not classify. The
+timings cost something themselves: the table estimates the clock's share, and parse timing also stops
+threads being reused between pools. It explains a run; `perf ab` judges speed. Its report's facet is
+`perf-breakdown`, which has no comparator.
+
 Every shape uses the same coordinate header. The comparator knows which kind it is holding and
 diffs accordingly — multiset differences for findings, set differences for populations,
 distribution differences for numbers.
