@@ -86,6 +86,15 @@ export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
     },
   },
   'source-map-js': { reach: 'dev-only', reason: 'GHSA-68fv-2mgg-jv7q, fixed in 1.2.2' },
+  parse5: {
+    reach: 'published',
+    reason: 'GHSA-wp8c-jm64-5g84 (CVE-2026-133245), fixed in 8.1.1; resources declares ^8.1.1 itself. markdown-link-check reaches 7.x through html-link-extractor and cheerio 1.2.0 (its newest release), which with its parse5 adapters declares ^7; 7.x has no fixed release. cheerio runs on 8.1.1: parse5 8 is ESM-only, and require(esm) is unflagged on every Node the engines field admits (>=22.16.0)',
+    outsideRanges: {
+      'cheerio ^7.3.0': 'cheerio 1.2.0 is its newest release; it parses only the HTML marked renders from the operator\'s own markdown for external link checking, never input from a remote party, and the advisory is a thrown crash (a loud failure of that run), not a silent wrong result',
+      'parse5-htmlparser2-tree-adapter ^7.0.0': 'cheerio\'s tree adapter for the same parse; 8.x needs domhandler ^6, which cheerio 1.2.0 (domhandler ^5.0.3) does not take. Same operator-owned input as for cheerio',
+      'parse5-parser-stream ^7.0.0': 'cheerio\'s streaming entry point, which html-link-extractor never calls (it uses cheerio.load); same operator-owned input as for cheerio',
+    },
+  },
   'vibe-agent-toolkit': { reach: 'dev-only', reason: 'resolves the umbrella package to its workspace, never the registry' },
 };
 

@@ -1,6 +1,4 @@
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-
-import which from 'which';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
 import {
   buildWindowsShellLine,
@@ -8,6 +6,8 @@ import {
   resolveShellCommandToken,
   shouldUseShell,
 } from '../../windows-shell.js';
+
+import { spawnAt, type SpawnPlace, whichSync } from './primitives.js';
 
 /**
  * Cross-platform hardened async `spawn`, returning a live {@link ChildProcess} with
@@ -33,15 +33,35 @@ export function spawnHardened(
   args: string[],
   options: SpawnOptions = {},
 ): ChildProcess {
-  const resolved = isPathLike(command) ? command : which.sync(command);
+  return spawnHardenedAt('classify', command, args, options);
+}
+
+/**
+ * INTERNAL to the io module (on no barrel). {@link spawnHardened} counted at `place`: `git` for a
+ * git process (one `io.process.spawns` and one `io.place.git`, its cwd never classified), or
+ * `classify` (the place of the child's cwd). A bare command's PATH search counts one
+ * `io.resolve.calls` either way.
+ *
+ * @param place - Where the spawn is counted; required, there is no default
+ * @param command - Bare command name (PATH-resolved) or an explicit path (used as-is).
+ * @param args - Arguments, passed as an array (never string-concatenated on POSIX).
+ * @param options - Standard `SpawnOptions`, passed through.
+ * @returns The child
+ */
+export function spawnHardenedAt(
+  place: SpawnPlace,
+  command: string,
+  args: string[],
+  options: SpawnOptions,
+): ChildProcess {
+  const resolved = isPathLike(command) ? command : whichSync(command);
 
   if (!shouldUseShell(resolved)) {
-    return spawn(resolved, args, { ...options, shell: false });
+    return spawnAt(place, resolved, args, { ...options, shell: false });
   }
 
   // Windows shell path (.cmd/.bat/.ps1). Token selection is shared with the sync
   // `safeExecSync` path so the two cannot drift — see `resolveShellCommandToken`.
   const shellLine = buildWindowsShellLine(resolveShellCommandToken(command, resolved), args);
-   
-  return spawn(shellLine, { ...options, shell: true });
+  return spawnAt(place, shellLine, null, { ...options, shell: true });
 }

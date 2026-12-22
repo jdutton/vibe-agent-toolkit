@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WORK_COUNTERS_ENV } from '../../src/io/env.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
 import { __resetWorkCountersForTest } from '../../src/testing.js';
-import { installWorkCounterDump } from '../../src/work-counters.js';
+import { installWorkCounterDump } from '../../src/work-counter-dump.js';
 
 const scratch = tempDirTracker('work-counter-dump-reset-');
 

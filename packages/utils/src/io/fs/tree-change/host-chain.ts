@@ -7,15 +7,17 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { lstatSync, readlinkSync } from 'node:fs';
 
-import { isInvalidArgumentError, isPathAbsentError, LINK_CHAIN_REFUSED_CODE } from '../../../errors/errno-table.js';
-import { isVatError, VatError } from '../../../errors/vat-error.js';
+import { isInvalidArgumentError, isPathAbsentError } from '../../../errors/errno-table.js';
+import { VatError } from '../../../errors/vat-error.js';
 import { safePath, toForwardSlash } from '../../../path-core.js';
-import { shownName, visibleText } from '../../../shown-text.js';
+import { visibleText } from '../../../shown-text.js';
 import { countWork } from '../../../work-counters.js';
+import type { IoPurpose } from '../../place/purposes.js';
+import { type RootSpellings, withPlaceRoot } from '../../place/root-store.js';
+import { lstatSync, outsideFs, readlinkSync } from '../primitives.js';
 
-import { type ChainProbe, type ChainRefusal, type ChainRule, type LinkChain, MAX_LINK_HOPS, type PlaceKind, walkLinkChain } from './link-chain.js';
+import { type ChainProbe, type ChainRule, type LinkChain, type PlaceKind, walkLinkChain } from './link-chain.js';
 
 /** The place kinds read inside one {@link withPlaceKindMemo} bracket, and the trees they may be kept for. */
 interface PlaceKindMemo {
@@ -50,22 +52,25 @@ interface PlaceKindMemo {
 const placeKindsInBracket = new AsyncLocalStorage<PlaceKindMemo | null>();
 
 /**
- * Run `run` with {@link hostPlaceKind} answering a path strictly beneath any of `roots` from a memo
- * after its first `lstat`. Reached through `withPlaceKindSnapshot` (`link-following.ts`), which
- * names each root in the spelling the walk under it uses.
+ * Run `run` with {@link hostPlaceKind} answering a path strictly beneath any of the root's
+ * spellings from a memo after its first `lstat`, and with that root as the place root its io is
+ * classified against (`withPlaceRoot`). Reached through `withPlaceKindSnapshot`
+ * (`link-following.ts`), which hands the root's spellings as `resolvedRootSpellingsOf` made them.
  *
- * Inside an open memo that already keeps every path beneath `roots`, `run` uses that memo: one run,
- * one memo, however many brackets its work opens. Otherwise (no bracket, a writer's
- * {@link withoutPlaceKindMemo}, or a memo over other trees) it opens an empty one.
+ * Inside an open memo that already keeps every path beneath the root, `run` uses that memo and the
+ * enclosing place root: one run, one memo, however many brackets its work opens. Otherwise (no
+ * bracket, a writer's {@link withoutPlaceKindMemo}, or a memo over other trees) it opens an empty
+ * one and a place-root bracket over the root.
  *
- * @param roots - Absolute tree roots, forward-slashed, exactly as the walk spells the paths beneath them
+ * @param root - The root's spellings, named first, each absolute and forward-slashed, exactly as the walk spells the paths beneath them
  * @param run - The work; its return value is passed straight through, so an async `run` keeps the memo for its whole promise
  */
-export function withPlaceKindMemo<T>(roots: readonly string[], run: () => T): T {
-  const prefixes = roots.map((root) => (root.endsWith('/') ? root : `${root}/`));
+export function withPlaceKindMemo<T>(root: RootSpellings, run: () => T): T {
+  const prefixes = root.spellings.map((spelling) => (spelling.endsWith('/') ? spelling : `${spelling}/`));
   const open = placeKindsInBracket.getStore();
   if (open !== undefined && open !== null && prefixes.every((prefix) => isKeptBy(open, prefix) || open.prefixes.includes(prefix))) return run();
-  return placeKindsInBracket.run({ prefixes, kinds: new Map<string, PlaceKind>(), chains: new Map<string, LinkChain>(), outside: undefined }, run);
+  return withPlaceRoot(root, () =>
+    placeKindsInBracket.run({ prefixes, kinds: new Map<string, PlaceKind>(), chains: new Map<string, LinkChain>(), outside: undefined }, run));
 }
 
 /**
@@ -74,12 +79,12 @@ export function withPlaceKindMemo<T>(roots: readonly string[], run: () => T): T 
  * ({@link PlaceKindMemo.outside}); beneath `roots` it reads and keeps through the run's memo, as
  * any bracket does. Reached through `withWalkPlaceKindSnapshot` (`link-following.ts`).
  *
- * @param roots - As {@link withPlaceKindMemo}
+ * @param root - As {@link withPlaceKindMemo}
  * @param run - The walk: synchronous
  * @throws TypeError when `run` returns a promise (a defect: work that outlives the call could see a write)
  */
-export function withWalkPlaceKindMemo<T>(roots: readonly string[], run: () => T): T {
-  return withPlaceKindMemo(roots, () => {
+export function withWalkPlaceKindMemo<T>(root: RootSpellings, run: () => T): T {
+  return withPlaceKindMemo(root, () => {
     const memo = placeKindsInBracket.getStore();
     if (memo === undefined || memo === null || memo.outside !== undefined) return run();
     return placeKindsInBracket.run({ ...memo, outside: new Map<string, PlaceKind>() }, () => {
@@ -115,16 +120,21 @@ export function withoutPlaceKindMemo<T>(run: () => T): T {
  * kernel reparses it.
  */
 export function hostPlaceKind(path: string): PlaceKind {
+  return placeKindFor(path, null);
+}
+
+/** {@link hostPlaceKind}, its `lstat` stating `purpose` when one is given ({@link walkHostChain}). */
+function placeKindFor(path: string, purpose: IoPurpose | null): PlaceKind {
   const snapshot = placeKindsInBracket.getStore();
-  if (snapshot === undefined || snapshot === null) return lstatPlaceKind(path);
+  if (snapshot === undefined || snapshot === null) return lstatPlaceKind(path, purpose);
   // Compared and keyed in one spelling, so a path named either way is one entry.
   const spelled = toForwardSlash(path);
   const kept = keptKindsOf(snapshot, spelled);
-  if (kept === undefined) return lstatPlaceKind(path);
+  if (kept === undefined) return lstatPlaceKind(path, purpose);
   const known = kept.get(spelled);
   if (known !== undefined) return known;
   // A refusal throws here: never kept, asked again next time.
-  const kind = lstatPlaceKind(path);
+  const kind = lstatPlaceKind(path, purpose);
   kept.set(spelled, kind);
   return kind;
 }
@@ -188,12 +198,12 @@ function forgotStaleLink(error: unknown, read: string): boolean {
   return kept?.get(spelled) === 'link' && kept.delete(spelled);
 }
 
-/** {@link hostPlaceKind}'s own `lstat`, no snapshot consulted. */
-function lstatPlaceKind(path: string): PlaceKind {
+/** {@link hostPlaceKind}'s own `lstat`, no snapshot consulted, stating `purpose` when one is given. */
+function lstatPlaceKind(path: string, purpose: IoPurpose | null): PlaceKind {
   try {
     // Counted at the call, refused or not: `fs.lstat` counts syscalls.
     countWork('fs.lstat', 1);
-    const stats = lstatSync(path);
+    const stats = purpose === null ? lstatSync(path) : outsideFs.lstatSync(purpose, path);
     if (stats.isSymbolicLink()) return 'link';
     return stats.isDirectory() ? 'directory' : 'file';
   } catch (error: unknown) {
@@ -202,20 +212,30 @@ function lstatPlaceKind(path: string): PlaceKind {
   }
 }
 
-/** The probe of this host's filesystem: `lstat` and `readlink` alone. */
-const HOST_PROBE: ChainProbe = { kindAt: hostPlaceKind, textAt: (path) => readlinkSync(path) };
+/** The `readlink` of this host's filesystem, stating `purpose` when one is given. */
+function readlinkFor(path: string, purpose: IoPurpose | null): string {
+  return purpose === null ? readlinkSync(path) : outsideFs.readlinkSync(purpose, path);
+}
+
+/** The probe of this host's filesystem: `lstat` and `readlink` alone, each stating `purpose` when one is given. */
+function hostProbe(purpose: IoPurpose | null): ChainProbe {
+  return { kindAt: (path) => placeKindFor(path, purpose), textAt: (path) => readlinkFor(path, purpose) };
+}
 
 /**
  * Where `path` leads on this host's filesystem, under `rule` ({@link walkLinkChain}).
  *
  * @param path - Absolute, or relative to cwd; either separator
  * @param rule - The flavor (bound from the host at the edge), the tree, and what the chain may do outside it
+ * @param purpose - Why the walk reads outside the root when it does (a root-discovery climb's
+ *   `projectRootSearch`, `gitMetadata`): its every `lstat` and `readlink` states it. `null` for an
+ *   ordinary walk.
  * @throws The raw errno of an `lstat` or `readlink` the OS refused, for the caller to classify
  */
-export function walkHostChain(path: string, rule: ChainRule): LinkChain {
+export function walkHostChain(path: string, rule: ChainRule, purpose: IoPurpose | null): LinkChain {
   const resolved = toForwardSlash(safePath.resolve(path));
   const snapshot = placeKindsInBracket.getStore();
-  if (snapshot === undefined || snapshot === null) return walkAfresh(resolved, rule, HOST_PROBE);
+  if (snapshot === undefined || snapshot === null) return walkAfresh(resolved, rule, hostProbe(purpose));
   const key = `${rule.flavor}\0${rule.outside}\0${rule.root}\0${resolved}`;
   const known = snapshot.chains.get(key);
   if (known !== undefined) return known;
@@ -225,11 +245,11 @@ export function walkHostChain(path: string, rule: ChainRule): LinkChain {
   const probe: ChainProbe = {
     kindAt: (at) => {
       keepable &&= isKeptBy(snapshot, toForwardSlash(at));
-      return hostPlaceKind(at);
+      return placeKindFor(at, purpose);
     },
     textAt: (at) => {
       keepable = false;
-      return readlinkSync(at);
+      return readlinkFor(at, purpose);
     },
   };
   const chain = walkAfresh(resolved, rule, probe);
@@ -263,47 +283,4 @@ function walkAfresh(resolved: string, rule: ChainRule, probe: ChainProbe): LinkC
     if (failedRead === undefined || !forgotStaleLink(error, failedRead)) throw error;
     return walkLinkChain(resolved, rule, probe);
   }
-}
-
-/**
- * How each refusal reads, after "the symbolic link <link> "; the link's text shown, never raw —
- * set off by the message, so unquoted ({@link visibleText}), except where the refusal is about the
- * text's own last character: a trailing dot or space shows only between quotes ({@link shownName}).
- */
-function refusalClause(refusal: ChainRefusal): string {
-  switch (refusal.why) {
-    case 'network':
-      return `leads to ${visibleText(refusal.text)}, a network or device path, which VAT never asks the OS to follow (a Windows host would offer the operator's credentials to it)`;
-    case 'hop-limit':
-      return `starts a chain of more than ${MAX_LINK_HOPS.toString()} symbolic links that is not a cycle, so where it ends was never read`;
-    case 'unportable':
-      return `has a text no kernel resolves as written (${shownName(refusal.text)}: a NUL, or a name ending in a dot or a space)`;
-    case 'absolute':
-    case 'drive-relative':
-    case 'climbs-out':
-      return `leads outside the tree it is in (${visibleText(refusal.text)})`;
-  }
-}
-
-/**
- * A path VAT would not resolve: a link on the way to it leads to a network path, or the chain is
- * longer than any kernel follows. A read lane records it as that one target's fault
- * (`linkResolutionFault`); a lane that stops classifies it on its own side, like any refusal
- * (`classifyFsFault`), so a destination's refused chain reads as the destination's.
- */
-export class LinkChainRefusedError extends VatError {
-  /** The path whose resolution was asked. */
-  readonly path: string;
-  /** Why, with the link whose text decided it. */
-  readonly refusal: ChainRefusal;
-  constructor(path: string, refusal: ChainRefusal) {
-    super(LINK_CHAIN_REFUSED_CODE, `Refusing to resolve ${visibleText(path)}: the symbolic link ${visibleText(refusal.link)} ${refusalClause(refusal)} — replace the link with the files it names.`);
-    this.path = path;
-    this.refusal = refusal;
-  }
-}
-
-/** Whether `error` is a {@link LinkChainRefusedError}, by its code (a `dist` copy never `instanceof`-matches a `src` one). */
-export function isLinkChainRefusedError(error: unknown): error is VatError & { readonly path: string; readonly refusal: ChainRefusal } {
-  return isVatError(error, LINK_CHAIN_REFUSED_CODE) && 'refusal' in error;
 }

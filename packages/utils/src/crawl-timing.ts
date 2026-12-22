@@ -226,6 +226,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { readEnv } from './io/env.js';
 import {
   ensureTimingDirectory,
   normalizeTimingDirectory,
@@ -614,11 +615,11 @@ const entries = new Map<string, EntryAccumulator>();
 /**
  * Where dumps go, or `null` when the seam is off.
  *
- * Read ONCE, here, from `process.env` — see this module's header.
+ * Read ONCE, here, from the environment (`readEnv`) — see this module's header.
  */
 let dumpDirectory: string | null = ensureTimingDirectory(
   DUMP_NOUN,
-  normalizeTimingDirectory(process.env['VAT_CRAWL_TIMING']),
+  normalizeTimingDirectory(readEnv('VAT_CRAWL_TIMING')),
 );
 
 /**

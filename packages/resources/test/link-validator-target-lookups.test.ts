@@ -79,7 +79,7 @@ async function createFixture(tempDir: string): Promise<void> {
     // needs the link, so a throw here is a real fixture failure and must
     // surface. Swallowing it would leave that test asserting `null` against a
     // link resolving to nothing — passing, or failing, for the wrong reason.
-    await createSymlinkAsync(cap, safePath.join(tempDir, 'nowhere.md'), safePath.join(tempDir, DANGLING_ENTRY));
+    await createSymlinkAsync(cap, safePath.join(tempDir, 'nowhere.md'), safePath.join(tempDir, DANGLING_ENTRY), 'file');
   }
 }
 

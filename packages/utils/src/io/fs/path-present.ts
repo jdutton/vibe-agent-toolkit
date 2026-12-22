@@ -8,15 +8,16 @@
  * anything else is thrown classified (`local/no-existssync` points every caller here).
  */
 
-import { lstatSync } from 'node:fs';
-
 import { isPathAbsentError, isUnresolvableLinkError } from '../../errors/errno-table.js';
 import { classifyFsFault, refusedPathOf, type SideOfPath } from '../../errors/fs-fault.js';
+import { LinkChainRefusedError } from '../../errors/link-chain-refused.js';
 import { safePath } from '../../path-core.js';
+import type { IoPurpose } from '../place/purposes.js';
 
 import { requireConfirmedAbsent } from './confirmed-absent.js';
 import { requireFollowedStatSync } from './link-following.js';
-import { LinkChainRefusedError, walkHostChain } from './tree-change/host-chain.js';
+import { lstatSync } from './primitives.js';
+import { walkHostChain } from './tree-change/host-chain.js';
 import { HOST_PATH_FLAVOR, type LinkChain } from './tree-change/link-chain.js';
 
 
@@ -94,15 +95,20 @@ const NUL = String.fromCodePoint(0);
  * spelling holds a NUL holds nothing (no filesystem has such a name), and the walk goes on to its
  * parent.
  *
+ * @param dir - The directory the walk stands in
+ * @param name - The entry's name in it
+ * @param purpose - Why the probe may read outside the root (a root-discovery climb's
+ *   `projectRootSearch` or `gitMetadata`): its every `lstat` and `readlink` states it. `null` for an
+ *   ordinary probe. Required: a climb that forgets it counts every level above the root unintended.
  * @throws FsFaultError on `source` when the OS refuses a probe or the chain is one VAT will not follow
  */
-export function entryPresentIn(dir: string, name: string): boolean {
+export function entryPresentIn(dir: string, name: string, purpose: IoPurpose | null): boolean {
   if (dir.includes(NUL)) return false;
   const path = safePath.join(dir, name);
   const ctx = { side: 'source', origin: 'content', action: 'examine the path', path } as const;
   let chain: LinkChain;
   try {
-    chain = walkHostChain(path, { flavor: HOST_PATH_FLAVOR, root: safePath.resolve(dir), outside: 'follow' });
+    chain = walkHostChain(path, { flavor: HOST_PATH_FLAVOR, root: safePath.resolve(dir), outside: 'follow' }, purpose);
   } catch (error: unknown) {
     throw classifyFsFault(error, ctx);
   }

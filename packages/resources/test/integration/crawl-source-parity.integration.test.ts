@@ -387,7 +387,7 @@ describe.skipIf(!symlinkCapability())('entries whose OID is not file bytes', () 
 
     gitIn(linkRoot, ['init', '-b', 'main']);
     writeIn(linkRoot, 'target.md', '# the real file\n');
-    createSymlink(cap, 'target.md', safePath.resolve(linkRoot, 'link.md'));
+    createSymlink(cap, 'target.md', safePath.resolve(linkRoot, 'link.md'), 'file');
 
     // An embedded repository: `git add` records it as a gitlink (mode 160000)
     // exactly as a registered submodule would, without the remote a real

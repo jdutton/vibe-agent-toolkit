@@ -11,7 +11,11 @@ import type * as Fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { rmSyncMock } = vi.hoisted(() => ({ rmSyncMock: vi.fn() }));
-vi.mock('node:fs', async (original) => ({ ...(await original<typeof Fs>()), rmSync: rmSyncMock }));
+// Both routes: the fs primitives look `rmSync` up on the default object at call time.
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof Fs>();
+  return { ...actual, rmSync: rmSyncMock, default: { ...actual, rmSync: rmSyncMock } };
+});
 
 const { disposeTempDirSync } = await import('../src/io/fs/tree-change/files.js');
 const { safePath } = await import('../src/index.js');

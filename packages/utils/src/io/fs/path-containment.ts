@@ -22,14 +22,15 @@
  * `relativeEscapesRoot` in `path-core.ts`, which touches no filesystem.
  */
 
-import { lstatSync } from 'node:fs';
 import path from 'node:path';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { safePath, toForwardSlash } from '../../path-core.js';
+import { withGivenRoot } from '../place/root-store.js';
 
 import { assertLocalChain } from './link-following.js';
 import { normalizePath } from './path-io.js';
+import { lstatSync } from './primitives.js';
 import { HOST_PATH_FLAVOR } from './tree-change/link-chain.js';
 
 /**
@@ -102,7 +103,7 @@ function canonicalFromAncestor(target: string, within: string): { canonical: str
  * @throws When the OS refuses to examine the path for any reason but absence
  */
 export function canonicalPath(target: string, within: string): string {
-  return canonicalFromAncestor(target, within).canonical;
+  return withGivenRoot(within, () => canonicalFromAncestor(target, within).canonical);
 }
 
 /** Whether an entry (a file, a directory, or a link — dangling or not) is at `p`. */
@@ -143,11 +144,14 @@ function entryExists(p: string): boolean {
  * if (isUnderRoot(skillsDir, dest) === 'outside') throw new Error(`refusing to install to ${dest}: not inside ${skillsDir}`);
  */
 export function isUnderRoot(root: string, candidate: string): Containment {
-  const rootReal = canonicalFromAncestor(root, root).canonical;
-  const target = canonicalFromAncestor(candidate, root);
-  const prefix = rootReal.endsWith('/') ? rootReal : `${rootReal}/`;
-  if (!target.canonical.startsWith(prefix)) {
-    return 'outside';
-  }
-  return target.exists ? 'inside' : 'absent';
+  // The sink's own root is the root its probes are classified against.
+  return withGivenRoot(root, () => {
+    const rootReal = canonicalFromAncestor(root, root).canonical;
+    const target = canonicalFromAncestor(candidate, root);
+    const prefix = rootReal.endsWith('/') ? rootReal : `${rootReal}/`;
+    if (!target.canonical.startsWith(prefix)) {
+      return 'outside';
+    }
+    return target.exists ? 'inside' : 'absent';
+  });
 }

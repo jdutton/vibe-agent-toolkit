@@ -40,7 +40,7 @@
  * so the lane's one retry runs.
  */
 
-import { appendAll, compareCodeUnits, countWork, mapInOrder, VatError, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { appendAll, compareCodeUnits, countWork, mapInOrder, VatError } from '@vibe-agent-toolkit/utils';
 import { callsDigest, encodeCalls, type RecordedCall } from '@vibe-agent-toolkit/utils/recorded-calls';
 
 import type { GitContentRow } from '../schemas/projection-git-content.js';
@@ -476,7 +476,7 @@ class RootResolution {
     // A document that depends on the root's location makes every resolve subject over it root-dependent.
     if (run.tsconfig.outcomes.get(`${this.#id}:${subject}`) === 'rootDependent') handle.dependsOnRoot('output');
     const result = await resolveConfigSubject(handle);
-    for (const name of Object.keys(result.counts) as Array<Exclude<WorkCounter, 'git.calls'>>) {
+    for (const name of Object.keys(result.counts) as Array<Parameters<typeof countWork>[0]>) {
       const count = result.counts[name] ?? 0;
       if (count > 0) countWork(name, count);
     }

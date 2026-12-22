@@ -291,7 +291,7 @@ describe.skipIf(cap === null)('checkPackagedSizeLimit — links in the packaged 
   // sent would be the false clean bill in the other direction.
   it('does not weigh a symlinked FILE, and says why rather than scoring it zero', () => {
     const dir = writeBundle({ 'SKILL.md': 500, 'assets/real.bin': 9_600 });
-    createSymlink(requireSymlinks(), safePath.join(dir, 'assets/real.bin'), safePath.join(dir, 'link.bin'));
+    createSymlink(requireSymlinks(), safePath.join(dir, 'assets/real.bin'), safePath.join(dir, 'link.bin'), 'file');
 
     const issues = checkPackagedSizeLimit(dir, LIMIT);
 
@@ -318,7 +318,7 @@ describe.skipIf(cap === null)('checkPackagedSizeLimit — links in the packaged 
   // a healthy file and then pass a flag the command rejects.
   it('gives a symlink a remedy that fits it, not the registry permissions advice', () => {
     const dir = writeBundle({ 'SKILL.md': 500, 'assets/real.bin': 100 });
-    createSymlink(requireSymlinks(), safePath.join(dir, 'assets/real.bin'), safePath.join(dir, 'link.bin'));
+    createSymlink(requireSymlinks(), safePath.join(dir, 'assets/real.bin'), safePath.join(dir, 'link.bin'), 'file');
 
     const receipt = checkPackagedSizeLimit(dir, LIMIT).find(i => i.code === 'SCAN_PATH_UNREADABLE');
 
@@ -344,7 +344,7 @@ describe.skipIf(cap === null)('checkPackagedSizeLimit — links in the packaged 
 
   it('reports a dangling link rather than counting it as zero bytes', () => {
     const dir = writeBundle({ 'SKILL.md': 500 });
-    createSymlink(requireSymlinks(), safePath.join(dir, 'gone.bin'), safePath.join(dir, 'ghost.bin'));
+    createSymlink(requireSymlinks(), safePath.join(dir, 'gone.bin'), safePath.join(dir, 'ghost.bin'), 'file');
     const issues = checkPackagedSizeLimit(dir, LIMIT);
     expect(issues.map(i => i.code)).toEqual(['SCAN_PATH_UNREADABLE']);
     expect(issues[0]?.location).toBe('ghost.bin');

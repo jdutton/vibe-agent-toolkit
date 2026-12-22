@@ -14,7 +14,7 @@ import { safePath } from '../../path-core.js';
 import { resetGitRootCache } from '../git/git-root-cache.js';
 
 import { entryPresentIn } from './path-present.js';
-import { readTextContentSync } from './text-file.js';
+import { readTextContentSyncOutside } from './text-file.js';
 
 const CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';
 const PACKAGE_JSON_FILENAME = 'package.json';
@@ -32,7 +32,7 @@ export function findConfigFile(startDir: string): string | null {
   let current = safePath.resolve(startDir);
   const root = parse(current).root;
   while (true) {
-    if (entryPresentIn(current, CONFIG_FILENAME)) return safePath.join(current, CONFIG_FILENAME);
+    if (entryPresentIn(current, CONFIG_FILENAME, 'projectRootSearch')) return safePath.join(current, CONFIG_FILENAME);
     if (current === root) return null;
     const parent = dirname(current);
     if (parent === current) return null;
@@ -54,12 +54,12 @@ export function findNodeWorkspaceRoot(startDir: string): string | null {
   let current = safePath.resolve(startDir);
   while (current !== dirname(current)) {
     const pkgPath = safePath.join(current, PACKAGE_JSON_FILENAME);
-    if (entryPresentIn(current, PACKAGE_JSON_FILENAME)) {
+    if (entryPresentIn(current, PACKAGE_JSON_FILENAME, 'projectRootSearch')) {
       try {
         // Through the decoding seam: this is the ADOPTER's manifest, not ours,
         // and a UTF-8 BOM in front of `{` makes `JSON.parse` throw — which the
         // `catch` below would silently report as "not the workspace root".
-        const parsed: unknown = JSON.parse(readTextContentSync(pkgPath).text);
+        const parsed: unknown = JSON.parse(readTextContentSyncOutside('projectRootSearch', pkgPath).text);
         if (typeof parsed === 'object' && parsed !== null && 'workspaces' in parsed) {
           return current;
         }
@@ -138,7 +138,7 @@ function configWalkPhase(
     }
     visited.push(current);
 
-    if (entryPresentIn(current, CONFIG_FILENAME)) {
+    if (entryPresentIn(current, CONFIG_FILENAME, 'projectRootSearch')) {
       const entry = { configRoot: current };
       propagateCache(visited, entry);
       return { kind: 'found', configRoot: current };
@@ -158,7 +158,7 @@ function configWalkPhase(
 function gitWalkPhase(startDir: string, visited: ReadonlyArray<string>): string | null {
   let current = safePath.resolve(startDir);
   while (true) {
-    if (entryPresentIn(current, '.git')) {
+    if (entryPresentIn(current, '.git', 'projectRootSearch')) {
       const entry = { configRoot: current };
       propagateCache(visited, entry);
       return current;

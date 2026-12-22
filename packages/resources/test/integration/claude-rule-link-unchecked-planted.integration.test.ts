@@ -42,17 +42,17 @@ describe.skipIf(!symlinkCapability())('the linked-rules arms, from a planted tre
       prefix: 'vat-builtin-rules-link-',
       files: ['shared/rule.md'],
       links: [
-        { path: INSIDE_LINK, target: '../../shared/rule.md' },
+        { path: INSIDE_LINK, target: '../../shared/rule.md', type: 'file' },
         // Enough `..` to leave any temp root, however deep the host puts it.
-        { path: OUTSIDE_LINK, target: `${'../'.repeat(24)}${OUTSIDE_NAME}` },
-        { path: DANGLING_LINK, target: '../../nope/missing.md' },
-        { path: CHAIN_LINK, target: '../../hop.md' },
+        { path: OUTSIDE_LINK, target: `${'../'.repeat(24)}${OUTSIDE_NAME}`, type: 'file' },
+        { path: DANGLING_LINK, target: '../../nope/missing.md', type: 'file' },
+        { path: CHAIN_LINK, target: '../../hop.md', type: 'file' },
       ],
     }).root;
     away = plantSymlinkFixture({ prefix: 'vat-builtin-rules-away-', files: ['a.md'], links: [] }).root;
     const capability = symlinkCapability();
     if (capability === null) throw new Error('unreachable — the suite is skipped without the capability');
-    createSymlink(capability, `${away}/a.md`, safePath.join(root, 'hop.md'));
+    createSymlink(capability, `${away}/a.md`, safePath.join(root, 'hop.md'), 'file');
     const { contribution } = await buildExtentContribution(
       root,
       new FilesystemExtentContributor((at) => new FilesystemCrawlSource(at, []), DEFAULT_CONTENT_DEMAND),

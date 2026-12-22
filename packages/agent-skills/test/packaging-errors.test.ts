@@ -38,6 +38,13 @@ describe('isSkillPackagingInputError', () => {
     expect(isSkillPackagingInputError(faultOn(side, code))).toBe(false);
   });
 
+  it.each(['ENOENT', 'ENOTDIR', 'EACCES'])('is not a %s fault reading the project config: the config is no skill content, so the table refuses it', (code) => {
+    const raw = Object.assign(new Error(`${code}: injected, read '/p/vibe-agent-toolkit.config.yaml'`), { code, path: '/p/vibe-agent-toolkit.config.yaml' });
+    const fault = classifyFsFault(raw, { side: 'source', action: 'read config file', origin: 'config' });
+    expect(isSkillPackagingInputError(fault)).toBe(false);
+    expect(asPackagerRefusal(fault)).toBe(fault);
+  });
+
   it('is not a raw errno nor a defect: only a classified fault says which side refused', () => {
     expect(isSkillPackagingInputError(Object.assign(new Error('EACCES'), { code: 'EACCES' }))).toBe(false);
     expect(isSkillPackagingInputError(new TypeError('x is undefined'))).toBe(false);

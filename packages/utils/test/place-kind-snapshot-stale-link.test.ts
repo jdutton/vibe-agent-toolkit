@@ -24,8 +24,10 @@ import { useCanonicalTempRoot } from './test-helpers.js';
 /** How the wrapped `readlinkSync` misbehaves: respell an error's path, or refuse one place outright. */
 const readlinkFaults: { respell: ((path: string) => string) | undefined; refuse: string | undefined } = { respell: undefined, refuse: undefined };
 
+// Both routes are wrapped: the fs primitives reach `readlinkSync` through the default object at call
+// time, so a named-only mock would leave the walk on the real kernel and this file testing nothing.
 vi.mock('node:fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFs>();
+  const actual = await importOriginal<typeof NodeFs & { default: typeof NodeFs }>();
   const readlinkSync = (path: string): string => {
     if (readlinkFaults.refuse !== undefined && toForwardSlash(path) === readlinkFaults.refuse) {
       throw Object.assign(new Error(`EINVAL: invalid argument, readlink '${path}'`), { code: 'EINVAL', errno: -22, syscall: 'readlink', path });
@@ -38,7 +40,7 @@ vi.mock('node:fs', async (importOriginal) => {
       throw error;
     }
   };
-  return { ...actual, readlinkSync };
+  return { ...actual, readlinkSync, default: { ...actual.default, readlinkSync } };
 });
 
 describe('a link the snapshot kept, changed mid-run', () => {

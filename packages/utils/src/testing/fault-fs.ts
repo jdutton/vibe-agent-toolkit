@@ -60,6 +60,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+import { inCountingWindow } from '../io/place/counting-window.js';
 import { relativeEscapesRoot, safePath } from '../path-core.js';
 
 import { type FaultRule, type FsApi, type FsOpFamily, injectedErrnoError, type InjectedErrno, OPS, type OpSpec } from './fault-spec.js';
@@ -350,7 +351,8 @@ function countedPromise(session: Session, result: Promise<unknown>, settle: (val
 function makeWrapper(op: string, spec: OpSpec, style: FsApi, original: Fn): Fn {
   return function wrapped(this: unknown, ...args: unknown[]): unknown {
     const session = active;
-    if (session === undefined || depth > 0) return original.apply(this, args);
+    // Counting's own realpaths (the state roots) answer nothing the caller asked: never an injection site.
+    if (session === undefined || depth > 0 || inCountingWindow()) return original.apply(this, args);
     const call = trace(session, op, spec, style, this, args);
     if (call === undefined) return original.apply(this, args);
     const errno = faultFor(session, call);

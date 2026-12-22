@@ -32,7 +32,7 @@ function plantLinks(root: string): void {
   if (!cap) throw new Error('unreachable: suite is skipped without symlink capability');
   for (const directory of ['docs', 'skip']) mkdirSyncReal(safePath.join(root, directory));
   writeFileSync(safePath.join(root, 'docs', 'real.md'), '# real\n');
-  for (const [link, target] of LINKS) createSymlink(cap, target, safePath.join(root, link));
+  for (const [link, target] of LINKS) createSymlink(cap, target, safePath.join(root, link), 'file');
 }
 
 describe.skipIf(!cap)('file-crawler: onSymlinkNotFollowed', () => {

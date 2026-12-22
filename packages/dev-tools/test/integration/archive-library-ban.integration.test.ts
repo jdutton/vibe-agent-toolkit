@@ -2,12 +2,12 @@
  * The archive-library ban (`ARCHIVE_LIBRARY_BAN` in `eslint.config.js`), fired on fixtures: `tar`
  * and `adm-zip` may be loaded — statically, with `import()`, with `require` or through
  * `createRequire`, by their bare name or by any subpath (`tar/extract` is the whole extractor) —
- * by the archive module (`packages/utils/src/io/archive/`) and by nothing else, product source and
- * tests alike.
+ * by the archive primitives (`packages/utils/src/io/archive/primitives.ts`) and by nothing else: not
+ * the rest of the archive module, not product source, not tests.
  *
  * `bun run lint` proves the tree holds no such import today. This proves the rule that says so
  * can FIRE, on every shape of file it has to cover, and that its one exemption is exactly the
- * archive module — so a second extractor cannot be written WITH EITHER LIBRARY without a lint error
+ * archive primitives file — so a second extractor cannot be written WITH EITHER LIBRARY without a lint error
  * (another archive library, or a spawned `tar`, is outside what a lint rule on two names can see).
  *
  * Integration tier: it loads the repo's whole ESLint config. Only the two rules that carry the
@@ -62,6 +62,8 @@ describe('the archive-library ban', () => {
     ['a CLI command', 'packages/cli/src/commands/claude/plugin/second-extractor.ts', STATIC_TAR, STATIC_BAN],
     ['a domain package', 'packages/agent-skills/src/skill-source/sources/second-extractor.ts', STATIC_ZIP, STATIC_BAN],
     ['utils outside the archive module', 'packages/utils/src/second-extractor.ts', STATIC_TAR, STATIC_BAN],
+    ['the archive module beside its primitives', 'packages/utils/src/io/archive/tar-reader.ts', STATIC_TAR, STATIC_BAN],
+    ['a lazy import beside the primitives', 'packages/utils/src/io/archive/zip-reader.ts', DYNAMIC_ZIP, DYNAMIC_BAN],
     ['the test-fixture writer itself', 'packages/utils/src/testing/archive-fixtures.ts', STATIC_ZIP, STATIC_BAN],
     ['a test file', 'packages/cli/test/integration/second-extractor.integration.test.ts', STATIC_ZIP, STATIC_BAN],
     ['a test helper', 'packages/cli/test/helpers/tarball.ts', STATIC_TAR, STATIC_BAN],
@@ -79,8 +81,8 @@ describe('the archive-library ban', () => {
     expect(findings[0]).toContain('@vibe-agent-toolkit/utils/archive');
   });
 
-  it.each(OTHER_SHAPES)('lets the archive module use %s', async (_what, code) => {
-    expect(await banFindings('packages/utils/src/io/archive/tar-reader.ts', code)).toEqual([]);
+  it.each(OTHER_SHAPES)('lets the archive primitives use %s', async (_what, code) => {
+    expect(await banFindings('packages/utils/src/io/archive/primitives.ts', code)).toEqual([]);
   });
 
   // Every other rule of the file is off for the VatError base class (its one `extends Error`); the ban is not.
@@ -104,17 +106,17 @@ describe('the archive-library ban', () => {
   });
 
   it.each([
-    ['tar', 'packages/utils/src/io/archive/tar-reader.ts', STATIC_TAR],
-    ['adm-zip', 'packages/utils/src/io/archive/zip-reader.ts', STATIC_ZIP],
-    ['either, lazily', 'packages/utils/src/io/archive/lazy.ts', DYNAMIC_TAR],
-  ])('lets the archive module import %s', async (_what, file, code) => {
-    expect(await banFindings(file, code)).toEqual([]);
+    ['tar', STATIC_TAR],
+    ['adm-zip', STATIC_ZIP],
+    ['either, lazily', DYNAMIC_TAR],
+  ])('lets the archive primitives import %s', async (_what, code) => {
+    expect(await banFindings('packages/utils/src/io/archive/primitives.ts', code)).toEqual([]);
   });
 
   // The exemption drops the archive ban and nothing else the two rules carry.
-  it('still holds the archive module to every other restriction of the two rules', async () => {
-    expect(await banFindings('packages/utils/src/io/archive/tar-reader.ts', "import yaml from 'js-yaml';\nexport const load = yaml.load;\n")).toEqual([expect.stringContaining(`${STATIC_BAN}: `)]);
-    expect(await banFindings('packages/utils/src/io/archive/tar-reader.ts', 'export class Refused extends Error {}\n')).toEqual([expect.stringContaining(`${DYNAMIC_BAN}: `)]);
+  it('still holds the archive primitives to every other restriction of the two rules', async () => {
+    expect(await banFindings('packages/utils/src/io/archive/primitives.ts', "import yaml from 'js-yaml';\nexport const load = yaml.load;\n")).toEqual([expect.stringContaining(`${STATIC_BAN}: `)]);
+    expect(await banFindings('packages/utils/src/io/archive/primitives.ts', 'export class Refused extends Error {}\n')).toEqual([expect.stringContaining(`${DYNAMIC_BAN}: `)]);
   });
 
   // The control: the fixtures are otherwise clean, so every finding above is the ban's.

@@ -7,8 +7,7 @@
  * Paths use forward slashes on all platforms (see utils/CLAUDE.md).
  */
 
-import { homedir } from 'node:os';
-
+import { homeDirectory } from './io/fs/primitives.js';
 import { requireTestScratch } from './io/fs/test-scratch-guard.js';
 import { safePath } from './path-core.js';
 
@@ -143,7 +142,7 @@ export function resolveSkillTarget(
 
   const entry = SKILL_TARGETS[target];
   // Fail closed in a test process: a user-scope skills directory under the real home is somebody's.
-  const base = scope === 'user' ? requireTestScratch(homedir(), `The home directory (user scope of ${target})`) : cwd;
+  const base = scope === 'user' ? requireTestScratch(homeDirectory(), `The home directory (user scope of ${target})`) : cwd;
   const rel = scope === 'user' ? entry.userRel : entry.projectRel;
   return safePath.join(base, rel);
 }

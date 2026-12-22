@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
-import { mkdirSyncReal, realpathNative, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, realpathNative, createSymlink, symlinkCapability, type SymlinkType } from '@vibe-agent-toolkit/utils/io';
 import { withReaddirSyncRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -366,8 +366,8 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
     dest: string;
     /** A regular file OUTSIDE the plugin source, the target of escaping links. */
     outsideFile: string;
-    /** Plant `hooks/<name>` → `target` (absolute, or relative to `hooks/`). */
-    link: (name: string, target: string) => void;
+    /** Plant `hooks/<name>` → `target` (absolute, or relative to `hooks/`), a `type` link on Windows. */
+    link: (name: string, target: string, type: SymlinkType) => void;
   }
 
   /** Two regular files under `src`, plus an outside file to point at. */
@@ -389,7 +389,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
       src,
       dest,
       outsideFile,
-      link: (name, target) => createSymlink(cap, target, safePath.join(src, 'hooks', name)),
+      link: (name, target, type) => createSymlink(cap, target, safePath.join(src, 'hooks', name), type),
     };
   }
 
@@ -407,7 +407,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
   /** Make resolving `hooks/alias.json -> hooks.json` fail with `code`, and run `body` with the double in place. */
   async function withAliasResolutionFailing(code: string, body: (fx: SymlinkFixture) => Promise<void>): Promise<void> {
     const fx = await seedPlugin();
-    fx.link('alias.json', 'hooks.json');
+    fx.link('alias.json', 'hooks.json', 'file');
     vi.mocked(realpathNative).mockImplementation(
       refusingOnly(safePath.join(fx.src, 'hooks', 'alias.json'), errno(code), realBehind(realpathNative)),
     );
@@ -444,7 +444,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
   describe.each(routes)('%s route', (_route, prepare) => {
     it('refuses a file symlink that resolves OUTSIDE the source, by name, before copying anything', async () => {
       const fx = await seedPlugin();
-      fx.link('abs-file-link', fx.outsideFile);
+      fx.link('abs-file-link', fx.outsideFile, 'file');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx);
@@ -460,7 +460,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
 
     it('refuses a relative file symlink that climbs out of the source', async () => {
       const fx = await seedPlugin();
-      fx.link('rel-file-link', '../../../outside/secret.txt');
+      fx.link('rel-file-link', '../../../outside/secret.txt', 'file');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx);
@@ -471,7 +471,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
 
     it('refuses a dangling symlink by name, before copying anything', async () => {
       const fx = await seedPlugin();
-      fx.link('dangling', safePath.join(fx.src, '..', 'nowhere'));
+      fx.link('dangling', safePath.join(fx.src, '..', 'nowhere'), 'file');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx);
@@ -486,8 +486,8 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
       // subtree twice under two names, and `hooks/cycle -> ..` would ship the
       // whole plugin inside itself.
       const fx = await seedPlugin();
-      fx.link('dir-link', '../commands');
-      fx.link('cycle', '..');
+      fx.link('dir-link', '../commands', 'dir');
+      fx.link('cycle', '..', 'dir');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx);
@@ -501,7 +501,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
 
     it('copies an in-tree FILE symlink by content and reports it', async () => {
       const fx = await seedPlugin();
-      fx.link('alias.json', 'hooks.json');
+      fx.link('alias.json', 'hooks.json', 'file');
       prepare(fx.src);
 
       const result = await treeCopyPlugin({ sourceDir: fx.src, destDir: fx.dest });
@@ -517,8 +517,8 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
 
     it('refuses the whole copy when one link is bad even if another is fine — collect first, then copy', async () => {
       const fx = await seedPlugin();
-      fx.link('alias.json', 'hooks.json');
-      fx.link('dangling', safePath.join(fx.src, '..', 'nowhere'));
+      fx.link('alias.json', 'hooks.json', 'file');
+      fx.link('dangling', safePath.join(fx.src, '..', 'nowhere'), 'file');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx);
@@ -530,7 +530,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
 
     it('does not refuse a symlink the caller excluded — the remedy the message names', async () => {
       const fx = await seedPlugin();
-      fx.link('dangling', safePath.join(fx.src, '..', 'nowhere'));
+      fx.link('dangling', safePath.join(fx.src, '..', 'nowhere'), 'file');
       prepare(fx.src);
 
       const result = await treeCopyPlugin({ sourceDir: fx.src, destDir: fx.dest, exclude: ['hooks/dangling'] });
@@ -550,7 +550,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
       const fx = await seedPlugin();
       await mkdir(safePath.join(fx.src, 'secrets'), { recursive: true });
       await writeFile(safePath.join(fx.src, 'secrets', 'key.pem'), 'SECRET-KEY-BYTES');
-      fx.link('alias.pem', '../secrets/key.pem');
+      fx.link('alias.pem', '../secrets/key.pem', 'file');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx, { exclude: ['secrets/**'] });
@@ -571,7 +571,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
       const fx = await seedPlugin();
       await mkdir(safePath.join(fx.src, 'skills', 'alpha'), { recursive: true });
       await writeFile(safePath.join(fx.src, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n');
-      fx.link('skill-alias.md', '../skills/alpha/SKILL.md');
+      fx.link('skill-alias.md', '../skills/alpha/SKILL.md', 'file');
       prepare(fx.src);
 
       const error = await copyExpectingRefusal(fx, { excludeSkillDirs: ['alpha'] });
@@ -589,7 +589,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
     const fx = await seedPlugin();
     await writeFile(safePath.join(fx.src, '.env'), 'TOKEN=secret');
     await writeFile(safePath.join(fx.src, '.gitignore'), '.env\n');
-    fx.link('env-alias', '../.env');
+    fx.link('env-alias', '../.env', 'file');
     gitRoute(fx.src);
 
     const error = await copyExpectingRefusal(fx);
@@ -600,7 +600,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
 
   it('refuses a self-referencing symlink as unresolvable — a loop is what the message says', async () => {
     const fx = await seedPlugin();
-    fx.link('self', 'self');
+    fx.link('self', 'self', 'file');
 
     const error = await copyExpectingRefusal(fx);
 
@@ -631,7 +631,7 @@ describe.skipIf(!symlinkCapability())('treeCopyPlugin — symlinks, both crawl r
   // sentence points at the config — never "an input found inside another input".
   it('classifies a refusal of the plugin source directory itself as config-origin', async () => {
     const fx = await seedPlugin();
-    fx.link('alias.json', 'hooks.json');
+    fx.link('alias.json', 'hooks.json', 'file');
     vi.mocked(realpathNative).mockImplementation(refusingOnly(fx.src, errno('EACCES'), realBehind(realpathNative)));
     try {
       const thrown = await treeCopyPlugin({ sourceDir: fx.src, destDir: fx.dest }).then(() => undefined, (error: unknown) => error);

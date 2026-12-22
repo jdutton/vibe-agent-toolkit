@@ -15,10 +15,9 @@
  * apart, so they may be one file. No pair that folds alike costs no `lstat`.
  */
 
-import { lstatSync } from 'node:fs';
-
 import { fsFaultOf, isPathAbsentError } from '../../errors/errno-table.js';
 import { foldedSegment } from '../../name-fold.js';
+import { lstatSync } from '../fs/primitives.js';
 
 /** What `lstat` says a path is: the volume and the inode. */
 export interface FileIdentity {

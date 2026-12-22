@@ -1716,7 +1716,7 @@ describe('cleanupHarness', () => {
       const cap = symlinkCapability() ?? skip();
       const target = makeHarnessDir(getTempDir(), 'symlink-target');
       const link = safePath.join(getTempDir(), 'symlink-root');
-      createSymlink(cap, target, link);
+      createSymlink(cap, target, link, 'dir');
       await cleanupHarness(link, { keep: false, created: true });
       // The symlink target (and its contents) must survive — cleanup must not
       // follow a swapped symlink out of tmp.

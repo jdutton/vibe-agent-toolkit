@@ -152,7 +152,7 @@ async function dyingWorkerEntry(): Promise<string> {
     [
       "import { parentPort } from 'node:worker_threads';",
       `await import(${JSON.stringify(realWorker)});`,
-      "parentPort.on('message', (request) => { if (request?.content?.startsWith?.('# DIE')) { parentPort.postMessage({ id: request.id, parserLoaded: request.kind }); process.exit(1); } });",
+      "parentPort.on('message', (request) => { if (request?.content?.startsWith?.('# DIE')) { parentPort.postMessage({ io: {}, id: request.id, parserLoaded: request.kind }); process.exit(1); } });",
     ].join('\n'),
     'utf-8',
   );

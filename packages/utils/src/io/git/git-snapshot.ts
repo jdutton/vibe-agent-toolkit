@@ -46,17 +46,17 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { closeSync, lstatSync, openSync, rmSync } from 'node:fs';
-
-import { getGitTreeSnapshot, GIT_MODE_GITLINK, GIT_MODE_SYMLINK } from '@vibe-validate/git';
 
 import { fsFaultOf, isPathAbsentError } from '../../errors/errno-table.js';
 import { toForwardSlash , safePath } from '../../path-core.js';
-import { countGitSpawn, countWork } from '../../work-counters.js';
+import { countWork } from '../../work-counters.js';
 import { normalizedTmpdir } from '../fs/path-io.js';
+import { lstatSync, openForReadingSync } from '../fs/primitives.js';
+import { outside } from '../outside.js';
 
 import { type GitRunResult, runGit } from './git-run.js';
 import { gitFindRoot, gitLsFiles } from './git-utils.js';
+import { getGitTreeSnapshot, GIT_MODE_GITLINK, GIT_MODE_SYMLINK } from './primitives.js';
 
 /** How many unreadable paths a refusal names before it summarizes the rest. */
 const NAMED_UNREADABLE_PATHS = 5;
@@ -469,8 +469,8 @@ export function peekGitTreeSnapshot(cwd: string): GitTreeSnapshot | undefined {
  */
 function takeSnapshot(cwd: string, repositoryRoot: string): GitSnapshotOutcome {
   // One call, however many git processes the snapshot starts inside it: that
-  // number is `@vibe-validate/git`'s and is not knowable here.
-  countGitSpawn({ via: 'snapshot', args: [], cwd });
+  // number is `@vibe-validate/git`'s and is not knowable here. The primitive
+  // counts the spawn; the snapshot taken is this function's to count.
   countWork('git.snapshots', 1);
   const snapshot = getGitTreeSnapshot({ cwd });
   if (snapshot === null) return snapshotFailure(cwd, repositoryRoot);
@@ -504,7 +504,7 @@ function snapshotFailure(cwd: string, repositoryRoot: string | null): GitSnapsho
     const attempt = runGit(['add', '--all'], { cwd, env: { GIT_INDEX_FILE: index, LC_ALL: 'C' } });
     return { ok: false, kind: 'not-taken', cwd, repositoryRoot, attempt };
   } finally {
-    rmSync(index, { force: true });
+    outside.rmSync('vatState', index, { force: true });
   }
 }
 
@@ -540,7 +540,7 @@ export function unreadableSnapshotReason(root: string): string | undefined {
 function gitCanRead(path: string): boolean {
   try {
     if (!lstatSync(path).isFile()) return true;
-    closeSync(openSync(path, 'r'));
+    openForReadingSync(path).close();
     return true;
   } catch (error) {
     if (isPathAbsentError(error)) return true;

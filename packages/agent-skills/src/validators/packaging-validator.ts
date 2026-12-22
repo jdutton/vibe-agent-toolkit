@@ -767,10 +767,12 @@ export async function validateSkillForPackaging(
   if (shared.gitTracker !== undefined) {
     walkOptions.gitTracker = shared.gitTracker;
   }
-  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, maxBundledDepth, deferredAssets } = walkLinkGraph(
-    skillResource?.id ?? '',
-    registry as WalkableRegistry,
-    walkOptions,
+  // The walk reads the tree on `side`: a raw errno it lets through (resolving the project root its
+  // snapshot is kept under, before any link is read) is that side's fault, classified like every
+  // other read here, never a defect.
+  const { bundledResources, bundledAssets, excludedReferences, outsideSkillDirLinks, maxBundledDepth, deferredAssets } = withFsFaultSync(
+    { side, action: `walk the links of ${skillPath}`, path: projectRoot },
+    () => walkLinkGraph(skillResource?.id ?? '', registry as WalkableRegistry, walkOptions),
   );
   const bundledFiles = [...bundledResources.map(r => r.filePath), ...bundledAssets];
 

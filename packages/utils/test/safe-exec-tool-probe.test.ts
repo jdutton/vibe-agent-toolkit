@@ -10,22 +10,24 @@
  *
  * `which` and `spawnSync` are mocked so every arm is reachable on every OS:
  * `which` decides "on PATH or not", `spawnSync` decides what running it did.
+ * Both are patched on the module's default object, the one the process
+ * primitives call through.
  */
-import type childProcess from 'node:child_process';
-import { spawnSync } from 'node:child_process';
+import type * as ChildProcessModule from 'node:child_process';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import which from 'which';
 
 import { getToolVersion, isToolAvailable } from '../src/io/process/safe-exec.js';
+import { observeWorkCounts, readWorkCounters, resetWorkCounterState } from '../src/work-counters.js';
 
 import { errnoOf } from './test-helpers.js';
 
+const spawnSync = vi.hoisted(() => vi.fn());
 vi.mock('which', () => ({ default: { sync: vi.fn() } }));
-vi.mock('node:child_process', async (importOriginal) => ({
-  ...(await importOriginal<typeof childProcess>()),
-  spawnSync: vi.fn(),
-}));
+vi.mock('node:child_process', async (importOriginal) =>
+  (await import('./helpers/children.js')).withDefaultMembers(await importOriginal<typeof ChildProcessModule & { default: typeof ChildProcessModule }>(), { spawnSync }),
+);
 
 const TOOL = 'some-tool';
 const RESOLVED = '/opt/bin/some-tool';
@@ -36,7 +38,7 @@ function errno(code: string, message = code): Error & { code: string } {
 
 /** What `spawnSync` answers: a completed run, or a spawn that never started. */
 function spawnAnswers(answer: { status: number; stdout?: string } | { error: Error }): void {
-  vi.mocked(spawnSync).mockReturnValue(
+  spawnSync.mockReturnValue(
     'error' in answer
       ? { error: answer.error, status: null, signal: null, stdout: '', stderr: '', pid: 0, output: [] }
       : { status: answer.status, signal: null, stdout: answer.stdout ?? '', stderr: '', pid: 1, output: [] },
@@ -46,7 +48,7 @@ function spawnAnswers(answer: { status: number; stdout?: string } | { error: Err
 describe('tool probes: "not installed" is an answer to two failures, not to every failure', () => {
   beforeEach(() => {
     vi.mocked(which.sync).mockReset();
-    vi.mocked(spawnSync).mockReset();
+    spawnSync.mockReset();
     vi.mocked(which.sync).mockReturnValue(RESOLVED);
   });
 
@@ -54,6 +56,18 @@ describe('tool probes: "not installed" is an answer to two failures, not to ever
     spawnAnswers({ status: 0, stdout: 'v1.2.3\n' });
     expect(isToolAvailable(TOOL)).toBe(true);
     expect(getToolVersion(TOOL)).toBe('v1.2.3');
+  });
+
+  it('counts the PATH search and the spawn of a probe, one each', () => {
+    spawnAnswers({ status: 0, stdout: 'v1.2.3\n' });
+    resetWorkCounterState();
+    observeWorkCounts();
+    try {
+      isToolAvailable(TOOL);
+      expect(readWorkCounters()).toMatchObject({ 'io.resolve.calls': 1, 'io.process.spawns': 1 });
+    } finally {
+      resetWorkCounterState();
+    }
   });
 
   it('reports a tool `which` cannot find as not installed', () => {
@@ -84,7 +98,7 @@ describe('tool probes: "not installed" is an answer to two failures, not to ever
   });
 
   it('lets a bug in the exec layer stay loud', () => {
-    vi.mocked(spawnSync).mockImplementation(() => {
+    spawnSync.mockImplementation(() => {
       throw new TypeError('spawnSync is not a function');
     });
     expect(() => isToolAvailable(TOOL)).toThrow(TypeError);

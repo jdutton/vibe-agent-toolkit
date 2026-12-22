@@ -11,17 +11,15 @@
  * decoding tests need.
  */
 import type { ChildProcess } from 'node:child_process';
-import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Mock modules before importing the code under test (hoisted by vitest).
-vi.mock('node:child_process', () => ({
-  spawn: vi.fn(),
-  spawnSync: vi.fn(),
-}));
+// Mock modules before importing the code under test (hoisted by vitest). The process primitives call
+// through the module's default object, so that is what carries the fakes.
+const { spawn, spawnSync } = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
+vi.mock('node:child_process', () => ({ default: { spawn, spawnSync } }));
 
 const { killAllActiveClaudeChildren, spawnHeadlessClaude } = await import('../../src/io/process/skill-test/spawn-claude.js');
 const { windowsTaskkillPath } = await import('../../src/io/process/kill-process-tree.js');
@@ -53,12 +51,12 @@ let killSpy: ReturnType<typeof vi.spyOn>;
 // repo's zero-duplication policy rules out a second copy of this block.
 beforeEach(() => {
   spawnedChildren = [];
-  vi.mocked(spawn).mockImplementation(() => {
+  spawn.mockImplementation(() => {
     const child = new FakeChild();
     spawnedChildren.push(child);
     return child as unknown as ChildProcess;
   });
-  vi.mocked(spawnSync).mockReturnValue({
+  spawnSync.mockReturnValue({
     status: 0, stdout: '', stderr: '', pid: 0, output: [], signal: null,
   });
   killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
@@ -69,8 +67,8 @@ afterEach(() => {
   // (and any live timers) never bleeds into the next test.
   killAllActiveClaudeChildren();
   killSpy.mockRestore();
-  vi.mocked(spawn).mockReset();
-  vi.mocked(spawnSync).mockReset();
+  spawn.mockReset();
+  spawnSync.mockReset();
 });
 
 /** The child the mocked `spawn` just produced, narrowed (never `undefined` in practice). */
@@ -93,7 +91,7 @@ describe('active-children registry (spawn-claude)', () => {
     // shells out to `taskkill /T /F` over the tree. Assert whichever this host uses
     // so the registry behavior is verified on every platform (not skipped on Windows).
     if (process.platform === 'win32') {
-      expect(spawnSync).toHaveBeenCalledWith(windowsTaskkillPath(process.env), ['/pid', '4321', '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      expect(spawnSync).toHaveBeenCalledWith(windowsTaskkillPath(), ['/pid', '4321', '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     } else {
       expect(killSpy).toHaveBeenCalledWith(-4321, 'SIGKILL');
     }

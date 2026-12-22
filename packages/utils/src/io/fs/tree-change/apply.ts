@@ -41,7 +41,6 @@
  * beside it, off its cause chain: `suppressedFaultsOf(error)`.
  */
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { fsFaultOf, isAlreadyExistsError, isOccupiedError } from '../../../errors/errno-table.js';
@@ -52,6 +51,7 @@ import { forEachInOrder, mapInOrder } from '../../../in-order.js';
 import { safePath, toForwardSlash } from '../../../path-core.js';
 import { withoutWin32Namespace } from '../../../win32-namespace.js';
 import { fsBoundary } from '../fs-boundary.js';
+import { mkdir, mkdtemp, readdir, rmdir, symlink, writeFile } from '../primitives.js';
 
 import { changedDestinationFault, changedSincePlan, fillFaultIsDestinations, finalizeThrows, madeParentStep, TREE_CLEANUP_INCOMPLETE_CODE } from './apply-decisions.js';
 import { copyTree } from './copy-tree.js';
@@ -129,7 +129,7 @@ function writeFillFault(error: unknown, slot: Slot, staged: string): unknown {
 
 /** The parent of the destination, made when absent; the first directory made is remembered. */
 async function makeParent(slot: Slot): Promise<void> {
-  const made = await onDestination(slot, 'make the parent directory of', () => fs.mkdir(path.dirname(destOf(slot)), { recursive: true }));
+  const made = await onDestination(slot, 'make the parent directory of', () => mkdir(path.dirname(destOf(slot)), { recursive: true }));
   slot.createdParent = made === undefined ? undefined : toForwardSlash(withoutWin32Namespace(made));
 }
 
@@ -138,10 +138,10 @@ const STAGING_NAME_TRIES = 8;
 
 /** The staged directory beside `dest`: `mkdtemp` for a copy, a plain `mkdir` of a fresh name for a `write` (see {@link stageTree}). */
 async function makeStagedDirectory(dest: string, from: 'copy' | 'write', attempt = 1): Promise<string> {
-  if (from === 'copy') return fs.mkdtemp(stagingPrefix(dest));
+  if (from === 'copy') return mkdtemp(stagingPrefix(dest));
   const name = stagingName(dest);
   try {
-    await fs.mkdir(name);
+    await mkdir(name);
     return name;
   } catch (error: unknown) {
     // A collision with a leftover of the same random name: draw another, as `mkdtemp` does.
@@ -181,7 +181,7 @@ async function stage(slot: Slot): Promise<void> {
     const staged = stagingName(change.dest);
     slot.staged = staged;
     const { contents } = change;
-    await onDestination(slot, 'stage the new', () => fs.writeFile(staged, typeof contents === 'function' ? contents() : contents, { flag: 'wx' }));
+    await onDestination(slot, 'stage the new', () => writeFile(staged, typeof contents === 'function' ? contents() : contents, { flag: 'wx' }));
     return;
   }
   if (change.fill.from !== 'link') {
@@ -194,7 +194,7 @@ async function stage(slot: Slot): Promise<void> {
   // `dir`: parity with today's `--dev` lanes, both of which refuse win32 before staging. Should a win32
   // `--dev` lane ever exist, the repo's precedent is `junction` (dev-tools `link-workspace-packages.ts`),
   // which needs no symlink privilege.
-  await onDestination(slot, 'stage the link for', () => fs.symlink(target, staged, 'dir'));
+  await onDestination(slot, 'stage the link for', () => symlink(target, staged, 'dir'));
 }
 
 /**
@@ -206,7 +206,7 @@ async function stage(slot: Slot): Promise<void> {
  */
 async function spelledOnDisk(dest: string): Promise<string> {
   const parent = path.dirname(dest);
-  const names = await fs.readdir(parent);
+  const names = await readdir(parent);
   if (names.includes(toForwardSlash(path.basename(dest)))) return dest;
   const alias = names.find((name) => sameEntry(safePath.join(parent, name), dest) === 'same');
   return alias === undefined ? dest : safePath.join(parent, alias);
@@ -264,7 +264,7 @@ function removeMadeParents(slot: Slot, error: unknown): Promise<void> {
   const removeFrom = (dir: string): Promise<void> => {
     const step = madeParentStep(top, dir);
     if (step === 'stop') return Promise.resolve();
-    return fs.rmdir(dir).then(
+    return rmdir(dir).then(
       () => (step === 'last' ? undefined : removeFrom(safePath.resolve(path.dirname(dir)))),
       (error_: unknown) => {
         if (isOccupiedError(error_)) return;

@@ -215,7 +215,7 @@ describe('copyTree', () => {
       const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
       const { src, dest } = await srcAndDest();
       await fs.writeFile(safePath.join(src, 'real.md'), 'real');
-      await createSymlinkAsync(cap, safePath.join(src, 'real.md'), safePath.join(src, 'alias.md'));
+      await createSymlinkAsync(cap, safePath.join(src, 'real.md'), safePath.join(src, 'alias.md'), 'file');
       await copyTree(src, dest, '', FOLLOW);
       expect((await fs.lstat(safePath.join(dest, 'alias.md'))).isSymbolicLink()).toBe(false);
       expect(await readUtf8(safePath.join(dest, 'alias.md'))).toBe('real');
@@ -239,7 +239,7 @@ describe('copyTree', () => {
       const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
       const { root, src, dest } = await srcAndDest();
       const dangling = safePath.join(src, 'dangling');
-      await createSymlinkAsync(cap, 'nowhere', dangling);
+      await createSymlinkAsync(cap, 'nowhere', dangling, 'file');
       session = installFaultFs({ within: root });
 
       await copyTree(src, dest, '', PRESERVE);
@@ -257,7 +257,7 @@ describe('copyTree', () => {
   it('surfaces a link it cannot create (preserve) as the raw errno, for the caller to classify', async ({ skip }) => {
     const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
     const { root, src, dest } = await srcAndDest();
-    await createSymlinkAsync(cap, 'target', safePath.join(src, 'link'));
+    await createSymlinkAsync(cap, 'target', safePath.join(src, 'link'), 'file');
     const made = safePath.join(dest, 'link');
     session = installFaultFs({ within: root, faults: [{ family: 'create', op: 'symlink', path: (p) => p === made, errno: 'EPERM' }] });
 
@@ -329,7 +329,7 @@ describe('copyTree', () => {
       const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
       const { src, dest } = await srcAndDest();
       const dangling = safePath.join(src, 'dangling');
-      await createSymlinkAsync(cap, safePath.join(src, 'nowhere'), dangling);
+      await createSymlinkAsync(cap, safePath.join(src, 'nowhere'), dangling, 'file');
       await expectSourceFault(copyTree(src, dest, '', FOLLOW), dangling, 'absent');
     });
   });
@@ -431,7 +431,7 @@ describe('proveTreeReadable', () => {
     const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
     const { src } = await srcAndDest();
     const dangling = safePath.join(src, 'dangling');
-    await createSymlinkAsync(cap, safePath.join(src, 'nowhere'), dangling);
+    await createSymlinkAsync(cap, safePath.join(src, 'nowhere'), dangling, 'file');
     await proveTreeReadable(src, PRESERVE);
     await expect(proveTreeReadable(src, FOLLOW)).rejects.toMatchObject({ faultClass: 'absent', path: dangling });
   });

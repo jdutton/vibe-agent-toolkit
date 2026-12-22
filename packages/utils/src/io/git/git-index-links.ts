@@ -9,11 +9,10 @@
  * the index too, or it calls a member what the snapshot declines.
  */
 
-import { GIT_MODE_SYMLINK } from '@vibe-validate/git';
-
 import { safePath } from '../../path-core.js';
 
 import { runGit } from './git-run.js';
+import { GIT_MODE_SYMLINK } from './primitives.js';
 
 /**
  * The stage git reads a path's mode from, best first: stage 0 is a merged

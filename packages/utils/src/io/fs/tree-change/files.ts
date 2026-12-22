@@ -6,8 +6,7 @@
  * that is always disposed of.
  */
 
-import { rmSync, type Stats } from 'node:fs';
-import fs, { type FileHandle } from 'node:fs/promises';
+import type { Dirent, Stats } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { isAccessRefusedError, isAlreadyExistsError, isPathAbsentError, isRenameContentionError } from '../../../errors/errno-table.js';
@@ -15,10 +14,13 @@ import { classifyFsFault, everywhere, isFsFaultError, withFsFault } from '../../
 import { recordSuppressedFault } from '../../../errors/suppressed-faults.js';
 import { mapWithConcurrency } from '../../../in-order.js';
 import { safePath, toForwardSlash } from '../../../path-core.js';
+import { outside } from '../../outside.js';
+import { withGivenRoot } from '../../place/root-store.js';
 import { requireConfirmedAbsent } from '../confirmed-absent.js';
 import { realpathNative, requireFollowedStat } from '../link-following.js';
 import { isUnderRoot } from '../path-containment.js';
 import { normalizedTmpdir } from '../path-io.js';
+import { chmod, type CountedFile, lstat, mkdir, openFile, readdir, rename, rm, rmdir, unlink, writeFile } from '../primitives.js';
 
 import { entryInTheWayFault, renameRetryDelay, tempDirRefusal } from './apply-decisions.js';
 import { assertNoSnapshotCovers } from './host-chain.js';
@@ -30,7 +32,7 @@ const OWNER_RWX = 0o700;
 export { TEMP_DIR_OUTSIDE_TMPDIR_CODE } from './apply-decisions.js';
 
 function renameTrying(from: string, to: string, attempt: number): Promise<void> {
-  return fs.rename(from, to).catch(async (error: unknown) => {
+  return rename(from, to).catch(async (error: unknown) => {
     const wait = renameRetryDelay(process.platform, attempt, isRenameContentionError(error));
     if (wait === undefined) throw error;
     await delay(wait);
@@ -56,14 +58,44 @@ export async function renameFileAtomic(from: string, to: string): Promise<void> 
 }
 
 /**
+ * The operations a removal goes through: the ordinary ones for an entry a verb names, or ones that
+ * state VAT's own state as their purpose for a temporary directory (which is outside the root).
+ */
+interface RemovalFs {
+  lstat(path: string): Promise<Stats>;
+  chmod(path: string, mode: number): Promise<void>;
+  list(dir: string): Promise<Dirent[]>;
+  rm(path: string): Promise<void>;
+  rmdir(path: string): Promise<void>;
+}
+
+/** The removal of an entry a verb names: ordinary operations. */
+const ORDINARY_REMOVAL: RemovalFs = {
+  lstat,
+  chmod,
+  list: (dir) => readdir(dir, { withFileTypes: true }),
+  rm: (path) => rm(path, { recursive: true, force: true }),
+  rmdir,
+};
+
+/** The removal of a temporary directory: VAT's own state, stated as the purpose. */
+const TEMP_REMOVAL: RemovalFs = {
+  lstat: (path) => outside.lstat('vatState', path),
+  chmod: (path, mode) => outside.chmod('vatState', path, mode),
+  list: (dir) => outside.readdir('vatState', dir, { withFileTypes: true }),
+  rm: (path) => outside.rm('vatState', path, { recursive: true, force: true }),
+  rmdir: (path) => outside.rmdir('vatState', path),
+};
+
+/**
  * Give `dir` the owner's rwx, then list the directories under it (links not followed). A
  * directory already gone is nothing to grant: `rm`'s recursion removes siblings concurrently and
  * goes on after it has rejected, so the walk can meet one it has just taken.
  */
-async function grantOwner(dir: string): Promise<string[]> {
+async function grantOwner(fs: RemovalFs, dir: string): Promise<string[]> {
   try {
     await fs.chmod(dir, OWNER_RWX);
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await fs.list(dir);
     return entries.filter((entry) => !entry.isSymbolicLink() && entry.isDirectory()).map((entry) => safePath.join(dir, entry.name));
   } catch (error: unknown) {
     if (isPathAbsentError(error)) return [];
@@ -75,10 +107,10 @@ async function grantOwner(dir: string): Promise<string[]> {
  * Give every directory of `level` and below the owner's rwx, each before it is listed: one
  * level at a time, at most `FS_CONCURRENCY` in flight however wide or deep the tree is.
  */
-async function grantOwnerWalk(level: readonly string[]): Promise<void> {
+async function grantOwnerWalk(fs: RemovalFs, level: readonly string[]): Promise<void> {
   if (level.length === 0) return;
-  const next = await mapWithConcurrency(level, grantOwner);
-  await grantOwnerWalk(next.flat());
+  const next = await mapWithConcurrency(level, (dir) => grantOwner(fs, dir));
+  await grantOwnerWalk(fs, next.flat());
 }
 
 /**
@@ -94,13 +126,18 @@ async function grantOwnerWalk(level: readonly string[]): Promise<void> {
  * @throws the raw errno of the chmod, listing or removal that failed
  */
 export async function removeEntry(entry: string): Promise<void> {
+  await removeWith(ORDINARY_REMOVAL, entry);
+}
+
+/** {@link removeEntry} through `fs`. */
+async function removeWith(fs: RemovalFs, entry: string): Promise<void> {
   assertNoSnapshotCovers(entry);
-  if (!(await removeOnce(entry))) return;
+  if (!(await removeOnce(fs, entry))) return;
   // `rm` with `force` takes an ENOENT from its own listing for "already gone" and resolves with the entry
   // still there: done is what is not there. Once more; then the non-recursive removal names why it stays.
-  if (!(await present(entry))) return;
-  await removeOnce(entry);
-  if (await present(entry)) await fs.rmdir(entry);
+  if (!(await present(fs, entry))) return;
+  await removeOnce(fs, entry);
+  if (await present(fs, entry)) await fs.rmdir(entry);
 }
 
 /**
@@ -108,7 +145,7 @@ export async function removeEntry(entry: string): Promise<void> {
  * there" is believed only when the parent's listing agrees: an `lstat` answering ENOTDIR for a parked
  * tree that WAS there read as "already gone", and the run exited 0 with the tree left behind.
  */
-async function examined(entry: string): Promise<Stats | undefined> {
+async function examined(fs: RemovalFs, entry: string): Promise<Stats | undefined> {
   try {
     return await fs.lstat(entry);
   } catch (error: unknown) {
@@ -119,23 +156,23 @@ async function examined(entry: string): Promise<Stats | undefined> {
 }
 
 /** Whether anything is at `entry` (see {@link examined}); a refusal is thrown. */
-async function present(entry: string): Promise<boolean> {
-  return (await examined(entry)) !== undefined;
+async function present(fs: RemovalFs, entry: string): Promise<boolean> {
+  return (await examined(fs, entry)) !== undefined;
 }
 
 /** One removal pass (see {@link removeEntry}); `false` when nothing was there to remove. */
-async function removeOnce(entry: string): Promise<boolean> {
-  const stats = await examined(entry);
+async function removeOnce(fs: RemovalFs, entry: string): Promise<boolean> {
+  const stats = await examined(fs, entry);
   if (stats === undefined) return false;
   const directory = stats.isDirectory();
   // Best effort: a root the OS will not chmod may still be removable, and the walk below asks again.
   if (directory) await fs.chmod(entry, OWNER_RWX).catch((error_: unknown) => error_);
   try {
-    await fs.rm(entry, { recursive: true, force: true });
+    await fs.rm(entry);
   } catch (error: unknown) {
     if (!directory || !isAccessRefusedError(error)) throw error;
-    await grantOwnerWalk([entry]);
-    await fs.rm(entry, { recursive: true, force: true });
+    await grantOwnerWalk(fs, [entry]);
+    await fs.rm(entry);
   }
   return true;
 }
@@ -160,8 +197,8 @@ async function writeTarget(dest: string): Promise<{ path: string; mode: number |
  * where a write in place is refused. An open, not `access`: on Windows `access` does not consult ACLs.
  */
 async function proveWritable(file: string): Promise<void> {
-  const handle = await fs.open(file, 'r+');
-  await handle.close();
+  const opened = await openFile(file, 'r+');
+  await opened.close();
 }
 
 /**
@@ -183,16 +220,16 @@ export async function replaceFile(dest: string, contents: string | Uint8Array): 
   if (target.mode !== undefined) await proveWritable(target.path);
   const temp = stagingName(target.path);
   try {
-    const handle = await fs.open(temp, 'wx');
+    const staged = await openFile(temp, 'wx');
     try {
-      await handle.writeFile(contents);
+      await staged.write(contents);
     } finally {
-      await handle.close();
+      await staged.close();
     }
-    if (target.mode !== undefined) await fs.chmod(temp, target.mode);
+    if (target.mode !== undefined) await chmod(temp, target.mode);
     await renameFileAtomic(temp, target.path);
   } catch (error: unknown) {
-    await fs.rm(temp, { force: true }).catch((error_: unknown) => {
+    await rm(temp, { force: true }).catch((error_: unknown) => {
       recordSuppressedFault(error, classifyFsFault(error_, { side: 'destination', action: 'remove the temporary file', path: temp }));
     });
     throw error;
@@ -202,7 +239,7 @@ export async function replaceFile(dest: string, contents: string | Uint8Array): 
 /** What is at `path`, never following a link; `undefined` when nothing is. A refusal is thrown raw. */
 async function entryAt(path: string): Promise<Stats | undefined> {
   try {
-    return await fs.lstat(path);
+    return await lstat(path);
   } catch (error: unknown) {
     if (isPathAbsentError(error)) return undefined;
     throw error;
@@ -219,7 +256,7 @@ async function plainDirectoryUnder(dir: string, segments: readonly string[], wri
   if (segment === undefined) return dir;
   const next = safePath.join(dir, segment);
   const there = await entryAt(next);
-  if (there === undefined) await fs.mkdir(next);
+  if (there === undefined) await mkdir(next);
   else if (!there.isDirectory()) throw entryInTheWayFault(next, writing, undefined);
   return plainDirectoryUnder(next, rest, writing);
 }
@@ -246,7 +283,7 @@ function segmentsUnderRoot(relative: string): string[] {
  */
 export async function makeDirectoryUnder(root: string, relative: string, writing: string): Promise<string> {
   assertNoSnapshotCovers(safePath.join(root, relative));
-  return await plainDirectoryUnder(root, segmentsUnderRoot(relative), writing);
+  return await withGivenRoot(root, () => plainDirectoryUnder(root, segmentsUnderRoot(relative), writing));
 }
 
 /** What decides the entry already AT the name of a file VAT makes under a tree, and what a refusal calls the file. */
@@ -280,7 +317,7 @@ async function createUnder<T>(root: string, relative: string, options: FileUnder
   const target = safePath.join(await plainDirectoryUnder(root, segments.slice(0, -1), options.writing), name);
   if (options.existing === 'replace') {
     const there = await entryAt(target);
-    if (there?.isFile() === true) await fs.unlink(target);
+    if (there?.isFile() === true) await unlink(target);
   }
   try {
     return await create(target);
@@ -302,23 +339,69 @@ async function createUnder<T>(root: string, relative: string, options: FileUnder
  *   way; any other failure is the raw errno, for the caller's boundary to classify
  */
 export async function writeFileUnder(root: string, relative: string, contents: string | Uint8Array, options: FileUnderOptions): Promise<void> {
-  await createUnder(root, relative, options, (target) => fs.writeFile(target, contents, { flag: 'wx' }));
+  await withGivenRoot(root, () => createUnder(root, relative, options, (target) => writeFile(target, contents, { flag: 'wx' })));
 }
 
 /**
- * {@link writeFileUnder} for bytes that are streamed: the file is made the same way and handed back
- * OPEN, for the caller to fill and close. What the copy of one file into such a tree is built on.
- *
- * @returns The new file's handle, open for writing; the caller closes it
+ * The mode a file VAT creates is given: a fixed mode, or one decided from the mode the exclusive
+ * create gave it (the process's umask decides that), asked of the file itself only then.
  */
-export function openFileUnder(root: string, relative: string, options: FileUnderOptions): Promise<FileHandle> {
-  return createUnder(root, relative, options, (target) => fs.open(target, 'wx'));
+type FileMode = number | ((created: number) => number);
+
+/** The bytes a created file is filled with: all at once, or as they arrive. */
+type FileBytes = string | Uint8Array | AsyncIterable<Uint8Array>;
+
+/**
+ * Fill `file`, one this verb has just created exclusively, with `bytes`, then give it `mode`, then
+ * close it: bytes and mode both go to that very file, never to a path, so nothing swapped in after
+ * the create (a link least of all) is written or chmod-ed through. A failure is the answer: the
+ * file is still closed, and a close refused after it is not a second one.
+ *
+ * @param file - The created file, open for writing
+ * @param bytes - Its bytes; an iterable is written one chunk at a time
+ * @param mode - Its mode (see {@link FileMode})
+ */
+export async function fillCreatedFile(file: CountedFile, bytes: FileBytes, mode: FileMode): Promise<void> {
+  try {
+    if (typeof bytes === 'string' || bytes instanceof Uint8Array) await file.write(bytes);
+    else for await (const chunk of bytes) await file.write(chunk);
+    await file.chmod(typeof mode === 'number' ? mode : mode((await file.stat()).mode));
+  } catch (error: unknown) {
+    await file.close().catch(() => undefined);
+    throw error;
+  }
+  await file.close();
+}
+
+/** What {@link createFileUnder} is told: as {@link writeFileUnder}, and the file's mode. */
+interface CreateFileUnderOptions extends FileUnderOptions {
+  readonly mode: FileMode;
+}
+
+/**
+ * Create a file VAT makes into a tree it is building as {@link writeFileUnder} does (real
+ * directories only, an exclusive create, `existing` deciding the entry at its name), fill it with
+ * `bytes` and give it `options.mode`, all through the one file the create opened
+ * ({@link fillCreatedFile}).
+ *
+ * @param root - The tree's root, which the caller made
+ * @param relative - The file, relative to `root`, forward slashes
+ * @param bytes - Its bytes, all at once or as they arrive
+ * @param options - `mode`, `existing`, and `writing`: what the file is, for a refusal's message
+ * @throws FsFaultError side `source`, origin `content`, class `occupied`, naming the entry in the
+ *   way; whatever an iterable `bytes` throws; any other failure is the raw errno
+ */
+export async function createFileUnder(root: string, relative: string, bytes: FileBytes, options: CreateFileUnderOptions): Promise<void> {
+  await withGivenRoot(root, async () => {
+    const file = await createUnder(root, relative, options, (target) => openFile(target, 'wx'));
+    await fillCreatedFile(file, bytes, options.mode);
+  });
 }
 
 /** The classified fault disposing of `dir` raised, or `undefined` once it is gone. A non-filesystem error is a defect and propagates. */
 async function disposalFault(dir: string): Promise<unknown> {
   try {
-    await removeEntry(dir);
+    await removeWith(TEMP_REMOVAL, dir);
     return undefined;
   } catch (error: unknown) {
     return classifiedDisposalFault(dir, error);
@@ -377,7 +460,7 @@ const SYNC_DISPOSAL_RETRY_DELAY_MS = 40;
 export function disposeTempDirSync(dir: string): unknown {
   refuseOutsideTmpdir(dir);
   try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: SYNC_DISPOSAL_RETRIES, retryDelay: SYNC_DISPOSAL_RETRY_DELAY_MS });
+    outside.rmSync('vatState', dir, { recursive: true, force: true, maxRetries: SYNC_DISPOSAL_RETRIES, retryDelay: SYNC_DISPOSAL_RETRY_DELAY_MS });
     return undefined;
   } catch (error: unknown) {
     return classifiedDisposalFault(dir, error);
@@ -439,7 +522,7 @@ export interface TempDirOutcome<T> {
  */
 export async function withTempDir<T>(prefix: string, work: (dir: string) => Promise<T>): Promise<TempDirOutcome<T>> {
   const tmp = normalizedTmpdir();
-  const dir = toForwardSlash(await withFsFault({ side: 'environment', action: 'create a temporary directory', path: tmp }, () => fs.mkdtemp(safePath.join(tmp, prefix))));
+  const dir = toForwardSlash(await withFsFault({ side: 'environment', action: 'create a temporary directory', path: tmp }, () => outside.mkdtemp('vatState', safePath.join(tmp, prefix))));
   let value: T;
   try {
     value = await work(dir);

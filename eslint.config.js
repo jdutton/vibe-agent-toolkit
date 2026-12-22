@@ -47,10 +47,21 @@ const PATH_IMPL_EXEMPT = { exemptFiles: [
   'packages/utils/src/io/resolve/module-path.ts',
   'packages/utils/test/path-utils.test.ts',
 ] };
+/** Named once: the fs primitives, where every node fs call is made and counted, sit in five lists. */
+const FS_PRIMITIVES_FILE = 'packages/utils/src/io/fs/primitives.ts';
 // `link-following.ts` is the one module that asks the kernel to follow a link (`realpathSync`
 // among it), each call only once the chain is read: it is the safe replacement, as path-io is.
-const PATH_UTILS_EXEMPT = { exemptFiles: ['packages/utils/src/io/fs/path-io.ts', 'packages/utils/src/io/resolve/module-path.ts', 'packages/utils/src/io/fs/link-following.ts'] };
-const SAFE_EXEC_EXEMPT = { exemptFiles: ['packages/utils/src/io/process/safe-exec.ts'] };
+// The fs primitives are where every fs call is made and counted; the rules see an import of them
+// as the node module they wrap (`fs-binding-scan.cjs`), so a caller of one is judged as before.
+const PATH_UTILS_EXEMPT = { exemptFiles: [
+  'packages/utils/src/io/fs/path-io.ts',
+  'packages/utils/src/io/resolve/module-path.ts',
+  'packages/utils/src/io/fs/link-following.ts',
+  FS_PRIMITIVES_FILE,
+  'packages/utils/src/io/place/primitives.ts',
+] };
+// The process primitives are where every child process is spawned and counted.
+const SAFE_EXEC_EXEMPT = { exemptFiles: ['packages/utils/src/io/process/primitives.ts'] };
 
 /**
  * Ratchet for `local/no-io-in-unit-tier`: the unit-tier test FILES that today
@@ -172,8 +183,6 @@ const UNIT_TIER_IO_RATCHET = { allowFiles: [
   'packages/utils/test/git-utils.test.ts',
   'packages/utils/test/gitignore-checker.test.ts',
   'packages/utils/test/remove-scratch-dir.test.ts',
-  'packages/utils/test/safe-exec-tool-probe.test.ts',
-  'packages/utils/test/skill-test/spawn-claude-registry.test.ts',
   'packages/utils/test/text-content.test.ts',
   'packages/utils/test/timing-dump.test.ts',
 ] };
@@ -261,6 +270,7 @@ const NO_EXISTSSYNC_RATCHET = { allowFiles: [
   'packages/lab/src/facets/io/counter.cts',
   'packages/lab/src/facets/verdict/capture.ts',
   'packages/lab/src/harness/preload.ts',
+  FS_PRIMITIVES_FILE,
   'packages/utils/src/io/resolve/asset-reference.ts',
   'packages/utils/src/testing/platform-gates.ts',
 ] };
@@ -327,6 +337,12 @@ export const LINK_FOLLOWING_FS_CALLS = {
   'packages/lab/src/harness/subject.ts': 1,
   // The guarded module: every call here runs only after the chain is read, or on the operator's own root.
   'packages/utils/src/io/fs/link-following.ts': 12,
+  // The fs primitives: every node fs call is made and counted here; whether a caller may follow a link is
+  // judged at the caller, which the alias table reads as node:fs.
+  [FS_PRIMITIVES_FILE]: 7,
+  // The root and VAT state roots' own spellings: a realpath of a root the run names, the native-then-JS
+  // pair repeated here so the place module imports no fs module.
+  'packages/utils/src/io/place/primitives.ts': 2,
   // Names the file Node's resolver computed inside an installed package, for an error message only.
   'packages/utils/src/io/resolve/asset-reference.ts': 1,
   // Test-support fixtures: each probes a path the test itself built or the test host's own tools.
@@ -504,6 +520,9 @@ const localRulesConfig = {
   'local/no-bare-symlink-in-tests': ['error', {
     exemptFiles: [
       'packages/utils/src/io/fs/symlink.ts',
+      // The fs primitives' symlinkSync/symlink are the raw calls; a host that cannot make a link raises the raw
+      // errno to the caller, as copy-tree and apply below do.
+      FS_PRIMITIVES_FILE,
       // The tree-change primitive: `copyTree` under `links: 'preserve'` recreates the source's own links. A host
       // that cannot make one raises the raw errno, classified at the caller's boundary like every other write.
       'packages/utils/src/io/fs/tree-change/copy-tree.ts',
@@ -514,6 +533,9 @@ const localRulesConfig = {
       // stages). `--dev` is refused on win32 before anything is planned, so the privilege hazard is unreachable; a
       // refused link is a raw errno the applier classifies `destination` with every other staging write.
       'packages/claude-marketplace/src/install/dev-skill-links.ts',
+      // The fs primitives' own counting test: it calls symlinkSync/symlink to pin what each counts, every case
+      // under a probed capability (`it.skipIf(LINKS === null)`).
+      'packages/utils/test/io-fs-primitives.test.ts',
     ],
   }],
   // One classifier decides what an errno means (`fsFaultOf` / `classifyFsFault` and the
@@ -542,6 +564,8 @@ const localRulesConfig = {
     exemptFiles: [
       // The tree-change primitive itself: the plan/apply, the copy, the file helpers.
       'packages/utils/src/io/fs/tree-change/',
+      // The fs primitives, which make and count the one remove, rename and copy each of those asks.
+      FS_PRIMITIVES_FILE,
       // Test infrastructure that ships in `src` (scratch trees, hostile trees) and its barrel.
       'packages/utils/src/testing/',
       'packages/utils/src/testing.ts',
@@ -714,7 +738,9 @@ const YAML_LIBRARY_BAN = [
 // alike. A test that needs an archive builds it with `tarFixture` / `zipFixture`
 // from `@vibe-agent-toolkit/utils/testing`, which are written byte by byte so
 // they can express the archives a library refuses to write.
-const ARCHIVE_MODULE_FILES = 'packages/utils/src/io/archive/**';
+// Inside the module, only its primitives file calls the two libraries; every other file of the
+// module reaches them through it, so the exemption is that one file.
+const ARCHIVE_PRIMITIVES_FILE = 'packages/utils/src/io/archive/primitives.ts';
 const ARCHIVE_LIBRARY_MESSAGE = 'Open an archive only through @vibe-agent-toolkit/utils/archive (listArchive / extractArchive / zipOfDirectory): the one entry policy and the one set of limits live there. A test builds one with tarFixture / zipFixture from @vibe-agent-toolkit/utils/testing.';
 const ARCHIVE_LIBRARY_BAN = [
   { name: 'adm-zip', message: ARCHIVE_LIBRARY_MESSAGE },
@@ -760,7 +786,7 @@ const restrictedSpecifierSyntax = (pattern, message) => {
 };
 const ARCHIVE_LIBRARY_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(ARCHIVE_LIBRARY_SPECIFIER, ARCHIVE_LIBRARY_MESSAGE);
 
-// Every file carries the dynamic half; only the archive module drops it.
+// Every file carries the dynamic half; only the archive primitives file drops it.
 const RESTRICTED_SPECIFIER_SYNTAX = ARCHIVE_LIBRARY_RESTRICTED_SYNTAX;
 
 const noRestrictedImportsConfig = ['error', { paths: [...YAML_LIBRARY_BAN, ...ARCHIVE_LIBRARY_BAN], patterns: ARCHIVE_LIBRARY_SUBPATH_BAN }];
@@ -1031,10 +1057,10 @@ export default [
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
     rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
-  // The archive module: the one place `tar` and `adm-zip` may be imported (see
+  // The archive primitives: the one file `tar` and `adm-zip` may be imported in (see
   // ARCHIVE_LIBRARY_BAN). It keeps every other restriction its neighbours carry.
   {
-    files: [ARCHIVE_MODULE_FILES],
+    files: [ARCHIVE_PRIMITIVES_FILE],
     rules: {
       'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN }],
       'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX],

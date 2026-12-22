@@ -74,7 +74,7 @@ describe.skipIf(process.platform === 'win32')('copyTree — a named pipe in the 
     const src = safePath.join(suite.dir(), 'src');
     const link = safePath.join(src, 'scripts', 'link');
     await mkdir(safePath.join(src, 'scripts'));
-    await createSymlinkAsync(symlinkCapability() ?? skip(), suite.fifo(), link);
+    await createSymlinkAsync(symlinkCapability() ?? skip(), suite.fifo(), link, 'file');
 
     const outcome = await withListing(src, (entries) => entries.filter((entry) => entry.name === 'scripts'), () =>
       outcomeOrHang(copyTree(src, safePath.join(suite.dir(), 'dest'), '', FOLLOW)),

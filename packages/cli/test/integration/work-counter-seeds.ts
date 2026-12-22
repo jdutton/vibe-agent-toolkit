@@ -13,6 +13,11 @@
  * carved out of `WorkCounter` so the compiler rejects a missing or extra key;
  * `work-counters-store.integration.test.ts` asserts the families' union is the
  * whole name set, both ways.
+ *
+ * The io family ({@link IoCounter}) is seeded nowhere here: every io primitive's counts are pinned
+ * once, by the utils primitives' counting table and the integration test that proves it, and
+ * restating them per seed would restate that counting in every seed. A seed's delta covers
+ * {@link SeededCounter} only.
  */
 
 import { rmSync, writeFileSync } from 'node:fs';
@@ -30,7 +35,7 @@ import {
 } from '@vibe-agent-toolkit/projection-sqlite';
 import { NO_GIT_MEMBERS, ALL_BLOB_REQUEST, ALL_EXTENT_REQUEST, blobFactsReader, type CollectionConfig, type ProjectConfig, type BlobScopedRows, computeContentKey, createCollectionMimeResolver, type ExtentScopedRows, GitCrawlSource, IGNORE_HOME_SETTLEMENT, isProjectionTable, ParseCache, ParseDispatcher, parseContentCached, ProjectConfigSchema, parseRoutingFor, type ParsePoolPolicy, type PopulationCache, type Projection, readContentWithKey, ResourceRegistry, RunContentCache, StoreQuestionUnavailableError, storedRelationSpecs, withRunPopulation } from '@vibe-agent-toolkit/resources';
 import { testContentKey, uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
-import { readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { type GitObjectReaders, gitFindRoot, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
 import { PROJECTION_STORE_ENV, TEST_FAIL_REDUCE_WRITE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir , markVatCacheRoot } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir, scratchTmpdirEnv } from '@vibe-agent-toolkit/utils/testing';
@@ -46,6 +51,14 @@ import { HOME_KEY, hit, keyed as keyedRealization, ROOT } from '../helpers/overl
 import { commitTestFixture } from '../test-helpers.js';
 
 
+/** Every counter a seed pins: all but the io family, which the io primitives' own test pins. */
+type SeededCounter = Exclude<WorkCounter, IoCounter>;
+
+/** {@link SeededCounter}'s names, in counter order. */
+const SEEDED_COUNTER_NAMES: readonly SeededCounter[] = WORK_COUNTER_NAMES.filter(
+  (name): name is SeededCounter => !(IO_COUNTER_NAMES as readonly string[]).includes(name),
+);
+
 /** The fact store's counters. */
 type StoreLaneCounter = Extract<WorkCounter, `store.${'rows' | 'reads' | 'writes'}.${string}`>;
 
@@ -56,7 +69,7 @@ type ReduceCounter = Extract<WorkCounter, `reduce.${string}`>;
 type ParseCounter = Extract<WorkCounter, `parse.${string}` | `content.${string}`>;
 
 /** Everything a population or a git spawn moves: the rest of the name set. */
-type PopulationCounter = Exclude<WorkCounter, StoreLaneCounter | ReduceCounter | ParseCounter>;
+type PopulationCounter = Exclude<SeededCounter, StoreLaneCounter | ReduceCounter | ParseCounter>;
 
 /** What a seed's act did, for a seed whose count is also reported in words. */
 type ActResult = string | undefined;
@@ -81,7 +94,7 @@ interface Seed {
    * not move. `'moved'` for the one load-dependent counter: only its own
    * movement is asserted.
    */
-  readonly delta: Partial<Record<WorkCounter, number>> | 'moved';
+  readonly delta: Partial<Record<SeededCounter, number>> | 'moved';
   /** For a seed whose act reports its count in words: that number, read back. */
   readonly reported?: (result: ActResult) => number;
 }
@@ -363,22 +376,22 @@ async function parseOnce(content: string, dispatcher: ParseDispatcher): Promise<
 }
 
 /** What reading and keying a file holding `content` adds: one read, one hash over its UTF-8 bytes. */
-function readAndKeyed(content: string): Partial<Record<WorkCounter, number>> {
+function readAndKeyed(content: string): Partial<Record<SeededCounter, number>> {
   return { 'content.read': 1, ...keyed(content) };
 }
 
 /** What keying `content` adds: one hash over its UTF-8 bytes. */
-function keyed(content: string): Partial<Record<WorkCounter, number>> {
+function keyed(content: string): Partial<Record<SeededCounter, number>> {
   return { 'content.hashed': 1, 'content.hashedBytes': Buffer.byteLength(content, 'utf8') };
 }
 
 /** A parse on a pool whose limits the content breaches, or that runs it: one dispatch. */
-function parseSeed(label: string, policy: ParsePoolPolicy, moves: Partial<Record<WorkCounter, number>>): Seed {
+function parseSeed(label: string, policy: ParsePoolPolicy, moves: Partial<Record<SeededCounter, number>>): Seed {
   return contentSeed(uniqueDocument(label), policy, moves);
 }
 
 /** A seed that parses `content` once on a dispatcher of `policy`, moving what keying it moves plus `moves`. */
-function contentSeed(content: string, policy: ParsePoolPolicy, moves: Partial<Record<WorkCounter, number>>): Seed {
+function contentSeed(content: string, policy: ParsePoolPolicy, moves: Partial<Record<SeededCounter, number>>): Seed {
   return {
     prepare: (scope) => {
       const dispatcher = dispatcherOf(scope, policy);
@@ -399,7 +412,7 @@ function contentSeed(content: string, policy: ParsePoolPolicy, moves: Partial<Re
 function gitObjectSeed(
   label: string,
   ask: (objects: GitObjectReaders, root: string, oid: string) => Promise<unknown>,
-  moves: Partial<Record<WorkCounter, number>>,
+  moves: Partial<Record<SeededCounter, number>>,
 ): Seed {
   return {
     prepare: (scope: SeedScope) => {
@@ -1095,13 +1108,13 @@ interface ClaimingSeedSpec {
   /** The collection matchers the act compiles: one per declaring collection per claim-decider build. */
   readonly matchersCompiled: number;
   /** What validating moves beyond rereading the files: extractions and verdicts. */
-  readonly verdicts?: Partial<Record<WorkCounter, number>>;
+  readonly verdicts?: Partial<Record<SeededCounter, number>>;
   /**
    * The store the act's run holds, opened in `prepare`, or none; with one, `prepare` runs the act
    * once unmeasured first when `warm`, so the measured run is served what that one filed, and
    * `population` is what the store-holding crawl moves in place of the store-off crawl's counts.
    */
-  readonly store?: { readonly warm: boolean; readonly population: Partial<Record<WorkCounter, number>> };
+  readonly store?: { readonly warm: boolean; readonly population: Partial<Record<SeededCounter, number>> };
   /** The schema the collections declare, in place of {@link SEED_DATA_SCHEMA}'s, and the findings it makes per data file. */
   readonly schema?: { readonly text: string; readonly findingsPerFile: number };
 }
@@ -2086,18 +2099,18 @@ function skillTextScanSeed(holdsStore: boolean): Seed {
 }
 
 /**
- * Every counter's movement between two reads.
+ * Every seeded counter's movement between two reads (the io family is not seeded).
  *
  * @param before - The earlier read
  * @param after - The later read
- * @returns Every counter, zeros included
+ * @returns Every seeded counter, zeros included
  */
 function deltaOf(
   before: Readonly<Record<WorkCounter, number>>,
   after: Readonly<Record<WorkCounter, number>>,
-): Record<WorkCounter, number> {
-  return Object.fromEntries(WORK_COUNTER_NAMES.map((name) => [name, after[name] - before[name]])) as Record<
-    WorkCounter,
+): Record<SeededCounter, number> {
+  return Object.fromEntries(SEEDED_COUNTER_NAMES.map((name) => [name, after[name] - before[name]])) as Record<
+    SeededCounter,
     number
   >;
 }
@@ -2137,7 +2150,7 @@ export const PARSE_SITE_SEEDS: ReadonlyArray<readonly [label: string, counter: P
 ];
 
 /** Every counter at zero, overlaid with a seed's named movements. */
-function expectedDelta(moves: Partial<Record<WorkCounter, number>>): Record<WorkCounter, number> {
+function expectedDelta(moves: Partial<Record<SeededCounter, number>>): Record<SeededCounter, number> {
   return { ...deltaOf(readWorkCounters(), readWorkCounters()), ...moves };
 }
 
@@ -2175,14 +2188,14 @@ export function seedScope(): SeedScope {
  * @param seeds - The family's table
  * @returns Counter and seed pairs
  */
-export function seedCases<K extends WorkCounter>(seeds: Readonly<Record<K, Seed>>): Array<[K, Seed]> {
+export function seedCases<K extends SeededCounter>(seeds: Readonly<Record<K, Seed>>): Array<[K, Seed]> {
   return Object.entries(seeds) as Array<[K, Seed]>;
 }
 
 /** One seed's measured act: what it returned and how the counters moved. */
 interface Measured {
   readonly result: ActResult;
-  readonly delta: Partial<Record<WorkCounter, number>>;
+  readonly delta: Partial<Record<SeededCounter, number>>;
 }
 
 /** Each seed's measurement, once: a seed filed under several counters runs its act once. */
@@ -2210,7 +2223,7 @@ function measure(scope: SeedScope, seed: Seed): Promise<Measured> {
  * @param counter - The counter the seed is filed under
  * @param seed - The seed
  */
-export async function runSeed(scope: SeedScope, counter: WorkCounter, seed: Seed): Promise<void> {
+export async function runSeed(scope: SeedScope, counter: SeededCounter, seed: Seed): Promise<void> {
   const { result, delta } = await measure(scope, seed);
 
   if (seed.delta === 'moved') {

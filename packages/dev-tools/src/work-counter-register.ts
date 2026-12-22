@@ -5,7 +5,7 @@
  * The change that builds a mechanism adds its counter and moves its row.
  */
 
-import type { WorkCounter } from '@vibe-agent-toolkit/utils';
+import { IO_COUNTER_NAMES, type IoCounter, type WorkCounter } from '@vibe-agent-toolkit/utils';
 
 /** The register, repo-relative. */
 export const HAZARD_REGISTER_PATH = 'docs/architecture/fact-extractors-hazard-register.md';
@@ -69,6 +69,17 @@ const ROW_SET_TIER =
   "the row-set tier's shared proofs (cold, warm, one-file edit, eviction, not demanded: every row-set counter zero in a run naming no row-set relation), enforced by the data-rows system tests; no cost row yet";
 
 /**
+ * What every io counter answers to: the primitives' counting table, proved per primitive, not a cost row.
+ */
+const IO_PRIMITIVES_COUNTED =
+  "one count per operation and one place per operation the utils io primitives make, each primitive's counters pinned by PRIMITIVE_COUNTERS and proved against a hostile tree in io-primitives-count.integration.test.ts (the io.net counters and io.place.network are declared not yet reached there); no cost row";
+
+/** Every io counter, declared rowless for the one reason they share. */
+const IO_COUNTERS_WITHOUT_A_ROW = Object.fromEntries(
+  IO_COUNTER_NAMES.map((name) => [name, IO_PRIMITIVES_COUNTED]),
+) as Readonly<Record<IoCounter, string>>;
+
+/**
  * Each counter no counted row names, with what it answers to instead. With
  * {@link COUNTED_COST_ROWS}, every counter is accounted for exactly once.
  */
@@ -119,6 +130,7 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "verdicts a run computed and handed to its store's reduce tier to file, one per distinct (row set, schema set) pair, counted once the write resolved: writes requested, not rows inserted (a key another writer filed first is re-stamped and still counted); zero with the store off; enforced by `stored-data-verdicts.test.ts`, `collection-data-schema.integration.test.ts` and `data-schema-verdicts.system.test.ts`; no cost row, since each is a computed verdict the cost row already counts",
   'dataSchema.verdicts.unstorable':
     "computed verdicts never filed because their stored form would not read back equal (a non-finite param), so they compute every run; enforced by `stored-data-verdicts.test.ts`; no cost row, since each is a computed verdict the cost row already counts",
+  ...IO_COUNTERS_WITHOUT_A_ROW,
 };
 
 /** A counted cost row whose counter waits on its mechanism. */

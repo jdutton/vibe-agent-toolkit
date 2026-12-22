@@ -7,7 +7,7 @@
  *   ({@link archiveEntryRefusal}): only regular files and directories, each named inside the
  *   archive, no two of them one name.
  * - What is written is written by VAT, never by an archive library: each directory a plain
- *   `mkdir`, each file an exclusive create that no link satisfies (`openFileUnder`), with mode
+ *   `mkdir`, each file an exclusive create that no link satisfies (`createFileUnder`), with mode
  *   `0644` or `0755` by the archive's executable bit and nothing else of its mode — narrowed by
  *   the process's umask, as any file it creates is.
  *
@@ -20,10 +20,9 @@ import type { ArchiveRecord } from '../../archive/records.js';
 import { classifyFsFault, type FsSide, withFsFault } from '../../errors/fs-fault.js';
 import { forEachInOrder } from '../../in-order.js';
 import { toForwardSlash } from '../../path-core.js';
-import { openForReading } from '../fs/text-file.js';
-import { makeDirectoryUnder, openFileUnder } from '../fs/tree-change/files.js';
+import { openForReading } from '../fs/primitives.js';
+import { createFileUnder, makeDirectoryUnder } from '../fs/tree-change/files.js';
 import { assertNoSnapshotCovers } from '../fs/tree-change/host-chain.js';
-
 
 import { readTar } from './tar-reader.js';
 import { readZip, zipOfEntries } from './zip-reader.js';
@@ -106,12 +105,12 @@ const labelOf = (source: ArchiveSource): string => ('file' in source ? toForward
  */
 export async function readArchiveFile(file: string, side: FsSide, limits: ArchiveLimits): Promise<Buffer> {
   return await withFsFault({ side, origin: 'argument', action: `read the archive ${toForwardSlash(file)}`, path: file }, async () => {
-    const handle = await openForReading(file);
+    const reader = await openForReading(file);
     try {
-      if ((await handle.stat()).size > archiveBytesCap(limits)) throw tooLarge(toForwardSlash(file), limits);
-      return await handle.readFile();
+      if (reader.size > archiveBytesCap(limits)) throw tooLarge(toForwardSlash(file), limits);
+      return await reader.readAll();
     } finally {
-      await handle.close();
+      await reader.close();
     }
   });
 }
@@ -209,15 +208,13 @@ async function writeRecord(archive: string, into: string, record: ArchiveRecord)
     if (relative !== '') await makeDirectoryUnder(into, relative, writing);
     return;
   }
-  const data = bytesOfRecord(archive, record);
-  const handle = await openFileUnder(into, relative, { existing: 'refuse', writing });
-  try {
-    await handle.writeFile(data);
-    // On the handle, never by path: nothing swapped in after the create is examined or chmod-ed through.
-    await handle.chmod(extractedFileMode((await handle.stat()).mode, record.executable));
-  } finally {
-    await handle.close();
-  }
+  // The mode is decided on the created file itself, never by path: nothing swapped in after the
+  // create is examined or chmod-ed through.
+  await createFileUnder(into, relative, bytesOfRecord(archive, record), {
+    existing: 'refuse',
+    writing,
+    mode: (created) => extractedFileMode(created, record.executable),
+  });
 }
 
 /**

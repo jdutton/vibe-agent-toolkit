@@ -68,8 +68,6 @@
  * there `Docs/` beside a `docs/` root is another directory, and its changes are simply not the root's.
  */
 
-import { lstatSync, readFileSync } from 'node:fs';
-
 import { compareCodeUnits } from '../../compare-code-units.js';
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { type GitAttempt, type GitNoAnswer, type GitNoAnswerCode, gitRunFailureOf, gitSnapshotFailureOf, SPARSE_CHECKOUT_KEY } from '../../git-no-answer.js';
@@ -80,6 +78,8 @@ import { decodeUtf8Exactly } from '../../text-content.js';
 import { probeCaseFolding } from '../fs/case-rule.js';
 import type { DirectoryRefusal } from '../fs/fs-utils.js';
 import { normalizePath } from '../fs/path-io.js';
+import { lstatSync } from '../fs/primitives.js';
+import { outside } from '../outside.js';
 
 import { type GitBytesRunResult, runGit, runGitBytes } from './git-run.js';
 import { type GitHiddenEntry, type GitTreeKeyFailure, gitTreeSnapshot } from './git-snapshot.js';
@@ -974,7 +974,7 @@ type BoundaryRead = { readonly found: 'commits'; readonly commits: Set<string> }
 /** Read a shallow clone's boundary file. */
 function readShallowBoundary(file: string): BoundaryRead {
   try {
-    const text = decodeUtf8Exactly(readFileSync(file));
+    const text = decodeUtf8Exactly(outside.readFileSync('gitMetadata', file));
     return text === undefined
       ? { found: 'unreadable' }
       : { found: 'commits', commits: new Set(text.split('\n').filter((line) => line !== '')) };

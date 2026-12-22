@@ -65,7 +65,7 @@ describe.skipIf(!symlinkCapability())('filesystem extent — a committed symlink
   const arms = setupSymlinkExtentSuite({
     prefix: 'vat-fs-symlink-',
     files: [TARGET, PLAIN],
-    links: [{ path: LINK, target: 'target.md' }],
+    links: [{ path: LINK, target: 'target.md', type: 'file' }],
   });
 
   // ── Fixture controls: without these the absences below prove nothing ────────

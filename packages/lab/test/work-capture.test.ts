@@ -61,7 +61,7 @@ function measurement(results: readonly SequenceResult[], cache: CacheMode = 'war
 /** A repeat's reading: one cli process with every counter zero except those given. */
 function reading(over: Partial<Record<WorkCounter, number>> = {}): WorkDumpsRead {
   const counters = { ...Object.fromEntries(WORK_COUNTER_NAMES.map((name) => [name, 0])), ...over };
-  return mergeWorkDumps([{ pid: 1, role: 'cli', counters }]);
+  return mergeWorkDumps([{ pid: 1, role: 'cli', counters, ioIntent: {} }]);
 }
 
 /** A reader over fixed readings, recording which directories it was asked for. */
@@ -139,7 +139,7 @@ describe('workRowFromRepeats', () => {
   });
 
   it('in warm mode, does not fail the row over a warm-up whose dumps cannot be read', async () => {
-    const wrapperOnly = mergeWorkDumps([{ pid: 1, role: 'wrapper', counters: {} }]);
+    const wrapperOnly = mergeWorkDumps([{ pid: 1, role: 'wrapper', counters: {}, ioIntent: {} }]);
     const fake = reader({ r0: wrapperOnly, r1: reading(), r2: reading() });
     const row = await workRowFromRepeats(measurement([repeat(), repeat(), repeat()]), DIRS, fake.read);
     expect(row.failed).toBe(false);
@@ -171,7 +171,7 @@ describe('workRowFromRepeats', () => {
   });
 
   it('refuses a repeat with no cli dump, with the reader’s refusal', async () => {
-    const wrapperOnly = mergeWorkDumps([{ pid: 1, role: 'wrapper', counters: {} }]);
+    const wrapperOnly = mergeWorkDumps([{ pid: 1, role: 'wrapper', counters: {}, ioIntent: {} }]);
     const fake = reader({ r0: reading(), r1: reading(), r2: wrapperOnly });
     const row = await workRowFromRepeats(measurement([repeat(), repeat(), repeat()]), DIRS, fake.read);
     expect(row.failed).toBe(true);

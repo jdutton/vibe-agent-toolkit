@@ -362,8 +362,8 @@ describe('readContentWithKey', () => {
     }
 
     // Identical target STRING in both directories, different resolved bytes.
-    createSymlink(cap, 'target.md', safePath.join(subA, 'link.md'));
-    createSymlink(cap, 'target.md', safePath.join(subB, 'link.md'));
+    createSymlink(cap, 'target.md', safePath.join(subA, 'link.md'), 'file');
+    createSymlink(cap, 'target.md', safePath.join(subB, 'link.md'), 'file');
 
     const [a, b] = await Promise.all([
       readContentWithKey(safePath.join(subA, 'link.md'), 'markdown', null),

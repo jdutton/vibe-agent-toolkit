@@ -62,8 +62,8 @@ describe('snapshotTree', () => {
     const root = fixture();
     const outside = scratch.create();
     writeFileSync(safePath.join(outside, 'secret'), 's');
-    createSymlink(cap, outside, safePath.join(root, 'out'));
-    createSymlink(cap, 'missing-target', safePath.join(root, 'dangling'));
+    createSymlink(cap, outside, safePath.join(root, 'out'), 'dir');
+    createSymlink(cap, 'missing-target', safePath.join(root, 'dangling'), 'file');
     const snap = snapshotTree(root);
     expect(snap.get('out')).toEqual({ kind: 'link', target: outside });
     expect(snap.get('dangling')).toEqual({ kind: 'link', target: 'missing-target' });

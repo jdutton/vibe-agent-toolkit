@@ -1,17 +1,16 @@
 /**
  * The tar reader: every entry of a tar stream (gzipped or plain), parsed in memory and bounded
- * while it is parsed. One of the two files in VAT that import an archive library.
+ * while it is parsed. The tar library is reached through the archive primitives ({@link tarParser}).
  */
 
 import { constants as zlibConstants, gunzipSync } from 'node:zlib';
-
-import { type EntryData, Parser } from 'tar';
-
 
 import { ARCHIVE_REFUSED_CODE, type ArchiveEntryKind, type ArchiveLimits, entryNameOf } from '../../archive/entries.js';
 import { archiveBytesCap, tooLarge, tooManyEntries, unreadableArchive, unsupportedEntry } from '../../archive/limits.js';
 import type { ArchiveRecord } from '../../archive/records.js';
 import { isVatError } from '../../errors/vat-error.js';
+
+import { type TarEntryData, tarParser } from './primitives.js';
 
 /** The tar entry types that are a regular file, and the ones that are a directory. */
 const FILE_TYPES: ReadonlySet<string> = new Set(['File', 'OldFile', 'ContiguousFile']);
@@ -22,7 +21,7 @@ const DIRECTORY_TYPES: ReadonlySet<string> = new Set(['Directory', 'GNUDumpDir']
  * header, a type byte no tar defines — is `other`: dropping
  * it silently would install the archive without one of its entries, where `tar xf` writes a file.
  */
-function kindOf(entry: EntryData): ArchiveEntryKind {
+function kindOf(entry: TarEntryData): ArchiveEntryKind {
   if (entry.ignore) return 'other';
   const type: string = entry.type;
   if (FILE_TYPES.has(type)) return 'file';
@@ -118,7 +117,7 @@ class TarListing {
   #chunks: Buffer[] | undefined;
 
   /** Take one entry at its header — bounded there, before its body is read. */
-  readonly take = (entry: EntryData): void => {
+  readonly take = (entry: TarEntryData): void => {
     const kind = kindOf(entry);
     const size = kind === 'file' ? entry.size : 0;
     this.#bytes += size;
@@ -185,7 +184,7 @@ export function readTar(bytes: Buffer, archive: string, limits: ArchiveLimits): 
   const listing = new TarListing(archive, limits);
   const { stream, truncated } = tarStream(bytes, archive, limits);
   // The parser inflates nothing, whatever it is handed: `tarStream` has already inflated the one layer VAT reads.
-  const parser = new Parser({ onwarn: listing.warn });
+  const parser = tarParser({ onwarn: listing.warn });
   try {
     // In memory the parse is synchronous: the whole stream is pushed, and every entry has been taken, whole, when the last event is read.
     parser.push(stream);

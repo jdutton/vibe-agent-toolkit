@@ -67,7 +67,7 @@ describe('stageDirInto', () => {
   it('refuses to copy through a symlinked entry in the source tree', async ({ skip }) => {
     const cap = symlinkCapability() ?? skip();
     mkdirSyncReal(safePath.join(src, 'sub'));
-    createSymlink(cap, '/etc', safePath.join(src, 'sub', 'evil'));
+    createSymlink(cap, '/etc', safePath.join(src, 'sub', 'evil'), 'dir');
     // Coded as the operator's input (`INPUT_UNREADABLE` in `vat skill test run`), never an uncoded throw.
     await expect(stageDirInto(src, ctx, 'sym')).rejects.toMatchObject({
       code: SKILL_SOURCE_UNREADABLE_CODE,
@@ -82,7 +82,7 @@ describe('stageDirInto', () => {
     const cap = symlinkCapability() ?? skip();
     const csi = String.fromCodePoint(0x9b);
     const rlo = String.fromCodePoint(0x20_2e);
-    createSymlink(cap, 'SKILL.md', safePath.join(src, `e${csi}v${rlo}il`));
+    createSymlink(cap, 'SKILL.md', safePath.join(src, `e${csi}v${rlo}il`), 'file');
     const bs = '\\';
     const refusal: unknown = await stageDirInto(src, ctx, 'sym').catch((error: unknown) => error);
     const message = refusal instanceof Error ? refusal.message : '';

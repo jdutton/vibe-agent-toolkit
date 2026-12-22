@@ -1,0 +1,88 @@
+/**
+ * The git primitives: every git process VAT starts goes through one of these. Each counts its spawn
+ * once, as one `git.calls` naming it ({@link countGitSpawn}) and, in the io family, one
+ * `io.process.spawns` and one `io.place.git`. Git's place is git by construction: it is never
+ * classified from a path. What a child reads or writes is its own I/O, counted once as its spawn
+ * (so an object read through an open cat-file child adds no io counter).
+ *
+ * The count is made BEFORE the spawn, so a spawn counts whether it succeeds or throws. The git
+ * processes `@vibe-validate/git` starts inside one call (a snapshot starts several) are its own:
+ * one call is one count, a stated lower bound.
+ */
+
+import type { ChildProcess } from 'node:child_process';
+
+import {
+  executeGitCommand as executeGitCommandOf,
+  getGitTreeSnapshot as getGitTreeSnapshotOf,
+  type GitExecutionOptions,
+  type GitExecutionResult,
+  type GitTreeSnapshot,
+  type GitTreeSnapshotOptions,
+} from '@vibe-validate/git';
+
+import { countGitSpawn, countIo, type GitSpawn } from '../../work-counters.js';
+import { spawnHardenedAt } from '../process/spawn-hardened.js';
+
+export { GIT_MODE_GITLINK, GIT_MODE_SYMLINK, stripGitEnv } from '@vibe-validate/git';
+
+/** Count one git process this module starts itself: its named spawn and the io family's spawn at place git. */
+function countGitProcess(spawn: GitSpawn): void {
+  countGitSpawn(spawn);
+  countIo('io.process.spawns', 1);
+  countIo('io.place.git', 1);
+}
+
+/**
+ * Run one `git <args>` (`@vibe-validate/git`'s `executeGitCommand`), counted as a `runGit` spawn in
+ * its cwd (the current directory when none is given).
+ *
+ * @param args - git's arguments
+ * @param options - As `@vibe-validate/git` takes them
+ * @returns What `@vibe-validate/git` returns
+ * @throws What `@vibe-validate/git` throws; the spawn is counted first
+ */
+export function executeGitCommand(args: string[], options: GitExecutionOptions): GitExecutionResult {
+  countGitProcess({ via: 'runGit', args, cwd: options.cwd ?? process.cwd() });
+  return executeGitCommandOf(args, options);
+}
+
+/**
+ * Take one tree snapshot (`@vibe-validate/git`'s `getGitTreeSnapshot`), counted as one `snapshot`
+ * spawn with no args: the processes it starts are the library's to name. `git.snapshots` stays
+ * with the caller, which counts the snapshot it asked for.
+ *
+ * @param options - Where to take it
+ * @returns The snapshot, or `null` where `@vibe-validate/git` has none
+ */
+export function getGitTreeSnapshot(options: GitTreeSnapshotOptions): GitTreeSnapshot | null {
+  countGitProcess({ via: 'snapshot', args: [], cwd: options.cwd });
+  return getGitTreeSnapshotOf(options);
+}
+
+/** Where and with what environment an object reader child runs. */
+interface GitObjectReaderSpawnOptions {
+  /** The repository root it answers for. */
+  readonly cwd: string;
+  /** The child's whole environment (a scrubbed one: nothing ambient). */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/**
+ * Start one long-lived `git cat-file` child (`args` names the batch mode and any globals), piped on
+ * all three streams, counted as one `objectReader` spawn. It starts through the hardened spawn at
+ * place git, which counts its `io.process.spawns` and `io.place.git`.
+ *
+ * @param args - git's arguments
+ * @param options - The root it runs at and its environment
+ * @returns The child
+ */
+export function spawnGitObjectReader(args: readonly string[], options: GitObjectReaderSpawnOptions): ChildProcess {
+  countGitSpawn({ via: 'objectReader', args, cwd: options.cwd });
+  return spawnHardenedAt('git', 'git', [...args], {
+    cwd: options.cwd,
+    env: { ...options.env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+}

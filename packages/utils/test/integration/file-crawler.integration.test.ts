@@ -44,7 +44,7 @@ function createGuideSymlink(testDir: string): boolean {
     console.warn(NO_SYMLINKS);
     return false;
   }
-  createSymlink(cap, targetFile, symlinkPath);
+  createSymlink(cap, targetFile, symlinkPath, 'file');
   return true;
 }
 

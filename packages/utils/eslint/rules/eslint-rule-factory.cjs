@@ -280,21 +280,22 @@ module.exports = function createNoUnsafeRule(config) {
       // module's function shares (`fs-binding-scan.cjs`). Reported at `Program:exit`, after every
       // import is seen, because a report computes its fix at once and the fix reads the
       // importer's noted import. A `.native` call is only suggested, and a value reference
-      // reported with no rewrite.
-      /** @type {Map<object, { native: boolean } | null>} each use's node → its call, null for a value reference */
+      // reported with no rewrite. So is a purpose call (`outside.mkdirSync(purpose, p)`, its
+      // arguments from `argsFrom`): the safe function takes no purpose, so no rewrite compiles.
+      /** @type {Map<object, { native: boolean } | null>} each use's node → its call, null for a value reference or a purpose call */
       const unsafeUses = new Map();
       const scan = fsBindingVisitors(context, {
         modules: new Set(moduleVariants),
         banned: new Set([unsafeFn]),
-        report: (node, name) => {
+        report: (node, name, argsFrom) => {
           if (name !== '*' && !namesWithoutUsing(node)) {
             const reached = callOf(node);
-            unsafeUses.set(reached?.call ?? node, reached && { native: reached.native });
+            unsafeUses.set(reached?.call ?? node, reached && argsFrom === 0 ? { native: reached.native } : null);
           }
         },
       });
 
-      const bindings = moduleBindingVisitors(new Set(moduleVariants), (node) => unsafeBindingNodes.push(node));
+      const bindings = moduleBindingVisitors(new Set(moduleVariants), context.filename, (node) => unsafeBindingNodes.push(node));
 
       return mergeVisitors(scan, bindings, {
         Program(node) {

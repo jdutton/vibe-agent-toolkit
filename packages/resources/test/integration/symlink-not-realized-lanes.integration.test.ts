@@ -52,14 +52,14 @@ describe.skipIf(!symlinkCapability())('declined symlinks reach the projection on
       prefix: 'vat-symlink-lanes-',
       files: [CLAUDE_TARGET, 'shared/rule.md'],
       links: [
-        { path: CLAUDE_LINK, target: '../other/CLAUDE.md' },
-        { path: RULE_LINK, target: '../../shared/rule.md' },
+        { path: CLAUDE_LINK, target: '../other/CLAUDE.md', type: 'file' },
+        { path: RULE_LINK, target: '../../shared/rule.md', type: 'file' },
         // Enough `..` to leave any temp root, however deep the host puts it.
-        { path: OUTSIDE_RULE_LINK, target: `${'../'.repeat(24)}${OUTSIDE_NAME}` },
-        { path: DANGLING_RULE_LINK, target: '../../nope/missing.md' },
+        { path: OUTSIDE_RULE_LINK, target: `${'../'.repeat(24)}${OUTSIDE_NAME}`, type: 'file' },
+        { path: DANGLING_RULE_LINK, target: '../../nope/missing.md', type: 'file' },
       ],
       ignore: ['ignored/'],
-      untrackedLinks: [{ path: IGNORED_LINK, target: '../other/CLAUDE.md' }],
+      untrackedLinks: [{ path: IGNORED_LINK, target: '../other/CLAUDE.md', type: 'file' }],
     }).root;
   });
 

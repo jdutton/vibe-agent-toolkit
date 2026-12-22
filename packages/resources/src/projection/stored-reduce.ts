@@ -11,7 +11,7 @@
  * TypeScript-free: nothing here loads or names the compiler, so a fully served run loads none.
  */
 
-import { countWork, mapInOrder, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { countWork, mapInOrder } from '@vibe-agent-toolkit/utils';
 import { callsDigest, decodeCalls, firstChangedCall, type CallAnswer, type CallAnswers, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 import type { ZodType, ZodTypeDef } from 'zod';
@@ -338,7 +338,7 @@ function outcomeOfSettled(settled: SettledSubject, firstReason: RootDependence |
 
 /** Count one root's outcomes against the step's counters. */
 function countOutcomes(reduce: ReduceName, tally: { served: number; recomputed: number; reasons: Readonly<Record<RecomputeReason, number>>; dependence: ReadonlyMap<string, number> }): void {
-  const count = (name: Exclude<WorkCounter, 'git.calls'>, n: number): void => {
+  const count = (name: Parameters<typeof countWork>[0], n: number): void => {
     if (n > 0) countWork(name, n);
   };
   count(`reduce.${reduce}.subjectsServed`, tally.served);

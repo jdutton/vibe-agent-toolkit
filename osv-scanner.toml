@@ -133,6 +133,13 @@
 # Reconciled 2026-11-18: GitHub withdrew GHSA-fc5q-39xc-vjpf (OSV: "Withdrawn
 # Advisory", see picomatch PR 235), so the scan no longer reports it and its
 # entry was deleted. No fixed picomatch exists; 4.0.7 is still the latest.
+#
+# Reconciled 2026-12-21: parse5 GHSA-wp8c-jm64-5g84 (CVE-2026-133245, high),
+# fixed only in 8.1.1: fixed under rule 1, none listed. resources declared
+# `^7.3.0` itself and now declares `^8.1.1`; cheerio 1.2.0 (the newest, reached
+# through markdown-link-check) and its parse5 adapters declare `^7`, so parse5
+# 8.1.1 is pinned in `overrides`. parse5 8 is ESM-only; cheerio's CommonJS build
+# loads it through require(esm), unflagged on every Node `engines` admits.
 # ---------------------------------------------------------------------------
 
 # --- zod 3 (GHSA-mrhx-c7xc-m3w5) ---------------------------------------------

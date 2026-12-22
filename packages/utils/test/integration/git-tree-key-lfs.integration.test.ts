@@ -61,11 +61,11 @@ vi.mock('../../src/io/git/git-run.js', async (importOriginal) => {
   };
 });
 
+// The fs primitives call through the module's default object, so both routes carry the doubles.
 vi.mock('node:fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof Fs>();
+  const actual = await importOriginal<typeof Fs & { default: typeof Fs }>();
   const eacces = (path: unknown): Error => Object.assign(new Error(`EACCES: permission denied, '${String(path)}'`), { code: 'EACCES', path });
-  return {
-    ...actual,
+  const doubles = {
     lstatSync: ((...args: Parameters<typeof Fs.lstatSync>) => {
       if (refused.lstat.has(String(args[0]))) throw eacces(args[0]);
       const stand = replaced.get(String(args[0]));
@@ -76,6 +76,7 @@ vi.mock('node:fs', async (importOriginal) => {
       return actual.readFileSync(...args);
     }) as typeof Fs.readFileSync,
   };
+  return { ...actual, ...doubles, default: { ...actual.default, ...doubles } };
 });
 
 const FILTER_SCRIPT = resolveFromImportMeta(import.meta.url, '../fixtures/lfs-filter.mjs');

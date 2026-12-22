@@ -67,11 +67,11 @@
 
 import { constants } from 'node:buffer';
 
-import { executeGitCommand, stripGitEnv } from '@vibe-validate/git';
-
 import { isNoSuchEntryError } from '../../errors/errno-table.js';
 import { decodeTextContent } from '../../text-content.js';
-import { countGitSpawn } from '../../work-counters.js';
+import { envSnapshot } from '../env.js';
+
+import { executeGitCommand, stripGitEnv } from './primitives.js';
 
 /**
  * 64 MiB. Chosen against `git ls-files -s -z`, the widest-output command here:
@@ -139,7 +139,7 @@ function spawnEnv(options: GitRunOptions): Record<string, string> | undefined {
  * @returns A complete environment for the spawn
  */
 export function scrubbedGitEnv(extra: Readonly<Record<string, string>>): Record<string, string> {
-  return { ...stripGitEnv(process.env), ...extra, ...PATHSPEC_ENV };
+  return { ...stripGitEnv(envSnapshot()), ...extra, ...PATHSPEC_ENV };
 }
 
 /** How to run one git command. */
@@ -326,8 +326,7 @@ function execute(args: readonly string[], options: GitRunOptions, encoding: 'utf
   // path too. Before that fix it dropped the spawn cause entirely, and a caller
   // reading the result could not tell "git is not installed" from "exit 1 is the
   // answer" from "your listing was truncated" — which is why this wrapper could
-  // not have been written against the previous release.
-  countGitSpawn({ via: 'runGit', args, cwd: options.cwd ?? process.cwd() });
+  // not have been written against the previous release. The primitive counts the spawn.
   const env = spawnEnv(options);
   const result = executeGitCommand([...args], {
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),

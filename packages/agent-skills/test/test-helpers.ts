@@ -164,7 +164,7 @@ export function createSymlinkedDir(baseDir: string, cap: SymlinkCapability): { t
   const target = safePath.join(baseDir, 'target');
   mkdirSyncReal(target, { mode: 0o700 });
   const link = safePath.join(baseDir, 'link');
-  createSymlink(cap, target, link);
+  createSymlink(cap, target, link, 'dir');
   return { target, link };
 }
 

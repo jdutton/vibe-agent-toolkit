@@ -237,8 +237,8 @@ describe.skipIf(CAPABILITY === null)('the filesystem extent, resolving a link it
   async function linkedCorpus(refuse?: { readonly matches: (path: string) => boolean; readonly errno: InjectedErrno; readonly once?: boolean }): Promise<{ root: string; run: () => ReturnType<typeof buildExtentContribution> }> {
     if (CAPABILITY === null) throw new Error('unreachable — the suite is skipped without the capability');
     const root = corpus();
-    createSymlink(CAPABILITY, 'docs/plain.md', safePath.join(root, 'alias.md'));
-    createSymlink(CAPABILITY, 'docs/plain.md', safePath.join(root, 'other.md'));
+    createSymlink(CAPABILITY, 'docs/plain.md', safePath.join(root, 'alias.md'), 'file');
+    createSymlink(CAPABILITY, 'docs/plain.md', safePath.join(root, 'other.md'), 'file');
     if (refuse !== undefined) refuseRealpath(root, refuse.matches, refuse.errno, { once: refuse.once ?? false });
     return { root, run: () => buildExtentContribution(root, new FilesystemExtentContributor((at) => new FilesystemCrawlSource(at, []), DEFAULT_CONTENT_DEMAND)) };
   }
@@ -331,8 +331,8 @@ describe.skipIf(CAPABILITY === null)('the filesystem extent, resolving a link it
     mkdirSyncReal(safePath.join(root, 'docs'), { recursive: true });
     mkdirSyncReal(away);
     writeFileSync(safePath.join(root, 'docs', 'plain.md'), '# plain\n');
-    createSymlink(CAPABILITY, `${away}/gone.md`, safePath.join(root, 'abs.md'));
-    createSymlink(CAPABILITY, 'docs/plain.md', safePath.join(root, 'other.md'));
+    createSymlink(CAPABILITY, `${away}/gone.md`, safePath.join(root, 'abs.md'), 'file');
+    createSymlink(CAPABILITY, 'docs/plain.md', safePath.join(root, 'other.md'), 'file');
     const refused = refuseRealpath(parent, (path) => path === away, errno);
 
     const { contribution } = await buildExtentContribution(root, new FilesystemExtentContributor((at) => new FilesystemCrawlSource(at, []), DEFAULT_CONTENT_DEMAND));

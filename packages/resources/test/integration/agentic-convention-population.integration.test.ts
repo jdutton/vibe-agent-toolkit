@@ -117,7 +117,7 @@ beforeAll(async () => {
   plant(root, ALIAS_TARGET, '# nested instructions\n');
   if (SYMLINK_CAP !== null) {
     mkdirSyncReal(safePath.join(root, '.claude/agents'), { recursive: true });
-    createSymlink(SYMLINK_CAP, safePath.join(root, ALIAS_TARGET), safePath.join(root, ALIAS_SUBAGENT));
+    createSymlink(SYMLINK_CAP, safePath.join(root, ALIAS_TARGET), safePath.join(root, ALIAS_SUBAGENT), 'file');
   }
 
   const registry = new ContributorRegistry();

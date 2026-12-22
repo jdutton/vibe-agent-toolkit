@@ -49,7 +49,7 @@
  * spelling a file happened to use.
  */
 
-const { loadedModuleOf } = require('./fs-binding-scan.cjs');
+const { loadedModuleOf, moduleSpecifierMatcher } = require('./fs-binding-scan.cjs');
 
 const REMOVABLE_MODULES = new Set([
   'node:path',
@@ -104,8 +104,8 @@ function hasTypeOnlyBinding(node) {
  * (measured, both parsers), so such a declaration is never dead here — and the
  * same holds for a specifier, whose count {@link deadRewrittenSpecifiers} reads.
  */
-function isDeadRemovableImport(sourceCode, node) {
-  if (!REMOVABLE_MODULES.has(node.source.value)) {
+function isDeadRemovableImport(sourceCode, node, removable) {
+  if (!removable(node.source.value)) {
     return false;
   }
   // A bare `import 'node:path';` declares no bindings, which would make "every
@@ -143,8 +143,8 @@ function isDeadRemovableImport(sourceCode, node) {
  * @param {ReadonlySet<string>} rewrittenNames - The imported names the calling rule rewrites.
  * @returns {object[]} The dead specifiers, in source order.
  */
-function deadRewrittenSpecifiers(sourceCode, node, rewrittenNames) {
-  if (!REMOVABLE_MODULES.has(node.source.value) || hasTypeOnlyBinding(node)) {
+function deadRewrittenSpecifiers(sourceCode, node, rewrittenNames, removable) {
+  if (!removable(node.source.value) || hasTypeOnlyBinding(node)) {
     return [];
   }
   const named = node.specifiers.filter((spec) => spec.type === 'ImportSpecifier');
@@ -242,14 +242,14 @@ function removeStatement(sourceCode, fixer, statement) {
  * @param {object} declarator - A `VariableDeclarator` the binding scan found.
  * @returns {{ statement: object, module: string } | null}
  */
-function deadLoadingDeclaration(sourceCode, declarator) {
+function deadLoadingDeclaration(sourceCode, declarator, removable) {
   const module = loadedModuleOf(declarator.init);
   const statement = declarator.parent;
-  const removable = REMOVABLE_MODULES.has(module)
+  const removableHere = removable(module)
     && STATEMENT_LISTS.has(statement.parent?.type)
     && statement.declarations.length === 1
     && (declarator.id.type === 'Identifier' || isPlainPattern(declarator.id));
-  const dead = removable && sourceCode.getDeclaredVariables(declarator)
+  const dead = removableHere && sourceCode.getDeclaredVariables(declarator)
     .every((variable) => variable.references.every((reference) => reference.init === true));
   return dead ? { statement, module } : null;
 }
@@ -259,10 +259,10 @@ function deadLoadingDeclaration(sourceCode, declarator) {
  * `export import os = …`, which parses as an `ExportNamedDeclaration` around it), whose binding
  * nothing references — or null.
  */
-function deadImportEquals(sourceCode, node) {
+function deadImportEquals(sourceCode, node, removable) {
   const ref = node.moduleReference;
   const module = ref.type === 'TSExternalModuleReference' ? ref.expression.value : null;
-  const dead = REMOVABLE_MODULES.has(module) && STATEMENT_LISTS.has(node.parent?.type)
+  const dead = removable(module) && STATEMENT_LISTS.has(node.parent?.type)
     && node.importKind !== 'type'
     && sourceCode.getDeclaredVariables(node).every((variable) => variable.references.length === 0);
   return dead ? { statement: node, module } : null;
@@ -384,14 +384,19 @@ function reportDeadUnsafeImports(
   if (!safeBoundInSource || !replacementCalled) {
     return;
   }
+  // A listed module by its spelling, or a VAT io module that wraps one (`io/fs/primitives.js`, the
+  // published `@vibe-agent-toolkit/utils/io`): the scan sees a call through the alias as the
+  // module's, so the import a rewrite of that call orphans is the same removal. The alias table is
+  // closed too, and its modules run nothing at import time.
+  const removable = moduleSpecifierMatcher(REMOVABLE_MODULES, context.filename);
   for (const node of importNodes) {
     if (node.type === 'ImportDeclaration') {
-      reportDeadImportDeclaration(context, sourceCode, node, rewrittenNames);
+      reportDeadImportDeclaration(context, sourceCode, node, rewrittenNames, removable);
       continue;
     }
     const dead = node.type === 'VariableDeclarator'
-      ? deadLoadingDeclaration(sourceCode, node)
-      : deadImportEquals(sourceCode, node);
+      ? deadLoadingDeclaration(sourceCode, node, removable)
+      : deadImportEquals(sourceCode, node, removable);
     if (dead) reportDeadStatement(context, sourceCode, node, dead);
   }
 }
@@ -400,9 +405,9 @@ function reportDeadUnsafeImports(
  * {@link reportDeadUnsafeImports} for one `ImportDeclaration`: the whole declaration when every
  * binding is dead and it is removable, else each dead specifier the rule rewrites.
  */
-function reportDeadImportDeclaration(context, sourceCode, node, rewrittenNames) {
-  if (!isDeadRemovableImport(sourceCode, node)) {
-    for (const spec of deadRewrittenSpecifiers(sourceCode, node, rewrittenNames)) {
+function reportDeadImportDeclaration(context, sourceCode, node, rewrittenNames, removable) {
+  if (!isDeadRemovableImport(sourceCode, node, removable)) {
+    for (const spec of deadRewrittenSpecifiers(sourceCode, node, rewrittenNames, removable)) {
       context.report({
         node: spec,
         messageId: DEAD_UNSAFE_IMPORT,

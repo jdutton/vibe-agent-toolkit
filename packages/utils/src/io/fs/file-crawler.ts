@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 
 import picomatch from 'picomatch';
 
@@ -8,6 +8,7 @@ import { promised } from '../../in-order.js';
 import { crawlSideOf, requireUnreadablePolicy, settleCrawlRefusal, type UnreadablePolicy } from '../../listing-refusal.js';
 import { toForwardSlash, safePath } from '../../path-core.js';
 import { gitFindRoot, gitLsFiles } from '../git/git-utils.js';
+import { withGivenRoot } from '../place/root-store.js';
 
 import { requireConfirmedAbsent } from './confirmed-absent.js';
 import {
@@ -16,6 +17,7 @@ import {
   listingFailure,
 } from './fs-utils.js';
 import { edgeStatSync, followedStatSync, realpathNativeSync } from './link-following.js';
+import { lstatSync, readdirSync } from './primitives.js';
 import { TREE_CHANGE_RESIDUE_GLOBS } from './tree-change/staging-names.js';
 
 export { rootListingRefusal, type DirectoryRefusal } from './fs-utils.js';
@@ -316,7 +318,7 @@ function requireOutputs(outputs: readonly string[] | undefined): asserts outputs
  * `stat` the crawl's base; every fault — an absent base too, as the walk's own listing of it answers — is
  * classified on the context decided only then (see `crawlDirectorySync`).
  */
-function statCrawlBase(base: string, context: () => FsFaultContext): fs.Stats {
+function statCrawlBase(base: string, context: () => FsFaultContext): Stats {
   try {
     // The base is the operator's own input: its own link is the edge the kernel answers.
     return edgeStatSync(base);
@@ -338,7 +340,7 @@ function statCrawlBase(base: string, context: () => FsFaultContext): fs.Stats {
  */
 function gitMemberHandedOn(fullPath: string, base: string, settle: (error: unknown, link: string) => void): boolean {
   try {
-    if (!fs.lstatSync(fullPath).isSymbolicLink()) return true;
+    if (!lstatSync(fullPath).isSymbolicLink()) return true;
   } catch (error: unknown) {
     if (fsFaultOf(error) === undefined) throw error;
     // Absent (a tracked file deleted from the working tree), or a member whose own `lstat` is refused —
@@ -356,6 +358,12 @@ function gitMemberHandedOn(fullPath: string, base: string, settle: (error: unkno
 }
 
 export function crawlDirectorySync(options: CrawlOptions): string[] {
+  // The base is the root this crawl's io is classified against, opened once for the whole crawl.
+  return withGivenRoot(options.baseDir, () => crawlUnderBase(options));
+}
+
+/** {@link crawlDirectorySync}'s body, inside its given root. */
+function crawlUnderBase(options: CrawlOptions): string[] {
   const {
     baseDir,
     include = ['**/*'],
@@ -615,7 +623,7 @@ export function crawlDirectorySync(options: CrawlOptions): string[] {
 
     // Resolve symlink and check if it's a directory or file: its chain is read beneath the base
     // first, so the kernel never follows a text VAT has not read.
-    let targetStat: fs.Stats | undefined;
+    let targetStat: Stats | undefined;
     try {
       targetStat = followedStatSync(fullPath, resolvedBaseDir);
     } catch (error) {
@@ -661,10 +669,10 @@ export function crawlDirectorySync(options: CrawlOptions): string[] {
       return;
     }
 
-    let entries: fs.Dirent[];
+    let entries: Dirent[];
 
     try {
-      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+      entries = readdirSync(currentDir, { withFileTypes: true });
     } catch (error) {
       // 🚨 Not a silent skip. A directory that refused to be listed is a gap in
       // the population this walk defines — see `reportOrSkip`.
@@ -684,7 +692,7 @@ export function crawlDirectorySync(options: CrawlOptions): string[] {
     // directory always claims its own realpath first; an alias reaching the
     // same realpath afterward is correctly skipped by `alreadyWalked`. Only
     // the ORDER of dispatch changes here — per-entry logic is unchanged.
-    const symlinkEntries: fs.Dirent[] = [];
+    const symlinkEntries: Dirent[] = [];
 
     for (const entry of entries) {
       const fullPath = safePath.join(currentDir, entry.name);

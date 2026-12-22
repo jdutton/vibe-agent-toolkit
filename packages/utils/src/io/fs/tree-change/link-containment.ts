@@ -8,7 +8,6 @@
  * installs from) is checked here before anything reads it.
  */
 
-import { readdirSync, readlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { fsFaultOf } from '../../../errors/errno-table.js';
@@ -16,8 +15,10 @@ import { assertUnresolvableLink, type FsSide, withFsFaultSync } from '../../../e
 import { VatError } from '../../../errors/vat-error.js';
 import { safePath, toForwardSlash } from '../../../path-core.js';
 import { shownName, visibleText } from '../../../shown-text.js';
+import { withGivenRoot } from '../../place/root-store.js';
 import { requireFollowedStatSync } from '../link-following.js';
 import { canonicalPath, isUnderRoot } from '../path-containment.js';
+import { readdirSync, readlinkSync } from '../primitives.js';
 
 import { COPY_LINK_ESCAPES_SOURCE_CODE } from './followed-walk.js';
 import { hostPlaceKind, walkHostChain } from './host-chain.js';
@@ -84,7 +85,7 @@ export function treeContainment(root: string, candidate: string): 'inside' | 'ou
  * @throws The raw errno of an `lstat` or `readlink` the OS refused, for the caller to classify
  */
 export function treeChain(root: string, path: string, flavor: PathFlavor): LinkChain {
-  return walkHostChain(path, { flavor, root: safePath.resolve(root), outside: 'refuse' });
+  return walkHostChain(path, { flavor, root: safePath.resolve(root), outside: 'refuse' }, null);
 }
 
 /** The refusal of the link at `link`, named relative to the tree as the filesystem spells it. */
@@ -216,7 +217,8 @@ function judgeLink(check: LinkContainmentCheck, root: string, link: string): Lin
  *   target)
  */
 export function refuseEscapingLinks(check: LinkContainmentCheck): void {
-  withFsFaultSync({ side: check.side, origin: 'content', action: `examine the links of ${check.tree}`, path: check.subtree ?? check.root }, () => {
+  // Every probe is classified against the tree, the root this check was given.
+  withGivenRoot(check.root, () => withFsFaultSync({ side: check.side, origin: 'content', action: `examine the links of ${check.tree}`, path: check.subtree ?? check.root }, () => {
     const skipped = check.skip === undefined ? undefined : canonicalPath(check.skip, check.root);
     const visited = new Set<string>();
     const root = canonicalPath(check.root, check.root);
@@ -230,7 +232,7 @@ export function refuseEscapingLinks(check: LinkContainmentCheck): void {
         if (typeof next === 'string') pending.push(next);
       }
     }
-  });
+  }));
 }
 
 /** The directory a kept link leads to, for the walk to enter; throws the link's refusal. */

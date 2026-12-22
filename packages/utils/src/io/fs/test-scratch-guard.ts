@@ -15,7 +15,7 @@
 import { delimiter } from 'node:path';
 
 import { relativeEscapesRoot, safePath } from '../../path-core.js';
-import { TEST_USER_STATE_UNDER } from '../env.js';
+import { readEnv, TEST_USER_STATE_UNDER } from '../env.js';
 
 /**
  * `root` — a directory of user state VAT is about to hand out — unless a test process named the tree
@@ -73,7 +73,7 @@ export function refuseSharedTempState(root: string, what: string, remedy: string
 
 /** The trees the guard names, or `undefined` when no test process armed it. */
 function armedTrees(): { readonly raw: string; readonly trees: readonly string[] } | undefined {
-  const raw = process.env[TEST_USER_STATE_UNDER]?.trim();
+  const raw = readEnv(TEST_USER_STATE_UNDER)?.trim();
   if (raw === undefined || raw.length === 0) return undefined;
   return { raw, trees: raw.split(delimiter).filter((tree) => tree.length > 0) };
 }

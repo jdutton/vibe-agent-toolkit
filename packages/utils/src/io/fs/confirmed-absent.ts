@@ -11,11 +11,12 @@
  * itself, so for it a listed link is a fault like any entry.
  */
 
-import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { classifyFsFault, type FsFaultContext, refusedPathOf, type SideOfPath } from '../../errors/fs-fault.js';
+
+import { readdirSync } from './primitives.js';
 
 /**
  * The caller's action for a confirmation's fault, with no side of its own: the side is

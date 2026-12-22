@@ -131,7 +131,7 @@ export function filesystemErrnoClass(errno: string): FsFaultClass {
 
 /**
  * The code a path whose link chain VAT will not hand the kernel is refused with
- * (`LinkChainRefusedError`, `tree-change/host-chain.ts`): a link on the way names
+ * (`LinkChainRefusedError`, `link-chain-refused.ts`): a link on the way names
  * a network path, or the chain never ends. Not an errno — VAT declined to ask the
  * OS — but recorded where an errno is (a refused listing, a fault row), always
  * of the `refused` class.
@@ -315,6 +315,28 @@ export function isUnresolvableLinkError(error: unknown): boolean {
  */
 export function isFinalPathUnanswerableError(error: unknown): boolean {
   return hasAnyErrno(error, ['EISDIR', 'ENOTSUP', 'EOPNOTSUPP']);
+}
+
+/**
+ * Whether a native realpath's failure must be asked again of Node's JS realpath before anyone
+ * believes it — the ONE fallback rule every native site shares.
+ *
+ * - A volume whose driver does not implement final-path queries (a RAM disk, some redirectors and
+ *   virtual drives) answers EVERY native realpath with `ERROR_INVALID_FUNCTION`, which libuv
+ *   reports as `EISDIR` ({@link isFinalPathUnanswerableError}). That says nothing about the path.
+ * - An absent answer ({@link isPathAbsentError}) is confirmed by the JS walk: on a musl libc
+ *   without procfs the native `realpath(3)` reports `ENOENT` for a path that exists, and Windows
+ *   answers `ENOENT` for a file on a volume mounted into a folder with no drive letter (pinned on a
+ *   real host by `realpath-native-folder-mount.integration.test.ts`). A path the JS walk also finds
+ *   absent throws the walk's own `ENOENT`, so nothing that is really missing reads as present.
+ *
+ * ⚠️ The JS answer is not the on-disk spelling: it keeps the casing the caller spelled (and, on
+ * Windows, an 8.3 short name), and it expands only what `lstat` calls a link — a `subst` drive and
+ * a volume mount point (which libuv reports as a plain directory) stay as spelled. A caller that
+ * needs the kernel's own identity compares `stat` identities, not these strings.
+ */
+export function nativeRealpathNeedsJsWalk(error: unknown): boolean {
+  return isFinalPathUnanswerableError(error) || isPathAbsentError(error);
 }
 
 /** `ENAMETOOLONG`: a name (or path) longer than this host's filesystem will take. */

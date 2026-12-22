@@ -1,11 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { rmSync, symlinkSync } from 'node:fs';
-import fs from 'node:fs/promises';
 
 import { fsFaultOf, isSymlinkUnsupportedError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
 
 import { normalizedTmpdir } from './path-io.js';
+import { outsideFs, symlink, symlinkSync, type SymlinkType } from './primitives.js';
 
 declare const symlinkCapabilityBrand: unique symbol;
 
@@ -54,7 +53,7 @@ export function symlinkCapability(): SymlinkCapability | null {
   if (cachedCapability === undefined) {
     const probe = safePath.join(normalizedTmpdir(), `.vat-symlink-probe-${randomBytes(4).toString('hex')}`);
     try {
-      symlinkSync('.', probe, 'dir');
+      outsideFs.symlinkSync('vatState', '.', probe, 'dir');
       cachedCapability = {} as SymlinkCapability;
     } catch (error) {
       if (!isSymlinkUnsupportedError(error)) throw error;
@@ -67,7 +66,7 @@ export function symlinkCapability(): SymlinkCapability | null {
       // into a memoized, process-wide "no". Only the filesystem refusing the
       // delete is that case; a bug is not, and stays loud.
       try {
-        rmSync(probe, { force: true });
+        outsideFs.rmSync('vatState', probe, { force: true });
       } catch (error) {
         if (fsFaultOf(error) === undefined) throw error;
       }
@@ -86,13 +85,13 @@ export function symlinkCapability(): SymlinkCapability | null {
  * @param _cap - Proof from {@link symlinkCapability} that this host can create symlinks
  * @param target - The existing path the new link should point at
  * @param path - Where to create the link
- * @param type - Windows-only link-type hint (`'file'` \| `'dir'` \| `'junction'`); ignored on POSIX
+ * @param type - Windows link type (`'file'` \| `'dir'` \| `'junction'`), required: Node on Windows would otherwise `stat` the target to choose one, an extra probe that guesses `'file'` for a dangling link; ignored on POSIX
  */
 export function createSymlink(
   _cap: SymlinkCapability,
   target: string,
   path: string,
-  type?: 'dir' | 'file' | 'junction',
+  type: SymlinkType,
 ): void {
   symlinkSync(target, path, type);
 }
@@ -104,13 +103,13 @@ export function createSymlink(
  * @param _cap - Proof from {@link symlinkCapability} that this host can create symlinks
  * @param target - The existing path the new link should point at
  * @param path - Where to create the link
- * @param type - Windows-only link-type hint (`'file'` \| `'dir'` \| `'junction'`); ignored on POSIX
+ * @param type - Windows link type (`'file'` \| `'dir'` \| `'junction'`), required: Node on Windows would otherwise `stat` the target to choose one, an extra probe that guesses `'file'` for a dangling link; ignored on POSIX
  */
 export async function createSymlinkAsync(
   _cap: SymlinkCapability,
   target: string,
   path: string,
-  type?: 'dir' | 'file' | 'junction',
+  type: SymlinkType,
 ): Promise<void> {
-  await fs.symlink(target, path, type);
+  await symlink(target, path, type);
 }

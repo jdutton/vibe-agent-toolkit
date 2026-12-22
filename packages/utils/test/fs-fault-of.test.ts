@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { fsFaultOf, LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
 import { classifyFsFault } from '../src/errors/fs-fault.js';
-import { LinkChainRefusedError } from '../src/io/fs/tree-change/host-chain.js';
+import { LinkChainRefusedError } from '../src/errors/link-chain-refused.js';
 
 /** Whether `fsFaultOf` classifies `error` at all: the environment's fault, not a bug. */
 const isFilesystemFault = (error: unknown): boolean => fsFaultOf(error) !== undefined;

@@ -13,11 +13,17 @@
  * `@vibe-agent-toolkit/utils/path` instead — it is dramatically cheaper.
  */
 
-export * from './io/fs/path-io.js';
+export { mkdirSyncReal, normalizedTmpdir, normalizePath } from './io/fs/path-io.js';
 export * from './io/resolve/module-path.js';
 export * from './io/fs/path-containment.js';
 export * from './io/fs/dirent-following.js';
-export * from './io/fs/text-file.js';
+export {
+  exceedsDecodableLength,
+  MAX_DECODABLE_BYTES,
+  readDecodableBytes,
+  readTextContent,
+  readTextContentSync,
+} from './io/fs/text-file.js';
 export * from './io/resolve/asset-reference.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';
@@ -81,7 +87,6 @@ export {
   disposeTempDirSync,
   entryIdentities,
   FollowedWalk,
-  isLinkChainRefusedError,
   HOST_PATH_FLAVOR,
   isInsideByIdentity,
   isParkedTreeEntry,
@@ -113,6 +118,7 @@ export {
   withTempDir,
   WRITE_UNDER_PLACE_KIND_SNAPSHOT_CODE,
 } from './io/fs/tree-change/index.js';
+export { isLinkChainRefusedError } from './errors/link-chain-refused.js';
 export type {
   ApplyOptions,
   ApplyOutcome,
@@ -162,3 +168,52 @@ export {
   vatLinkCacheDirectory,
   type CacheRootRecognition,
 } from './io/fs/cache-root.js';
+
+// The fs primitives: node:fs operations counted and classified by place (`io/place`), and
+// `outside`, every operation with a required purpose for calls outside the root. The narrow lint
+// rules read this subpath, and a member of `outside`, as `node:fs` itself (`fs-binding-scan.cjs`),
+// so a following stat, a raw mkdir or a tree removal taken from here is judged at its call.
+export {
+  chmod,
+  existsSync,
+  homeDirectory,
+  lstat,
+  lstatSync,
+  mkdir,
+  mkdirSync,
+  mkdtemp,
+  openFile,
+  openForReading,
+  openForReadingSync,
+  opendirNamesSync,
+  readdir,
+  readdirSync,
+  readFileSync,
+  readlink,
+  readlinkSync,
+  realpath,
+  realpathSync,
+  rename,
+  rm,
+  rmdir,
+  rmSync,
+  stat,
+  statSync,
+  symlink,
+  symlinkSync,
+  tempDirectoryName,
+  unlink,
+  writeFile,
+  writeFileSync,
+  type CountedFile,
+  type CountedReader,
+  type CountedReaderSync,
+  type ListOptions,
+  type PlainList,
+  type PlainStat,
+  type StatOptions,
+  type SymlinkType,
+  type WriteOptions,
+} from './io/fs/primitives.js';
+export { outside } from './io/outside.js';
+export type { IoPurpose } from './io/place/purposes.js';

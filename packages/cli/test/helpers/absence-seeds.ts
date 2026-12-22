@@ -156,7 +156,7 @@ const declinedSymlink: I0Seed = {
   stateA: (corpus, git) => {
     const capability = symlinkCapability();
     if (capability === null) throw new Error('declinedSymlink planted on a host that cannot create a symbolic link');
-    createSymlink(capability, 'two.md', safePath.join(corpus, LINK_PATH));
+    createSymlink(capability, 'two.md', safePath.join(corpus, LINK_PATH), 'file');
     git(['add', '--', LINK_PATH]);
     git(['commit', '-q', '-m', 'a link to an in-root file']);
     return Promise.resolve();

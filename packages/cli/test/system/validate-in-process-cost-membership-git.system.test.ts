@@ -62,7 +62,7 @@ describe.skipIf(symlinkCapability() === null)('the membership read reads only wh
     const cap = symlinkCapability();
     if (cap === null) throw new Error('gated by skipIf');
     repo = writeInProcessCostFixture(context.createTempDir());
-    createSymlink(cap, 'two.md', safePath.join(repo, PLANTED_LINK));
+    createSymlink(cap, 'two.md', safePath.join(repo, PLANTED_LINK), 'file');
     warmCache = context.createTempDir();
     await validateOver(context, repo, warmCache, 'overlapped');
     warm = await validateOver(context, repo, warmCache, 'overlapped');

@@ -54,7 +54,7 @@ function refusedLink(tree: Tree, target: string, skip: () => never): { raw: unkn
   const capability = symlinkCapability() ?? skip();
   const link = safePath.join(tree.destination, 'taken');
   writeFileSync(link, 'already here');
-  return { raw: thrownBy(() => { createSymlink(capability, target, link); }), link };
+  return { raw: thrownBy(() => { createSymlink(capability, target, link, 'file'); }), link };
 }
 
 /** A `rename(from, to)` the OS refused as absent, classified through a boundary over the tree's two roots. */

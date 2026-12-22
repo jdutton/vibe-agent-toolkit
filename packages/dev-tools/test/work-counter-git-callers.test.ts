@@ -2,9 +2,10 @@
  * Every git process a shipped package starts is counted as `git.calls`.
  *
  * Git is reached through `@vibe-validate/git`, and of what it exports two calls
- * start git: `executeGitCommand` and `getGitTreeSnapshot`. Every other route
- * (`runGit`, `getToolVersion('git')`) funnels into the first, so it is counted
- * once, there; a count at the outer call would count it twice.
+ * start git: `executeGitCommand` and `getGitTreeSnapshot`. Utils' git primitives
+ * (`io/git/primitives.ts`) are the one module that imports them, and count each
+ * spawn there; every other route (`runGit`, a snapshot, the object reader, `getToolVersion('git')`)
+ * goes through a primitive, so it is counted once; a count at the outer call would count it twice.
  *
  * So every module in a shipped package that imports `@vibe-validate/git`, by
  * any spelling (an alias, a namespace, a re-export, a dynamic import), is held
@@ -36,16 +37,16 @@ const SPAWNING_NAMES: ReadonlySet<string> = new Set(['executeGitCommand', 'getGi
 const WHOLE_MODULE = '*';
 
 /** The modules that start git, each counting it. */
-const GIT_SPAWN_SITES = ['packages/utils/src/io/git/git-run.ts', 'packages/utils/src/io/git/git-snapshot.ts'];
+const GIT_SPAWN_SITES = ['packages/utils/src/io/git/primitives.ts'];
 
 /** Modules that import the package without starting git, with exactly the names they import. */
-const NON_SPAWNING_IMPORTERS: Readonly<Record<string, readonly string[]>> = {
-  // git's index mode for a link, read off `ls-files -s`, which `runGit` spawns.
-  'packages/utils/src/io/git/git-index-links.ts': ['GIT_MODE_SYMLINK'],
-};
+const NON_SPAWNING_IMPORTERS: Readonly<Record<string, readonly string[]>> = {};
 
-/** The count each spawn site must make: one named spawn (`countWork` refuses `git.calls`). */
-const GIT_COUNT = 'countGitSpawn({ via: ';
+/** The count each spawn must be preceded by in its function: one named spawn (`countWork` refuses `git.calls`). */
+const GIT_COUNT = 'countGitSpawn(';
+
+/** A spawn of git that does not go through the package: utils' hardened spawn at place git. */
+const HARDENED_GIT_SPAWN = "spawnHardenedAt('git'";
 
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..');
 
@@ -156,6 +157,64 @@ function isTestHelper(file: string): boolean {
   return file.includes('/src/testing/') || file.endsWith('/src/testing.ts') || file.includes('test-helpers');
 }
 
+/**
+ * The call spellings, in one source, of the package's names that start git: the local name of a
+ * named import (`{ a as b }` calls `b(`), or a namespace member (`* as git` calls `git.a(`).
+ *
+ * @param source - One module's text
+ * @returns Each spelling up to and including its opening parenthesis
+ */
+function spawnCallSpellings(source: string): string[] {
+  const text = source.replaceAll(/\s+/gu, ' ').replaceAll('{ ', '{');
+  const spellings: string[] = [];
+  for (const at of specifierStarts(text)) {
+    const head = text.slice(0, at).trimEnd();
+    const keyword = Math.max(head.lastIndexOf('import '), head.lastIndexOf('export '));
+    const clause = head.slice(keyword + 'import '.length, head.length - 'from'.length).trim();
+    const namespace = /^\* as (\w+)$/u.exec(clause)?.[1];
+    if (namespace !== undefined) {
+      spellings.push(...[...SPAWNING_NAMES].map((name) => `${namespace}.${name}(`));
+      continue;
+    }
+    const open = clause.indexOf('{');
+    const close = clause.indexOf('}');
+    if (open === -1 || close < open) continue;
+    for (const part of clause.slice(open + 1, close).split(',')) {
+      const [exported, local] = part.trim().split(' as ').map((name) => name.trim());
+      if (exported !== undefined && SPAWNING_NAMES.has(exported)) spellings.push(`${local ?? exported}(`);
+    }
+  }
+  return spellings;
+}
+
+/**
+ * Every git spawn in one source that its function does not count before it: neither a direct
+ * {@link GIT_COUNT} nor a call to a function of the same module whose body makes one, between the
+ * function's start and the spawn. A spawn outside any function is never counted.
+ *
+ * @param source - One module's text
+ * @returns The spawns found, and the spelling of each uncounted one
+ */
+function gitSpawnCounts(source: string): { spawns: number; uncounted: string[] } {
+  const starts = [...source.matchAll(/function (\w+)\(/gu)].map((match) => ({ name: match[1] ?? '', at: match.index }));
+  const bodyOf = (index: number): string => source.slice(starts[index]?.at ?? 0, starts[index + 1]?.at ?? source.length);
+  const counters = starts.filter((_, index) => bodyOf(index).includes(GIT_COUNT)).map(({ name }) => `${name}(`);
+  const counts = [GIT_COUNT, ...counters];
+  let spawns = 0;
+  const uncounted: string[] = [];
+  for (const spelling of [...spawnCallSpellings(source), HARDENED_GIT_SPAWN]) {
+    for (let at = source.indexOf(spelling); at !== -1; at = source.indexOf(spelling, at + 1)) {
+      if (/[\w.]/u.test(source.charAt(at - 1)) && !spelling.includes('.')) continue;
+      spawns += 1;
+      const fn = starts.findLastIndex((start) => start.at < at);
+      const before = fn === -1 ? '' : source.slice(starts[fn]?.at ?? 0, at);
+      const opener = `function ${starts[fn]?.name ?? ''}(`;
+      if (!counts.some((count) => before.replace(opener, '').includes(count))) uncounted.push(spelling);
+    }
+  }
+  return { spawns, uncounted };
+}
+
 /** @returns Whether any of `names` may start git */
 function maySpawn(names: readonly string[]): boolean {
   return names.some((name) => name === WHOLE_MODULE || SPAWNING_NAMES.has(name));
@@ -181,6 +240,23 @@ describe('what a module takes from the git package', () => {
   });
 });
 
+describe('which git spawns a module counts', () => {
+  const imports = "import { executeGitCommand as run, getGitTreeSnapshot } from '@vibe-validate/git';\n";
+  const helper = "function countIt(s) {\n  countGitSpawn(s);\n}\n";
+  it.each([
+    ['a counted named spawn', `${imports}export function a() {\n  countGitSpawn({ via: 'runGit' });\n  return run([]);\n}`, 1, []],
+    ['a spawn counted through a helper', `${imports}${helper}export function a() {\n  countIt('x');\n  return getGitTreeSnapshot({});\n}`, 1, []],
+    ['an uncounted spawn', `${imports}${helper}export function a() {\n  return run([]);\n}`, 1, ['run(']],
+    ['a count after the spawn', `${imports}export function a() {\n  const r = run([]);\n  countGitSpawn({ via: 'x' });\n  return r;\n}`, 1, ['run(']],
+    ['a count in another function', `${imports}export function a() {\n  countGitSpawn({ via: 'x' });\n}\nexport function b() {\n  return run([]);\n}`, 1, ['run(']],
+    ['an uncounted hardened spawn', "export function a() {\n  return spawnHardenedAt('git', 'git', []);\n}", 1, ["spawnHardenedAt('git'"]],
+    ['a namespace spawn', "import * as git from '@vibe-validate/git';\nexport function a() {\n  return git.executeGitCommand([]);\n}", 1, ['git.executeGitCommand(']],
+    ['a mere mention of the bound name', `${imports}export const name = 'getGitTreeSnapshot';`, 0, []],
+  ] as const)('%s', (_, source, spawns, uncounted) => {
+    expect(gitSpawnCounts(source)).toEqual({ spawns, uncounted });
+  });
+});
+
 describe('git calls in shipped packages', () => {
   const sources = packageSources();
   const importers = new Map(
@@ -195,9 +271,12 @@ describe('git calls in shipped packages', () => {
     expect([...importers.keys()].sort((a, b) => a.localeCompare(b))).toEqual(listed);
   });
 
-  it.each(GIT_SPAWN_SITES)('%s may start git, and counts each one', (file) => {
+  it.each(GIT_SPAWN_SITES)('%s may start git, and counts each spawn before it', (file) => {
     expect(maySpawn(importers.get(file) ?? [])).toBe(true);
-    expect(sources.get(file)).toContain(GIT_COUNT);
+    const { spawns, uncounted } = gitSpawnCounts(sources.get(file) ?? '');
+    expect(uncounted).toEqual([]);
+    // One per spawning name it imports, plus the object reader's hardened spawn: none slips past unseen.
+    expect(spawns).toBe(SPAWNING_NAMES.size + 1);
   });
 
   it('lists exactly the importers that may start git as spawn sites, both ways', () => {

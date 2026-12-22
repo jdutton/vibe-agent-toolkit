@@ -148,7 +148,7 @@ describe('collectRealization', () => {
     // reads as a passing test. Same gate `fs-utils.test.ts` already uses.
     const cap = symlinkCapability() ?? skip();
 
-    createSymlink(cap, safePath.join(root, NESTED_RELATIVE), safePath.join(root, 'alias.md'));
+    createSymlink(cap, safePath.join(root, NESTED_RELATIVE), safePath.join(root, 'alias.md'), 'file');
 
     const row = await realize('alias.md');
 
@@ -160,7 +160,7 @@ describe('collectRealization', () => {
   it('reports a dangling symlink as present but unresolving, with no bytes to key', async ({ skip }) => {
     const cap = symlinkCapability() ?? skip();
 
-    createSymlink(cap, safePath.join(root, NOWHERE), safePath.join(root, 'dangling.md'));
+    createSymlink(cap, safePath.join(root, NOWHERE), safePath.join(root, 'dangling.md'), 'file');
 
     const row = await realize('dangling.md');
 
@@ -633,7 +633,7 @@ describe('resolveRealPath', () => {
     const cap = symlinkCapability() ?? skip();
 
     const alias = safePath.join(root, 'alias.md');
-    createSymlink(cap, safePath.join(root, NESTED_RELATIVE), alias);
+    createSymlink(cap, safePath.join(root, NESTED_RELATIVE), alias, 'file');
 
     expect(resolveRealPath(alias, root)).toEqual(resolveRealPath(safePath.join(root, NESTED_RELATIVE), root));
     expect(resolveRealPath(alias, root)).toMatchObject({ kind: 'resolved' });

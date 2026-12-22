@@ -1,17 +1,14 @@
 /**
  * The ZIP reader and writer: every entry of a ZIP's central directory, each inflated only when
- * asked, and the one ZIP VAT writes. One of the two files in VAT that import an archive library.
+ * asked, and the one ZIP VAT writes. The ZIP library is reached through the archive primitives.
  */
-
-import AdmZip from 'adm-zip';
-
 
 import { type ArchiveEntryKind, type ArchiveLimits, ArchiveRefusedError, entryNameOf } from '../../archive/entries.js';
 import { assertWithinLimits, tooManyEntries, unreadableArchive } from '../../archive/limits.js';
 import type { ArchiveRecord } from '../../archive/records.js';
 import { decodeTextContent } from '../../text-content.js';
 
-type ZipEntry = ReturnType<AdmZip['getEntries']>[number];
+import { emptyZip, type InMemoryZip, zipFromBuffer, type ZipEntry, zipOfLocalFolder } from './primitives.js';
 
 /** The host a ZIP entry was made on, in the high byte of `version made by`; 3 is Unix. */
 const MADE_ON_UNIX = 3;
@@ -323,7 +320,7 @@ export function readZip(bytes: Buffer, archive: string, limits: ArchiveLimits): 
   let entries: ZipEntry[];
   try {
     // The central directory is parsed at the first read of the entries, not when the archive is opened.
-    entries = new AdmZip(bytes).getEntries();
+    entries = zipFromBuffer(bytes).getEntries();
   } catch (error: unknown) {
     throw unsupportedZip(archive, `the ZIP reader cannot read it (${String(error)})`, error);
   }
@@ -361,7 +358,7 @@ function writtenAttributesOf(directory: boolean, executable: boolean): number {
  * 3, so both are fixed here together: one archive is the same bytes wherever VAT writes it, and no
  * directory in it is one a Unix reader cannot enter.
  */
-function bytesMadeOnUnix(zip: AdmZip): Buffer {
+function bytesMadeOnUnix(zip: InMemoryZip): Buffer {
   for (const entry of zip.getEntries()) {
     entry.header.made = VERSION_MADE_ON_UNIX;
     entry.attr = writtenAttributesOf(entry.isDirectory, ((entry.attr >>> 16) & EXECUTE_BITS) !== 0);
@@ -379,9 +376,7 @@ function bytesMadeOnUnix(zip: AdmZip): Buffer {
  * @throws the raw errno of a listing or a read the OS refuses, for the caller to classify
  */
 export function zipOfDirectory(sourceDir: string): Buffer {
-  const zip = new AdmZip();
-  zip.addLocalFolder(sourceDir);
-  return bytesMadeOnUnix(zip);
+  return bytesMadeOnUnix(zipOfLocalFolder(sourceDir));
 }
 
 /** One entry of a ZIP VAT writes from entries it judged: a directory has no `data`. */
@@ -401,7 +396,7 @@ interface WrittenZipEntry {
  * @returns The archive's bytes
  */
 export function zipOfEntries(entries: readonly WrittenZipEntry[]): Buffer {
-  const zip = new AdmZip();
+  const zip = emptyZip();
   for (const { place, data, executable } of entries) {
     // Only the execute bit is read from what is added here; the mode itself is {@link bytesMadeOnUnix}'s.
     if (data === undefined) zip.addFile(`${place}/`, Buffer.alloc(0), '', DIRECTORY_MODE);

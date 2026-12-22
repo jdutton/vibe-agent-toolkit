@@ -1,6 +1,4 @@
-import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
-
-import which from 'which';
+import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { VatError } from '../../errors/vat-error.js';
@@ -10,6 +8,8 @@ import {
   shouldUseShell,
 } from '../../windows-shell.js';
 import { runGit } from '../git/git-run.js';
+
+import { spawnSync, whichSync } from './primitives.js';
 
 /**
  * Options for safe command execution
@@ -147,9 +147,9 @@ function resolveAndSpawn(
   command: string,
   args: string[],
   options: SafeExecOptions,
-): ReturnType<typeof spawnSync> {
+): SpawnSyncReturns<string | Buffer> {
   if (options.allowGit !== true) refuseGit(command);
-  const commandPath = which.sync(command);
+  const commandPath = whichSync(command);
   const useShell = shouldUseShell(commandPath);
 
   const spawnOptions: SpawnSyncOptions = {
@@ -167,8 +167,9 @@ function resolveAndSpawn(
   }
 
   const shellLine = buildWindowsShellLine(resolveShellCommandToken(command, commandPath), args);
-   
-  return spawnSync(shellLine, { ...spawnOptions, shell: true });
+  // The whole line is the command and no argument follows it: Node runs it as given (DEP0190 is
+  // only for arguments passed beside `shell: true`).
+  return spawnSync(shellLine, [], { ...spawnOptions, shell: true });
 }
 
 /**
@@ -276,7 +277,7 @@ export function safeExecResult(
 
     return execResult;
   } catch (error) {
-    // which.sync throws if command not found
+    // whichSync throws if command not found
     return {
       success: false,
       status: -1,

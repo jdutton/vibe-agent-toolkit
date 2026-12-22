@@ -139,3 +139,114 @@ export const PARSE_TIMING_SPLIT_ENV = 'VAT_PARSE_TIMING_SPLIT';
  * spawns inherits it.
  */
 export const TEST_USER_STATE_UNDER = 'VAT_TEST_USER_STATE_UNDER';
+
+/**
+ * Every environment variable VAT names, in code-unit order. Closed: a variable VAT reads or writes
+ * by name is listed here, so {@link readEnv} and {@link setEnv} refuse a name nobody declared at
+ * compile time. Seeded from every literal `process.env` read and write in shipping source, every
+ * constant above, and the knob names the parse dispatcher reads through its env helper. A variable
+ * the operator names (a token source, npm's lifecycle config) is not VAT's name: read it with
+ * {@link readOperatorEnv}.
+ */
+export const ENV_NAMES = [
+  'ANTHROPIC_ADMIN_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'CLAUDE_CONFIG_DIR',
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'GIT_CONFIG_COUNT',
+  'NODE_OPTIONS',
+  'SystemRoot',
+  'USER',
+  'USERNAME',
+  'VAT_CACHE',
+  'VAT_CACHE_DIR',
+  'VAT_CONTEXT',
+  'VAT_CONTEXT_PATH',
+  'VAT_CRAWL_TIMING',
+  'VAT_DEBUG',
+  'VAT_EXTENT_SOURCE',
+  'VAT_GIT_SPAWNS',
+  'VAT_INVENTORY_CRAWL',
+  'VAT_PARSE_LOOK_AHEAD',
+  'VAT_PARSE_POOL_MIN_MISSES',
+  'VAT_PARSE_POOL_SIZE',
+  'VAT_PARSE_TIMING',
+  'VAT_PARSE_TIMING_SPLIT',
+  'VAT_PARSE_TRANSPORT',
+  'VAT_PROJECTION_STORE',
+  'VAT_REDUCE_OUTCOMES',
+  'VAT_TEST_CONFIG',
+  'VAT_TEST_EVICT_REDUCE_BEFORE_COPY',
+  'VAT_TEST_EVICT_ROW_SET',
+  'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ',
+  'VAT_TEST_EVICT_ROW_SET_BEFORE_VALUES',
+  'VAT_TEST_FAIL_REDUCE_WRITE',
+  'VAT_TEST_ROOT',
+  'VAT_TEST_TREE_HASH_FILE',
+  'VAT_TEST_USER_STATE_UNDER',
+  'VAT_VALIDATE_DEBUG_FACTS',
+  'VAT_WORK_COUNTERS',
+] as const;
+
+/** One variable VAT names. */
+export type EnvName = (typeof ENV_NAMES)[number];
+
+/**
+ * Why code reads a variable whose name the operator chose rather than VAT:
+ * - `linkAuthToken`: the variable a link-auth token source names; read by its exact name.
+ * - `npmConfig`: an npm lifecycle variable (`npm_config_*`); read case-insensitively, because npm
+ *   sets them lowercase and Windows may hand a child the uppercase spelling.
+ */
+export type OperatorEnvPurpose = 'linkAuthToken' | 'npmConfig';
+
+/**
+ * The value of the variable whose name matches `name` in any casing, the first in the environment's
+ * own order. Windows environment names are case-insensitive, and a shell can hand a child either
+ * spelling (Git Bash passes `SYSTEMROOT`), so a lookup that must find the variable however it was
+ * spelled goes through here.
+ */
+function anyCasingValue(name: string): string | undefined {
+  const lower = name.toLowerCase();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toLowerCase() === lower) return value;
+  }
+  return undefined;
+}
+
+/**
+ * The variable's own value, never one inherited from `Object.prototype` (`__proto__`). On Windows a
+ * name is found in any casing, as Windows itself finds it; elsewhere only by its exact name.
+ */
+function ownValue(name: string): string | undefined {
+  if (Object.hasOwn(process.env, name)) return process.env[name];
+  return process.platform === 'win32' ? anyCasingValue(name) : undefined;
+}
+
+/** Reads a variable VAT names. */
+export function readEnv(name: EnvName): string | undefined {
+  return ownValue(name);
+}
+
+/** The one writer of the environment: later code in this process and every child it spawns see it. */
+export function setEnv(name: EnvName, value: string): void {
+  process.env[name] = value;
+}
+
+/** Reads a variable the operator named, as its purpose requires. */
+export function readOperatorEnv(name: string, purpose: OperatorEnvPurpose): string | undefined {
+  const direct = ownValue(name);
+  if (direct !== undefined || purpose === 'linkAuthToken') return direct;
+  // npmConfig: a child may have received the name in another casing on any host (npm sets them
+  // lowercase, Windows may hand a child the uppercase spelling, and a merged env object can carry both).
+  return anyCasingValue(name);
+}
+
+/**
+ * A frozen copy of the whole environment, for a spawned child's `env` or a cache key. Never look a
+ * name up in it: the copy is a plain object, so it loses Windows' case-insensitive lookup. Read a
+ * name with {@link readEnv} or {@link readOperatorEnv}.
+ */
+export function envSnapshot(): Readonly<Record<string, string | undefined>> {
+  return Object.freeze({ ...process.env });
+}

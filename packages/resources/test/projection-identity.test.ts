@@ -33,7 +33,7 @@ function makeAliasedDoc(cap: SymlinkCapability): { root: string; target: string;
   const target = safePath.join(root, DOC_RELATIVE);
   writeFileSync(target, DOC_CONTENT);
   const alias = safePath.join(root, ALIAS_NAME);
-  createSymlink(cap, target, alias);
+  createSymlink(cap, target, alias, 'file');
   return { root, target, alias };
 }
 
@@ -129,7 +129,7 @@ describe('canonicalPathFor', () => {
     const cap = symlinkCapability() ?? skip();
     const root = makeRoot();
     const link = safePath.join(root, 'link');
-    createSymlink(cap, safePath.join(root, 'docs'), link);
+    createSymlink(cap, safePath.join(root, 'docs'), link, 'dir');
 
     expect(canonicalPathFor(safePath.join(link, 'artifact.md'), { realRoot: resolveRootPath(root) }))
       .toBe('docs/artifact.md');

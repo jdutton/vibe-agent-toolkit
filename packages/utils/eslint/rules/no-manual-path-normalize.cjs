@@ -174,7 +174,7 @@ module.exports = {
     // whole-module shape bound it (`isPathSep`): an import, `require()`, `import()` or
     // `import path = require()`.
     const pathImportNodes = [];
-    const bindings = moduleBindingVisitors(PATH_MODULES, (node) => pathImportNodes.push(node));
+    const bindings = moduleBindingVisitors(PATH_MODULES, context.filename, (node) => pathImportNodes.push(node));
 
     return {
       VariableDeclarator: bindings.VariableDeclarator,

@@ -241,7 +241,7 @@ describe('isGitIgnored', () => {
     mkdirSyncReal(dataDir);
     mkdirSyncReal(externalDir);
     fs.writeFileSync(safePath.join(externalDir, 'doc.md'), '# Test');
-    createSymlink(cap, externalDir, linkedDir);
+    createSymlink(cap, externalDir, linkedDir, 'dir');
     fs.writeFileSync(safePath.join(tempDir, GITIGNORE_FILENAME), 'data/\n');
 
     const result = isGitIgnored(safePath.join(tempDir, 'data', 'linked-content', 'doc.md'), tempDir);

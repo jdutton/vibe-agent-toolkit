@@ -17,8 +17,11 @@ import {
   vatLinkCacheDirectory,
 } from '../../src/io/fs/cache-root.js';
 import { normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { withGivenRoot } from '../../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../../src/path.js';
 import { removeScratchDir } from '../../src/testing.js';
+import { readIoIntent, resetWorkCounterState } from '../../src/work-counters.js';
 
 /** The standard cache-directory tag another tool (cargo, for one) writes. */
 const FOREIGN_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n';
@@ -97,6 +100,21 @@ describe('markVatCacheRoot', () => {
     const tag = await fs.readFile(safePath.join(root, VAT_CACHE_TAG_FILE), 'utf-8');
     expect(tag.startsWith('Signature: 8a477f597d28d172789f06886806bc55\n')).toBe(true);
     expect(recogniseVatCacheRoot(root)).toEqual({ kind: 'recognised', by: 'tag' });
+  });
+
+  it('creates the root as VAT state on purpose: no unintended write, wherever it was configured', () => {
+    const root = safePath.join(scratch, 'counted');
+    vi.stubEnv(VAT_CACHE_DIR_ENV, root);
+    resetWorkCounterState();
+    // Run from a project beside it, so the root is outside the project root.
+    withGivenRoot(safePath.join(scratch, 'project'), () => markVatCacheRoot());
+    expect(readIoIntent()['mkdirSync'], 'an ordinary mkdir would note the root unintended').toBeUndefined();
+    expect(readIoIntent()['outside.mkdirSync'], 'nor a purpose mismatch').toBeUndefined();
+    // The realpath that answers the root's real spelling is no unintended read of it either.
+    const notedRoot = Object.entries(readIoIntent())
+      .filter(([, notes]) => notes.unintended?.paths.includes(root) === true)
+      .map(([entryPoint]) => entryPoint);
+    expect(notedRoot, 'no operation notes the root itself unintended').toEqual([]);
   });
 
   it('tags an existing empty directory', () => {
@@ -183,14 +201,15 @@ describe('recogniseVatCacheRoot', () => {
     expect(recogniseVatCacheRoot(root)).toEqual({ kind: 'recognised', by: 'default-location' });
   });
 
-  it.skipIf(process.platform === 'win32')('refuses a default location that is a symbolic link, tagged target or not', async () => {
+  it.skipIf(process.platform === 'win32')('refuses a default location that is a symbolic link, tagged target or not', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
     // A link at <tmpdir>/.vat-cache — planted by another user on a shared /tmp, or an old link to a
     // shared disk — must never lend its target the default location's untagged recognition.
     const target = safePath.join(scratch, 'someone-elses');
     await fs.mkdir(target);
     await fs.writeFile(safePath.join(target, 'work.txt'), 'keep');
     const root = await defaultRootUnder(safePath.join(scratch, 'tmp'));
-    await fs.symlink(target, root);
+    await createSymlinkAsync(cap, target, root, 'dir');
     expect(recogniseVatCacheRoot(root).kind).toBe('refused');
 
     markVatCacheRoot();

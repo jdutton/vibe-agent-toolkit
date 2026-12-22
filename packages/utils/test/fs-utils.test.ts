@@ -23,7 +23,8 @@ import { createSymlinkAsync, symlinkCapability } from '../src/io/fs/symlink.js';
 import { toForwardSlash } from '../src/path-core.js';
 import { PERMISSIONS_ENFORCED } from '../src/testing/platform-gates.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
-import { __resetWorkCountersForTest, readWorkCounters } from '../src/work-counters.js';
+import { __resetWorkCountersForTest } from '../src/work-counter-dump.js';
+import { readWorkCounters } from '../src/work-counters.js';
 
 
 /** A directory name no fixture plants, so listing it always fails. */
@@ -378,7 +379,7 @@ describe('fs-utils', () => {
       const cap = symlinkCapability() ?? skip();
 
       const dangling = safePath.join(tempDir, 'dangling-link');
-      await createSymlinkAsync(cap, safePath.join(tempDir, 'no-such-target.txt'), dangling);
+      await createSymlinkAsync(cap, safePath.join(tempDir, 'no-such-target.txt'), dangling, 'file');
       const cache = new FsLookupCache(tempDir);
 
       // The probe follows the link (its chain read), so a dangling one reads
@@ -536,7 +537,7 @@ describe('fs-utils', () => {
       const { cap, canonicalRealRoot, realRoot, linkRoot, outside } = await setupSymlinkedRoot(tempDir, skip);
       const escapeTarget = safePath.join(outside, 'data.md');
       await fs.writeFile(escapeTarget, '');
-      await createSymlinkAsync(cap, escapeTarget, safePath.join(realRoot, 'escape.md'));
+      await createSymlinkAsync(cap, escapeTarget, safePath.join(realRoot, 'escape.md'), 'file');
 
       const answer = (await new FsLookupCache(tempDir).realpath(safePath.join(linkRoot, 'escape.md'))).path;
 
@@ -788,7 +789,7 @@ describe('fs-utils', () => {
       const targetPath = safePath.join(tempDir, 'Target.txt');
       const linkPath = safePath.join(tempDir, 'Link.txt');
       await fs.writeFile(targetPath, '');
-      await createSymlinkAsync(cap, targetPath, linkPath);
+      await createSymlinkAsync(cap, targetPath, linkPath, 'file');
 
       const table = await fillRealpaths([linkPath], new FsLookupCache(tempDir));
 

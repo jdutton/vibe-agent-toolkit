@@ -33,8 +33,14 @@ function countersWithout(missing: WorkCounter, over: Partial<Record<WorkCounter,
 
 /** One process's dump. */
 function dump(role: WorkDump['role'], pid: number, over: Partial<Record<WorkCounter, number>> = {}): WorkDump {
-  return { pid, role, counters: counters(over) };
+  return { pid, role, counters: counters(over), ioIntent: {} };
 }
+
+/** One entry point's intent lists, as the utils seam records them. */
+const INTENT_ENTRY = {
+  unintended: { count: 2, paths: ['/elsewhere/a', '/elsewhere/b'] },
+  purposeMismatch: { count: 0, paths: [] },
+};
 
 describe('WorkDumpSchema', () => {
   it('accepts the body the real seam builds, for both roles', () => {
@@ -42,17 +48,29 @@ describe('WorkDumpSchema', () => {
     expect(WorkDumpSchema.safeParse(__readWorkCounterDumpForTest('wrapper')).success).toBe(true);
   });
 
-  it('accepts a dump missing a counter, which is what an older vat writes', () => {
+  it('accepts a dump missing a counter and its io intent, which is what an older vat writes', () => {
     expect(WorkDumpSchema.safeParse({ pid: 1, role: 'cli', counters: countersWithout('git.calls') }).success).toBe(true);
   });
 
+  it('accepts a dump carrying io intent lists per entry point', () => {
+    const value = { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: INTENT_ENTRY, 'outside.readFile': INTENT_ENTRY } };
+    expect(WorkDumpSchema.safeParse(value).success).toBe(true);
+  });
+
   it.each([
-    ['a counter this build does not know', { pid: 1, role: 'cli', counters: { ...counters(), 'store.rows.decoded.future': 1 } }],
-    ['a negative count', { pid: 1, role: 'cli', counters: counters({ 'git.calls': -1 }) }],
-    ['a fractional count', { pid: 1, role: 'cli', counters: counters({ 'git.calls': 1.5 }) }],
-    ['an unknown role', { pid: 1, role: 'supervised-child', counters: counters() }],
-    ['a version field', { pid: 1, role: 'cli', counters: counters(), version: 1 }],
-    ['a missing pid', { role: 'cli', counters: counters() }],
+    ['a counter this build does not know', { pid: 1, role: 'cli', counters: { ...counters(), 'store.rows.decoded.future': 1 }, ioIntent: {} }],
+    ['a negative count', { pid: 1, role: 'cli', counters: counters({ 'git.calls': -1 }), ioIntent: {} }],
+    ['a fractional count', { pid: 1, role: 'cli', counters: counters({ 'git.calls': 1.5 }), ioIntent: {} }],
+    ['an unknown role', { pid: 1, role: 'supervised-child', counters: counters(), ioIntent: {} }],
+    ['a version field', { pid: 1, role: 'cli', counters: counters(), ioIntent: {}, version: 1 }],
+    ['a missing pid', { role: 'cli', counters: counters(), ioIntent: {} }],
+    ['an intent entry with an unknown list', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, refused: { count: 0, paths: [] } } } }],
+    ['an intent entry missing a list', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { unintended: INTENT_ENTRY.unintended } } }],
+    ['an intent list with an unknown field', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: 1, paths: ['/a'], first: '/a' } } } }],
+    ['an intent count that is negative', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: -1, paths: [] } } } }],
+    ['an intent list of more than 20 paths', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: 21, paths: Array.from({ length: 21 }, (_, index) => `/p${String(index)}`) } } } }],
+    ['an intent list holding more paths than its count', { pid: 1, role: 'cli', counters: counters(), ioIntent: { readFileSync: { ...INTENT_ENTRY, unintended: { count: 1, paths: ['/a', '/b'] } } } }],
+    ['an empty entry-point name', { pid: 1, role: 'cli', counters: counters(), ioIntent: { '': INTENT_ENTRY } }],
   ])('refuses %s', (_label, value) => {
     expect(WorkDumpSchema.safeParse(value).success).toBe(false);
   });

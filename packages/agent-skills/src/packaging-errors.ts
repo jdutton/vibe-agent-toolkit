@@ -99,12 +99,14 @@ const CAPACITY_CLASSES: ReadonlySet<FsFaultClass> = new Set(['exhausted', 'busy'
  * name, or a package its own post-build checks failed), or a classified filesystem fault on the `source` side that is not a
  * capacity fault. A full disk or an exhausted descriptor table while reading the
  * source is the machine's, not the skill's: a refusal, never a finding. A
- * `destination` or `environment` fault is the run not finishing.
+ * `destination` or `environment` fault is the run not finishing. A fault reading
+ * the project config (origin `config`) is no skill content either: wherever the
+ * config is read, the table refuses it the same way.
  *
  * @param error - What a caller of `packageSkill` caught
  */
 export function isSkillPackagingInputError(error: unknown): boolean {
   if (isVatError(error, SKILL_PACKAGING_INPUT_INVALID_CODE) || isVatError(error, SKILL_NAME_NOT_A_SEGMENT_CODE)) return true;
   if (isVatError(error, SKILL_PACKAGE_CHECKS_FAILED_CODE)) return true;
-  return isFsFaultError(error) && error.side === 'source' && !CAPACITY_CLASSES.has(error.faultClass);
+  return isFsFaultError(error) && error.side === 'source' && error.origin !== 'config' && !CAPACITY_CLASSES.has(error.faultClass);
 }

@@ -28,8 +28,8 @@ import { openForReading, copyRegularFile } from '@vibe-agent-toolkit/utils/io';
  */
 async function proveReadable(path: string): Promise<void> {
   // Never blocks: a named pipe is refused (`EFTYPE`), not waited on for a writer.
-  const handle = await openForReading(path);
-  await handle.close();
+  const reader = await openForReading(path);
+  await reader.close();
 }
 
 /**

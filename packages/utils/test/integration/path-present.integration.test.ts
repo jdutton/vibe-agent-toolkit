@@ -49,7 +49,7 @@ describe('pathPresent', () => {
       return;
     }
     const link = safePath.join(scratch(), 'dangling');
-    createSymlink(cap, safePath.join(scratch(), 'no-target'), link);
+    createSymlink(cap, safePath.join(scratch(), 'no-target'), link, 'file');
     expect([pathPresent(link, 'entry', everywhere('destination'), 'confirmed'), pathPresent(link, { follow: scratch() }, everywhere('destination'), 'confirmed')]).toEqual([true, false]);
   });
 

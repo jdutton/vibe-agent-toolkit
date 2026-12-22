@@ -1,6 +1,6 @@
 /**
  * The work-counter contract: one closed name set, an `n` that must be a count,
- * a thread that may forbid counting, and a dump that carries every counter.
+ * a thread that may forbid counting, and a dump that carries every counter and the io intent lists.
  *
  * The dump's WRITE is `writeTimingDump`'s, tested in `timing-dump.test.ts`; what
  * is held here is the body it is handed, read without touching the disk.
@@ -17,12 +17,13 @@ import {
   __resetWorkCountersForTest,
   __throwOnForbiddenWorkCountForTest,
 } from '../src/testing.js';
+import { installWorkCounterDump } from '../src/work-counter-dump.js';
 import {
   countGitSpawn,
   countWork,
   forbidWorkCounting,
   forbiddenWorkCountPolicy,
-  installWorkCounterDump,
+  noteIntent,
   readGitSpawns,
   readWorkCounters,
   withWorkPhase,
@@ -68,7 +69,7 @@ describe('work counters', () => {
   });
 
   it('refuses a name outside the closed set', () => {
-    expect(() => countWork('not.a.counter' as Exclude<WorkCounter, 'git.calls'>, 1)).toThrow(RangeError);
+    expect(() => countWork('not.a.counter' as Parameters<typeof countWork>[0], 1)).toThrow(RangeError);
   });
 
   it('hands out a snapshot, never the live storage', () => {
@@ -122,6 +123,14 @@ describe('work counters', () => {
       role: 'cli',
       counters: { ...allZero(), 'store.reads.extent': 1 },
       phases: {},
+      ioIntent: {},
+    });
+  });
+
+  it('the dump carries the io intent lists', () => {
+    noteIntent('unintended', 'readFile', '/elsewhere/a');
+    expect(__readWorkCounterDumpForTest('cli').ioIntent).toStrictEqual({
+      readFile: { unintended: { count: 1, paths: ['/elsewhere/a'] }, purposeMismatch: { count: 0, paths: [] } },
     });
   });
 
@@ -222,9 +231,10 @@ describe('workCountsObserved', () => {
   it('is false in a process that installed no counts dump', async () => {
     vi.resetModules();
     const fresh = await import('../src/work-counters.js');
+    const freshDump = await import('../src/work-counter-dump.js');
     vi.stubEnv(WORK_COUNTERS_ENV, '');
     vi.stubEnv(GIT_SPAWNS_ENV, '');
-    fresh.installWorkCounterDump('cli');
+    freshDump.installWorkCounterDump('cli');
 
     expect(fresh.workCountsObserved(), 'no dump: the decode ledger costs nothing').toBe(false);
   });
@@ -240,11 +250,12 @@ describe('workCountsObserved', () => {
   it('is true once the counts dump is installed', async () => {
     vi.resetModules();
     const fresh = await import('../src/work-counters.js');
+    const freshDump = await import('../src/work-counter-dump.js');
     const freshTesting = await import('../src/testing.js');
     vi.stubEnv(GIT_SPAWNS_ENV, '');
     vi.stubEnv(WORK_COUNTERS_ENV, safePath.resolve(fileURLToPath(import.meta.url), '..'));
     try {
-      fresh.installWorkCounterDump('cli');
+      freshDump.installWorkCounterDump('cli');
       expect(fresh.workCountsObserved()).toBe(true);
     } finally {
       // Takes back the dump's exit write, so the suite writes no file.

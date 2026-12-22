@@ -393,7 +393,7 @@ describe('the seed suite\'s cleanup', () => {
 /** A `vat validate` process's dump whose resources phase counted `counts`, every other counter 0. */
 function validateDump(counts: Partial<Record<WorkCounter, number>>): WorkCounterDump {
   const phase = Object.fromEntries(WORK_COUNTER_NAMES.map((name) => [name, counts[name] ?? 0])) as Record<WorkCounter, number>;
-  return { pid: 1, role: 'cli', counters: phase, phases: { resources: phase } };
+  return { pid: 1, role: 'cli', counters: phase, phases: { resources: phase }, ioIntent: {} };
 }
 
 describe('the hydration tell', () => {

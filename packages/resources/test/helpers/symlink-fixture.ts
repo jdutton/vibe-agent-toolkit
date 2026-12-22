@@ -53,7 +53,7 @@ import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
-import { normalizedTmpdir, symlinkCapability, createSymlink, mkdirSyncReal, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { normalizedTmpdir, symlinkCapability, createSymlink, mkdirSyncReal, type SymlinkCapability, type SymlinkType } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Git's mode for a symlink in `git ls-files -s`. Its blob holds the TARGET
@@ -78,6 +78,8 @@ export interface SymlinkPlan {
   readonly path: string;
   /** The link's target text, spelled relative to the link's OWN directory. */
   readonly target: string;
+  /** The link's type on Windows: `'dir'` for a directory target, else `'file'` (a dangling link included). */
+  readonly type: SymlinkType;
 }
 
 /** What to plant in the fixture repo. */
@@ -166,7 +168,7 @@ function writeFixtureFile(root: string, file: string): void {
  */
 function plantLink(root: string, cap: SymlinkCapability, link: SymlinkPlan): void {
   mkdirSyncReal(safePath.join(root, link.path, '..'), { recursive: true });
-  createSymlink(cap, link.target, safePath.join(root, link.path));
+  createSymlink(cap, link.target, safePath.join(root, link.path), link.type);
 }
 
 /**
