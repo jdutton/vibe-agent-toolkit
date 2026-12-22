@@ -48,6 +48,7 @@ describe('purposeCallers: a literal passed as a purpose', () => {
     ['a function that takes a purpose third', "import { entryPresentIn } from '../fs/path-present.js'; entryPresentIn(dir, '.git', 'gitMetadata');"],
     ['a function whose parameter type is an alias', "import { probe } from './path-present.js'; probe('gitMetadata', dir);"],
     ['a function of the same file', "import type { IoPurpose as Why } from './purposes.js'; const walk = (at: string, why: Why) => at; walk(p, 'gitMetadata');"],
+    ['a parameter whose alias names a later alias', "import type { IoPurpose } from './purposes.js'; type A = B; type B = C; type C = IoPurpose; const walk = (at: string, why: A) => at; walk(p, 'gitMetadata');"],
   ])('counts %s', (_form, body) => {
     expect(statedIn(body)).toEqual(['gitMetadata']);
   });

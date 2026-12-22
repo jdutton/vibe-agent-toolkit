@@ -1,8 +1,10 @@
 import { chmodSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+import type * as AgentSkillsModule from '@vibe-agent-toolkit/agent-skills';
+import { walkLinkGraph } from '@vibe-agent-toolkit/agent-skills';
 import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
-import { CRAWL_PASS_INSIDE, CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, safePath } from '@vibe-agent-toolkit/utils';
+import { CRAWL_PASS_INSIDE, CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, FS_FAULT_CODE, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { findProjectRoot, resetProjectRootCaches, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -23,6 +25,12 @@ import {
 	NO_GIT_TRACKER,
 	type GitTrackerSource,
 } from '../../src/inventory/extract-skill.js';
+
+/** Every walk is the real one, watched: the side it gives a fault reaches no inventory row. */
+vi.mock('@vibe-agent-toolkit/agent-skills', async (importOriginal) => {
+	const real = await importOriginal<typeof AgentSkillsModule>();
+	return { ...real, walkLinkGraph: vi.fn(real.walkLinkGraph) };
+});
 
 const SKILL_FILENAME = 'SKILL.md';
 const REFERENCE_FILENAME = 'reference.md';
@@ -390,6 +398,27 @@ function linkedSkill(parent: string): { root: string; skillPath: string } {
 	resetProjectRootCaches();
 	return { root, skillPath: safePath.join(skillDir, SKILL_FILENAME) };
 }
+
+describe('a filesystem error out of the link walk', () => {
+	it("is one unreadable row on the skill, classified as the source's, and does not throw", async () => {
+		const root = findProjectRoot(FIXTURE_DIR) ?? FIXTURE_DIR;
+		const registry = new ResourceRegistry({ baseDir: root });
+		await registry.addResource(SKILL_MD);
+		vi.spyOn(registry, 'getResourceById').mockImplementation(() => {
+			throw Object.assign(new Error(`EACCES: permission denied, realpath '${root}'`), { code: 'EACCES', syscall: 'realpath', path: root });
+		});
+
+		const { linked, parseErrors } = await extractWith(SKILL_MD, registry, NO_GIT_TRACKER);
+
+		expect(linked).toEqual([]);
+		expect(parseErrors).toEqual([{
+			path: SKILL_MD,
+			message: `link walk failed: Could not walk the links of ${toForwardSlash(SKILL_MD)} (EACCES): ${toForwardSlash(root)}`,
+			unreadable: true,
+		}]);
+		expect(vi.mocked(walkLinkGraph).mock.results.at(-1)).toMatchObject({ type: 'throw', value: { code: FS_FAULT_CODE, side: 'source' } });
+	});
+});
 
 describe('a SKILL.md the registry crawl could not read', () => {
 	const suite = setupAsyncTempDirSuite('extract-skill-unread');

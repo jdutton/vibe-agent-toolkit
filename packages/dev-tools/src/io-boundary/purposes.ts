@@ -64,10 +64,12 @@ function purposeTypeNames(source: ts.SourceFile): ReadonlySet<string> {
   const renamed = importSpecifiers(source).filter(({ propertyName }) => propertyName?.text === PURPOSE_TYPE);
   const names = new Set([PURPOSE_TYPE, ...renamed.map(({ name }) => name.text)]);
   const aliases = source.statements.filter((statement) => ts.isTypeAliasDeclaration(statement));
-  // An alias may name a later one: each pass settles at least one more, so this many are enough.
-  for (let pass = 0; pass < aliases.length; pass += 1) {
+  // An alias may name a later one, so pass over them until a pass adds no name.
+  let known: number;
+  do {
+    known = names.size;
     for (const { name, type } of aliases) if (isPurposeType(type, names)) names.add(name.text);
-  }
+  } while (names.size > known);
   return names;
 }
 
