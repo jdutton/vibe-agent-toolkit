@@ -49,10 +49,18 @@ export function isAmbient(node: ts.Node): boolean {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword);
 }
 
-/** Whether `node` keeps the `var`s inside it: a function, a static block, a namespace body. */
-function holdsVars(node: ts.Node): boolean {
-  return ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isModuleBlock(node);
-}
+/** What keeps the `var`s inside it. Kinds, not `ts.is...` calls: every node of every source is asked. */
+const HOLDS_VARS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.FunctionExpression, ts.SyntaxKind.ArrowFunction,
+  ts.SyntaxKind.MethodDeclaration, ts.SyntaxKind.Constructor, ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.ClassStaticBlockDeclaration, ts.SyntaxKind.ModuleBlock,
+]);
+
+/** What opens a scope of its own. */
+const OPENS_SCOPE: ReadonlySet<ts.SyntaxKind> = new Set([
+  ...HOLDS_VARS, ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block, ts.SyntaxKind.CaseBlock, ts.SyntaxKind.ClassExpression,
+  ts.SyntaxKind.CatchClause, ts.SyntaxKind.ForStatement, ts.SyntaxKind.ForInStatement, ts.SyntaxKind.ForOfStatement,
+]);
 
 function declareList(scope: Scope, list: ts.VariableDeclarationList): void {
   const isConst = (list.flags & ts.NodeFlags.Const) !== 0;
@@ -62,7 +70,7 @@ function declareList(scope: Scope, list: ts.VariableDeclarationList): void {
 /** Declare every `var` under `node` in `scope`, wherever it is nested, short of another function. */
 function declareVars(scope: Scope, node: ts.Node): void {
   ts.forEachChild(node, (child) => {
-    if (holdsVars(child) || isAmbient(child)) return;
+    if (HOLDS_VARS.has(child.kind) || isAmbient(child)) return;
     if (ts.isVariableDeclarationList(child) && (child.flags & ts.NodeFlags.BlockScoped) === 0) declareList(scope, child);
     declareVars(scope, child);
   });
@@ -109,20 +117,18 @@ function statementsOf(node: ts.Node): readonly ts.Statement[] {
   return ts.isCaseBlock(node) ? node.clauses.flatMap((clause) => [...clause.statements]) : [];
 }
 
-/** Whether `node` opens a scope of its own. */
-function opensScope(node: ts.Node): boolean {
-  return (
-    ts.isSourceFile(node) || ts.isBlock(node) || ts.isCaseBlock(node) || holdsVars(node) || ts.isClassExpression(node) ||
-    ts.isCatchClause(node) || ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)
-  );
-}
+/** Each opened scope, by the node that opens it: several checks walk the same parsed source. */
+const opened = new WeakMap<ts.Node, Scope>();
 
-/** The scope `node`'s children are in: a new one inside `outer` when `node` opens one, else `outer`. */
+/** The scope `node`'s children are in: its own inside `outer` when `node` opens one, else `outer`. */
 export function scopeInside(node: ts.Node, outer: Scope | undefined): Scope {
-  if (outer !== undefined && !opensScope(node)) return outer;
+  if (outer !== undefined && !OPENS_SCOPE.has(node.kind)) return outer;
+  const known = opened.get(node);
+  if (known !== undefined) return known;
   const scope = new Scope(outer);
-  if (ts.isSourceFile(node) || holdsVars(node)) declareVars(scope, node);
+  if (ts.isSourceFile(node) || HOLDS_VARS.has(node.kind)) declareVars(scope, node);
   declareOwn(scope, node);
   declareStatements(scope, statementsOf(node));
+  opened.set(node, scope);
   return scope;
 }

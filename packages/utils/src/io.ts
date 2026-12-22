@@ -175,6 +175,7 @@ export {
 // so a following stat, a raw mkdir or a tree removal taken from here is judged at its call.
 export {
   chmod,
+  currentDirectory,
   existsSync,
   homeDirectory,
   lstat,

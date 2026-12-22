@@ -41,7 +41,7 @@ type ParseErrors = ClaudeSkillInventory['parseErrors'];
  * crawl, and a plugin of only commands/ and agents/ walks no links at all.
  *
  * The provider is invoked from INSIDE the link walk's try/catch, which is what
- * keeps both extractors' "never throws" contract intact: a crawl that fails
+ * keeps an unreadable path from ending either extractor: a crawl that meets one
  * (one unreadable markdown file under the root is enough) degrades that skill's
  * `files.linked` to empty and surfaces as a parseErrors entry, exactly as it did
  * when the crawl was unconditionally inline.
@@ -176,8 +176,8 @@ export interface ClaudeSkillInventoryOptions {
  * Build a SkillInventory for a single SKILL.md.
  *
  * Consumes existing link-graph and frontmatter machinery — does not
- * re-walk or re-parse. Failures inside those parsers are surfaced via
- * parseErrors[]; nothing here throws on bad input.
+ * re-walk or re-parse. Bad input, and a path that is absent, refused or of the
+ * wrong type, is a parseErrors[] row; any other fault (a failing device) throws.
  */
 export async function extractClaudeSkillInventory(
 	skillMdPath: string,
@@ -389,7 +389,7 @@ async function walkLinkedFiles(
 	} catch (e) {
 		// A row only for an unlistable directory or what the classifier allowlists.
 		if (!(e instanceof DirectoryListingRefusedError)) classifyParseFailure(e);
-		parseErrors.push({ path: absolute, message: `link walk failed: ${(e as Error).message}` });
+		parseErrors.push(recordedFailure(absolute, `link walk failed: ${(e as Error).message}`, e));
 	}
 	return linked;
 }

@@ -102,8 +102,9 @@ const hostPath = (names: string, specifier = '@vibe-agent-toolkit/utils/path'): 
 const state = (name: string, why: string): string => `module-level state \`${name}\` is ${why}`;
 const writes = (name: string): string => `writes into \`${name}\`, which outlives the subject`;
 const unlisted = (file: string): string => `${file}: joined the zone of ${SUBJECT} unlisted; review it, then add it to REDUCE_ZONES`;
+const position = (regex: string): string => `holds the regex ${regex} at module level, where its position outlasts a subject; pass the constant straight to replace, replaceAll, matchAll or split, or write the regex where it is used`;
 const MATH = 'uses Math other than as a plain `Math.<member>`, or uses Math.random';
-const LITERAL = 'a literal a subject could write into; make it `as const` or annotate it readonly';
+const LITERAL = 'a literal a subject could write into; make it `as const` or annotate it with a type that is readonly all the way down';
 const EMPTY = 'an empty collection, a memo in waiting';
 const DYNAMIC = 'loads a module with import(), which the closure cannot hold';
 const SPELLED = 'builds a member name from text, so the member cannot be read off the source';
@@ -149,6 +150,29 @@ describe('the reduce zones, over planted trees', () => {
       ["export { safePath } from '@vibe-agent-toolkit/utils/path';", hostPath('safePath')],
     ]);
 
+    it.each([
+      ["export { safePath } from './path.js';", 'safePath'],
+      ["export { safePath as joiner } from './path.js';", 'joiner'],
+      ["export * from './path.js';", 'safePath'],
+      ["export * as paths from './path.js';", 'paths'],
+      ['export { safePath };', 'safePath'],
+      ['export const joiner = safePath;', 'joiner'],
+      ['export const { join } = safePath;', 'join'],
+      ['export const join = safePath.join;', 'join'],
+      ["export { join } from 'node:path';", 'join'],
+      ["import path from 'node:path';\nexport const { resolve } = path;", 'resolve'],
+    ])('Z11 refuses one that another utils module passes on: %s', (line, name) => {
+      const files = { [TEXT]: `${CLEAN[TEXT] ?? ''}${line}\n` };
+      const text = '@vibe-agent-toolkit/utils/text';
+      expectFindings(planted({ ...files, [HELPER]: `import { ${name} as taken } from '${text}';\n${CLEAN[HELPER] ?? ''}` }), [`${HELPER}: ${hostPath(name, text)}`]);
+      expect(zoneFindings(planted({ ...files, [HELPER]: `import * as all from '${text}';\n${CLEAN[HELPER] ?? ''}` }))).toEqual([expect.stringContaining(`${HELPER}: takes `)]);
+    });
+
+    it('Z11 leaves the host-free names of a module that passes others on', () => {
+      const text = "export * from './path.js';\nexport const own = (a) => safePath.join(a);\n";
+      expectFindings(planted({ [TEXT]: `${CLEAN[TEXT] ?? ''}${text}`, [HELPER]: `import { compareCodeUnits as c, own, toForwardSlashAnyPlatform as t } from '@vibe-agent-toolkit/utils/text';\n${CLEAN[HELPER] ?? ''}` }), []);
+    });
+
     it('Z4 names an io module reached from inside utils, and does not follow it', () => {
       const io = 'packages/utils/src/io/env.ts';
       expectFindings(planted({ [TEXT]: `import { readEnv } from './io/env.js';\n${CLEAN[TEXT] ?? ''}`, [io]: "import { env } from 'node:process';" }), [
@@ -179,7 +203,16 @@ describe('the reduce zones, over planted trees', () => {
       ['const memo = new Map();', state('memo', 'a `new Map` held at module level')],
       ['const memo: Memo = new WeakMap();', state('memo', 'a `new WeakMap` held at module level')],
       ['const memo: Readonly<Map<string, string>> = new Map();', state('memo', 'a `new Map` held at module level')],
-      ["const memo: ReadonlyMap<string, Set<string>> = new Map([['a', new Set()]]);", state('memo', 'a `new Map` held at module level')],
+      ["const memo: ReadonlyMap<string, Set<string>> = new Map([['a', new Set()]]);", state('memo', 'a `new Set` held at module level')],
+      ["interface Row { hits: string[] }\nconst memo: ReadonlyMap<string, Row> = new Map([['a', { hits: [] }]]);\nexport const f = () => { const row = memo.get('a'); row?.hits.push('b'); };", state('memo', LITERAL)],
+      ['const memo: readonly { n: number }[] = [{ n: 0 }];\nexport const f = () => { for (const each of memo) each.n++; };', state('memo', LITERAL)],
+      ['type Row = { readonly a: Inner };\ninterface Inner { b: string }\nconst memo: readonly Row[] = [{ a: { b: "c" } }];', state('memo', LITERAL)],
+      ["import type { Gone } from './not-written.js';\nconst memo: ReadonlySet<Gone> = new Set([{ n: 0 }]);", state('memo', LITERAL)],
+      ["const memo: Readonly<Record<string, string[]>> = { a: ['b'] };", state('memo', LITERAL)],
+      ['const memo: ReadonlySet<Row> = new Set(rows());\nfunction rows() { return []; }', state('memo', 'the result of `rows()`, which can hold a memo')],
+      ['const memo = Object.freeze([1].map((n) => ({ n })));', state('memo', LITERAL)],
+      ['const memo = [[1].map((n) => n)] as const;', state('memo', 'the result of `[1].map()`, which can hold a memo')],
+      ['const SQL = compareCodeUnits`a`;', state('SQL', 'the result of `compareCodeUnits()`, which can hold a memo')],
       ['let seen = 0;', state('seen', 'a reassignable `let` or `var`')],
       ['var seen = 0;', state('seen', 'a reassignable `let` or `var`')],
       ['let held: TsStandIns | undefined;', state('held', 'a reassignable `let` or `var` (a TsStandIns held across subjects)')],
@@ -206,8 +239,49 @@ describe('the reduce zones, over planted trees', () => {
       ['export const f = (v) => { Array.memo = v; };', writes('Array')],
       ['export const f = (v) => { compareCodeUnits.memo = v; };', writes('compareCodeUnits')],
       ['const T: ReadonlySet<string> = new Set();\nexport const f = () => T as Set<string>;', 'asserts the module-level `T` to a type that is not readonly'],
-      ['const RE = /a/g;\nexport const f = (t) => RE.test(t);', 'calls `RE.test` on a module-level regex with `g` or `y`, which keeps its position between subjects'],
+      ['const T: readonly { readonly n: number }[] = [{ n: 0 }];\nexport const f = () => T as readonly { n: number }[];', 'asserts the module-level `T` to a type that is not readonly'],
     ]);
+
+    eachLine('a regex that keeps its position between subjects', [
+      ['const RE = /a/g;\nexport const f = (t) => RE.test(t);', position('/a/g')],
+      ["const RE = /a/y;\nexport const f = (t) => RE['test'](t);", position('/a/y')],
+      ['const RES = { js: /a/g } as const;\nexport const f = (t) => RES.js.test(t);', position('/a/g')],
+      ['const RES = [/a/g] as const;\nexport const f = (t) => RES.some((re) => re.test(t));', position('/a/g')],
+      ['const RE = /a/g;\nexport const f = (t) => { const re = RE; return re.test(t); };', position('/a/g')],
+      ['const RE = /a/g;\nexport const f = (t) => t.replace(RE, "").search(RE);', position('/a/g')],
+      ['export const RE = /a/g;', position('/a/g')],
+      ['const RE = /a/g;\nexport { RE };', position('/a/g')],
+      ['const RE = /a/y;\nexport const f = (t) => t.match(RE);', position('/a/y')],
+      ['const RE = /a/y;\nexport const f = (t) => t.replace(RE, "");', position('/a/y')],
+      ['class Held { static readonly re = /a/g; }', position('/a/g')],
+    ]);
+
+    it('a regex is free where nothing can keep its position', () => {
+      const uses = "const G = /a/g;\nconst Y = /b/y;\nconst PLAIN = /c/;\nconst PARTS: readonly string[] = 'a b'.split(/ /g);\nexport const f = (t) => [t.replace(G, ''), t.replaceAll(G, ''), t.matchAll(G), t.split((G)), t.split(Y), PLAIN.test(t), /d/g.test(t), PARTS];\n";
+      expectFindings(planted({ [DEEP]: `${uses}${CLEAN[DEEP] ?? ''}` }), []);
+    });
+
+    it('a constant whose type is readonly all the way down is no state, however it is made', () => {
+      const schemas = 'packages/resources/src/schemas/plant.ts';
+      const lines = [
+        "import type { Kind } from '../schemas/plant.js';",
+        "import type { Named } from './plant-other.js';",
+        "interface Row extends Named { readonly kind: Kind; readonly tags: readonly string[]; readonly next?: Row }",
+        "const ROWS: readonly Row[] = ['a'].flatMap((name) => rowsOf(name));",
+        'const BY_NAME: ReadonlyMap<string, Row | null> = new Map(ROWS.map((row) => [row.name, row]));',
+        "const GROUPS: Readonly<Record<string, readonly [key: keyof Row, at?: number]>> = { a: ['kind'] };",
+        "const JOINED: string = ['a'].join('|');",
+        "const DECODERS: ReadonlyMap<string, InstanceType<typeof TextDecoder>> = new Map([['a', new TextDecoder()]]);",
+        'const RAW = String.raw`a`;',
+        'export const rowsOf = (name) => [{ name, kind: RAW, tags: [GROUPS, JOINED, DECODERS, BY_NAME] }];',
+        '',
+      ];
+      expectFindings(planted({
+        [schemas]: "import { z } from 'zod';\nexport const KindSchema = z.enum(['x']).describe('A kind');\nexport type Kind = z.infer<typeof KindSchema>;\n",
+        [OTHER]: 'export interface Named { readonly name: string }\n',
+        [DEEP]: `${lines.join('\n')}${CLEAN[DEEP] ?? ''}`,
+      }), []);
+    });
 
     it('a local of the same name as a constant is not the constant', () => {
       expectFindings(planted({ [DEEP]: `const T = [1] as const;\nexport const f = () => { const T = []; T.push(1); return T; };\nexport const g = () => T;\n${CLEAN[DEEP] ?? ''}` }), []);
@@ -239,6 +313,7 @@ describe('the reduce zones, over planted trees', () => {
       ['export const f = (process) => process;\nexport const g = () => process.cwd();', impure('process')],
       ["import type { env } from './plant-helper.js';\nexport const f = () => env;", impure('env')],
       ['export { performance };', impure('performance')],
+      ['export const f = (decoder, bytes) => decoder.decode(bytes, { stream: true });', "names the option 'stream', with which a shared TextDecoder keeps bytes between subjects"],
     ]);
     eachLine('Z7 a locale-dependent member, however it is spelled', [
       ['export const f = (names) => names.sort((a, b) => a.localeCompare(b));', locale('localeCompare')],

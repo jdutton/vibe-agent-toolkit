@@ -34,7 +34,7 @@ export interface IoSet {
   readonly builtins: ModuleColumns;
   /** npm packages, by package name. */
   readonly packages: ModuleColumns;
-  /** Globals that do I/O. Every other global is pure. */
+  /** Globals that do I/O. Nothing closes this list: a global that is not in it reads as pure, so a new one goes here by hand. */
   readonly globals: readonly string[];
 }
 
@@ -56,7 +56,7 @@ export const IO_SET: IoSet = {
       // The global `process` and `node:process` are the same object, so they share this row.
       process: {
         pure: [
-          'exit', 'exitCode', 'stdout', 'stderr', 'stdin', 'argv', 'platform', 'arch', 'pid', 'ppid', 'getuid', 'execPath',
+          'exit', 'exitCode', 'stdout', 'stderr', 'argv', 'platform', 'arch', 'pid', 'ppid', 'getuid', 'execPath',
           'execArgv', 'version', 'versions', 'on', 'off', 'once', 'emitWarning', 'nextTick', 'hrtime', 'uptime', 'cpuUsage',
           'memoryUsage', 'constrainedMemory',
         ],
@@ -86,8 +86,12 @@ export const IO_SET: IoSet = {
       },
     },
   },
-  globals: ['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource', 'localStorage'],
+  // `Bun` is the whole of that runtime's own API, files and processes among it.
+  globals: ['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource', 'localStorage', 'BroadcastChannel', 'Bun'],
 };
+
+/** The `load` use that reaching `utils`' test support is: raw I/O that no run may make. */
+export const TEST_SUPPORT_LOAD = "utils' test support";
 
 /** What the I/O set says about one module: its table, its name there, and its column. */
 export interface ClassifiedModule {

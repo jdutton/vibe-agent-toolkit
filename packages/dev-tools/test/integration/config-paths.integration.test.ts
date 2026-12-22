@@ -13,7 +13,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import rootVitestConfig from '../../../../vitest.config.js';
 import { PROJECT_ROOT } from '../../src/common.js';
-import { type ConfigPath, configPathFindings, type EslintBlock, eslintConfigPaths, vitestConfigPaths } from '../../src/io-boundary/config-paths.js';
+import { type ConfigPath, configPathFindings, type EslintBlock, eslintConfigPaths, fixedPath, vitestConfigPaths } from '../../src/io-boundary/config-paths.js';
 import { importRootEslintConfig } from '../eslint-clean-files.js';
 
 describe('the paths the root configs name', () => {
@@ -34,10 +34,9 @@ describe('the paths the root configs name', () => {
     expect(configPathFindings(vitestConfigPaths(rootVitestConfig), exists)).toEqual([]);
   });
 
-  it('include every file a sole-recording-handle block guards, each named exactly', () => {
+  it('name each file a sole-recording-handle block guards exactly, so the check above holds the whole path', () => {
     const guarded = blocks.filter((block) => block.rules !== undefined && 'local/sole-recording-handle' in block.rules).flatMap((block) => block.files ?? []);
     expect(guarded.length).toBeGreaterThanOrEqual(2);
-    const checked = new Set(eslintPaths.map(({ pattern }) => pattern));
-    expect(guarded.filter((file) => typeof file !== 'string' || file.includes('*') || !checked.has(file))).toEqual([]);
+    expect(guarded.filter((file) => typeof file !== 'string' || fixedPath(file) !== file)).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 /**
- * `io-shape`: a purpose handed to `outside.*` (or to the io network `fetch`) and a module name handed
- * to a loader are string literals, so a search of the source finds every one.
+ * `io-shape`: a purpose handed to `outside.*` and a module name handed to a loader are string
+ * literals, so a search of the source finds every one.
  */
 
 import { describe, it } from 'vitest';
@@ -10,7 +10,6 @@ import { type CaseError, expectRulePasses, type InvalidCase, RULE_TESTER_CASES, 
 const UTILS_IO = "'@vibe-agent-toolkit/utils/io'";
 const IMPORT_OUTSIDE = `import { outside } from ${UTILS_IO};`;
 const PRODUCT_FILE = 'packages/x/src/lib/run.ts';
-const NET = "'../io/net/primitives.js'";
 
 const purpose = (call: string): CaseError => ({ messageId: 'purposeNotLiteral', data: { call } });
 const value = (call: string): CaseError => ({ messageId: 'purposeCallAsValue', data: { call } });
@@ -29,16 +28,11 @@ const PURPOSES: RuleCases = {
     valid(`${IMPORT_OUTSIDE} const { statSync } = outside; statSync('vatState', p);`),
     valid(`${IMPORT_OUTSIDE} type Stat = typeof outside.statSync;`),
     valid(`${IMPORT_OUTSIDE} const { statSync } = outside; type Stat = typeof statSync;`),
-    valid(`import { fetch } from ${UTILS_IO}; await fetch('webContent', url);`),
-    valid(`import { fetch } from ${NET}; await fetch('webContent', url);`),
     // The ordinary operations of the same modules take no purpose.
     valid(`import { statSync } from ${UTILS_IO}; statSync(p);`),
     valid(`import * as io from ${UTILS_IO}; io.statSync(p); const read = io.readFileSync;`),
     valid("import * as fs from 'node:fs'; fs.statSync(p); const read = fs.readFileSync;"),
-    // The global fetch, and names that only look like the io ones.
-    valid('await fetch(url);'),
-    valid("import { fetch } from 'undici'; await fetch(url);"),
-    valid("import { fetch } from '../http/primitives.js'; await fetch(url);"),
+    // Names that only look like the io ones.
     valid('const outside = { statSync() {} }; outside.statSync(p);'),
     valid("import { outside } from './elsewhere.js'; outside.statSync(why, p);"),
   ],
@@ -60,13 +54,9 @@ const PURPOSES: RuleCases = {
     invalid(`(await import(${UTILS_IO})).outside.stat(purpose, p);`, purpose('outside.stat')),
     invalid("import { outside } from '../io/fs/primitives.js'; outside.stat(purpose, p);", purpose('outside.stat')),
     invalid(`${IMPORT_OUTSIDE} const { stat: look } = outside; look(purpose, p);`, purpose('outside.stat')),
-    invalid(`import { fetch } from ${UTILS_IO}; await fetch(purpose, url);`, purpose('fetch')),
-    invalid(`import { fetch as get } from ${NET}; await get(purpose, url);`, purpose('fetch')),
-    invalid(`import * as net from ${NET}; await net.fetch(purpose, url);`, purpose('fetch')),
     // Handed on, the call that states the purpose is somewhere this file does not show.
     invalid(`${IMPORT_OUTSIDE} const look = outside.stat;`, value('outside.stat')),
     invalid(`${IMPORT_OUTSIDE} run(outside.stat);`, value('outside.stat')),
-    invalid(`import { fetch } from ${UTILS_IO}; run({ fetch });`, value('fetch')),
   ],
 };
 

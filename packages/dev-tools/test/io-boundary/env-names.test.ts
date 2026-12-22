@@ -89,6 +89,30 @@ describe('a name VAT uses is in ENV_NAMES', () => {
     ]);
   });
 
+  const unlisted = `${FILE}:1: names 'VAT_NEW', which ENV_NAMES does not list; add it to ${ENV}`;
+
+  it.each([
+    ['a parameter named env', "const f = (env) => env['VAT_NEW'];"],
+    ['a member', 'const f = (env) => env?.VAT_NEW;'],
+    ['a value whose name ends in Env', "const f = (childEnv) => { childEnv['VAT_NEW'] = '1'; };"],
+    ['a property named env', "const f = (options) => options.env['VAT_NEW'];"],
+    ['a value typed as an environment', "function f(source: NodeJS.ProcessEnv) { return source['VAT_NEW']; }"],
+    ['a name in a const', "const NAME = 'VAT_NEW'; const f = (env) => env[NAME];"],
+    ['a destructuring', 'function f(env) { const { VAT_NEW: value } = env; }'],
+  ])('red: a name read off a copied environment, by %s', (_form, body) => {
+    expect(findingsFor(`${used} ${body}`)).toEqual([unlisted]);
+  });
+
+  it.each([
+    ['a listed name', "const f = (env) => env['VAT_CACHE'];"],
+    ['a constant', "import { CACHE_ENV } from './env.js'; const f = (env) => env[CACHE_ENV];"],
+    ['a member no variable is called', `${used} const f = (env) => env.length;`],
+    ['a name the operator chose', `${used} const f = (env, name) => env[name];`],
+    ['a value that is no environment', `${used} const f = (table) => table['VAT_NEW'];`],
+  ])('accepts %s read off a value', (_form, body) => {
+    expect(findingsFor(body)).toEqual([]);
+  });
+
   it('red: a constant of env.ts that ENV_NAMES leaves out', () => {
     expect(findingsFor(used, `${REGISTRY} export const NEW_ENV = 'VAT_NEW';`)).toEqual([`${ENV}: NEW_ENV holds 'VAT_NEW', which ENV_NAMES does not list; add it`]);
   });

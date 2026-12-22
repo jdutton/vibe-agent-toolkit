@@ -11,6 +11,8 @@ import ts from 'typescript';
 
 import { sourceOf } from '../typescript-ast.js';
 
+import { closedBy, type TypeScope } from './readonly-types.js';
+
 /**
  * The globals a zone may name. An allowlist: a global nobody thought about is refused, and the
  * first real need adds a reviewed name. `RegExp` is off it because its statics (`RegExp.$1`) keep
@@ -35,12 +37,8 @@ const MUTATORS: ReadonlySet<string> = new Set(['set', 'add', 'delete', 'clear', 
 const OBJECT_WRITERS: ReadonlySet<string> = new Set(['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
 /** Calls whose result is a primitive, so it holds nothing. */
 const PRIMITIVE_CALLS: ReadonlySet<string> = new Set(['JSON.stringify', 'String.fromCodePoint', 'String.raw', 'Symbol', 'Symbol.for']);
-/** Array methods whose fresh result `Object.freeze` closes. */
-const FRESH_ARRAY_METHODS: ReadonlySet<string> = new Set(['map', 'flatMap', 'filter', 'concat', 'slice', 'toSorted']);
-
-/** Type names whose value can be written into. */
-const WRITABLE_TYPES: ReadonlySet<string> = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
-const READONLY_COLLECTIONS: ReadonlySet<string> = new Set(['ReadonlyArray', 'ReadonlyMap', 'ReadonlySet']);
+/** The methods a regex with `g` leaves no position for: each starts at 0, or works on a copy. */
+const POSITION_FREE: ReadonlySet<string> = new Set(['replace', 'replaceAll', 'matchAll', 'split']);
 
 /** One identifier read as a value, and what it is bound to in its own file. */
 interface Reference {
@@ -56,6 +54,8 @@ export interface ModuleModel {
   readonly nodes: readonly ts.Node[];
   readonly references: readonly Reference[];
   readonly bindingOf: (node: ts.Identifier) => ts.Symbol | undefined;
+  /** Where the module's type names are looked up. */
+  readonly types: TypeScope;
 }
 
 /** `node` without parentheses, assertions, `satisfies` and `!`. */
@@ -130,8 +130,13 @@ function checkerOf(source: ts.SourceFile): ts.TypeChecker {
   return ts.createProgram([source.fileName], options, host).getTypeChecker();
 }
 
-/** @returns `body` with every value reference bound to its declaration in the file, or to none */
-export function moduleModel(file: string, body: string): ModuleModel {
+/**
+ * @param file - The module's path, whose extension picks the language
+ * @param body - Its text
+ * @param imported - The file behind each specifier, for the types it imports
+ * @returns `body` with every value reference bound to its declaration in the file, or to none
+ */
+export function moduleModel(file: string, body: string, imported: TypeScope['imported']): ModuleModel {
   const source = sourceOf(body, file);
   const checker = checkerOf(source);
   const bindingOf = (node: ts.Identifier): ts.Symbol | undefined => {
@@ -142,7 +147,7 @@ export function moduleModel(file: string, body: string): ModuleModel {
   };
   const nodes = runtimeNodes(source);
   const references = nodes.filter((node) => ts.isIdentifier(node)).filter((node) => !isNameOnly(node)).map((node) => ({ node, symbol: bindingOf(node) }));
-  return { source, nodes, references, bindingOf };
+  return { source, nodes, references, bindingOf, types: { source, imported } };
 }
 
 /** Whether a reference to `Math` is a plain `Math.<member>` other than `random`. */
@@ -153,6 +158,7 @@ function isPureMath(node: ts.Identifier): boolean {
 /** Why a member named `name` is refused, or undefined. */
 function memberFinding(name: string): string | undefined {
   if (LOCALE_MEMBER.test(name)) return `names the locale-dependent member '${name}': two machines would store different answers for one key`;
+  if (name === 'stream') return "names the option 'stream', with which a shared TextDecoder keeps bytes between subjects";
   return REACHING_MEMBERS.has(name) ? `names the member '${name}', which reaches code, host paths or a shared built-in` : undefined;
 }
 
@@ -198,82 +204,91 @@ export function impuritiesIn({ nodes, references }: ModuleModel): string[] {
   return found;
 }
 
-/** Whether a type names something its holder can write into. */
-function namesWritable(node: ts.Node): boolean {
-  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && WRITABLE_TYPES.has(node.typeName.text)) return true;
-  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return ts.forEachChild(node.type, (child) => namesWritable(child)) ?? false;
-  if (ts.isArrayTypeNode(node) || ts.isTupleTypeNode(node)) return true;
-  return ts.forEachChild(node, (child) => namesWritable(child) || undefined) ?? false;
-}
-
-/** What an annotation closes: a readonly collection all of it, `Readonly<...>` the outer object only. */
-function closedBy(type: ts.TypeNode | undefined): 'collection' | 'object' | undefined {
-  if (type === undefined || namesWritable(type)) return undefined;
-  if (ts.isTypeOperatorNode(type)) return type.operator === ts.SyntaxKind.ReadonlyKeyword ? 'collection' : undefined;
-  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return undefined;
-  if (READONLY_COLLECTIONS.has(type.typeName.text)) return 'collection';
-  return type.typeName.text === 'Readonly' ? 'object' : undefined;
-}
-
 /** Whether `node` is written `... as const`, under any `satisfies` or parentheses. */
 function isConstAsserted(node: ts.Node): boolean {
   if (ts.isAsExpression(node) && ts.isConstTypeReference(node.type)) return true;
   return (ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node)) && isConstAsserted(node.expression);
 }
 
-/** How much of a value its declaration closes to writes: all of it, the outer object only, or none. */
+/** How much of a value its declaration closes to writes: every literal in it, the outer object only, or none. */
 type Closed = 'deep' | 'shallow' | 'open';
 
-/** Why a module-level call's result can hold state, or undefined. */
-function callState(call: ts.CallExpression, closed: Closed, source: ts.SourceFile): string | undefined {
-  const callee = call.expression.getText(source);
-  if (PRIMITIVE_CALLS.has(callee)) return undefined;
-  const [argument] = call.arguments;
-  if (callee === 'Object.freeze' && argument !== undefined) return heldState(argument, closed === 'deep' ? 'deep' : 'shallow', source);
-  if (closed !== 'open' && ts.isPropertyAccessExpression(call.expression) && FRESH_ARRAY_METHODS.has(call.expression.name.text)) return undefined;
-  const named = ts.isPropertyAccessExpression(call.expression) || ts.isIdentifier(call.expression);
-  return `the result of \`${named ? callee : 'a function'}()\`, which can hold a memo`;
+/** Whether a call is `<list>.map(<arrow with an expression body>)`: a fresh array of what the arrow makes. */
+function mappedElement(call: ts.CallExpression): ts.Node | undefined {
+  const [made] = call.arguments;
+  if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'map') return undefined;
+  return made !== undefined && ts.isArrowFunction(made) && !ts.isBlock(made.body) ? made.body : undefined;
+}
+
+/** Why the result of a module-level call or tagged template can hold state, or undefined. */
+function callState(call: ts.CallExpression | ts.TaggedTemplateExpression, closed: Closed, types: TypeScope): string | undefined {
+  const callee = ts.isCallExpression(call) ? call.expression : call.tag;
+  const name = callee.getText(types.source);
+  if (PRIMITIVE_CALLS.has(name)) return undefined;
+  if (ts.isCallExpression(call)) {
+    const [argument] = call.arguments;
+    if (name === 'Object.freeze' && argument !== undefined) return heldState(argument, 'shallow', types);
+    const element = closed === 'shallow' ? mappedElement(call) : undefined;
+    if (element !== undefined) return heldState(element, 'open', types);
+  }
+  const named = ts.isPropertyAccessExpression(callee) || ts.isIdentifier(callee);
+  return `the result of \`${named ? name : 'a function'}()\`, which can hold a memo`;
 }
 
 /** Why a value made while the module loads is state a subject could leave behind, or undefined. */
-function heldState(expression: ts.Node, given: Closed, source: ts.SourceFile): string | undefined {
+function heldState(expression: ts.Node, given: Closed, types: TypeScope): string | undefined {
   const closed = isConstAsserted(expression) ? 'deep' : given;
   const node = bare(expression);
   if (ts.isFunctionLike(node)) return undefined;
-  if (ts.isNewExpression(node)) return `a \`new ${node.expression.getText(source)}\` held at module level`;
-  if (ts.isCallExpression(node)) return callState(node, closed, source);
-  if (ts.isClassLike(node)) return classState(node, source)[0];
+  if (ts.isNewExpression(node)) return `a \`new ${node.expression.getText(types.source)}\` held at module level`;
+  if (ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node)) return callState(node, closed, types);
+  if (ts.isClassLike(node)) return classState(node, types)[0];
   if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) {
     const held = ts.isArrayLiteralExpression(node) ? node.elements : node.properties;
     if (closed === 'open' && held.length === 0) return 'an empty collection, a memo in waiting';
-    if (closed === 'open') return 'a literal a subject could write into; make it `as const` or annotate it readonly';
-    return ts.forEachChild(node, (child) => heldState(child, closed === 'deep' ? 'deep' : 'open', source));
+    if (closed === 'open') return 'a literal a subject could write into; make it `as const` or annotate it with a type that is readonly all the way down';
+    return ts.forEachChild(node, (child) => heldState(child, closed === 'deep' ? 'deep' : 'open', types));
   }
-  return ts.forEachChild(node, (child) => heldState(child, closed, source));
+  return ts.forEachChild(node, (child) => heldState(child, closed, types));
 }
 
 /** Each static of a class that can hold state. */
-function classState(node: ts.ClassLikeDeclaration, source: ts.SourceFile): string[] {
+function classState(node: ts.ClassLikeDeclaration, types: TypeScope): string[] {
+  const { source } = types;
   return node.members.flatMap((member): string[] => {
     if (ts.isClassStaticBlockDeclaration(member)) return ['a class static block, which runs when the module loads'];
     if (!ts.isPropertyDeclaration(member) || !hasModifier(member, ts.SyntaxKind.StaticKeyword) || hasModifier(member, ts.SyntaxKind.DeclareKeyword)) return [];
     const name = member.name.getText(source);
     if (!hasModifier(member, ts.SyntaxKind.ReadonlyKeyword)) return [`a static \`${name}\` that is not readonly`];
-    const why = member.initializer === undefined ? undefined : initializerState(member.type, member.initializer, source);
+    const why = member.initializer === undefined ? undefined : initializerState(member.type, member.initializer, types);
     return why === undefined ? [] : [`a static \`${name}\`: ${why}`];
   });
 }
 
-function initializerState(type: ts.TypeNode | undefined, initializer: ts.Node, source: ts.SourceFile): string | undefined {
-  const closed = closedBy(type);
-  if (closed === 'collection') return undefined;
-  return heldState(initializer, closed === 'object' ? 'shallow' : 'open', source);
+/** Why what a `new Map(...)` or `new Set(...)` was filled with is state, when its own type is readonly. */
+function contentState(filled: ts.NewExpression, types: TypeScope): string | undefined {
+  const [content] = filled.arguments ?? [];
+  if (content === undefined) return undefined;
+  const list = bare(content);
+  if (isConstAsserted(content) || !ts.isArrayLiteralExpression(list)) return heldState(content, 'open', types);
+  // A map takes each pair apart, so a pair is as closed as the map.
+  const pairs = filled.expression.getText(types.source) === 'Map';
+  return ts.forEachChild(list, (each) => heldState(each, pairs ? 'shallow' : 'open', types));
 }
 
-function variableState(statement: ts.VariableStatement, source: ts.SourceFile): string[] {
+function initializerState(type: ts.TypeNode | undefined, initializer: ts.Node, types: TypeScope): string | undefined {
+  const closed = closedBy(type, types);
+  if (closed === 'deep') return undefined;
+  const node = bare(initializer);
+  if (closed === 'collection' && ts.isNewExpression(node) && /^(?:Map|Set)$/.test(node.expression.getText(types.source))) return contentState(node, types);
+  return heldState(initializer, closed === undefined ? 'open' : 'shallow', types);
+}
+
+function variableState(statement: ts.VariableStatement, types: TypeScope): string[] {
+  const { source } = types;
   const reassignable = (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const;
   return statement.declarationList.declarations.flatMap((declaration): string[] => {
-    const why = reassignable ? 'a reassignable `let` or `var`' : declaration.initializer && initializerState(declaration.type, declaration.initializer, source);
+    const why = reassignable ? 'a reassignable `let` or `var`' : declaration.initializer && initializerState(declaration.type, declaration.initializer, types);
     if (why === undefined) return [];
     const holdsStandIns = /\bTsStandIns\b/.test(declaration.getText(source));
     return [`module-level state \`${declaration.name.getText(source)}\` is ${why}${holdsStandIns ? ' (a TsStandIns held across subjects)' : ''}`];
@@ -285,12 +300,12 @@ function onlyDeclares(statement: ts.Statement): boolean {
   return ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isFunctionDeclaration(statement) || ts.isEnumDeclaration(statement);
 }
 
-function statementState(statement: ts.Statement, source: ts.SourceFile): string[] {
+function statementState(statement: ts.Statement, types: TypeScope): string[] {
   if (isErased(statement) || onlyDeclares(statement)) return [];
-  if (ts.isVariableStatement(statement)) return variableState(statement, source);
-  if (ts.isClassDeclaration(statement)) return classState(statement, source).map((why) => `module-level state: class ${statement.name?.text ?? 'default'} has ${why}`);
+  if (ts.isVariableStatement(statement)) return variableState(statement, types);
+  if (ts.isClassDeclaration(statement)) return classState(statement, types).map((why) => `module-level state: class ${statement.name?.text ?? 'default'} has ${why}`);
   if (!ts.isExportAssignment(statement)) return ['runs a statement when the module loads; a zone module only declares'];
-  const why = heldState(statement.expression, 'open', source);
+  const why = heldState(statement.expression, 'open', types);
   return why === undefined ? [] : [`module-level state: the default export is ${why}`];
 }
 
@@ -368,35 +383,48 @@ function writeFinding(target: ts.Node, model: ModuleModel): string | undefined {
   return `writes into \`${found.root.text}\`, which outlives the subject`;
 }
 
-/** Whether a regex literal has the `g` or `y` flag. */
-function keepsPosition(regex: ts.RegularExpressionLiteral): boolean {
-  return /[gy]/.test(regex.text.slice(regex.text.lastIndexOf('/')));
+/** Whether `node` runs once, when the module loads: no function or per-instance property around it. */
+function runsAtLoad(node: ts.Node): boolean {
+  if (ts.isSourceFile(node)) return true;
+  if (ts.isFunctionLike(node) || (ts.isPropertyDeclaration(node) && !hasModifier(node, ts.SyntaxKind.StaticKeyword))) return false;
+  return runsAtLoad(node.parent);
 }
 
-/** A regex constant with `g` or `y` keeps `lastIndex` between calls of `test` and `exec`. */
+/** Whether a regex expression is handed straight to a method that leaves it no position. */
+function isPositionFree(use: ts.Node, flags: string): boolean {
+  let node = use;
+  while (bare(node.parent) === bare(use)) node = node.parent;
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || call.arguments.indexOf(node as ts.Expression) !== 0 || !ts.isPropertyAccessExpression(call.expression)) return false;
+  // Without `g`, a sticky `replace` or `match` starts from the position the last one left; `split` works on a copy.
+  return flags.includes('g') ? POSITION_FREE.has(call.expression.name.text) : call.expression.name.text === 'split';
+}
+
+/** A module-level regex with `g` or `y` keeps `lastIndex` between calls, unless every use is {@link isPositionFree}. */
 function regexFinding(node: ts.Node, model: ModuleModel): string | undefined {
-  if (!ts.isPropertyAccessExpression(node) || !['test', 'exec'].includes(node.name.text)) return undefined;
-  const receiver = bare(node.expression);
-  if (!ts.isIdentifier(receiver)) return undefined;
-  const symbol = model.bindingOf(receiver);
-  const init = initializerOf(symbol);
-  return init !== undefined && outlives(symbol) && ts.isRegularExpressionLiteral(init) && keepsPosition(init)
-    ? `calls \`${receiver.text}.${node.name.text}\` on a module-level regex with \`g\` or \`y\`, which keeps its position between subjects`
-    : undefined;
+  if (!ts.isRegularExpressionLiteral(node)) return undefined;
+  const flags = node.text.slice(node.text.lastIndexOf('/'));
+  if (!/[gy]/.test(flags) || !runsAtLoad(node) || isPositionFree(node, flags)) return undefined;
+  const held = node.parent;
+  if (ts.isVariableDeclaration(held) && ts.isIdentifier(held.name) && !hasModifier(held.parent.parent, ts.SyntaxKind.ExportKeyword)) {
+    const symbol = model.bindingOf(held.name);
+    if (model.references.every((each) => each.symbol !== symbol || isPositionFree(each.node, flags))) return undefined;
+  }
+  return `holds the regex ${node.text} at module level, where its position outlasts a subject; pass the constant straight to replace, replaceAll, matchAll or split, or write the regex where it is used`;
 }
 
 /** An assertion that takes a module-level constant's readonly type away. */
 function castFinding(node: ts.Node, model: ModuleModel): string | undefined {
   if (!ts.isAsExpression(node) && !ts.isTypeAssertionExpression(node)) return undefined;
   const held = bare(node.expression);
-  if (!ts.isIdentifier(held) || ts.isConstTypeReference(node.type) || closedBy(node.type) !== undefined) return undefined;
+  if (!ts.isIdentifier(held) || ts.isConstTypeReference(node.type) || closedBy(node.type, model.types) === 'deep') return undefined;
   const symbol = model.bindingOf(held);
   return initializerOf(symbol) !== undefined && outlives(symbol) ? `asserts the module-level \`${held.text}\` to a type that is not readonly` : undefined;
 }
 
 /** @returns The module-level mutable state of one module, and every write into something that outlives a subject */
 export function stateIn(model: ModuleModel): string[] {
-  const declared = model.source.statements.flatMap((statement) => statementState(statement, model.source));
+  const declared = model.source.statements.flatMap((statement) => statementState(statement, model.types));
   const written = model.nodes.flatMap((node) => [
     ...writeTargets(node).map((target) => writeFinding(target, model)),
     regexFinding(node, model),

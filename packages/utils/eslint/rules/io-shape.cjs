@@ -3,8 +3,7 @@
  *
  * Two arguments must be string literals, written in the call:
  *
- * - the purpose, first argument of every `outside.*` operation and of the purpose-taking `fetch`
- *   that `@vibe-agent-toolkit/utils/io` provides;
+ * - the purpose, first argument of every `outside.*` operation of `@vibe-agent-toolkit/utils/io`;
  * - the module name given to `import()`, `require()` and `import.meta.resolve()`.
  *
  * Why: both say where a program reaches, and both are found by reading source. A purpose held in a
@@ -13,8 +12,12 @@
  *
  * Bindings are followed by `fs-binding-scan.cjs`: a renamed import, a namespace, a destructure. A
  * purpose-taking operation handed on as a value is reported too, because the call that states its
- * purpose is then out of sight. As there, values are not followed through data flow: a copy of the
- * whole namespace (`const o = outside`) is not seen.
+ * purpose is then out of sight.
+ *
+ * Not seen: values followed through data flow, such as a copy of the whole namespace
+ * (`const o = outside`); `outside` imported by any relative path but the io primitives' own; and a
+ * module resolved or loaded through `require.resolve()`, `createRequire(...)(name)` called in place,
+ * or a `require` under another name.
  *
  * It takes no options and exempts no path. A module that forwards a purpose or loads a computed
  * path by design is left out by the config that enables the rule.
@@ -25,11 +28,7 @@
 'use strict';
 
 const { memberName } = require('./callee-name.cjs');
-const { FS_MODULES, PURPOSE_ARGUMENTS_FROM, fsBindingVisitors, nestedNamespace, resolveRelative } = require('./fs-binding-scan.cjs');
-
-/** The io network primitives, whose `fetch` takes a purpose first. */
-const NET_PRIMITIVES = '/io/net/primitives.js';
-const FETCH = 'fetch';
+const { FS_MODULES, PURPOSE_ARGUMENTS_FROM, fsBindingVisitors, nestedNamespace } = require('./fs-binding-scan.cjs');
 
 const FS_MODULE_SET = new Set(FS_MODULES);
 
@@ -89,10 +88,6 @@ module.exports = {
     schema: [],
   },
   create(context) {
-    const filename = context.filename ?? context.getFilename();
-    const isNetPrimitives = (specifier) => specifier.startsWith('.') && resolveRelative(filename, specifier).endsWith(NET_PRIMITIVES);
-    const modules = { has: (specifier) => FS_MODULE_SET.has(specifier) || isNetPrimitives(specifier) };
-
     const requireLiteral = (argument, call, messageId, data) => {
       if (!isStringLiteral(argument)) {
         context.report({ node: argument ?? call, messageId, data });
@@ -101,12 +96,10 @@ module.exports = {
 
     /** One use of an operation of a scanned module: judged when it takes a purpose. */
     const judgeOperation = (node, name, argsFrom) => {
-      const isOutside = argsFrom === PURPOSE_ARGUMENTS_FROM;
-      if ((!isOutside && name !== FETCH) || node.parent.type === 'TSTypeQuery') {
+      if (argsFrom !== PURPOSE_ARGUMENTS_FROM || node.parent.type === 'TSTypeQuery') {
         return;
       }
-      const spelled = name === null ? 'outside[...]' : `outside.${name}`;
-      const data = { call: isOutside ? spelled : FETCH };
+      const data = { call: name === null ? 'outside[...]' : `outside.${name}` };
       const call = callOf(node);
       if (call === null) {
         context.report({ node, messageId: 'purposeCallAsValue', data });
@@ -116,7 +109,7 @@ module.exports = {
     };
 
     return {
-      ...fsBindingVisitors(context, { modules, banned: EVERY_OPERATION, report: judgeOperation }),
+      ...fsBindingVisitors(context, { modules: FS_MODULE_SET, banned: EVERY_OPERATION, report: judgeOperation }),
       ImportExpression(node) {
         requireLiteral(node.source, node, 'moduleNotLiteral', { loader: 'import()' });
       },

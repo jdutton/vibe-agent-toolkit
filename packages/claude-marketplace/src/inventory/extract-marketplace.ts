@@ -40,7 +40,7 @@ export interface ClaudeMarketplaceInventoryOptions {
 
 /**
  * Build a MarketplaceInventory for a directory containing a .claude-plugin/marketplace.json
- * manifest. Never throws — all failures surface via parseErrors[].
+ * manifest. A bad or unreadable path is a parseErrors[] row; a skill's failing device throws.
  *
  * For path-source entries that exist on disk, the plugin extractor is called recursively so
  * discovered.plugins is fully populated. Remote entries (git, npm, unknown) are declarations
@@ -236,7 +236,7 @@ function containedSourceDir(
 		// refusal is not absence: it is named by errno so the parse error says why.
 		if (isPathAbsentError(error)) return { resolved, exists: false };
 		const reason = error instanceof Error ? error.message : String(error);
-		return { refused: `could not be examined (${reason})`, shape: false };
+		return { refused: `could not be examined (${reason})`, shape: false, cause: error };
 	}
 	if (!isDirectory) return shapeRefusal('is not a directory');
 	try {
@@ -258,6 +258,7 @@ const OUTSIDE_ROOT = 'resolves outside the marketplace directory';
 interface SourceRefusal {
 	refused: string;
 	shape: boolean;
+	cause?: unknown;
 }
 
 function shapeRefusal(refused: string): SourceRefusal {
@@ -291,10 +292,9 @@ function pathSourceRef(root: MarketplaceRoot, source: string): PluginRef {
 			? ' — a plugin source must be a relative path to a directory inside the marketplace'
 				+ ' (no absolute path, no ".." segment, no symlink pointing out).'
 			: '';
-		root.parseErrors.push({
-			path: root.manifestFilePath,
-			message: `plugin source "${source}" ${dir.refused} and was not walked${rule}`,
-		});
+		root.parseErrors.push(
+			recordedFailure(root.manifestFilePath, `plugin source "${source}" ${dir.refused} and was not walked${rule}`, dir.cause),
+		);
 		return { manifestPath: source, resolvedPath: root.manifestFilePath, exists: false, source: 'path' };
 	}
 	return { manifestPath: source, resolvedPath: dir.resolved, exists: dir.exists, source: 'path' };

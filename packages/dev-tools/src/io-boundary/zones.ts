@@ -26,9 +26,16 @@
  *   behind the handle's type (the recorded-calls and stored-against-cold tests own the handle);
  * - a member named by a computed key held in a variable (`x[name]`). A key spelled as a string
  *   anywhere in the zone, or built by joining text at the access, is caught;
- * - a write through a second name for a module constant (`const t = TABLE; t.x = 1`), which
- *   TypeScript refuses because the constant must be readonly, unless the second name is `any`;
- * - state inside the objects an annotated readonly collection was built from by a call;
+ * - a write through a second name for a module constant (`const t = TABLE; t.x = 1`). The constant's
+ *   type must be readonly all the way down, or its value a literal that is, so TypeScript refuses
+ *   most such writes. It allows one through `any`, and through a type that drops a property's
+ *   `readonly`: a function that takes `{ x: number }` accepts a `{ readonly x: number }`;
+ * - a value that something else still holds as writable: a constant annotated readonly may be built by
+ *   a call or be a second name for a writable value, and its annotation is believed;
+ * - a method called `replace`, `replaceAll`, `matchAll` or `split` that is not the string's, handed a
+ *   module-level regex;
+ * - a host path function wrapped in a function of a listed utils module, which is reviewed like the
+ *   next item;
  * - `path.resolve` or `path.relative` on a relative path, which read the working directory, inside a
  *   listed utils module: the module list is reviewed, and resources modules cannot call them;
  * - an answer that changes with the Node version (Unicode tables, `node:path` rules);
@@ -43,7 +50,9 @@ import ts from 'typescript';
 
 import { loadedSpecifier, nodesOf, sourceOf } from '../typescript-ast.js';
 
-import { exportsFunction, impuritiesIn, moduleModel, stateIn, usesOtherThanCalls } from './module-purity.js';
+import { exportsFunction, impuritiesIn, type ModuleModel, moduleModel, stateIn, usesOtherThanCalls } from './module-purity.js';
+import { type Origin, passedOnBy } from './re-exports.js';
+import type { TypeScope } from './readonly-types.js';
 
 /** One stored reduce, as `reduce-subjects.cjs` lists it. */
 interface ReduceSubjectRow {
@@ -190,11 +199,31 @@ function targetOf(from: string, specifier: string, inputs: ZoneInputs): Target {
   return { finding: `value-imports the package '${specifier}'; a zone holds no code nobody here has checked` };
 }
 
-/** Why a load from `packages/resources` of a path function is refused, or undefined. */
-function hostPathFinding(from: string, target: string, load: Loaded): string | undefined {
-  if (!inResources(from) || !UTILS_PATH_MODULES.has(target)) return undefined;
-  const refused = namesLoaded(load.node)?.filter((name) => !HOST_FREE_PATH_NAMES.has(name)) ?? ['every name'];
+/** Why a load from `packages/resources` of a path function, from its own module or one that passes it on, is refused, or undefined. */
+function hostPathFinding(from: string, target: string, load: Loaded, inputs: ZoneInputs): string | undefined {
+  if (!inResources(from)) return undefined;
+  const refused = (namesLoaded(load.node) ?? [undefined]).filter((name) => leadsToHostPath(target, name, inputs)).map((name) => name ?? 'every name');
   return refused.length === 0 ? undefined : `takes ${refused.join(', ')} from '${load.specifier}', which can ask the host; every synthetic path goes through synthetic-root.ts`;
+}
+
+/** Whether what `file` exports as `name` (undefined: anything it exports) is a path function that can ask the host. */
+function leadsToHostPath(file: string, name: string | undefined, inputs: ZoneInputs, seen: ReadonlySet<string> = new Set()): boolean {
+  if (UTILS_PATH_MODULES.has(file)) return name === undefined || !HOST_FREE_PATH_NAMES.has(name);
+  const key = `${file} ${name ?? '*'}`;
+  const body = inputs.sources.get(file);
+  if (body === undefined || seen.has(key)) return false;
+  const { names, stars } = passedOnBy(sourceOf(body, file));
+  const starred = stars.map((specifier) => ({ specifier, name }));
+  const follows = ({ specifier, name: there }: Origin): boolean => {
+    if (/^(?:node:)?path(?:\/|$)/.test(specifier)) return true;
+    if (isBuiltin(specifier)) return false;
+    const target = targetOf(file, specifier, inputs);
+    return 'file' in target && leadsToHostPath(target.file, there, inputs, new Set([...seen, key]));
+  };
+  if (name === undefined) return [...names.values(), ...starred].some((origin) => origin !== undefined && follows(origin));
+  const origin = names.get(name);
+  // A module's own name wins over one a star brings.
+  return names.has(name) ? origin !== undefined && follows(origin) : starred.some((each) => follows(each));
 }
 
 /** One load, resolved: the file to follow, and why it is refused. */
@@ -203,7 +232,20 @@ function follow(from: string, load: Loaded, inputs: ZoneInputs): { readonly file
   const target = targetOf(from, load.specifier, inputs);
   if ('finding' in target) return target;
   if (UTILS_IO.test(target.file)) return { finding: `imports '${load.specifier}', a utils/io module: counted I/O is still I/O` };
-  return { file: target.file, finding: hostPathFinding(from, target.file, load) };
+  return { file: target.file, finding: hostPathFinding(from, target.file, load, inputs) };
+}
+
+/** The file behind a specifier `from` names, for the types it declares. */
+function typesFrom(from: string, inputs: ZoneInputs): TypeScope['imported'] {
+  return (specifier) => {
+    const target = targetOf(from, specifier, inputs);
+    if (!('file' in target)) return undefined;
+    return { source: sourceOf(inputs.sources.get(target.file) ?? '', target.file), imported: typesFrom(target.file, inputs) };
+  };
+}
+
+function modelOf(file: string, body: string, inputs: ZoneInputs): ModuleModel {
+  return moduleModel(file, body, typesFrom(file, inputs));
 }
 
 /** The modules reachable from `entry`, itself included, and what their imports violate. */
@@ -233,7 +275,7 @@ function zoneOf(entry: string, inputs: ZoneInputs): string[] {
   if (listed === undefined) found.push(`${entry}: has no listed zone; add it to REDUCE_ZONES`);
   for (const file of modules) {
     if (listed?.includes(file) === false) found.push(`${file}: joined the zone of ${entry} unlisted; review it, then add it to REDUCE_ZONES`);
-    const model = moduleModel(file, inputs.sources.get(file) ?? '');
+    const model = modelOf(file, inputs.sources.get(file) ?? '', inputs);
     appendAll(found, [...impuritiesIn(model), ...stateIn(model)].map((why) => `${file}: ${why}`));
   }
   appendAll(found, (listed ?? []).filter((file) => !modules.has(file)).map((file) => `${file}: is listed in the zone of ${entry} but no longer in it; remove the row`));
@@ -304,7 +346,7 @@ function rowFindings(row: ReduceSubjectRow, inputs: ZoneInputs): string[] {
   if (!SUBJECT_FILE.test(subject)) found.push(`${subject}: a subject module is ${PROJECTION}/<name>-subject.ts, so its importers can be found`);
   const subjectBody = inputs.sources.get(subject);
   if (subjectBody !== undefined) {
-    const model = moduleModel(subject, subjectBody);
+    const model = modelOf(subject, subjectBody, inputs);
     if (!exportsFunction(model.source, fn)) found.push(`${subject}: exports no function ${fn}`);
     if (usesOtherThanCalls(model, fn)) found.push(`${subject}: gives ${fn} a second name; only the step may reach it`);
   }
@@ -312,7 +354,7 @@ function rowFindings(row: ReduceSubjectRow, inputs: ZoneInputs): string[] {
   if (stepBody === undefined) return [...found, `${step}: is not a shipping source; renamed or moved?`];
   const locals = localNamesOf(step, stepBody, row, inputs);
   if (locals.length === 0) found.push(`${step}: does not import ${fn} from ${subject}`);
-  const model = moduleModel(step, stepBody);
+  const model = modelOf(step, stepBody, inputs);
   if (locals.some((local) => usesOtherThanCalls(model, local))) found.push(`${step}: passes ${fn} on instead of only calling it, so it can run without recording`);
   return found;
 }

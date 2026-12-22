@@ -1,12 +1,11 @@
 #!/usr/bin/env tsx
 /**
  * Writes `temporary-entries.generated.ts`: every use of the I/O set that `permanent.ts` does not
- * list, with one ceiling per published package.
+ * list.
  *
  * Run: `bun run io-boundary --seed` the first time, `bun run io-boundary --reseed` to replace it.
- * A re-seed is the one operation that can raise a ceiling, so it prints every entry it adds and
- * every ceiling it raises. Moving a file onto the io module needs neither: delete its entries and
- * lower the ceiling by hand.
+ * A re-seed lists every use it finds, new ones included, so it prints every entry it adds. Moving a
+ * file onto the io module needs neither: delete its entries by hand.
  *
  * `bun run io-boundary --purposes` writes `purpose-callers.generated.ts` instead: every file that
  * states each purpose for leaving the root.
@@ -20,9 +19,9 @@ import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
 import { isEntrypoint, log, PROJECT_ROOT } from '../common.js';
-import { readWorkspaceGraph, type WorkspacePackage } from '../workspace-graph.js';
+import { readWorkspaceGraph } from '../workspace-graph.js';
 
-import { type Ceilings, countByPackage, EMPTY_SCAN, ioModuleRefusal, keyOf, labelOf, type PermanentEntry, type TemporaryEntries } from './entries.js';
+import { countByPackage, EMPTY_SCAN, keyOf, labelOf, type PermanentEntry, type TemporaryEntries, temporaryRefusal } from './entries.js';
 import { IO_BOUNDARY_PERMANENT } from './permanent.js';
 import { purposeCallers, renderPurposeCallers } from './purposes.js';
 import { readScanSources, scanSources, type Use } from './scan.js';
@@ -30,57 +29,40 @@ import { readScanSources, scanSources, type Use } from './scan.js';
 const OUTPUT_FILE = 'packages/dev-tools/src/io-boundary/temporary-entries.generated.ts';
 const PURPOSES_OUTPUT_FILE = 'packages/dev-tools/src/io-boundary/purpose-callers.generated.ts';
 
-/** What the generated module holds. */
-interface Seed {
-  readonly temporary: TemporaryEntries;
-  readonly ceilings: Ceilings;
-}
-
 export interface SeedInputs {
   readonly uses: readonly Use[];
   readonly permanent: readonly PermanentEntry[];
-  /** Directory name of every published package. */
-  readonly packages: readonly string[];
   /** What the file holds now, or undefined when there is none. */
-  readonly previous: Seed | undefined;
+  readonly previous: TemporaryEntries | undefined;
   /** Whether an existing seed may be replaced. */
   readonly reseed: boolean;
 }
 
 /** A new seed with its module's text and what it changes, or why there is none. */
-export type SeedResult = (Seed & { readonly text: string; readonly report: readonly string[] }) | { readonly refusal: string };
+export type SeedResult = { readonly temporary: TemporaryEntries; readonly text: string; readonly report: readonly string[] } | { readonly refusal: string };
 
-/** `entries` as a record whose keys are in code-unit order, whatever the machine's locale. */
-function sortedRecord<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
-  return Object.fromEntries([...entries].toSorted(([left], [right]) => compareCodeUnits(left, right)));
-}
-
-function seedOf({ uses, permanent, packages }: SeedInputs): Seed {
+/** Every use with no permanent entry, in code-unit order whatever the machine's locale. */
+function seedOf({ uses, permanent }: SeedInputs): TemporaryEntries {
   const staying = new Set(permanent.map((entry) => keyOf(entry.file, labelOf(entry))));
   const byFile = new Map<string, string[]>();
   for (const use of uses) {
     const label = labelOf(use);
     if (!staying.has(keyOf(use.file, label))) byFile.set(use.file, [...(byFile.get(use.file) ?? []), label]);
   }
-  const temporary = sortedRecord([...byFile].map(([file, labels]) => [file, labels.toSorted(compareCodeUnits)] as const));
-  const counts = countByPackage(temporary);
-  return { temporary, ceilings: sortedRecord(packages.map((name) => [name, counts.get(name) ?? 0] as const)) };
+  return Object.fromEntries([...byFile].map(([file, labels]) => [file, labels.toSorted(compareCodeUnits)] as const)
+    .toSorted(([left], [right]) => compareCodeUnits(left, right)));
 }
 
-function keysOf({ temporary }: Seed): Set<string> {
+function keysOf(temporary: TemporaryEntries): Set<string> {
   return new Set(Object.entries(temporary).flatMap(([file, labels]) => labels.map((label) => keyOf(file, label))));
 }
 
-/** What `next` changes, the raised ceilings last so they are what the reader is left with. */
-function changesFrom(previous: Seed, next: Seed): string[] {
+/** What `next` changes, the added entries last so they are what the reader is left with. */
+function changesFrom(previous: TemporaryEntries, next: TemporaryEntries): string[] {
   const [before, after] = [keysOf(previous), keysOf(next)];
-  const moved = Object.keys(sortedRecord(Object.entries({ ...previous.ceilings, ...next.ceilings })))
-    .map((name) => ({ name, from: previous.ceilings[name] ?? 0, to: next.ceilings[name] ?? 0 }));
   return [
     ...[...before].filter((key) => !after.has(key)).map((key) => `removed: ${key}`),
     ...[...after].filter((key) => !before.has(key)).map((key) => `ADDED: ${key}`),
-    ...moved.filter(({ from, to }) => to < from).map(({ name, from, to }) => `ceiling lowered: ${name} ${String(from)} -> ${String(to)}`),
-    ...moved.filter(({ from, to }) => to > from).map(({ name, from, to }) => `CEILING RAISED: ${name} ${String(from)} -> ${String(to)}`),
   ];
 }
 
@@ -89,19 +71,15 @@ function escaped(line: string): string {
   return line.replaceAll(/[\\`$]/g, String.raw`\$&`);
 }
 
-function render({ temporary, ceilings }: Seed): string {
+function render(temporary: TemporaryEntries): string {
   return [
     '/**',
     ' * GENERATED by `bun run io-boundary --reseed` (`generate.ts`). Every use of the I/O set that has',
-    ' * not moved onto the io module yet. It only shrinks: when a file moves, delete its entries and',
-    " * lower its package's ceiling. A re-seed to admit a new use is not a fix.",
+    ' * not moved onto the io module yet. The entries are being removed, and this file is deleted when',
+    ' * none is left: when a file moves, delete its entries. A re-seed to admit a new use is not a fix.',
     ' */',
     '',
-    "import { type Ceilings, parseTemporary, type TemporaryEntries } from './entries.js';",
-    '',
-    'export const IO_BOUNDARY_CEILINGS: Ceilings = {',
-    ...Object.entries(ceilings).map(([name, count]) => `  '${name}': ${String(count)},`),
-    '};',
+    "import { parseTemporary, type TemporaryEntries } from './entries.js';",
     '',
     'export const IO_BOUNDARY_TEMPORARY: TemporaryEntries = parseTemporary(`',
     ...Object.entries(temporary).flatMap(([file, labels]) => [file, ...labels.map((label) => `  ${label}`)]).map(escaped),
@@ -114,19 +92,19 @@ function render({ temporary, ceilings }: Seed): string {
 export function seedTemporary(inputs: SeedInputs): SeedResult {
   const { uses, previous, reseed } = inputs;
   if (previous !== undefined && !reseed) {
-    return { refusal: `${OUTPUT_FILE} exists. A new seed can raise a ceiling and admit new I/O; pass --reseed to replace it` };
+    return { refusal: `${OUTPUT_FILE} exists. A new seed can admit new I/O; pass --reseed to replace it` };
   }
   if (uses.length === 0) return { refusal: EMPTY_SCAN };
   const next = seedOf(inputs);
-  const refusals = Object.entries(next.temporary).flatMap(([file, labels]) => labels.map((label) => ioModuleRefusal(file, label)).filter((refusal) => refusal !== undefined));
+  const refusals = Object.entries(next).flatMap(([file, labels]) => labels.map((label) => temporaryRefusal(file, label)).filter((refusal) => refusal !== undefined));
   if (refusals.length > 0) return { refusal: refusals.join('\n') };
-  return { ...next, text: render(next), report: previous === undefined ? [] : changesFrom(previous, next) };
+  return { temporary: next, text: render(next), report: previous === undefined ? [] : changesFrom(previous, next) };
 }
 
-async function readPrevious(output: string): Promise<Seed | undefined> {
+async function readPrevious(output: string): Promise<TemporaryEntries | undefined> {
   if (!pathPresent(output, 'entry', everywhere('destination'), 'confirmed')) return undefined;
-  const { IO_BOUNDARY_CEILINGS, IO_BOUNDARY_TEMPORARY } = await import('./temporary-entries.generated.js');
-  return { temporary: IO_BOUNDARY_TEMPORARY, ceilings: IO_BOUNDARY_CEILINGS };
+  const { IO_BOUNDARY_TEMPORARY } = await import('./temporary-entries.generated.js');
+  return IO_BOUNDARY_TEMPORARY;
 }
 
 function write(file: string, text: string): ExitCodeValue {
@@ -135,11 +113,10 @@ function write(file: string, text: string): ExitCodeValue {
   return ExitCode.OK;
 }
 
-async function writeSeed(packages: readonly WorkspacePackage[], sources: ReadonlyMap<string, string>, reseed: boolean): Promise<ExitCodeValue> {
+async function writeSeed(sources: ReadonlyMap<string, string>, reseed: boolean): Promise<ExitCodeValue> {
   const result = seedTemporary({
     uses: scanSources(sources).uses,
     permanent: IO_BOUNDARY_PERMANENT,
-    packages: packages.filter((each) => !each.isPrivate).map((each) => each.dir),
     previous: await readPrevious(safePath.join(PROJECT_ROOT, OUTPUT_FILE)),
     reseed,
   });
@@ -147,7 +124,7 @@ async function writeSeed(packages: readonly WorkspacePackage[], sources: Readonl
     log(result.refusal, 'red');
     return ExitCode.ERROR;
   }
-  for (const [name, count] of Object.entries(result.ceilings)) log(`  ${name.padEnd(24)} ${String(count).padStart(4)}`);
+  for (const [name, count] of countByPackage(result.temporary)) log(`  ${name.padEnd(24)} ${String(count).padStart(4)}`);
   for (const line of result.report) log(line, /^[A-Z]/.test(line) ? 'red' : 'reset');
   return write(OUTPUT_FILE, result.text);
 }
@@ -163,7 +140,7 @@ async function main(argv: readonly string[]): Promise<ExitCodeValue> {
   const { packages } = readWorkspaceGraph(PROJECT_ROOT);
   const sources = readScanSources(packages);
   if (mode === '--purposes') return write(PURPOSES_OUTPUT_FILE, renderPurposeCallers(purposeCallers(sources)));
-  return await writeSeed(packages, sources, mode === '--reseed');
+  return await writeSeed(sources, mode === '--reseed');
 }
 
 if (isEntrypoint(import.meta.url)) {

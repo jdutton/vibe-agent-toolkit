@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type EntryInputs, entryFindings, parseTemporary, type PermanentEntry } from '../../src/io-boundary/entries.js';
 import { seedTemporary, type SeedInputs } from '../../src/io-boundary/generate.js';
+import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
 import type { Use } from '../../src/io-boundary/scan.js';
 
 const FILE = 'packages/cli/src/a.ts';
@@ -28,7 +29,6 @@ const PERMANENT: PermanentEntry = { file: HOOKS, kind: 'process', member: 'kill'
 const CLEAN: EntryInputs = {
   uses: [use(FILE, READ), use(FILE, WRITE), use(HOOKS, 'kill', 'process')],
   temporary: { [FILE]: [`builtin ${READ}`, `builtin ${WRITE}`] },
-  ceilings: { cli: 2, rag: 0 },
   permanent: [PERMANENT],
   debt: DEBT,
 };
@@ -44,14 +44,14 @@ describe('entryFindings', () => {
   });
 
   it('red: a scan that found nothing', () => {
-    expect(findings({ uses: [], temporary: {}, ceilings: {}, permanent: [], debt: '' })).toEqual([
+    expect(findings({ uses: [], temporary: {}, permanent: [], debt: '' })).toEqual([
       'io-boundary: the scan found no use, so nothing was checked; pass the scan of the real sources',
     ]);
   });
 
   it('red: a use with no entry', () => {
     expect(findings({ uses: [...CLEAN.uses, use(OTHER, READ)] })).toEqual([
-      `${OTHER}:7: uses 'builtin ${READ}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead`,
+      `${OTHER}:7: uses 'builtin ${READ}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead (network I/O has no approved path there yet)`,
     ]);
   });
 
@@ -65,7 +65,7 @@ describe('entryFindings', () => {
 
   it('red: a temporary entry whose use is gone', () => {
     expect(findings({ uses: CLEAN.uses.filter((each) => each.member !== WRITE) })).toEqual([
-      `${FILE}: the temporary entry 'builtin ${WRITE}' matches no use; delete it and lower the ceiling of 'cli'`,
+      `${FILE}: the temporary entry 'builtin ${WRITE}' matches no use; delete it`,
     ]);
   });
 
@@ -76,31 +76,11 @@ describe('entryFindings', () => {
   });
 
   it.each([
-    ['both lists', { temporary: { ...CLEAN.temporary, [HOOKS]: ['process kill'] }, ceilings: { cli: 3 } }, HOOKS, 'process kill'],
-    ['one temporary list twice', { temporary: { [FILE]: [`builtin ${READ}`, `builtin ${READ}`, `builtin ${WRITE}`] }, ceilings: { cli: 3 } }, FILE, `builtin ${READ}`],
+    ['both lists', { temporary: { ...CLEAN.temporary, [HOOKS]: ['process kill'] } }, HOOKS, 'process kill'],
+    ['one temporary list twice', { temporary: { [FILE]: [`builtin ${READ}`, `builtin ${READ}`, `builtin ${WRITE}`] } }, FILE, `builtin ${READ}`],
     ['the permanent list twice', { permanent: [PERMANENT, PERMANENT] }, HOOKS, 'process kill'],
   ])('red: one use with two entries: %s', (_case, change, file, label) => {
     expect(findings(change)).toEqual([`${file}: '${label}' has more than one entry; keep one`]);
-  });
-
-  it('red: more temporary entries than the ceiling', () => {
-    expect(findings({ ceilings: { cli: 1 } })).toEqual([
-      "cli: 2 temporary entries, above its ceiling of 1; do the new I/O through @vibe-agent-toolkit/utils/io, the ceiling is not raised",
-    ]);
-  });
-
-  it('red: fewer temporary entries than the ceiling', () => {
-    expect(findings({ ceilings: { cli: 3 } })).toEqual([
-      'cli: 2 temporary entries, below its ceiling of 3; lower the ceiling to 2 in temporary-entries.generated.ts',
-    ]);
-  });
-
-  it('red: a ceiling left behind by a package with no entries', () => {
-    expect(findings({ ceilings: { cli: 2, rag: 1 } })).toEqual([expect.stringContaining('rag: 0 temporary entries, below its ceiling of 1')]);
-  });
-
-  it('red: entries of a package with no ceiling', () => {
-    expect(findings({ ceilings: {} })).toEqual([expect.stringContaining('cli: 2 temporary entries, above its ceiling of 0')]);
   });
 
   const inIo = `${IO_FILE}: 'builtin ${READ}' is inside the io module, which takes no temporary entry; call it from the area's primitives.ts`;
@@ -111,7 +91,16 @@ describe('entryFindings', () => {
 
   it('red: a temporary entry does not excuse a use inside the io module', () => {
     const temporary = { ...CLEAN.temporary, [IO_FILE]: [`builtin ${READ}`] };
-    expect(findings({ uses: [...CLEAN.uses, use(IO_FILE, READ)], temporary, ceilings: { cli: 2, utils: 1 } })).toEqual([inIo]);
+    expect(findings({ uses: [...CLEAN.uses, use(IO_FILE, READ)], temporary })).toEqual([inIo]);
+  });
+
+  it('red: a load of test support, which no temporary entry excuses', () => {
+    const label = `load ${TEST_SUPPORT_LOAD}`;
+    const refusal = `${OTHER}: loads ${TEST_SUPPORT_LOAD}, which does raw I/O and is for tests only; move what it needs into src, no temporary entry excuses it`;
+    const uses = [...CLEAN.uses, use(OTHER, TEST_SUPPORT_LOAD, 'load')];
+    expect(findings({ uses })).toEqual([refusal]);
+    expect(findings({ uses, temporary: { ...CLEAN.temporary, [OTHER]: [label] } })).toEqual([refusal]);
+    expect(seedTemporary({ ...SEED, uses })).toEqual({ refusal });
   });
 
   it('a permanent entry covers a use inside the io module', () => {
@@ -139,7 +128,6 @@ describe('entryFindings', () => {
 const SEED: SeedInputs = {
   uses: [use(OTHER, READ), use(FILE, WRITE), use(HOOKS, 'kill', 'process'), use(FILE, READ)],
   permanent: [PERMANENT],
-  packages: ['rag', 'cli', 'utils'],
   previous: undefined,
   reseed: false,
 };
@@ -172,16 +160,15 @@ describe('parseTemporary', () => {
 });
 
 describe('seedTemporary', () => {
-  it('lists every use with no permanent entry, and one ceiling per published package', () => {
-    const { temporary, ceilings } = seeded();
+  it('lists every use with no permanent entry', () => {
+    const { temporary } = seeded();
     expect(temporary).toEqual({ [FILE]: [`builtin ${READ}`, `builtin ${WRITE}`], [OTHER]: [`builtin ${READ}`] });
-    expect(ceilings).toEqual({ cli: 2, rag: 1, utils: 0 });
-    expect(entryFindings({ uses: SEED.uses, temporary, ceilings, permanent: SEED.permanent, debt: DEBT })).toEqual([]);
+    expect(entryFindings({ uses: SEED.uses, temporary, permanent: SEED.permanent, debt: DEBT })).toEqual([]);
   });
 
-  it('writes the same bytes whatever order the uses and packages come in', () => {
+  it('writes the same bytes whatever order the uses come in', () => {
     const { text } = seeded();
-    expect(seeded({ uses: SEED.uses.toReversed(), packages: SEED.packages.toReversed() }).text).toBe(text);
+    expect(seeded({ uses: SEED.uses.toReversed() }).text).toBe(text);
     expect(text.indexOf(FILE)).toBeLessThan(text.indexOf(OTHER));
     expect(text).not.toContain('\r');
   });
@@ -195,29 +182,17 @@ describe('seedTemporary', () => {
   });
 
   it('refuses to replace a seed without --reseed', () => {
-    const { temporary, ceilings } = seeded();
-    const previous = { temporary, ceilings };
+    const { temporary: previous } = seeded();
     expect(seedTemporary({ ...SEED, previous })).toEqual({ refusal: expect.stringContaining('--reseed') });
     expect(seeded({ previous, reseed: true }).report).toEqual([]);
   });
 
-  it('says which ceilings a re-seed raises and lowers, and which entries it adds and removes', () => {
-    const { temporary, ceilings } = seeded();
+  it('says which entries a re-seed adds and removes', () => {
+    const { temporary: previous } = seeded();
     const uses = [use(FILE, READ), use(OTHER, READ), use(OTHER, WRITE), use(HOOKS, 'kill', 'process')];
-    expect(seeded({ uses, previous: { temporary, ceilings }, reseed: true }).report).toEqual([
+    expect(seeded({ uses, previous, reseed: true }).report).toEqual([
       `removed: ${FILE} builtin ${WRITE}`,
       `ADDED: ${OTHER} builtin ${WRITE}`,
-      'ceiling lowered: cli 2 -> 1',
-      'CEILING RAISED: rag 1 -> 2',
-    ]);
-  });
-
-  it('names an added entry even when the ceiling stays where it was', () => {
-    const { temporary, ceilings } = seeded();
-    const uses = [use(FILE, READ), use(FILE, 'node:fs#rmSync'), use(OTHER, READ), use(HOOKS, 'kill', 'process')];
-    expect(seeded({ uses, previous: { temporary, ceilings }, reseed: true }).report).toEqual([
-      `removed: ${FILE} builtin ${WRITE}`,
-      `ADDED: ${FILE} builtin node:fs#rmSync`,
     ]);
   });
 

@@ -1,7 +1,8 @@
 /**
  * The uses of the I/O set that stay outside the io module. Written by hand, held both ways by
  * `entries.ts`: an entry needs its use, and a "(permanent exception)" heading in
- * `docs/contributing/debt.md`. What is only waiting to move is in `temporary-entries.generated.ts`.
+ * `docs/contributing/debt.md`. An entry may be added: its written reason is judged in review, not by a
+ * check. What is only waiting to move is in `temporary-entries.generated.ts`.
  */
 
 import type { PermanentEntry } from './entries.js';
