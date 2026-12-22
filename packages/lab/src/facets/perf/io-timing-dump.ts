@@ -1,7 +1,7 @@
 /**
  * Reading the io timing dumps vat writes when `VAT_IO_TIMING` names a directory: one per vat process.
  *
- * The shape is declared here, not imported, for the reason `parse/dump.ts` states: the measured vat may be
+ * The shape is declared here, not imported, for the reason `harness/parse-dump.ts` states: the measured vat may be
  * another build. The schema is strict and is the whole of the version check.
  */
 
@@ -33,7 +33,7 @@ export const IoTimingDumpSchema = z
     process: z.object({ wallMs: milliseconds, cpuUserMs: milliseconds, cpuSystemMs: milliseconds }).strict(),
     startupMs: milliseconds,
     idleMs: milliseconds,
-    clockPairMs: milliseconds,
+    clock: z.object({ pairs: wholeCount, pairMs: milliseconds }).strict(),
     own: z
       .object({
         rows: z.array(IoTimeRowSchema),

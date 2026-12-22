@@ -57,6 +57,7 @@
 
 import { z } from 'zod';
 
+import { type ParseJobOutputStats, parseJobOutputSchema, parsePassShape, type ParseReuseHeapStats, parseReuseHeapSchema } from '../../harness/parse-dump.js';
 import { LoadReadingsSchema, measuredCommandShape } from '../../harness/schemas.js';
 import type { CacheMode, LoadReadings } from '../../harness/types.js';
 
@@ -94,44 +95,6 @@ export type ParseAttribution =
   | 'uninstrumented-only'
   | 'nothing-parsed'
   | 'not-measured';
-
-/**
- * The used heap the parse pool's reused-thread checks settled to, each as its job started — after
- * the forced collection when one ran — in MiB: summed over every check, and the largest. Divide
- * the sum by the `reuse-check` tier row's calls for the mean; that row's calls over `reuse-retire`'s
- * are the retirement rate, and `reuse-collect`'s are the collections and their cost.
- */
-export interface ParseReuseHeapStats {
-  readonly settledMibTotal: number;
-  readonly settledMibMax: number;
-}
-
-/** The jobs one output cap refused, and the largest value any of them was found at. */
-export interface ParseOutputRefusalStats {
-  /** The cap's name — `outputRows`, `outputBytes`, `outputDepth`. Never pinned by this build. */
-  readonly limit: string;
-  readonly jobs: number;
-  /** The largest value a refusal named against the cap; 0 with no refusal. */
-  readonly foundMax: number;
-}
-
-/**
- * What one job class's answers measured against vat's output caps: the largest rows, bytes and
- * depth any single ADMITTED answer measured, counted as the caps count them, and the jobs each cap
- * refused, with the largest value found. A maximum over every thread and process, never a sum: the
- * headroom rule that derives `outputRows` and `outputBytes` (`docs/architecture/fact-extractors-limits.md`)
- * reads the largest one job produced.
- */
-export interface ParseJobOutputStats {
-  /** The seam's job class — `markdown`, `html`, `data`, `harness`. Never pinned by this build. */
-  readonly job: string;
-  /** Jobs the output caps admitted, summed over every thread. */
-  readonly admitted: number;
-  readonly rowsMax: number;
-  readonly bytesMax: number;
-  readonly depthMax: number;
-  readonly refused: readonly ParseOutputRefusalStats[];
-}
 
 /**
  * Did any job of this class run: admitted by the output caps, or refused by one of them. A record
@@ -422,37 +385,6 @@ export interface ParseBody {
    */
   readonly load: LoadReadings;
 }
-
-/** Runtime schema for {@link ParseReuseHeapStats}, shared with the dump reader. */
-export const parseReuseHeapSchema = z
-  .object({ settledMibTotal: z.number().nonnegative(), settledMibMax: z.number().nonnegative() })
-  .strict();
-
-/** Runtime schema for {@link ParseJobOutputStats}, shared with the dump reader. */
-export const parseJobOutputSchema = z
-  .object({
-    job: z.string().min(1),
-    admitted: z.number().int().nonnegative(),
-    rowsMax: z.number().int().nonnegative(),
-    bytesMax: z.number().int().nonnegative(),
-    depthMax: z.number().int().nonnegative(),
-    refused: z.array(
-      z
-        .object({ limit: z.string().min(1), jobs: z.number().int().nonnegative(), foundMax: z.number().nonnegative() })
-        .strict(),
-    ),
-  })
-  .strict();
-
-/** The schema fields describing one pass, shared with the dump reader. */
-export const parsePassShape = {
-  pass: z.string().min(1),
-  calls: z.number().int().nonnegative(),
-  // No `.int()`, no precision bound: the seam emits raw `performance.now()`
-  // deltas, and a schema that rounded or rejected them would break the very
-  // bracketing invariant `unattributedMs` is computed from.
-  elapsedMs: z.number().nonnegative(),
-} as const;
 
 /**
  * Runtime schema for {@link ParseBody}.

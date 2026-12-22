@@ -40,7 +40,7 @@ import { buildHostileTree, createTempDir, NODE_EXECUTABLE, plantFiles, removeTem
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type IoDump, normalizeSite, readDumps } from '../../../lab/src/facets/io/dump.js';
-import { readWorkDumps } from '../../../lab/src/facets/work/dump.js';
+import { readWorkDumps } from '../../../lab/src/harness/work-dump.js';
 import { type CallSite, countReadings, directIo } from '../../src/io-boundary/attribution.js';
 import { IO_BOUNDARY_PERMANENT } from '../../src/io-boundary/permanent.js';
 import { IO_BOUNDARY_TEMPORARY } from '../../src/io-boundary/temporary-entries.generated.js';

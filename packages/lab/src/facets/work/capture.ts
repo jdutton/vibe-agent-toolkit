@@ -24,15 +24,9 @@ import { judgeLoad, readLoad } from '../../harness/load-guard.js';
 import type { SpecMeasurement } from '../../harness/repeat.js';
 import { buildReportEnvelope } from '../../harness/report.js';
 import type { CacheMode, CaptureRequest } from '../../harness/types.js';
+import { countOf, type MergedWorkDumps, readWorkDumps, variedCounters, type WorkDumpsRead } from '../../harness/work-dump.js';
 
-import { countOf, type MergedWorkDumps, readWorkDumps, variedCounters, type WorkDumpsRead } from './dump.js';
-import {
-  comparedExactly,
-  WORK_FACET,
-  WORK_MIN_RUNS,
-  type WorkBody,
-  type WorkCommandStats,
-} from './types.js';
+import { comparedExactly, WORK_FACET, WORK_MIN_RUNS, type WorkBody, type WorkCommandStats } from './types.js';
 
 /** Prefix for a repeat's dump directory, so a stray one names its owner. */
 const DUMP_DIR_PREFIX = 'vat-lab-work-';

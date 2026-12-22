@@ -12,9 +12,24 @@ import { WORK_COUNTER_NAMES, WORK_COUNTER_ROLES, type WorkCounter, type WorkCoun
 import { WORK_COUNTERS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
-import { type DumpKind, type DumpsRefusal, readDumpFiles, refuseDumps } from '../../harness/dumps.js';
+import { type DumpKind, type DumpsRefusal, readDumpFiles, refuseDumps } from './dumps.js';
 
-import { type WorkCounterReading, WorkCounterNameSchema } from './types.js';
+/**
+ * A counter name this build reads — derived from the utils tuple, never a
+ * hand-kept copy. A dump from a newer vat carrying a counter this build does
+ * not know is therefore refused; run the lab from the newer side.
+ *
+ * ⚠️ Not when a counter was removed or renamed: a removed counter makes the
+ * older lab the reader of a mixed pair, and a renamed one leaves no lab build
+ * that reads dumps from both sides.
+ */
+export const WorkCounterNameSchema = z.enum(WORK_COUNTER_NAMES);
+
+/** One counter's count, summed across every process of the reported repeat. */
+export interface WorkCounterReading {
+  readonly name: WorkCounter;
+  readonly count: number;
+}
 
 /** The role whose dump a repeat must hold. */
 const CLI_ROLE: WorkCounterRole = 'cli';
@@ -68,7 +83,7 @@ export const WorkDumpSchema = z
 /** One process's dump, as this build reads it. */
 export type WorkDump = z.infer<typeof WorkDumpSchema>;
 
-/** How the shared reader names and refuses this facet's dumps. */
+/** How the shared reader names and refuses these dumps. */
 const WORK_DUMP_KIND: DumpKind<WorkDump> = {
   noun: 'work-counter dump',
   producer: 'vat build (one whose work counters this lab reads)',

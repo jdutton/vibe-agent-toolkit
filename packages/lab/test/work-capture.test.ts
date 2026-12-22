@@ -17,12 +17,12 @@ import { describe, expect, it } from 'vitest';
 
 import { createProgram } from '../src/bin/vat-lab.js';
 import { captureWork, workRowFromRepeats } from '../src/facets/work/capture.js';
-import { countOf, mergeWorkDumps, type WorkDumpsRead } from '../src/facets/work/dump.js';
 import { WORK_FACET } from '../src/facets/work/types.js';
 import { DEFAULT_MEASURED_COMMANDS } from '../src/harness/commands.js';
 import { armRunFailure, type SpecMeasurement } from '../src/harness/repeat.js';
 import type { SequenceResult } from '../src/harness/sequence.js';
 import type { CacheMode, CaptureRequest } from '../src/harness/types.js';
+import { countOf, mergeWorkDumps, type WorkDumpsRead } from '../src/harness/work-dump.js';
 
 const [SPEC] = DEFAULT_MEASURED_COMMANDS;
 if (SPEC === undefined) throw new Error('no default measured command');

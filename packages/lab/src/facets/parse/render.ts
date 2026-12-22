@@ -44,6 +44,7 @@
  */
 
 import type { ReportEnvelope } from '../../envelope/envelope.js';
+import type { ParseJobOutputStats } from '../../harness/parse-dump.js';
 import {
   countMovement,
   type LoadPhrasing,
@@ -66,7 +67,6 @@ import {
   type ParseAttribution,
   type ParseBody,
   type ParseCommandStats,
-  type ParseJobOutputStats,
   type ParseKindStats,
   type ParsePassStats,
   type TierRowStats,

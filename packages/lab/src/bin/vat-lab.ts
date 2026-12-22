@@ -88,7 +88,6 @@ import {
 import type { Validated } from '../facets/verdict/yaml-file.js';
 import { captureWork } from '../facets/work/capture.js';
 import { compareWork, workStabilityCaveat } from '../facets/work/compare.js';
-import { countOf } from '../facets/work/dump.js';
 import { renderWorkComparison, renderWorkReport } from '../facets/work/render.js';
 import { WORK_MIN_RUNS, type WorkCommandStats } from '../facets/work/types.js';
 import {
@@ -134,6 +133,7 @@ import { instrumentLabel, instrumentTrustNotes } from '../harness/render.js';
 import type { SequenceStep } from '../harness/sequence.js';
 import { resolveSubject } from '../harness/subject.js';
 import type { ArmState, CacheMode, CaptureRequest, InstrumentSource, ResolvedInstrument } from '../harness/types.js';
+import { countOf } from '../harness/work-dump.js';
 import { readReport, writeReport } from '../store.js';
 
 /*

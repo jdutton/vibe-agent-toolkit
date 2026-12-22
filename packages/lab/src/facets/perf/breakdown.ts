@@ -9,7 +9,8 @@
  * - MAIN THREAD rows are disjoint (io rows are self time, no parse pass does counted io), so with startup
  *   and idle they add up to the wall. What is left is `unattributedMs`, never clamped: clearly below zero
  *   means something was counted twice.
- * - WAITING rows overlap one another and whatever the main thread did meanwhile.
+ * - WAITING rows overlap one another and whatever the main thread did meanwhile. A call awaited outside
+ *   vat's io module is in none of them: it shows only as idle.
  * - WORKER rows are other threads' time, and a `worker-job` holds that thread's parse passes and io.
  */
 
@@ -19,10 +20,10 @@ import { IO_TIMING_ENV } from '@vibe-agent-toolkit/utils/io';
 import type { ReportEnvelope } from '../../envelope/envelope.js';
 import { captureDumpReport } from '../../harness/dump-capture.js';
 import { type DumpKind, readDumpFiles } from '../../harness/dumps.js';
+import { PARSE_DUMP_KIND, PARSE_TIMING_DIR_ENV, type ParseDump, type ParseDumpPass, type ParseThreadDump } from '../../harness/parse-dump.js';
 import { facetReportText, ms, noMeasurementLines, share, tally } from '../../harness/render.js';
 import type { SpecMeasurement } from '../../harness/repeat.js';
 import type { CacheMode, CaptureRequest, LoadReadings } from '../../harness/types.js';
-import { PARSE_DUMP_KIND, PARSE_TIMING_DIR_ENV, type ParseDump, type ParseDumpPass, type ParseThreadDump } from '../parse/dump.js';
 
 import { IO_TIMING_DUMP_KIND, type IoTimeRow, type IoTimingDump } from './io-timing-dump.js';
 
@@ -81,10 +82,16 @@ export interface ProcessBreakdown {
   /** Largest first; `startup` among them. */
   readonly main: readonly BreakdownRow[];
   readonly idleMs: number;
+  /**
+   * The least of `idleMs` that no waiting row can explain: what is left if no two recorded waits
+   * overlapped. A lower bound, 0 when the recorded waits could cover it all: the parse tier records
+   * sums, so how far its waits overlapped is not known.
+   */
+  readonly idleUnexplainedMs: number;
   /** `wallMs` less idle and every main row. Never clamped. */
   readonly unattributedMs: number;
-  /** What reading the clock cost, estimated; already inside the rows. */
-  readonly clock: { readonly ms: number; readonly calls: number };
+  /** What reading the clock cost, estimated; already inside the wall. */
+  readonly clock: { readonly ms: number; readonly pairs: number };
   readonly waiting: readonly WaitingRow[];
   readonly workers: readonly BreakdownRow[];
 }
@@ -123,6 +130,9 @@ function merged(rows: readonly BreakdownRow[]): BreakdownRow[] {
   return largestFirst([...byName.values()]);
 }
 
+/** A worker's awaited time under its own name: added to its blocking time, waits would read as time it worked. */
+const awaitedRow = (row: BreakdownRow): BreakdownRow => ({ ...row, name: `${row.name} (awaited)` });
+
 const ioRow = ({ op, place, ms: elapsed, calls }: IoTimeRow): BreakdownRow => ({ name: `${op} at ${place}`, ms: elapsed, calls });
 
 const passRow = ({ pass, elapsedMs, calls }: ParseDumpPass): BreakdownRow => ({ name: pass, ms: elapsedMs, calls });
@@ -152,6 +162,12 @@ function waitingRows({ own }: IoTimingDump, threads: readonly ParseThreadDump[])
   return [...io, ...tier].sort((a, b) => (b.inFlightMs ?? b.summedMs) - (a.inFlightMs ?? a.summedMs));
 }
 
+/** See {@link ProcessBreakdown.idleUnexplainedMs}. Where a row has its time in flight, `any io` already holds it. */
+function unexplainedIdle(idleMs: number, waiting: readonly WaitingRow[], anyIoMs: number): number {
+  const summed = waiting.filter(({ inFlightMs }) => inFlightMs === null).reduce((sum, row) => sum + row.summedMs, anyIoMs);
+  return Math.max(0, idleMs - summed);
+}
+
 /**
  * Break one process down.
  *
@@ -163,27 +179,28 @@ function processBreakdown(io: IoTimingDump, threads: readonly ParseThreadDump[])
   const own = threads.filter(({ threadId }) => threadId === 0);
   const others = threads.filter(({ threadId }) => threadId !== 0);
   const main = largestFirst([
-    { name: "startup, before the entry point's first line", ms: io.startupMs, calls: null },
+    { name: 'startup, before io timing began', ms: io.startupMs, calls: null },
     ...io.own.rows.filter(({ mode }) => mode === 'sync').map((row) => ioRow(row)),
     ...own.flatMap((thread) => parserRows(thread)),
     ...tierRows(own, 'blocking'),
   ]);
-  const clocked = io.own.rows.reduce((sum, { calls }) => sum + calls, 0);
+  const waiting = waitingRows(io, own);
   return {
     pid: io.pid,
     role: io.role,
     wallMs: io.process.wallMs,
     main,
     idleMs: io.idleMs,
+    idleUnexplainedMs: unexplainedIdle(io.idleMs, waiting, io.own.inFlight.find(({ op }) => op === 'all')?.ms ?? 0),
     unattributedMs: io.process.wallMs - io.idleMs - sumOf(main),
-    clock: { ms: clocked * io.clockPairMs, calls: clocked },
-    waiting: waitingRows(io, own),
+    clock: { ms: io.clock.pairs * io.clock.pairMs, pairs: io.clock.pairs },
+    waiting,
     workers: merged([
-      ...io.workers.map((row) => ioRow(row)),
+      ...io.workers.map((row) => (row.mode === 'sync' ? ioRow(row) : awaitedRow(ioRow(row)))),
       ...others.flatMap((thread) => parserRows(thread)),
       ...tierRows(threads, 'worker'),
       ...tierRows(others, 'blocking'),
-      ...tierRows(others, 'waiting'),
+      ...tierRows(others, 'waiting').map((row) => awaitedRow(row)),
     ]),
   };
 }
@@ -226,7 +243,14 @@ async function dumpsIn<TDump>(directory: string, kind: DumpKind<TDump>): Promise
   return read.ok ? read.dumps : read.refusal;
 }
 
-async function commandBreakdown(measurement: SpecMeasurement, directories: readonly string[]): Promise<BreakdownCommand> {
+/**
+ * Break one command's median repeat down.
+ *
+ * @param measurement - Its repeats
+ * @param directories - Each repeat's dump directory, in the same order
+ * @returns The breakdown of the repeat `reported` names
+ */
+export async function commandBreakdown(measurement: SpecMeasurement, directories: readonly string[]): Promise<BreakdownCommand> {
   const wallsMs = measurement.results.map(({ wallMs }) => wallMs);
   const base = { name: measurement.spec.name, args: measurement.args, cache: measurement.cache, wallsMs };
   const failed = (failure: string): BreakdownCommand => ({ ...base, reported: null, processes: [], failure });
@@ -242,6 +266,14 @@ async function commandBreakdown(measurement: SpecMeasurement, directories: reado
   return typeof processes === 'string' ? failed(`REFUSED: ${processes}`) : { ...base, reported: reported + 1, processes, failure: null };
 }
 
+/** What one repeat's measured run is given: both timings on, each with its own directory under the repeat's. */
+export function breakdownEnv(directory: string): Record<typeof IO_TIMING_ENV | typeof PARSE_TIMING_DIR_ENV, string> {
+  return {
+    [IO_TIMING_ENV]: safePath.join(directory, IO_DIRECTORY),
+    [PARSE_TIMING_DIR_ENV]: safePath.join(directory, PARSE_DIRECTORY),
+  };
+}
+
 /**
  * Run every command with both timings on and break its median repeat down.
  *
@@ -249,16 +281,7 @@ async function commandBreakdown(measurement: SpecMeasurement, directories: reado
  * @returns The report
  */
 export function captureBreakdown(request: CaptureRequest): Promise<ReportEnvelope<BreakdownBody>> {
-  return captureDumpReport(
-    BREAKDOWN_FACET,
-    request,
-    DUMP_DIR_PREFIX,
-    (directory) => ({
-      [IO_TIMING_ENV]: safePath.join(directory, IO_DIRECTORY),
-      [PARSE_TIMING_DIR_ENV]: safePath.join(directory, PARSE_DIRECTORY),
-    }),
-    commandBreakdown,
-  );
+  return captureDumpReport(BREAKDOWN_FACET, request, DUMP_DIR_PREFIX, breakdownEnv, commandBreakdown);
 }
 
 const NAME_WIDTH = 48;
@@ -268,6 +291,9 @@ const line = (name: string, ...figures: readonly string[]): string => `    ${nam
 
 const callsOf = (calls: number | null): string => (calls === null ? '-' : tally(calls));
 
+const waitingLine = ({ name, inFlightMs, summedMs, calls, open }: WaitingRow): string =>
+  line(open === 0 ? name : `${name} (${tally(open)} still open)`, inFlightMs === null ? '-' : ms(inFlightMs), ms(summedMs), tally(calls));
+
 function processLines(process: ProcessBreakdown): string[] {
   const { wallMs } = process;
   const mainLine = (name: string, elapsed: number, calls: number | null): string => line(name, ms(elapsed), share(elapsed, wallMs), callsOf(calls));
@@ -276,14 +302,13 @@ function processLines(process: ProcessBreakdown): string[] {
     '',
     line('MAIN THREAD, adds up to the wall', 'time', 'share', 'calls'),
     ...process.main.map((row) => mainLine(row.name, row.ms, row.calls)),
-    mainLine('idle, waiting for something below', process.idleMs, null),
+    mainLine('idle, nothing to run', process.idleMs, null),
+    mainLine('of idle, at least this has no wait listed', process.idleUnexplainedMs, null),
     mainLine('UNATTRIBUTED', process.unattributedMs, null),
-    mainLine('estimated clock cost, included above', process.clock.ms, process.clock.calls),
+    mainLine(`estimated cost of ${tally(process.clock.pairs)} clock pairs, included above`, process.clock.ms, null),
     '',
     line('WAITING, overlaps, never added up', 'in flight', 'summed', 'calls'),
-    ...process.waiting.map((row) =>
-      line(row.open === 0 ? row.name : `${row.name} (${tally(row.open)} still open)`, row.inFlightMs === null ? '-' : ms(row.inFlightMs), ms(row.summedMs), tally(row.calls)),
-    ),
+    ...(process.waiting.length === 0 ? [line('none recorded')] : process.waiting.map((row) => waitingLine(row))),
     '',
     line('WORKER THREADS, not main-thread wall', 'time', 'calls'),
     ...(process.workers.length === 0 ? [line('none ran')] : process.workers.map((row) => line(row.name, ms(row.ms), callsOf(row.calls)))),
@@ -314,7 +339,9 @@ export function renderBreakdown(report: ReportEnvelope<BreakdownBody>): string {
     legend:
       `Where the time went, one block per vat process. Both timings are on, so this explains ` +
       'a run and does not judge its speed (`perf ab` does). UNATTRIBUTED holds computing, garbage collection, SQLite, console output, modules ' +
-      'loaded after startup, and io done outside vat\'s io module.',
+      'loaded after startup, and blocking calls made outside vat\'s io module. A call awaited outside it, such as the vat wrapper\'s ' +
+      'wait for the CLI, is in no WAITING row and shows only as idle. `io.process.spawns at git` counts vat\'s calls, not processes: one ' +
+      'tree snapshot is one call that starts four. Its time is right.',
     blocks: report.body.commands.flatMap((command) => commandLines(command)),
   });
 }

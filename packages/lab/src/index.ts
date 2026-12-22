@@ -172,17 +172,32 @@ export {
   type MergedParseDumpsResult,
   type MergedParseKind,
   mergeParseDumps,
+  type ParseDumpsAccepted,
+  readParseDumps,
+  sameParseWork,
+} from './facets/parse/dump.js';
+export {
   PARSE_TIMING_DIR_ENV,
   type ParseDump,
   type ParseDumpKind,
   type ParseDumpPass,
   type ParseDumpProcess,
-  type ParseDumpsAccepted,
   ParseDumpSchema,
+  parsePassShape,
   parseTotalName,
-  readParseDumps,
-  sameParseWork,
-} from './facets/parse/dump.js';
+} from './harness/parse-dump.js';
+export {
+  countOf,
+  type MergedWorkDumps,
+  mergeWorkDumps,
+  readWorkDumps,
+  variedCounters,
+  WorkCounterNameSchema,
+  type WorkCounterReading,
+  type WorkDump,
+  WorkDumpSchema,
+  type WorkDumpsRead,
+} from './harness/work-dump.js';
 export { renderParseComparison, renderParseReport } from './facets/parse/render.js';
 export {
   PARSE_FACET,
@@ -191,7 +206,6 @@ export {
   ParseBodySchema,
   type ParseCommandStats,
   type ParseKindStats,
-  parsePassShape,
   type ParsePassStats,
 } from './facets/parse/types.js';
 
@@ -372,16 +386,6 @@ export {
   type WorkCounterMovement,
   type WorkMovement,
 } from './facets/work/compare.js';
-export {
-  countOf,
-  type MergedWorkDumps,
-  mergeWorkDumps,
-  readWorkDumps,
-  variedCounters,
-  type WorkDump,
-  type WorkDumpsRead,
-  WorkDumpSchema,
-} from './facets/work/dump.js';
 export { renderWorkComparison, renderWorkReport } from './facets/work/render.js';
 export {
   comparedExactly,
@@ -390,8 +394,6 @@ export {
   type WorkBody,
   WorkBodySchema,
   type WorkCommandStats,
-  WorkCounterNameSchema,
-  type WorkCounterReading,
 } from './facets/work/types.js';
 
 export {

@@ -32,22 +32,13 @@
 import type { ReportEnvelope } from '../../envelope/envelope.js';
 import { captureCommandRows } from '../../harness/dump-capture.js';
 import { judgeLoad, readLoad } from '../../harness/load-guard.js';
+import { PARSE_TIMING_DIR_ENV } from '../../harness/parse-dump.js';
 import type { SpecMeasurement } from '../../harness/repeat.js';
 import { buildReportEnvelope } from '../../harness/report.js';
 import type { CaptureRequest } from '../../harness/types.js';
 
-import {
-  attributionOf,
-  type MergedParseDumps,
-  PARSE_TIMING_DIR_ENV,
-  readParseDumps,
-  sameParseWork,
-} from './dump.js';
-import {
-  PARSE_FACET,
-  type ParseBody,
-  type ParseCommandStats,
-} from './types.js';
+import { attributionOf, type MergedParseDumps, readParseDumps, sameParseWork } from './dump.js';
+import { PARSE_FACET, type ParseBody, type ParseCommandStats } from './types.js';
 
 /** Prefix for a repeat's dump directory, so a stray one names its owner. */
 const DUMP_DIR_PREFIX = 'vat-lab-parse-';

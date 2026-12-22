@@ -32,14 +32,9 @@ import {
   type RowMovementKind,
   stabilityCaveat,
 } from '../../harness/facet-compare.js';
+import type { WorkCounterReading } from '../../harness/work-dump.js';
 
-import {
-  comparedExactly,
-  WORK_FACET,
-  WorkBodySchema,
-  type WorkCommandStats,
-  type WorkCounterReading,
-} from './types.js';
+import { comparedExactly, WORK_FACET, WorkBodySchema, type WorkCommandStats } from './types.js';
 
 /** This facet's body contract, as the shared comparison gates need it. */
 const WORK_CONTRACT = { facet: WORK_FACET, schema: WorkBodySchema } as const;

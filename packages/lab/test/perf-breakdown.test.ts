@@ -3,15 +3,19 @@
  * worker time stay out of that sum, and a repeat with half its dumps is refused.
  */
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { ParseDump, ParseDumpPass, ParseThreadDump } from '../src/facets/parse/dump.js';
-import { BREAKDOWN_FACET, breakdownOf, type BreakdownBody, captureBreakdown, medianRun, type ProcessBreakdown, renderBreakdown } from '../src/facets/perf/breakdown.js';
+import { BREAKDOWN_FACET, breakdownOf, type BreakdownBody, captureBreakdown, commandBreakdown, medianRun, type ProcessBreakdown, renderBreakdown } from '../src/facets/perf/breakdown.js';
 import { type IoTimeRow, type IoTimingDump, IoTimingDumpSchema } from '../src/facets/perf/io-timing-dump.js';
 import { EMPTY_ARM_ENVIRONMENT } from '../src/harness/arm-env.js';
+import { type ParseDump, type ParseDumpPass, type ParseThreadDump } from '../src/harness/parse-dump.js';
+import type { SpecMeasurement } from '../src/harness/repeat.js';
 
 import { probeSubject } from './capture-fixtures.js';
 import { cleanupProbes, probeCaptureDefaults, setupProbe } from './command-probe.js';
+import { writeDumpDir } from './dump-fixtures.js';
 import { CLEAN_LOAD, makeReport } from './report-fixtures.js';
 
 afterAll(cleanupProbes);
@@ -28,7 +32,7 @@ function ioDump(over: Partial<IoTimingDump> = {}): IoTimingDump {
     process: { wallMs: 1000, cpuUserMs: 900, cpuSystemMs: 50 },
     startupMs: 100,
     idleMs: 50,
-    clockPairMs: 0.5,
+    clock: { pairs: 12, pairMs: 0.5 },
     own: {
       rows: [ioRow('io.fs.lstat', 'sync', 8, 200), ioRow('io.fs.reads', 'async', 2, 5000)],
       inFlight: [
@@ -36,7 +40,7 @@ function ioDump(over: Partial<IoTimingDump> = {}): IoTimingDump {
         { op: 'io.fs.reads', ms: 400, open: 1 },
       ],
     },
-    workers: [ioRow('io.fs.reads', 'sync', 4, 7000)],
+    workers: [ioRow('io.fs.reads', 'sync', 4, 7000), ioRow('io.fs.reads', 'async', 1, 3000)],
     ...over,
   };
 }
@@ -64,7 +68,7 @@ function thread(threadId: number, tier: readonly ParseDumpPass[], parsed = true)
 const TIER = [pass('cache-read-decode', 5, 40), pass('cache-read-io', 5, 6000), pass('worker-job', 3, 8000), pass('wire-attach', 0, 0)];
 
 function parseDump(over: Partial<ParseDump> = {}): ParseDump {
-  return { pid: PID, process: { wallMs: 1000, cpuUserMs: 900, cpuSystemMs: 50 }, threads: [thread(0, TIER), thread(1, [])], ...over };
+  return { pid: PID, process: { wallMs: 1000, cpuUserMs: 900, cpuSystemMs: 50 }, threads: [thread(0, TIER), thread(1, [pass('cache-write', 2, 900)])], ...over };
 }
 
 /** The processes, where a refusal fails the test. */
@@ -81,20 +85,20 @@ function onlyProcess(io: IoTimingDump, parse: ParseDump): ProcessBreakdown {
 }
 
 describe('one process', () => {
-  const process = onlyProcess(ioDump(), parseDump());
-
-  it('ranks the main rows, and they, idle and the remainder add up to the wall', () => {
+  it('ranks the main rows, and leaves the wall less them and idle as the remainder', () => {
+    const process = onlyProcess(ioDump(), parseDump());
     expect(process.main).toEqual([
       { name: 'markdown remark-parse', ms: 250, calls: 3 },
       { name: 'io.fs.lstat at root', ms: 200, calls: 8 },
-      { name: "startup, before the entry point's first line", ms: 100, calls: null },
+      { name: 'startup, before io timing began', ms: 100, calls: null },
       { name: 'rest of markdown', ms: 50, calls: null },
       { name: 'cache-read-decode', ms: 40, calls: 5 },
     ]);
     expect(process.unattributedMs).toBe(1000 - 50 - 640);
   });
 
-  it('keeps what it waited for and what its workers did in tables of their own', () => {
+  it('keeps what it waited for and what its workers did in tables of their own, a worker\'s awaited time under its own name', () => {
+    const process = onlyProcess(ioDump(), parseDump());
     expect(process.waiting).toEqual([
       { name: 'cache-read-io', inFlightMs: null, summedMs: 6000, calls: 5, open: 0 },
       { name: 'any io', inFlightMs: 400, summedMs: 5000, calls: 2, open: 1 },
@@ -103,6 +107,8 @@ describe('one process', () => {
     expect(process.workers).toEqual([
       { name: 'worker-job', ms: 8000, calls: 3 },
       { name: 'io.fs.reads at root', ms: 7000, calls: 4 },
+      { name: 'io.fs.reads at root (awaited)', ms: 3000, calls: 1 },
+      { name: 'cache-write (awaited)', ms: 900, calls: 2 },
       { name: 'markdown remark-parse', ms: 250, calls: 3 },
       { name: 'rest of markdown', ms: 50, calls: null },
     ]);
@@ -113,8 +119,16 @@ describe('one process', () => {
     expect(workers.find(({ name }) => name === 'markdown remark-parse')).toEqual({ name: 'markdown remark-parse', ms: 500, calls: 6 });
   });
 
-  it('estimates the clock over every call it timed itself, waited for or not', () => {
-    expect(process.clock).toEqual({ ms: 5, calls: 10 });
+  it('estimates the clock over every pair of reads, which a call made in steps has several of', () => {
+    expect(onlyProcess(ioDump(), parseDump()).clock).toEqual({ ms: 6, pairs: 12 });
+  });
+
+  it.each([
+    ['all of it when nothing was waited for', { rows: [], inFlight: [] }, [], 900],
+    ['what is left if no two recorded waits overlapped', ioDump().own, [pass('cache-read-io', 5, 200)], 300],
+    ['nothing when the waits could have covered it', ioDump().own, TIER, 0],
+  ])('says how much idle time no recorded wait can explain: %s', (_case, own, tier, uncovered) => {
+    expect(onlyProcess(ioDump({ idleMs: 900, own }), parseDump({ threads: [thread(0, tier)] })).idleUnexplainedMs).toBe(uncovered);
   });
 
   it('shows a negative remainder: something was counted twice', () => {
@@ -152,6 +166,34 @@ it.each([
   expect(medianRun(walls)).toBe(index);
 });
 
+describe('three repeats', () => {
+  let root = '';
+  beforeEach(() => {
+    root = createTempDir('lab-breakdown-repeats-');
+  });
+  afterEach(() => {
+    removeTempDir(root);
+  });
+
+  it('reports the repeat with the median wall, from that repeat\'s own dumps', async () => {
+    const walls = [1300, 1000, 1100];
+    const directories = await Promise.all(
+      walls.map(async (wallMs, index) => {
+        const repeat = `repeat-${String(index)}`;
+        const process = { wallMs, cpuUserMs: 1, cpuSystemMs: 1 };
+        await writeDumpDir(root, safePath.join(repeat, 'io'), { 'io-timing-7.json': JSON.stringify(ioDump({ process })) });
+        await writeDumpDir(root, safePath.join(repeat, 'parse'), { 'parse-timing-7.json': JSON.stringify(parseDump({ process })) });
+        return safePath.join(root, repeat);
+      }),
+    );
+    const measurement = { spec: { name: 'validate' }, args: ['validate'], cache: 'warm', results: walls.map((wallMs) => ({ wallMs })), failure: null } as unknown as SpecMeasurement;
+    const command = await commandBreakdown(measurement, directories);
+    expect(command.failure).toBeNull();
+    expect(command.reported).toBe(3);
+    expect(command.processes.map(({ wallMs }) => wallMs)).toEqual([1100]);
+  });
+});
+
 it('refuses a build that writes no io timing dump', async () => {
   const probe = setupProbe('lab-breakdown-');
   const report = await captureBreakdown({ ...probeCaptureDefaults(probe, probeSubject(probe.cwd, 'probe', 'f'.repeat(64)), '2026-08-09T00:00:00.000Z'), env: EMPTY_ARM_ENVIRONMENT });
@@ -163,7 +205,7 @@ it('refuses a build that writes no io timing dump', async () => {
 it('prints the three tables, the remainder always', () => {
   const body: BreakdownBody = {
     commands: [
-      { name: 'validate', args: ['validate'], cache: 'warm', wallsMs: [1300, 1010, 1100], reported: 3, processes: processesOf([ioDump({ idleMs: 700 }), ioDump({ pid: 1, role: 'wrapper', workers: [] })], [parseDump()]), failure: null },
+      { name: 'validate', args: ['validate'], cache: 'warm', wallsMs: [1300, 1010, 1100], reported: 3, processes: processesOf([ioDump({ idleMs: 700 }), ioDump({ pid: 1, role: 'wrapper', idleMs: 700, own: { rows: [], inFlight: [] }, workers: [] })], [parseDump()]), failure: null },
       { name: 'audit', args: ['audit'], cache: 'warm', wallsMs: [], reported: null, processes: [], failure: 'REFUSED: no dumps' },
     ],
     load: CLEAN_LOAD,
@@ -176,13 +218,18 @@ it('prints the three tables, the remainder always', () => {
       'validate, warm: run 3 of 3, the median wall; range 1010.0ms to 1300.0ms',
       'MAIN THREAD, adds up to the wall | time | share | calls',
       'markdown remark-parse | 250.0ms | 25.0% | 3',
+      'idle, nothing to run | 700.0ms | 70.0% | -',
+      'of idle, at least this has no wait listed | 700.0ms | 70.0% | -',
       'UNATTRIBUTED | -340.0ms | -34.0% | -',
+      'estimated cost of 12 clock pairs, included above | 6.0ms | 0.6% | -',
       'WAITING, overlaps, never added up | in flight | summed | calls',
       'cache-read-io | - | 6000.0ms | 5',
       'any io (1 still open) | 400.0ms | 5000.0ms | 2',
       'WORKER THREADS, not main-thread wall | time | calls',
+      'none recorded',
       'none ran',
     ]),
   );
   expect(lines.join('\n')).toContain('REFUSED: no dumps');
+  expect(lines.join('\n')).toContain("counts vat's calls, not processes: one tree snapshot is one call that starts four");
 });
