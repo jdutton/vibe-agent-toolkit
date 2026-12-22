@@ -1316,7 +1316,7 @@ interface AuditAtPathOverrides {
  * The zero-files refusal is NOT here: the writer adds it from the registry's
  * denominator on the way out, as it does for every report verb.
  *
- * @internal Exported for integration testing only — not part of the public CLI API.
+ * @internal Shared with the corpus runner, whose rows are this report; not part of the public CLI API.
  */
 export function buildAuditReport(
   scanPath: string,

@@ -19,6 +19,7 @@
  * enumeration and listing is not in the population and is skipped silently.
  */
 import nodeFs from 'node:fs';
+import { parse } from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,6 +33,9 @@ import {
   type UnreadablePolicy,
 } from '../src/io/fs/file-crawler.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
+import * as gitRoot from '../src/io/git/git-root.js';
+import * as gitUtils from '../src/io/git/git-utils.js';
+import { settleRefusal } from '../src/listing-refusal.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { errnoError, withReaddirSyncRefused } from '../src/test-helpers.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
@@ -286,5 +290,24 @@ describe('crawlDirectorySync: a refused listing never becomes a shorter list', (
         withReaddirSyncRefused(root, 'EACCES', () => crawlWalk(root)),
       ).rejects.toThrow(/the scan root itself/);
     });
+  });
+});
+
+describe('crawlDirectorySync over a repository at the filesystem root', () => {
+  it('surfaces a directory git could not list', () => {
+    const root = toForwardSlash(parse(safePath.resolve('.')).root);
+    const locked = safePath.join(root, 'vat-locked');
+    vi.spyOn(gitRoot, 'gitFindRoot').mockReturnValue(root);
+    vi.spyOn(gitUtils, 'gitLsFiles').mockImplementation((options) => {
+      settleRefusal(options.unreadable, { kind: 'directory_unreadable', code: 'EACCES', directory: locked, transient: false });
+      return [];
+    });
+    const refused: string[] = [];
+    try {
+      crawlDirectorySync({ outputs: [], baseDir: root, include: ['**/*.md'], unreadable: { degrade: ({ directory }) => refused.push(directory) } });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(refused).toEqual([locked]);
   });
 });

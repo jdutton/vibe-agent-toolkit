@@ -5,7 +5,7 @@
 
 import path from 'node:path';
 
-import { type FsFaultContext, LINK_CHAIN_REFUSED_CODE, linkResolutionFault, safePath, toForwardSlash, toForwardSlashAnyPlatform, toNfc } from '@vibe-agent-toolkit/utils';
+import { type FsFaultContext, LINK_CHAIN_REFUSED_CODE, linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash, toForwardSlashAnyPlatform, toNfc } from '@vibe-agent-toolkit/utils';
 import { type RealpathTable, realpathRowFrom, isLinkChainRefusedError, followedRealpathSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
@@ -244,25 +244,19 @@ export function resolveLocalHref(
  * The containment rule itself: is `normalizedFile` at or under `normalizedRoot`?
  *
  * Pure — **both arguments must already be canonical and forward-slashed**; this
- * normalizes nothing and touches no filesystem. The parameter names say so, and
- * are also what satisfies the `local/no-path-startswith` rule: the guarantee it
- * enforces is discharged by the two callers below, which canonicalize through
- * `toForwardSlash` (`canonicalizeSync`) or read an already-forward-slashed row
- * out of the filled table (`realpathRowFrom`).
+ * canonicalizes nothing and touches no filesystem. The two callers below do, through
+ * `canonicalizeSync` or a row of the filled table (`realpathRowFrom`).
  *
  * It exists so the two `isWithinProject*` forms share **one** definition of
- * containment. Two copies of the `startsWith(root + '/') || === root` pair would
- * be free to drift, and a drift here silently changes which links are reported
- * as gitignored leaks.
+ * containment: a drift between two would silently change which links are
+ * reported as gitignored leaks.
  *
  * Lexical, argument order (file, root) — deliberately NOT named like the utils
  * sink helper `isUnderRoot(root, candidate)`, which asks the filesystem and
  * takes its arguments the other way round; an import swap must not compile.
  */
 function isPathUnderRoot(normalizedFile: string, normalizedRoot: string): boolean {
-  // The trailing slash prevents false positives like `/project-other` reading
-  // as being inside `/project`.
-  return normalizedFile.startsWith(normalizedRoot + '/') || normalizedFile === normalizedRoot;
+  return !relativeEscapesRoot(safePath.relative(normalizedRoot, normalizedFile));
 }
 
 /**

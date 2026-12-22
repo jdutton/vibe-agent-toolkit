@@ -30,4 +30,8 @@
   `LINK_MISSING_TARGET`. Locations become relative to the repository, and file and line counts change.
   Drop any `allow` entry added for the old code.
 - **A git repository at the filesystem root (`/.git`, as in some containers) was not found by
-  `gitFindRoot`, though `findProjectRoot` found it.** Both now do, as git does.
+  `gitFindRoot`, though `findProjectRoot` found it.** Both now do, as git does, so verbs run in such a
+  repository now apply its `.gitignore`.
+- **A project, scan or repository at the filesystem root (`/`, or a drive root) was treated as holding
+  nothing.** Its links read as outside the project, its excludes and `files:` globs matched nothing,
+  and the resource projection was empty. Expect findings there that were missing before.

@@ -512,6 +512,12 @@ describe('indexSkillLocations', () => {
     expect(index.exclusionOf(mdOf('outer-sibling'))).toBeUndefined();
   });
 
+  it('names an outer skill at the filesystem root', () => {
+    const outer: DistributedSkillLocation = { ...locationFor('outer'), skillSourceDir: safePath.resolve('/') };
+
+    expect(indexed([outer]).index.exclusionOf(mdOf('outer/inner'))).toMatchObject({ kind: 'nested', outer: { skillSourceDir: outer.skillSourceDir } });
+  });
+
   it('names the plugin for an untracked skill dir — listing the disk once', () => {
     const untracked: UntrackedPluginSkillDir = { pluginName: TREE_PLUGIN, skillSourceDir: safePath.join(skillsDir, 'fresh') };
     const { index, listings } = indexed([], [untracked]);

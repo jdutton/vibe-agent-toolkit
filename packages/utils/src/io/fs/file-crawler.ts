@@ -6,7 +6,7 @@ import { fsFaultOf } from '../../errors/errno-table.js';
 import { classifyFsFault, type FsFaultContext } from '../../errors/fs-fault.js';
 import { promised } from '../../in-order.js';
 import { crawlSideOf, requireUnreadablePolicy, settleCrawlRefusal, type UnreadablePolicy } from '../../listing-refusal.js';
-import { toForwardSlash, safePath } from '../../path-core.js';
+import { relativeEscapesRoot, toForwardSlash, safePath } from '../../path-core.js';
 import { gitFindRoot } from '../git/git-root.js';
 import { gitLsFiles } from '../git/git-utils.js';
 import { withGivenRoot } from '../place/root-store.js';
@@ -441,8 +441,8 @@ function crawlUnderBase(options: CrawlOptions): string[] {
           degrade: (refusal) => {
             // Strictly beneath the base: a repository is often an ancestor of
             // the crawl, and git names every refusal in the whole worktree.
-            if (!toForwardSlash(refusal.directory).startsWith(`${toForwardSlash(resolvedBaseDir)}/`)) return;
-            if (shouldExclude(toForwardSlash(safePath.relative(resolvedBaseDir, refusal.directory)))) return;
+            const belowBase = safePath.relative(resolvedBaseDir, refusal.directory);
+            if (belowBase === '' || relativeEscapesRoot(belowBase) || shouldExclude(belowBase)) return;
             raiseRefusal(refusal);
           },
         },

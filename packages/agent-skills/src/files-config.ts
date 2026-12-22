@@ -12,7 +12,7 @@ import { lstat } from 'node:fs/promises';
 
 import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, fsFaultOf, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, fsFaultOf, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { followedStatSync, isLinkChainRefusedError, followedKind, fileContentHash } from '@vibe-agent-toolkit/utils/io';
 import { glob } from 'glob';
 import picomatch from 'picomatch';
@@ -387,9 +387,8 @@ export function globEntryDest(
     safePath.resolve(safePath.join(projectRoot, staticGlobBase(entry.source))),
   );
   const abs = toForwardSlash(safePath.resolve(absSource));
-  if (!abs.startsWith(absoluteBase + '/')) return undefined;
-
-  const rel = abs.slice(absoluteBase.length + 1);
+  const rel = safePath.relative(absoluteBase, abs);
+  if (rel === '' || relativeEscapesRoot(rel)) return undefined;
   if (!picomatch.isMatch(rel, globMagicRemainder(entry.source), { dot: true })) return undefined;
   if (isNeverPackagedBasename(rel.slice(rel.lastIndexOf('/') + 1))) return undefined;
 

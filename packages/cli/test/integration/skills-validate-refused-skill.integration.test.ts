@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { overOutputRowsMarkdown } from '@vibe-agent-toolkit/utils/testing';
+import { overOutputRowsMarkdown, withReaddirSyncRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildAuditReport, resetAuditCaches } from '../../src/commands/audit.js';
@@ -121,6 +121,17 @@ describe('the project\'s skills, asked under both rulings in one run', () => {
 
     await expect(getDiscoveredSkillsByPath(SKILLS, root, 'refuse', undefined)).rejects.toThrow('deep');
     await expect(resolveProjectDeclaredEvalSuites(skill, 'refuse', undefined)).rejects.toThrow('deep');
+  });
+
+  it('nor does one that degraded past a directory it could not list', async () => {
+    const root = writeProject(SKILLS_BLOCK, { withAlpha: true });
+    const locked = safePath.join(root, 'skills', 'deep');
+    rmSync(safePath.join(locked, 'SKILL.md'));
+
+    await withReaddirSyncRefused(locked, 'EACCES', async () => {
+      expect([...(await getDiscoveredSkillsByPath(SKILLS, root, DEGRADE, undefined)).values()]).toEqual(['alpha']);
+      await expect(getDiscoveredSkillsByPath(SKILLS, root, 'refuse', undefined)).rejects.toThrow('skills/deep');
+    });
   });
 });
 

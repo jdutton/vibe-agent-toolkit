@@ -173,6 +173,12 @@ describe('recognisedCacheRoot', () => {
     expect(existsSync(safePath.join(chosen, 'important.txt'))).toBe(true);
   });
 
+  it('refuses a VAT_CACHE_DIR that is the filesystem root, as USAGE_INVALID', () => {
+    vi.stubEnv(VAT_CACHE_DIR_ENV, '/');
+
+    expect(() => recognisedCacheRoot()).toThrow(expect.objectContaining({ refusal: 'USAGE_INVALID' }) as Error);
+  });
+
   it('accepts a VAT_CACHE_DIR that carries the tag VAT writes, and the default location', async () => {
     const chosen = safePath.join(scratch(), 'ci-cache');
     vi.stubEnv(VAT_CACHE_DIR_ENV, chosen);

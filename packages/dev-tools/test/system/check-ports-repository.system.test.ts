@@ -55,7 +55,7 @@ describe('the resources.checks ports over this repository', () => {
 
   // Measured 11.3 s on an idle machine: a cold `vat resources check` over the repository (8.2 s) and
   // one ESLint pass over its 3,461 script files (9.5 s), run together, neither repeated. On the CI
-  // runner 31 to 43 s, and more than 120 s when other packages' system suites run beside it.
+  // runner 31 to 43 s, and it has exceeded 120 s with other packages' system suites beside it.
   beforeAll(async () => {
     const candidates = { [SELF_RULE]: treeFiles(REPO_ROOT, ['packages/*/src/**/*']), [BOUNDARY_RULE]: treeFiles(REPO_ROOT, [SCRIPTS]) };
     const selfBlocks = selfImportBlocks(workspacePackages());

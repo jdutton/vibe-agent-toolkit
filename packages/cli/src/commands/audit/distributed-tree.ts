@@ -93,7 +93,7 @@
 import { detectPackagedAgentInstructionFiles, materializeIssue } from '@vibe-agent-toolkit/agent-skills';
 import { getClaudeUserPaths, type GitTrackerSource } from '@vibe-agent-toolkit/claude-marketplace';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { issueLocation, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { issueLocation, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   gitFindRoot,
   GitTracker,
@@ -268,19 +268,12 @@ function canonicalPath(filePath: string, within: string): string {
 /**
  * True when `absolutePath` is `root` or lies beneath it.
  *
- * Both sides are put through {@link toForwardSlash} first: a Windows caller can
- * hand us a backslash path, and a prefix test across mixed separators reports a
- * sibling directory as "outside" — the exact shape that would quietly turn this
- * whole clause off on one platform.
- *
- * Exported because `audit.ts` asks the same containment question of the same
- * kind of path when deciding which crawl owns a subtree; a second spelling of a
- * prefix test is how the separator bug gets reintroduced on one side only.
+ * Lexical, over absolute paths in either separator, and right for a filesystem root, which a
+ * `root + '/'` prefix test is not. The CLI's one spelling of the question: `audit.ts` asks it of the
+ * crawl that owns a subtree, and `tree-copy.ts` of a plugin source and a link's target.
  */
 export function isWithin(root: string, absolutePath: string): boolean {
-  const normalizedRoot = toForwardSlash(root);
-  const normalizedPath = toForwardSlash(absolutePath);
-  return normalizedPath === normalizedRoot || normalizedPath.startsWith(`${normalizedRoot}/`);
+  return !relativeEscapesRoot(safePath.relative(root, absolutePath));
 }
 
 /**
