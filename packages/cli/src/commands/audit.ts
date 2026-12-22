@@ -2987,8 +2987,8 @@ function getOrCreateInventoryRegistry(
  * A PROVIDER, not an awaited registry, and only when there is a project root — the same
  * two rules `vat inventory`'s `linkRegistryProviderFor` follows, for the same two reasons:
  *
- * 1. **Unresolved.** `extractClaudePluginInventory` promises "never throws — all failures
- *    surface via parseErrors[]", and that promise holds only while the crawl runs inside
+ * 1. **Unresolved.** `extractClaudePluginInventory` files an unreadable path as a
+ *    parseErrors[] row (a failing device throws), but only while the crawl runs inside
  *    `walkLinkedFiles`'s try/catch. Awaiting it here moved the crawl outside that catch,
  *    so one unreadable markdown file anywhere under the root aborted the WHOLE audit with
  *    `status: error` and exit code 2 instead of degrading three link walks. The extractor
