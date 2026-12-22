@@ -40,6 +40,7 @@ export const ACCEPTED_ADVISORIES: Readonly<Record<string, AcceptedAdvisory>> = {
   // domutils 3 has no fixed release, and cheerio throws on domutils 4. See the entries' comment.
   'GHSA-42h4-gpjh-8xhf': { package: 'domutils', accepted: ['3.2.2'] },
   'GHSA-5pwf-qwq7-cwxj': { package: 'domutils', accepted: ['3.2.2'] },
+  'GHSA-67qx-9g9r-35qr': { package: 'domutils', accepted: ['3.2.2'] },
   'GHSA-f3vc-4w2g-4762': { package: 'domutils', accepted: ['3.2.2'] },
   'GHSA-pvqx-4ghw-x6gp': { package: 'domutils', accepted: ['3.2.2'] },
   'GHSA-qx47-vpjg-465w': { package: 'domutils', accepted: ['3.2.2'] },
