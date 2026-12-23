@@ -45,10 +45,15 @@
   or a named pipe.** It passed over a directory, and waited for ever on a pipe it had to read.
 - **`vat audit --compat --settings` no longer takes a `hooks.json` in the plugin's own directory for hooks when it is a
   directory**, nor a `Hooks.json` on a disk that ignores case.
+- **`vat audit --compat` of a directory with a `SKILL.md`, a `plugin.json` and a `marketplace.json` shows the plugin's
+  compatibility and settings blocks once**, on its `claude-plugin` entry. The `marketplace` entry repeated them: read
+  them from the plugin's.
 - **`vat audit` of a marketplace that is its own plugin (`"./"`, with a `plugin.json`) audits that plugin too**: its
   manifest, its skills and the files it declares.
 - **`vat audit` of a marketplace no longer says that a plugin's directory does not exist when the system refuses to show
   it** (`MARKETPLACE_PLUGIN_SOURCE_MISSING`, an error). It says it could not look (`SCAN_PATH_UNREADABLE`, a warning).
+- **`vat inventory` of a marketplace reports each plugin whose directory the system refuses to show**, at the plugin's own
+  path (`SCAN_PATH_UNREADABLE`, a warning). It listed the plugin with `exists: false` and said nothing.
 - **`@vibe-agent-toolkit/resource-compiler` no longer depends on `chokidar` and `glob`.** Install them yourself if
   you relied on getting them from it.
 
