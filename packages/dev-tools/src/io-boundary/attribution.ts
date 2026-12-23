@@ -129,7 +129,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'io.fs.readlink': ['fs.readlinkSync', 'fs.promises.readlink'],
   'io.fs.access': ['fs.existsSync'],
   'io.fs.open': [OPEN_SYNC, HANDLE_OPENER],
-  'io.fs.reads': [READ_FILE_SYNC, 'fs.promises.readFile', READ_SYNC],
+  'io.fs.reads': [READ_FILE_SYNC, 'fs.promises.readFile', READ_SYNC, 'fs.createReadStream'],
   'io.fs.writes': ['fs.writeFileSync', 'fs.promises.writeFile'],
   'io.fs.mkdir': ['fs.mkdirSync', 'fs.promises.mkdir', 'fs.promises.mkdtemp'],
   'io.fs.remove': ['fs.rmSync', 'fs.promises.rm', 'fs.promises.rmdir', 'fs.promises.unlink', 'fs.unlinkSync'],
