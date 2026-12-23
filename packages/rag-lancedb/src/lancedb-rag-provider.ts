@@ -311,21 +311,25 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    */
   private async reconnectAndOpenTable(): Promise<RagStore> {
     const connection = await openRagStore(this.config.dbPath);
+    let table: RagTable | null;
+    try {
+      // No table: created on the first insert in admin mode; in readonly mode
+      // the operations that require one fail gracefully.
+      const tableNames = await connection.tableNames();
+      table = tableNames.includes(TABLE_NAME) ? await this.openChunkTable(connection) : null;
+    } catch (error) {
+      await Promise.allSettled([connection.close()]);
+      throw error;
+    }
+
+    // Together, and only once the table is open: `connected()` takes a connection
+    // as ready, so an overlapping delete that saw one without its table deleted nothing.
     this.connection = connection;
+    this.table = table;
     // The memoized documents handle belongs to the connection just replaced.
     // Keeping it would hand later writes a table bound to a dead connection —
     // the same buffer-lifecycle hazard this reconnect exists to avoid.
     this.documentsTable = null;
-
-    const tableNames = await connection.tableNames();
-    if (tableNames.includes(TABLE_NAME)) {
-      this.table = await this.openChunkTable(connection);
-    } else {
-      // Table doesn't exist
-      // In admin mode: will be created on first insert
-      // In readonly mode: operations that require table will fail gracefully
-      this.table = null;
-    }
     return connection;
   }
 
