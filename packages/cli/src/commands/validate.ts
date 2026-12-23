@@ -27,6 +27,7 @@
 
 import { type ProjectConfig } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, withWorkPhase } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { marksOperandRefusalByHand } from '../command-tree.js';
@@ -242,6 +243,7 @@ function hasChecksPhase(config: ProjectConfig | undefined): boolean {
  *
  * @param config - The project's config, or undefined when there is none
  * @param run - The run's inputs, all required
+ * @param run.cwd - The working directory, where the skills phase loads the config
  * @param run.root - The project root this run resolved; the `checks` phase's child checks exactly it
  * @param run.verbose - Forwarded to the resources, checks and skills phases
  * @param run.debug - Forwarded to the `checks` phase's child
@@ -253,6 +255,7 @@ function hasChecksPhase(config: ProjectConfig | undefined): boolean {
 export function selectValidateSurfaces(
   config: ProjectConfig | undefined,
   run: {
+    readonly cwd: string;
     readonly root: string;
     readonly verbose: boolean;
     readonly debug: boolean;
@@ -261,7 +264,7 @@ export function selectValidateSurfaces(
     readonly checksTurn: () => Promise<GateDecision>;
   },
 ): PhaseSelection {
-  const { root, verbose, debug, base, context, checksTurn } = run;
+  const { cwd, root, verbose, debug, base, context, checksTurn } = run;
   // Forwarded to every surface, exactly as `vat verify` forwards its own. Both
   // validators already accept `-v, --verbose`; only this command lacked the
   // flag, which made the collapsed warning/info detail unreachable HERE while
@@ -293,7 +296,7 @@ export function selectValidateSurfaces(
       schema: SKILLS_VALIDATE_REPORT_SCHEMA,
       // The phase validates the POOL (`skills.include`); a project whose skills are all plugin-local has
       // none, and its block is there for their config. The cwd is where the phase itself loads the config.
-      examined: skillsPhaseExamined(SKILLS_VALIDATE_EXAMINED, () => shipsPluginLocalSkills(config, process.cwd())),
+      examined: skillsPhaseExamined(SKILLS_VALIDATE_EXAMINED, () => shipsPluginLocalSkills(config, cwd)),
       run: () => runSkillsValidatePhase(undefined, { verbose }, context),
     });
   }
@@ -362,18 +365,20 @@ async function validateTopLevelCommand(
 
     // requireProjectRoot returns the discovered root; read config from there so a
     // subdirectory invocation doesn't load an empty config and falsely pass.
-    const projectRoot = requireProjectRoot(process.cwd(), COMMAND_NAME);
+    const cwd = currentDirectory();
+    const projectRoot = requireProjectRoot(cwd, COMMAND_NAME);
     const config = loadConfig(projectRoot, 'source');
     const debug = options.debug === true;
     // Armed before the resources phase: the gate listens for the home population's settlement.
     const request = { root: projectRoot, debug, base: options.base, config };
     const overlap = createValidateChecksOverlap(
       { ...request, checksPhase: hasChecksPhase(config) },
-      liveOverlapSeams(request, process.env),
+      liveOverlapSeams(request),
     );
     await withRunContext({ verb: 'validate', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: overlap.homeSettledListener }, async (context) => {
       const phases = applyPhaseSelection(
         selectValidateSurfaces(config, {
+          cwd,
           root: projectRoot,
           verbose: options.verbose === true,
           debug,

@@ -83,7 +83,7 @@ import {
   isGitUrl,
   parseGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
-import { followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import {
@@ -1098,7 +1098,7 @@ function deriveScanRoot(targetPath: string): string {
  * root. `null` (no config and no git anywhere above) falls back to the target.
  */
 function deriveConfigRoot(targetPath: string | undefined): string {
-  const start = targetPath === undefined ? process.cwd() : deriveScanRoot(targetPath);
+  const start = targetPath === undefined ? currentDirectory() : deriveScanRoot(targetPath);
   return findProjectRoot(start) ?? start;
 }
 
@@ -1522,7 +1522,7 @@ export async function auditCommand(
       return;
     }
 
-    const scanPath = targetPath ? safePath.resolve(targetPath) : process.cwd();
+    const scanPath = targetPath ? safePath.resolve(targetPath) : currentDirectory();
     const unusable = await unusableRootRefusal(scanPath);
     if (unusable !== undefined) throw unusable;
     process.exit(exitCodeForReport(publishAudit(await buildAuditAtPath(scanPath, options), [])));

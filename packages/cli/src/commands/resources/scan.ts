@@ -4,6 +4,7 @@
 
 import { type ContentKey, type CrawlSourceKind, notAdmittedCount, notAdmittedFindings, notAdmittedInScope } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../../utils/document-writer.js';
@@ -157,7 +158,7 @@ export async function scanCommand(
 
   try {
     // Resolve projectRoot at the CLI boundary (spec §5/§7 — loud-cwd policy).
-    const projectRoot = projectRootOrLoudCwd(pathArg ?? process.cwd(), logger);
+    const projectRoot = projectRootOrLoudCwd(pathArg ?? currentDirectory(), logger);
 
     // One run around the whole scan: the registry is the run's view, so nothing
     // of it is read after the run closes and releases its contents and parses.

@@ -35,6 +35,9 @@ export {
   openChildOutput,
   spawn,
   spawnSync,
+  startWorker,
+  whenStandardInputEnds,
+  writeOutput,
 } from './io/process/primitives.js';
 
 export {

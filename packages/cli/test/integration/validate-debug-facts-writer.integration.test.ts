@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { VALIDATE_DEBUG_FACTS_ENV } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   openDebugFacts,
@@ -24,12 +24,14 @@ beforeEach(() => {
   work = createTestTempDir('vat-debug-facts-');
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanupTestTempDir(work);
 });
 
 describe('writeDebugFacts', () => {
-  it('writes nothing when the env is unset', () => {
-    const directory = openDebugFacts({});
+  it.each([undefined, ''])('writes nothing when the env is unset or empty (%o)', (unset) => {
+    vi.stubEnv(VALIDATE_DEBUG_FACTS_ENV, unset);
+    const directory = openDebugFacts();
 
     expect(writeDebugFacts(directory, SEQUENTIAL)).toBeNull();
     // An unset directory resolving to the working directory would land the dump there.
@@ -38,7 +40,8 @@ describe('writeDebugFacts', () => {
 
   it('writes the facts the run observed, once, into the directory the env names', () => {
     const named = safePath.join(work, 'facts');
-    const directory = openDebugFacts({ [VALIDATE_DEBUG_FACTS_ENV]: named });
+    vi.stubEnv(VALIDATE_DEBUG_FACTS_ENV, named);
+    const directory = openDebugFacts();
 
     const written = writeDebugFacts(directory, SEQUENTIAL);
 

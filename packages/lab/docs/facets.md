@@ -337,7 +337,8 @@ nothing; it sets that variable per repeat, as `crawl` sets its own.
   opening the dump to see where the I/O went.
 - Counters compare exactly, with one declared exception table (`comparedExactly` in
   `work/types.ts`): `parse.refused.load` depends on machine load and `parse.redispatched` on a cache
-  entry vanishing mid-run, so both are reported in every mode; in
+  entry vanishing mid-run, and `io.process.threads` follows the processor count and the parses stopped
+  at their time limit, so all three are reported in every mode; in
   `cold` mode `parse.dispatched` and `parse.cache.hit` are reported too, because the dispatcher's
   look-ahead window can have two files with one content key in flight and both miss. A
   reported-only counter is printed and listed when it moves, never makes `stable` false and never

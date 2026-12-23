@@ -24,18 +24,18 @@ type IoOpCounter = Exclude<IoCounter, `io.place.${string}`>;
 
 /**
  * Where an operation's place is counted: a fixed counter (git by construction, a root's own
- * realpath, VAT's state roots), or `'classified'`, the place counter the classifier answers for
+ * realpath, VAT's state roots), `'none'` for one that touches no place, or `'classified'`, the place counter the classifier answers for
  * the path acted on (one of {@link CLASSIFIED_PLACE_COUNTERS}).
  */
-export type PrimitivePlace = `io.place.${IoPlace | 'unclassified'}` | 'classified';
+export type PrimitivePlace = `io.place.${IoPlace | 'unclassified'}` | 'classified' | 'none';
 
 /** Why an export counts nothing. */
 export type CountsNothingBecause =
   /** It parses or builds bytes it is handed: an I/O-set library making no syscall. */
   | 'inMemory'
-  /** It signals a process: control, not I/O (design 1.5). */
+  /** It signals a process, or waits for its supervisor's end: control, not I/O. */
   | 'processControl'
-  /** It reads this process's own state (home, temp name, environment), as the environment is read. */
+  /** It reads or sets this process's own state (home, temp name, current directory), as the environment is read. */
   | 'processState'
   /** A constant, or a function of its arguments alone. */
   | 'pure';
@@ -143,12 +143,15 @@ const OPEN_FOR_READING = classified({ 'io.fs.open': 1, 'io.fs.stat': 1 }, 2);
 const OPEN_NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) === undefined ? classified({ 'io.fs.open': 1, 'io.fs.stat': 1, 'io.fs.lstat': 2 }, 4) : OPEN_FOR_READING;
 const OPEN = once('io.fs.open');
 const SPAWN_CLASSIFIED = once(SPAWNS);
+/** One operation that touches no place, moving `op` once per call. */
+const nowhere = (op: IoOpCounter): OperationCounting => operation('none', { [op]: 1 }, 0);
 const SPAWN_AT_GIT = operation(GIT, { [SPAWNS]: 1 }, 1);
 const RESOLVE = once('io.resolve.calls');
 const STATE_ROOT_REALPATH = operation(VAT_STATE, { [REALPATHS]: 1 }, 1);
 const IN_MEMORY = nothing('inMemory');
 const PROCESS_STATE = nothing('processState');
 const PURE = nothing('pure');
+const PROCESS_CONTROL = nothing('processControl');
 
 /** Each io area's primitives file (`io/<area>/primitives.ts`), export by export. */
 export const PRIMITIVE_COUNTERS = {
@@ -178,6 +181,7 @@ export const PRIMITIVE_COUNTERS = {
     readlinkSync: READLINK,
     readlink: READLINK,
     existsSync: once('io.fs.access'),
+    accessSync: once('io.fs.access'),
     readFileSync: READ,
     readFile: READ,
     writeFileSync: WRITE,
@@ -200,9 +204,11 @@ export const PRIMITIVE_COUNTERS = {
     openForReading: OPEN_FOR_READING,
     openForReadingSync: OPEN_FOR_READING,
     openForReadingNoFollow: OPEN_NO_FOLLOW,
+    openForReadingNoFollowSync: OPEN_NO_FOLLOW,
     outside: { kind: 'purposeVariants' },
     homeDirectory: PROCESS_STATE,
     currentDirectory: PROCESS_STATE,
+    changeDirectory: PROCESS_STATE,
     tempDirectoryName: PROCESS_STATE,
     operatorUserName: PROCESS_STATE,
   },
@@ -225,6 +231,7 @@ export const PRIMITIVE_COUNTERS = {
     performSteps: { kind: 'placeHalf' },
     performLater: { kind: 'placeHalf' },
     performAtGit: SPAWN_AT_GIT,
+    performNowhere: nowhere('io.process.outputs'),
     performAtNetwork: operation(NETWORK, { [REQUESTS]: 1, 'io.net.requests.remote': 1 }, 1),
     // A lookup that found a path; its miss (host, or unclassified) is pinned in each lookup's own test.
     performLookup: { kind: 'placeHalf' },
@@ -250,7 +257,10 @@ export const PRIMITIVE_COUNTERS = {
     whichSync: RESOLVE,
     // Its write end, then its read end; the reads count as they are made.
     openChildOutput: { kind: 'operations', each: [OPEN, OPEN] },
-    kill: nothing('processControl'),
+    kill: PROCESS_CONTROL,
+    startWorker: nowhere('io.process.threads'),
+    writeOutput: nowhere('io.process.outputs'),
+    whenStandardInputEnds: PROCESS_CONTROL,
   },
   resolve: {
     resolvePackage: RESOLVE,
@@ -276,6 +286,7 @@ export function movesOf(counting: PrimitiveCounting): readonly IoOpCounter[] {
 
 /** The counters one place moves: a classified place may be any classifier answer, and an intent note. */
 function countersOfPlace(place: PrimitivePlace): readonly IoCounter[] {
+  if (place === 'none') return [];
   return place === CLASSIFIED ? [...CLASSIFIED_PLACE_COUNTERS, ...IO_INTENT_COUNTERS] : [place];
 }
 

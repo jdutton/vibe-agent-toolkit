@@ -32,6 +32,7 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { fsFaultOf, safePath } from '@vibe-agent-toolkit/utils';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { DocumentFormat } from '../../report-schemas.js';
 import { CommandRefusalError } from '../../utils/command-refusal.js';
@@ -352,7 +353,7 @@ async function runValidation(
   // The operator's schema first: a schema that cannot be used refuses the run
   // before anything is crawled.
   if (options.frontmatterSchema) logger.debug(`Loading frontmatter schema from: ${options.frontmatterSchema}`);
-  const frontmatterSchemaObj = loadFlagSchema(options, process.cwd());
+  const frontmatterSchemaObj = loadFlagSchema(options, currentDirectory());
 
   // Load resources with config support, as one phase of the run.
   const { registry, config, gitTracker, population, projectRoot } = await loadResourcesWithConfig(pathArg, run, 'admit', logger);
@@ -507,7 +508,7 @@ export async function validateCommand(
   // Resolve projectRoot at the CLI boundary (spec §5/§7 — loud-cwd policy): the run's root.
   const { report } = await runInOwnRun(
     VERB,
-    () => projectRootOrLoudCwd(pathArg ?? process.cwd(), createLogger(options.debug ? { debug: true } : {})),
+    () => projectRootOrLoudCwd(pathArg ?? currentDirectory(), createLogger(options.debug ? { debug: true } : {})),
     (run) => runResourcesValidatePhase(pathArg, options, run),
     GATE,
   );

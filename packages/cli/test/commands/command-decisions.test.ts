@@ -144,21 +144,21 @@ describe('vat claude plugin uninstall: which invocation is refused before any lo
   const { resolvePluginKeys } = uninstallInternal;
 
   it('a key beside --all is refused, since --all would ignore it', () => {
-    const refusal = refusalOf(() => resolvePluginKeys('p@mp', { all: true }, fakeLogger() as never));
+    const refusal = refusalOf(() => resolvePluginKeys('p@mp', { all: true }, process.cwd(), fakeLogger() as never));
     expect(refusal.refusal).toBe('USAGE_INVALID');
     expect(refusal.message).toContain('"p@mp" would be ignored by --all');
   });
 
   it('no key and no --all is refused with the two usages', () => {
-    expect(refusalOf(() => resolvePluginKeys(undefined, {}, fakeLogger() as never)).message).toContain('vat claude plugin uninstall --all');
+    expect(refusalOf(() => resolvePluginKeys(undefined, {}, process.cwd(), fakeLogger() as never)).message).toContain('vat claude plugin uninstall --all');
   });
 
   it('a well-formed key is the one key to uninstall', () => {
-    expect(resolvePluginKeys('p@mp', {}, fakeLogger() as never)).toEqual(['p@mp']);
+    expect(resolvePluginKeys('p@mp', {}, process.cwd(), fakeLogger() as never)).toEqual(['p@mp']);
   });
 
   it('a key with no marketplace half is refused by the library\'s one rule', () => {
-    expect(() => resolvePluginKeys('p@', {}, fakeLogger() as never)).toThrow(expect.objectContaining({ code: 'PLUGIN_KEY_INVALID' }));
+    expect(() => resolvePluginKeys('p@', {}, process.cwd(), fakeLogger() as never)).toThrow(expect.objectContaining({ code: 'PLUGIN_KEY_INVALID' }));
   });
 });
 

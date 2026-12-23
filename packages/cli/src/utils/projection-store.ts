@@ -84,7 +84,7 @@ import {
   type LfsPointer,
   withGitSnapshotCache,
 } from '@vibe-agent-toolkit/utils/git';
-import { CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
@@ -163,8 +163,8 @@ const PROJECTION_STORE_BACKEND: OptionalBackend = {
  * @returns `true` when a store is selected
  */
 export function projectionStoreSelected(): boolean {
-  if (parseEnvBoolean(process.env[CACHE_ENV]) === false) return false;
-  const selector = process.env[PROJECTION_STORE_ENV];
+  if (parseEnvBoolean(readEnv(CACHE_ENV)) === false) return false;
+  const selector = readEnv(PROJECTION_STORE_ENV);
   // Unset is the default and the default is on.
   if (selector === undefined) return true;
   // `VAT_PROJECTION_STORE=` — see PROJECTION_STORE_OFF on why empty is off here
@@ -262,8 +262,8 @@ function noticeLfsFilterAbsent(key: GitTreeKey, root: string): void {
  * @returns The snapshot, its hash replaced under the test seam
  */
 function withTestTreeHash(snapshot: GitTreeKey): GitTreeKey {
-  const file = process.env[TEST_TREE_HASH_FILE_ENV]?.trim() ?? '';
-  const inTest = (process.env[TEST_USER_STATE_UNDER]?.trim() ?? '') !== '';
+  const file = readEnv(TEST_TREE_HASH_FILE_ENV)?.trim() ?? '';
+  const inTest = (readEnv(TEST_USER_STATE_UNDER)?.trim() ?? '') !== '';
   if (file === '' || !inTest) return snapshot;
   let hash: string;
   try {
@@ -520,7 +520,7 @@ export function cacheRootInsideTree(root: string): boolean {
 function noticeCacheRootInsideTree(root: string): void {
   if (!cacheRootInsideTree(root)) return;
   const cacheRoot = vatCacheRoot();
-  const configured = process.env[VAT_CACHE_DIR_ENV];
+  const configured = readEnv(VAT_CACHE_DIR_ENV);
   const chosenBy = configured === undefined || configured === ''
     ? `The default cache root (${cacheRoot}, under the temp directory) is inside the scanned tree ${root}. Set ${VAT_CACHE_DIR_ENV} to a directory`
     : `${VAT_CACHE_DIR_ENV} (${cacheRoot}) is inside the scanned tree ${root}. Point it at a directory`;
@@ -718,12 +718,12 @@ function relationSource(sources: RunHydrationSources, spec: StoredRelationSpec):
  * @returns The seams
  */
 export async function dataStageSeamsFor(store: FactStore | undefined, attempt: number): Promise<DataStageSeams> {
-  const inTest = (process.env[TEST_USER_STATE_UNDER]?.trim() ?? '') !== '';
-  const afterWrite = attemptListed(TEST_EVICT_ROW_SET_ENV, attempt);
-  const beforeValues = attemptListed(TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, attempt);
-  const beforeDeclaredRead = attemptListed(TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, attempt);
-  const beforeReducedRead = attemptListed(TEST_EVICT_REDUCE_BEFORE_COPY_ENV, attempt);
-  const failReducedWrite = attemptListed(TEST_FAIL_REDUCE_WRITE_ENV, attempt);
+  const inTest = (readEnv(TEST_USER_STATE_UNDER)?.trim() ?? '') !== '';
+  const afterWrite = attemptListed(readEnv(TEST_EVICT_ROW_SET_ENV), attempt);
+  const beforeValues = attemptListed(readEnv(TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV), attempt);
+  const beforeDeclaredRead = attemptListed(readEnv(TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV), attempt);
+  const beforeReducedRead = attemptListed(readEnv(TEST_EVICT_REDUCE_BEFORE_COPY_ENV), attempt);
+  const failReducedWrite = attemptListed(readEnv(TEST_FAIL_REDUCE_WRITE_ENV), attempt);
   if (store === undefined || !inTest || (!afterWrite && !beforeValues && !beforeDeclaredRead && !beforeReducedRead && !failReducedWrite)) return NO_DATA_STAGE_SEAMS;
   const { evictReduceForTest, evictRowSetForTest } = await import('@vibe-agent-toolkit/projection-sqlite/testing');
   const evictFirst = (facts: readonly RowSetId[]): void => {
@@ -752,14 +752,14 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
 }
 
 /**
- * Whether the comma-separated attempt list in `variable` names `attempt`.
+ * Whether the comma-separated attempt list names `attempt`.
  *
- * @param variable - The environment variable
+ * @param listed - The variable's value, or undefined when unset
  * @param attempt - The attempt
  * @returns True when listed
  */
-function attemptListed(variable: string, attempt: number): boolean {
-  return (process.env[variable] ?? '').split(',').some((entry) => entry.trim() === String(attempt));
+function attemptListed(listed: string | undefined, attempt: number): boolean {
+  return (listed ?? '').split(',').some((entry) => entry.trim() === String(attempt));
 }
 
 /**

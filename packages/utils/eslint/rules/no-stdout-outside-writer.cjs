@@ -15,7 +15,7 @@
  *   stdout (`console.error` / `console.warn` are stderr, the human channel,
  *   and are not this rule's business);
  * - a call to a stdout-writing helper BY NAME — `writeStdoutSync`,
- *   `writeAllSync`, bare or as a member — and one HANDED ON as an argument
+ *   `writeOutput`, bare or as a member — and one HANDED ON as an argument
  *   (`render(result, writeStdoutSync)`), which writes stdout just the
  *   same. A rule that saw only the primitives was blind to every command that
  *   writes through a helper.
@@ -41,7 +41,7 @@ const STDOUT_CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'dir', 'table'])
 /** Helpers that write stdout, recognised by name wherever they are imported from. */
 const STDOUT_HELPERS = new Set([
   'writeStdoutSync',
-  'writeAllSync',
+  'writeOutput',
 ]);
 
 /** Whether `node` is `<object>.<property>` (non-computed) with an identifier object. */

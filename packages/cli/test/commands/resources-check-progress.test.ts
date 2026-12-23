@@ -199,12 +199,19 @@ describe('createProgressWriter', () => {
 /** The supervisor pid the listener names. */
 const SUPERVISOR_PID = 4242;
 
+/** A stream this test owns, in the place of this process's own standard input. */
+function standInForStdin(): PassThrough {
+  const stdin = new PassThrough();
+  vi.spyOn(process, 'stdin', 'get').mockReturnValue(stdin as unknown as typeof process.stdin);
+  return stdin;
+}
+
 /** Install the supervisor-gone listener on a stream this test owns, with `process.exit` and stderr captured. */
 function listen(): { stdin: PassThrough; exit: MockInstance; stderr: MockInstance } {
   const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
   const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  const stdin = new PassThrough();
-  endWhenSupervisorGone('resources check', SUPERVISOR_PID, stdin);
+  const stdin = standInForStdin();
+  endWhenSupervisorGone('resources check', SUPERVISOR_PID);
   return { stdin, exit, stderr };
 }
 
@@ -239,21 +246,11 @@ describe('endWhenSupervisorGone', () => {
     expect(String(stderr.mock.calls[0]?.[0])).toContain(`pid ${String(SUPERVISOR_PID)}`);
   });
 
-  // A child that finishes must never be held open by the stream it listens on.
-  it('unreferences the stream it listens on', () => {
-    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-    const stdin = Object.assign(new PassThrough(), { unref: vi.fn() });
-
-    endWhenSupervisorGone('resources check', SUPERVISOR_PID, stdin);
-
-    expect(stdin.unref).toHaveBeenCalledOnce();
-  });
-
   it('names the query, never a check, when the supervised run is `vat resources query --budget`', async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const stdin = new PassThrough();
-    endWhenSupervisorGone('resources query', SUPERVISOR_PID, stdin);
+    const stdin = standInForStdin();
+    endWhenSupervisorGone('resources query', SUPERVISOR_PID);
 
     stdin.end();
     await new Promise((resolve) => setImmediate(resolve));

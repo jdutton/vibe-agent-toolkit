@@ -17,7 +17,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { ValidateDebugFactsSchema } from '@vibe-agent-toolkit/lab';
 import type { StoredComputeBy } from '@vibe-agent-toolkit/resources';
 import { WORK_COUNTER_NAMES, type WorkCounter, safePath } from '@vibe-agent-toolkit/utils';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { VALIDATE_DEBUG_FACTS_ENV } from '@vibe-agent-toolkit/utils/io';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GATE_DECLINE_CONDITIONS, GATE_MEMBER_ROUTES, type GateDecline } from '../../src/commands/checks-overlap-gate.js';
 import { type ChecksPhaseObservation, openDebugFacts, writeDebugFacts } from '../../src/commands/validate-debug-facts.js';
@@ -58,6 +59,7 @@ beforeEach(() => {
   directory = createTestTempDir('vat-debug-facts-lab-');
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanupTestTempDir(directory);
 });
 
@@ -69,7 +71,8 @@ describe('the debug-facts dump, read by the lab', () => {
 
   it.each(OBSERVATIONS)('%s: the written dump parses under the lab\'s strict schema, field for field', (_name, observed) => {
     const dumps = safePath.join(directory, 'dumps');
-    const opened = openDebugFacts({ VAT_VALIDATE_DEBUG_FACTS: dumps });
+    vi.stubEnv(VALIDATE_DEBUG_FACTS_ENV, dumps);
+    const opened = openDebugFacts();
 
     const written = writeDebugFacts(opened, observed);
 

@@ -1,6 +1,7 @@
 /**
- * The process primitives: every child process the io module starts, every PATH search it makes and
- * every signal it sends goes through here, and each start and search is counted.
+ * The process primitives: every child process and thread the io module starts, every PATH search it
+ * makes, every document it writes to standard output and every signal it sends goes through here, and
+ * each start, search and document is counted.
  *
  * - a spawn counts `io.process.spawns` and the place of the child's cwd (the current directory when
  *   none is given); a git spawn counts `io.place.git` by construction instead. The child's own I/O
@@ -8,7 +9,9 @@
  * - {@link whichSync} counts `io.resolve.calls` and the place of the executable it found.
  * - {@link openChildOutput} counts its two opens and every read it copies with, at the place of its
  *   file. No file descriptor leaves: {@link spawn} alone unwraps the slot a child's output goes to.
- * - {@link kill} counts nothing: it is process control, not I/O.
+ * - {@link startWorker} counts `io.process.threads`, and {@link writeOutput} `io.process.outputs`; neither
+ *   touches a place.
+ * - {@link kill} and {@link whenStandardInputEnds} count nothing: they are process control, not I/O.
  *
  * Each node function is looked up at call time on the module's default object, so a patch of that
  * object (a spy, a fault double) sees every call. The count is made before the node function, so a
@@ -24,13 +27,16 @@ import nodeChildProcess, {
 } from 'node:child_process';
 import nodeFs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import nodeWorkerThreads, { type Worker, type WorkerOptions } from 'node:worker_threads';
 
 import which from 'which';
 
 import { countIo } from '../../work-counters.js';
 import { CHILD_RUNNING, ioTimer, type TimedPlace } from '../place/io-timing.js';
-import { performAtGit, performLater, performLookup, performSync } from '../place/primitives.js';
+import { performAtGit, performLater, performLookup, performNowhere, performSync } from '../place/primitives.js';
 import type { IoPurpose } from '../place/purposes.js';
+
+import { writeAllSync } from './write-all.js';
 
 /**
  * Where a spawn is counted: `git` by construction (the long-lived object reader; its cwd is never
@@ -237,4 +243,52 @@ export function whichSync(command: string): string {
  */
 export function kill(pid: number, signal: NodeJS.Signals | number): true {
   return process.kill(pid, signal);
+}
+
+/**
+ * Start a worker thread: `new Worker(entry, options)`. The caller owns the thread. What the thread
+ * itself does is counted by the thread, not here.
+ *
+ * @param entry - The thread's module: an absolute path
+ * @param options - Passed through
+ * @returns The thread
+ * @throws What Node throws when it cannot construct one
+ */
+export function startWorker(entry: string, options: WorkerOptions): Worker {
+  return performNowhere('io.process.threads', () => new nodeWorkerThreads.Worker(entry, options));
+}
+
+/** Standard output's descriptor. */
+const STANDARD_OUTPUT = 1;
+
+/**
+ * Write one whole document to standard output, and return only once the OS has taken every byte: a
+ * `process.exit` right after it loses nothing, as it does with `process.stdout.write` into a pipe.
+ * Counts one document however many writes it took; its time includes waiting for a slow reader.
+ *
+ * @param bytes - The document
+ * @throws What `writeSync` throws, and an `Error` when the reader stops taking bytes ({@link writeAllSync})
+ */
+export function writeOutput(bytes: Uint8Array): void {
+  performNowhere('io.process.outputs', () => writeAllSync((buffer, offset, length) => nodeFs.writeSync(STANDARD_OUTPUT, buffer, offset, length), bytes));
+}
+
+/**
+ * Call `end` once, the first time standard input ends, closes or cannot be read. What arrives until
+ * then is discarded, or its end would never be reached. Waiting for it never keeps the process alive.
+ *
+ * @param end - What to do; it runs on a later turn of the event loop, never inside this call
+ */
+export function whenStandardInputEnds(end: () => void): void {
+  const stdin: NodeJS.ReadableStream & { unref?: () => void } = process.stdin;
+  let ended = false;
+  const once = (): void => {
+    if (ended) return;
+    ended = true;
+    end();
+  };
+  for (const event of ['end', 'close', 'error']) stdin.on(event, once);
+  stdin.resume();
+  // A terminal or a pipe can be let go of; a file cannot, and ends by itself.
+  stdin.unref?.();
 }

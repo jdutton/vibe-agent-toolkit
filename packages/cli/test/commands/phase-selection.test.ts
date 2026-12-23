@@ -175,6 +175,7 @@ const VALIDATE_ROOT = safePath.join(normalizedTmpdir(), 'resolved-project-root')
 /** The checks turn's decision when no gate overlapped: the phase spawns its child itself. */
 const SEQUENTIAL_DECISION = Promise.resolve({ mode: 'sequential', declinedBy: { condition: 'not-settled' } } as const);
 const VALIDATE_RUN = {
+  cwd: process.cwd(),
   root: VALIDATE_ROOT,
   verbose: false,
   debug: false,
@@ -194,20 +195,20 @@ describe('selectVerifyPhases', () => {
     // Config-gating is what closed the headline incoherence (a `verify` run
     // claiming coverage of a surface its config does not declare). `--only` is
     // gone; the gating it exposed is not.
-    expect(phaseNames(selectVerifyPhases(CONFIG_RESOURCES_ONLY, RUN))).toEqual(['resources']);
-    expect(phaseNames(selectVerifyPhases(CONFIG_SKILLS_ONLY, RUN))).toEqual(['skills']);
-    expect(phaseNames(selectVerifyPhases(CONFIG_BOTH, RUN))).toEqual(['resources', 'skills']);
+    expect(phaseNames(selectVerifyPhases(process.cwd(), CONFIG_RESOURCES_ONLY, RUN))).toEqual(['resources']);
+    expect(phaseNames(selectVerifyPhases(process.cwd(), CONFIG_SKILLS_ONLY, RUN))).toEqual(['skills']);
+    expect(phaseNames(selectVerifyPhases(process.cwd(), CONFIG_BOTH, RUN))).toEqual(['resources', 'skills']);
   });
 
   it('includes one subprocess phase per configured marketplace', () => {
-    expect(phaseNames(selectVerifyPhases(CONFIG_MARKETPLACE, RUN))).toEqual([
+    expect(phaseNames(selectVerifyPhases(process.cwd(), CONFIG_MARKETPLACE, RUN))).toEqual([
       'skills',
       'marketplace:test-tools',
     ]);
   });
 
   it('is a warned no-op when nothing at all is configured', () => {
-    const selection = selectVerifyPhases(CONFIG_EMPTY, RUN);
+    const selection = selectVerifyPhases(process.cwd(), CONFIG_EMPTY, RUN);
 
     expect(selection.kind).toBe('noop');
   });
@@ -217,14 +218,14 @@ describe('selectVerifyPhases', () => {
     // it declares. Run the children and let THEM report the config error
     // (exit 2), rather than answering an unknown with a confident "not
     // configured".
-    expect(phaseNames(selectVerifyPhases(undefined, RUN, BROKEN_CONFIG_ERROR))).toEqual([
+    expect(phaseNames(selectVerifyPhases(process.cwd(), undefined, RUN, BROKEN_CONFIG_ERROR))).toEqual([
       'resources',
       'skills',
     ]);
   });
 
   it('passes verbose: false to every phase by default', async () => {
-    await invokeAll(selectVerifyPhases(CONFIG_MARKETPLACE, RUN));
+    await invokeAll(selectVerifyPhases(process.cwd(), CONFIG_MARKETPLACE, RUN));
 
     expect(runSkillsValidatePhase).toHaveBeenCalledWith(undefined, { verbose: false }, RUN);
     expect(runMarketplaceValidatePhase).toHaveBeenCalledWith(
@@ -238,7 +239,7 @@ describe('selectVerifyPhases', () => {
     // verbatim, so the only way it can ask for the detailed form is to relay the
     // request. A phase left off silently keeps its compact default while the
     // operator believes they asked the whole run for detail.
-    await invokeAll(selectVerifyPhases(CONFIG_MARKETPLACE, RUN, undefined, true));
+    await invokeAll(selectVerifyPhases(process.cwd(), CONFIG_MARKETPLACE, RUN, undefined, true));
 
     expect(runSkillsValidatePhase).toHaveBeenCalledWith(undefined, { verbose: true }, RUN);
     expect(runMarketplaceValidatePhase).toHaveBeenCalledWith(
@@ -248,7 +249,7 @@ describe('selectVerifyPhases', () => {
   });
 
   it('forwards verbose to the resources phase too', async () => {
-    await invokeAll(selectVerifyPhases(CONFIG_BOTH, RUN, undefined, true));
+    await invokeAll(selectVerifyPhases(process.cwd(), CONFIG_BOTH, RUN, undefined, true));
 
     expect(runResourcesValidatePhase).toHaveBeenCalledWith(undefined, { verbose: true }, RUN);
     expect(runSkillsValidatePhase).toHaveBeenCalledWith(undefined, { verbose: true }, RUN);
@@ -263,7 +264,7 @@ describe('selectVerifyPhases', () => {
       claude: { marketplaces: { alpha: {}, beta: {} } },
     } as unknown as ProjectConfig;
 
-    await invokeAll(selectVerifyPhases(twoMarketplaces, RUN));
+    await invokeAll(selectVerifyPhases(process.cwd(), twoMarketplaces, RUN));
 
     expect(vi.mocked(runMarketplaceValidatePhase).mock.calls.map((c) => c[0])).toEqual([
       'dist/.claude/plugins/marketplaces/alpha',
@@ -289,7 +290,7 @@ describe('each delegated phase names its verb\'s registered schema', () => {
   };
 
   it.each([
-    ['vat verify', () => selectVerifyPhases({ ...CONFIG_BOTH, claude: CONFIG_MARKETPLACE.claude } as ProjectConfig, RUN)],
+    ['vat verify', () => selectVerifyPhases(process.cwd(), { ...CONFIG_BOTH, claude: CONFIG_MARKETPLACE.claude } as ProjectConfig, RUN)],
     ['vat validate', () => selectValidateSurfaces(CONFIG_BOTH, VALIDATE_RUN)],
   ])('%s', (_label, select) => {
     const phases = runPhases(select());
@@ -302,7 +303,7 @@ describe('each delegated phase names its verb\'s registered schema', () => {
   });
 
   it('vat build', () => {
-    const [skills, claude] = runPhases(selectBuildPhases(undefined, BOTH_SURFACES));
+    const [skills, claude] = runPhases(selectBuildPhases(process.cwd(), undefined, BOTH_SURFACES));
     expect(skills?.schema).toBe(reportShapeFor('skills build').schema);
     expect(claude?.schema).toBe(reportShapeFor('claude plugin build').schema);
   });
@@ -341,10 +342,10 @@ describe('every orchestrated phase is judged as its verb judges itself alone', (
   const PHASES: Readonly<Record<keyof typeof EXPECTED, () => ReadonlyArray<Pick<Phase, 'name' | 'examined'>>>> = {
     validate: () => runPhases(selectValidateSurfaces(CONFIG_BOTH, VALIDATE_RUN)),
     verify: () => [
-      ...runPhases(selectVerifyPhases({ ...CONFIG_BOTH, claude: CONFIG_MARKETPLACE.claude } as ProjectConfig, RUN)),
+      ...runPhases(selectVerifyPhases(process.cwd(), { ...CONFIG_BOTH, claude: CONFIG_MARKETPLACE.claude } as ProjectConfig, RUN)),
       ...Object.values(IN_PROCESS_PHASES),
     ],
-    build: () => [...runPhases(selectBuildPhases(undefined, BOTH_SURFACES)), shippedLinksPhase(process.cwd())],
+    build: () => [...runPhases(selectBuildPhases(process.cwd(), undefined, BOTH_SURFACES)), shippedLinksPhase(process.cwd())],
   };
 
   /** A phase that finished cleanly having examined nothing. */
@@ -378,7 +379,7 @@ describe('every orchestrated phase is judged as its verb judges itself alone', (
   // The one phase that runs with no config block of its own: `vat build` builds a project of
   // plugin-local skills and no `skills:` pool, and must not fail on the pool it does not have.
   it('vat build: a `skills` phase that built nothing is an answer when the config declares no skills: block', () => {
-    const [skills] = runPhases(selectBuildPhases(undefined, { skills: false, claudeMarketplaces: true, pluginLocalSkills: NO_PLUGIN_LOCAL }));
+    const [skills] = runPhases(selectBuildPhases(process.cwd(), undefined, { skills: false, claudeMarketplaces: true, pluginLocalSkills: NO_PLUGIN_LOCAL }));
     if (skills === undefined) throw new Error('vat build selected no skills phase');
     expect(phaseVerdict(skills, zero)).toBe(zero);
   });
@@ -389,7 +390,7 @@ describe('every orchestrated phase is judged as its verb judges itself alone', (
   it('vat build: a `skills` phase that built nothing is an answer when the project ships a plugin-local skill, and the refusal when it ships none', () => {
     let asked = 0;
     const shipping = (ships: boolean): Pick<Phase, 'examined'> => {
-      const [skills] = runPhases(selectBuildPhases(undefined, { skills: true, claudeMarketplaces: true, pluginLocalSkills: () => { asked += 1; return ships; } }));
+      const [skills] = runPhases(selectBuildPhases(process.cwd(), undefined, { skills: true, claudeMarketplaces: true, pluginLocalSkills: () => { asked += 1; return ships; } }));
       if (skills === undefined) throw new Error('vat build selected no skills phase');
       return skills;
     };
@@ -436,7 +437,7 @@ describe('decidePhaseSelection', () => {
 describe('formatVerifyAnnouncement', () => {
   /** The announcement for a config, built from that run's own selection. */
   const announce = (config: ProjectConfig): string =>
-    formatVerifyAnnouncement(phaseNames(selectVerifyPhases(config, RUN)), config);
+    formatVerifyAnnouncement(phaseNames(selectVerifyPhases(process.cwd(), config, RUN)), config);
 
   it('names the in-process phases a run also executes', () => {
     // The announcement used to list the DELEGATED phases only, so a run
@@ -512,41 +513,41 @@ describe('selectBuildPhases', () => {
     const configPath = findConfigFile(process.cwd());
     const configDir = configPath === null ? process.cwd() : safePath.resolve(configPath, '..');
     const skillsRunOutputs = [`${configDir}/dist/.claude/plugins/marketplaces`];
-    await invokeAll(selectBuildPhases(undefined, BOTH_SURFACES, true));
+    await invokeAll(selectBuildPhases(process.cwd(), undefined, BOTH_SURFACES, true));
     expect(runSkillsBuildPhase).toHaveBeenCalledWith(undefined, { verbose: true }, skillsRunOutputs);
     expect(runClaudePluginBuildPhase).toHaveBeenCalledWith({ verbose: true }, runOutputs);
 
-    await invokeAll(selectBuildPhases(undefined, BOTH_SURFACES, false));
+    await invokeAll(selectBuildPhases(process.cwd(), undefined, BOTH_SURFACES, false));
     expect(runSkillsBuildPhase).toHaveBeenCalledWith(undefined, { verbose: false }, skillsRunOutputs);
     expect(runClaudePluginBuildPhase).toHaveBeenCalledWith({ verbose: false }, runOutputs);
   });
 
   it('tells a skills-only build that the run writes no marketplace', async () => {
-    await invokeAll(selectBuildPhases('skills', BOTH_SURFACES));
+    await invokeAll(selectBuildPhases(process.cwd(), 'skills', BOTH_SURFACES));
     expect(runSkillsBuildPhase).toHaveBeenCalledWith(undefined, { verbose: false }, []);
   });
 
   it('tells a claude-only build that the run wrote no dist/skills: it is an input there', async () => {
-    await invokeAll(selectBuildPhases('claude', BOTH_SURFACES));
+    await invokeAll(selectBuildPhases(process.cwd(), 'claude', BOTH_SURFACES));
     expect(runClaudePluginBuildPhase).toHaveBeenCalledWith({ verbose: false }, []);
   });
 
   it('builds skills, and claude only when marketplaces are configured', () => {
-    expect(phaseNames(selectBuildPhases(undefined, NO_MARKETPLACE))).toEqual(['skills']);
-    expect(phaseNames(selectBuildPhases(undefined, BOTH_SURFACES))).toEqual(['skills', 'claude']);
+    expect(phaseNames(selectBuildPhases(process.cwd(), undefined, NO_MARKETPLACE))).toEqual(['skills']);
+    expect(phaseNames(selectBuildPhases(process.cwd(), undefined, BOTH_SURFACES))).toEqual(['skills', 'claude']);
   });
 
   it('does not tell the user that "claude" is both unknown and valid', () => {
     // The old message was self-refuting: "Unknown phase: claude. Valid phases:
     // skills, claude." The phase is recognized; it is just not configured.
-    const message = failMessage(selectBuildPhases('claude', NO_MARKETPLACE));
+    const message = failMessage(selectBuildPhases(process.cwd(), 'claude', NO_MARKETPLACE));
 
     expect(message).not.toContain('Unknown phase');
     expect(message).toContain("Phase 'claude' is not configured");
   });
 
   it('fails --only for an unrecognized phase name', () => {
-    const message = failMessage(selectBuildPhases('bogus', BOTH_SURFACES));
+    const message = failMessage(selectBuildPhases(process.cwd(), 'bogus', BOTH_SURFACES));
 
     expect(message).toContain('Unknown phase: bogus');
     expect(message).toContain('skills, claude');

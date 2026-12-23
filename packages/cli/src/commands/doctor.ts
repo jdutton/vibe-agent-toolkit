@@ -18,7 +18,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type FindingsReport, type Gate, type OkReport, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { findConfigFile, followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findConfigFile, followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import {
   getToolVersion,
 } from '@vibe-agent-toolkit/utils/process';
@@ -264,10 +264,10 @@ export function checkGitInstalled(): DoctorCheckResult {
 /**
  * Check if current directory is a git repository
  */
-export function checkGitRepository(): DoctorCheckResult {
+export function checkGitRepository(cwd: string): DoctorCheckResult {
   try {
     // Walk up directory tree looking for .git
-    let currentDir = process.cwd();
+    let currentDir = cwd;
     let previousDir = '';
 
     // Loop until we reach root (works on both Unix / and Windows C:\)
@@ -306,9 +306,9 @@ export function checkGitRepository(): DoctorCheckResult {
  *
  * Walks up directory tree from cwd via canonical findConfigFile.
  */
-export function checkConfigFile(): DoctorCheckResult {
+export function checkConfigFile(cwd: string): DoctorCheckResult {
   try {
-    const configPath = findConfigFile(process.cwd());
+    const configPath = findConfigFile(cwd);
 
     if (configPath) {
       return {
@@ -438,9 +438,9 @@ function schemaProblemResult(collectionCount: number, check: SchemaFileCheck): D
 /**
  * Check if configuration is valid
  */
-export function checkConfigValid(): DoctorCheckResult {
+export function checkConfigValid(cwd: string): DoctorCheckResult {
   try {
-    const configPath = findConfigFile(process.cwd());
+    const configPath = findConfigFile(cwd);
     if (!configPath) {
       return {
         name: CHECK_NAME_CONFIG_VALID,
@@ -775,7 +775,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorResu
 
   // 1. Detect project context at the CLI boundary.
   // Doctor uses the `tolerate null` policy (spec §7) — null is reported as a finding.
-  const currentDir = process.cwd();
+  const currentDir = currentDirectory();
   const projectRoot = projectRootOrNull(currentDir);
   const configPath = findConfigFile(currentDir);
 
@@ -790,9 +790,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorResu
     await checkVatVersion(versionChecker),
     checkNodeVersion(),
     checkGitInstalled(),
-    checkGitRepository(),
-    checkConfigFile(),
-    checkConfigValid(),
+    checkGitRepository(currentDir),
+    checkConfigFile(currentDir),
+    checkConfigValid(currentDir),
     checkCliBuildSync(projectRoot),
     await checkCommandModules(),
   ];

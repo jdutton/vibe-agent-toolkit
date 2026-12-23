@@ -104,7 +104,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { Command, Option } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
@@ -435,7 +435,8 @@ export async function claudeContextCommand(
   const sweep = options.all === true;
   const format = options.format ?? 'text';
   try {
-    const root = findProjectRoot(process.cwd()) ?? process.cwd();
+    const cwd = currentDirectory();
+    const root = findProjectRoot(cwd) ?? cwd;
     // 🔑 Every argument is resolved BEFORE the population, not inside the map.
     // A path outside the corpus is a usage error, and finding it afterwards
     // would charge the caller a full population — minutes on a cold cache — to

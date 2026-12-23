@@ -14,7 +14,7 @@ const BARREL_EXPORTS = [
   'createLogger',
   'getVersionString',
   'loadConfig',
-  'version',
+  'vatVersion',
   'writeStdoutSync',
   'writeTestFormatError',
 ];

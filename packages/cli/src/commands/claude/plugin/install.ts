@@ -36,7 +36,7 @@ import {
 import { buildReport, createRegistryIssue, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everywhere, forEachInOrder, type FsSide, isPathAbsentError, isSingleFsSegment, isVatError, safePath, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
-import { planTreeChanges, proveTreeReadable, pathPresent, requireConfirmedAbsent, isTreeChangeResidue, type PlannedChange, type FsBoundary, type TreeChange, direntKindFollowingSync, applyTreePlan, type TreePlan, TREE_DEST_NOT_OWNED_CODE, copyTree, fsBoundary } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, planTreeChanges, proveTreeReadable, pathPresent, requireConfirmedAbsent, isTreeChangeResidue, type PlannedChange, type FsBoundary, type TreeChange, direntKindFollowingSync, applyTreePlan, type TreePlan, TREE_DEST_NOT_OWNED_CODE, copyTree, fsBoundary } from '@vibe-agent-toolkit/utils/io';
 import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import { Command } from 'commander';
 
@@ -1010,7 +1010,7 @@ async function handleDevInstall(run: InstallRun): Promise<void> {
   }
 
   // --cwd only applies to --dev mode; other paths (npm postinstall, etc.) use process.cwd()
-  const cwd = options.cwd ? safePath.resolve(options.cwd) : process.cwd(); // The operator's own: every probe beneath it passes it as `within`.
+  const cwd = options.cwd ? safePath.resolve(options.cwd) : currentDirectory(); // The operator's own: every probe beneath it passes it as `within`.
   run.roots.source.push(cwd);
 
   if (options.build) {
@@ -1066,7 +1066,7 @@ async function handleNpmPostinstall(run: InstallRun): Promise<void> {
   // The postinstall lane resolves its source (the package directory) whether or
   // not it installs: a skip is an answer, `ok` with no skills — never a failure
   // inside `npm install -g`.
-  const cwd = process.cwd(); // The package npm runs us in: every probe beneath it passes it as `within`.
+  const cwd = currentDirectory(); // The package npm runs us in: every probe beneath it passes it as `within`.
   setSource(run, cwd, 'npm-postinstall');
   run.roots.source.push(cwd);
 

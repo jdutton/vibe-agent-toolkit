@@ -49,6 +49,8 @@ describe('scanSources: loading a module', () => {
     ['a pure package', "import { z } from 'zod';", []],
     ['a pure built-in', "import path from 'node:path'; path.join('a');", []],
     ['a relative module', "import { x } from './fs.js'; await import('./fs.js');", []],
+    ["worker_threads' values and the message port", "import { isMainThread, parentPort, resourceLimits, threadId, workerData } from 'node:worker_threads';", []],
+    ['a thread started', "import { threadId, Worker } from 'node:worker_threads';", ['builtin node:worker_threads#Worker']],
   ])('%s', (_form, body, expected) => {
     expect(usesIn(body)).toEqual(expected);
   });
@@ -274,7 +276,16 @@ describe('scanSources: globals and whole objects', () => {
     ['process cast', '(process as Host).cwd();', ['value process']],
     ['process in a shorthand', 'take({ process });', ['value process']],
     ['process by a computed member', 'process[name]();', ['value process']],
-    ['globalThis cast', '(globalThis as { gc?: unknown }).gc;', ['value globalThis']],
+    ['globalThis cast, for a name that does no I/O', '(globalThis as { gc?: unknown }).gc; (globalThis as unknown as Held).mark = 1;', []],
+    ['globalThis cast, for an I/O name', '(globalThis as Held).fetch(u); (globalThis as Held).process.cwd();', ['global fetch', 'process cwd']],
+    ['globalThis assigned an I/O name', '(globalThis as Held).fetch = stub; globalThis.process = other;', ['global fetch', 'value process']],
+    ['a symbol of its own', "const KEY = Symbol.for('vat.x'); (globalThis as Held)[KEY] ??= 1; globalThis[KEY] = 2;", []],
+    ['a symbol made otherwise', 'const KEY = Symbol.for(name); globalThis[KEY];', ['value globalThis']],
+    ['a symbol from a Symbol of its own', "function f(Symbol) { const KEY = Symbol.for('vat.x'); return globalThis[KEY]; }", ['value globalThis']],
+    ['a symbol that can change', "let KEY = Symbol.for('vat.x'); globalThis[KEY];", ['value globalThis']],
+    ['a string constant', "const KEY = 'fetch'; globalThis[KEY];", ['value globalThis']],
+    ['a cast globalThis held or handed on', 'const held = globalThis as Held; take(globalThis as Held);', ['value globalThis']],
+    ['a cast globalThis taken apart', 'const { gc } = globalThis as Held;', ['value globalThis']],
     ['globalThis passed', "Reflect.get(globalThis, 'fetch');", ['value globalThis']],
     ['extends', 'class A extends process.Base {}', ['process Base']],
     ['a parameter decorator', 'class A { constructor(@inject(fetch) a) {} }', ['global fetch']],

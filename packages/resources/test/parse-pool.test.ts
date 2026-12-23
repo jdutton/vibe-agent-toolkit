@@ -617,6 +617,17 @@ describe('a parse thread hands back its io', () => {
     expect(readWorkCounters()['io.fs.reads'] - before).toBe(5);
   });
 
+  it('counts each thread it starts, and none for a document a running thread takes', async () => {
+    const pool = trackedPool(1);
+    const before = readWorkCounters()['io.process.threads'];
+    const started = (): number => readWorkCounters()['io.process.threads'] - before;
+
+    await outcomeOf(pool, '# a\n');
+    expect(started()).toBe(1);
+    await outcomeOf(pool, '# b\n');
+    expect(started()).toBe(1);
+  });
+
   it('counts and times a real thread\'s cache write in the parent, the thread told to throw on a count', async () => {
     // The thread defers its io to a tally rather than counting it, so the throw policy that fails
     // any count there does not fail this write; the tally reaches the parent with the answer.

@@ -15,6 +15,7 @@
 import { findPluginsByPackage, getClaudeUserPaths, parsePluginKey, type UninstallAuthority, uninstallPlugins } from '@vibe-agent-toolkit/claude-marketplace';
 import { buildReport, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../../../utils/command-refusal.js';
@@ -245,14 +246,16 @@ function resolveUninstall(
   options: PluginUninstallCommandOptions,
   logger: ReturnType<typeof createLogger>,
 ): { pluginKeys: string[]; authority: UninstallAuthority } {
-  const pluginKeys = resolvePluginKeys(pluginKeyArg, options, logger);
+  const cwd = currentDirectory();
+  const pluginKeys = resolvePluginKeys(pluginKeyArg, options, cwd, logger);
   if (options.force === true) return { pluginKeys, authority: { kind: 'force' } };
-  return { pluginKeys, authority: options.all === true ? { kind: 'package', name: packageNameIn(process.cwd()) } : { kind: 'marker' } };
+  return { pluginKeys, authority: options.all === true ? { kind: 'package', name: packageNameIn(cwd) } : { kind: 'marker' } };
 }
 
 function resolvePluginKeys(
   pluginKeyArg: string | undefined,
   options: PluginUninstallCommandOptions,
+  cwd: string,
   logger: ReturnType<typeof createLogger>
 ): string[] {
   if (options.all) {
@@ -263,7 +266,7 @@ function resolvePluginKeys(
         `Give a plugin key or --all, not both: "${pluginKeyArg}" would be ignored by --all, which uninstalls the plugins of the npm package in the current directory.`
       );
     }
-    const packageName = packageNameIn(process.cwd());
+    const packageName = packageNameIn(cwd);
     logger.info(`📦 Finding all plugins from ${packageName}...`);
     return findPluginsByPackage(packageName, getClaudeUserPaths());
   }

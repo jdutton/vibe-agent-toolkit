@@ -155,6 +155,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   readlinkSync: (fs, t) => settled(() => fs.readlinkSync(t.linkIn ?? t.member)),
   readlink: (fs, t) => settled(() => fs.readlink(t.linkIn ?? t.member)),
   existsSync: (fs, t) => fs.existsSync(t.member),
+  accessSync: (fs, t) => fs.accessSync(t.member, ['read', 'enter']),
   readFileSync: (fs, t) => fs.readFileSync(fileIn(t)),
   readFile: (fs, t) => fs.readFile(fileIn(t)),
   writeFileSync: (fs, t) => fs.writeFileSync(fresh(t, 'written.txt'), WRITTEN),
@@ -188,6 +189,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
     const reader = await fs.openForReadingNoFollow(fileIn(t));
     await reader.close();
   },
+  openForReadingNoFollowSync: (fs, t) => fs.openForReadingNoFollowSync(fileIn(t)).close(),
 };
 
 const ORDINARY: FsSurface = fsPrimitives;
@@ -216,6 +218,8 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     outside: op(() => fsPrimitives.outside),
     homeDirectory: op(() => fsPrimitives.homeDirectory()),
     currentDirectory: op(() => fsPrimitives.currentDirectory()),
+    // To where it already is: every test in this file runs there.
+    changeDirectory: op(() => fsPrimitives.changeDirectory(process.cwd())),
     tempDirectoryName: op(() => fsPrimitives.tempDirectoryName()),
     operatorUserName: op(() => fsPrimitives.operatorUserName()),
   },
@@ -248,6 +252,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     performSteps: op((t) => placePrimitives.performSteps('probe', 'io.fs.access', t.member, null)(() => undefined)),
     performLater: op((t) => placePrimitives.performLater('probe', t.member, null).sync('io.fs.access', () => undefined)),
     performAtGit: op(() => placePrimitives.performAtGit('io.process.spawns', () => undefined)),
+    performNowhere: op(() => placePrimitives.performNowhere('io.process.outputs', () => undefined)),
     performAtNetwork: op(() => placePrimitives.performAtNetwork('probe', 'webCheck', 'remote', () => Promise.resolve())),
     performLookup: op((t) => placePrimitives.performLookup('probe', 'io.fs.access', 'packageResolution', () => t.member)),
     classifiedAtWalked: op((t) => placePrimitives.classifiedAtWalked(t.member, t.outside, () => undefined)),
@@ -276,6 +281,18 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     }),
     // Signal 0 to this process: a probe that sends nothing.
     kill: op(() => processPrimitives.kill(process.pid, 0)),
+    startWorker: op(async () => await new Promise((resolve) => processPrimitives.startWorker('0', { eval: true }).on('exit', resolve))),
+    // No bytes: this process's own standard output is the runner's.
+    writeOutput: op(() => processPrimitives.writeOutput(new Uint8Array())),
+    whenStandardInputEnds: op(() => {
+      const heard = ['end', 'close', 'error'].map((event) => [event, process.stdin.listeners(event)] as const);
+      processPrimitives.whenStandardInputEnds(() => undefined);
+      // Taken off again: this process's standard input is the runner's.
+      for (const [event, before] of heard) {
+        for (const listener of process.stdin.listeners(event).filter((each) => !before.includes(each))) process.stdin.off(event, listener as () => void);
+      }
+      process.stdin.pause();
+    }),
   },
   resolve: {
     resolvePackage: op(() => resolvePrimitives.resolvePackage(import.meta.url, 'which')),
@@ -354,7 +371,7 @@ function deltaOf(label: string, each: readonly Placed[]): IoDelta {
   for (const { counts, place, placings } of each) {
     const ops = Object.keys(counts);
     for (const [op, amount] of Object.entries(counts)) add(op, amount === PAYLOAD ? payloadOf(label, op) : amount);
-    add(place === 'classified' ? drivenPlace(label, ops.find((op) => !BYTE_COUNTERS.has(op as never)) ?? '') : place, placings);
+    if (place !== 'none') add(place === 'classified' ? drivenPlace(label, ops.find((op) => !BYTE_COUNTERS.has(op as never)) ?? '') : place, placings);
   }
   return delta;
 }
@@ -402,7 +419,7 @@ function timedCalls(): Record<string, number> {
   const timed: Record<string, number> = {};
   for (const { op: name, place, calls } of ioTimer.read().rows) {
     if (name === CHILD_RUNNING) continue;
-    for (const counter of [name, `io.place.${place}`]) timed[counter] = (timed[counter] ?? 0) + calls;
+    for (const counter of place === 'none' ? [name] : [name, `io.place.${place}`]) timed[counter] = (timed[counter] ?? 0) + calls;
   }
   return timed;
 }

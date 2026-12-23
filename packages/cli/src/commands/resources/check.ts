@@ -65,6 +65,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { loadConfigCached } from '../../utils/config-loader.js';
@@ -1749,7 +1750,7 @@ function superviseStandalone(
  * @returns The project root, or the resolved start directory when there is none
  */
 function standaloneRoot(pathArg: string | undefined): string {
-  const startDir = pathArg ?? process.cwd();
+  const startDir = pathArg ?? currentDirectory();
   return projectRootOrNull(startDir) ?? safePath.resolve(startDir);
 }
 
@@ -1776,13 +1777,13 @@ async function runChecksHere(
   // unit the budget is already a total bound for. See `StartedEntrySchema`.
   // And before that line: the child that outlives its supervisor ends itself — see
   // `endWhenSupervisorGone` for when that can and cannot be noticed.
-  if (child !== undefined) endWhenSupervisorGone(CHECK_VERB, child.supervisorPid, process.stdin);
+  if (child !== undefined) endWhenSupervisorGone(CHECK_VERB, child.supervisorPid);
   const onProgress = child === undefined
     ? undefined
     : createProgressWriter(child);
   onProgress?.({ kind: 'started' });
 
-  const projectRoot = projectRootOrLoudCwd(pathArg ?? process.cwd(), logger);
+  const projectRoot = projectRootOrLoudCwd(pathArg ?? currentDirectory(), logger);
   const config = loadConfigCached(projectRoot, 'source');
   const checks = config?.resources?.checks;
 

@@ -240,7 +240,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resource-compiler/src/transformer/ast-helpers.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/import-detector.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/module-generator.ts': PROJECT_TYPESCRIPT,
-  'packages/resource-compiler/src/transformer/path-resolver.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/transformer.ts': PROJECT_TYPESCRIPT,
 };
 

@@ -35,14 +35,15 @@
  * count through the internal {@link countIo}, never through {@link countWork}, which refuses
  * an io name at compile time and at run time.
  *
- * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.net.requests`,
+ * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.process.threads` (started),
+ *   `io.process.outputs` (documents handed whole to standard output), `io.net.requests`,
  *   `io.resolve.calls`, `io.import.dynamic`.
  * - Beside a request, no operation of its own: `io.net.requests.loopback` or
  *   `io.net.requests.remote`, by the host as written, and `io.net.redirects`, one per redirect
  *   followed. `io.net.requests` counts every request made: each redirect, retry and answer to a login challenge.
  * - Per place: `io.place.*`, one per operation, by the place the operation touched: the place
  *   classifier's answer (`io/place/classify.ts`), or `io.place.git` by construction for the git
- *   primitives.
+ *   primitives. A thread start and a document written touch no place, and count none.
  * - Intent: `io.place.unintended` (an ordinary call outside the root) and
  *   `io.place.purposeMismatch` (a purpose call outside its purpose's places), counted by
  *   {@link noteIntent}, which also keeps, while the counts are observed, a count and the first
@@ -63,7 +64,8 @@
  *   `cat-file` child add no io counter.
  * - Environment reads and writes, `os.homedir()` and the temp root's name read process state and
  *   are not counted; a path built from them is classified when a later primitive acts on it.
- * - stdout, stderr and the console are output, not I/O, and are not counted.
+ * - stderr, the console and what is streamed to stdout are the run's answer, not an input, and are
+ *   not counted; a document written whole is (`io.process.outputs`), for its time.
  * - The io family counts beside, never instead of, the purpose counters (`fs.stat`, `fs.lstat`,
  *   `content.read`, `schema.files.read`, `parse.refused.inputCap.read`): those answer "which
  *   layer read", `io.*` "how much I/O".
@@ -118,6 +120,8 @@ export const IO_COUNTER_NAMES = [
   'io.fs.chmod',
   'io.fs.watch',
   'io.process.spawns',
+  'io.process.threads',
+  'io.process.outputs',
   'io.net.requests',
   'io.net.requests.loopback',
   'io.net.requests.remote',
@@ -624,20 +628,18 @@ export function settleIoTally(tally: unknown): void {
   for (const [counter, n] of entries) add(counter as IoCounter, n as number);
 }
 
-/** Set `true` by the repo's shared vitest setup, which imports no package. */
-const OBSERVED_BY_TEST_SETUP = '__vatWorkCountsObserved';
-
 /**
  * Whether anything will read this thread's counts, so work kept only to be counted (the store's
  * record of every row it decoded, the io intent lists) costs nothing when no reader observes. Set
- * by the dump's install, an in-process read, a test reset, or {@link OBSERVED_BY_TEST_SETUP}. Gated
+ * by the dump's install, an in-process read, a test reset, or the global the
+ * repo's shared vitest setup sets, which imports no package. Gated
  * work done before the first read is not kept: the parse-timing dump turns the ledger on mid-run,
  * from its read.
  *
  * @returns True when anything observes this thread's counts
  */
 export function workCountsObserved(): boolean {
-  return countsObserved || (globalThis as Record<string, unknown>)[OBSERVED_BY_TEST_SETUP] === true;
+  return countsObserved || (globalThis as { __vatWorkCountsObserved?: unknown }).__vatWorkCountsObserved === true;
 }
 
 /**

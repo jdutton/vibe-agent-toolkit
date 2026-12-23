@@ -9,7 +9,8 @@
  * - `process`: the member. `env:NAME` is a read, `env=:NAME` a write or a delete, `env` a computed
  *   name or the whole object;
  * - `value`: `process` or `globalThis` passed, assigned, defaulted, cast or read by a computed
- *   member: what is done with it can no longer be seen, so holding it is the use;
+ *   member, so holding it is the use. A member of `globalThis` used in place, even through a cast,
+ *   is judged by its name; one named by a `const` made with `Symbol.for('...')` is no use;
  * - `load`: a module that cannot be named (`import()`, `require()`, `process.getBuiltinModule()`
  *   with a computed argument, or `require` handed on), `import.meta.resolve()` or
  *   `require.resolve()`, which search the disk, and `utils`' test support, which does raw I/O.
@@ -25,9 +26,8 @@
  * which omits TypeScript's I/O members, so the compiler refuses `sys` off it in any shape of code.
  * `typeof ts` is how a cast gives them back, so naming it is `typescript#*`, and `typeof ts.sys` is
  * `typescript#sys`, everywhere but in the module that defines the narrowed type. TypeScript is the
- * `typescript` package, any file inside it by the package's name, or the vendored copy and its
- * declaration file as `typescript.d.cts`. The type is
- * read off the file's own import declarations, so these are `typescript#*` themselves: a re-export of
+ * `typescript` package, any file inside it, or the vendored copy and its declaration file. The type
+ * is read off the file's own import declarations, so these are `typescript#*` themselves: a re-export of
  * the vendored module, of any name imported from it, or of the package's own type; and any
  * `import x = require()` of TypeScript, whatever it is for. An import declaration that takes it for its
  * node types (`ts.Node`) is no use.
@@ -70,12 +70,13 @@ import { type Declaration, isAmbient, type Scope, scopeInside } from './lexical-
 
 // Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
 const {
-  isAwaitExpression, isBinaryExpression, isBindingElement, isCallExpression, isComputedPropertyName,
+  isAsExpression, isAwaitExpression, isBinaryExpression, isBindingElement, isCallExpression, isComputedPropertyName,
   isDeleteExpression, isElementAccessExpression, isExportAssignment, isExportDeclaration, isExpressionWithTypeArguments,
   isExternalModuleReference, isHeritageClause, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
   isImportSpecifier, isImportTypeNode, isInterfaceDeclaration, isLiteralTypeNode, isMetaProperty, isNamedExports, isNamedImports, isNonNullExpression,
   isObjectBindingPattern, isParameter, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
-  isPropertyAccessExpression, isQualifiedName, isShorthandPropertyAssignment, isStringLiteralLike,
+  isPropertyAccessExpression, isQualifiedName, isSatisfiesExpression, isShorthandPropertyAssignment, isStringLiteralLike,
+  isTypeAssertionExpression,
   isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isTypeQueryNode, isVariableDeclaration,
 } = ts;
 
@@ -319,6 +320,17 @@ function bare(node: ts.Expression): ts.Expression {
   return isParenthesizedExpression(node) || isNonNullExpression(node) ? bare(node.expression) : node;
 }
 
+type Cast = ts.AsExpression | ts.SatisfiesExpression | ts.TypeAssertion;
+
+function isCast(node: ts.Node): node is Cast {
+  return isAsExpression(node) || isSatisfiesExpression(node) || isTypeAssertionExpression(node);
+}
+
+function uncast(expression: ts.Expression): ts.Expression {
+  const node = bare(expression);
+  return isCast(node) ? uncast(node.expression) : node;
+}
+
 /** Whether `node` is erased when the file runs. */
 function isErased(node: ts.Node): boolean {
   if (isTypeNode(node)) return !isExpressionWithTypeArguments(node);
@@ -413,11 +425,30 @@ class FileScan {
 
   private resultOf(node: ts.Expression, scope: Scope): Origin | undefined {
     if (isAccess(node)) {
-      const [base, name] = [this.originOf(node.expression, scope), accessedName(node)];
+      const [base, name] = [this.baseOf(node, scope), accessedName(node)];
       return base === undefined || name === undefined ? undefined : memberOf(base, name).origin;
     }
     if (isAwaitExpression(node)) return this.awaited(node, scope);
     return isCallExpression(node) ? this.returned(node, scope) : undefined;
+  }
+
+  /** What `node` reads a member of. A cast hides what it is around, except `globalThis`. */
+  private baseOf(node: Access, scope: Scope): Origin | undefined {
+    const origin = this.originOf(node.expression, scope);
+    if (origin !== undefined || !isCast(bare(node.expression))) return origin;
+    return this.originOf(uncast(node.expression), scope) === GLOBAL_THIS ? GLOBAL_THIS : undefined;
+  }
+
+  /** Whether `node` is a `const` made with `Symbol.for('...')`. */
+  private isOwnSymbol(node: ts.Expression, scope: Scope): boolean {
+    const declaration = isIdentifier(node) ? scope.lookup(node.text) : undefined;
+    if (declaration?.isConst !== true || !isVariableDeclaration(declaration.node)) return false;
+    const { initializer } = declaration.node;
+    if (initializer === undefined || !isCallExpression(initializer) || !isPropertyAccessExpression(initializer.expression)) return false;
+    const { expression: owner, name } = initializer.expression;
+    const [key] = initializer.arguments;
+    return isIdentifier(owner) && owner.text === 'Symbol' && declaration.scope.lookup('Symbol') === undefined
+      && name.text === 'for' && key !== undefined && isStringLiteralLike(key);
   }
 
   /** What `await import('x')` gives. */
@@ -625,16 +656,30 @@ class FileScan {
 
   private access(node: Access, scope: Scope, consumer: Consumer): void {
     if (isElementAccessExpression(node)) this.visit(node.argumentExpression, scope, 'whole');
-    const [origin, name] = [this.originOf(node.expression, scope), accessedName(node)];
+    const [origin, name] = [this.baseOf(node, scope), accessedName(node)];
+    if (origin === GLOBAL_THIS && isElementAccessExpression(node) && this.isOwnSymbol(node.argumentExpression, scope)) {
+      this.followed(node.expression, scope);
+      return;
+    }
     if (origin === undefined || name === undefined) {
       this.visit(node.expression, scope, 'whole');
       return;
     }
-    this.visit(node.expression, scope, 'followed');
+    this.followed(node.expression, scope);
     const member = memberOf(origin, name);
     if (origin.is !== 'env' || consumer !== 'write') this.report(member.found, node);
     if (origin.is === 'env' && (consumer === 'write' || consumer === 'update')) this.report(['process', `env=:${name}`], node);
     this.release(member.origin, consumer, node);
+  }
+
+  /** Visit what an access accounted for, and its casts' types. */
+  private followed(expression: ts.Expression, scope: Scope): void {
+    const node = bare(expression);
+    if (isCast(node)) {
+      this.erased(node.type, scope);
+      this.followed(node.expression, scope);
+    }
+    else {this.visit(node, scope, 'followed');}
   }
 
   private call(node: ts.CallExpression, scope: Scope, consumer: Consumer): void {

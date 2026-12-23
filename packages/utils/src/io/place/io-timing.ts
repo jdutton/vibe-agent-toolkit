@@ -22,8 +22,11 @@ import { IO_COUNTER_NAMES, type IoCounter } from '../../work-counters.js';
 
 import type { IoPlace } from './classify.js';
 
-/** Where a timed call acted: a place, or `unclassified` with no root open. */
-export type TimedPlace = IoPlace | 'unclassified';
+/** Where a call is counted: a place, or `unclassified` with no root open. */
+export type CountedPlace = IoPlace | 'unclassified';
+
+/** Where a timed call acted: where it is counted, or `none` for one that touches no place (a thread start). */
+export type TimedPlace = CountedPlace | 'none';
 
 /** The counters that count calls: every io counter but the places, the intents, the byte counts and what describes a request. */
 export type IoOperation = Exclude<IoCounter, `io.place.${string}` | `io.${string}Bytes` | 'io.net.bytes' | 'io.net.redirects' | `io.net.requests.${string}`>;
@@ -68,7 +71,7 @@ const NOT_OPERATIONS = /^io\.(?:place\.|net\.requests\.|net\.redirects$)|bytes$/
 const isOperation = (name: IoCounter): name is IoOperation => !NOT_OPERATIONS.test(name);
 
 const OPS: readonly TimedOp[] = [...IO_COUNTER_NAMES.filter((name) => isOperation(name)), CHILD_RUNNING, GIT_OBJECT_REQUEST];
-const PLACE_INDEX: Readonly<Record<TimedPlace, number>> = { git: 0, root: 1, package: 2, vatInstall: 3, vatState: 4, host: 5, network: 6, unclassified: 7 };
+const PLACE_INDEX: Readonly<Record<TimedPlace, number>> = { git: 0, root: 1, package: 2, vatInstall: 3, vatState: 4, host: 5, network: 6, unclassified: 7, none: 8 };
 const PLACES = Object.keys(PLACE_INDEX) as TimedPlace[];
 const MODES = ['sync', 'async'] as const;
 type Mode = (typeof MODES)[number];

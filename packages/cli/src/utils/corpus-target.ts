@@ -15,7 +15,7 @@
 import { dirname } from 'node:path';
 
 import { relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { canonicalPath } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, canonicalPath } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 
@@ -68,7 +68,7 @@ export function targetPathWithin(
   pathArg: string | undefined,
   commandName: string,
 ): string {
-  const target = safePath.resolve(process.cwd(), pathArg ?? '.');
+  const target = safePath.resolve(currentDirectory(), pathArg ?? '.');
   const lexical = safePath.relative(root, target);
   // The lexical answer first: it is the common case and costs no syscall. Only
   // a spelling that escapes lexically is asked the filesystem's opinion.
@@ -76,7 +76,7 @@ export function targetPathWithin(
   if (relative === undefined || relativeEscapesRoot(relative)) {
     throw new CommandRefusalError(
       'USAGE_INVALID',
-      `${pathArg ?? process.cwd()} resolves outside the corpus root ${root}.`
+      `${pathArg ?? currentDirectory()} resolves outside the corpus root ${root}.`
       + ` ${commandName} answers only for paths inside the root it discovered —`
       + ' run it from within the project you mean to ask about.',
     );

@@ -32,7 +32,7 @@ import {
   type LaneDefinition,
   type LaneId,
 } from '../pipeline-oracles/index.js';
-import { version } from '../version.js';
+import { vatVersion } from '../version.js';
 
 import {
   ORACLE_DIR,
@@ -94,7 +94,7 @@ export async function captureSnapshot(request: CaptureRequest): Promise<CaptureR
   const parseFacts = await captureParseFactHalf(request, corpusRoot, lanes.enumeratedPaths);
 
   const manifest: SnapshotManifest = {
-    vatVersion: version,
+    vatVersion: vatVersion(),
     cacheNamespace: vatCacheNamespace(),
     capturedAtIso: new Date().toISOString(),
     corpusRoot,

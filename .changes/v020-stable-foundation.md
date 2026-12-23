@@ -564,8 +564,8 @@
 - **`@vibe-agent-toolkit/utils/eslint` `no-literal-process-exit` drops the `derived.legacy`
   option** (its schema now refuses it; the `staleLegacy` message is gone): every file under
   `derived.paths` derives its exit code. `no-stdout-outside-writer` no longer names
-  `writeYamlOutput` / `writeJsonOutput` / `writeStructuredOutput` (they no longer exist); it still
-  flags `writeStdoutSync` and `writeAllSync`.
+  `writeYamlOutput` / `writeJsonOutput` / `writeStructuredOutput` (they no longer exist); it
+  flags `writeStdoutSync` and `writeOutput`.
 - **`vat okf validate` over nothing is refused by the writer**: the `RESOURCE_CHECK_BROKEN`
   message is the registry's (`Nothing was examined: 0 bundle documents. …`); `data.notice` still
   names the empty bundles.

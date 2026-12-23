@@ -1,38 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Repository Structure Validator
- *
- * Validates that the monorepo structure follows conventions to prevent
- * structural sprawl from agentic development (AI code generation).
- *
- * CRITICAL - Security & Confidentiality:
- * - No credential/secret files (.env, credentials.json, certificate files, etc.)
- * - No proprietary adopter names in any file this commit could publish — tracked, plus
- *   untracked-not-ignored, because a new file is untracked when the gate runs
- *   (see contraband-scan.ts)
- *
- * HIGH PRIORITY - File Location Sprawl:
- * - No nested package.json files (only root and packages directories)
- * - Source files must be in packages src or test directories
- * - Test file naming conventions (.test.ts, not .spec.ts)
- *
- * DURABILITY - Claims that rot in silence:
- * - No citations to files under never-committed (gitignored) directories
- * - Vendor claims annotated with @vendor-claim must be re-verified every 90 days
- * - A lane reporting findings must publish per-severity counts beside its status
- *   (ratcheted: the nonconforming list may only shrink)
- *
- * ORIGINAL RULES:
- * - No /scripts directories (except the packages `validateScriptsLocation` names)
- * - No shell scripts (.sh, .ps1, .bat, .cmd) - use TypeScript
- * - No /staging directories in test/fixtures
- * - Test fixtures follow size guidelines (over 100KB must be compressed)
- *
- * Run: bun run validate-structure
- * Use in CI to catch issues before they reach main branch
+ * Repository structure validator: `bun run validate-structure`. Each rule says at its own function
+ * what it refuses and why; `collectDerivedArtifactFindings` and `collectLintConfigFindings` hold the
+ * generated files.
  */
-
-// This utility script needs to read dynamic file paths for validation
 
 import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
@@ -58,9 +29,6 @@ import { ERROR_TYPES, type ValidationError } from './structure-finding.js';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const REPO_ROOT = safePath.join(__dirname, '../../..');
 
-/**
- * Common directories to skip during validation
- */
 const WORKTREES_DIR = '.worktrees';
 const PACKAGE_MANIFEST_FILENAME = 'package.json';
 const COMMON_SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.claude']);
@@ -221,9 +189,6 @@ export function walkDirectory(
   }
 }
 
-/**
- * Helper: Apply checker function to all package test/fixtures directories
- */
 function forEachPackageFixturesDir(
   checkDirectory: (dir: string, relativePath: string) => void,
 ): void {
@@ -271,10 +236,7 @@ async function validateScriptsLocation(): Promise<void> {
   }
 }
 
-/**
- * Rule 3: No large test fixtures (>100KB) unless compressed
- * Prevents repo bloat from test data
- */
+/** Rule 3: No large test fixtures (>100KB) unless compressed. */
 function validateTestFixtureSizes(): void {
   const MAX_SIZE_KB = 100;
   const ALLOWED_LARGE_EXTENSIONS = new Set(['.zip', '.tar', '.gz', '.tgz', '.tar.gz']);

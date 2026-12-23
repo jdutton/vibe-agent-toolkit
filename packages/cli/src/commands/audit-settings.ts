@@ -28,6 +28,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { isAbsoluteAnyPlatform, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readEnv, currentDirectory } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js';
@@ -278,7 +279,7 @@ function buildMarketplacesSummary(
 
     // Check for GitHub repos without GITHUB_TOKEN
     for (const [name, entry] of Object.entries(pv.value)) {
-      if (entry.source.source === 'github' && !process.env['GITHUB_TOKEN']) {
+      if (entry.source.source === 'github' && !readEnv('GITHUB_TOKEN')) {
         marketplaceWarnings.push({
           message: `Marketplace '${name}' sources from a private GitHub repo but GITHUB_TOKEN is not set`,
           file: pv.provenance.file,
@@ -439,7 +440,7 @@ export async function runAuditSettings(
 
   try {
     // The report's one stated root: every path in it is relative to where it ran.
-    const report = await runMode(options, toForwardSlash(process.cwd()), logger);
+    const report = await runMode(options, toForwardSlash(currentDirectory()), logger);
     reportFindings(report.findings, { verbose: true, write: logger.warn });
     endWithReport('audit settings', report, 'yaml');
   } catch (error) {

@@ -72,11 +72,10 @@ export interface OverlapSeams {
  * The seams of a real run.
  *
  * @param request - The run's facts
- * @param env - Where the debug-facts seam is read from
  * @returns The seams
  */
-export function liveOverlapSeams(request: OverlapRequest, env: NodeJS.ProcessEnv): OverlapSeams {
-  const factsDirectory = openDebugFacts(env);
+export function liveOverlapSeams(request: OverlapRequest): OverlapSeams {
+  const factsDirectory = openDebugFacts();
   return {
     // A property read at the call, not a captured function: a preload that patches the core count
     // reaches it.

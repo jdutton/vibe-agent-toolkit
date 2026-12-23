@@ -33,7 +33,7 @@ import {
 import type { ProjectConfig, SkillSourceDescriptor, TestConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, ExitCode, toFindings, type Gate, type RefusalCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, fsFaultOf, issueLocation, isVatError, prefixMessageOnce, safePath, shownUrl, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { followedKindSync, pathPresent, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, followedKindSync, pathPresent, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { parseSourceSpec } from '../../../skill-resolution/classify.js';
@@ -369,7 +369,8 @@ async function loadTestConfig(subject: string, cwd: string): Promise<TestConfig 
 
 /** Resolve the project root used as the harness repoRoot anchor. */
 function resolveRepoRoot(): string {
-  return findProjectRoot(process.cwd()) ?? process.cwd();
+  const cwd = currentDirectory();
+  return findProjectRoot(cwd) ?? cwd;
 }
 
 /** The top-level `test:` config node (graderModel, concurrency) — GLOBAL settings. */
@@ -439,7 +440,7 @@ function applyScalarMerges(opts: HarnessOpts, options: SkillTestRunOptions, conf
  */
 function resolveEvalsFlag(evals: string): string {
   try {
-    return resolveAssetReference(evals, process.cwd());
+    return resolveAssetReference(evals, currentDirectory());
   } catch (error) {
     if (!isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE)) throw error;
     throw new CommandRefusalError('USAGE_INVALID', `--evals names no eval suite: ${error.message}`, { cause: error });
@@ -1578,7 +1579,8 @@ export async function runSkillTestRun(
 ): Promise<void> {
   printSecurityWarning();
 
-  const preflight = await preflightKnobsAndConfig(subject, options, process.cwd());
+  const cwd = currentDirectory();
+  const preflight = await preflightKnobsAndConfig(subject, options, cwd);
   // 🪤 `return` after a refusal: under test `process.exit` is a spy that RETURNS.
   if (preflight === undefined) return;
 
@@ -1608,7 +1610,7 @@ export async function runSkillTestRun(
   const buildMemo: BuildMemo = new Set();
   let result: RunHarnessResult;
   try {
-    const resolvedSubject = await resolveSubjectForTest(subject, process.cwd(), buildFlags, buildMemo, preflight.config?.build);
+    const resolvedSubject = await resolveSubjectForTest(subject, cwd, buildFlags, buildMemo, preflight.config?.build);
     warnIfPathTargetBypassesConfig(resolvedSubject);
     result = await runHarnessFor(subject, options, preflight, resolvedSubject, buildFlags, buildMemo);
   } catch (err) {

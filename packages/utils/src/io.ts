@@ -25,6 +25,7 @@ export {
   readTextContentSync,
 } from './io/fs/text-file.js';
 export * from './io/resolve/asset-reference.js';
+export { resolvePackage } from './io/resolve/primitives.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
 export { type DirectoriesWatch, watchDirectories, type WatchDirectoriesOptions } from './io/fs/watch.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';
@@ -176,6 +177,7 @@ export {
 // rules read this subpath, and a member of `outside`, as `node:fs` itself (`fs-binding-scan.cjs`),
 // so a following stat, a raw mkdir or a tree removal taken from here is judged at its call.
 export {
+  changeDirectory,
   chmod,
   currentDirectory,
   existsSync,

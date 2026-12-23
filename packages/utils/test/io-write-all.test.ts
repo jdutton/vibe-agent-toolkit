@@ -1,7 +1,5 @@
 /**
- * Unit tests for `writeAllSync` — the drain loop behind every piped byte this
- * CLI writes synchronously (`writeStdoutSync`: `writeHelpSync` for
- * `--help --verbose`, and a forwarded child document).
+ * Unit tests for `writeAllSync`: the loop behind every document `writeOutput` writes.
  *
  * The loop exists for two conditions that are painful to provoke on a real fd
  * and trivial to state against an injected writer:
@@ -11,13 +9,12 @@
  *      be retried rather than treated as failure.
  *
  * The end-to-end reality (fd 1, a real pipe, `process.exit` racing the write)
- * cannot be faked in-process and is covered by
- * `test/system/stdout-pipe-integrity.system.test.ts`.
+ * cannot be faked in-process and is covered by `integration/io-process-streams.integration.test.ts`.
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { writeAllSync, type SyncWriter } from '../../src/utils/output.js';
+import { writeAllSync, type SyncWriter } from '../src/io/process/write-all.js';
 
 /** An errno-bearing error, the shape `fs.writeSync` throws. */
 function errnoError(code: string): NodeJS.ErrnoException {

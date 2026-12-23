@@ -6,6 +6,7 @@ import type { RAGQueryProvider } from '@vibe-agent-toolkit/rag';
 import { LanceDBRAGProvider } from '@vibe-agent-toolkit/rag-lancedb';
 import type { Gate } from '@vibe-agent-toolkit/schema';
 import type { FsSide } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { ReportVerb } from '../../report-schemas.js';
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
@@ -68,7 +69,7 @@ export async function onRagDatabase<T>(
 
   try {
     // Resolve projectRoot at the CLI boundary (`tolerate null` policy).
-    const projectRoot = projectRootOrNull(process.cwd());
+    const projectRoot = projectRootOrNull(currentDirectory());
     const dbPath = resolveDbPath(options.db, projectRoot ?? undefined);
     logger.debug(`Database path: ${dbPath}`);
     requireExistingDatabase(dbPath, options.db !== undefined && options.db !== '', side);

@@ -41,9 +41,9 @@ export const WORK_MIN_RUNS = 3;
  *   `store.miss.refusedPairs` and `parse.refused.keyDetermined`. So a row with
  *   a load refusal in any compared repeat has `stable: null` and withholds the
  *   exact verdict for every counter ({@link WorkCommandStats.loadRefusedRepeats}).
- * - `parse.redispatched` is reported in every mode: a second dispatch happens
- *   only when a cache entry the worker filed is gone at the read-back (a
- *   concurrent cache clear, a purged temp directory), which is not the code.
+ * - `parse.redispatched` moves only when a cache entry the worker filed is gone
+ *   at the read-back (a concurrent cache clear, a purged temp directory).
+ * - `io.process.threads` follows the processor count and which parses timed out.
  * - In `cold` mode `parse.dispatched` and `parse.cache.hit` depend on timing:
  *   the dispatcher's look-ahead window can have two files with one content key
  *   in flight at once, and both miss.
@@ -51,8 +51,8 @@ export const WORK_MIN_RUNS = 3;
  * Every other counter is compared exactly in both modes.
  */
 const REPORTED_ONLY: Readonly<Record<CacheMode, readonly WorkCounter[]>> = {
-  warm: ['parse.refused.load', 'parse.redispatched'],
-  cold: ['parse.refused.load', 'parse.redispatched', 'parse.dispatched', 'parse.cache.hit'],
+  warm: ['parse.refused.load', 'parse.redispatched', 'io.process.threads'],
+  cold: ['parse.refused.load', 'parse.redispatched', 'io.process.threads', 'parse.dispatched', 'parse.cache.hit'],
 };
 
 /**

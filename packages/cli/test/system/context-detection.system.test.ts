@@ -58,15 +58,7 @@ describe('Context detection (system test)', () => {
   });
 
   it('should detect dev context when running from repo', () => {
-    // Skip if not in actual repo
     const repoRoot = safePath.resolve(__dirname, '../../../..');
-    const wrapperExists = fs.existsSync(safePath.join(repoRoot, 'vibe-agent-toolkit/bin/vat'));
-
-    if (!wrapperExists) {
-      console.log('Skipping dev context test - not in repo structure');
-      return;
-    }
-
     const result = spawnSync(NODE_EXECUTABLE, [wrapperPath, '--version'], {
       encoding: 'utf-8',
       cwd: repoRoot,

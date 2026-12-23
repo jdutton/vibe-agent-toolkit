@@ -10,6 +10,8 @@ import type { PurposeCallers } from './purposes.js';
 export const PURPOSE_CALLERS: PurposeCallers = {
   vatAsset: [
     'packages/agent-skills/src/skill-test/vendor-manifest.ts',
+    'packages/cli/src/bin/vat.ts',
+    'packages/cli/src/version.ts',
     'packages/resources/src/cache-namespace.ts',
     'packages/resources/src/link-auth/expand-macro.ts',
   ],

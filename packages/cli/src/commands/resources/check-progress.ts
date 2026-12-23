@@ -43,6 +43,7 @@ import { appendFileSync } from 'node:fs';
 
 import { CHECK_REFUSAL_REASON_SCHEMA, POPULATION_ORIGINS } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type ValidationIssue, ValidationIssueSchema } from '@vibe-agent-toolkit/schema';
+import { whenStandardInputEnds } from '@vibe-agent-toolkit/utils/process';
 import { z } from 'zod';
 
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
@@ -417,30 +418,15 @@ export function createProgressWriter(
  *
  * @param verb - The supervised verb, which names the run in the stderr line
  * @param supervisorPid - The supervisor's pid, named in the stderr line
- * @param stdin - This process's stdin: the caller passes `process.stdin`; a test hands it a stream
- *   it owns
  */
-export function endWhenSupervisorGone(
-  verb: SupervisedVerb,
-  supervisorPid: number,
-  stdin: NodeJS.ReadableStream & { unref?: () => void },
-): void {
-  let ended = false;
-  const end = (): void => {
-    if (ended) return;
-    ended = true;
+export function endWhenSupervisorGone(verb: SupervisedVerb, supervisorPid: number): void {
+  whenStandardInputEnds(() => {
     process.stderr.write(
       `vat ${verb}: the process supervising this ${SUPERVISED_RUN_NOUN[verb]} run (pid ${String(supervisorPid)})`
       + ' is gone, so nothing bounds the run or reads its report. Ending it unfinished.\n',
     );
     process.exit(ExitCode.ERROR);
-  };
-  stdin.once('end', end);
-  stdin.once('close', end);
-  stdin.once('error', end);
-  // Flowing, so end-of-file is read at all; the supervisor never writes, so nothing arrives.
-  stdin.resume();
-  stdin.unref?.();
+  });
 }
 
 /**

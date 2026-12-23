@@ -10,7 +10,7 @@ import { readdirSync } from 'node:fs';
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
 import { hideUrlSecrets, isTimedOutError, safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
-import { disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, currentDirectory, disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import type { Logger } from '../../../utils/logger.js';
@@ -214,7 +214,7 @@ function refuseGitWithoutEnvConfig(versionText: string): void {
  * AUTHORIZATION headers, which GitHub answers with 400. A more specific key outranks both (see the guide).
  */
 function githubTokenEnv(url: string, prefix: string): Record<string, string> {
-  const token = nonEmpty(process.env['GH_TOKEN']) ?? nonEmpty(process.env['GITHUB_TOKEN']);
+  const token = nonEmpty(readEnv('GH_TOKEN')) ?? nonEmpty(readEnv('GITHUB_TOKEN'));
   if (token === undefined || !url.startsWith(prefix)) {
     return {};
   }
@@ -237,7 +237,7 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 /** The operator's `GIT_CONFIG_COUNT`. git's `git_parse_ulong` also reads `0x2`, `010`, `1k`; VAT takes only plain decimal. */
 function inheritedConfigCount(): number {
-  const raw = process.env['GIT_CONFIG_COUNT'] ?? '';
+  const raw = readEnv('GIT_CONFIG_COUNT') ?? '';
   if (raw === '') return 0;
   const count = /^(?:0|[1-9]\d*)$/.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isSafeInteger(count)) {
@@ -328,7 +328,7 @@ function deliverCommit(
 export async function publishToGitBranch(options: PublishGitOptions): Promise<unknown> {
   const { branch, dryRun, logger } = options;
 
-  const cwd = process.cwd();
+  const cwd = currentDirectory();
   const target = resolveRemote(options.remote, options.remoteFromConfig, cwd);
 
   logger.info(`   Remote: ${shownUrl(target.url)}`);

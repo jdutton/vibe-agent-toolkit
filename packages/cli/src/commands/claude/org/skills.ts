@@ -36,7 +36,7 @@ import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextCon
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
-import { withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { resolveSkillPackagingConfig } from '../../../skill-resolution/packaging-config.js';
@@ -532,7 +532,7 @@ async function sendUpload<T>(
 export function resolveSourceArgument(source: string): string {
 	return isAbsoluteAnyPlatform(source)
 		? toForwardSlashAnyPlatform(source)
-		: safePath.resolve(process.cwd(), source);
+		: safePath.resolve(currentDirectory(), source);
 }
 
 /**

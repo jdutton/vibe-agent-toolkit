@@ -44,7 +44,7 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { mapInOrder, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import { gitFindRoot, GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { DocumentFormat } from '../../report-schemas.js';
 import { loadConfig } from '../../utils/config-loader.js';
@@ -736,7 +736,7 @@ export async function validateCommand(
   pathArg: string | undefined,
   options: SkillsValidateCommandOptions
 ): Promise<void> {
-  const start = pathArg === undefined ? process.cwd() : safePath.resolve(pathArg);
+  const start = pathArg === undefined ? currentDirectory() : safePath.resolve(pathArg);
   const { report } = await runInOwnRun(
     'skills validate',
     () => findProjectRoot(start) ?? start,

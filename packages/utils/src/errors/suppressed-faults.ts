@@ -27,12 +27,15 @@ const MAX_CAUSE_DEPTH = 10;
 
 type Registry = WeakMap<object, unknown[]>;
 
+interface Holder {
+  [REGISTRY_KEY]?: Registry;
+}
+
 function registry(): Registry {
-  const holder = globalThis as unknown as Record<symbol, Registry | undefined>;
-  const existing = holder[REGISTRY_KEY];
+  const existing = (globalThis as Holder)[REGISTRY_KEY];
   if (existing !== undefined) return existing;
   const created: Registry = new WeakMap();
-  holder[REGISTRY_KEY] = created;
+  (globalThis as Holder)[REGISTRY_KEY] = created;
   return created;
 }
 

@@ -27,7 +27,7 @@
 import { validateSkill } from '@vibe-agent-toolkit/agent-skills';
 import { buildReport, toFindings, withDurationMs, type Finding, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, type FsSide, isSingleFsSegment, mapConcurrentFailingInOrder, resolveSkillTarget, safePath, SKILL_SCOPE_NAMES, SKILL_TARGET_NAMES, type SkillScope, type SkillTarget, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
-import { planTreeChanges, isTreeChangeResidue, type TreePlan, type FsBoundary, direntKindFollowingSync, applyTreePlan, fsBoundary } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, planTreeChanges, isTreeChangeResidue, type TreePlan, type FsBoundary, direntKindFollowingSync, applyTreePlan, fsBoundary } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
@@ -377,7 +377,7 @@ async function installFromDir(
   }
   assertNoNameCollisions(discovered);
 
-  const installDir = resolveSkillTarget(base.target as SkillTarget, base.scope as SkillScope, options.cwd ?? process.cwd());
+  const installDir = resolveSkillTarget(base.target as SkillTarget, base.scope as SkillScope, options.cwd ?? currentDirectory());
   const skills = discovered.map((skill): PlannedSkill => ({ name: skill.name, source: skill.dir, dest: safePath.join(installDir, skill.name) }));
   const occupied = await installBatch(skills, resolved.side, options, run);
   return {

@@ -4,6 +4,7 @@
 
 import { buildReport } from '@vibe-agent-toolkit/schema';
 import { RAG_INDEX_EMPTY_CODE, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { endWithReport } from '../../utils/document-writer.js';
 import { projectRootOrNull } from '../../utils/project-root-policy.js';
@@ -146,7 +147,8 @@ export async function queryCommand(
   // The index lives under the project (`<projectRoot>/.rag-db` by default) and
   // its `resourceId`s are already project-relative, so projectRoot is the base
   // that puts `filePath` in the same coordinate system.
-  const root = projectRootOrNull(process.cwd()) ?? safePath.resolve(process.cwd());
+  const cwd = currentDirectory();
+  const root = projectRootOrNull(cwd) ?? safePath.resolve(cwd);
 
   const report: RagQueryReport = buildReport({
     examined: indexedChunks,

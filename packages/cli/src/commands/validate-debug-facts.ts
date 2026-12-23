@@ -28,7 +28,7 @@
  */
 
 import { type WorkCounter } from '@vibe-agent-toolkit/utils';
-import { VALIDATE_DEBUG_FACTS_ENV, ensureTimingDirectory, writeTimingDump, normalizeTimingDirectory } from '@vibe-agent-toolkit/utils/io';
+import { VALIDATE_DEBUG_FACTS_ENV, ensureTimingDirectory, normalizeTimingDirectory, readEnv, writeTimingDump } from '@vibe-agent-toolkit/utils/io';
 
 import type { GateDecline } from './checks-overlap-gate.js';
 
@@ -89,25 +89,14 @@ export function validateDebugFacts(observed: ChecksPhaseObservation): ValidateDe
 }
 
 /**
- * The directory the dump goes to, or `null` when the seam is off (unset or empty).
- *
- * @param env - The process environment
- * @returns The directory, as named
- */
-export function debugFactsDirectory(env: NodeJS.ProcessEnv): string | null {
-  return normalizeTimingDirectory(env[VALIDATE_DEBUG_FACTS_ENV]);
-}
-
-/**
  * Turn the seam on: make the directory now, while a bad path can still be reported before the
  * run, as every dump seam does.
  *
- * @param env - The process environment
- * @returns The directory to write to, or `null` when the seam is off or the directory could not
+ * @returns The directory to write to, or `null` when the seam is off (unset or empty) or the directory could not
  *   be made (reported once)
  */
-export function openDebugFacts(env: NodeJS.ProcessEnv): string | null {
-  return ensureTimingDirectory(DUMP_NOUN, debugFactsDirectory(env));
+export function openDebugFacts(): string | null {
+  return ensureTimingDirectory(DUMP_NOUN, normalizeTimingDirectory(readEnv(VALIDATE_DEBUG_FACTS_ENV)));
 }
 
 /**

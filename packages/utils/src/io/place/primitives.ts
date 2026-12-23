@@ -38,7 +38,7 @@ import type { HostClass } from '../net/policy.js';
 
 import { classifyPlace, type PlaceGiven, VAT_INSTALL_DIRECTORIES } from './classify.js';
 import { asCountingsOwnIo } from './counting-window.js';
-import { type IoOperation, ioTimer, type TimedPlace } from './io-timing.js';
+import { type CountedPlace, type IoOperation, ioTimer, type TimedPlace } from './io-timing.js';
 import { type IoPurpose, purposeReaches } from './purposes.js';
 import { currentRootSpellings, keepResolvedRoot, namedSpellingOf, resolvedRoot, type RootSpellings } from './root-store.js';
 
@@ -52,7 +52,7 @@ const STATE_PLACE = 'vatState';
 const REALPATH = 'io.fs.realpath';
 
 /** Count one operation at a place that is known without classifying a path. */
-function countAt(op: IoOperation, place: TimedPlace): TimedPlace {
+function countAt(op: IoOperation, place: CountedPlace): CountedPlace {
   countIo(op, 1);
   countIo(`io.place.${place}`, 1);
   return place;
@@ -63,7 +63,7 @@ function countAt(op: IoOperation, place: TimedPlace): TimedPlace {
  * (the one fallback rule, {@link nativeRealpathNeedsJsWalk}, with the node functions called directly
  * so this module imports no fs module). Each node call counts `io.fs.realpath` and `place`, and is timed there.
  */
-function countedRealpath(path: string, place: TimedPlace): string {
+function countedRealpath(path: string, place: CountedPlace): string {
   try {
     return ioTimer.sync(REALPATH, countAt(REALPATH, place), () => nodeFs.realpathSync.native(path));
   } catch (error: unknown) {
@@ -73,7 +73,7 @@ function countedRealpath(path: string, place: TimedPlace): string {
 }
 
 /** `named`'s spellings: named, then real when it resolves and differs. Never throws. */
-function spellingsOf(named: string, place: TimedPlace): RootSpellings {
+function spellingsOf(named: string, place: CountedPlace): RootSpellings {
   try {
     const real = toForwardSlash(countedRealpath(named, place));
     return { spellings: real === named ? [named] : [named, real], failure: null };
@@ -265,7 +265,7 @@ export function classifiedAtWalked<T>(handed: string, walked: string, call: () =
  *
  * Kept in this module: every exported form makes the call it counts.
  */
-function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null): TimedPlace {
+function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null): CountedPlace {
   const at = walkedTo?.handed === path ? walkedTo.walked : path;
   const { place, inside } = classifyPlace(at, currentGiven());
   countAt(op, place);
@@ -331,6 +331,12 @@ export function performLater(entryPoint: string, path: string, purpose: IoPurpos
 /** {@link performSync} for a git process, at place git by construction: its cwd is never classified. */
 export function performAtGit<T>(op: IoOperation, call: () => T): T {
   return ioTimer.sync(op, countAt(op, 'git'), call);
+}
+
+/** {@link performSync} for an operation that touches no place: counts `op` alone, and is timed at place `none`. */
+export function performNowhere<T>(op: IoOperation, call: () => T): T {
+  countIo(op, 1);
+  return ioTimer.sync(op, 'none', call);
 }
 
 /** Where every request acts. */

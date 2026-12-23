@@ -29,6 +29,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { resolveProjectDeclaredEvalSuites, resolveProjectResourcesValidation, resolveSkillPackagingConfig, withValidation } from '../../skill-resolution/packaging-config.js';
@@ -259,7 +260,7 @@ export async function reviewSkill(pathArg: string, options: SkillReviewOptions, 
   // operates with or without a governing project). Per-skill config now flows
   // through the shared resolveSkillPackagingConfig walk-up (the same one audit
   // uses), so review, audit, and skill test stay in lockstep.
-  const projectRoot = projectRootOrNull(process.cwd());
+  const projectRoot = projectRootOrNull(currentDirectory());
 
   const skillPath = resolveSkillPath(pathArg);
   logger.debug(`Reviewing SKILL.md at: ${skillPath}`);

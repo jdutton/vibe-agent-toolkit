@@ -24,7 +24,6 @@ import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, leftoverIssueOf, NOTHING_FINISHED, type FinishedWork } from '../../utils/document-writer.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
-import { projectRootOrNull } from '../../utils/project-root-policy.js';
 
 import { writeRunOutput, writeRunReport, type PluginRow, type RunReport } from './report.js';
 import { auditOnePlugin } from './runner.js';
@@ -144,10 +143,6 @@ async function scanSeed(
   logger: Logger,
   progress: ScanProgress,
 ): Promise<RunLocation> {
-  // Spec §7: `vat corpus *` uses `tolerate null` — scans operate against
-  // arbitrary external plugins without requiring a governing VAT project.
-  projectRootOrNull(process.cwd());
-
   if (!options.out) {
     throw new CommandRefusalError('USAGE_INVALID', 'specify an output directory: --out <path>');
   }

@@ -35,7 +35,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, isPathAbsentError, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
-import { followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { marksOperandRefusalByHand } from '../command-tree.js';
@@ -359,9 +359,9 @@ function collectBuiltSkillOutputs(
   pluginLocalNames: PluginLocalSkillNames,
 ): BuiltSkillOutputs {
   const outputs: BuiltSkillOutputs = { built: [], expected: 0, inPlace: 0, missing: [] };
-  // No `try`, deliberately. The config was already loaded by the command (see
-  // `loadConfigTolerant`) and the in-process phases run only when it loaded, so
-  // `loadConfig` here answers from cache. A `catch` here could only ever absorb a
+  // No `try`, deliberately. The command already loaded this config (see
+  // `loadConfigTolerant`) and the in-process phases run only when it loaded; this
+  // is a second read of it, not a cached answer. A `catch` here could only ever absorb a
   // DEFECT — into an empty candidate list that every phase below would then
   // verify against: zero bundles, zero findings, exit 0.
   const config = loadConfig(cwd, 'source');
@@ -616,6 +616,7 @@ const VERIFY_VOCABULARY: PhaseVocabulary = {
  *   summarization; this command only relays the request.
  */
 export function selectVerifyPhases(
+  cwd: string,
   config: ProjectConfig | undefined,
   context: RunContext,
   configError?: string,
@@ -639,7 +640,7 @@ export function selectVerifyPhases(
       name: 'skills',
       schema: SKILLS_VALIDATE_REPORT_SCHEMA,
       // As `vat validate`: the phase validates the pool, and a plugin-local project has none.
-      examined: skillsPhaseExamined(SKILLS_VALIDATE_EXAMINED, () => shipsPluginLocalSkills(config, process.cwd())),
+      examined: skillsPhaseExamined(SKILLS_VALIDATE_EXAMINED, () => shipsPluginLocalSkills(config, cwd)),
       run: () => runSkillsValidatePhase(undefined, { verbose: detail }, context),
     });
   }
@@ -983,11 +984,12 @@ async function verifyTopLevelCommand(
     rejectRetiredOnly(options.only, COMMAND_NAME, VERIFY_FULL_RUN_SECONDS);
 
     // Spec §7: `vat verify` requires a projectRoot.
-    const projectRoot = requireProjectRoot(process.cwd(), COMMAND_NAME);
+    const cwd = currentDirectory();
+    const projectRoot = requireProjectRoot(cwd, COMMAND_NAME);
     const { config, error: configError } = loadConfigTolerant(projectRoot);
     // One run for every phase: each file read, keyed, parsed and admitted once.
     await withRunContext({ verb: 'verify', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (context) => {
-      const phases = applyPhaseSelection(selectVerifyPhases(config, context, configError, options.verbose), logger);
+      const phases = applyPhaseSelection(selectVerifyPhases(cwd, config, context, configError, options.verbose), logger);
 
       // Announced from the same list the in-process gates below read, so the
       // printed phases and the executed phases cannot disagree.

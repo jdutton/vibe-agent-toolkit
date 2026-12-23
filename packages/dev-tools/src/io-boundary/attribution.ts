@@ -89,6 +89,7 @@ const GIT_LIBRARY = 'node_modules/@vibe-validate/git/';
 const LOADS_A_MODULE = /\b(?:import|require|createRequire)\(/;
 const OPEN_SYNC = 'fs.openSync';
 const READ_SYNC = 'fs.readSync';
+const WRITE_SYNC = 'fs.writeSync';
 const CLOSE_SYNC = 'fs.closeSync';
 const READ_FILE_SYNC = 'fs.readFileSync';
 /** What Node's loader calls to read a module. */
@@ -97,7 +98,7 @@ const LOADER_METHODS: ReadonlySet<string> = new Set(['fs.realpathSync', READ_FIL
 export const PART_OF: ReadonlyMap<string, string> = new Map([['isexe', 'which']]);
 
 const READS_A_FILE = [OPEN_SYNC, READ_SYNC, CLOSE_SYNC];
-const WRITES_A_FILE = [OPEN_SYNC, 'fs.writeSync', 'fs.fsyncSync', CLOSE_SYNC];
+const WRITES_A_FILE = [OPEN_SYNC, WRITE_SYNC, 'fs.fsyncSync', CLOSE_SYNC];
 /** The public functions a node function calls inside itself, for the ones VAT's code calls. */
 const INNER: Readonly<Record<string, readonly string[]>> = {
   [READ_FILE_SYNC]: READS_A_FILE,
@@ -116,6 +117,7 @@ const NODE_CALL = /\b(nodeFs|nodeChildProcess)\.([\w.]+)\(/g;
 const READ_SPELLINGS = '`nodeFs.<member>(...)` or `nodeChildProcess.<member>(...)`';
 
 const SPAWNS = 'io.process.spawns';
+const OUTPUTS = 'io.process.outputs';
 const HANDLE_OPENER = 'fs.promises.open';
 /** What a primitive also does through a FileHandle, whose methods the counter does not patch. */
 const HANDLE_OPS: ReadonlySet<string> = new Set(['io.fs.stat', 'io.fs.reads', 'io.fs.writes', 'io.fs.chmod']);
@@ -127,7 +129,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'io.fs.readdir': ['fs.readdirSync', 'fs.promises.readdir', 'fs.opendirSync'],
   'io.fs.realpath': ['fs.realpathSync', 'fs.realpathSync.native', 'fs.realpath', 'fs.realpath.native'],
   'io.fs.readlink': ['fs.readlinkSync', 'fs.promises.readlink'],
-  'io.fs.access': ['fs.existsSync'],
+  'io.fs.access': ['fs.existsSync', 'fs.accessSync'],
   'io.fs.open': [OPEN_SYNC, HANDLE_OPENER],
   'io.fs.reads': [READ_FILE_SYNC, 'fs.promises.readFile', READ_SYNC],
   'io.fs.writes': ['fs.writeFileSync', 'fs.promises.writeFile'],
@@ -138,6 +140,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'io.fs.chmod': ['fs.promises.chmod'],
   'io.fs.watch': ['fs.watch'],
   [SPAWNS]: ['child_process.spawn', 'child_process.spawnSync'],
+  [OUTPUTS]: [WRITE_SYNC],
 };
 
 /** Closing a file is uncounted by design (`io/fs/primitives.ts`). */
@@ -182,7 +185,7 @@ function methodsBySite(sites: readonly CallSite[]): ReadonlyMap<string, Readonly
 /** Whether a call is one a node function called at the same site makes inside itself. */
 function isInner(method: string, text: string, beside: ReadonlySet<string> | undefined): boolean {
   if (spells(text, method)) return false;
-  if (method === 'fs.writeSync' && WRITES_A_STREAM.test(text)) return true;
+  if (method === WRITE_SYNC && WRITES_A_STREAM.test(text)) return true;
   return [...(beside ?? [])].some((outer) => INNER[outer]?.includes(method) === true);
 }
 
@@ -241,7 +244,8 @@ function readingOf(op: string, members: readonly string[], own: readonly CallSit
   if (HANDLE_OPS.has(op) && own.some(({ method }) => method === HANDLE_OPENER)) hidden = Infinity;
   // One git call the library makes for VAT is one count, however many processes it starts.
   if (op === SPAWNS) hidden = total(sites.filter((call) => call.site.startsWith(GIT_LIBRARY) && call.method.startsWith('child_process.')));
-  return { op, counted: counters.get(op), atLeast: seen, atMost: seen + hidden };
+  // One document is one count, however many writes a full pipe cut it into.
+  return { op, counted: counters.get(op), atLeast: op === OUTPUTS ? Math.min(seen, 1) : seen, atMost: seen + hidden };
 }
 
 function readingFinding({ op, counted, atLeast, atMost }: CountReading): string[] {

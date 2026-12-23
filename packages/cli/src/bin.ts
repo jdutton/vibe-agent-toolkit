@@ -8,7 +8,7 @@
 
 import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
 import { installExitDumps, safePath } from '@vibe-agent-toolkit/utils';
-import { REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
+import { changeDirectory, readEnv, REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
 import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
 import { Command, CommanderError } from 'commander';
 
@@ -21,7 +21,7 @@ import { loadVerboseHelp, writeHelpSync } from './utils/help-loader.js';
 import { createLogger } from './utils/logger.js';
 import { createRootArgvGrammar } from './utils/root-argv.js';
 import { hideTypedUrlSecrets } from './utils/typed-urls.js';
-import { version, getVersionString, type VersionContext } from './version.js';
+import { getVersionString, vatVersion, type VersionContext } from './version.js';
 
 // Before ANY output: a piped stdio is non-blocking, and every command here exits
 // the moment it finishes, so unflushed bytes would be discarded. See output.ts.
@@ -36,7 +36,7 @@ installLastResortExit();
 installExitDumps('cli');
 // The stored-reduce outcomes of every staged run, written at exit while `VAT_REDUCE_OUTCOMES` names a directory.
 // Loaded only then: the resources package is not on the startup path of `--version` or `--help`.
-if (process.env[REDUCE_OUTCOMES_ENV]) {
+if (readEnv(REDUCE_OUTCOMES_ENV)) {
   (await import('@vibe-agent-toolkit/resources')).installReduceOutcomesDump();
 }
 
@@ -52,10 +52,11 @@ if (process.argv.includes('--debug')) {
 const program = new Command();
 
 // Context detection from environment
-const context: VersionContext | null = process.env['VAT_CONTEXT']
+const contextType = readEnv('VAT_CONTEXT');
+const context: VersionContext | null = contextType
   ? ({
-      type: process.env['VAT_CONTEXT'] as 'dev' | 'local' | 'global',
-      path: process.env['VAT_CONTEXT_PATH'],
+      type: contextType as 'dev' | 'local' | 'global',
+      path: readEnv('VAT_CONTEXT_PATH'),
     } as VersionContext)
   : null;
 
@@ -72,7 +73,7 @@ program
   // advertise in their own --help. `vat validate -v` printed the version and
   // exited 0 without validating, making a CI step spelled that way a
   // permanently-green gate that ran nothing. Do not re-add the short flag.
-  .version(getVersionString(version, context, import.meta.filename), '--version', 'Output version number')
+  .version(getVersionString(vatVersion(), context, import.meta.filename), '--version', 'Output version number')
   .option('--cwd <dir>', 'Change working directory before running any command')
   .option('--debug', 'Enable debug logging')
   .helpCommand(false) // Disable redundant 'help' command, use --help instead
@@ -126,7 +127,7 @@ program.hook('preAction', () => {
   const { cwd } = program.opts<{ cwd?: string }>();
   if (cwd) {
     // Resolve relative to original cwd BEFORE chdir
-    process.chdir(safePath.resolve(cwd));
+    changeDirectory(safePath.resolve(cwd));
   }
 });
 

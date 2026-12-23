@@ -41,11 +41,11 @@ describe('comparedExactly', () => {
     WORK_COUNTER_NAMES.filter((name) => !comparedExactly(name, cache));
 
   it('warm: every counter but the load-dependent and the re-dispatch one is compared exactly', () => {
-    expect(reportedOnly('warm')).toEqual(['parse.redispatched', 'parse.refused.load']);
+    expect(reportedOnly('warm')).toEqual(['parse.redispatched', 'parse.refused.load', 'io.process.threads']);
   });
 
   it('cold: the parse cache counters are reported only, beside the load and re-dispatch counters', () => {
-    expect(reportedOnly('cold')).toEqual(['parse.cache.hit', 'parse.dispatched', 'parse.redispatched', 'parse.refused.load']);
+    expect(reportedOnly('cold')).toEqual(['parse.cache.hit', 'parse.dispatched', 'parse.redispatched', 'parse.refused.load', 'io.process.threads']);
   });
 });
 

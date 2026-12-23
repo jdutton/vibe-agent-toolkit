@@ -7,8 +7,8 @@
  * the same table, so a name moves from pure to I/O in one place.
  *
  * Some modules mix both sides. A per-member row lists ONE side and puts every other member on the
- * other: `node:module`, `node:v8` and `process` list what is pure, so a member nobody has classified counts as
- * I/O; `node:os` and `typescript` list what is I/O, because nearly everything else in them computes.
+ * other: `node:module`, `node:v8`, `node:worker_threads` and `process` list what is pure, so a member
+ * nobody has classified counts as I/O; `node:os` and `typescript` list what is I/O.
  */
 
 import { isBuiltin } from 'node:module';
@@ -55,7 +55,7 @@ export const TYPESCRIPT_IO = [
 export const IO_SET: IoSet = {
   builtins: {
     io: [
-      ...NETWORK.builtins, 'fs', 'fs/promises', 'child_process', 'sqlite', 'worker_threads',
+      ...NETWORK.builtins, 'fs', 'fs/promises', 'child_process', 'sqlite',
     ],
     pure: [
       'path', 'url', 'crypto', 'util', 'async_hooks', 'buffer', 'assert/strict', 'zlib', 'timers/promises', 'perf_hooks',
@@ -64,6 +64,8 @@ export const IO_SET: IoSet = {
     perMember: {
       os: { io: ['tmpdir', 'homedir', 'userInfo'] },
       module: { pure: ['isBuiltin', 'builtinModules'] },
+      // Values the thread was given and the port to its parent; `Worker` starts one, and a channel leaves it.
+      worker_threads: { pure: ['isMainThread', 'parentPort', 'resourceLimits', 'threadId', 'workerData'] },
       // Heap statistics and engine flags touch no file; the heap-snapshot writers do.
       v8: { pure: ['getHeapStatistics', 'setFlagsFromString'] },
       // The global `process` and `node:process` are the same object, so they share this row.

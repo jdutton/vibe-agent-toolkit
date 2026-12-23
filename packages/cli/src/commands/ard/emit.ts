@@ -25,7 +25,7 @@ import {
   type RefusalCode,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
-import { pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { loadConfig } from '../../utils/config-loader.js';
@@ -145,7 +145,7 @@ function readProjectVersion(projectRoot: string): string | undefined {
  * @throws {FsFaultError} a `destination` fault (`RUN_INCOMPLETE`) when the OS refuses the manifest write.
  */
 export async function runArdEmit(options: ArdEmitOptions): Promise<ArdEmitResult> {
-  const projectRoot = options.projectRoot ?? process.cwd();
+  const projectRoot = options.projectRoot ?? currentDirectory();
   // Absent is the invocation naming nothing; a stat the OS refuses is the
   // input's refusal (INPUT_UNREADABLE), never read as absent.
   // The project root is the operator's own (`--project-root` or cwd): its own `within`.

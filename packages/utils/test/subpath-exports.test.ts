@@ -62,6 +62,7 @@ const IO_EXPORTS = [
   'applyTreePlanOrLeftover',
   'assertLocalChain',
   'canonicalPath',
+  'changeDirectory',
   'chmod',
   'contentAnswer',
   'copyRegularFile',
@@ -157,6 +158,7 @@ const IO_EXPORTS = [
   'resetProjectRootCaches',
   'resolveAssetReference',
   'resolveFromImportMeta',
+  'resolvePackage',
   'rm',
   'rmSync',
   'rmdir',
@@ -229,7 +231,10 @@ const PROCESS_EXPORTS = [
   'spawnHardened',
   'spawnHeadlessClaude',
   'spawnSync',
+  'startWorker',
+  'whenStandardInputEnds',
   'windowsShellQuote',
+  'writeOutput',
 ];
 
 const PATH_EXPORTS = [

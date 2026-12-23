@@ -7,6 +7,7 @@ import { LanceDBRAGProvider } from '@vibe-agent-toolkit/rag-lancedb';
 import { notAdmittedCount, notAdmittedFindings, type RunContentCache } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../../utils/document-writer.js';
@@ -152,7 +153,8 @@ export async function indexCommand(
     // Resolve projectRoot at the CLI boundary.
     // `vat rag index` uses `tolerate null` (spec §7) — rag config-loading
     // produces its own error if config is required.
-    const projectRoot = projectRootOrNull(process.cwd());
+    const cwd = currentDirectory();
+    const projectRoot = projectRootOrNull(cwd);
 
     // Resolve database path (allow `--db <path>` without a projectRoot).
     const dbPath = resolveDbPath(options.db, projectRoot ?? undefined);
@@ -162,7 +164,7 @@ export async function indexCommand(
     // null we fall back to cwd for the crawl baseDir. Indexing doesn't surface
     // URI-reference resolution, so cwd is fine here. The crawl is the run's only
     // lane: the registry it admits is data once the run closes.
-    const crawlRoot = projectRoot ?? process.cwd();
+    const crawlRoot = projectRoot ?? cwd;
     // One run around the load. Plain data leaves it, and the run's content
     // reader: the index reads each resource's text through it, so a file the
     // crawl read is indexed from that same read, never read a second time. The

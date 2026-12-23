@@ -110,7 +110,7 @@ async function checkWithSchemaResolutionThrowing(error: Error): Promise<DoctorCh
     throw error;
   });
   try {
-    return checkConfigValid();
+    return checkConfigValid(process.cwd());
   } finally {
     cleanup();
   }
@@ -300,7 +300,7 @@ describe('doctor command - unit tests', () => {
       await mockDoctorEnvironment();
       vi.mocked(existsSync).mockReturnValue(true); // .git exists
 
-      const result = checkGitRepository();
+      const result = checkGitRepository(process.cwd());
 
       assertCheckPassed(result, 'Git repository', 'git repository');
     });
@@ -309,7 +309,7 @@ describe('doctor command - unit tests', () => {
       await mockDoctorEnvironment();
       vi.mocked(existsSync).mockReturnValue(false); // No .git
 
-      const result = checkGitRepository();
+      const result = checkGitRepository(process.cwd());
 
       assertCheckFailed(
         result,
@@ -324,7 +324,7 @@ describe('doctor command - unit tests', () => {
     it('passes when config exists', async () => {
       mockDoctorFileSystem({ configExists: true });
 
-      const result = checkConfigFile();
+      const result = checkConfigFile(process.cwd());
 
       assertCheckPassed(result, 'Configuration file', 'Found');
     });
@@ -332,7 +332,7 @@ describe('doctor command - unit tests', () => {
     it('fails when config not found', async () => {
       mockDoctorFileSystem({ configExists: false });
 
-      const result = checkConfigFile();
+      const result = checkConfigFile(process.cwd());
 
       assertCheckFailed(
         result,
@@ -348,7 +348,7 @@ describe('doctor command - unit tests', () => {
       mockDoctorFileSystem({ configExists: true });
       const cleanup = await mockDoctorConfig({ valid: true });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckPassed(result, CHECK_CONFIG_VALID, 'valid');
       cleanup();
@@ -361,7 +361,7 @@ describe('doctor command - unit tests', () => {
         errors: ['YAML syntax error'],
       });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckFailed(
         result,
@@ -375,7 +375,7 @@ describe('doctor command - unit tests', () => {
     it('fails when config not found', async () => {
       mockDoctorFileSystem({ configExists: false });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckFailed(
         result,
@@ -391,7 +391,7 @@ describe('doctor command - unit tests', () => {
         config: { resources: { collections: { docs: { validation: { frontmatterSchema: UNINSTALLED_SCHEMA } } } } },
       });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckFailed(result, CHECK_CONFIG_VALID, `Missing: ${UNINSTALLED_SCHEMA}`, 'Create missing schema files');
       cleanup();

@@ -1,5 +1,5 @@
 /**
- * The I/O boundary at run time: five real commands of the built CLI, over trees planted here, run
+ * The I/O boundary at run time: real commands of the built CLI, over trees planted here, run
  * under the lab's io counter (`lab/dist/facets/io/counter.cjs`), and what Node saw is held against
  * what the source says.
  *
@@ -14,10 +14,11 @@
  *   too often passes here;
  * - the git processes `@vibe-validate/git` starts itself. One call of it is one count, so the spawns
  *   lie between the primitives' own and those plus the library's;
- * - PATH searches, module resolution, dynamic imports, bytes and places, which are no `node:fs` call
- *   and are not compared.
+ * - how many documents the writes to standard output were: at least one, at most one per write;
+ * - PATH searches, module resolution, dynamic imports, thread starts, bytes and places, which are no
+ *   `node:fs` call and are not compared.
  *
- * No command here reaches {@link NOT_EXERCISED}, nor the primitives `opendirNamesSync`, `rmSync`,
+ * No command here reaches {@link NOT_EXERCISED}, nor the primitives `accessSync`, `openForReadingNoFollowSync`, `opendirNamesSync`, `rmSync`,
  * `rmdir`, `unlink`, `unlinkSync`, `symlinkSync`, `spawnSync`, `openChildOutput` and
  * `zipOfLocalFolder`.
  *
@@ -57,11 +58,12 @@ const AUDIT = 'audit, over the hostile tree';
 const BUILD = 'skills build, over an earlier output';
 const INSTALL = 'claude plugin install, into a temp home';
 const SUPERVISE = 'validate, supervising its checks in a child';
-const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE] as const;
+const FORWARD = 'resources check, forwarding its child\'s document';
+const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE, FORWARD] as const;
 type Name = (typeof NAMES)[number];
 
-/** Operations none of the five performs: `existsSync` answers only a missing asset reference. */
-const NOT_EXERCISED = ['io.fs.access'];
+/** Operations no command here performs: `existsSync` answers only a missing asset reference, and only the resource compiler watches. */
+const NOT_EXERCISED = ['io.fs.access', 'io.fs.watch'];
 /** Performed only where the fixtures can hold a link, which Windows refuses an account without the privilege. */
 const NEED_A_LINK = new Set(['io.fs.readlink', 'io.fs.symlink']);
 
@@ -145,6 +147,7 @@ function plantCommands(base: string): Readonly<Record<Name, Command>> {
     },
     [INSTALL]: { args: ['claude', 'plugin', 'install', plugin], cwd: base, exits: [0], env: {} },
     [SUPERVISE]: { args: ['validate'], cwd: checked, exits: [1], env: {} },
+    [FORWARD]: { args: ['resources', 'check'], cwd: checked, exits: [1], env: {} },
   };
 }
 
