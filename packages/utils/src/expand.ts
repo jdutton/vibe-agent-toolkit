@@ -13,4 +13,4 @@
  *   what it does with a directory it cannot list is the caller's choice.
  */
 
-export { expandFilePattern } from './io/expand/primitives.js';
+export { expandFilePattern, type UnreadablePathRuling } from './io/expand/primitives.js';

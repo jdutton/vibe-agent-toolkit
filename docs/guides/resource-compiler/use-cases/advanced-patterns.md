@@ -675,9 +675,12 @@ monorepo/
 // packages/shared-resources/package.json
 {
   "scripts": {
-    "dev": "vat-compile-resources watch resources/ generated/",
+    "dev": "chokidar \"resources/**/*.md\" -c \"npm run generate:resources\"",
     "build": "npm run generate:resources && tsc",
     "generate:resources": "vat-compile-resources compile resources/ generated/resources/"
+  },
+  "devDependencies": {
+    "chokidar-cli": "^3.0.0"
   }
 }
 ```

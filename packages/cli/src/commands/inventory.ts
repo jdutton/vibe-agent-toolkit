@@ -235,6 +235,7 @@ function routeInventoryNow(
 		// output is the two arms agreeing about ONE lane, not evidence about the flip.
 		return extractClaudeMarketplaceInventory(absolute, {
 			gitTrackerSource: gitTrackerForProjectRoot,
+			purpose: 'operatorPath',
 		});
 	}
 	// Lazy, not eager: the extractor calls this only when it is about to walk its first
@@ -255,6 +256,7 @@ function routeInventoryNow(
 			...(sharedRegistry !== undefined && { sharedRegistry }),
 			...(sharedPopulation !== undefined && { sharedPopulation }),
 			gitTrackerSource: gitTrackerForProjectRoot,
+			purpose: 'operatorPath',
 		});
 	});
 }

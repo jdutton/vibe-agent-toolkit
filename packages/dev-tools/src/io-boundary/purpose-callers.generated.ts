@@ -31,22 +31,24 @@ export const PURPOSE_CALLERS: PurposeCallers = {
   ],
   claudeSettings: [
     'packages/agent-skills/src/validators/registry-validator.ts',
+    'packages/claude-marketplace/src/input-reads.ts',
     'packages/claude-marketplace/src/install/dev-skill-links.ts',
     'packages/claude-marketplace/src/install/plugin-list.ts',
     'packages/claude-marketplace/src/install/plugin-registry.ts',
     'packages/claude-marketplace/src/install/registry-edit.ts',
     'packages/claude-marketplace/src/inventory/extract-install.ts',
-    'packages/claude-marketplace/src/settings/settings-file-reads.ts',
   ],
   gitMetadata: [
     'packages/utils/src/io/git/git-changed-files.ts',
     'packages/utils/src/io/git/git-root.ts',
   ],
   packageResolution: [
+    'packages/resource-compiler/src/transformer/path-resolver.ts',
     'packages/utils/src/io/resolve/asset-reference.ts',
     'packages/utils/src/io/resolve/primitives.ts',
   ],
   operatorPath: [
+    'packages/claude-marketplace/src/input-reads.ts',
     'packages/resources/src/ard/manifest.ts',
     'packages/utils/src/io/process/primitives.ts',
   ],

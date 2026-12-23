@@ -9,8 +9,9 @@ import {
   type IssueSeverity,
   type SeverityCounts,
 } from '@vibe-agent-toolkit/schema';
-import { fsFaultOf, isPathAbsentError } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isNotARegularFileError } from '@vibe-agent-toolkit/utils';
 
+import { inputPresent, type InputPurpose, readNamedText, tryReadInput } from '../input-reads.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import {
   getManagedSettingsCandidatePaths,
@@ -23,7 +24,6 @@ import {
 } from '../schemas/settings.js';
 import type { SettingsLevel } from '../types.js';
 
-import { INPUT_READS, readsForLevel } from './settings-file-reads.js';
 import type { EffectiveSettings, SettingsLayer } from './settings-merger.js';
 import { readSettingsLayers } from './settings-reader.js';
 import type { ReadSettingsOptions } from './settings-reader.js';
@@ -112,12 +112,19 @@ export interface SettingsValidateResult {
   findings: SettingsFinding[];
   detectedType: SettingsDetectedType;
   typeConfidence: SettingsTypeConfidence;
+  /** The fields the file declares. `null` when it is not JSON, or not an object: there is nothing to list. */
+  fields: SettingsFileField[] | null;
 }
 
 /** The errno a probe failed with, for the report; a failure that is not a filesystem errno reports its own code. */
 function errorCode(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
+  const code = fsFaultOf(err)?.errno ?? (err as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : 'UNKNOWN';
+}
+
+/** Nothing is known of the path, since `err`. */
+function undetermined(err: unknown): { exists: 'undetermined'; readable: 'undetermined'; accessError: string } {
+  return { exists: 'undetermined', readable: 'undetermined', accessError: errorCode(err) };
 }
 
 /**
@@ -130,38 +137,42 @@ function errorCode(err: unknown): string {
  * (`ENAMETOOLONG`, `wrong-type`) names a path nothing could ever be at, which is
  * reported, never skipped.
  *
- * Readable means it opened: a permission bit can allow what a lock or an ACL refuses. A named pipe,
- * socket or device is there but never waited on: `EFTYPE`.
+ * Readable means a byte could be read: a permission bit can allow what a lock or an ACL refuses, and a
+ * directory opens (`EISDIR`: not readable). A named pipe, socket or device is there but never waited on:
+ * `EFTYPE`.
  *
  * @param filePath - The settings file
- * @param level - Whose file it is: the managed and user ones lie outside any project
+ * @param purpose - Whose file it is: `claudeSettings` for a managed or user one, `operatorPath` for a
+ *   project's or one the operator named
  */
 export async function probePathAccess(
   filePath: string,
-  level: SettingsLevel,
+  purpose: InputPurpose,
 ): Promise<{
   exists: boolean | 'undetermined';
   readable: boolean | 'undetermined';
   accessError?: string;
 }> {
-  const reads = readsForLevel(level);
   let refusal: unknown;
   try {
-    await reads.tryOpen(filePath);
+    await tryReadInput(purpose, filePath);
     return { exists: true, readable: true };
   } catch (err) {
     if (fsFaultOf(err)?.faultClass === 'absent') return { exists: false, readable: false };
     refusal = err;
   }
 
-  // Refused, but where? A directory above it that cannot be searched says nothing of the file itself.
+  // Refused, but where? A directory that cannot be searched, above the file or above what it links to,
+  // says nothing of the file itself.
   try {
-    await reads.look(filePath);
+    if (!inputPresent(purpose, filePath)) return undetermined(refusal);
   } catch (err) {
-    return { exists: 'undetermined', readable: 'undetermined', accessError: errorCode(err) };
+    return undetermined(err);
   }
   if (fsFaultOf(refusal)?.faultClass === 'refused') return { exists: true, readable: false };
-  return { exists: true, readable: 'undetermined', accessError: errorCode(refusal) };
+  // Of the wrong type, and no pipe or device left unread: a directory.
+  const isDirectory = fsFaultOf(refusal)?.faultClass === 'wrong-type' && !isNotARegularFileError(refusal);
+  return { exists: true, readable: isDirectory ? false : 'undetermined', accessError: errorCode(refusal) };
 }
 
 /**
@@ -254,7 +265,7 @@ export async function resolveSettingsPaths(projectDir?: string): Promise<Setting
 
   const resolved: SettingsPathEntry[] = await Promise.all(
     paths.map(async (candidate) => {
-      const access = await probePathAccess(candidate.path, candidate.level);
+      const access = await probePathAccess(candidate.path, candidate.level === 'managed' || candidate.level === 'user' ? 'claudeSettings' : 'operatorPath');
       return { ...candidate, ...access };
     })
   );
@@ -311,7 +322,7 @@ export async function validateSettingsFile(
   typeHint?: Exclude<SettingsDetectedType, 'unknown'>
 ): Promise<SettingsValidateResult> {
   // A read error propagates (see @throws); only content that does not parse is a finding.
-  const content = await INPUT_READS.text(filePath);
+  const content = await readNamedText(filePath);
   let raw: unknown;
   try {
     raw = JSON.parse(content) as unknown;
@@ -320,6 +331,7 @@ export async function validateSettingsFile(
       [{ code: 'SETTINGS_FILE_INVALID', message: `Not valid JSON: ${err instanceof Error ? err.message : String(err)}`, severity: 'error', fix: INVALID_FILE_FIX }],
       'unknown',
       'undetermined',
+      null,
     );
   }
 
@@ -350,15 +362,16 @@ export async function validateSettingsFile(
     }
   }
 
-  return buildValidateResult(findings, detectedType, typeConfidence);
+  return buildValidateResult(findings, detectedType, typeConfidence, fieldsOf(raw));
 }
 
 function buildValidateResult(
   findings: SettingsFinding[],
   detectedType: SettingsDetectedType,
   typeConfidence: SettingsTypeConfidence,
+  fields: SettingsFileField[] | null,
 ): SettingsValidateResult {
-  return { ...summarizeIssues(findings), findings, detectedType, typeConfidence };
+  return { ...summarizeIssues(findings), findings, detectedType, typeConfidence, fields };
 }
 
 /** One field present in a settings file. */
@@ -368,50 +381,11 @@ export interface SettingsFileField {
   count?: number;
 }
 
-/**
- * Get summary of fields present in a settings file (for --file output).
- *
- * Returns `null` when there is nothing to list: the file is not there, is not
- * JSON, or is not an object. `[]` means the file parsed and genuinely declares
- * no fields.
- *
- * A file the OS refuses (`EACCES`, `EISDIR`) throws, as it does from
- * {@link validateSettingsFile}; an ABSENT file is `null` here but throws there.
- */
-export async function getSettingsFileFields(
-  filePath: string
-): Promise<SettingsFileField[] | null> {
-  const raw = await readSettingsObject(filePath);
-  if (raw === null) return null;
-
-  const fields: SettingsFileField[] = [];
-  summarizeFields(raw, fields);
-  return fields;
-}
-
-/**
- * The parsed object at `filePath`, or `null` when there is nothing to list —
- * absent, not JSON, or JSON that is not an object. A refusal propagates.
- */
-async function readSettingsObject(filePath: string): Promise<Record<string, unknown> | null> {
-  let content: string;
-  try {
-    content = await INPUT_READS.text(filePath);
-  } catch (error) {
-    if (isPathAbsentError(error)) return null;
-    throw error;
-  }
-
-  let raw: unknown;
-  try {
-    raw = JSON.parse(content) as unknown;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return null;
-  }
-
+function fieldsOf(raw: unknown): SettingsFileField[] | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  return raw as Record<string, unknown>;
+  const fields: SettingsFileField[] = [];
+  summarizeFields(raw as Record<string, unknown>, fields);
+  return fields;
 }
 
 function summarizeFields(obj: Record<string, unknown>, fields: SettingsFileField[]): void {

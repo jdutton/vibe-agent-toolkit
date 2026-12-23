@@ -18,6 +18,7 @@ import {
   CLAUDE_USER_STATE_UNREADABLE_CODE,
   type InstallPluginOptions,
   PLUGIN_KEY_INVALID_CODE,
+  requirePluginPathSegment,
   readInstalledPlugins,
   readKnownMarketplaces,
   readUserSettings,
@@ -351,6 +352,25 @@ describe('installing one plugin (planPackageInstall)', () => {
     expect(isVatError(error, PLUGIN_KEY_INVALID_CODE), String(error)).toBe(true);
     expect(existsSync(paths.claudeDir)).toBe(false);
     expect(existsSync(safePath.join(getDir(), 'escape'))).toBe(false);
+  });
+
+  it.each([
+    ['https:/op:s3cret@host', '"https:/host"'],
+    ['https://op:s3cret@host/x', '"https://host/x"'],
+  ])('shows no login of a url given as a plugin key (%s)', (key, shown) => {
+    const at = key.lastIndexOf('@');
+    const messages = [key.slice(0, at), key.slice(at + 1) + '/'].map((half) => {
+      try {
+        requirePluginPathSegment(half, 'plugin name', key);
+      } catch (error) {
+        return String(error);
+      }
+      return 'accepted';
+    });
+    for (const message of messages) {
+      expect(message).toContain(`Invalid plugin name in ${shown}`);
+      expect(message).not.toMatch(/op:|s3cret/);
+    }
   });
 
   it('classifies a registration it could not write as a destination fault, naming the plugin', async () => {

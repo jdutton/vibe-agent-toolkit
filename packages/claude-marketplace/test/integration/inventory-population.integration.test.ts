@@ -136,6 +136,7 @@ async function linkedBySkill(
 ): Promise<Record<string, string[]>> {
   const inventory = await extractClaudePluginInventory(root, {
     gitTrackerSource: NO_GIT_TRACKER,
+    purpose: 'operatorPath',
     ...(population !== undefined && { sharedPopulation: async () => population }),
   });
 
@@ -260,6 +261,7 @@ async function refusedRows(
 ): Promise<Array<{ path: string; parseRefused: unknown; message: string }>> {
   const inventory = await extractClaudePluginInventory(pluginRoot, {
     gitTrackerSource: NO_GIT_TRACKER,
+    purpose: 'operatorPath',
     ...(population !== undefined && { sharedPopulation: async () => population }),
   });
   return inventory.discovered.skills.flatMap((skill) => skill.parseErrors

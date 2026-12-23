@@ -716,6 +716,15 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** [`skill-packager.ts:2868-2890`](../../packages/agent-skills/src/skill-packager.ts)
 - **Fix:** run `npm pack` on the written directory, or remove `npm` from the formats.
 
+### The compiler's editor plugin reports a wrong markdown import or fragment twice
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** traced in code. `enhanceDiagnostics` appends its own findings to TypeScript's. For a missing document
+  without a declaration, TypeScript already says that it cannot find the module; for a fragment that is not in the
+  declaration beside the document, that the property does not exist. The plugin then says each again, under code 9999.
+- **Where:** [`diagnostics.ts`](../../packages/resource-compiler/src/language-service/diagnostics.ts)
+- **Fix:** leave out a finding of the plugin where TypeScript has one that starts at the same place.
+
 ## RAG
 
 ### `vat rag stats` publishes a fabricated `lastIndexed` and a constant `examined`

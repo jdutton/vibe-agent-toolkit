@@ -164,6 +164,8 @@ export interface AuditScanPopulation {
   readonly refusals: readonly DirectoryRefusal[];
   /** `vibe-agent-toolkit.config.yaml` files strictly beneath the scan root, in path order. */
   readonly nestedConfigs: readonly string[];
+  /** Whether an absolute path is one that `--exclude` or the project's `resources.exclude` leaves out. */
+  readonly isExcluded: (path: string) => boolean;
 }
 
 export interface AuditScanOptions {
@@ -386,9 +388,9 @@ export async function enumerateAuditPopulation(options: AuditScanOptions): Promi
   }
   if (projectExcludes !== null) matchers.push(projectExcludes);
 
-  const admitted = listed.filter((relativePath) =>
-    !matchers.some((matcher) => isExcludedByMatcher(matcher, resolvedScanDir, safePath.join(resolvedScanDir, relativePath))));
+  const isExcluded = (path: string): boolean => matchers.some((matcher) => isExcludedByMatcher(matcher, resolvedScanDir, path));
+  const admitted = listed.filter((relativePath) => !isExcluded(safePath.join(resolvedScanDir, relativePath)));
 
   const { subjects, nestedConfigs } = classifyScanPopulation(resolvedScanDir, admitted, recursive);
-  return { subjects, refusals, nestedConfigs };
+  return { subjects, refusals, nestedConfigs, isExcluded };
 }

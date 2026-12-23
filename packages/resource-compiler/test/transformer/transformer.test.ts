@@ -4,8 +4,9 @@
 
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import ts from 'typescript';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import { createTransformer } from '../../src/transformer/transformer.js';
 
@@ -42,6 +43,40 @@ function transformCode(sourceCode: string, fileName: string): string {
 }
 
 describe('createTransformer', () => {
+  it('leaves a type-only import as written and says nothing of one that is not there', () => {
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const code = "import type Gone from './gone.md';";
+    expect(transformCode(code, safePath.join(FIXTURES_DIR, TEST_TS_FILE)).trim()).toBe(code);
+    expect(told).not.toHaveBeenCalled();
+    told.mockRestore();
+  });
+
+  it('leaves an import as written, and says nothing, when its package maps the path to a module', () => {
+    const scratch = tempDirTracker('transformer-');
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const root = scratch.create();
+      const code = 'import * as Core from "prompts/core.md";';
+      plantFiles(root, { 'node_modules/prompts/package.json': '{"exports":{"./core.md":"./dist/core.md.js"}}', 'node_modules/prompts/dist/core.md.js': 'export const text = "# Core";' });
+      expect(transformCode(code, safePath.join(root, 'index.ts')).trim()).toBe(code);
+      expect(told).not.toHaveBeenCalled();
+    } finally {
+      told.mockRestore();
+      scratch.cleanupAll();
+    }
+  });
+
+  it('throws, naming it, on an import from a package whose package.json is broken', () => {
+    const scratch = tempDirTracker('transformer-');
+    try {
+      const root = scratch.create();
+      plantFiles(root, { 'node_modules/prompts/package.json': '{', 'node_modules/prompts/core.md': '# Core' });
+      expect(() => transformCode("import * as Core from 'prompts/core.md';", safePath.join(root, 'index.ts'))).toThrow(`${root}/node_modules/prompts/package.json cannot be read`);
+    } finally {
+      scratch.cleanupAll();
+    }
+  });
+
   describe('namespace imports', () => {
     it('should transform namespace import to const declaration', () => {
       const fileName = safePath.join(FIXTURES_DIR, TEST_TS_FILE);
@@ -189,6 +224,17 @@ describe('createTransformer', () => {
 });
 
 describe('transformer options', () => {
+  it('names an import it cannot find, and the file it is in, without being asked for more', () => {
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const code = transformCode("import * as Core from 'prompts/core.md';", TEST_TS_FILE);
+      expect(code).toContain('prompts/core.md');
+      expect(told.mock.calls).toEqual([[`[markdown-transformer] Error: Cannot find markdown file: prompts/core.md (imported by ${TEST_TS_FILE})`]]);
+    } finally {
+      told.mockRestore();
+    }
+  });
+
   it('should support verbose mode', () => {
     const sourceFile = ts.createSourceFile(
       'test.ts',

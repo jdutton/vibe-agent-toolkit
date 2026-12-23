@@ -146,7 +146,7 @@ describe('readMarketplaceDefaultTargets', () => {
     mkdirSyncReal(plugin, { recursive: true });
     const manifestPath = writeManifest(parent, JSON.stringify({ name: 'locked', defaults: { targets: [CODE] } }));
 
-    const restore = refuseAsyncFs('readFile', manifestPath, 'EACCES');
+    const restore = refuseAsyncFs('open', manifestPath, 'EACCES');
     try {
       await expect(readMarketplaceDefaultTargets(parent)).rejects.toThrow(/EACCES/);
     } finally {

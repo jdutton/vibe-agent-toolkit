@@ -92,7 +92,7 @@ describe('extractClaudePluginInventory whole-tree crawl', () => {
 		root = safePath.join(suite.getTempDir(), 'plugin');
 		directories = buildFixture(root);
 		readdirCalls.length = 0;
-		inventory = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+		inventory = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 	});
 
 	it('lists every directory of the plugin exactly once', () => {

@@ -49,6 +49,7 @@
   "files": [
     "dist",
     "bin",
+    "language-service.js",
     "README.md"
   ],
   "keywords": [
