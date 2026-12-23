@@ -96,7 +96,6 @@ export interface PackageLintPlan {
   readonly foreign: readonly string[];
 }
 
-/** The fixed text of every `tsconfig.eslint.json`. */
 export function renderTsconfigEslint(): string {
   return formatTsconfig({
     $schema: 'https://json.schemastore.org/tsconfig',
@@ -311,7 +310,6 @@ function staticImports(repoRoot: string, fileRel: string): string[] {
   return parsedScript(repoRoot, fileRel).statements.flatMap((statement) => (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) ? [statement.moduleSpecifier.text] : []));
 }
 
-/** Every static import specifier of `eslint.config.js`. */
 function configImports(repoRoot: string): string[] {
   return staticImports(repoRoot, 'eslint.config.js');
 }

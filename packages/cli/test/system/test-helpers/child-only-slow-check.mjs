@@ -13,7 +13,7 @@
  *
  * `Atomics.wait` blocks the thread the way a slow SQLite statement does: nothing in the child runs
  * meanwhile, I/O included — the release file is looked for synchronously between short waits. The
- * progress writer is a synchronous `appendFileSync`; `syncBuiltinESMExports()` makes the ESM
+ * progress writer is a synchronous `writeFileSync` that appends; `syncBuiltinESMExports()` makes the ESM
  * `node:fs` binding it imports see the patch.
  *
  * - `TEST_CHILD_PID_FILE`: the child writes its pid there just before it blocks.
@@ -37,6 +37,7 @@ if (process.argv.includes('--supervised-by')) {
   if (release === undefined) throw new Error('child-only-slow-check.mjs needs TEST_CHILD_RELEASE_FILE');
   const trace = process.env['TEST_CHILD_TRACE_FILE'];
   const append = fs.appendFileSync;
+  const writeFile = fs.writeFileSync;
   let blocked = false;
 
   if (trace !== undefined) {
@@ -54,12 +55,12 @@ if (process.argv.includes('--supervised-by')) {
     });
   }
 
-  fs.appendFileSync = (path, data, ...rest) => {
-    const result = append(path, data, ...rest);
+  fs.writeFileSync = (path, data, ...rest) => {
+    const result = writeFile(path, data, ...rest);
     if (!blocked && typeof data === 'string' && data.includes('"kind":"start"')) {
       blocked = true;
       const pidFile = process.env['TEST_CHILD_PID_FILE'];
-      if (pidFile !== undefined) fs.writeFileSync(pidFile, String(process.pid), 'utf-8');
+      if (pidFile !== undefined) writeFile(pidFile, String(process.pid), 'utf-8');
       const slot = new Int32Array(new SharedArrayBuffer(4));
       const deadline = Date.now() + MAX_HOLD_MS;
       while (!fs.existsSync(release) && Date.now() < deadline) Atomics.wait(slot, 0, 0, SLICE_MS);

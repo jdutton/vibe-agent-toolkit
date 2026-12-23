@@ -241,6 +241,18 @@ function hasAnyErrno(error: unknown, errnos: readonly string[]): boolean {
   return findCoded(error, (code) => errnos.includes(code)) !== undefined;
 }
 
+/** The calls a read makes on a file it has already opened. */
+const OPEN_FILE_READ_SYSCALLS: ReadonlySet<string> = new Set(['fstat', 'read', 'close']);
+
+/**
+ * Whether one of `errnos` was raised by a call that looked a path UP. A file that opened is there,
+ * so an `ENOENT` a call on it answers (a share that lost it) is a failed read, never an absence.
+ */
+function isLookupErrno(error: unknown, errnos: readonly string[]): boolean {
+  const found = findCoded(error, (code) => errnos.includes(code));
+  return found !== undefined && !OPEN_FILE_READ_SYSCALLS.has(stringField(found.node, 'syscall') ?? '');
+}
+
 /**
  * Whether `error` means **there is nothing at this path** — `ENOENT`, or `ENOTDIR`
  * for a path whose component turned out to be a file — and nothing else. The
@@ -249,7 +261,7 @@ function hasAnyErrno(error: unknown, errnos: readonly string[]): boolean {
  * bug is rethrown.
  */
 export function isPathAbsentError(error: unknown): boolean {
-  return hasAnyErrno(error, FS_FAULT_ERRNOS_BY_CLASS.absent);
+  return isLookupErrno(error, FS_FAULT_ERRNOS_BY_CLASS.absent);
 }
 
 /**
@@ -259,7 +271,7 @@ export function isPathAbsentError(error: unknown): boolean {
  * folds the two together).
  */
 export function isNoSuchEntryError(error: unknown): boolean {
-  return hasAnyErrno(error, ['ENOENT']);
+  return isLookupErrno(error, ['ENOENT']);
 }
 
 /**

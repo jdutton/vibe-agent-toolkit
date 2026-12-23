@@ -1,7 +1,7 @@
 /**
  * The process primitives: every child process and thread the io module starts, every PATH search it
- * makes, every document it writes to standard output and every signal it sends goes through here, and
- * each start, search and document is counted.
+ * makes and every signal it sends goes through here, and each start and search is counted. So is each
+ * {@link writeOutput} call; what a command writes to standard output any other way is not.
  *
  * - a spawn counts `io.process.spawns` and the place of the child's cwd (the current directory when
  *   none is given); a git spawn counts `io.place.git` by construction instead. The child's own I/O

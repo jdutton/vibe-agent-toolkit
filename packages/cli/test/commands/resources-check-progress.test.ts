@@ -9,7 +9,7 @@
  * not running, so no handler, no `worker.terminate()` and no `process.exit()`
  * can be scheduled — so the supervisor's only lever is an external signal, and a
  * signal lands wherever it lands. The child can therefore be cut off in the
- * middle of an `appendFileSync`, and the parent's reader must treat a half-line
+ * middle of an append, and the parent's reader must treat a half-line
  * as ordinary rather than as a crash.
  *
  * ## What each case here would let through if it were missing

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { fsFaultOf, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../src/errors/errno-table.js';
+import { fsFaultOf, isNoSuchEntryError, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../src/errors/errno-table.js';
 
 /** Shape of a real `node:fs` rejection: an Error carrying an errno `code`. */
 function errno(code: string): Error & { code: string } {
@@ -33,6 +33,19 @@ describe('isPathAbsentError', () => {
     for (const code of ['EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG', 'EISDIR', 'EMFILE', 'EIO']) {
       expect(fsFaultOf(errno(code))).toBeDefined();
       expect(isPathAbsentError(errno(code))).toBe(false);
+    }
+  });
+
+  it('does not call a file that opened absent, whatever a call on the open file answers', () => {
+    // A share that lost the file answers `ENOENT` to these: a failed read, not an optional file left out.
+    for (const syscall of ['fstat', 'read', 'close']) {
+      const lost = Object.assign(errno('ENOENT'), { syscall });
+      expect(isPathAbsentError(lost), syscall).toBe(false);
+      expect(isPathAbsentError(new Error('Failed to read', { cause: lost })), syscall).toBe(false);
+      expect(isNoSuchEntryError(lost), syscall).toBe(false);
+    }
+    for (const syscall of ['open', 'stat', 'lstat', 'scandir']) {
+      expect(isPathAbsentError(Object.assign(errno('ENOENT'), { syscall })), syscall).toBe(true);
     }
   });
 

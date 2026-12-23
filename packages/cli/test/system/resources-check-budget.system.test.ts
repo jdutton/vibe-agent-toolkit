@@ -394,7 +394,7 @@ describe('vat resources check --budget', () => {
     // final cost the child still resolves severities and serialises the
     // document, and it used to emit nothing at all during that phase — so a
     // budget that expired there SIGKILLed a run which already had its answer.
-    // This line gives serialisation a fresh window, for one `appendFileSync`.
+    // This line gives serialisation a fresh window, for one append.
     //
     // 🪤 One `start`/`check` pair per UNIT, built-ins first, so their count is derived from
     // `BUILTIN_CHECK_NAMES` rather than written out. A declared check's rows are converted in

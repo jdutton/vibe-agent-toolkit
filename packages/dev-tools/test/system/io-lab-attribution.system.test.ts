@@ -62,8 +62,8 @@ const FORWARD = 'resources check, forwarding its child\'s document';
 const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE, FORWARD] as const;
 type Name = (typeof NAMES)[number];
 
-/** Operations no command here performs: `existsSync` answers only a missing asset reference, and only the resource compiler watches. */
-const NOT_EXERCISED = ['io.fs.access', 'io.fs.watch'];
+/** Operations no command here performs: only the resource compiler watches. */
+const NOT_EXERCISED = ['io.fs.watch'];
 /** Performed only where the fixtures can hold a link, which Windows refuses an account without the privilege. */
 const NEED_A_LINK = new Set(['io.fs.readlink', 'io.fs.symlink']);
 

@@ -55,7 +55,7 @@ const CEILINGS: Readonly<Record<string, number>> = {
   // +1 each: `clean-build.ts` is the build script of `utils` itself and
   // cannot import the wrappers from a `dist/` it has not produced; the lab's io
   // `counter.cts` captures the raw function to wrap it.
-  'local/no-fs-mkdirSync': 6,
+  'local/no-fs-mkdirSync': 3,
   // One in `claude-context-rules.ts` (`globSegments`, its only split) splits
   // `paths:` globs, whose separator is the gitignore dialect's `/` on every
   // host — and a `\` there is an ESCAPE, so normalising it would change the

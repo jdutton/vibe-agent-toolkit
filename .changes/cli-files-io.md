@@ -1,8 +1,10 @@
 ### Breaking
 
-- **A named pipe, socket or device where VAT expects a `package.json`, `plugin.json`, `hooks.json`,
-  `.mcp.json`, README, changelog, license, corpus seed or `--settings` file is refused** (`INPUT_UNREADABLE`),
-  shell process substitution (`<(...)`) included. A pipe nobody writes to hung the command. Use a regular file.
+- **A named pipe is refused** (`INPUT_UNREADABLE`) **where VAT hung on it, or published an empty file**: a
+  project's `package.json`, a plugin's `hooks/hooks.json`, `.mcp.json` or `.claude-plugin/plugin.json`, the
+  README, changelog or license of `vat claude marketplace publish`, the `package.json` of a directory given
+  to `vat claude plugin install`, a `vat corpus scan` seed and a `vat audit --settings` file. Shell process
+  substitution (`<(...)`) is one: write the text to a file.
 
 ### Changed
 
@@ -14,4 +16,5 @@
 ### Fixed
 
 - **A `package.json`, `plugin.json`, `hooks.json`, `.mcp.json` or corpus seed file written in UTF-16, or
-  with a byte-order mark, is read** instead of refused as invalid.
+  with a byte-order mark, is read.** It was refused as invalid, or, for the
+  `package.json` of a plugin build, ignored.

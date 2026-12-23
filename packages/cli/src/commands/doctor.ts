@@ -101,7 +101,7 @@ interface CliManifest {
  * This CLI's own manifest, read once a run and handed to each check that needs it: what it declares,
  * or what reading or parsing it threw, for each check to report in its own words.
  */
-export type OwnManifest = { readonly manifest: CliManifest } | { readonly error: unknown };
+type OwnManifest = { readonly manifest: CliManifest } | { readonly error: unknown };
 
 /** Read {@link OwnManifest}. `../../package.json` is the package's own from both `src` and `dist`. */
 export function readOwnManifest(): OwnManifest {
