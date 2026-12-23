@@ -16,12 +16,11 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, everywhere, forEachInOrder, type FsFaultFacts, type FsSide, isFsFaultError, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord } from '../evidence/index.js';
-import { isMachineFault } from '../packaging-errors.js';
 import { parseRefusalIssue } from '../parse-refusal-issues.js';
 import { frontmatterVerdictOf } from '../parsers/frontmatter-parser.js';
 import { linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
@@ -34,8 +33,8 @@ import { validateFrontmatterRules, validateFrontmatterSchema } from './frontmatt
 import { detectNonImperativeBody } from './imperative-body-detection.js';
 import { detectKebabCaseViolation } from './kebab-case-detection.js';
 import { collectUnqualifiedMcpToolIssues } from './mcp-tool-qualification.js';
-import { materializeIssue } from './rule-engine/index.js';
 import type { LinkedFileValidationResult, ValidateOptions, ValidationResult } from './types.js';
+import { unreadablePathIssue } from './unreadable-path-issue.js';
 import { isNeverPackagedBasename } from './validation-rules.js';
 
 /**
@@ -198,13 +197,13 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
 
   // Bundled-resource link detection — fires after link traversal so the
   // linkedFiles set reflects everything reachable from SKILL.md.
-  const bundled = await bundledResourceIssues(document.text, skillDir, linkedFiles, { locationRoot, side: options.side, skillPath });
+  const bundled = await bundledResourceIssues(document.text, skillDir, linkedFiles, { locationRoot, side: options.side, unreadable: options.unreadable, skillPath });
   if ('refused' in bundled) return buildResult(skillPath, [bundled.refused], policy);
   appendAll(issues, bundled.issues);
 
   // Unreferenced file detection
   if (options.checkUnreferencedFiles) {
-    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side }, linkedFiles, issues, runContentOf(run.dispatcher));
+    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side, unreadable: options.unreadable }, linkedFiles, issues, runContentOf(run.dispatcher));
   }
 
   // Build metadata
@@ -240,17 +239,17 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
  * @param readBody - The SKILL.md's text, read lazily
  * @param skillDir - The skill directory
  * @param linkedFiles - What the link walk reached
- * @param where - Where findings are located, the caller's side, and the SKILL.md
+ * @param where - Where findings are located, the caller's side and its ruling on what it cannot see, and the SKILL.md
  * @returns The findings, or the refusal that replaces every finding
  */
 async function bundledResourceIssues(
   readBody: () => Promise<string>,
   skillDir: string,
   linkedFiles: readonly LinkedFileWalkRecord[],
-  where: { readonly locationRoot: string; readonly side: ValidateOptions['side']; readonly skillPath: string },
+  where: { readonly locationRoot: string; readonly side: ValidateOptions['side']; readonly unreadable: ValidateOptions['unreadable']; readonly skillPath: string },
 ): Promise<{ readonly issues: ValidationIssue[] } | { readonly refused: ValidationIssue }> {
   try {
-    return { issues: await detectBundledResourceWithoutLinks(readBody, skillDir, linkedFiles.map((lf) => lf.path), where.locationRoot, where.side) };
+    return { issues: await detectBundledResourceWithoutLinks(readBody, skillDir, linkedFiles.map((lf) => lf.path), where.locationRoot, where) };
   } catch (error) {
     const refused = parseRefusalIssue(error, where.skillPath, where.locationRoot);
     if (refused === undefined) throw error;
@@ -523,24 +522,21 @@ async function traverseLinks(
 }
 
 /**
- * Every markdown file under the skill directory that can be seen, dot files left out. Each path the
- * OS will not show is a finding in `issues`: without it the shorter list would read as "nothing else
- * is unreferenced".
+ * Every markdown file under the skill directory that can be seen, dot files left out. Under `report`, each
+ * path the OS will not show is a finding in `issues`: without it the shorter list would read as "nothing
+ * else is unreferenced".
  *
- * @throws The classified fault when the machine ran out: that says nothing about the skill
+ * @throws The refusal under `refuse`, and the classified fault when the machine ran out: that says nothing about the skill
  */
 function listMarkdownFiles(
   skillDir: string,
-  { locationRoot, side }: { readonly locationRoot: string; readonly side: FsSide },
+  { locationRoot, side, unreadable }: { readonly locationRoot: string } & Pick<ValidateOptions, 'side' | 'unreadable'>,
   issues: ValidationIssue[],
 ): Promise<string[]> {
   const degrade = (error: unknown): void => {
-    const fault = classifyFsFault(error, { side, origin: 'content', action: 'look for unreferenced files', path: skillDir });
-    if (!isFsFaultError(fault) || isMachineFault(fault)) throw fault;
-    const location = issueLocation(fault.path ?? skillDir, locationRoot) || '.';
-    issues.push(materializeIssue('SCAN_PATH_UNREADABLE', {
-      location,
-      detail: `${location}: listing refused with ${fault.errno}; an unreferenced file beneath it is not reported`,
+    if (unreadable === 'refuse') throw error;
+    issues.push(unreadablePathIssue(error, {
+      side, action: 'look for unreferenced files', path: skillDir, lacks: 'an unreferenced file beneath it is not reported', locationRoot,
     }));
   };
   return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, throughLink: false, unreadable: { degrade } });
@@ -554,7 +550,7 @@ function listMarkdownFiles(
 async function detectUnreferencedFiles(
   skillPath: string,
   skillDir: string,
-  where: { readonly locationRoot: string; readonly side: FsSide },
+  where: Parameters<typeof listMarkdownFiles>[1],
   linkedFiles: readonly LinkedFileWalkRecord[],
   issues: ValidationIssue[],
   content: RunContentCache,

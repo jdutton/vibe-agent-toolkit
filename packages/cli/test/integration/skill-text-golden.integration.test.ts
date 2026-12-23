@@ -147,7 +147,7 @@ function thisTree(root: string): SkillsLane {
         return result;
       },
       validateConfigFree: (skillPath) => validateSkill({
-        skillPath, locationRoot: root, validation: {}, resourcesValidation: {}, side: 'source', run: run.population,
+        skillPath, locationRoot: root, validation: {}, resourcesValidation: {}, side: 'source', unreadable: 'refuse', run: run.population,
       }),
     })),
     packagingConfigOf: (name) => mergeSkillPackagingConfig(defaults, name === undefined ? undefined : perSkill?.[name]),

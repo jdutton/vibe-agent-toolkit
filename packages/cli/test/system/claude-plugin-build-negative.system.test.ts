@@ -180,6 +180,22 @@ describe('vat claude plugin build (negative paths)', () => {
     expect(result.stderr).toContain('.mcp.json');
   });
 
+  it('errors on a files: entry that maps malformed JSON to hooks/hooks.json', async () => {
+    const tempDir = createTempDir();
+    seedPluginLocalSkill(tempDir, 'p1', 'skill-a');
+    writeTestFile(safePath.join(tempDir, 'generated-hooks.json'), '{bad');
+    writeConfigAndPkg(tempDir, configMin(`        - name: p1
+          description: P1
+          skills: []
+          files:
+            - source: generated-hooks.json
+              dest: hooks/hooks.json`));
+
+    const result = await runSkillsThenPluginBuild(tempDir);
+    expectRefusal(result, 'INPUT_UNREADABLE');
+    expect(result.stderr).toContain("hooks/hooks.json of plugin 'p1', mapped from generated-hooks.json by `files:`, is not valid JSON");
+  });
+
   it('errors when files[].source is missing', async () => {
     const tempDir = createTempDir();
     seedPluginLocalSkill(tempDir, 'p1', 'skill-a');

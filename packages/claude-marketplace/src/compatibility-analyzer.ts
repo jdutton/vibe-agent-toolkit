@@ -2,7 +2,7 @@ import { extname } from 'node:path';
 
 import { detectorFrontmatter, type EvidenceRecord, type Observation } from '@vibe-agent-toolkit/agent-skills';
 import { classifyParseFailure, type ParseDispatcher, type ParseFailureKind, readContentForParse, SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
-import { issueLocation, mapWithConcurrency, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { issueLocation, mapWithConcurrency, parseShippedJson, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { openForReading, readFile } from '@vibe-agent-toolkit/utils/io';
 
 import { textOf } from './input-reads.js';
@@ -41,8 +41,8 @@ interface FileCounts {
 }
 
 /** The JSON object `raw` holds. `null` is a `SyntaxError`, like non-JSON: the plugin's fault, not VAT's. */
-function parseConfig(raw: string, path: string): Record<string, unknown> {
-  const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+function parseConfig(raw: string, path: string, marked: Parameters<typeof parseShippedJson>[1]): Record<string, unknown> {
+  const parsed = parseShippedJson(raw, marked) as Record<string, unknown> | null;
   if (parsed === null) throw new SyntaxError(`${path} holds null, not an object`);
   return parsed;
 }
@@ -55,7 +55,7 @@ async function readPluginManifest(pluginDir: string, locationRoot: string): Prom
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
   const raw = await textOf(openForReading(manifestPath));
   const manifestLocation = issueLocation(manifestPath, locationRoot);
-  const parsed = parseConfig(raw, manifestLocation);
+  const parsed = parseConfig(raw, manifestLocation, 'claude-loads-a-mark');
 
   if (!parsed['name'] || typeof parsed['name'] !== 'string') {
     // A `SyntaxError`, like non-JSON: the plugin's fault, not VAT's.
@@ -206,11 +206,11 @@ async function scanConfigFile(
   scan: typeof scanHooksConfig | typeof scanMcpConfig,
 ): Promise<EvidenceRecord[]> {
   const raw = (await readFile(fullPath)).toString('utf-8');
-  return scan(parseConfig(raw, fullPath), fullPath, locationRoot);
+  return scan(parseConfig(raw, fullPath, 'claude-refuses-a-mark'), fullPath, locationRoot);
 }
 
 /**
- * Check if a file path matches a hooks config pattern.
+ * Check if a file path, relative to the plugin, matches a hooks config pattern.
  * Matches: hooks.json, hooks/hooks.json, hooks/*.json
  */
 function isHooksFile(relativePath: string): boolean {

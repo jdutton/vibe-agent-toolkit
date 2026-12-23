@@ -140,7 +140,7 @@ describe('publish-tree', () => {
   // A damaged manifest is the project's state — whether it is not JSON at all, or
   // valid JSON that is not a manifest — never a SyntaxError or TypeError out of VAT.
   it.each<[what: string, body: string | Buffer, why: string]>([
-    ...ENCODINGS_REFUSED_AS_SHIPPED.map(([name, encode, named]): [string, Buffer, string] => [`in ${name}`, encode('{"name":"test-mp"}'), `is not valid JSON: it is written as ${named}`]),
+    ...ENCODINGS_REFUSED_AS_SHIPPED.filter(([, , named]) => named === 'UTF-16').map(([name, encode, named]): [string, Buffer, string] => [`in ${name}`, encode('{"name":"test-mp"}'), `is not valid JSON: it is written as ${named}`]),
     ['not JSON', '{ "name": ', 'is not valid JSON'],
     ['null', 'null', 'is not a marketplace manifest'],
     ['an array', '[]', 'is not a marketplace manifest'],
@@ -157,6 +157,14 @@ describe('publish-tree', () => {
       .then(() => undefined, (thrown: unknown) => thrown);
     expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
     expect((error as Error).message).toContain(`dist/.claude/plugins/marketplaces/${mpName}/.claude-plugin/marketplace.json ${why}`);
+  });
+
+  it('publishes a built marketplace.json with a byte-order mark, which Claude loads', async () => {
+    const sourceDir = makeTempDir(tempDirs);
+    const mpName = seedMarketplaceBuild(sourceDir, 'test-mp', [{ name: 'only-plugin', version: '1.0.0' }]);
+    const manifest = safePath.join(sourceDir, 'dist', '.claude', 'plugins', 'marketplaces', mpName, '.claude-plugin', 'marketplace.json');
+    writeFileSync(manifest, `\uFEFF${readFileSync(manifest, 'utf-8')}`);
+    await expect(composePublishTree({ marketplaceName: mpName, configDir: sourceDir, outputDir: makeTempDir(tempDirs) })).resolves.toBeDefined();
   });
 
   // A `publish.<key>` naming a file that is not there is the config's mistake.

@@ -224,6 +224,7 @@ async function validateForPackage(
       validation: {},
       resourcesValidation: {},
       side: 'source',
+      unreadable: 'refuse',
     }),
   );
 

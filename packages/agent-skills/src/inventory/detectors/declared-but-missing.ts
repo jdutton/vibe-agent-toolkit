@@ -3,7 +3,7 @@
  *
  * Pure function — no I/O. Consumes a PluginInventory and returns a
  * ValidationIssue for each declared component path that does not exist on
- * disk. Covers all seven component fields in the manifest.
+ * disk, never for one the system refused to look at. Covers all seven component fields in the manifest.
  */
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -26,11 +26,13 @@ export function detectDeclaredButMissing(inv: PluginInventory, locationRoot: str
 	const issues: ValidationIssue[] = [];
 	// Anchor contract: `location` is a project-relative POSIX path.
 	const manifestLocation = issueLocation(safePath.join(inv.path, '.claude-plugin', 'plugin.json'), locationRoot);
+	// `exists` is false for a path the system refused to look at too: that one is reported as unreadable, not as missing.
+	const refused = new Set(inv.parseErrors.filter((row) => row.unreadable).map(({ path }) => path));
 	for (const field of FIELDS) {
 		const list = inv.declared[field];
 		if (list === null) continue;
 		for (const ref of list) {
-			if (!ref.exists) {
+			if (!ref.exists && !refused.has(ref.resolvedPath)) {
 				issues.push({
 					severity: 'warning',
 					code: 'COMPONENT_DECLARED_BUT_MISSING',

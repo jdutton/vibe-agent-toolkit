@@ -101,6 +101,49 @@ describe('readSettingsLayers', () => {
   });
 });
 
+/** Every kind the vendor's table lists, with its fields: https://code.claude.com/docs/en/plugins/marketplace-reference#marketplace-sources */
+const SOURCES = [
+  { source: 'url', url: 'https://example.com/m.json' },
+  { source: 'github', repo: 'owner/repo' },
+  { source: 'git', url: 'https://git.example.com/m.git' },
+  { source: 'npm', package: '@scope/m' },
+  { source: 'file', path: '/opt/m/marketplace.json' },
+  { source: 'directory', path: '/opt/m' },
+  { source: 'settings', name: 'm', plugins: [] },
+  { source: 'skills-dir' },
+  { source: 'hostPattern', hostPattern: '^git[.]example[.]com$' },
+  { source: 'pathPattern', pathPattern: '^/opt/' },
+];
+
+describe('a marketplace source', () => {
+  it.each(SOURCES)('of the kind $source is accepted with its fields, wherever a settings file names one', async (source) => {
+    const settings = { extraKnownMarketplaces: { m: { source } }, strictKnownMarketplaces: [source], blockedMarketplaces: [source] };
+    files.set('/sys/a.json', JSON.stringify(settings));
+    const [layer] = await readSettingsLayers();
+    expect(layer?.settings).toEqual(settings);
+  });
+
+  it.each([
+    [{ source: 'github' }, 'repo'],
+    [{ source: 'github', repo: 7 }, 'repo'],
+    [{ source: 'github', repo: 'o/r', ref: 7 }, 'ref'],
+    [{ source: 'url' }, 'url'],
+    [{ source: 'npm' }, 'package'],
+    [{ source: 'hostPattern' }, 'hostPattern'],
+    [{ source: '' }, 'source'],
+  ])('%j is refused, naming the file and the field', async (source, field) => {
+    files.set('/sys/a.json', JSON.stringify({ extraKnownMarketplaces: { m: { source } } }));
+    const refused = await readSettingsLayers().then(() => 'read', String);
+    expect(refused).toContain('/sys/a.json');
+    expect(refused.replaceAll(/[\s\\"]/g, '')).toContain(`path:[extraKnownMarketplaces,m,source,${field}]`);
+  });
+
+  it('without a kind is refused, naming the file', async () => {
+    files.set('/sys/a.json', JSON.stringify({ blockedMarketplaces: [{ repo: 'owner/repo' }] }));
+    await expect(readSettingsLayers()).rejects.toThrow('/sys/a.json');
+  });
+});
+
 describe('readEffectiveSettings', () => {
   it('merges the layers it reads, the higher one winning', async () => {
     files.set('/sys/a.json', JSON.stringify({ model: SONNET }));

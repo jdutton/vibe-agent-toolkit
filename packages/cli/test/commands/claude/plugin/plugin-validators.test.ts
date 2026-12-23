@@ -82,7 +82,7 @@ describe('plugin-validators', () => {
       mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
       await writeFile(safePath.join(plugin, 'hooks', 'hooks.json'), '{"events":{}}');
       await writeFile(safePath.join(plugin, '.mcp.json'), '{"mcpServers":{}}');
-      await expect(parsePluginJsonFiles(plugin)).resolves.toBeUndefined();
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).resolves.toBeUndefined();
     });
 
     it('throws on malformed hooks.json', async () => {
@@ -90,7 +90,7 @@ describe('plugin-validators', () => {
       const plugin = safePath.join(root, 'plugins', 'p1');
       mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
       await writeFile(safePath.join(plugin, 'hooks', 'hooks.json'), '{not json');
-      await expect(parsePluginJsonFiles(plugin)).rejects.toThrow(/hooks\.json/);
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).rejects.toThrow(/hooks\.json/);
     });
 
     it('throws on malformed .mcp.json', async () => {
@@ -98,14 +98,14 @@ describe('plugin-validators', () => {
       const plugin = safePath.join(root, 'plugins', 'p1');
       mkdirSyncReal(plugin, { recursive: true });
       await writeFile(safePath.join(plugin, '.mcp.json'), 'bogus');
-      await expect(parsePluginJsonFiles(plugin)).rejects.toThrow(/\.mcp\.json/);
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).rejects.toThrow(/\.mcp\.json/);
     });
 
     it('no-ops silently when neither file is present', async () => {
       const root = createTempDir();
       const plugin = safePath.join(root, 'plugins', 'p1');
       mkdirSyncReal(plugin, { recursive: true });
-      await expect(parsePluginJsonFiles(plugin)).resolves.toBeUndefined();
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).resolves.toBeUndefined();
     });
   });
 
@@ -123,7 +123,7 @@ describe('plugin-validators', () => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
       await writeFile(safePath.join(root, file), encode('{}'));
-      const error = await refusedWith(() => undefined, () => parsePluginJsonFiles(root));
+      const error = await refusedWith(() => undefined, () => parsePluginJsonFiles(root, 'source', String));
       expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
       expect((error as Error).message).toContain(`${file} is not valid JSON: it is written as ${named}`);
     });
@@ -134,7 +134,7 @@ describe('plugin-validators', () => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, '.mcp.json'), { recursive: true });
       mkdirSyncReal(safePath.join(root, '.claude-plugin', 'plugin.json'), { recursive: true });
-      expect(refusalCodeOf(await refusedWith(() => undefined, () => parsePluginJsonFiles(root)))).toBe('INPUT_UNREADABLE');
+      expect(refusalCodeOf(await refusedWith(() => undefined, () => parsePluginJsonFiles(root, 'source', String)))).toBe('INPUT_UNREADABLE');
       expect(refusalCodeOf(await refusedWith(() => undefined, async () => readAuthorPluginJson(root)))).toBe('INPUT_UNREADABLE');
     });
   });
@@ -158,7 +158,7 @@ describe('plugin-validators', () => {
       mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
       const hooks = safePath.join(root, 'hooks', 'hooks.json');
       await writeFile(hooks, '{}');
-      const error = await refusedWith(refuseAsyncFs('open', hooks, 'EACCES'), () => parsePluginJsonFiles(root));
+      const error = await refusedWith(refuseAsyncFs('open', hooks, 'EACCES'), () => parsePluginJsonFiles(root, 'source', String));
       expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
       expect((error as Error).message).toContain('EACCES');
       expect((error as Error).message).not.toContain('not valid JSON');

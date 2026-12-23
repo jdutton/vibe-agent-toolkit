@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 
-import { promised, safePath } from '@vibe-agent-toolkit/utils';
+import { parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
 import { followedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import { readManifestText } from './manifest-text.js';
@@ -297,7 +297,7 @@ function isColocatedMarketplace(marketplaceJsonPath: string): boolean {
  */
 function declaresColocatedPlugin(marketplaceJsonPath: string): boolean {
 	// `null` is JSON too: a manifest of the wrong shape is for the validators to report.
-	const data = JSON.parse(readManifestText(marketplaceJsonPath)) as Record<string, unknown> | null;
+	const data = parseShippedJson(readManifestText(marketplaceJsonPath), 'claude-loads-a-mark') as Record<string, unknown> | null;
 	const plugins = data?.['plugins'];
 	return Array.isArray(plugins) && plugins.some(isInCurrentDirectory);
 }

@@ -426,7 +426,7 @@ describe('settings compatibility checker — the allowed-tools value', () => {
     await writeSkill(getFixture(), MALFORMED_ALLOWED_TOOLS);
 
     const { conflicts, unchecked } = await checkSettingsCompatibility(getFixture().pluginDir, settingsDenying('*'), parseDispatcher());
-    const verdict = await validateSkill({ run: undefined, resourcesValidation: {}, side: 'source', skillPath: getFixture().skillFile, validation: {} });
+    const verdict = await validateSkill({ run: undefined, resourcesValidation: {}, side: 'source', unreadable: 'refuse', skillPath: getFixture().skillFile, validation: {} });
 
     expect(conflicts).toEqual([]);
     const tell = verdict.issues.find((issue) => issue.code === 'SKILL_MISSING_FRONTMATTER');
@@ -450,5 +450,37 @@ describe('settings compatibility checker — the allowed-tools value', () => {
     }
     await writeSkill(getFixture(), 'model: opus');
     expect((await checkSettingsCompatibility(getFixture().pluginDir, opusOnly, parseDispatcher())).conflicts).toEqual([]);
+  });
+});
+
+describe('checkSettingsCompatibility - hooks an organisation disables', () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-hooks-disabled-'));
+  });
+  afterAll(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['hooks.json', ['hook-disabled']],
+    ['hooks/hooks.json', ['hook-disabled']],
+    ['docs/hooks.json', []],
+    ['hooks/lib/package.json', []],
+    ['hooks/tsconfig.json', []],
+  ])('a plugin with %s: %j', async (file, types) => {
+    const pluginDir = safePath.join(root, file.replaceAll('/', '-'));
+    const path = safePath.join(pluginDir, file);
+    await fs.mkdir(safePath.join(path, '..'), { recursive: true });
+    await fs.writeFile(path, '{"hooks":{}}');
+    const settings: EffectiveSettings = {
+      permissions: { allow: [], ask: [], deny: [] },
+      disableAllHooks: { value: true, provenance: { level: 'managed', file: SETTINGS_FILE } },
+    };
+
+    const check = await checkSettingsCompatibility(pluginDir, settings, parseDispatcher());
+
+    expect(check.conflicts.map(({ type }) => type)).toEqual(types);
+    expect(check.unchecked).toEqual([]);
   });
 });

@@ -4,7 +4,7 @@
 
 import { dirname, isAbsolute } from 'node:path';
 
-import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
+import { relativeEscapesRoot, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -83,6 +83,11 @@ function compileSingleFile(
   const sourcePath = inputFile(inputDir, relativeFilePath);
 
   try {
+    // Such a file has no place in the output: joined, it would land beside it, over whatever is there.
+    if (relativeEscapesRoot(toForwardSlash(relativeFilePath))) {
+      throw new Error(`it is outside the input directory ${inputDir}, so it is not compiled`);
+    }
+
     // Read markdown file
     const markdownContent = readMarkdownText(sourcePath);
 

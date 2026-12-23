@@ -136,6 +136,7 @@ describe('treeCopyPlugin', () => {
       filesCopied: 0,
       unusedExcludePatterns: [],
       symlinksCopied: [],
+      untrackedLeftOut: [],
     });
   });
 

@@ -144,6 +144,7 @@ async function preVerifySkill(skillDir: string, boundary: FsBoundary, side: FsSi
     validation: {},
     resourcesValidation: {},
     side,
+    unreadable: 'refuse',
   }));
   const issues = result.issues ?? [];
   if (result.summary.errors > 0) {

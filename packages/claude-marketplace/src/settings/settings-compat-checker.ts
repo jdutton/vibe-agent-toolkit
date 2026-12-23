@@ -102,13 +102,16 @@ async function parseSkillFrontmatter(
   return { frontmatter };
 }
 
+/** Where a plugin keeps its hooks, relative to it. */
+const HOOKS_FILES: ReadonlySet<string> = new Set(['hooks.json', 'hooks/hooks.json']);
+
 /** What the one walk of a plugin found for the checks, and what it could not see. */
 interface CheckedFiles {
   /** Every SKILL.md, recursively. */
   readonly skillFiles: string[];
-  /** Whether the plugin holds a `hooks.json` file at its root, through a link or not. */
+  /** Whether the plugin holds a hooks file ({@link HOOKS_FILES}), through a link or not. */
   readonly hasHooks: boolean;
-  /** Every path the walk could not list or follow, and a root `hooks.json` or a SKILL.md that is there but no file. */
+  /** Every path the walk could not list or follow, and a hooks file or a SKILL.md that is there but no file. */
   readonly unchecked: SettingsUnchecked[];
 }
 
@@ -130,10 +133,10 @@ async function findCheckedFiles(pluginDir: string): Promise<CheckedFiles> {
   } catch (error) {
     return { skillFiles: [], hasHooks: false, unchecked: [{ path: pluginDir, reason: reasonOf(error) }] };
   }
-  const hooks = safePath.join(pluginDir, 'hooks.json');
-  const hasHooks = tree.files.includes(hooks);
+  const isHooks = (path: string): boolean => HOOKS_FILES.has(safePath.relative(pluginDir, path));
+  const hasHooks = tree.files.some(isHooks);
   const unchecked = [...tree.unlistable];
-  if (tree.notFiles.includes(hooks)) unchecked.push({ path: hooks, reason: 'not a regular file, so it cannot say what hooks the plugin has' });
+  for (const path of tree.notFiles.filter(isHooks)) unchecked.push({ path, reason: 'not a regular file, so it cannot say what hooks the plugin has' });
   for (const path of tree.notFiles.filter(isSkillFile)) unchecked.push({ path, reason: 'not a regular file, so it cannot say what tools the skill uses' });
   return { skillFiles: tree.files.filter(isSkillFile), hasHooks, unchecked };
 }

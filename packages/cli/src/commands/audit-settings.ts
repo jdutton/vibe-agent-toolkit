@@ -278,7 +278,7 @@ function buildMarketplacesSummary(
     for (const [name, entry] of Object.entries(pv.value)) {
       if (entry.source.source === 'github' && !readEnv('GITHUB_TOKEN')) {
         marketplaceWarnings.push({
-          message: `Marketplace '${name}' sources from a private GitHub repo but GITHUB_TOKEN is not set`,
+          message: `Marketplace '${name}' is on GitHub and GITHUB_TOKEN is not set, which a private repository would need`,
           file: pv.provenance.file,
         });
       }

@@ -103,6 +103,17 @@ describe('analyzeCompatibility', () => {
     expect(unchecked).toEqual([expect.objectContaining({ path: name, reason: expect.stringContaining('holds null, not an object') })]);
   });
 
+  it('reads a plugin.json with a byte-order mark, and the targets of a marked marketplace.json above it', async () => {
+    const root = scratch.create();
+    const plugin = `${root}/plugins/one`;
+    plantFiles(root, {
+      '.claude-plugin/marketplace.json': '\uFEFF{ "name": "m", "defaults": { "targets": ["claude-code"] } }',
+      'plugins/one/.claude-plugin/plugin.json': '\uFEFF{ "name": "one" }',
+    });
+    const result = await analyzeCompatibility(plugin, root, parseDispatcher());
+    expect([result.plugin, result.declaredTargets]).toEqual(['one', [TARGET_CLAUDE_CODE]]);
+  });
+
   describe('configTargets option', () => {
     it('flows configTargets through when plugin.json declares no targets (claude-code)', async () => {
       // python-script-plugin's plugin.json has no `targets` field and no marketplace.json,

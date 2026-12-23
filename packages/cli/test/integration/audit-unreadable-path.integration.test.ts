@@ -17,6 +17,7 @@
  */
 
 import fs from 'node:fs';
+import { basename } from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
@@ -166,6 +167,29 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     }
   });
 
+  // The directory is no file, so no file count has it: the line is chosen by the findings, as the exit code is.
+  it.each([
+    ['error', 1, 'Audit found 0 file(s) with errors, and 1 path(s) it could not read'],
+    ['warning', 0, 'Audit passed with warnings: 0 file(s), and 1 path(s) it could not read'],
+  ])('does not call an audit successful when the one finding is a directory rated %s', (severity, exit, line) => {
+    const root = fs.mkdtempSync(safePath.join(tempDir, 'line-'));
+    const locked = safePath.join(root, 'locked');
+    mkdirSyncReal(locked);
+    mkdirSyncReal(safePath.join(root, 'fine'));
+    fs.writeFileSync(safePath.join(root, 'fine', 'SKILL.md'), '---\nname: fine\ndescription: Formats a report into tables. Use when a report needs tables and totals.\n---\n\n# Fine\n');
+    fs.writeFileSync(safePath.join(root, 'vibe-agent-toolkit.config.yaml'), `resources:\n  validation:\n    severity:\n      SCAN_PATH_UNREADABLE: ${severity}\n`);
+    fs.chmodSync(locked, UNREADABLE);
+    try {
+      const { status, stderr } = runAuditCli(root);
+      expect(status).toBe(exit);
+      expect(stderr).toContain(line);
+      expect(stderr).not.toContain('successful');
+    } finally {
+      fs.chmodSync(locked, READABLE);
+      fs.rmSync(root, { recursive: true });
+    }
+  });
+
   // Excluded on purpose, so no lane says it was not read; the files that can be are still judged.
   it.each(['sub', 'sub/**'])('says nothing of it under --exclude %s, and still names an unreferenced file', async (pattern) => {
     fs.chmodSync(unreadableDir, UNREADABLE);
@@ -177,6 +201,29 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
       expect(codes).toContain('SKILL_UNREFERENCED_FILE');
     } finally {
       fs.rmSync(note);
+    }
+  });
+
+  // Bundled resources live there, so the link check has to list it. What it cannot see costs the skill nothing it can.
+  it.each([
+    ['the directory above', (dir: string) => dir],
+    ['the skill directory', (dir: string) => safePath.join(dir, 'broken')],
+    ['the SKILL.md', (dir: string) => safePath.join(dir, 'broken', 'SKILL.md')],
+  ])('reports the errors of a skill whose assets/ it cannot list, scanning %s', async (_target, target) => {
+    const parent = fs.mkdtempSync(safePath.join(tempDir, 'assets-'));
+    const assets = safePath.join(parent, 'broken', 'assets');
+    mkdirSyncReal(assets, { recursive: true });
+    fs.writeFileSync(safePath.join(parent, 'broken', 'SKILL.md'), '---\nname: Bad_Name\ndescription: x\n---\n\nSee [gone](gone.md).\n');
+    fs.chmodSync(assets, UNREADABLE);
+    try {
+      const results = await runAudit(target(parent));
+      expect(results.map(r => r.type)).toEqual(['agent-skill']);
+      const issues = results.flatMap(r => r.issues);
+      expect(issues.filter(i => i.severity === 'error').map(i => i.code)).toEqual(expect.arrayContaining(['SKILL_NAME_INVALID', 'LINK_INTEGRITY_BROKEN']));
+      expect(issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => basename(i.location ?? ''))).toEqual(['assets']);
+    } finally {
+      fs.chmodSync(assets, READABLE);
+      fs.rmSync(parent, { recursive: true });
     }
   });
 

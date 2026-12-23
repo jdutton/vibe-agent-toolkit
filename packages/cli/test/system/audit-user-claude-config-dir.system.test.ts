@@ -74,6 +74,20 @@ describe('vat audit --user honors CLAUDE_CONFIG_DIR', () => {
     expect(result.stdout).toContain(overrideDir);
   });
 
+  it.skipIf(CANNOT_DENY_READS)('says on its error line how many paths it could not read', () => {
+    const locked = safePath.join(misplacedDir, 'skills', 'locked');
+    mkdirSyncReal(locked, { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      const { status, stderr } = auditUser(misplacedDir);
+      expect(status).toBe(1);
+      expect(stderr).toContain('Audit found 1 skill(s) with errors, and 1 path(s) it could not read (');
+    } finally {
+      chmodSync(locked, 0o755);
+      rmSync(safePath.join(misplacedDir, 'skills'), { recursive: true });
+    }
+  });
+
   it.skipIf(CANNOT_DENY_READS)('says nothing of an unreadable directory that --exclude leaves out', () => {
     const locked = safePath.join(overrideDir, 'skills', 'locked');
     mkdirSyncReal(locked);
@@ -81,7 +95,9 @@ describe('vat audit --user honors CLAUDE_CONFIG_DIR', () => {
     mkdirSyncReal(safePath.join(overrideDir, 'plugins'));
     chmodSync(locked, 0o000);
     try {
-      expect(auditUser(overrideDir).stdout).toContain('SCAN_PATH_UNREADABLE');
+      const refused = auditUser(overrideDir);
+      expect(refused.stdout).toContain('SCAN_PATH_UNREADABLE');
+      expect(refused.stderr).toContain('Audit passed with warnings: 0 skill(s), and 1 path(s) it could not read');
       // A pattern is relative to each directory scanned, for the finding as for the walk.
       expect(auditUser(overrideDir, ['--exclude', 'skills/locked']).stdout).toContain('SCAN_PATH_UNREADABLE');
       const excluded = auditUser(overrideDir, ['--exclude', 'locked']);

@@ -34,6 +34,9 @@ import { FollowedWalk, direntKindFollowingSync, readdirSync } from '@vibe-agent-
 
 import { CLAUDE_WEB_REFERENCES_SUBDIR, TARGET_SUBDIR_CATEGORIES } from '../content-type-routing.js';
 
+import type { ValidateOptions } from './types.js';
+import { unreadablePathIssue } from './unreadable-path-issue.js';
+
 /**
  * Subdirectories a packaged skill may bundle resources into.
  *
@@ -49,6 +52,9 @@ const BUNDLED_SUBDIRS: readonly string[] = [
 /** How many dead file names the message spells out before summarising. */
 const MAX_LISTED_FILES = 5;
 
+/** The files `list` finds under `path`; what happens when the system will not show it is the caller's ruling. */
+type Attempt = (path: string, list: () => string[]) => string[];
+
 /**
  * Every file under `dir`, recursively, as paths relative to `baseDir`
  * (forward-slash normalised by safePath). Empty when `dir` is absent or
@@ -56,13 +62,22 @@ const MAX_LISTED_FILES = 5;
  * this check's "nothing bundled, nothing to say", and a listing the OS would
  * not hand over has not established that.
  */
-function listFilesRelative(dir: string, baseDir: string, side: FsSide): string[] {
+function listFilesRelative(dir: string, baseDir: string, side: FsSide, attempt: Attempt): string[] {
   // The skill directory is the tree walked: every link beneath it is read before the kernel follows it,
   // and a directory the walk cannot resolve is a fault on the side the caller says the skill tree is on.
-  return listFilesUnder(dir, baseDir, side, undefined);
+  const guard = new FollowedWalk(side, baseDir);
+  return attempt(dir, () => listFilesUnder(dir, { baseDir, side, attempt, guard }));
 }
 
-function listFilesUnder(dir: string, baseDir: string, side: FsSide, walk: FollowedWalk | undefined): string[] {
+interface BundledWalk {
+  readonly baseDir: string;
+  readonly side: FsSide;
+  readonly attempt: Attempt;
+  readonly guard: FollowedWalk;
+}
+
+function listFilesUnder(dir: string, walk: BundledWalk): string[] {
+  const { baseDir, side, attempt, guard } = walk;
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -70,24 +85,21 @@ function listFilesUnder(dir: string, baseDir: string, side: FsSide, walk: Follow
     if (isPathAbsentError(error)) return [];
     throw error;
   }
-  const guard = walk ?? new FollowedWalk(side, baseDir);
-  if (walk === undefined) guard.enter(dir);
+  guard.enter(dir);
   const found: string[] = [];
   for (const entry of entries) {
     const child = safePath.join(dir, entry.name);
     // Followed: a linked resource is a bundled resource for link purposes. A
     // link back into the tree is refused by the walk guard, not recursed. A
     // refused probe or link chain is a fault on the skill tree's side, never "absent".
-    const kind = withFsFaultSync(
-      { side, origin: 'content', action: `examine the bundled resource at ${child}`, path: child },
-      () => direntKindFollowingSync(dir, entry, baseDir),
-    );
-    if (kind === 'file') {
-      found.push(safePath.relative(baseDir, child));
-    } else if (kind === 'directory') {
-      guard.enter(child);
-      appendAll(found, listFilesUnder(child, baseDir, side, guard));
-    }
+    appendAll(found, attempt(child, () => {
+      const kind = withFsFaultSync(
+        { side, origin: 'content', action: `examine the bundled resource at ${child}`, path: child },
+        () => direntKindFollowingSync(dir, entry, baseDir),
+      );
+      if (kind === 'directory') return listFilesUnder(child, walk);
+      return kind === 'file' ? [safePath.relative(baseDir, child)] : [];
+    }));
   }
   return found;
 }
@@ -125,21 +137,33 @@ function summariseFiles(relPaths: readonly string[]): string {
  * @param skillDir Absolute path to the skill directory
  * @param linkedFiles Absolute paths of files reached during BFS link traversal
  * @param locationRoot Root the emitted `location` is expressed relative to
- * @param side The side of the caller's verb the skill tree is on (an author's skill is `source`, a ZIP
- *   extracted into $TMPDIR is `environment`): a directory the walk cannot resolve is a fault there
+ * @param tree The side of the caller's verb the skill tree is on (an author's skill is `source`, a ZIP
+ *   extracted into $TMPDIR is `environment`), and whether a path the system will not show throws a fault
+ *   there or is reported, the rest of the tree still judged
  */
 export async function detectBundledResourceWithoutLinks(
   readBody: () => Promise<string>,
   skillDir: string,
   linkedFiles: readonly string[],
   locationRoot: string,
-  side: FsSide,
+  { side, unreadable }: Pick<ValidateOptions, 'side' | 'unreadable'>,
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
+  const attempt: Attempt = (path, list) => {
+    try {
+      return list();
+    } catch (error) {
+      if (unreadable === 'refuse') throw error;
+      issues.push(unreadablePathIssue(error, {
+        side, action: 'look for bundled resources', path, lacks: 'a bundled file beneath it that nothing links to is not reported', locationRoot,
+      }));
+      return [];
+    }
+  };
   const linked = new Set(linkedFiles.map((f) => safePath.resolve(f)));
   const uncovered = BUNDLED_SUBDIRS.map((sub) => {
     const subPath = safePath.join(skillDir, sub);
-    const bundled = listFilesRelative(subPath, skillDir, side);
+    const bundled = listFilesRelative(subPath, skillDir, side, attempt);
     const unlinked = bundled.filter((rel) => !linkedFilesCoverFile(linked, safePath.join(skillDir, rel)));
     return { sub, subPath, bundled, unlinked };
   }).filter((entry) => entry.unlinked.length > 0);

@@ -131,20 +131,29 @@ describe.each(Object.keys(ROUTES))('vat audit of %s', (route) => {
   });
 });
 
-describe('vat audit of a file Claude refuses to load for its encoding', () => {
+describe('vat audit of a file written in another encoding', () => {
   const encodings: Record<string, (text: string) => Buffer> = {
     'a byte-order mark': (text) => Buffer.from(`\uFEFF${text}`, 'utf-8'),
     'UTF-16': (text) => Buffer.from(`\uFEFF${text}`, 'utf16le'),
   };
 
-  it.each(Object.keys(encodings).flatMap((encoding) => [PLUGIN, HOOKS, '.mcp.json', MARKETPLACE].map((file) => ({ encoding, file }))))(
-    'files one error on a $file with $encoding', async ({ encoding, file }) => {
-      const { root } = treeOf('a marketplace that is the plugin');
-      const path = safePath.join(root, file);
-      writeFileSync(path, encodings[encoding]?.(readFileSync(path, 'utf-8')) ?? '');
-      const { codes } = await findingsOn(root, file);
-      expect(codes).toEqual([file === MARKETPLACE ? 'MARKETPLACE_INVALID_JSON' : 'PLUGIN_INVALID_JSON']);
-    });
+  // As Claude does: it loads a marked manifest, and nothing else here.
+  it.each<[string, string, string[]]>([
+    [PLUGIN, 'a byte-order mark', []],
+    [MARKETPLACE, 'a byte-order mark', []],
+    [HOOKS, 'a byte-order mark', ['PLUGIN_INVALID_JSON']],
+    ['.mcp.json', 'a byte-order mark', ['PLUGIN_INVALID_JSON']],
+    [PLUGIN, 'UTF-16', ['PLUGIN_INVALID_JSON']],
+    [MARKETPLACE, 'UTF-16', ['MARKETPLACE_INVALID_JSON']],
+    [HOOKS, 'UTF-16', ['PLUGIN_INVALID_JSON']],
+    ['.mcp.json', 'UTF-16', ['PLUGIN_INVALID_JSON']],
+  ])('files on a %s with %s: %j', async (file, encoding, expected) => {
+    const { root } = treeOf('a marketplace that is the plugin');
+    const path = safePath.join(root, file);
+    writeFileSync(path, encodings[encoding]?.(readFileSync(path, 'utf-8')) ?? '');
+    const { codes } = await findingsOn(root, file);
+    expect(codes).toEqual(expected);
+  });
 });
 
 describe.skipIf(capability === null)('vat audit of a tree with links', () => {

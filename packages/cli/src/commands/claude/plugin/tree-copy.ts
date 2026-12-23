@@ -104,6 +104,11 @@ export interface TreeCopyResult {
    * source holds no symlinks.
    */
   symlinksCopied: string[];
+  /**
+   * Root-relative paths, sorted, of the files this copy left out only because git does not track
+   * them: never an ignored file, or one `exclude:` names.
+   */
+  untrackedLeftOut: string[];
 }
 
 /** Why one symlink in the plugin source cannot be shipped. */
@@ -447,6 +452,15 @@ async function judgeSymlinks(
   return { copyable, refused };
 }
 
+/** See {@link TreeCopyResult.untrackedLeftOut}. `matchers` are its own: a hit here is no file the copy left out. */
+function untrackedLeftOut(sourceDir: string, tracked: readonly string[], onDisk: readonly string[], matchers: ExcludeMatcher[]): string[] {
+  const known = new Set(tracked);
+  const untracked = onDisk.filter((file) => !known.has(file)).map((file) => toForwardSlash(safePath.relative(sourceDir, file)));
+  return untracked
+    .filter((rel) => !isExcludedByCaller(rel, matchers))
+    .sort((a, b) => a.localeCompare(b));
+}
+
 export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopyResult> {
   const { sourceDir, destDir, excludeSkillDirs = [], exclude: callerExclude = [], warn } = options;
   const result: TreeCopyResult = {
@@ -457,6 +471,7 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
     filesCopied: 0,
     unusedExcludePatterns: [],
     symlinksCopied: [],
+    untrackedLeftOut: [],
   };
 
   // The plugin source is the tree this copy reads: every probe passes it as `within`, and a probe
@@ -486,14 +501,9 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
   // so a build that fails leaves no half-written bundle to be mistaken for one.
   // Only the walk route lists directories; inside a repository `git ls-files`
   // answers and a refusal surfaces on the file copy instead.
+  const everyFile = { outputs: [], baseDir: sourceDir, include: ['**/*'], exclude, absolute: true, filesOnly: true, respectGitignore: true };
   const files = await crawlDirectory({
-    outputs: [],
-    baseDir: sourceDir,
-    include: ['**/*'],
-    exclude,
-    absolute: true,
-    filesOnly: true,
-    respectGitignore: true,
+    ...everyFile,
     unreadable: {
       refuse: {
         root: sourceDir,
@@ -560,6 +570,12 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
   result.unusedExcludePatterns = excludeMatchers
     .filter((matcher) => matcher.hits === 0)
     .map((matcher) => matcher.pattern);
+
+  // Outside a repository the copy took every file. A directory git cannot list holds no tracked file the copy missed.
+  if (gitFindRoot(sourceDir) !== null) {
+    const onDisk = await crawlDirectory({ ...everyFile, includeUntracked: true, unreadable: { degrade: () => undefined } });
+    result.untrackedLeftOut = untrackedLeftOut(sourceDir, files, onDisk, buildExcludeMatchers(callerExclude));
+  }
 
   return result;
 }

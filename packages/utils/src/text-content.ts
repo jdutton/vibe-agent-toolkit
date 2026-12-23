@@ -512,34 +512,36 @@ export function decodeUtf8Exactly(bytes: Uint8Array): string | undefined {
 type MarkedInClaude = 'claude-loads-a-mark' | 'claude-refuses-a-mark';
 
 /**
- * Why VAT does not ship a file of these bytes, for a message, or `undefined` for plain UTF-8. Claude
- * loads no file in UTF-16; VAT refuses a byte-order mark in every file it ships as it is.
+ * Why a file of these bytes is not plain UTF-8, for a message, or `undefined` when it is. Claude loads no
+ * file in UTF-16.
  *
  * @param raw - The file's bytes read as UTF-8 and nothing taken off, never {@link decodeTextContent}'s text
- * @param marked - Whose refusal a byte-order mark is
+ * @param marked - Whether the message may say that Claude does not load a file with a byte-order mark
  */
 export function plainUtf8Problem(raw: string, marked: MarkedInClaude): string | undefined {
   let found: string;
-  let by = 'which Claude does not load';
+  let by = ', which Claude does not load';
   if (raw.startsWith('\uFEFF')) {
     found = 'UTF-8 with a byte-order mark';
-    if (marked === 'claude-loads-a-mark') by = 'which VAT does not accept';
+    if (marked === 'claude-loads-a-mark') by = '';
   }
   // Half the bytes of UTF-16 text in a Latin script are NUL, the first within its first four.
   else if (raw.slice(0, 4).includes('\0')) found = 'UTF-16';
   else return undefined;
-  return `it is written as ${found}, ${by}. Save it as UTF-8 without a byte-order mark`;
+  return `it is written as ${found}${by}. Save it as UTF-8 without a byte-order mark`;
 }
 
 /**
- * Parse a JSON file that ships as it is, judged as it is: one that is not plain UTF-8 is refused.
+ * Parse a JSON file that ships as it is, as Claude reads it: a byte-order mark is taken off where Claude
+ * loads one, and any other file that is not plain UTF-8 is refused.
  *
  * @param raw - As {@link plainUtf8Problem} takes it
- * @param marked - As {@link plainUtf8Problem} takes it
+ * @param marked - What Claude does with a byte-order mark in this file
  * @throws SyntaxError for text that is not JSON, or that {@link plainUtf8Problem} finds fault with, in its words
  */
 export function parseShippedJson(raw: string, marked: MarkedInClaude): unknown {
-  const problem = plainUtf8Problem(raw, marked);
+  const text = marked === 'claude-loads-a-mark' && raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+  const problem = plainUtf8Problem(text, marked);
   if (problem !== undefined) throw new SyntaxError(problem);
-  return JSON.parse(raw);
+  return JSON.parse(text);
 }
