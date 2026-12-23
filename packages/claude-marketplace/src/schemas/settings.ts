@@ -5,13 +5,24 @@ import { McpServerPolicySchema } from './mcp-policy-config.js';
 import { PermissionsConfigSchema } from './permissions.js';
 import { SandboxConfigSchema } from './sandbox-config.js';
 
+/** The fields of the kinds whose fields VAT checks. */
+const CHECKED_SOURCES = new Map<string, z.ZodTypeAny>([
+  ['github', z.object({ repo: z.string(), ref: z.string().optional(), sha: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+  ['url', z.object({ url: z.string(), ref: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+  ['npm', z.object({ package: z.string(), version: z.string().optional(), registry: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+  ['hostPattern', z.object({ hostPattern: z.string() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+]);
+
 /**
  * Source descriptor for a known marketplace: its kind, and whatever fields that kind has.
- * Open on purpose. VAT only prints the value, and a closed list refuses the whole settings file at the vendor's next kind.
+ * Any other kind passes unchecked: a closed list refuses the whole settings file at the vendor's next kind.
  *
  * @see https://code.claude.com/docs/en/plugins/marketplace-reference#marketplace-sources - every kind, with its fields
  */
-export const MarketplaceSourceSchema = z.object({ source: z.string() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */;
+export const MarketplaceSourceSchema = z.object({ source: z.string().min(1) }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */
+  .superRefine((value, ctx) => {
+    for (const issue of CHECKED_SOURCES.get(value.source)?.safeParse(value).error?.issues ?? []) ctx.addIssue(issue);
+  });
 
 export type MarketplaceSource = z.infer<typeof MarketplaceSourceSchema>;
 

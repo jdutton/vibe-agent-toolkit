@@ -7,7 +7,7 @@
 
 import { dirname, basename } from 'node:path';
 
-import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
 
 import { textOf } from './input-reads.js';
@@ -85,7 +85,7 @@ async function walkUpForTargets(currentDir: string, depth: number): Promise<Targ
 function targetsOf(raw: string): Target[] | undefined {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseShippedJson(raw, 'claude-loads-a-mark');
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return undefined;

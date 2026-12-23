@@ -466,6 +466,8 @@ describe('checkSettingsCompatibility - hooks an organisation disables', () => {
     ['hooks.json', ['hook-disabled']],
     ['hooks/hooks.json', ['hook-disabled']],
     ['docs/hooks.json', []],
+    ['hooks/lib/package.json', []],
+    ['hooks/tsconfig.json', []],
   ])('a plugin with %s: %j', async (file, types) => {
     const pluginDir = safePath.join(root, file.replaceAll('/', '-'));
     const path = safePath.join(pluginDir, file);

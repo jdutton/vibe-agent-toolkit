@@ -8,7 +8,6 @@ import { allowedToolsOf, parseFrontmatter } from '@vibe-agent-toolkit/agent-skil
 import { MARKDOWN_BY_CONTRACT, type MeasuredContent, type ParseDispatcher, parseRefusedEntryFor, readContentForParse } from '@vibe-agent-toolkit/resources';
 import { mapWithConcurrency, safePath } from '@vibe-agent-toolkit/utils';
 
-import { isHooksFile } from '../compatibility-analyzer.js';
 import type { SettingsConflict } from '../types.js';
 import { reasonOf, walkFollowingLinks, type WalkedTree } from '../walk-following-links.js';
 
@@ -103,11 +102,14 @@ async function parseSkillFrontmatter(
   return { frontmatter };
 }
 
+/** Where a plugin keeps its hooks, relative to it. */
+const HOOKS_FILES: ReadonlySet<string> = new Set(['hooks.json', 'hooks/hooks.json']);
+
 /** What the one walk of a plugin found for the checks, and what it could not see. */
 interface CheckedFiles {
   /** Every SKILL.md, recursively. */
   readonly skillFiles: string[];
-  /** Whether the plugin holds a hooks file ({@link isHooksFile}), through a link or not. */
+  /** Whether the plugin holds a hooks file ({@link HOOKS_FILES}), through a link or not. */
   readonly hasHooks: boolean;
   /** Every path the walk could not list or follow, and a hooks file or a SKILL.md that is there but no file. */
   readonly unchecked: SettingsUnchecked[];
@@ -131,7 +133,7 @@ async function findCheckedFiles(pluginDir: string): Promise<CheckedFiles> {
   } catch (error) {
     return { skillFiles: [], hasHooks: false, unchecked: [{ path: pluginDir, reason: reasonOf(error) }] };
   }
-  const isHooks = (path: string): boolean => isHooksFile(safePath.relative(pluginDir, path));
+  const isHooks = (path: string): boolean => HOOKS_FILES.has(safePath.relative(pluginDir, path));
   const hasHooks = tree.files.some(isHooks);
   const unchecked = [...tree.unlistable];
   for (const path of tree.notFiles.filter(isHooks)) unchecked.push({ path, reason: 'not a regular file, so it cannot say what hooks the plugin has' });

@@ -123,6 +123,21 @@ describe('a marketplace source', () => {
     expect(layer?.settings).toEqual(settings);
   });
 
+  it.each([
+    [{ source: 'github' }, 'repo'],
+    [{ source: 'github', repo: 7 }, 'repo'],
+    [{ source: 'github', repo: 'o/r', ref: 7 }, 'ref'],
+    [{ source: 'url' }, 'url'],
+    [{ source: 'npm' }, 'package'],
+    [{ source: 'hostPattern' }, 'hostPattern'],
+    [{ source: '' }, 'source'],
+  ])('%j is refused, naming the file and the field', async (source, field) => {
+    files.set('/sys/a.json', JSON.stringify({ extraKnownMarketplaces: { m: { source } } }));
+    const refused = await readSettingsLayers().then(() => 'read', String);
+    expect(refused).toContain('/sys/a.json');
+    expect(refused.replaceAll(/[\s\\"]/g, '')).toContain(`path:[extraKnownMarketplaces,m,source,${field}]`);
+  });
+
   it('without a kind is refused, naming the file', async () => {
     files.set('/sys/a.json', JSON.stringify({ blockedMarketplaces: [{ repo: 'owner/repo' }] }));
     await expect(readSettingsLayers()).rejects.toThrow('/sys/a.json');
