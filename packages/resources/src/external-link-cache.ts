@@ -36,22 +36,20 @@ type CacheEntry = ExternalLinkCacheEntry;
 /** Entries by cache key: a hash of the URL, never the URL itself. */
 type CacheEntries = Map<string, CacheEntry>;
 
-/** What the file does not hold yet. */
-interface UnsavedChanges {
-	/** True after a `clear`: the next write starts from nothing instead of from the file. */
-	readonly replacesFile: boolean;
-	readonly entries: CacheEntries;
-}
-
 /**
  * How long an entry stays in the file. Every run on the host shares the file, so
  * a run with a shorter lifetime of its own reads less but removes no more.
  */
 const FILE_LIFETIME_HOURS = 24;
 
-/** Whether `entry` was checked longer than `hours` ago. */
-function isOlderThan(entry: CacheEntry, hours: number): boolean {
-	return Date.now() - entry.timestamp > hours * 60 * 60 * 1000;
+/**
+ * Whether `entry` was not checked within the last `hours`. One dated in the future
+ * was not either: a clock was wrong, and its verdict would otherwise answer until
+ * that date came.
+ */
+function isOutside(entry: CacheEntry, hours: number): boolean {
+	const age = Date.now() - entry.timestamp;
+	return age < 0 || age > hours * 60 * 60 * 1000;
 }
 
 /**
@@ -100,21 +98,34 @@ function readEntries(value: unknown): CacheEntries {
 }
 
 /**
- * Add `changes` to what the file holds, keeping the newer entry of each key:
- * another process may have checked the same URL later than this one did.
- *
- * A stored entry dated in the future does not count as newer. It never expires,
- * so letting it win would pin its verdict against every later check.
+ * What the file should hold: the newer entry of each key, since another process
+ * may have checked the same URL later than this one did, and none that expired.
  */
-function mergeNewest(stored: CacheEntries, changes: CacheEntries): CacheEntries {
-	const now = Date.now();
-	const merged = new Map(stored);
-	for (const [key, entry] of changes) {
-		const existing = stored.get(key);
-		const storedIsNewer = existing !== undefined && existing.timestamp > entry.timestamp && existing.timestamp <= now;
-		if (!storedIsNewer) merged.set(key, entry);
+function mergeNewest(stored: CacheEntries, own: CacheEntries): CacheEntries {
+	const merged: CacheEntries = new Map();
+	for (const [key, entry] of [...stored, ...own]) {
+		if (isOutside(entry, FILE_LIFETIME_HOURS)) continue;
+		const other = merged.get(key);
+		if (other === undefined || other.timestamp <= entry.timestamp) merged.set(key, entry);
 	}
 	return merged;
+}
+
+/**
+ * The URL as it is requested: spelled by the URL parser, without its fragment.
+ * Nothing else is dropped, since two URLs that make different requests, such as
+ * `/docs` and `/docs/`, can have different answers.
+ */
+export function requestedUrl(url: string): string {
+	try {
+		const parsed = new URL(url);
+		parsed.hash = '';
+		return parsed.href;
+	} catch (error) {
+		// Not a URL the parser accepts: key it as written.
+		if (!isInvalidUrlError(error)) throw error;
+		return url;
+	}
 }
 
 /** Remove a temporary file after a failed write, whose own fault is the one that matters. */
@@ -137,16 +148,20 @@ async function removeTempQuietly(path: string): Promise<void> {
  *
  * Many checks finish at once, and other processes share the file. So one load
  * serves every caller, one write runs at a time and takes every result waiting
- * for it, and each write adds to what the file holds by then and replaces it in
- * one step. Two processes writing at the same instant can still lose an entry,
- * which costs one repeated request.
+ * for it, and each write replaces the file in one step.
+ *
+ * No lock keeps two processes apart: one that replaces the file between another's
+ * read and its replacement has its entries dropped. So every write adds all this
+ * process has stored, not only what is new, to what the file holds by then, and
+ * the next write puts back what was dropped. Only results no later write follows
+ * can stay lost, those of a run's last moments, and each costs one repeated request.
  *
  * Example:
  * ```typescript
  * const cache = new ExternalLinkCache('/tmp/cache', 24);
  *
  * // Store a result
- * await cache.set('https://example.com', 200, 'OK');
+ * await cache.set('https://example.com', 200);
  *
  * // Retrieve a result
  * const result = await cache.get('https://example.com');
@@ -161,7 +176,10 @@ export class ExternalLinkCache {
 	private readonly cacheFile: string;
 	private readonly entries: CacheEntries = new Map();
 	private loading: Promise<void> | null = null;
-	private unsaved: UnsavedChanges = { replacesFile: false, entries: new Map() };
+	/** Everything stored through this instance since the last `clear`, written or not. */
+	private readonly own: CacheEntries = new Map();
+	/** True after a `clear`: the next write starts from nothing instead of from the file. */
+	private replacesFile = false;
 	/** The write that has not begun, which later changes can still join. */
 	private waitingWrite: Promise<void> | null = null;
 	private lastWrite: Promise<void> = Promise.resolve();
@@ -216,7 +234,7 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * Write the unsaved changes, after any write already running.
+	 * Write this instance's results, after any write already running.
 	 *
 	 * @returns A promise that settles when the write holding them has finished
 	 */
@@ -230,30 +248,24 @@ export class ExternalLinkCache {
 	private async writeAfter(previous: Promise<void>): Promise<void> {
 		await Promise.allSettled([previous]);
 		this.waitingWrite = null;
-		await this.writeUnsaved();
+		await this.writeOwn();
 	}
 
 	/**
-	 * Fail-soft like the load. Changes that could not be written stay unsaved, so
-	 * the next write takes them along, unless a `clear` came in between.
+	 * Fail-soft like the load. What could not be written goes with the next write,
+	 * as everything does, and a `clear` that could not be is still to be done.
 	 */
-	private async writeUnsaved(): Promise<void> {
-		const changes = this.unsaved;
-		this.unsaved = { replacesFile: false, entries: new Map() };
+	private async writeOwn(): Promise<void> {
+		const { replacesFile } = this;
+		this.replacesFile = false;
 		try {
 			await outside.mkdir('vatState', this.cacheDir, { recursive: true, mode: CACHE_DIR_MODE });
 			// A file that cannot be read fails the write: replacing it would drop
 			// entries this process never saw.
-			const stored = changes.replacesFile ? new Map<string, CacheEntry>() : await this.readFile();
-			const live = [...mergeNewest(stored, changes.entries)].filter(([, entry]) => !isOlderThan(entry, FILE_LIFETIME_HOURS));
-			await this.replaceFile(JSON.stringify(Object.fromEntries(live), null, 2));
+			const stored = replacesFile ? new Map<string, ExternalLinkCacheEntry>() : await this.readFile();
+			await this.replaceFile(JSON.stringify(Object.fromEntries(mergeNewest(stored, this.own)), null, 2));
 		} catch (error) {
-			if (!this.unsaved.replacesFile) {
-				this.unsaved = {
-					replacesFile: changes.replacesFile,
-					entries: new Map([...changes.entries, ...this.unsaved.entries]),
-				};
-			}
+			this.replacesFile ||= replacesFile;
 			if (fsFaultOf(error) === undefined) throw error;
 		}
 	}
@@ -271,30 +283,12 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * The URL as it is requested: spelled by the URL parser, without its fragment.
-	 * Nothing else is dropped, since two URLs that make different requests, such as
-	 * `/docs` and `/docs/`, can have different answers.
-	 */
-	private normalizeUrl(url: string): string {
-		try {
-			const parsed = new URL(url);
-			parsed.hash = '';
-			return parsed.href;
-		} catch (error) {
-			// Not a URL the parser accepts: key it as written.
-			if (!isInvalidUrlError(error)) throw error;
-			return url;
-		}
-	}
-
-	/**
 	 * Generate cache key for URL
 	 *
 	 * Uses SHA-256 hash to handle long URLs and special characters.
 	 */
 	private getCacheKey(url: string): string {
-		const normalized = this.normalizeUrl(url);
-		return createHash('sha256').update(normalized).digest('hex');
+		return createHash('sha256').update(requestedUrl(url)).digest('hex');
 	}
 
 	/**
@@ -314,7 +308,7 @@ export class ExternalLinkCache {
 	 * a day rather than being detected. Bounded, not immediate.
 	 */
 	private isExpired(entry: CacheEntry): boolean {
-		return isOlderThan(entry, this.ttlHours);
+		return isOutside(entry, this.ttlHours);
 	}
 
 	/**
@@ -354,15 +348,14 @@ export class ExternalLinkCache {
 	 *
 	 * @param url - URL to cache
 	 * @param statusCode - HTTP status code
-	 * @param statusMessage - HTTP status message
 	 */
-	async set(url: string, statusCode: number, statusMessage: string): Promise<void> {
+	async set(url: string, statusCode: number): Promise<void> {
 		await this.load();
 		const key = this.getCacheKey(url);
-		const entry: CacheEntry = { statusCode, statusMessage, timestamp: Date.now() };
+		const entry: CacheEntry = { statusCode, timestamp: Date.now() };
 
 		this.entries.set(key, entry);
-		this.unsaved.entries.set(key, entry);
+		this.own.set(key, entry);
 
 		await this.save();
 	}
@@ -374,7 +367,8 @@ export class ExternalLinkCache {
 		// Loaded first, so a load in progress cannot bring entries back.
 		await this.load();
 		this.entries.clear();
-		this.unsaved = { replacesFile: true, entries: new Map() };
+		this.own.clear();
+		this.replacesFile = true;
 		await this.save();
 	}
 

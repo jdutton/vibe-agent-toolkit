@@ -15,6 +15,7 @@ import { fetch, type NetRequest } from '@vibe-agent-toolkit/utils/net';
 
 import { resolveAuthenticatedUrl, type LinkAuthConfig, type ResolveOutcome } from './link-auth/resolve.js';
 import { type LinkAuthDeps } from './link-auth-deps-memo.js';
+import { CONNECT_TIMEOUT_MS, MAX_AUTHENTICATED_REDIRECTS, RESPONSE_TIMEOUT_MS, RETRIES } from './link-request-limits.js';
 
 export interface FetchAuthenticatedOptions {
   /** Token-resolution dependencies (env map, runCommand). Default: engine defaults. */
@@ -54,11 +55,11 @@ const CONTENT_REQUEST = {
   method: 'GET',
   // GitHub, for one, refuses a request that names no agent.
   userAgent: 'vibe-agent-toolkit (+https://github.com/jdutton/vibe-agent-toolkit)',
-  maxRedirects: 5,
-  connectTimeoutMs: 10_000,
-  responseTimeoutMs: 15_000,
+  maxRedirects: MAX_AUTHENTICATED_REDIRECTS,
+  connectTimeoutMs: CONNECT_TIMEOUT_MS,
+  responseTimeoutMs: RESPONSE_TIMEOUT_MS,
   // A 429 that does not say how long to wait is the answer.
-  retry429: { times: 2 },
+  retry429: { times: RETRIES },
   body: { maxBytes: 100 * MIB, idleMs: 30_000, totalMs: 300_000 },
 } as const satisfies NetRequest;
 

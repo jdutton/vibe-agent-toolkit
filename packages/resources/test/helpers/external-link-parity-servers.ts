@@ -38,6 +38,12 @@ function describeRequest(request: IncomingMessage): string {
   return scheme === undefined ? line : `${line} [${scheme} login]`;
 }
 
+/** Every header as sent, in alphabetical order. For a request without a login only. */
+function describeHeaders({ headers }: IncomingMessage): string {
+  const names = Object.keys(headers).sort((a, b) => a.localeCompare(b));
+  return names.map((name) => `${name}: ${String(headers[name])}`).join('; ');
+}
+
 async function listen(server: Server): Promise<number> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return (server.address() as AddressInfo).port;
@@ -50,7 +56,7 @@ function close(server: Server): Promise<void> {
 }
 
 /** Start the servers. `site` answers the site's requests; the other two answer 200, but for the host the proxy refuses. */
-export async function startParityServers(site: RequestListener): Promise<ParityServers> {
+export async function startParityServers(site: RequestListener, { logHeaders }: { readonly logHeaders: boolean }): Promise<ParityServers> {
   const log: string[] = [];
   const open = new Set<Socket>();
   const answer: RequestListener = (_request, response) => {
@@ -58,7 +64,7 @@ export async function startParityServers(site: RequestListener): Promise<ParityS
   };
 
   const siteServer = createServer((request, response) => {
-    log.push(describeRequest(request));
+    log.push(logHeaders ? `${describeRequest(request)} {${describeHeaders(request)}}` : describeRequest(request));
     site(request, response);
   });
   const tlsServer = createTlsServer(TLS_IDENTITY, (request, response) => {

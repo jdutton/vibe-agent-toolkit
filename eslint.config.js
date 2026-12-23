@@ -11,7 +11,7 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import unicorn from 'eslint-plugin-unicorn';
 
 import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefusal, workspacePackages } from './eslint-config-support.js';
-import { NETWORK, networkExemptions } from './packages/dev-tools/src/io-boundary/network-set.cjs';
+import { NETWORK } from './packages/dev-tools/src/io-boundary/network-set.cjs';
 import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
 
@@ -821,15 +821,16 @@ const restrictedImports = (lifted) => ['error', {
 }];
 const noRestrictedImportsConfig = restrictedImports(null);
 
-// The network ban: in a published package's `src`, a request is made with `fetch` from
-// `@vibe-agent-toolkit/utils/net`, and the names of `NETWORK` (`network-set.cjs`, which the boundary scan
-// reads too) are refused everywhere but in the primitives file that wraps them. The scan is the wider
-// check: it also follows `process.getBuiltinModule()` and a passed `globalThis`, and reads the
-// extensionless bins, which ESLint does not lint. Types are let through, as the scan lets them.
+// The network ban: in a published package's `src`, a request VAT makes in this process is made with
+// `fetch` from `@vibe-agent-toolkit/utils/net`, and the names of `NETWORK` (`network-set.cjs`, which the
+// boundary scan reads too) are refused everywhere but in the primitives file that wraps them. What a
+// child process such as git or npm requests is not covered: it is counted as a process start. Types are
+// let through, as the scan lets them.
 //
-// The one other way through is a temporary entry of the boundary scan, read off the list itself, so an
-// exemption covers the names its file has entries for and ends with them. It lifts a static import or
-// a global; the dynamic half has none.
+// Only the scan catches: `process.getBuiltinModule('https')`; `globalThis` handed on, assigned, cast or
+// read by a computed member (`Reflect.get(globalThis, 'fetch')`), or reached through itself; a loader
+// under another name (`load('https')`) or called indirectly (`require.apply(null, ['https'])`); and
+// anything in the extensionless bins, which ESLint does not lint.
 const NETWORK_PRIMITIVES_FILE = 'packages/utils/src/io/net/primitives.ts';
 const NETWORK_MESSAGE = 'Make a request with fetch from @vibe-agent-toolkit/utils/net: the one path that is counted and bounded, uses the proxy, and keeps URLs and credentials out of its errors.';
 /** The source of a regex for every spelling of `names`: a built-in with or without `node:`, a package or a file of it. */
@@ -839,11 +840,11 @@ const networkSpecifier = (names) => {
 };
 const NETWORK_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(`/${networkSpecifier([...NETWORK.builtins, ...NETWORK.packages])}/`, NETWORK_MESSAGE);
 /**
- * The static half and the globals, but for the names `lifted`. The import rule is typescript-eslint's, a
+ * The static half and the globals, but for the name `lifted`. The import rule is typescript-eslint's, a
  * rule of its own here, so no block that sets `no-restricted-imports` can drop the ban.
  */
 const networkRules = (lifted) => {
-  const names = Object.values(NETWORK).flat().filter((name) => !lifted.includes(name));
+  const names = Object.values(NETWORK).flat().filter((name) => name !== lifted);
   const globals = NETWORK.globals.filter((name) => names.includes(name));
   return {
     '@typescript-eslint/no-restricted-imports': ['error', { patterns: [{ regex: networkSpecifier(names), message: NETWORK_MESSAGE, allowTypeImports: true }] }],
@@ -851,7 +852,16 @@ const networkRules = (lifted) => {
     'no-restricted-properties': ['error', ...['globalThis', 'global'].flatMap((object) => globals.map((property) => ({ object, property, message: NETWORK_MESSAGE })))],
   };
 };
-const NETWORK_EXEMPTIONS = networkExemptions(readFileSync(new URL('packages/dev-tools/src/io-boundary/temporary-entries.generated.ts', import.meta.url), 'utf8'));
+/**
+ * The files that still reach the network themselves, each by the one name its row lifts: a static import
+ * or a global, never a dynamic load. `network-ban.integration.test.ts` holds the rows to the uses the
+ * boundary scan finds, both ways; a row goes when its file moves onto `utils/net`.
+ */
+const NETWORK_EXEMPTIONS = [
+  { file: 'packages/agent-skills/src/skill-source/sources/url-source.ts', name: 'fetch', reason: 'downloads a skill archive with its own time and size limits; not yet moved' },
+  { file: 'packages/claude-marketplace/src/org/org-api-client.ts', name: 'https', reason: 'sends POST and DELETE, which `utils/net` does not, and its errors report how far the upload got' },
+  { file: 'packages/rag/src/embedding-providers/onnx-utils.ts', name: 'fetch', reason: 'downloads the embedding model weights; not yet moved' },
+];
 /** What the network ban does not cover under a `src/`: the primitives, `utils`' test support and the private packages. */
 const NETWORK_BAN_IGNORES = [
   NETWORK_PRIMITIVES_FILE,
@@ -1126,9 +1136,9 @@ export default [
     files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
     ignores: NETWORK_BAN_IGNORES,
     plugins: { '@typescript-eslint': tseslint },
-    rules: networkRules([]),
+    rules: networkRules(null),
   },
-  ...NETWORK_EXEMPTIONS.map(({ file, names }) => ({ files: [file], rules: networkRules(names) })),
+  ...NETWORK_EXEMPTIONS.map(({ file, name }) => ({ files: [file], rules: networkRules(name) })),
   {
     files: [PRODUCT_SOURCE_TS],
     ignores: NETWORK_BAN_IGNORES,

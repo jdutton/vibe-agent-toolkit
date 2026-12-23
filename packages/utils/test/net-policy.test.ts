@@ -18,6 +18,7 @@ import {
   NetError,
   nextHop,
   notSent,
+  proxyRefused,
   proxyRouteOf,
   type Reached,
   timedOut,
@@ -57,8 +58,16 @@ describe('firstHop', () => {
     expect(hop.url.href).toBe('https://a.test/a%2Fb%23c/100%?q=%20');
   });
 
-  it.each(['//a.test/x', over('http', '[bad'), 'ftp://a.test/', 'mailto:a@a.test', 'page.md', ''])('refuses %j, quoting nothing', (url) => {
+  it.each(['//a.test/x', over('http', '[bad'), 'page.md', ''])('refuses %j, which is no URL, quoting nothing', (url) => {
+    expect(failureOf(() => firstHop(url, {}))).toMatchObject({ code: 'NET_BAD_URL', message: 'not a valid URL' });
+  });
+
+  it.each(['ftp://a.test/', 'mailto:a@a.test'])('refuses %j, whose scheme is another', (url) => {
     expect(failureOf(() => firstHop(url, {}))).toMatchObject({ code: 'NET_BAD_URL', message: 'not an http or https URL' });
+  });
+
+  it('refuses a Host header, which would name another target', () => {
+    expect(failureOf(() => firstHop(START, { hOsT: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: 'request to a.test:443 not sent: a Host header cannot be set' });
   });
 });
 
@@ -222,25 +231,24 @@ describe('hostClassOf', () => {
 });
 
 describe('proxyRouteOf', () => {
-  const SCHEMES = ['http', 'https', 'socks5', 'pac+http'];
-  const PLAIN = new URL(over('http', 'a.test/'));
-  const SECURE = new URL('https://a.test/');
+  const SCHEMES = ['http', 'https', 'socks5', 'socks5h', 'pac+http'];
 
-  it('names the proxy by host and port, and says how it reaches the target', () => {
-    expect(proxyRouteOf(over('http', 'u:p@proxy.test:3128'), PLAIN, SCHEMES)).toEqual({ name: 'proxy.test:3128', forwards: true, needsTimeout: false });
-    expect(proxyRouteOf('https://proxy.test/', SECURE, SCHEMES)).toEqual({ name: 'proxy.test:443', forwards: false, needsTimeout: false });
-    expect(proxyRouteOf('socks5://proxy.test:1080', PLAIN, SCHEMES)).toEqual({ name: 'proxy.test:1080', forwards: false, needsTimeout: true });
+  it('names the proxy by host and port, and says what its agent needs', () => {
+    expect(proxyRouteOf(over('http', 'u:p@proxy.test:3128'), SCHEMES)).toEqual({ name: 'proxy.test:3128', looksUpTarget: false, needsTimeout: false });
+    expect(proxyRouteOf('https://proxy.test/', SCHEMES)).toEqual({ name: 'proxy.test:443', looksUpTarget: false, needsTimeout: false });
+    expect(proxyRouteOf('socks5://proxy.test:1080', SCHEMES)).toEqual({ name: 'proxy.test:1080', looksUpTarget: true, needsTimeout: true });
+    expect(proxyRouteOf('socks5h://proxy.test:1080', SCHEMES)).toEqual({ name: 'proxy.test:1080', looksUpTarget: false, needsTimeout: true });
   });
 
-  it.each([over('http', 'user:80/secret@proxy.test'), over('http', 'user:80?secret@proxy.test'), over('http', 'user:80#secret@proxy.test'), over('http', 'user:80/#'), over('pac+http', 'proxy.test/file.pac')])(
+  it.each([over('http', 'user:80/secret@proxy.test'), over('http', 'user:80?secret@proxy.test'), over('http', 'user:80#secret@proxy.test'), over('http', 'user:80/#'), over('pac+http', 'proxy.test/file.pac'), over('pac+http', 'proxy.test/')])(
     'does not name a host it cannot be sure of: %s',
     (setting) => {
-      expect(proxyRouteOf(setting, SECURE, SCHEMES).name).toBe('the configured proxy');
+      expect(proxyRouteOf(setting, SCHEMES).name).toBe('the configured proxy');
     },
   );
 
   it.each([over('http', 'user:secret/@proxy.test'), over('gopher', 'user:secret@proxy.test'), over('http', 'user:sec ret@[proxy')])('refuses %s, quoting nothing', (setting) => {
-    const failure = failureOf(() => proxyRouteOf(setting, SECURE, SCHEMES));
+    const failure = failureOf(() => proxyRouteOf(setting, SCHEMES));
     expect(failure.code).toBe('NET_PROXY');
     expect(failure.message).not.toMatch(/user|secret|proxy\.test/u);
   });
@@ -248,7 +256,7 @@ describe('proxyRouteOf', () => {
 
 describe('what a failure is called', () => {
   const DIRECT: Reached = { target: new URL('https://a.test/path?q'), proxy: null, connected: false };
-  const PROXIED: Reached = { ...DIRECT, proxy: { name: 'proxy.test:3128', forwards: false, needsTimeout: false } };
+  const PROXIED: Reached = { ...DIRECT, proxy: { name: 'proxy.test:3128', looksUpTarget: false, needsTimeout: false } };
   const foreign = (fields: object, message = 'secret'): Error => Object.assign(new Error(message), fields);
 
   it.each([
@@ -283,6 +291,21 @@ describe('what a failure is called', () => {
     }
   });
 
+  it('is the target\'s when its name does not resolve on the way to a proxy that is given the address', () => {
+    const lookup = foreign({ code: 'ENOTFOUND', syscall: 'getaddrinfo' });
+    const through = (looksUpTarget: boolean): Reached => ({ ...DIRECT, proxy: { name: 'proxy.test:1080', looksUpTarget, needsTimeout: true } });
+    expect(connectionFailure(lookup, through(true))).toMatchObject({ code: 'NET_FAILED', message: 'getaddrinfo ENOTFOUND a.test:443' });
+    expect(connectionFailure(lookup, through(false))).toMatchObject({ code: 'NET_PROXY', message: 'proxy failed: getaddrinfo ENOTFOUND proxy.test:1080' });
+    expect(connectionFailure(foreign({}), through(true)).code).toBe('NET_PROXY');
+  });
+
+  it('is a proxy\'s refusal by status, or that it does not speak HTTP', () => {
+    const { proxy } = PROXIED;
+    if (proxy === null) throw new Error('no proxy');
+    expect(proxyRefused(proxy, 403).message).toBe('proxy failed: proxy.test:3128 refused with status 403');
+    for (const status of [Number.NaN, 0, 99, 1000]) expect(proxyRefused(proxy, status).message).toBe('proxy failed: proxy.test:3128 did not answer with HTTP');
+  });
+
   it('carries no foreign error and keeps one of its own', () => {
     const failure = connectionFailure(foreign({ code: 'ECONNRESET' }), DIRECT);
     expect(failure.cause).toBeUndefined();
@@ -292,11 +315,13 @@ describe('what a failure is called', () => {
   it('is a timeout of the target, or the proxy\'s when it never connected', () => {
     expect(timedOut('connection', 5, DIRECT)).toMatchObject({ code: 'NET_TIMEOUT', message: 'no connection within 5 ms from a.test:443' });
     expect(timedOut('connection', 5, PROXIED)).toMatchObject({ code: 'NET_PROXY', message: 'proxy failed: no connection within 5 ms from proxy.test:3128' });
+    expect(timedOut('whole body', 5, PROXIED)).toMatchObject({ code: 'NET_TIMEOUT', message: 'the whole body did not come within 5 ms from a.test:443' });
     expect(timedOut('answer', 5, PROXIED)).toMatchObject({ code: 'NET_TIMEOUT', message: 'no answer within 5 ms from a.test:443' });
   });
 
   it('is a request not sent, by the code Node gives', () => {
-    expect(notSent(foreign({ code: 'ERR_INVALID_CHAR' }), DIRECT.target).message).toBe('request to a.test:443 not sent (ERR_INVALID_CHAR)');
+    expect(notSent(foreign({ code: 'ERR_INVALID_CHAR' }), DIRECT.target).message).toBe('request to a.test:443 not sent: a header could not be sent (ERR_INVALID_CHAR)');
+    expect(notSent(foreign({ code: 'ERR_OTHER' }), DIRECT.target).message).toBe('request to a.test:443 not sent (ERR_OTHER)');
     expect(notSent(new Error('secret'), DIRECT.target).message).toBe('request to a.test:443 not sent');
   });
 

@@ -15,6 +15,7 @@ import { ResourceRegistry } from '../../src/resource-registry.js';
 import { probeLink, recordRetryWaits, type ProbeOutcome, type ProbeRequest } from './external-link-parity-probe.js';
 import { DEFAULT_TIMEOUT_MS, siteAnswers, type ParityRow } from './external-link-parity-rows.js';
 import { startParityServers } from './external-link-parity-servers.js';
+import { PROXY_VARIABLES } from './proxy-variables.js';
 
 /** Everything a row records. A field that does not apply to the outcome is `null`. */
 export interface Observation {
@@ -27,7 +28,7 @@ export interface Observation {
   readonly message: string | null;
   /** What the servers saw, in order. */
   readonly requests: readonly string[];
-  /** Waits of 30 s or more asked for before a retry. */
+  /** The wait asked for before each retry. */
   readonly waitsMs: readonly number[];
   /** Whether the answer was stored for the next run. */
   readonly cached: boolean | null;
@@ -43,7 +44,7 @@ const CHANGE_NAMES = {
   V3: 'a malformed URL is one finding, not a failed run',
   V4: 'a redirect to a bad target is one finding, not a crash',
   V5: 'the status decides and the body is not read',
-  V6: 'Retry-After dates are honoured and the wait is capped',
+  V6: 'Retry-After dates are honoured, and a wait is 250 ms to 60 s',
   V9: 'only Basic answers a challenge',
   V10: 'a proxy that refuses or fails is an error, never stored',
   V11: 'an answer that may pass is never stored',
@@ -104,12 +105,6 @@ export function unexplained(row: CapturedRow, now: Observation): string[] {
   });
 }
 
-const PROXY_VARIABLES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((name) => [
-  name,
-  name.toLowerCase(),
-  `npm_config_${name.toLowerCase()}`,
-]);
-
 /** This process's environment with only the row's own proxy settings in it. */
 function proxyEnvironment(settings: Readonly<Record<string, string>>): Record<string, string | undefined> {
   return { ...Object.fromEntries(PROXY_VARIABLES.map((name) => [name, undefined])), ...settings };
@@ -117,7 +112,7 @@ function proxyEnvironment(settings: Readonly<Record<string, string>>): Record<st
 
 async function probeHere(request: ProbeRequest, env: Record<string, string | undefined>): Promise<ProbeOutcome> {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
-  const { waitsMs, restore } = recordRetryWaits();
+  const { waitsMs, restore } = recordRetryWaits(request);
   try {
     return await probeLink(request, waitsMs);
   } finally {
@@ -180,7 +175,7 @@ async function findingFor(
 
 /** Run `row` against servers of its own and record what happened. */
 export async function observe(row: ParityRow, scratch: string): Promise<Observation> {
-  const servers = await startParityServers(siteAnswers);
+  const servers = await startParityServers(siteAnswers, { logHeaders: row.logHeaders === true });
   try {
     const directory = mkdtempSync(safePath.join(scratch, 'row-'));
     const request: ProbeRequest = {

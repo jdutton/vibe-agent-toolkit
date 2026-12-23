@@ -57,6 +57,9 @@ describe('the built network entry', () => {
     const silent = await servers.silent();
     const again = await servers.http((_request, response) => response.writeHead(429).end());
     const soon = { ...CHECK, responseTimeoutMs: 20 };
+    // An address, so nothing looks a name up on the way to the proxy.
+    const proxied = 'https://127.0.0.1:1';
+    const socks = await servers.silent();
     const requests = [
       [endless.origin, CHECK],
       [whole.origin, READ],
@@ -65,13 +68,13 @@ describe('the built network entry', () => {
       [silent.origin, soon],
       [`https://${silent.at}`, { ...CHECK, connectTimeoutMs: 20 }],
       [`http://127.0.0.1:${await servers.refusedPort()}`, CHECK],
-      ['https://target.invalid', { ...CHECK, connectTimeoutMs: 100 }],
+      [proxied, { ...CHECK, connectTimeoutMs: 300 }],
     ];
     const script = `
       import { fetch } from ${JSON.stringify(NET)};
       const ended = [];
       for (const [url, request] of ${JSON.stringify(requests)}) {
-        if (url === 'https://target.invalid') process.env.HTTPS_PROXY = ${JSON.stringify(`socks5://${silent.at}`)};
+        if (url === ${JSON.stringify(proxied)}) process.env.HTTPS_PROXY = ${JSON.stringify(`socks5://${socks.at}`)};
         ended.push(await fetch('webCheck', url, request).then(({ status }) => status, ({ code }) => code));
       }
       const stop = new AbortController();
@@ -80,5 +83,6 @@ describe('the built network entry', () => {
       ended.push(await waiting.catch(({ code }) => code));
       console.log(JSON.stringify(ended));`;
     expect(JSON.parse(await outputOf(script))).toEqual([200, 200, 'NET_TOO_LARGE', 'NET_TIMEOUT', 'NET_TIMEOUT', 'NET_TIMEOUT', 'NET_FAILED', 'NET_PROXY', 'NET_ABORTED']);
+    expect(socks.connections()).toBe(1);
   });
 });

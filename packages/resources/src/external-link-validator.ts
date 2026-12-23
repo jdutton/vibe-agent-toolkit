@@ -3,7 +3,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { operatorUserName } from '@vibe-agent-toolkit/utils/io';
 import { fetch, NetError, type NetErrorCode, type NetRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 
-import { ExternalLinkCache } from './external-link-cache.js';
+import { ExternalLinkCache, requestedUrl } from './external-link-cache.js';
 import {
   resolveAuthenticatedUrl,
   type LinkAuthConfig,
@@ -11,6 +11,7 @@ import {
 } from './link-auth/resolve.js';
 import { classifyAuthenticatedResponse } from './link-auth-classify.js';
 import { type LinkAuthDeps, wrapLinkAuthDepsWithMemo } from './link-auth-deps-memo.js';
+import { CONNECT_TIMEOUT_MS, MAX_AUTHENTICATED_REDIRECTS, RETRIES } from './link-request-limits.js';
 
 /** The user the authenticated cache belongs to. */
 function resolveOsUser(): string {
@@ -123,8 +124,8 @@ const TRANSIENT_STATUS_CODES: ReadonlySet<number> = new Set([0, 401, 408, 429]);
 type VerifiedPlan = Extract<ResolveOutcome, { fetchUrl: string }>;
 
 /**
- * What is wrong with a link that was answered. Made from the status every time: a
- * stored entry's text may be another version's.
+ * What is wrong with a link that was answered. Made from the status, so a stored
+ * answer says what a new one does.
  */
 const deadMessage = (statusCode: number): string => `HTTP ${String(statusCode)}`;
 
@@ -170,13 +171,10 @@ function failedResult(url: string, { statusCode, failure, error }: Extract<Check
 	return { url, status: 'error', statusCode, failure, error, cached: false };
 }
 
-/** The time allowed to connect, a proxy's tunnel and TLS included. */
-const CONNECT_TIMEOUT_MS = 10_000;
 /** How long to wait on a 429 that does not say. */
 const UNSPECIFIED_RETRY_MS = 60_000;
-/** Redirects followed on each lane; one more is a failure. */
+/** Redirects followed for an anonymous link; one more is a failure. */
 const MAX_REDIRECTS = 8;
-const MAX_AUTHENTICATED_REDIRECTS = 5;
 
 /**
  * An answer's status, or why there is none. Nothing said about the link is not
@@ -202,6 +200,60 @@ async function check(url: string, request: Omit<NetRequest, 'body' | 'connectTim
 	} catch (error) {
 		if (!(error instanceof NetError)) throw error;
 		return { statusCode: 0, failure: error.code, error: error.message };
+	}
+}
+
+/** What one request found out: every link that makes it is answered from this. */
+type Reply =
+	| { readonly statusCode: number; readonly failure: null; readonly cached: boolean }
+	| Extract<Checked, { error: string }>;
+
+/**
+ * The replies of one lane: those stored, and those still being asked for. A run asks
+ * about all its links at once, so without the second, two links that differ only in
+ * the fragment would each make the request before either answer was stored.
+ */
+class Replies {
+	readonly #cache: ExternalLinkCache;
+	/** By the URL as it is requested, which is also what an entry is stored under. */
+	readonly #inProgress = new Map<string, Promise<Reply>>();
+
+	constructor(cache: ExternalLinkCache) {
+		this.#cache = cache;
+	}
+
+	/** The reply for `url`: stored, on its way for another link, or what `ask` finds out. */
+	async for(url: string, ask: () => Promise<Checked>): Promise<Reply> {
+		const key = requestedUrl(url);
+		const inProgress = this.#inProgress.get(key);
+		if (inProgress !== undefined) return await inProgress;
+		const reply = this.#storedOrAsked(url, ask);
+		this.#inProgress.set(key, reply);
+		try {
+			return await reply;
+		} finally {
+			this.#inProgress.delete(key);
+		}
+	}
+
+	async #storedOrAsked(url: string, ask: () => Promise<Checked>): Promise<Reply> {
+		// An entry the write below would refuse is a miss: an earlier version may have
+		// stored it, and reading it would let a blip answer for the rest of its life.
+		//
+		// ⚠️ A stored 403 is always read: an entry keeps no headers, so a throttled one
+		// an earlier version stored cannot be told from a permission denial, and
+		// refusing every one would ask again for each private link on every run.
+		// `--no-cache` once clears such an entry.
+		const stored = await this.#cache.get(url);
+		if (stored !== null && !isTransientRefusal(stored.statusCode, null)) {
+			return { statusCode: stored.statusCode, failure: null, cached: true };
+		}
+		const checked = await ask();
+		if (checked.failure !== null) return checked;
+		// Not stored at all, rather than stored briefly: a second lifetime would be an
+		// expiry rule nobody can see in the file.
+		if (!isTransientRefusal(checked.statusCode, checked.answer)) await this.#cache.set(url, checked.statusCode);
+		return { statusCode: checked.statusCode, failure: null, cached: false };
 	}
 }
 
@@ -304,6 +356,8 @@ export class ExternalLinkValidator {
 	 * stays shared across users).
 	 */
 	private readonly authCache: ExternalLinkCache;
+	private readonly replies: Replies;
+	private readonly authReplies: Replies;
 	private readonly options: {
 		cacheTtlHours: number;
 		timeout: number;
@@ -323,7 +377,7 @@ export class ExternalLinkValidator {
 		this.options = {
 			cacheTtlHours: options.cacheTtlHours ?? 24,
 			timeout: options.timeout ?? 3000,
-			retries: options.retries ?? 2,
+			retries: options.retries ?? RETRIES,
 			userAgent:
 				options.userAgent ??
 				'Mozilla/5.0 (compatible; VAT-LinkChecker/1.0; +https://github.com/jdutton/vibe-agent-toolkit)',
@@ -339,10 +393,12 @@ export class ExternalLinkValidator {
 		this.linkAuthDeps = wrapLinkAuthDepsWithMemo(options.linkAuthDeps);
 
 		this.cache = new ExternalLinkCache(cacheDir, this.options.cacheTtlHours);
+		this.replies = new Replies(this.cache);
 
 		const osUser = sanitizeOsUser(options.osUser ?? resolveOsUser());
 		const authCacheDir = safePath.join(cacheDir, `auth-${osUser}`);
 		this.authCache = new ExternalLinkCache(authCacheDir, this.options.cacheTtlHours);
+		this.authReplies = new Replies(this.authCache);
 	}
 
 	/**
@@ -392,26 +448,8 @@ export class ExternalLinkValidator {
 			// 'unsupported' → fall through to the anonymous path
 		}
 
-		// Check cache first — a row the write side below would refuse is a
-		// miss, not a hit: the write-side guard repairs no row an earlier build
-		// already left on disk, and reading one keeps a blip answering for
-		// the rest of its TTL.
-		//
-		// ⚠️ A stored 403 is always read: a row keeps no headers, so a throttled one
-		// an earlier build wrote cannot be told from a permission denial.
-		const cached = await this.cache.get(url);
-		if (cached && !isTransientRefusal(cached.statusCode, null)) {
-			return anonymousResult(url, cached.statusCode, true);
-		}
-
-		const checked = await this.checkLink(target);
-		if (checked.failure !== null) return failedResult(url, checked);
-
-		const result = anonymousResult(url, checked.statusCode, false);
-		if (!isTransientRefusal(checked.statusCode, checked.answer)) {
-			await this.cache.set(url, checked.statusCode, result.error ?? 'OK');
-		}
-		return result;
+		const reply = await this.replies.for(target, async () => await this.checkLink(target));
+		return reply.failure === null ? anonymousResult(url, reply.statusCode, reply.cached) : failedResult(url, reply);
 	}
 
 	/**
@@ -425,72 +463,31 @@ export class ExternalLinkValidator {
 	}
 
 	/**
-	 * Issue an authenticated fetch for `originalUrl` using the engine's plan
-	 * (rewritten URL + auth headers + provider's check config), classify the
-	 * response per design §7, and write a status-cache entry. Cache is keyed by
-	 * the *rewritten* URL (§6.3) — the original `blob/` URL 404s, so caching
-	 * by original would poison results.
+	 * Check `originalUrl` with the engine's plan: its rewritten URL, its headers and
+	 * the provider's `check` block. The reply is stored and shared under the rewritten
+	 * URL (§6.3), which is the one requested; the original `blob/` URL is a 404.
+	 *
+	 * Only the status is stored or shared. Each link classifies it under its own
+	 * provider as that is configured now (§7), so a stored answer gets the code a new
+	 * one would.
 	 */
 	private async validateAuthenticatedLink(
 		originalUrl: string,
 		plan: VerifiedPlan,
 	): Promise<LinkValidationResult> {
-		// Cache check, keyed by rewritten URL. IMPORTANT: re-classify the cached
-		// statusCode under the *current* run's provider `check` block, rather
-		// than treating cache-hit as a status-only short-circuit. The cache
-		// only persists `statusCode` — without re-classifying we'd drop the
-		// LINK_AUTH_* `code`, and the consumer would fall back to
-		// `EXTERNAL_URL_DEAD` (error) instead of `LINK_AUTH_DEAD_OR_UNAUTHORIZED`
-		// (warning). Cache-hit semantics must match cache-miss semantics for
-		// the same (url, provider) pair.
-		//
-		// A row the write below would refuse on `statusCode` alone is a miss,
-		// whatever build wrote it — see the anonymous lane's cache read for why.
-		//
-		// ⚠️ That is narrower than the write side, and the gap is real on THIS
-		// lane. The write refuses a 403 whose headers say "rate limited" (GitHub
-		// primary/secondary limits), but the row keeps no headers, so a
-		// throttled 403 a pre-guard build wrote answers here as
-		// `LINK_AUTH_FORBIDDEN` for the rest of its TTL — and a cheap honest
-		// check does not exist: `statusMessage` is the classifier's own text,
-		// identical for both kinds of 403, and refusing EVERY cached 403 would
-		// refetch every genuinely private link on every run. The remedy for such
-		// a row is `--no-cache` once (`VAT_CACHE` off); the guard cannot see it.
-		const cached = await this.authCache.get(plan.fetchUrl);
-		if (cached && !isTransientRefusal(cached.statusCode, null)) {
-			return buildAuthResult(originalUrl, cached.statusCode, plan, true);
-		}
-
 		// The provider's headers go to `fetchUrl`'s own origin and to no other a
 		// redirect names. A 429 that does not say how long to wait is the answer.
-		const checked = await check(plan.fetchUrl, {
+		const reply = await this.authReplies.for(plan.fetchUrl, async () => await check(plan.fetchUrl, {
 			method: 'GET',
 			userAgent: this.options.userAgent,
 			headers: plan.headers,
 			maxRedirects: MAX_AUTHENTICATED_REDIRECTS,
 			responseTimeoutMs: this.options.timeout,
 			retry429: { times: this.options.retries },
-		});
-		// No `code`: a failure says nothing about the credential, so the consumer
+		}));
+		// No `code` on a failure: it says nothing about the credential, so the consumer
 		// maps it as it does on the anonymous lane.
-		if (checked.failure !== null) return failedResult(originalUrl, checked);
-
-		const result = buildAuthResult(originalUrl, checked.statusCode, plan, false);
-		// Persist by rewritten URL so subsequent runs hit the cache. The cache
-		// only stores statusCode + statusMessage; the `code` is re-derived on
-		// read by re-running classifyAuthenticatedResponse against the current
-		// provider (see the authCache.get branch above).
-		//
-		// …unless the server said "not now", or the answer may pass. See {@link isTransientRefusal}: a
-		// throttle written here would answer for `cacheTtlHours`, turning a
-		// minute of rate limiting into a day of false findings that a re-run
-		// cannot clear. Not cached at all rather than cached briefly — a second
-		// TTL would be a second, invisible expiry rule on entries that are
-		// indistinguishable on disk.
-		if (!isTransientRefusal(checked.statusCode, checked.answer)) {
-			await this.authCache.set(plan.fetchUrl, result.statusCode, result.error ?? 'OK');
-		}
-		return result;
+		return reply.failure === null ? buildAuthResult(originalUrl, reply.statusCode, plan, reply.cached) : failedResult(originalUrl, reply);
 	}
 
 	/**

@@ -37,7 +37,7 @@ const RUN_URLS = Array.from({ length: RUN_SIZE }, (_, index) => `https://site-${
 
 /** Store every URL at once, the way a run of link checks does. */
 async function setAll(target: ExternalLinkCache): Promise<void> {
-	await Promise.all(RUN_URLS.map((url) => target.set(url, 200, 'OK')));
+	await Promise.all(RUN_URLS.map((url) => target.set(url, 200)));
 }
 
 /** How many of the run's URLs a cache that starts from the file can answer. */
@@ -85,12 +85,11 @@ describe('ExternalLinkCache', () => {
 	afterEach(suite.afterEach);
 
 	it('should store and retrieve link status', async () => {
-		await cache.set(EXAMPLE_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
 
 		const result = await cache.get(EXAMPLE_URL);
 		expect(result).toEqual({
 			statusCode: 200,
-			statusMessage: 'OK',
 			timestamp: expect.any(Number),
 		});
 	});
@@ -107,7 +106,7 @@ describe('ExternalLinkCache', () => {
 		['an escape', 'https://example.com/a/b', 'https://example.com/a%2Fb'],
 		['the scheme', `${'http'}://example.com/docs`, 'https://example.com/docs'],
 	])('keeps apart two URLs that differ in %s', async (_label, one, other) => {
-		await cache.set(one, 404, 'HTTP 404');
+		await cache.set(one, 404);
 
 		expect(await cache.get(other)).toBeNull();
 		expect(await cache.get(one)).not.toBeNull();
@@ -119,7 +118,7 @@ describe('ExternalLinkCache', () => {
 		['the default port', 'https://example.com:443/docs'],
 		['dot segments', 'https://example.com/a/../docs'],
 	])('shares one entry between URLs that differ only in %s, which make one request', async (_label, url) => {
-		await cache.set('https://example.com/docs', 200, 'OK');
+		await cache.set('https://example.com/docs', 200);
 
 		expect(await cache.get(url)).not.toBeNull();
 	});
@@ -129,7 +128,7 @@ describe('ExternalLinkCache', () => {
 		try {
 			const shortLivedCache = new ExternalLinkCache(tempDir, 0); // 0 hours TTL
 
-			await shortLivedCache.set(EXAMPLE_URL, 200, 'OK');
+			await shortLivedCache.set(EXAMPLE_URL, 200);
 
 			// Advance time by 1ms to ensure TTL=0 entry expires
 			vi.advanceTimersByTime(1);
@@ -142,39 +141,37 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should not expire fresh entries', async () => {
-		await cache.set(EXAMPLE_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
 
 		const result = await cache.get(EXAMPLE_URL);
 		expect(result).not.toBeNull();
 	});
 
 	it('should handle error status codes', async () => {
-		await cache.set(BROKEN_URL, 404, 'Not Found');
+		await cache.set(BROKEN_URL, 404);
 
 		const result = await cache.get(BROKEN_URL);
 		expect(result).toEqual({
 			statusCode: 404,
-			statusMessage: 'Not Found',
 			timestamp: expect.any(Number),
 		});
 	});
 
 	it('should overwrite existing entries', async () => {
-		await cache.set(EXAMPLE_URL, 200, 'OK');
-		await cache.set(EXAMPLE_URL, 404, 'Not Found');
+		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(EXAMPLE_URL, 404);
 
 		const result = await cache.get(EXAMPLE_URL);
 		expect(result).toEqual({
 			statusCode: 404,
-			statusMessage: 'Not Found',
 			timestamp: expect.any(Number),
 		});
 	});
 
 	it('should handle multiple links', async () => {
-		await cache.set(EXAMPLE_URL, 200, 'OK');
-		await cache.set(GITHUB_URL, 200, 'OK');
-		await cache.set(BROKEN_URL, 404, 'Not Found');
+		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(GITHUB_URL, 200);
+		await cache.set(BROKEN_URL, 404);
 
 		const result1 = await cache.get(EXAMPLE_URL);
 		const result2 = await cache.get(GITHUB_URL);
@@ -186,7 +183,7 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should persist cache to disk', async () => {
-		await cache.set(EXAMPLE_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
 
 		// Create new cache instance with same directory
 		const newCache = new ExternalLinkCache(tempDir, 24);
@@ -216,7 +213,7 @@ describe('ExternalLinkCache', () => {
 		});
 
 		it('writes no version field to disk', async () => {
-			await cache.set(EXAMPLE_URL, 200, 'OK');
+			await cache.set(EXAMPLE_URL, 200);
 
 			const cacheFile = safePath.join(tempDir, CACHE_FILE);
 			const written: unknown = JSON.parse(await fs.readFile(cacheFile, 'utf-8'));
@@ -226,29 +223,25 @@ describe('ExternalLinkCache', () => {
 			expect(entries[0]).not.toHaveProperty('version');
 		});
 
-		it('treats an entry carrying the old version field as a miss', async () => {
-			// The migration, such as it is: `.strict()` sees `version` as a key
-			// this build has no field for, so entries written by the removed
-			// code path cost exactly one refetch and then stop existing. Pre-1.0
-			// this repo does not keep a field alive for a reader that is gone.
+		it('reads an entry another version wrote with fields this one lacks, and drops them', async () => {
 			const url = 'https://versioned.example.com';
+			const timestamp = Date.now();
 			await writeRawCache(tempDir, {
-				[entryKey(url)]: {
-					statusCode: 200,
-					statusMessage: 'OK',
-					timestamp: Date.now(),
-					version: 1,
-				},
+				[entryKey(url)]: { statusCode: 200, statusMessage: 'OK', timestamp, version: 1 },
 			});
 
-			expect(await cache.get(url)).toBeNull();
+			expect(await cache.get(url)).toEqual({ statusCode: 200, timestamp });
+
+			await cache.set(EXAMPLE_URL, 200);
+			const written = JSON.parse(await fs.readFile(safePath.join(tempDir, CACHE_FILE), 'utf-8')) as Record<string, unknown>;
+			expect(written[entryKey(url)]).toEqual({ statusCode: 200, timestamp });
 		});
 	});
 
 	describe('what decides validity, now that no integer does', () => {
 		// The half the existing cases above do not cover. They prove the schema
-		// MOVES when the stored shape moves — a foreign type, a missing field, a
-		// stray `version` key are all misses. This block adds the other half of
+		// MOVES when the stored shape moves — a foreign type, a missing field
+		// are misses. This block adds the other half of
 		// the derivation contract: the decision must be keyed on the SHAPE and
 		// nothing else, so rewording a `.describe()` must not silently cool every
 		// adopter's cache. A hand-bumped integer had neither property — it moved
@@ -260,12 +253,11 @@ describe('ExternalLinkCache', () => {
 		// cache deliberately lives outside the version namespace, so nothing
 		// persists a digest and nothing should start.
 
-		/** The live schema's three fields, re-declared so a test can move one. */
-		const twin = (fields: z.ZodRawShape): z.ZodTypeAny => z.object(fields).strict();
+		/** The live schema's two fields, re-declared so a test can move one. */
+		const twin = (fields: z.ZodRawShape): z.ZodTypeAny => z.object(fields);
 
 		const LIVE_FIELDS = {
 			statusCode: z.number().int().nonnegative(),
-			statusMessage: z.string(),
 			timestamp: z.number().int().nonnegative(),
 		};
 
@@ -275,10 +267,8 @@ describe('ExternalLinkCache', () => {
 			const reworded = z
 				.object({
 					statusCode: z.number().int().nonnegative().describe('totally different words'),
-					statusMessage: z.string().describe('and here too'),
 					timestamp: z.number().int().nonnegative().describe('reworded as well'),
 				})
-				.strict()
 				.describe('a rewritten summary of the very same entry');
 
 			expect(schemaShapeSource(reworded)).toBe(schemaShapeSource(ExternalLinkCacheEntrySchema));
@@ -289,7 +279,7 @@ describe('ExternalLinkCache', () => {
 			['a field changes type', { ...LIVE_FIELDS, statusCode: z.string() }],
 			['a required field is added', { ...LIVE_FIELDS, redirectedTo: z.string() }],
 			['an optional field is added', { ...LIVE_FIELDS, redirectedTo: z.string().optional() }],
-			['a field is removed', { statusCode: LIVE_FIELDS.statusCode, timestamp: LIVE_FIELDS.timestamp }],
+			['a field is removed', { timestamp: LIVE_FIELDS.timestamp }],
 		])('moves when %s', (_label, fields) => {
 			const moved = twin(
 				Object.fromEntries(
@@ -302,25 +292,20 @@ describe('ExternalLinkCache', () => {
 
 		it('accepts and rejects by the shape, not by the prose', async () => {
 			// The observable above tied back to the behaviour it stands for: the
-			// entry a reworded build wrote is still a hit, and the entry a moved
-			// build wrote is a miss — with no integer consulted either way.
+			// entry a reworded build wrote is still a hit, and an entry whose field
+			// has another type is a miss — with no integer consulted either way.
 			// A fresh instance per read: `ExternalLinkCache` memoizes the parsed
 			// file on first load, so a second raw write is invisible to a reader
 			// that has already looked.
 			const url = 'https://shape-not-prose.example.com';
 
 			await writeRawCache(tempDir, {
-				[entryKey(url)]: { statusCode: 200, statusMessage: 'OK', timestamp: Date.now() },
+				[entryKey(url)]: { statusCode: 200, timestamp: Date.now() },
 			});
 			expect(await new ExternalLinkCache(tempDir, 24).get(url)).not.toBeNull();
 
 			await writeRawCache(tempDir, {
-				[entryKey(url)]: {
-					statusCode: 200,
-					statusMessage: 'OK',
-					timestamp: Date.now(),
-					redirectedTo: 'https://elsewhere.example.com',
-				},
+				[entryKey(url)]: { statusCode: 200, timestamp: 'today' },
 			});
 			expect(await new ExternalLinkCache(tempDir, 24).get(url)).toBeNull();
 		});
@@ -334,7 +319,7 @@ describe('ExternalLinkCache', () => {
 			// link would have been reported broken at full confidence.
 			const url = 'https://stringly.example.com';
 			await writeRawCache(tempDir, {
-				[entryKey(url)]: { statusCode: '200', statusMessage: 'OK', timestamp: Date.now() },
+				[entryKey(url)]: { statusCode: '200', timestamp: Date.now() },
 			});
 
 			expect(await cache.get(url)).toBeNull();
@@ -353,7 +338,7 @@ describe('ExternalLinkCache', () => {
 			// `NaN > ttlMs === false` and be reported live forever, with no
 			// lookup able to evict it.
 			await writeRawCache(tempDir, {
-				[entryKey('https://ageless.example.com')]: { statusCode: 200, statusMessage: 'OK' },
+				[entryKey('https://ageless.example.com')]: { statusCode: 200 },
 			});
 
 			expect(await cache.getStats()).toEqual({ total: 0, expired: 0 });
@@ -364,8 +349,8 @@ describe('ExternalLinkCache', () => {
 			// and — on a cache deliberately shared across VAT versions — turn one
 			// bad neighbour into a full internet refetch.
 			await writeRawCache(tempDir, {
-				[entryKey(EXAMPLE_URL)]: { statusCode: 200, statusMessage: 'OK', timestamp: Date.now() },
-				[entryKey(BROKEN_URL)]: { statusCode: 404, statusMessage: 'Not Found', timestamp: 'yesterday' },
+				[entryKey(EXAMPLE_URL)]: { statusCode: 200, timestamp: Date.now() },
+				[entryKey(BROKEN_URL)]: { statusCode: 404, timestamp: 'yesterday' },
 			});
 
 			expect(await cache.get(EXAMPLE_URL)).not.toBeNull();
@@ -390,7 +375,7 @@ describe('ExternalLinkCache', () => {
 		expect(result).toBeNull();
 
 		// Should be able to write after corruption
-		await cache.set(EXAMPLE_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
 		const newResult = await cache.get(EXAMPLE_URL);
 		expect(newResult).not.toBeNull();
 	});
@@ -410,7 +395,7 @@ describe('ExternalLinkCache', () => {
 			// Per #125 review: cache IO must degrade, not abort the whole run.
 			// Seed an entry, then revoke read permission on the cache file —
 			// the next get() call should return null rather than throw EACCES.
-			await cache.set(EXAMPLE_URL, 200, 'OK');
+			await cache.set(EXAMPLE_URL, 200);
 			const cacheFile = safePath.join(tempDir, CACHE_FILE);
 			await fs.chmod(cacheFile, MODE_NO_PERMS);
 			try {
@@ -433,7 +418,7 @@ describe('ExternalLinkCache', () => {
 			// the entry for the rest of this run, but the disk write is lost.
 			await fs.chmod(tempDir, MODE_RO_OWNER);
 			try {
-				await expect(cache.set(EXAMPLE_URL, 200, 'OK')).resolves.toBeUndefined();
+				await expect(cache.set(EXAMPLE_URL, 200)).resolves.toBeUndefined();
 			} finally {
 				await fs.chmod(tempDir, MODE_RW_OWNER);
 			}
@@ -458,7 +443,7 @@ describe('ExternalLinkCache', () => {
 		const bug = new TypeError('simulated defect inside writeFile');
 		const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(bug);
 		try {
-			await expect(cache.set(EXAMPLE_URL, 200, 'OK')).rejects.toBe(bug);
+			await expect(cache.set(EXAMPLE_URL, 200)).rejects.toBe(bug);
 		} finally {
 			writeFile.mockRestore();
 		}
@@ -476,9 +461,9 @@ describe('ExternalLinkCache', () => {
 		it('keeps a later result when an earlier write is slow', async () => {
 			const write = holdFirstWrite();
 			try {
-				const slow = cache.set(EXAMPLE_URL, 200, 'OK');
+				const slow = cache.set(EXAMPLE_URL, 200);
 				await write.begun;
-				const later = cache.set(GITHUB_URL, 200, 'OK');
+				const later = cache.set(GITHUB_URL, 200);
 				// Give a writer that does not wait its turn every chance to finish first.
 				for (let turn = 0; turn < 50; turn += 1) await fs.stat(tempDir);
 				write.release();
@@ -539,7 +524,7 @@ describe('ExternalLinkCache', () => {
 		it('combines results that arrive during a write into the next one', async () => {
 			const write = holdFirstWrite();
 			try {
-				const first = cache.set(EXAMPLE_URL, 200, 'OK');
+				const first = cache.set(EXAMPLE_URL, 200);
 				await write.begun;
 				const later = setAll(cache);
 				write.release();
@@ -556,16 +541,47 @@ describe('ExternalLinkCache', () => {
 			const other = new ExternalLinkCache(tempDir, 24);
 			await Promise.all([cache.getStats(), other.getStats()]);
 
-			await cache.set(EXAMPLE_URL, 200, 'OK');
-			await other.set(GITHUB_URL, 200, 'OK');
+			await cache.set(EXAMPLE_URL, 200);
+			await other.set(GITHUB_URL, 200);
 
 			await expectBothStored(tempDir);
+		});
+
+		it('stores again what another process overwrote', async () => {
+			const other = new ExternalLinkCache(tempDir, 24);
+			const write = holdFirstWrite();
+			try {
+				// The other one has read the file and not yet replaced it when this one stores.
+				const overwriting = other.set(GITHUB_URL, 200);
+				await write.begun;
+				await cache.set(EXAMPLE_URL, 200);
+				write.release();
+				await overwriting;
+			} finally {
+				write.restore();
+			}
+			expect(await countOnDisk(tempDir)).toBe(1);
+
+			await cache.set(BROKEN_URL, 404);
+
+			await expectBothStored(tempDir);
+			expect(await countOnDisk(tempDir)).toBe(3);
+		});
+
+		it('does not store again what it cleared', async () => {
+			await cache.set(EXAMPLE_URL, 200);
+			await cache.clear();
+			await cache.set(GITHUB_URL, 200);
+
+			const reader = new ExternalLinkCache(tempDir, 24);
+			expect(await reader.get(EXAMPLE_URL)).toBeNull();
+			expect(await reader.get(GITHUB_URL)).not.toBeNull();
 		});
 
 		it('clears a result whose write is still in flight', async () => {
 			const write = holdFirstWrite();
 			try {
-				const storing = cache.set(EXAMPLE_URL, 200, 'OK');
+				const storing = cache.set(EXAMPLE_URL, 200);
 				await write.begun;
 				const clearing = cache.clear();
 				write.release();
@@ -580,7 +596,7 @@ describe('ExternalLinkCache', () => {
 
 		it('clears what another instance stored since this one loaded', async () => {
 			await cache.getStats();
-			await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200, 'OK');
+			await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200);
 
 			await cache.clear();
 
@@ -594,8 +610,8 @@ describe('ExternalLinkCache', () => {
 		it('resolves, and a later write stores its result too', async () => {
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
 			try {
-				await cache.set(EXAMPLE_URL, 200, 'OK');
-				await cache.set(GITHUB_URL, 200, 'OK');
+				await cache.set(EXAMPLE_URL, 200);
+				await cache.set(GITHUB_URL, 200);
 			} finally {
 				writeFile.mockRestore();
 			}
@@ -607,9 +623,9 @@ describe('ExternalLinkCache', () => {
 			const bug = new TypeError('simulated defect inside writeFile');
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(bug);
 			try {
-				const failing = cache.set(EXAMPLE_URL, 200, 'OK');
+				const failing = cache.set(EXAMPLE_URL, 200);
 				await expect(failing).rejects.toBe(bug);
-				await cache.set(GITHUB_URL, 200, 'OK');
+				await cache.set(GITHUB_URL, 200);
 			} finally {
 				writeFile.mockRestore();
 			}
@@ -621,10 +637,10 @@ describe('ExternalLinkCache', () => {
 			vi.useFakeTimers({ toFake: ['Date'] });
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
 			try {
-				await cache.set(EXAMPLE_URL, 404, 'Not Found');
+				await cache.set(EXAMPLE_URL, 404);
 				vi.setSystemTime(Date.now() + 1000);
-				await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200, 'OK');
-				await cache.set(GITHUB_URL, 200, 'OK');
+				await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200);
+				await cache.set(GITHUB_URL, 200);
 
 				const stored = await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL);
 				expect(stored?.statusCode).toBe(200);
@@ -635,10 +651,10 @@ describe('ExternalLinkCache', () => {
 		});
 
 		it('leaves the file whole and no temporary file behind', async () => {
-			await cache.set(EXAMPLE_URL, 200, 'OK');
+			await cache.set(EXAMPLE_URL, 200);
 			const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(refusal());
 			try {
-				await cache.set(GITHUB_URL, 200, 'OK');
+				await cache.set(GITHUB_URL, 200);
 				expect(rename).toHaveBeenCalledTimes(1);
 			} finally {
 				rename.mockRestore();
@@ -649,11 +665,11 @@ describe('ExternalLinkCache', () => {
 		});
 
 		it('does not replace a file it could not read back', async () => {
-			await cache.set(EXAMPLE_URL, 200, 'OK');
+			await cache.set(EXAMPLE_URL, 200);
 			const refused = Object.assign(new Error('refused'), { code: 'EACCES', syscall: 'open' });
 			const readFile = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(refused);
 			try {
-				await cache.set(GITHUB_URL, 200, 'OK');
+				await cache.set(GITHUB_URL, 200);
 				expect(readFile).toHaveBeenCalledTimes(1);
 			} finally {
 				readFile.mockRestore();
@@ -666,7 +682,7 @@ describe('ExternalLinkCache', () => {
 	it('drops an expired entry without a write, and the next write leaves it out', async () => {
 		const hour = 60 * 60 * 1000;
 		await writeRawCache(tempDir, {
-			[entryKey(BROKEN_URL)]: { statusCode: 404, statusMessage: 'Not Found', timestamp: Date.now() - 25 * hour },
+			[entryKey(BROKEN_URL)]: { statusCode: 404, timestamp: Date.now() - 25 * hour },
 		});
 		const writeFile = vi.spyOn(fs, 'writeFile');
 		try {
@@ -677,13 +693,13 @@ describe('ExternalLinkCache', () => {
 			writeFile.mockRestore();
 		}
 
-		await cache.set(EXAMPLE_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
 		expect(await new ExternalLinkCache(tempDir, 24).getStats()).toEqual({ total: 1, expired: 0 });
 	});
 
 	it('leaves the entries a zero-lifetime run may not read, and stores its own results', async () => {
 		const hour = 60 * 60 * 1000;
-		const fresh = { statusCode: 200, statusMessage: 'OK', timestamp: Date.now() - hour };
+		const fresh = { statusCode: 200, timestamp: Date.now() - hour };
 		const old = { ...fresh, timestamp: Date.now() - 25 * hour };
 		await writeRawCache(tempDir, {
 			[entryKey(EXAMPLE_URL)]: fresh,
@@ -694,20 +710,31 @@ describe('ExternalLinkCache', () => {
 
 		expect(await uncached.get(EXAMPLE_URL)).toBeNull();
 		expect(await uncached.get(GITHUB_URL)).toBeNull();
-		await uncached.set(EXAMPLE_URL, 404, 'Not Found');
+		await uncached.set(EXAMPLE_URL, 404);
 
 		expect(await cache.get(GITHUB_URL)).toEqual(fresh);
 		expect((await cache.get(EXAMPLE_URL))?.statusCode).toBe(404);
 		expect(await cache.getStats()).toEqual({ total: 2, expired: 0 });
 	});
 
+	it('does not read an entry dated in the future, and counts it as expired', async () => {
+		const checked = { statusCode: 404, timestamp: Date.now() + 1e9 };
+		await writeRawCache(tempDir, { [entryKey(EXAMPLE_URL)]: checked });
+
+		expect(await cache.getStats()).toEqual({ total: 1, expired: 1 });
+		expect(await cache.get(EXAMPLE_URL)).toBeNull();
+
+		await cache.set(GITHUB_URL, 200);
+		expect(await countOnDisk(tempDir)).toBe(1);
+	});
+
 	it('replaces a stored entry dated in the future', async () => {
 		// Newest wins, but a wrong clock must not pin a verdict no later check can replace.
 		await writeRawCache(tempDir, {
-			[entryKey(EXAMPLE_URL)]: { statusCode: 404, statusMessage: 'Not Found', timestamp: Date.now() + 1e9 },
+			[entryKey(EXAMPLE_URL)]: { statusCode: 404, timestamp: Date.now() + 1e9 },
 		});
 
-		await cache.set(EXAMPLE_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
 
 		const stored = await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL);
 		expect(stored?.statusCode).toBe(200);
@@ -715,8 +742,8 @@ describe('ExternalLinkCache', () => {
 
 	it('should clear all cache entries', async () => {
 		// Add some entries
-		await cache.set(EXAMPLE_URL, 200, 'OK');
-		await cache.set(GITHUB_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(GITHUB_URL, 200);
 
 		// Clear cache
 		await cache.clear();
@@ -733,8 +760,8 @@ describe('ExternalLinkCache', () => {
 		expect(stats.expired).toBe(0);
 
 		// Add fresh entries
-		await cache.set(EXAMPLE_URL, 200, 'OK');
-		await cache.set(GITHUB_URL, 200, 'OK');
+		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(GITHUB_URL, 200);
 
 		stats = await cache.getStats();
 		expect(stats.total).toBe(2);
@@ -744,7 +771,7 @@ describe('ExternalLinkCache', () => {
 		vi.useFakeTimers();
 		try {
 			const shortCache = new ExternalLinkCache(tempDir, 0);
-			await shortCache.set(BROKEN_URL, 404, 'Not Found');
+			await shortCache.set(BROKEN_URL, 404);
 
 			// Advance time by 1ms to ensure TTL=0 entry expires
 			vi.advanceTimersByTime(1);
@@ -763,7 +790,7 @@ describe('ExternalLinkCache', () => {
 		const newCache = new ExternalLinkCache(newDir, 24);
 
 		// Should create directory and work normally
-		await newCache.set(EXAMPLE_URL, 200, 'OK');
+		await newCache.set(EXAMPLE_URL, 200);
 		const result = await newCache.get(EXAMPLE_URL);
 
 		expect(result).not.toBeNull();

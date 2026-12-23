@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ioTimer } from '../../src/io/place/io-timing.js';
 import { fetch, NetError, type NetErrorCode, type NetRequest } from '../../src/net.js';
 import { readIoIntent, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
-import { CHECK, LocalServers, READ, stubProxyEnv } from '../helpers/net-servers.js';
+import { CHECK, type Listening, LocalServers, READ, stubProxyEnv } from '../helpers/net-servers.js';
 
 const HEADER = 'MARKheader';
 const LOGIN = 'MARKlogin';
@@ -31,12 +31,15 @@ interface Attempt {
   readonly url: string;
   readonly request?: Partial<NetRequest>;
   readonly proxy?: string;
+  /** The server a connection must have reached for the failure to be the one meant. */
+  readonly reaches?: Listening;
 }
 
 /** `scheme://at` with every secret a URL can hold. */
 const secretUrl = (at: string, scheme = 'http'): string => `${scheme}://${LOGIN}:${LOGIN}@${at}/${QUERY}?key=${QUERY}#${QUERY}`;
 const secretProxy = (at: string, scheme = 'http'): string => `${scheme}://${PROXY}:${PROXY}@${at}`;
-const TARGET = secretUrl('target.invalid', 'https');
+/** An address, so nothing looks a name up on the way to the proxy. */
+const TARGET = secretUrl('127.0.0.1:1', 'https');
 
 const WAYS_TO_FAIL: Readonly<Record<string, { readonly code: NetErrorCode; readonly attempt: () => Promise<Attempt> }>> = {
   'a URL that does not parse': { code: 'NET_BAD_URL', attempt: async () => ({ url: secretUrl('[bad') }) },
@@ -108,10 +111,10 @@ const WAYS_TO_FAIL: Readonly<Record<string, { readonly code: NetErrorCode; reado
   'a proxy that hangs up': { code: 'NET_PROXY', attempt: async () => ({ url: TARGET, proxy: secretProxy((await servers.raw((socket) => socket.destroy())).at) }) },
   'a SOCKS proxy that refuses the login': {
     code: 'NET_PROXY',
-    attempt: async () => ({
-      url: TARGET,
-      proxy: secretProxy((await servers.raw((socket) => socket.once('data', () => socket.write(Buffer.from([5, 0xff]))))).at, 'socks5'),
-    }),
+    attempt: async () => {
+      const reaches = await servers.raw((socket) => socket.once('data', () => socket.write(Buffer.from([5, 0xff]))));
+      return { url: TARGET, proxy: secretProxy(reaches.at, 'socks5'), reaches };
+    },
   },
   'a PAC file that cannot be fetched': {
     code: 'NET_PROXY',
@@ -133,12 +136,13 @@ afterEach(async () => {
 describe('a request that fails', () => {
   it.each(Object.keys(WAYS_TO_FAIL))('by %s shows no secret', async (way) => {
     const { code, attempt } = WAYS_TO_FAIL[way] as (typeof WAYS_TO_FAIL)[string];
-    const { url, request, proxy } = await attempt();
+    const { url, request, proxy, reaches } = await attempt();
     stubProxyEnv(proxy === undefined ? {} : { ALL_PROXY: proxy });
     // A purpose that is noted as one not expected to reach the network: the note is searched too.
     const failure: unknown = await fetch('vatState', url, { ...CHECK, headers: { Authorization: HEADER }, ...request }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(NetError);
     expect(failure).toMatchObject({ code });
+    if (reaches !== undefined) expect(reaches.connections()).toBe(1);
     expect((failure as NetError).cause).toBeUndefined();
     const shown = inspect([failure, readWorkCounters(), readIoIntent(), ioTimer.read()], { depth: Infinity, showHidden: true, maxStringLength: Infinity, maxArrayLength: Infinity });
     expect(SECRETS.filter((secret) => shown.includes(secret) || String((failure as NetError).stack).includes(secret))).toEqual([]);

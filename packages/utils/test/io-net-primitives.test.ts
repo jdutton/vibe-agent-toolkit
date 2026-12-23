@@ -142,7 +142,7 @@ describe('each bound', () => {
       message.emit('data', new Uint8Array(1));
       await vi.advanceTimersByTimeAsync(250);
     }
-    await expect(answer).rejects.toThrow('no body within 1000 ms from a.test:80');
+    await expect(answer).rejects.toThrow('the whole body did not come within 1000 ms from a.test:80');
   });
 
   it('on the size is the last byte allowed', async () => {
@@ -205,7 +205,7 @@ describe('a failure', () => {
     vi.spyOn(nodeHttp, 'request').mockImplementation(() => {
       throw Object.assign(new TypeError('secret'), { code: 'ERR_INVALID_CHAR' });
     });
-    await expect(start()).rejects.toThrow('request to a.test:80 not sent (ERR_INVALID_CHAR)');
+    await expect(start()).rejects.toThrow('request to a.test:80 not sent: a header could not be sent (ERR_INVALID_CHAR)');
   });
 
   it('by abort while waiting for the answer closes the request', async () => {

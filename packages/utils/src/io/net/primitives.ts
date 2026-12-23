@@ -7,8 +7,14 @@
  * so nothing here keeps a process alive. An unwanted body is not read: its connection is closed once
  * the headers are in.
  *
+ * The URL that was checked is the only authority on where a request goes. The proxy library parses the
+ * request's path again, against the `Host` header, in three places, and a path such as `//other.test/x`
+ * is another host to it. So it is given the whole URL as the path, which reads the same against
+ * anything; the path a server is asked for is put in once the route is known, just before sending.
+ *
  * `node:http` and `node:https` are looked up at call time on their default objects, so a test's
- * double is seen. TLS checks are Node's own and no caller can turn them off.
+ * double is seen. TLS checks are Node's own: VAT has no setting that turns them off, and Node's
+ * `NODE_TLS_REJECT_UNAUTHORIZED` still applies.
  */
 
 import type { ClientRequest, IncomingMessage } from 'node:http';
@@ -32,6 +38,7 @@ import {
   headersOf,
   type Hop,
   hostClassOf,
+  misread,
   NetError,
   type NextHop,
   nextHop,
@@ -75,8 +82,9 @@ export interface NetRequest {
 /** The last answer: any status, a 404 or a 500 included. */
 export interface NetResponse extends Answer {
   /**
-   * Whether it came from a proxy that answers in the target's place, as one does for plain http. Then
-   * a refusal may be the proxy's own, and nothing here can tell.
+   * Whether it came from a proxy that answers in the target's place, as one does for plain http,
+   * whether the environment or a PAC file named it. Then a refusal may be the proxy's own, and nothing
+   * here can tell.
    */
   readonly forwarded: boolean;
   /**
@@ -118,13 +126,17 @@ class Exchange {
   readonly #request: NetRequest;
   /** Closes every connection opened for this request, one a proxy agent has not handed over yet included. */
   readonly #connections = new AbortController();
-  /** Rejects with the first failure; a later one is what closing causes. */
-  readonly #failed = Promise.withResolvers<never>();
+  /** Settled by whichever comes first, the answer or a failure: what follows is only what closing causes. */
+  readonly #ended = Promise.withResolvers<Exchanged>();
   readonly #waiting = new Deadline();
   readonly #wholeBody = new Deadline();
   #proxy: ProxyRoute | null = null;
-  /** Whether the proxy has connected this request to its target. */
-  #tunnelled = false;
+  /** Whether the connection is made to a proxy that asks the target itself, rather than through one. */
+  #forwarding = false;
+  /** Whether there is a connection to send the request on, a proxy's tunnel included. */
+  #routed = false;
+  /** Why the target could not be reached, when the last thing a PAC file said to try was to go there directly. */
+  #direct: { readonly error: unknown } | null = null;
   #connected = false;
 
   constructor(hop: Hop, request: NetRequest) {
@@ -133,17 +145,14 @@ class Exchange {
   }
 
   async run(library: typeof ProxyLibrary): Promise<Exchanged> {
-    // It may reject after the race that watches it has settled.
-    this.#failed.promise.catch(() => undefined);
     const { signal } = this.#request;
-    const cancel = (): void => this.#failed.reject(aborted());
+    const cancel = (): void => this.#ended.reject(aborted());
     signal?.addEventListener('abort', cancel, { once: true });
     const agent = this.#agent(library);
     let sent: ClientRequest | undefined;
     try {
       sent = this.#send(agent);
-      const message = await this.#orFailed(this.#answerTo(sent));
-      return await this.#settle(message);
+      return await this.#ended.promise;
     } finally {
       signal?.removeEventListener('abort', cancel);
       this.#waiting.clear();
@@ -154,20 +163,15 @@ class Exchange {
     }
   }
 
-  /** `work`, or the first failure met while it runs. */
-  async #orFailed<T>(work: Promise<T>): Promise<T> {
-    return await Promise.race([this.#failed.promise, work]);
-  }
-
   #reached(): Reached {
-    const atProxy = this.#proxy !== null && (this.#proxy.forwards || !this.#tunnelled);
+    const atProxy = this.#direct === null && (this.#forwarding || !this.#routed);
     return { target: this.#hop.url, proxy: atProxy ? this.#proxy : null, connected: this.#connected };
   }
 
-  readonly #fail = (error: unknown): void => this.#failed.reject(connectionFailure(error, this.#reached()));
+  readonly #fail = (error: unknown): void => this.#ended.reject(connectionFailure(this.#direct === null ? error : this.#direct.error, this.#reached()));
 
   #allow(timer: Deadline, waitedFor: Parameters<typeof timedOut>[0], ms: number): void {
-    timer.set(ms, () => this.#failed.reject(timedOut(waitedFor, ms, this.#reached())));
+    timer.set(ms, () => this.#ended.reject(timedOut(waitedFor, ms, this.#reached())));
   }
 
   /** The agent that picks a proxy from the environment, or none, as the library does, and says which it picked. */
@@ -178,10 +182,11 @@ class Exchange {
     // Said, not left to the library, which otherwise reads it off a stack trace.
     agent.protocol = url.protocol;
     const settingFor = agent.getProxyForUrl;
-    agent.getProxyForUrl = async (_url, request) => {
+    agent.getProxyForUrl = async (read, request) => {
+      if (read !== url.href) throw misread(url);
       const setting = await settingFor(url.href, request);
       if (setting === '') return setting;
-      this.#proxy = proxyRouteOf(setting, url, Object.keys(library.proxies));
+      this.#proxy = proxyRouteOf(setting, Object.keys(library.proxies));
       if (this.#proxy.needsTimeout) agent.connectOpts = { ...options, timeout: this.#request.connectTimeoutMs };
       return setting;
     };
@@ -201,38 +206,50 @@ class Exchange {
         host,
         port: url.port === '' ? defaultPort : Number(url.port),
         defaultPort,
-        path: `${url.pathname}${url.search}`,
+        // For the proxy library to read; {@link Exchange.#dispatch} puts in what the server is asked.
+        path: url.href,
         headers: headersOf(this.#hop, this.#request.userAgent, this.#request.body !== 'discard'),
         agent,
         // Node's own check, told the host: through a tunnel to an address it is otherwise given the proxy's.
         checkServerIdentity: (_name: string, certificate: nodeTls.PeerCertificate) => nodeTls.checkServerIdentity(host, certificate),
       });
+      this.#allow(this.#waiting, 'connection', this.#request.connectTimeoutMs);
       sent.on('error', this.#fail);
       this.#watchProxy(sent);
-      sent.once('socket', (socket) => this.#watchConnection(socket, secure));
+      sent.once('socket', (socket) => {
+        this.#watchConnection(socket, secure);
+        this.#dispatch(sent);
+      });
+      sent.once('response', (message) => this.#take(message));
       return sent;
     } catch (error: unknown) {
       throw notSent(error, url);
     }
   }
 
-  async #answerTo(sent: ClientRequest): Promise<IncomingMessage> {
-    this.#allow(this.#waiting, 'connection', this.#request.connectTimeoutMs);
-    const { promise, resolve } = Promise.withResolvers<IncomingMessage>();
-    sent.once('response', resolve);
+  /** Send the request, now that its route is known: a proxy that forwards is asked for the whole URL, any other server for its path. */
+  #dispatch(sent: ClientRequest): void {
+    const { href, origin } = this.#hop.url;
+    if (!this.#forwarding) sent.path = href.slice(origin.length);
+    else if (sent.path !== href) {
+      this.#ended.reject(misread(this.#hop.url));
+      return;
+    }
     sent.end();
-    return await promise;
   }
 
   /** Follow what the proxy library says on the request. Its events carry the proxy's URL, password included: nothing of it is kept. */
   #watchProxy(sent: ClientRequest): void {
     sent.on('proxyConnect', ({ statusCode }: { readonly statusCode?: number }) => {
       // Only a tunnel's answer has a status. The library would replay a refused one as the target's.
-      if (this.#proxy !== null && statusCode !== undefined && statusCode !== 200) this.#failed.reject(proxyRefused(this.#proxy, statusCode));
+      if (statusCode === undefined) this.#forwarding = true;
+      else if (this.#proxy !== null && statusCode !== 200) this.#ended.reject(proxyRefused(this.#proxy, statusCode));
     });
-    sent.on('proxy', ({ socket }: { readonly socket?: Socket }) => {
+    sent.on('proxy', ({ proxy, socket, error }: { readonly proxy: string; readonly socket?: Socket; readonly error?: unknown }) => {
+      // Without a connection, it is one of a PAC file's answers that failed, and the next is tried.
+      this.#direct = socket === undefined && proxy === 'DIRECT' ? { error } : null;
       if (socket === undefined) return;
-      this.#tunnelled = true;
+      this.#routed = true;
       // The library leaves this one with no error listener, and closing it raises one.
       socket.on('error', this.#fail);
       // The bound on opening the tunnel is not one on what then goes through it.
@@ -252,18 +269,31 @@ class Exchange {
     else connected();
   }
 
-  /** Decide what the answer asks for, and read its body when it is the last one and wanted. */
-  async #settle(message: IncomingMessage): Promise<Exchanged> {
+  /** Take an answer, in the same step as its headers: a body nobody reads can be malformed, and must not be heard first. */
+  #take(message: IncomingMessage): void {
     this.#waiting.clear();
     message.on('error', this.#fail);
+    try {
+      this.#settle(message);
+    } catch (error: unknown) {
+      this.#ended.reject(error);
+    }
+  }
+
+  /** Decide what the answer asks for, and read its body when it is the last one and wanted. */
+  #settle(message: IncomingMessage): void {
     const answer: Answer = { status: message.statusCode ?? 0, headers: plainHeaders(message) };
-    // A 407 to plain http can only be the proxy's own.
-    if (this.#proxy !== null && answer.status === 407 && this.#hop.url.protocol === 'http:') throw proxyRefused(this.#proxy, answer.status);
+    // A 407 from a proxy that forwards can only be its own.
+    if (this.#proxy !== null && this.#forwarding && answer.status === 407) throw proxyRefused(this.#proxy, answer.status);
     const next = nextHop(this.#hop, answer, this.#request, Date.now());
-    if (next !== null) return { next };
+    if (next !== null) {
+      this.#ended.resolve({ next });
+      return;
+    }
+    const end = (body: Uint8Array | null): void => this.#ended.resolve({ next, response: { ...answer, forwarded: this.#forwarding, body } });
     const bounds = this.#boundsFor(answer);
-    const body = bounds === null ? null : await this.#orFailed(this.#read(message, bounds));
-    return { next, response: { ...answer, forwarded: this.#proxy?.forwards ?? false, body } };
+    if (bounds === null) end(null);
+    else this.#read(message, bounds, end);
   }
 
   /** The bounds to read `answer`'s body under; `null` leaves it unread. An encoded one is never handed over as if it were plain. */
@@ -277,28 +307,26 @@ class Exchange {
     return null;
   }
 
-  async #read(message: IncomingMessage, { maxBytes, idleMs, totalMs }: BodyBounds): Promise<Uint8Array> {
+  #read(message: IncomingMessage, { maxBytes, idleMs, totalMs }: BodyBounds, end: (body: Uint8Array) => void): void {
     const tooLarge = (): NetError => new NetError('NET_TOO_LARGE', `the body from ${endpointOf(this.#hop.url)} is larger than ${maxBytes} bytes`);
     // An answer to HEAD declares the length of the body it leaves out.
     if (this.#request.method === 'GET' && Number(message.headers['content-length']) > maxBytes) throw tooLarge();
-    const { promise, resolve } = Promise.withResolvers<Uint8Array>();
     const chunks: Uint8Array[] = [];
     let size = 0;
-    this.#allow(this.#wholeBody, 'body', totalMs);
+    this.#allow(this.#wholeBody, 'whole body', totalMs);
     this.#allow(this.#waiting, 'body', idleMs);
     message.on('data', (chunk: Uint8Array) => {
       countIo('io.net.bytes', chunk.byteLength);
       size += chunk.byteLength;
       if (size > maxBytes) {
         message.pause();
-        this.#failed.reject(tooLarge());
+        this.#ended.reject(tooLarge());
         return;
       }
       chunks.push(chunk);
       this.#allow(this.#waiting, 'body', idleMs);
     });
-    message.once('end', () => resolve(new Uint8Array(Buffer.concat(chunks, size))));
-    return await promise;
+    message.once('end', () => end(new Uint8Array(Buffer.concat(chunks, size))));
   }
 }
 

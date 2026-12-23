@@ -21,6 +21,8 @@ const WITH_TOKEN: NetRequest = { ...CHECK, headers: { Authorization: TOKEN, 'X-K
 const BASIC = `Basic ${Buffer.from('bob:pw').toString('base64')}`;
 /** A bound that is meant to run out. */
 const SOON_MS = 20;
+/** One that is meant to run out, but only after a proxy here was reached. */
+const REACHED_MS = 300;
 
 const servers = new LocalServers();
 
@@ -77,6 +79,23 @@ describe('an answer', () => {
     expect(await check(server.origin)).toMatchObject({ status: 200, body: null });
     await server.allClosed();
     expect(readWorkCounters()['io.net.bytes']).toBe(0);
+  });
+
+  it.each([
+    ['a chunk that is not one', 'Transfer-Encoding: chunked\r\n\r\nZZZ\r\nbad'],
+    ['bytes past the length it declares', 'Content-Length: 1\r\n\r\nxHTTP/9 more'],
+  ])('to a link check is settled by its headers, though %s comes with them', async (_what, rest) => {
+    const server = await servers.raw((socket) => socket.once('data', () => socket.write(`HTTP/1.1 200 OK\r\nX-Kind: here\r\n${rest}`)));
+    expect(await check(server.origin)).toMatchObject({ status: 200, headers: { 'x-kind': 'here' }, body: null });
+    await server.allClosed();
+  });
+
+  it('that is a redirect is followed, though its body is malformed', async () => {
+    const target = await servers.http(ok);
+    const server = await servers.raw((socket) => {
+      socket.once('data', () => socket.write(`HTTP/1.1 302 Found\r\nLocation: ${target.origin}/\r\nTransfer-Encoding: chunked\r\n\r\nZZZ\r\nbad`));
+    });
+    expect((await check(server.origin)).status).toBe(200);
   });
 
   it('to HEAD has an empty body, whatever length it declares', async () => {
@@ -206,7 +225,10 @@ describe('a body that is read', () => {
       response.once('close', () => clearInterval(dripping));
     });
     const body = { maxBytes: 1_000_000, idleMs: 600_000, totalMs: SOON_MS };
-    await expect(check(server.origin, { ...READ, body })).rejects.toMatchObject({ code: 'NET_TIMEOUT' });
+    await expect(check(server.origin, { ...READ, body })).rejects.toMatchObject({
+      code: 'NET_TIMEOUT',
+      message: `the whole body did not come within ${SOON_MS} ms from ${server.at}`,
+    });
     await server.allClosed();
   });
 
@@ -272,7 +294,7 @@ describe('a request Node refuses to send', () => {
     const server = await servers.http(ok);
     await expect(check(server.origin, { ...CHECK, headers: { Authorization: 'Bearer a\nb' } })).rejects.toMatchObject({
       code: 'NET_FAILED',
-      message: `request to ${server.at} not sent (ERR_INVALID_CHAR)`,
+      message: `request to ${server.at} not sent: a header could not be sent (ERR_INVALID_CHAR)`,
     });
     expect(server.connections()).toBe(0);
   });
@@ -326,8 +348,9 @@ describe('an abort', () => {
 });
 
 describe('a proxy', () => {
-  const TARGET = 'https://target.invalid/';
-  const PLAIN_TARGET = over('http', 'target.invalid/');
+  /** Addresses, so nothing looks a name up on the way to the proxy. Nothing listens there. */
+  const TARGET = 'https://127.0.0.1:1/';
+  const PLAIN_TARGET = over('http', '127.0.0.1:1/');
 
   it('is used where the environment says, and not for a host it exempts', async () => {
     const proxy = await servers.http(ok);
@@ -408,10 +431,29 @@ describe('a proxy', () => {
     }
   });
 
+  it.each(['garbage\r\n\r\n', '220 mail ready\r\n\r\n', 'HTTP/1.1 7 No\r\n\r\n'])('that answers the tunnel with %j is said not to speak HTTP', async (said) => {
+    const proxy = await servers.raw((socket) => socket.once('data', () => socket.write(said)));
+    stubProxyEnv({ HTTPS_PROXY: proxy.origin });
+    await expect(check(TARGET)).rejects.toMatchObject({ code: 'NET_PROXY', message: `proxy failed: ${proxy.at} did not answer with HTTP` });
+    await proxy.allClosed();
+  });
+
+  it.each(['socks5', 'socks4'])('of scheme %s is not blamed for a target whose name does not resolve here', async (scheme) => {
+    const proxy = await servers.silent();
+    vi.spyOn(nodeDns, 'lookup').mockImplementation(((name: string, _options: unknown, done: (error: Error) => void) => {
+      done(Object.assign(new Error(name), { code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname: name }));
+    }) as never);
+    stubProxyEnv({ ALL_PROXY: `${scheme}://${proxy.at}` });
+    await expect(check('https://target.invalid/')).rejects.toMatchObject({ code: 'NET_FAILED', message: 'getaddrinfo ENOTFOUND target.invalid:443' });
+    stubProxyEnv({ ALL_PROXY: `${scheme}://proxy.invalid` });
+    await expect(check(TARGET)).rejects.toMatchObject({ code: 'NET_PROXY' });
+  });
+
   it.each(['http', 'socks5'])('of scheme %s that accepts and says nothing fails as a proxy in time, and is let go', async (scheme) => {
     const proxy = await servers.silent();
     stubProxyEnv({ ALL_PROXY: `${scheme}://${proxy.at}` });
-    await expect(check(TARGET, { ...CHECK, connectTimeoutMs: SOON_MS })).rejects.toMatchObject({ code: 'NET_PROXY' });
+    await expect(check(TARGET, { ...CHECK, connectTimeoutMs: REACHED_MS })).rejects.toMatchObject({ code: 'NET_PROXY' });
+    expect(proxy.connections()).toBe(1);
     await proxy.allClosed();
   });
 
@@ -479,6 +521,6 @@ describe('counting and timing', () => {
     const server = await servers.http(ok);
     await fetch('vatState', server.origin, CHECK);
     expect(readWorkCounters()['io.place.purposeMismatch']).toBe(1);
-    expect(readIoIntent()).toMatchObject({ 'outside.fetch': { purposeMismatch: { count: 1, paths: ['network'] } } });
+    expect(readIoIntent()).toMatchObject({ 'net.fetch': { purposeMismatch: { count: 1, paths: ['network'] } } });
   });
 });

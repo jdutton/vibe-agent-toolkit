@@ -1,5 +1,5 @@
 /**
- * One link check, reduced to what it did: its answer, its failure, the long waits it asked for and
+ * One link check, reduced to what it did: its answer, its failure, the waits before its retries and
  * whether it stored the answer. Shared by the suite and by the child process it starts for a check
  * that can end the process it runs in.
  */
@@ -18,25 +18,21 @@ export type ProbeOutcome =
   | { readonly outcome: 'rejected' | 'crashed'; readonly message: string; readonly waitsMs: number[] }
   | { readonly outcome: 'never settled'; readonly waitsMs: number[] };
 
-/**
- * A timer this long is a wait before a retry, never a request limit: the longest limit a check sets
- * is the 15 s it gives a server to answer.
- */
-const RETRY_WAIT_FLOOR_MS = 30_000;
+/** How long a check gives a connection to open, on markdown-link-check and now. */
+const CONNECT_LIMIT_MS = 10_000;
 
 /**
  * Until `restore`, record every wait before a retry and end it at once, so a check that would sleep
- * for minutes shows how long it asked for instead.
+ * for minutes shows how long it asked for instead. A check starts three kinds of timer, and the two
+ * that are not such a wait are known by their length: the limits on connecting and on answering.
  */
-export function recordRetryWaits(): { readonly waitsMs: number[]; readonly restore: () => void } {
+export function recordRetryWaits({ timeoutMs }: Pick<ProbeRequest, 'timeoutMs'>): { readonly waitsMs: number[]; readonly restore: () => void } {
   const waitsMs: number[] = [];
   const original = globalThis.setTimeout;
   const recording = (callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]): NodeJS.Timeout => {
-    if (delay !== undefined && delay >= RETRY_WAIT_FLOOR_MS) {
-      waitsMs.push(delay);
-      return original(callback, 0, ...args);
-    }
-    return original(callback, delay, ...args);
+    if (delay === CONNECT_LIMIT_MS || delay === timeoutMs) return original(callback, delay, ...args);
+    waitsMs.push(delay ?? 0);
+    return original(callback, 0, ...args);
   };
   globalThis.setTimeout = Object.assign(recording, original);
   return {

@@ -124,12 +124,15 @@ function bare(url: URL): URL {
  *
  * @param url - As the caller wrote it
  * @param headers - The caller's; an `Authorization` among them is used instead of a login in the URL
- * @throws NetError `NET_BAD_URL`
+ * @throws NetError `NET_BAD_URL`, or `NET_FAILED` for a `Host` among the headers
  */
 export function firstHop(url: string, headers: Readonly<Record<string, string>>): Hop {
   const written = URL.parse(url);
-  if (written === null || !isHttp(written)) throw new NetError('NET_BAD_URL', 'not an http or https URL');
+  if (written === null) throw new NetError('NET_BAD_URL', 'not a valid URL');
+  if (!isHttp(written)) throw new NetError('NET_BAD_URL', 'not an http or https URL');
   const own = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+  // Node takes the name TLS asks for from it, and a proxy may take the target: only the URL says where a request goes.
+  if (Object.hasOwn(own, 'host')) throw new NetError('NET_FAILED', `request to ${endpointOf(written)} not sent: a Host header cannot be set`);
   return {
     url: bare(written),
     headers: own,
@@ -243,8 +246,8 @@ export function encodedBody(headers: Answer['headers'], url: URL): NetError | nu
 export interface ProxyRoute {
   /** What a failure calls it. */
   readonly name: string;
-  /** Whether it answers for the target itself (plain http), rather than opening a tunnel to it. */
-  readonly forwards: boolean;
+  /** Whether the target's name is looked up on this machine before the proxy is reached (`socks4`, `socks5`). */
+  readonly looksUpTarget: boolean;
   /** Whether its agent opens connections no abort signal reaches (SOCKS, and a PAC file naming one). */
   readonly needsTimeout: boolean;
 }
@@ -255,29 +258,29 @@ const UNNAMED_PROXY = 'the configured proxy';
 /**
  * The route a proxy setting names. An unencoded `/`, `?` or `#` in the password moves the end of the
  * host, so the text before it (the user, and digits of the password) reads as host and port: only a
- * setting with nothing after its port has its host named.
+ * setting with nothing after its port has its host named. A PAC setting's host serves the file and is
+ * not the proxy.
  *
  * @param setting - The proxy setting, not empty
- * @param target - What is asked for through it
  * @param schemes - The schemes the proxy library supports
  * @throws NetError `NET_PROXY`, quoting nothing of the setting
  */
-export function proxyRouteOf(setting: string, target: URL, schemes: readonly string[]): ProxyRoute {
+export function proxyRouteOf(setting: string, schemes: readonly string[]): ProxyRoute {
   const proxy = URL.parse(setting);
   if (proxy === null) throw new NetError('NET_PROXY', 'proxy failed: the proxy setting is not a URL');
   const scheme = proxy.protocol.slice(0, -1);
   if (!schemes.includes(scheme)) throw new NetError('NET_PROXY', "proxy failed: the proxy setting's scheme is not supported");
-  const forwardable = isHttp(proxy);
-  const ends = ['', '/'].includes(proxy.pathname) && proxy.search === '' && proxy.hash === '' && !setting.includes('#') && !setting.includes('?');
+  const ends = !scheme.startsWith('pac+') && ['', '/'].includes(proxy.pathname) && proxy.search === '' && proxy.hash === '' && !setting.includes('#') && !setting.includes('?');
   return {
     name: ends && proxy.hostname !== '' ? endpointOf(proxy) : UNNAMED_PROXY,
-    forwards: forwardable && target.protocol === 'http:',
-    needsTimeout: !forwardable,
+    looksUpTarget: scheme === 'socks4' || scheme === 'socks5',
+    needsTimeout: !isHttp(proxy),
   };
 }
 
-/** The refusal of a proxy that answered `status` for itself. */
+/** The refusal of a proxy that answered `status` for itself; what is no status came from a server that does not speak HTTP. */
 export function proxyRefused(proxy: ProxyRoute, status: number): NetError {
+  if (!(status >= 100 && status <= 999)) return new NetError('NET_PROXY', `proxy failed: ${proxy.name} did not answer with HTTP`);
   return new NetError('NET_PROXY', `proxy failed: ${proxy.name} refused with status ${status}`);
 }
 
@@ -291,7 +294,8 @@ export interface Reached {
 }
 
 /** The failure of a wait that ran out. */
-export function timedOut(waitedFor: 'connection' | 'answer' | 'body', ms: number, { target, proxy }: Reached): NetError {
+export function timedOut(waitedFor: 'connection' | 'answer' | 'body' | 'whole body', ms: number, { target, proxy }: Reached): NetError {
+  if (waitedFor === 'whole body') return new NetError('NET_TIMEOUT', `the whole body did not come within ${ms} ms from ${endpointOf(target)}`);
   const wait = `no ${waitedFor} within ${ms} ms`;
   // A proxy that connected and then went quiet is waiting for the target.
   if (proxy !== null && waitedFor === 'connection') return new NetError('NET_PROXY', `proxy failed: ${wait} from ${proxy.name}`);
@@ -333,15 +337,26 @@ export function connectionFailure(error: unknown, reached: Reached): NetError {
   if (error instanceof NetError) return error;
   const { code, syscall } = systemFieldsOf(error);
   const said = (name: string): string => (code === null ? `connection to ${name} failed` : [syscall, code, name].filter((part) => part !== null).join(' '));
-  if (reached.proxy !== null) return new NetError('NET_PROXY', `proxy failed: ${said(reached.proxy.name)}`);
+  // A SOCKS agent gives its proxy's own failures no code: a lookup that failed is the target's.
+  const lookedUp = reached.proxy?.looksUpTarget === true && syscall === 'getaddrinfo';
+  if (reached.proxy !== null && !lookedUp) return new NetError('NET_PROXY', `proxy failed: ${said(reached.proxy.name)}`);
   if (code !== null && TIMED_OUT.test(code)) return new NetError('NET_TIMEOUT', said(endpointOf(reached.target)));
   if (code !== null && isTlsCode(code, reached)) return new NetError('NET_TLS', `TLS failed (${code})`);
   return new NetError('NET_FAILED', said(endpointOf(reached.target)));
 }
 
-/** The failure of a request Node refused to send: a header value or path HTTP cannot carry. Its message quotes neither. */
+/** What Node says of a header whose name or value HTTP cannot carry. */
+const BAD_HEADER = /^ERR_(?:INVALID_CHAR|INVALID_HTTP_TOKEN|HTTP_INVALID_HEADER_VALUE)$/u;
+
+/** The failure of a request Node refused to send. A header it refused is not named: the name too is the caller's text. */
 export function notSent(error: unknown, target: URL): NetError {
   const { code } = systemFieldsOf(error);
-  const why = code === null ? '' : ` (${code})`;
+  const which = code !== null && BAD_HEADER.test(code) ? ': a header could not be sent' : '';
+  const why = code === null ? '' : `${which} (${code})`;
   return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent${why}`);
+}
+
+/** The failure of a request the proxy library was about to send somewhere other than `target`. */
+export function misread(target: URL): NetError {
+  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent: the proxy library read another address from it`);
 }

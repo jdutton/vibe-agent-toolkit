@@ -193,6 +193,23 @@ describe('ExternalLinkValidator — what the authenticated branch requests', () 
   });
 });
 
+describe('ExternalLinkValidator — links a provider rewrites to one URL', () => {
+  it('share the request in progress, and each gets its own code', async () => {
+    answerAlways(404);
+    const byTree = { ...buildProvider('dead'), match: { host: 'mirror.example.com' }, rewrite: [{ when: '^https://mirror', to: REWRITTEN }] };
+    const validator = authValidator({ linkAuthConfig: { providers: [buildProvider('ambiguous'), byTree] } });
+    const urls = [HOST, 'https://mirror.example.com/file.md'];
+
+    const results = await validator.validateLinks(urls);
+
+    expect(results.map(({ url, code }) => [url, code])).toEqual([
+      [urls[0], 'LINK_AUTH_DEAD_OR_UNAUTHORIZED'],
+      [urls[1], 'LINK_AUTH_DEAD'],
+    ]);
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ExternalLinkValidator — cache hit preserves LINK_AUTH_* code (regression: do not silently demote to EXTERNAL_URL_DEAD)', () => {
   it('two consecutive 404 fetches yield the same code on cache hit as on miss', async () => {
     answerAlways(404);
@@ -318,13 +335,13 @@ describe('ExternalLinkValidator — a transient refusal is never cached', () => 
 
   it('refetches a 401 an earlier build stored', async () => {
     answerAlways(200);
-    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 401, 'HTTP 401');
+    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 401);
 
     expect(await authValidator({ osUser: 'tester' }).validateLink(HOST)).toMatchObject({ status: 'ok', cached: false });
   });
 
-  it('says the status of a stored dead link, whatever words were stored with it', async () => {
-    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 404, 'other words');
+  it('says the status of a stored dead link', async () => {
+    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 404);
 
     expect(await authValidator({ osUser: 'tester' }).validateLink(HOST)).toMatchObject({ error: 'HTTP 404', cached: true });
   });

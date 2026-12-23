@@ -1,8 +1,9 @@
 # Contributor Guide: linkAuth Engine
 
 This guide is for developers working on the linkAuth feature inside VAT itself. For
-adopter documentation (how to configure `resources.linkAuth`), see the main README and
-`vibe-agent-toolkit.config.yaml` reference.
+what an adopter sees of a link check, see [External URL Validation](../external-url-validation.md); a guide
+to configuring `resources.linkAuth` is
+[still to be written](known-defects.md#there-is-no-adopter-guide-for-resourceslinkauth).
 
 Design: issue #113 in `jdutton/vibe-agent-toolkit`. Every `§n` cited in the source under
 `packages/resources/src/link-auth/` and `packages/resources/src/schemas/link-auth.ts` is a section
@@ -62,17 +63,16 @@ adopter sees of it is in [External URL Validation](../external-url-validation.md
 ### Result cache
 
 `ExternalLinkCache` (packages/resources/src/external-link-cache.ts) stores auth results
-under `<cacheDir>/auth-${sanitizedOsUser}/external-links.json`. An entry is three scalars —
-`statusCode`, `statusMessage`, `timestamp` — and carries **no version field**; whether a
-stored entry is readable is decided by the `.strict()` `ExternalLinkCacheEntrySchema` at the
-load boundary, not by a number (see *Code style* below). Do not cache derived LINK_AUTH_*
+under `<cacheDir>/auth-${sanitizedOsUser}/external-links.json`. An entry is two numbers, `statusCode` and
+`timestamp`, and carries **no version field**; whether a stored entry is readable is decided by
+`ExternalLinkCacheEntrySchema` at the load boundary, not by a number (see *Code style* below). Do not cache derived LINK_AUTH_*
 codes — only the raw `statusCode`; re-classify on every cache hit under the current
 provider's `check` block.
 
 An answer that may soon change is not cached: `isTransientRefusal` in `external-link-validator.ts`
 keeps these out of a store whose TTL is 24 hours: no response (`statusCode: 0`), 401, 408, 429, every
 5xx except 501, a 403 with a rate-limit or `Retry-After` signal, and a 403 to a plain `http:` link that
-came through a forwarding proxy. A plain 403, a 404, a 410 and a 501 are cached. Both lanes read that
+came through a forwarding proxy, whether the environment or a PAC file named it. A plain 403, a 404, a 410 and a 501 are cached. Both lanes read that
 ONE predicate, on the write side and on the read side. A stored entry has no headers, so on a read only
 its status counts: a rate-limited 403 that an older build stored still answers until it expires.
 
@@ -124,9 +124,9 @@ To add a new macro `myprovider`:
 3. **Write an integration test** in `packages/resources/test/` that verifies a
    roundtrip through `buildLinkAuthEngineConfig` with `use: 'myprovider'`.
 
-4. **Document** the macro in the main README and in the linkAuth section of
-   `packages/vat-development-agents/resources/skills/vat-knowledge-resources.md`
-   (the skill that surfaces linkAuth config to agents).
+4. **Document** the macro. There is no adopter guide for `linkAuth` yet (see
+   [known defects](known-defects.md#there-is-no-adopter-guide-for-resourceslinkauth)); until there is,
+   add it to the provider notes in [External URL Validation](../external-url-validation.md).
 
 Per issue #113 §10: the design explicitly limits shipped macros to hosts where auth is
 universally needed and the pattern is stable. Do not add macros speculatively — open an
@@ -243,7 +243,8 @@ Every rendered `auth.headers` / `fetch.headers` value is a secret, whatever its 
 Instead, two rules keep them in:
 
 - **Rendered values go to `fetch` from `@vibe-agent-toolkit/utils/net` and nowhere else.** It sends them
-  to the first URL's scheme, host and port only. A redirect anywhere else drops every one, and a
+  to the first URL's scheme, host and port only, and refuses a `Host` header (`NET_FAILED`), which would
+  name another target. A redirect anywhere else drops every one, and a
   redirect back does not restore them.
 - **A `NetError` never quotes another library's error.** Its message is composed from a system error
   code, a host and a port (`packages/utils/src/io/net/policy.ts`), and no foreign error is rethrown or
@@ -317,11 +318,12 @@ Follow the project-wide conventions in `CLAUDE.md`. A few linkAuth-specific note
   `Set<number>.has`, which no string is ever a member of — reporting a live link broken at
   full confidence, from a check that passed. It is gone. What decides whether a stored entry
   is readable is `ExternalLinkCacheEntrySchema` (`packages/resources/src/schemas/external-link-cache.ts`),
-  a `.strict()` Zod schema applied at the load boundary in `external-link-cache.ts`.
+  a Zod schema applied at the load boundary in `external-link-cache.ts`.
 
   **If you change the cache entry shape, change the schema — that is the whole migration.** An
-  entry written by the old shape carries a key this build has no field for, `.strict()` makes it
-  a miss, and it costs exactly one refetch. Do not add an integer, a `SCHEMA_VERSION`, or any
+  entry without a field this build requires, or with one of another type, is a miss and costs exactly
+  one refetch. A key this build has no field for is dropped, because every VAT version on the machine
+  shares the file and what is left still means the same. Do not add an integer, a `SCHEMA_VERSION`, or any
   other number a human must remember to bump; see the "🚫🚫 NO VERSIONS" section of the repo's
   `CLAUDE.md`, which admits no exception. The one change the schema cannot see is an added
   *optional* field, and the answer there is the TTL (bounded, not immediate) or an explicit

@@ -340,7 +340,7 @@ const NETWORK = 'network';
  * {@link performAsync} for one request, at place network by construction. It is told which class of
  * host is asked and nothing else: a URL can hold a login, and counts and times are written to disk.
  *
- * @param entryPoint - The primitive's export name
+ * @param entryPoint - The export's name on the `net` entry, noted as `net.<name>`
  * @param purpose - Why the request is made; one not expected to reach the network notes `purposeMismatch`
  * @param host - The class of the host asked
  * @param call - The request, to the end of whatever is read of its answer
@@ -348,7 +348,7 @@ const NETWORK = 'network';
 export function performAtNetwork<T>(entryPoint: string, purpose: IoPurpose, host: HostClass, call: () => Promise<T>): Promise<T> {
   const place = countAt('io.net.requests', NETWORK);
   countIo(`io.net.requests.${host}`, 1);
-  if (!purposeReaches(purpose, NETWORK)) noteIntent('purposeMismatch', `outside.${entryPoint}`, NETWORK);
+  if (!purposeReaches(purpose, NETWORK)) noteIntent('purposeMismatch', `net.${entryPoint}`, NETWORK);
   return ioTimer.async('io.net.requests', place, call);
 }
 

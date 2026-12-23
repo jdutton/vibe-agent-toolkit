@@ -184,7 +184,7 @@ for (const issue of result.issues) {
 **Validation rules:**
 - `local_file` links - File must exist, anchor must be valid if present
 - `anchor` links - Heading must exist in current file
-- `external` links - Not validated (returns info level issue)
+- `external` links - Requested only with `checkExternalUrls`; a link that does not work is a warning (see [External URL Validation](../../docs/external-url-validation.md))
 - `email` links - Valid by default
 - `unknown` links - Returns warning
 

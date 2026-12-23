@@ -1,21 +1,18 @@
 /**
  * The network ban of `eslint.config.js`, fired on fixtures: in a published package's `src`, a request
  * is made with `fetch` from `@vibe-agent-toolkit/utils/net`, and only `io/net/primitives.ts` reaches the
- * network itself. A file with a temporary entry for a network use is let through for that name alone.
+ * network itself. A file with a row in the config's `NETWORK_EXEMPTIONS` is let through for that name alone.
  *
  * Integration tier: it loads the repo's whole ESLint config. The rules read syntax alone, so a fixture
  * need not exist on disk.
  */
 
-import { readFileSync } from 'node:fs';
-
-import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../../src/common.js';
-import { NETWORK, networkExemptions } from '../../src/io-boundary/network-set.cjs';
-import { readScanSources } from '../../src/io-boundary/scan.js';
-import { IO_BOUNDARY_TEMPORARY } from '../../src/io-boundary/temporary-entries.generated.js';
+import { labelOf, networkNameIn } from '../../src/io-boundary/entries.js';
+import { NETWORK } from '../../src/io-boundary/network-set.cjs';
+import { readScanSources, scanSources } from '../../src/io-boundary/scan.js';
 import { readWorkspaceGraph } from '../../src/workspace-graph.js';
 import { syntaxRuleLinter } from '../eslint-clean-files.js';
 
@@ -144,39 +141,23 @@ async function letThroughIn(file: string): Promise<string[]> {
   return ALL.filter((name) => !findings.some((finding) => finding.includes(`'${name}'`)));
 }
 
-/** The name in an entry's label: `https` of `builtin node:https#get`. */
-function nameIn(label: string): string {
-  const [use = ''] = label.split('#');
-  return use.slice(use.indexOf(' ') + 1).replace('node:', '');
-}
-
 describe('the exemptions of the network ban', () => {
-  it('are the temporary entries for a network use, name by name and both ways, over every file the scan reads', async () => {
-    const files = [...readScanSources(readWorkspaceGraph(PROJECT_ROOT).packages).keys()].filter((file) => file.includes('/src/'));
+  it('are the network uses the boundary scan finds, name by name and both ways, and load nothing late', async () => {
+    const sources = new Map([...readScanSources(readWorkspaceGraph(PROJECT_ROOT).packages)].filter(([file]) => file.includes('/src/')));
     const exempt: Record<string, string[]> = {};
-    for (const file of files) {
+    for (const file of sources.keys()) {
       const names = await letThroughIn(file);
       if (names.length > 0) exempt[file] = names;
     }
 
-    // Off the parsed list, not the reader the config uses, so a name that reader misses shows here.
-    const entered: Record<string, string[]> = {};
-    for (const [file, labels] of Object.entries(IO_BOUNDARY_TEMPORARY)) {
-      const used = new Set(labels.map((label) => nameIn(label)));
-      const names = ALL.filter((name) => used.has(name));
-      if (names.length > 0 && files.includes(file)) entered[file] = names;
+    const used: Record<string, string[]> = {};
+    for (const use of scanSources(sources).uses) {
+      const name = networkNameIn(labelOf(use));
+      if (name !== undefined) used[use.file] = [...new Set([...(used[use.file] ?? []), name])];
     }
 
-    expect(exempt).toEqual({ ...entered, [PRIMITIVES]: ALL });
-  });
-
-  it('let an exempt file import or name what it has an entry for, and no other, and load nothing late', async () => {
-    const text = readFileSync(safePath.join(PROJECT_ROOT, 'packages/dev-tools/src/io-boundary/temporary-entries.generated.ts'), 'utf8');
-    for (const { file, names } of networkExemptions(text)) {
-      expect(await findingsOf(file, BARE_FETCH)).toHaveLength(names.includes('fetch') ? 0 : 1);
-      expect(await findingsOf(file, STATIC_HTTPS)).toHaveLength(names.includes('https') ? 0 : 1);
-      expect(await findingsOf(file, "import net from 'node:net';\nexport const x = net;\n")).toHaveLength(names.includes('net') ? 0 : 1);
-      expect(await findingsOf(file, LAZY_HTTPS)).toHaveLength(1);
-    }
+    // The scan reports no use for the primitives.
+    expect(exempt).toEqual({ ...used, [PRIMITIVES]: ALL });
+    for (const file of Object.keys(used)) expect(await findingsOf(file, LAZY_HTTPS)).toHaveLength(1);
   });
 });

@@ -181,6 +181,13 @@ export function stubProxyEnv(named: Readonly<Record<string, string>> = {}): void
   }
 }
 
+/** The proxy setting of a PAC file that `servers` serves, whose every answer is `answers` in turn. */
+export async function pacNaming(servers: LocalServers, answers: readonly string[]): Promise<string> {
+  const file = `function FindProxyForURL() { return ${JSON.stringify(answers.join('; '))}; }`;
+  const { origin } = await servers.http((_request, response) => response.end(file));
+  return `pac+${origin}/proxy.pac`;
+}
+
 /** Let `node:https` trust `cert`, which no caller of `fetch` can ask for. */
 export function trust(cert: string): void {
   const request = nodeHttps.request.bind(nodeHttps) as (options: nodeHttps.RequestOptions) => nodeHttp.ClientRequest;

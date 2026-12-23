@@ -30,16 +30,22 @@
   redirects and waits together, and more than 5 redirects is an `EXTERNAL_URL_ERROR`. They now send
   VAT's user agent instead of Node's, unless the provider's headers set one.
 - **A `Retry-After` of more than 60 seconds is not waited for:** the link is reported as a 429, which is
-  not cached. A shorter one is honoured, given as seconds or as a date.
+  not cached. A shorter one is honoured, given as seconds or as a date, and the shortest wait is 250
+  milliseconds.
 - **External-link messages have new wording**, such as `TLS failed (CERT_HAS_EXPIRED)`. Match on the
   code, not the text.
 - **`@vibe-agent-toolkit/utils` now depends on `proxy-agent`**, so every package that uses it installs it.
 - **More answers are asked again on the next run instead of being kept for 24 hours:** 401, 408 and every
-  5xx except 501. A 403 for a plain `http:` link behind a proxy is not kept either.
+  5xx except 501. A 403 for a plain `http:` link behind an HTTP proxy is not kept either.
+- **Links that differ only in the `#fragment` are requested once**, and each still gets its own finding.
+- **A stored answer dated in the future counts as expired.**
+- **A `linkAuth` provider that sets a `Host` header is refused:** its links are `EXTERNAL_URL_ERROR`.
 - **A `--no-cache` run that ends in a timeout or a 429 keeps the link's old answer.** Run it again.
 - **After upgrading, a link the old checker wrongly called dead can keep that answer for up to a day.**
   Run once with `--no-cache`.
-- **`/docs` and `/docs/` no longer share a stored answer**, since a server can treat them differently.
+- **`/docs` and `/docs/` no longer share a stored answer**, since a server can treat them differently. For
+  up to a day after upgrading, a dead `/docs` can still pass on the stored answer for `/docs/`: run once
+  with `--no-cache`.
 - **A dead link's message says its status**, such as `HTTP 404`, not `Link status: dead`.
 
 ### Added
@@ -63,5 +69,7 @@
   `NO_PROXY`.
 - **A bad proxy setting no longer prints the proxy URL, password included, in the finding.** If your
   reports were shared, change that password.
-- **Link results are no longer lost from the cache when many links finish at once**, so later runs
-  repeat fewer requests.
+- **Link results are no longer lost from the cache when many links finish at once, or when two runs check
+  links at the same time**, so later runs repeat fewer requests.
+- **The remedies shown for `EXTERNAL_URL_*` findings no longer name a timeout setting that does not
+  exist**, and say what to do for each status.

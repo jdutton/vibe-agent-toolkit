@@ -58,9 +58,10 @@ Description:
   corrupt or not a database at open is discarded with a warning and rebuilt.
 
   The link cache — <tmpdir>/.vat-link-cache — holds external-URL validation
-  results and per-OS-user authenticated-link content. It is never under
-  VAT_CACHE_DIR: it describes the network and one user's credentials, not
-  the files a CI cache restores.
+  results: the status each link answered with and when, kept for 24 hours,
+  with each OS user's results for authenticated links apart. It never holds
+  a page's content or a URL. It is never under VAT_CACHE_DIR: it describes
+  the network and what one user may see, not the files a CI cache restores.
 
   How large: one 12,602-file repository measured 71 MB of projection store,
   and the file holds several trees per repository plus a shared blob tier, so
@@ -106,7 +107,7 @@ Description:
   Removes the cache root (VAT_CACHE_DIR, else <tmpdir>/.vat-cache) and the
   link cache (<tmpdir>/.vat-link-cache) in their entirety — every release
   namespace's parse cache and projection store, the external-URL validation
-  cache and the per-OS-user authenticated-link cache. The projection store is
+  results and each OS user's authenticated-link results. The projection store is
   usually most of the bytes this reclaims: 71 MB for a single 12,602-file
   repository, and the hundreds of MB once a machine has scanned several.
   Every one of them is disposable by design: the next run repopulates what it

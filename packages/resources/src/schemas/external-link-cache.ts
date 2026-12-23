@@ -30,12 +30,13 @@
  * |---|---|---|
  * | A field's type changes | ✅ | the field's own check fails |
  * | A **required** field is added | ✅ | absent in the old entry ⇒ reject |
- * | A field is removed | ✅ | `.strict()` — an unknown key is a reject |
+ * | A field is removed, or one this build lacks | ❌ | read without it: |
+ * | | | what is left still says what it did |
  * | Truncation / foreign JSON at the entry | ✅ | structural failure anywhere |
  * | An **optional** field is added | ❌ | absent is indistinguishable from |
  * | | | legitimately-absent |
  *
- * That last row is the same property of optionality `parse-facts.ts` documents,
+ * The last row is the same property of optionality `parse-facts.ts` documents,
  * and the answer there — put the two kinds of entry in different namespaced
  * directories — is exactly the answer unavailable here, by design. What closes
  * it instead is the TTL: every entry self-invalidates within `ttlHours` (24 by
@@ -45,37 +46,30 @@
  * immediate. An entry-shape change that must take effect *now* is a `vat cache
  * clear`, not a field added here.
  *
- * ## The envelope is strict; there is nothing nested to be lenient about
+ * ## Unknown keys are dropped, not refused
  *
- * `.strict()` is the repo's rule for a schema over our own output
- * (`.claude/rules/schema-strictness.md`), and it is load-bearing rather than
- * decorative: an unknown key is the only signal that an entry disagrees with
- * this build about what an entry *contains*, which is the case the deleted
- * constant was pretending to cover. Unlike `ParseFactsSchema` there are no
- * nested object schemas here to hold to a laxer standard — an entry is three
- * scalars, and all three are load-bearing.
+ * Every VAT version on the host reads and writes the one file, so to this build it
+ * is another program's output, and `.claude/rules/schema-strictness.md` reads such a
+ * file liberally. A status and the time it was given mean the same whatever else is
+ * stored beside them: refusing the entry for a key this build has no use for would
+ * ask the network again for an answer it has. The key itself is dropped, so it goes
+ * when the file is next written.
  */
 
 import { z } from 'zod';
 
 /**
- * One cached external-link check.
+ * One cached external-link check: a status a server gave, and when.
  *
- * `statusCode` admits `0`: the validator emits it for a transport failure with
- * no HTTP response, and `isAliveStatus` treats it as dead. Rejecting it would
- * make every unreachable host a permanent cache miss and re-fetch it every run,
- * which is the opposite of what this cache is for.
+ * `statusCode` admits `0`, no answer, only because older versions stored it. This
+ * one never does, and its validator asks again instead of reading one
+ * (`isTransientRefusal`).
  *
- * Notably absent: a `version` field. Nothing read it but the check that is
- * gone, and pre-1.0 this repo does not keep a field alive for a reader that no
- * longer exists — an entry written by the old code path carries `version` as an
- * unknown key and `.strict()` makes it a miss, which is the correct and only
- * needed migration.
+ * `.strip()`: another VAT version's extra field is dropped, as the module header says.
  */
 export const ExternalLinkCacheEntrySchema = z.object({
-  statusCode: z.number().int().nonnegative().describe('HTTP status, or 0 for a transport failure'),
-  statusMessage: z.string().describe('HTTP status text, or the transport error'),
+  statusCode: z.number().int().nonnegative().describe('HTTP status; 0, from an older version, is no answer'),
   timestamp: z.number().int().nonnegative().describe('Epoch ms the check was performed; the TTL clock'),
-}).strict().describe('One cached external-link reachability check');
+}).strip().describe('One cached external-link reachability check');
 
 export type ExternalLinkCacheEntry = z.infer<typeof ExternalLinkCacheEntrySchema>;

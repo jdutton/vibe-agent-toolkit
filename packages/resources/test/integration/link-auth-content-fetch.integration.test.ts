@@ -11,10 +11,11 @@ import { gzipSync } from 'node:zlib';
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES } from '@vibe-agent-toolkit/utils/archive';
 import { NetError } from '@vibe-agent-toolkit/utils/net';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { TokenSource } from '../../src/link-auth/resolve-token.js';
 import { type ContentFetchResult, fetchAuthenticated } from '../../src/link-auth-content-fetch.js';
+import { useNoProxySettings } from '../helpers/proxy-variables.js';
 import { type LinkTestRoute, type LinkTestServer, startLinkTestServer } from '../test-helpers.js';
 
 const DOCUMENT_URL = 'https://docs.example/page';
@@ -32,14 +33,8 @@ async function serve(routes: Readonly<Record<string, LinkTestRoute>>): Promise<L
   return server;
 }
 
-beforeEach(() => {
-  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
-    vi.stubEnv(name, '');
-    vi.stubEnv(name.toLowerCase(), '');
-  }
-});
+useNoProxySettings();
 afterEach(async () => {
-  vi.unstubAllEnvs();
   await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 

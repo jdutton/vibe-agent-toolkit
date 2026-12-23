@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { ExternalLinkValidator, type LinkValidationResult } from '../../src/external-link-validator.js';
 import type { LinkAuthConfig } from '../../src/link-auth/resolve.js';
+import { useNoProxySettings } from '../helpers/proxy-variables.js';
 import { setupTempDirTestSuite, startLinkTestServer, type LinkTestServer } from '../test-helpers.js';
 
 const TOKEN = 'marker-token-0123456789';
@@ -109,18 +110,16 @@ function filesWritten(cacheDir: string): string {
 }
 
 describe('an authenticated link check', () => {
+  useNoProxySettings();
   const suite = setupTempDirTestSuite('link-auth-check-');
   const requestsOffThisMachine = (): number => readWorkCounters()['io.net.requests.remote'];
   let before: number;
   beforeEach(async () => {
     seen = [];
     before = requestsOffThisMachine();
-    // A proxy in the shell running the tests is not this suite's.
-    for (const name of ['HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy']) vi.stubEnv(name, '');
     await suite.beforeEach();
   });
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await suite.afterEach();
     // Only the proxy is ever asked for a host that is not this machine.
     expect(requestsOffThisMachine() - before).toBe(seen.filter(({ server }) => server === 'proxy').length);

@@ -912,22 +912,22 @@ export const CODE_REGISTRY = {
   EXTERNAL_URL_DEAD: entry(
     'finding',
     'warning',
-    'External URL returned an error status (4xx/5xx).',
-    'Fix or remove the link; or set severity: ignore.',
+    'A server answered for an external URL with a status that does not count as a working link.',
+    'Read the status in the message. 404 or 410: fix or remove the link. 401 or 403: the page needs a login or refuses automated requests, so open it by hand; then add a `resources.linkAuth` provider for the host, or waive the link with `validation.allow`. 429 or 5xx: the server was busy or failing, so run again later. When a page that was reported works again, run once with `--no-cache`, because most answers are cached for up to 24 hours. Or set `severity.EXTERNAL_URL_DEAD` to `ignore`.',
     'external_url_dead',
   ),
   EXTERNAL_URL_TIMEOUT: entry(
     'finding',
     'warning',
     'External URL request timed out.',
-    'Retry; raise timeout; or set severity: ignore.',
+    'Run again, since a timeout is not cached; check that this machine can reach the host, through a proxy if your network needs one; or set `severity.EXTERNAL_URL_TIMEOUT` to `ignore` for known-slow hosts. The time limits are fixed.',
     'external_url_timeout',
   ),
   EXTERNAL_URL_ERROR: entry(
     'finding',
     'warning',
-    'External URL validation failed (DNS/network).',
-    'Check the host; or set severity: ignore.',
+    'An external URL got no usable answer: a DNS, connection, TLS, proxy or redirect failure, or a link that is not a valid URL.',
+    'Read the message: it names the cause. If the link is not a valid URL, correct it. For `proxy failed`, check the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`). For anything else, check the name of the host, whether this machine can reach it, its certificate and where it redirects. Then run again, since a failure is not cached; or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is meant to be unreachable from here.',
     'external_url_error',
   ),
   LINK_AUTH_DEAD: entry(

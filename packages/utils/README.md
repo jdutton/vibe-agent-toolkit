@@ -270,7 +270,7 @@ The ONE module that reads or writes a ZIP or a tarball. `adm-zip` and `tar` are 
 
 ### Network — `@vibe-agent-toolkit/utils/net`
 
-The ONE way to make an HTTP request. `fetch(purpose, url, request)` follows redirects, honours the operator's proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and answers `{ status, headers, forwarded, body }` for any status. `forwarded` says a proxy answered in the target's place, as one does for plain `http:`, so a refusal may be the proxy's own. Every bound is stated by the caller; there are no defaults.
+The ONE way to make an HTTP request. `fetch(purpose, url, request)` follows redirects, honours the operator's proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and answers `{ status, headers, forwarded, body }` for any status. `forwarded` says a proxy (one a PAC file names included) answered in the target's place, as one does for plain `http:`, so a refusal may be the proxy's own. Every bound is stated by the caller; there are no defaults.
 
 ```ts
 import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
@@ -287,6 +287,8 @@ const { status } = await fetch('webCheck', 'https://example.com/', {
 
 What the request's fields mean:
 
+- The purpose is `webCheck` (is a link alive), `webContent` (a page or a file), `serviceApi` (a service's API) or `modelDownload`. Every other `IoPurpose` is for files: the request is still made, and `io.place.purposeMismatch` counts it
+- The URL alone says where a request goes: a path that looks like a host (`//other.test/x`) is a path, through any proxy, and a `Host` among `headers` is refused
 - Every value in `headers` is treated as a secret, and sent to the URL's own scheme, host and port only. A redirect anywhere else drops them all for good, along with a login in the URL
 - A login in the URL is sent as Basic, only after its own origin answers 401 asking for it. A login in a `Location` is never used
 - With `body: 'discard'` the connection closes once the headers are in; `{ maxBytes, idleMs, totalMs }` reads the body under all three bounds. A body that is read is asked for unencoded, and nothing decodes one: an encoded body fails with `NET_ENCODED`, or, on a status outside 2xx, is left unread (`body` is `null`) so the status is kept

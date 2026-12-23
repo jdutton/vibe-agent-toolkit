@@ -80,6 +80,9 @@ const nowFailed = (text: string): Partial<Observation> => ({
 });
 const TOO_MANY_REDIRECTS = 'too many redirects (more than 8)';
 const TLS_REFUSED = 'TLS failed (DEPTH_ZERO_SELF_SIGNED_CERT)';
+const SENT_HEADERS =
+  'accept: */*; connection: close; host: <site>; ' +
+  'user-agent: Mozilla/5.0 (compatible; VAT-LinkChecker/1.0; +https://github.com/jdutton/vibe-agent-toolkit)';
 /** One HEAD, then the GET and its two retries. */
 const headThenRetries = (target: string): string[] => [`HEAD ${target}`, ...times(3, [`GET ${target}`])];
 
@@ -101,6 +104,7 @@ export const PARITY_DATA: Readonly<Record<string, CapturedRow>> = {
   'status 501': row(dead(501, headGet('/status/501')), saysStatus(501)),
   'status 503': row(dead(503, headGet('/status/503')), saysStatus(503),
     ...differs('V11', { cached: false })),
+  'request headers': row(alive(200, ['HEAD', 'GET'].map((method) => `${method} /head-405-get-200 {${SENT_HEADERS}}`))),
   'HEAD 405 then GET 200': row(alive(200, headGet('/head-405-get-200'))),
   'HEAD 200 with GET 404': row(alive(200, ['HEAD /head-200-get-404'])),
   '8 redirects': row(alive(200, hops('HEAD', 8, 0))),
@@ -120,12 +124,12 @@ export const PARITY_DATA: Readonly<Record<string, CapturedRow>> = {
     ...differs('V11', { cached: false })),
   '503 with Retry-After': row(dead(503, headGet('/503-retry-after')), saysStatus(503),
     ...differs('V11', { cached: false })),
-  '429 with Retry-After 0': row(throttled(STATUS_ONLY, [], times(3, headGet('/429-zero'))), saysStatus(429),
-    ...differs('V6', { requests: headThenRetries('/429-zero') })),
-  '429 with a past date': row(throttled(DATE_REFUSED, [], times(3, headGet('/429-past-date'))), saysStatus(429),
-    ...differs('V6', { requests: headThenRetries('/429-past-date') })),
-  '429 with a far date': row(throttled(DATE_REFUSED, [], times(3, headGet('/429-far-date'))), saysStatus(429),
-    ...differs('V6', { requests: headGet('/429-far-date') })),
+  '429 with Retry-After 0': row(throttled(STATUS_ONLY, [0, 0], times(3, headGet('/429-zero'))), saysStatus(429),
+    ...differs('V6', { requests: headThenRetries('/429-zero'), waitsMs: [250, 250] })),
+  '429 with a past date': row(throttled(DATE_REFUSED, [0, 0], times(3, headGet('/429-past-date'))), saysStatus(429),
+    ...differs('V6', { requests: headThenRetries('/429-past-date'), waitsMs: [250, 250] })),
+  '429 with a far date': row(throttled(DATE_REFUSED, [0, 0], times(3, headGet('/429-far-date'))), saysStatus(429),
+    ...differs('V6', { requests: headGet('/429-far-date'), waitsMs: [] })),
   '429 with Retry-After 120': row(throttled(STATUS_ONLY, [120_000, 120_000], times(3, headGet('/429-long'))), saysStatus(429),
     ...differs('V6', { requests: headGet('/429-long'), waitsMs: [] })),
   '429 with no Retry-After': row(throttled(STATUS_ONLY, [60_000, 60_000], times(3, headGet('/429-bare'))), saysStatus(429),
@@ -180,7 +184,7 @@ export const PARITY_DATA: Readonly<Record<string, CapturedRow>> = {
   'escape that is not UTF-8': row(broken('rejected', 'URI malformed', []),
     ...differs('V3', { outcome: 'answered', alive: true, status: 200, message: null, requests: ['HEAD /%E9'], cached: true })),
   'host that does not parse': row(broken('rejected', 'Invalid URL', []),
-    ...differs('V3', nowFailed('not an http or https URL'))),
+    ...differs('V3', nowFailed('not a valid URL'))),
   'no scheme': row(broken('rejected', 'Invalid URL', []),
     ...differs('V3', nowFailed(TLS_REFUSED))),
   fragment: row(alive(200, ['HEAD /open'])),

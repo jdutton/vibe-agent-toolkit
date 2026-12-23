@@ -14,9 +14,9 @@
  *    largest tenant (71 MB for one 12,602-file tree). It is the directory CI
  *    persists, so it is the one guarded: see {@link recognisedCacheRoot}.
  * 2. **The link cache** (`vatLinkCacheDirectory()`: `<tmpdir>/.vat-link-cache`) —
- *    the external-URL results and the per-OS-user authenticated-link content.
+ *    the external-URL results and the per-OS-user authenticated-link results.
  *    They live outside the root because they are answers about the network and
- *    one user's credentials, never something to carry between machines.
+ *    what one user may see, never something to carry between machines.
  *
  * "Clear the cache" cannot honestly mean "clear one of them"; all of them are
  * disposable by construction.

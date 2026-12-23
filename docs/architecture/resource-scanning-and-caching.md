@@ -752,7 +752,7 @@ projection store, both under the release namespace:
 
 The external-link result caches (`external-links.json`, `auth-<osUser>/external-links.json`) live
 at `vatLinkCacheDirectory()`, `<tmpdir>/.vat-link-cache`, and never under the root: they are
-verdicts about the network at a moment and one OS user's credentialed content, so a CI cache that
+verdicts about the network at a moment and about what one OS user may see, so a CI cache that
 carried them would replay stale or another user's answers. `vat cache clear` removes both
 locations.
 

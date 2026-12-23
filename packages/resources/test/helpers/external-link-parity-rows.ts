@@ -14,6 +14,8 @@ export interface ParityRow {
   readonly timeoutMs?: number;
   /** The captured check ended or outlived its caller here, so the row needs a process of its own. */
   readonly ownProcess?: true;
+  /** Record each request's headers too. One row does: every request is built alike. */
+  readonly logHeaders?: true;
 }
 
 /** The limit a validation run gives a server. */
@@ -129,6 +131,7 @@ const STATUSES = [200, 201, 204, 206, 300, 303, 304, 403, 404, 408, 410, 500, 50
 
 export const PARITY_ROWS: Readonly<Record<string, ParityRow>> = {
   ...Object.fromEntries(STATUSES.map((status) => [`status ${String(status)}`, onSite(`/status/${String(status)}`)])),
+  'request headers': { ...onSite('/head-405-get-200'), logHeaders: true },
   'HEAD 405 then GET 200': onSite('/head-405-get-200'),
   'HEAD 200 with GET 404': onSite('/head-200-get-404'),
   '8 redirects': onSite('/hop/8'),

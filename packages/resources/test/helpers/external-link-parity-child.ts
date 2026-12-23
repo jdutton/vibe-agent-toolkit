@@ -12,7 +12,8 @@ import { messageOf, probeLink, recordRetryWaits, type ProbeOutcome, type ProbeRe
 
 const STDOUT_FD = 1;
 
-const { waitsMs } = recordRetryWaits();
+const request = JSON.parse(process.argv[2] ?? '') as ProbeRequest;
+const { waitsMs } = recordRetryWaits(request);
 let reported = false;
 
 /** Synchronous, because the process may be about to end. */
@@ -29,5 +30,4 @@ process.on('exit', () => {
   report({ outcome: 'never settled', waitsMs });
 });
 
-const request = JSON.parse(process.argv[2] ?? '') as ProbeRequest;
 report(await probeLink(request, waitsMs));

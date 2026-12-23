@@ -218,8 +218,8 @@ describe('ExternalLinkValidator', () => {
 			expect(await suite.validator.validateLink(EXAMPLE_URL)).toMatchObject({ statusCode: 404, cached: true });
 		});
 
-		it('says the status of a dead link an earlier build stored in other words', async () => {
-			await new ExternalLinkCache(suite.tempDir).set(EXAMPLE_URL, 404, 'Link status: dead');
+		it('says the status of a stored dead link', async () => {
+			await new ExternalLinkCache(suite.tempDir).set(EXAMPLE_URL, 404);
 
 			const result = await suite.validator.validateLink(EXAMPLE_URL);
 
@@ -230,7 +230,7 @@ describe('ExternalLinkValidator', () => {
 		it.each([0, 401, 408, 429, 500, 503])('does not READ a %i an earlier build already wrote', async (status) => {
 			// Refusing to write one repairs no row already on disk, which would otherwise answer
 			// for the rest of its life.
-			await new ExternalLinkCache(suite.tempDir).set(EXAMPLE_URL, status, 'said so');
+			await new ExternalLinkCache(suite.tempDir).set(EXAMPLE_URL, status);
 			answerAlways(200);
 
 			const result = await suite.validator.validateLink(EXAMPLE_URL);
@@ -270,6 +270,51 @@ describe('ExternalLinkValidator', () => {
 			[BROKEN_URL, 'error'],
 			[OTHER_URL, 'ok'],
 		]);
+	});
+
+	describe('links that make one request', () => {
+		const PAGE = 'https://www.example.com/page';
+
+		it('share it while it is in progress, and each is answered under its own URL, in order', async () => {
+			answerByMethod({ HEAD: () => netAnswer(405), GET: () => netAnswer(404) });
+			const urls = [`${PAGE}#one`, OTHER_URL, PAGE, `${PAGE}#two`, 'https://WWW.example.com/page'];
+
+			const results = await suite.validator.validateLinks(urls);
+
+			expect(results.map(({ url }) => url)).toEqual(urls);
+			for (const result of results) expect(result).toMatchObject({ status: 'error', statusCode: 404, error: 'HTTP 404', cached: false });
+			expect(mockedFetch.mock.calls.filter(([, url]) => url !== OTHER_URL)).toHaveLength(2);
+		});
+
+		it('share a failure too, and the next check asks again', async () => {
+			mockedFetch.mockImplementation(refuse('NET_TIMEOUT'));
+
+			const results = await suite.validator.validateLinks([`${PAGE}#one`, `${PAGE}#two`]);
+			expect(results).toMatchObject([
+				{ url: `${PAGE}#one`, failure: 'NET_TIMEOUT' },
+				{ url: `${PAGE}#two`, failure: 'NET_TIMEOUT' },
+			]);
+			expect(methodsSent()).toEqual(['HEAD', 'GET']);
+
+			answerAlways(200);
+			expect(await suite.validator.validateLink(`${PAGE}#one`)).toMatchObject({ status: 'ok', cached: false });
+		});
+
+		it('are not those that differ in a trailing slash', async () => {
+			answerAlways(200);
+
+			await suite.validator.validateLinks([PAGE, `${PAGE}/`]);
+
+			expect(mockedFetch).toHaveBeenCalledTimes(2);
+		});
+
+		it('are a link with no scheme and the https one', async () => {
+			answerAlways(200);
+
+			await suite.validator.validateLink(`${PAGE.replace('https:', '')}#one`);
+
+			expect(await suite.validator.validateLink(PAGE)).toMatchObject({ url: PAGE, cached: true });
+		});
 	});
 
 	// "Is this link alive?" is one predicate. Two of them once made a 204 broken on the first run

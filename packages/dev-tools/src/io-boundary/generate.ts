@@ -4,8 +4,9 @@
  * list.
  *
  * Run: `bun run io-boundary --seed` the first time, `bun run io-boundary --reseed` to replace it.
- * A re-seed lists every use it finds, new ones included, so it prints every entry it adds. Moving a
- * file onto the io module needs neither: delete its entries by hand.
+ * A re-seed lists every use it finds, new ones included, so it prints every entry it adds. A
+ * network use the list does not hold is refused, by either flag. Moving a file onto the io module
+ * needs neither: delete its entries by hand.
  *
  * `bun run io-boundary --purposes` writes `purpose-callers.generated.ts` instead: every file that
  * states each purpose for leaving the root.
@@ -21,7 +22,7 @@ import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import { isEntrypoint, log, PROJECT_ROOT } from '../common.js';
 import { readWorkspaceGraph } from '../workspace-graph.js';
 
-import { countByPackage, EMPTY_SCAN, keyOf, labelOf, type PermanentEntry, type TemporaryEntries, temporaryRefusal } from './entries.js';
+import { countByPackage, EMPTY_SCAN, keyOf, labelOf, networkNameIn, type PermanentEntry, type TemporaryEntries, temporaryRefusal } from './entries.js';
 import { IO_BOUNDARY_PERMANENT } from './permanent.js';
 import { purposeCallers, renderPurposeCallers } from './purposes.js';
 import { readScanSources, scanSources, type Use } from './scan.js';
@@ -66,6 +67,15 @@ function changesFrom(previous: TemporaryEntries, next: TemporaryEntries): string
   ];
 }
 
+/** Why `next` may not be written: each network name it lists for a file that `previous` does not. */
+function networkRefusals(previous: TemporaryEntries, next: TemporaryEntries): string[] {
+  return Object.entries(next).flatMap(([file, labels]) => {
+    const held = new Set([undefined, ...(previous[file] ?? []).map((label) => networkNameIn(label))]);
+    return labels.filter((label) => !held.has(networkNameIn(label)))
+      .map((label) => `${file}: '${label}' is a network use the list does not hold; make the request with fetch from @vibe-agent-toolkit/utils/net`);
+  });
+}
+
 /** `line` as it is written inside a template literal. */
 function escaped(line: string): string {
   return line.replaceAll(/[\\`$]/g, String.raw`\$&`);
@@ -96,7 +106,10 @@ export function seedTemporary(inputs: SeedInputs): SeedResult {
   }
   if (uses.length === 0) return { refusal: EMPTY_SCAN };
   const next = seedOf(inputs);
-  const refusals = Object.entries(next).flatMap(([file, labels]) => labels.map((label) => temporaryRefusal(file, label)).filter((refusal) => refusal !== undefined));
+  const refusals = [
+    ...Object.entries(next).flatMap(([file, labels]) => labels.map((label) => temporaryRefusal(file, label)).filter((refusal) => refusal !== undefined)),
+    ...networkRefusals(previous ?? {}, next),
+  ];
   if (refusals.length > 0) return { refusal: refusals.join('\n') };
   return { temporary: next, text: render(next), report: previous === undefined ? [] : changesFrom(previous, next) };
 }

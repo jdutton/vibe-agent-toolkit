@@ -22,7 +22,7 @@ companies. Line numbers drift: search for the symbol.
   (`packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`): a shipping file outside the
   io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
 - **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
-  `/crawl`, `/archive`).
+  `/crawl`, `/archive`, `/net`).
 - **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
   **Effort:** L.
 

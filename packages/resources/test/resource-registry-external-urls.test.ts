@@ -5,20 +5,25 @@ import { writeFile } from 'node:fs/promises';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { LinkValidationResult } from '../src/external-link-validator.js';
+import type { ExternalLinkValidatorOptions, LinkValidationResult } from '../src/external-link-validator.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
 
 import { NET_ERROR_CODES } from './helpers/net-answers.js';
 import { setupTempDirTestSuite } from './test-helpers.js';
 
-/** The links one run asked about, and what it was told. */
+/** The settings each run checked with, the links it asked about, and what it was told. */
 const checker = vi.hoisted(() => ({
+  settings: [] as ExternalLinkValidatorOptions[],
   asked: [] as string[][],
   answer: (_url: string): Partial<LinkValidationResult> => ({}),
 }));
 
 vi.mock('../src/external-link-validator.js', () => ({
   ExternalLinkValidator: class {
+    constructor(_cacheDir: string, options: ExternalLinkValidatorOptions) {
+      checker.settings.push(options);
+    }
+
     validateLinks(urls: string[]): Promise<LinkValidationResult[]> {
       checker.asked.push(urls);
       return Promise.resolve(
@@ -53,6 +58,7 @@ describe('findings about external links', () => {
   beforeEach(suite.beforeEach);
   afterEach(async () => {
     checker.asked = [];
+    checker.settings = [];
     await suite.afterEach();
   });
 
@@ -75,6 +81,12 @@ describe('findings about external links', () => {
     const findings = await findingsFor(suite.tempDir, () => ({ statusCode: 0, code: 'LINK_AUTH_UNVERIFIED', error: 'no token' }));
 
     expect(findings).toMatchObject([{ code: 'LINK_AUTH_UNVERIFIED' }]);
+  });
+
+  it('gives a server 15 seconds for each request, and reads answers up to a day old', async () => {
+    await findingsFor(suite.tempDir, () => ({ status: 'ok' }));
+
+    expect(checker.settings).toEqual([{ timeout: 15_000, cacheTtlHours: 24 }]);
   });
 
   it('asks about each URL once, and reports it at every place it appears', async () => {

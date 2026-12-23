@@ -38,6 +38,7 @@ import {
 } from './frontmatter-link-validator.js';
 import { validateCompiledFrontmatter } from './frontmatter-validator.js';
 import { buildLinkAuthEngineConfig } from './link-auth-config-build.js';
+import { RESPONSE_TIMEOUT_MS } from './link-request-limits.js';
 import { fillLinkFacts, fragmentIndex, judgeLink, resolveLinkEntries, unreadableTargetsFrom, type FragmentIndex, type JudgeLinkOptions, type LinkEntry, type ValidateLinkOptions } from './link-validator.js';
 import { type NotAdmittedLog, notAdmittedIssues, parseRefusal } from './not-admitted.js';
 import { ParseCache, type ParseCacheStats } from './parse-cache.js';
@@ -2440,7 +2441,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // network.
     const { ExternalLinkValidator } = await import('./external-link-validator.js');
     const validator = new ExternalLinkValidator(cacheDir, {
-      timeout: 15000,
+      timeout: RESPONSE_TIMEOUT_MS,
       cacheTtlHours: noCache ? 0 : 24,
       ...(linkAuthConfig !== undefined && { linkAuthConfig }),
     });

@@ -16,7 +16,8 @@ vat resources validate docs/ --check-external-urls --no-cache
 
 It checks links in the text of your resources, and URLs in frontmatter fields whose schema declares a
 [URI format](guides/collection-validation.md#frontmatter-link-validation). A URL that appears many
-times is requested once and reported at every place it appears. A `//host/path` link is checked over
+times is requested once and reported at every place it appears, and so are links that differ only in
+the `#fragment`. A `//host/path` link is checked over
 https.
 
 A finding looks like this in the report:
@@ -62,6 +63,10 @@ resources:
 
 An allowed or ignored link is still requested. It is only left out of the findings.
 
+A run without `--check-external-urls` makes no such finding, so there the `allow` entry above is
+reported as [`ALLOW_UNUSED`](validation-codes.md#allow_unused), a warning. Set
+`severity.ALLOW_UNUSED` to `ignore` if that is in your way, which hides every other unused entry too.
+
 ⚠️ The collection settings `validation.checkUrlLinks` and `validation.externalUrls` (`enabled`,
 `timeout`, `retryOn429`, `ignorePatterns`) are accepted, but nothing reads them. The limits below are
 fixed.
@@ -76,17 +81,24 @@ fixed.
 |-------|--------------|
 | Working | 200, 206, 301, 302, 307 and 308. Every other status is dead, including 201, 204, 300, 303 and 304. A redirect to a sign-in page that answers 200 counts as working, so a private page can pass without being seen. |
 | Redirects | Up to 8 are followed. One more is an `EXTERNAL_URL_ERROR`, and so is a redirect to something that is not an http or https URL. A 3xx with no `Location` is judged by its status, and so is one whose `Location` is the full URL just requested: a 302 to itself counts as working. When a relative `Location` leads back to the same URL, it is followed until the limit, so it is an error. |
-| Time limits | 10 seconds to connect, then 15 seconds for the headers. Both apply to each request, so to each redirect. |
-| 429 | The `GET` is sent again up to twice, after the time `Retry-After` gives (seconds or a date), or after 60 seconds when it gives none. If it asks for more than 60 seconds, the 429 is the answer. |
+| Time limits | 10 seconds to connect, then 15 seconds for the headers. Both apply to each request, so to each redirect. A server that never answers costs two waits, one for `HEAD` and one for `GET`: about 30 seconds. |
+| 429 | The `GET` is sent again up to twice, after the time `Retry-After` gives (seconds or a date), or after 60 seconds when it gives none. The shortest wait is 250 milliseconds, even for `Retry-After: 0` or a date that has passed. If it asks for more than 60 seconds, the 429 is the answer. |
 | The URL | Requested as it is written, without its `#fragment`. |
 | A login in the URL | Sent only after the server answers 401 asking for Basic, and only to that scheme, host and port. Digest is not supported. |
-| TLS | Node's own checks, which cannot be turned off. For a private certificate authority, set `NODE_EXTRA_CA_CERTS`. |
+| TLS | Node's own checks. VAT has no setting that turns checks off; `NODE_TLS_REJECT_UNAUTHORIZED` still applies. For a private certificate authority, set `NODE_EXTRA_CA_CERTS`. |
 | User agent | VAT's own, which names VAT and links to its repository. A `linkAuth` provider's headers can replace it. |
 | Number at once | No limit: all links not in the cache are requested together. |
 
-Links with a `linkAuth` provider differ in four ways: only `GET` is sent, at most 5 redirects are
-followed, a 429 with no `Retry-After` is the answer, and the provider's headers are dropped when a
-redirect leaves the first URL's scheme, host or port.
+Links with a `linkAuth` provider differ in five ways:
+
+- Only `GET` is sent, whatever the provider's `check.method` says.
+- The provider's `check.aliveStatus` says which statuses count as working, not the list above.
+- At most 5 redirects are followed.
+- A 429 with no `Retry-After` is the answer.
+- The provider's headers are dropped when a redirect leaves the first URL's scheme, host or port.
+
+A provider cannot set the `Host` header: its links are not requested, and each is an
+`EXTERNAL_URL_ERROR`.
 
 ## Proxies
 
@@ -99,7 +111,9 @@ with `proxy failed`. It says nothing about the link and is not cached.
 ⚠️ **Known gap: a plain `http:` link behind a proxy.** The proxy answers in the server's place, so a
 403 or 502 of the proxy's own looks like the server's. The link is reported as `EXTERNAL_URL_DEAD`, but
 neither answer is cached. Only a 407, or a proxy that cannot be reached, is recognised as the proxy's.
-Link to `https:`, or list the host in `NO_PROXY`.
+Link to `https:`, or list the host in `NO_PROXY`. The same goes for a proxy that a PAC file names. A login
+written in the PAC file's own answer is not sent for a plain `http:` link, so a proxy that needs one
+answers 407, which is reported as `proxy failed`.
 
 ## Cache
 
@@ -115,13 +129,15 @@ These are never kept, so the next run asks again:
 - any 5xx except 501
 - a 403 that says you are rate limited: one with `Retry-After`, or with a header such as
   `x-ratelimit-remaining` at 0
-- a 403 for a plain `http:` link that went through a proxy, which may be the proxy's own
+- a 403 for a plain `http:` link that went through an HTTP proxy, which may be the proxy's own
 
 All but the first are still reported by their status. Every other answer is kept, such as a 404, a 410,
 a 501 or any other 403.
 
-An entry holds a status, a short message and a time, under a hash of the URL. The URL itself is not
-stored. Two URLs that differ only in the fragment share an entry. `/docs` and `/docs/` do not.
+An entry holds a status and a time, under a hash of the URL. The URL itself is not stored. Two URLs that
+differ only in the fragment share an entry. `/docs` and `/docs/` do not. Runs at the same time share the
+file: if two write it at once, each puts its own results back the next time it stores one. An entry
+dated in the future, as after a clock change, counts as expired.
 
 To ask again sooner:
 
@@ -141,10 +157,12 @@ link under `validation.allow`.
 **A fixed link is still reported.** The dead answer is cached for up to 24 hours. Run once with
 `--no-cache`. If that run ends in a timeout or a 429 for the link, the old answer stays: run it again.
 
-**A working link is still reported after an upgrade.** An answer an older version stored is used for up
-to a day. Run once with `--no-cache`.
+**A link's answer is wrong after an upgrade.** An answer an older version stored is used for up to a day,
+and older versions kept one answer for `/docs` and `/docs/`. So a working link can still be reported, and
+a dead `/docs` can pass on the answer for `/docs/`. Run once with `--no-cache`.
 
-**The run takes minutes.** A 429 with no `Retry-After` waits 60 seconds before each of two retries.
+**The run takes minutes.** A 429 with no `Retry-After` waits 60 seconds before each of two retries. A
+server that never answers takes about 30 seconds.
 
 ## Related documentation
 

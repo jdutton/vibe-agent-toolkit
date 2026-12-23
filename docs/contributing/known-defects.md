@@ -134,6 +134,39 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** read them per collection, or remove them so the schema names them as unknown keys. Then
   update [External URL Validation](../external-url-validation.md), which says they do nothing.
 
+### `linkAuth` accepts `check.method` and ignores it
+
+- **Severity:** Minor · **Effort:** S (remove the setting, or send it) · **User-visible:** yes
+- **Mechanism:** a `resources.linkAuth` provider must state `check.method`, `GET` or `HEAD`, and
+  `resolveAuthenticatedUrl` returns it in the plan, but the link check always sends `GET`. A provider
+  that says `HEAD` downloads nothing more, since the body is discarded, but its server sees another
+  method than the config names. Traced in code.
+- **Where:** `ProviderCheckSchema` in
+  [`link-auth.ts`](../../packages/resources/src/schemas/link-auth.ts);
+  `ExternalLinkValidator.validateAuthenticatedLink`.
+- **Fix:** remove `method` from the schema, the plan and the shipped macros.
+
+### There is no adopter guide for `resources.linkAuth`
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes
+- **Mechanism:** the remedies of several codes tell an adopter to configure `resources.linkAuth`, and no
+  document or shipped skill shows how: providers, rewrite rules, token sources, `check`, the `github`
+  and `sharepoint` macros, and `VAT_LINKAUTH_ALLOW_COMMAND` are described only for contributors.
+- **Where:** [`vat-linkauth-contributing.md`](vat-linkauth-contributing.md) holds what there is; the
+  `vat-knowledge-resources` skill does not mention it.
+- **Fix:** a guide under `docs/guides/`, linked from the codes' sections and from the skill.
+
+### `--format text` does not name the link of an external-URL finding
+
+- **Severity:** Important · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the text line is the file, the line, the severity and the message. An external-URL
+  message names no URL, because cached messages may not hold one, and the finding's `link` field is
+  printed only by YAML and JSON. Two dead links on one line give two identical lines.
+- **Reproduce:** link to `http://127.0.0.1:1/x` and run `vat resources validate --check-external-urls
+  --format text`.
+- **Where:** [`issue-rendering.ts`](../../packages/cli/src/utils/issue-rendering.ts).
+- **Fix:** print `link` when a finding has one and its message does not contain it.
+
 ### A config warning is headed "Invalid configuration in …"
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes
