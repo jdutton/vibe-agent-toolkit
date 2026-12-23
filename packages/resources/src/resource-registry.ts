@@ -11,7 +11,8 @@
 import path from 'node:path';
 
 import { CODE_REGISTRY, createRegistryIssue, type IssueCode, runSingleUnitValidation, type ValidationConfig, type ValidationIssue, type ValidationIssueCode } from '@vibe-agent-toolkit/schema';
-import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, everywhere, forEachInOrder, issueLocation, isVatError, onCrawlOutput, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll, type SideOfPath } from '@vibe-agent-toolkit/utils';
+import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, everywhere, forEachInOrder, issueLocation, isVatError, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll, type SideOfPath } from '@vibe-agent-toolkit/utils';
+import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { vatLinkCacheDirectory, requireFollowedStat, FsLookupCache, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
 import type { NetErrorCode } from '@vibe-agent-toolkit/utils/net';

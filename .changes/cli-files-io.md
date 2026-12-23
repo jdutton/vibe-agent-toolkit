@@ -12,9 +12,9 @@
 - **`vat claude marketplace publish` publishes a README, changelog or license written in UTF-16 with a
   byte-order mark, or in UTF-8 with one, as plain UTF-8.** A README or license in UTF-16 was published garbled,
   and a changelog in UTF-16 was refused as having no release notes.
-- **A `hooks.json`, `.mcp.json`, `plugin.json` or `marketplace.json` refused for its encoding says so.** Each
-  must be UTF-8 without a byte-order mark, as before; the message names the encoding found and how to save the
-  file, where it named an unexpected token.
+- **A `hooks.json`, `.mcp.json`, `plugin.json` or `marketplace.json` refused for its encoding says so.** Each,
+  where it ships as it is, must be UTF-8 without a byte-order mark, as before; the message names the encoding
+  found and how to save the file, where it named an unexpected token.
 - **`vat claude org skills install <directory>` refuses a `SKILL.md` in UTF-16, or with a byte-order mark, as
   `INPUT_UNREADABLE`**, naming the encoding. It was refused as having no usable `name`.
 - **`vat audit` reports a directory it cannot list twice when a skill whose `files:` pattern needs it rates
