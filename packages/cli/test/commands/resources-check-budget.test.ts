@@ -281,10 +281,10 @@ describe('pollWatchdog — a gap a SIGCONT landed in (Ctrl-Z, then fg)', () => {
   });
 });
 
-describe('pollIsLate — when a poll waits one turn for a pending SIGCONT', () => {
+describe('pollIsLate — when a poll leaves the judgment to the next, for a pending SIGCONT', () => {
   it('is late past two poll intervals (200 ms each at a 2 s budget), and on time within them', () => {
-    expect(pollIsLate(FRESH, 400, 2000)).toBe(false);
-    expect(pollIsLate(FRESH, 401, 2000)).toBe(true);
+    expect(pollIsLate(1000, 1400, 2000)).toBe(false);
+    expect(pollIsLate(1000, 1401, 2000)).toBe(true);
   });
 });
 

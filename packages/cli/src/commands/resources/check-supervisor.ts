@@ -71,16 +71,25 @@
  * supervisor and its child together (they share the terminal's group), and `fg` sends SIGCONT
  * to both. SIGTSTP keeps its default disposition: this process never intercepts it and never
  * stops itself, so the kernel's job-control rules (an orphaned group, PID 1) apply unchanged. It
- * listens only for SIGCONT, which is the evidence that it was stopped: a poll whose gap since the
- * previous one is late defers its judgment one event-loop turn (`setImmediate`), by which the
- * pending SIGCONT has been delivered, and a gap with a SIGCONT in it is excluded from the silence.
- * A late gap with no SIGCONT (a loaded machine) counts in full, so the kill lands at the budget,
- * at most one turn late. Measured: on macOS (Node 22.16, 26.7) the SIGCONT listener had not run
- * when the first late timer fired, and had run by its `setImmediate`, in every trial;
- * `resources-budget-stopped.system.test.ts` pins the same ordering on Linux and macOS.
+ * listens only for SIGCONT, which is the evidence that it was stopped: a poll that is late is not
+ * judged, the next one is, and the time since the last judged poll is excluded from the silence
+ * when a SIGCONT came in it.
+ *
+ * The wait has to be real time, not a turn of the event loop. The listener can run after the late
+ * poll and after that poll's `setImmediate`: SIGCONT wakes every thread of the process, and the
+ * kernel gives the signal to whichever takes it first (Linux: `prepare_signal` and `get_signal`,
+ * `kernel/signal.c`). That thread runs libuv's handler, which only writes to a pipe the loop reads
+ * when it next polls (`uv__signal_handler`, `src/unix/signal.c`); the loop's own thread is already
+ * running, and may have polled before the write. A poll interval is far longer than that write
+ * takes; no wait makes it a guarantee.
+ *
+ * The next poll can be late as well: the run was stopped again, and a stop discards a SIGCONT still
+ * pending. So up to {@link LATE_POLLS_WAITED} late polls in a row are waited out. The bound is for
+ * a machine so busy that every poll is late: a late gap with no SIGCONT counts in full, and a
+ * silent child is still killed there, that many polls after the budget at most.
  *
  * ⚠️ **Known, bounded limits.** A SIGCONT sent to a process that was not stopped excludes the
- * poll gap it lands in: at most one late gap, never more. A stop shorter than about two poll
+ * time between the two judged polls it lands between, never more. A stop shorter than about two poll
  * intervals is not late, so its first poll is judged at once, before the SIGCONT is handled, and
  * counts that much of the stop as silence: at most two intervals. A stop that ends without a SIGCONT this
  * process sees cannot happen (only SIGCONT continues a stopped process). A plain `kill -STOP`
@@ -221,8 +230,8 @@ phase, vat resources query --budget):
   fg (SIGCONT) continues both; SIGTSTP keeps its default action. The time
   stopped does not count against --budget: a check of the bound that falls
   after a SIGCONT leaves out the time since the check before it. A SIGCONT
-  sent to a run that was not stopped leaves out at most one poll gap. A
-  stop shorter than about two poll intervals may be partly counted as
+  sent to a run that was not stopped leaves out that same time, once.
+  A stop shorter than about two poll intervals may be partly counted as
   silence: a check that runs before the SIGCONT is handled counts it.
   Windows: a console Ctrl-C, Ctrl-Break or window close reaches every process
   on the console; this one kills the child and exits 2, no document. An
@@ -285,9 +294,12 @@ const KILL_POLLS_BEFORE_REPORTING_UNREAPED = 20;
 
 /**
  * A poll whose gap since the previous one exceeds this many poll intervals is late: this process
- * may have been stopped, so the judgment waits one event-loop turn for the SIGCONT that says so.
+ * may have been stopped, so the judgment waits for the next poll, and the SIGCONT that says so.
  */
 const LATE_POLL_INTERVALS = 2;
+
+/** How many late polls in a row go unjudged: a stop, and a second stop while waiting on the first. */
+const LATE_POLLS_WAITED = 2;
 
 /** What the watchdog remembers between polls. */
 export interface WatchdogState {
@@ -295,9 +307,9 @@ export interface WatchdogState {
   readonly bytesSeen: number;
   /** The monotonic clock when the log last changed — the spawn, before the first change. */
   readonly quietSince: number;
-  /** When the previous poll was judged — the spawn, before the first. */
+  /** When a poll was last judged — the spawn, before the first. */
   readonly polledAt: number;
-  /** The poll gaps excluded since `quietSince`, because a SIGCONT arrived in them. */
+  /** The gaps between judged polls excluded since `quietSince`, because a SIGCONT arrived in them. */
   readonly stoppedMs: number;
 }
 
@@ -312,15 +324,15 @@ export function freshWatchdog(spawnedAt: number): WatchdogState {
 }
 
 /**
- * Whether a poll is late: judge it only once any pending SIGCONT has been delivered.
+ * Whether a poll is late: this process may have been stopped, and its SIGCONT not yet handled.
  *
- * @param state - What the previous poll saw
+ * @param previousPollAt - The monotonic clock at the previous poll, judged or not
  * @param now - The monotonic clock at this poll
  * @param budgetMs - The budget, which sets the poll interval
  * @returns True when the gap since the previous poll exceeds {@link LATE_POLL_INTERVALS} intervals
  */
-export function pollIsLate(state: WatchdogState, now: number, budgetMs: number): boolean {
-  return now - state.polledAt > LATE_POLL_INTERVALS * pollIntervalMs(budgetMs);
+export function pollIsLate(previousPollAt: number, now: number, budgetMs: number): boolean {
+  return now - previousPollAt > LATE_POLL_INTERVALS * pollIntervalMs(budgetMs);
 }
 
 /**
@@ -337,15 +349,15 @@ export function pollIsLate(state: WatchdogState, now: number, budgetMs: number):
  * a very slow write could look like silence.
  *
  * 🔑 **Silence is elapsed time less the gaps a SIGCONT landed in.** Elapsed time since the log
- * last changed, on the monotonic clock, minus every poll gap in which this process saw a SIGCONT
- * (it was stopped for at most that gap). A gap with no SIGCONT counts in full: a late poll is
- * late, not lenient, and the breach is judged on the clock, never on how many polls ran.
+ * last changed, on the monotonic clock, minus every gap between judged polls in which this process
+ * saw a SIGCONT (it was stopped for at most that gap). A gap with no SIGCONT counts in full: a late
+ * poll is late, not lenient, and the breach is judged on the clock, never on how many polls ran.
  *
- * @param state - What the previous poll saw
+ * @param state - What the last judged poll saw
  * @param observation - The run
  * @param observation.bytes - The progress log's current size
  * @param observation.now - The monotonic clock, in milliseconds
- * @param observation.continuedSincePoll - Whether a SIGCONT arrived since the previous poll
+ * @param observation.continuedSincePoll - Whether a SIGCONT arrived since the last judged poll
  * @param observation.budgetMs - How long silence is allowed to last
  * @returns The state to carry forward, and whether the budget was blown
  */
@@ -886,7 +898,7 @@ export function closeOverlapSink(sink: ChildOutput): void {
  * ⏱️ Every interval is read off `performance.now()`, the monotonic clock: a
  * wall clock stepped by NTP or an operator would grow or shrink the budget. The
  * monotonic clock still runs while the process is stopped, which is why the
- * watchdog excludes a poll gap a SIGCONT landed in ({@link pollWatchdog}).
+ * watchdog excludes a gap a SIGCONT landed in ({@link pollWatchdog}).
  *
  * 🚨 **`spawn` can THROW, not only emit `error`.** An argument list longer than
  * the platform allows (a query's statement travels on the command line) throws
@@ -958,7 +970,9 @@ export async function superviseRun(options: {
   const stopObservingContinues = observeContinueSignal(() => {
     continues += 1;
   });
-  let deferred: NodeJS.Immediate | undefined;
+  // The previous poll, judged or not, and how many polls in a row have been late.
+  let previousPollAt = startedAt;
+  let latePolls = 0;
   // 🪤 Declared out here and started INSIDE the promise, so the watchdog can
   // settle the run itself when it runs out of kills. Starting it outside would
   // put the escalation out of the timer's reach and force the `error` handler
@@ -1022,8 +1036,6 @@ export async function superviseRun(options: {
       if (unended !== undefined) resolve(resolveChildEnding({ code: null, signal: null, killed, killFailure: unended }));
     };
     const judge = (): void => {
-      deferred = undefined;
-      if (exited) return;
       const continuedSincePoll = continues !== continuesJudged;
       continuesJudged = continues;
       const reading = pollWatchdog(state, {
@@ -1039,12 +1051,15 @@ export async function superviseRun(options: {
     if (options.stderr !== 'inherit') options.stderr.abandoned.then(guarded(() => {
       if (!exited) kill();
     }), () => undefined);
-    // 🔑 A late poll — this process may have been stopped — is judged one event-loop turn later:
-    // libuv delivers a pending SIGCONT in the poll phase, before `setImmediate`'s check phase.
+    // 🔑 A late poll — this process may have been stopped — leaves the judgment to the next one: a
+    // real wait, never a turn of the loop, for a SIGCONT another thread may still be handling. See
+    // this module's header.
     const poll = (): void => {
-      if (exited || deferred !== undefined) return;
-      if (pollIsLate(state, performance.now(), options.budgetMs)) deferred = setImmediate(guarded(judge));
-      else judge();
+      if (exited) return;
+      const now = performance.now();
+      latePolls = pollIsLate(previousPollAt, now, options.budgetMs) ? latePolls + 1 : 0;
+      previousPollAt = now;
+      if (latePolls === 0 || latePolls > LATE_POLLS_WAITED) judge();
     };
     timer = setInterval(guarded(poll), pollIntervalMs(options.budgetMs));
   });
@@ -1053,7 +1068,6 @@ export async function superviseRun(options: {
     resolution = await settled;
   } finally {
     clearInterval(timer);
-    clearImmediate(deferred);
     stopObservingContinues();
   }
 

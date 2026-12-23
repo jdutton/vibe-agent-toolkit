@@ -8,7 +8,8 @@
  *
  * What the handlers DO is pinned through the real binary in
  * `checks-supervisor-orphan.system.test.ts`; here their lifetime on a stand-in child, the watchdog
- * poll's own kill when it throws, and the watchdog settling on a kill that never lands.
+ * poll's own kill when it throws, the watchdog settling on a kill that never lands, and a late poll
+ * waiting for a SIGCONT.
  */
 
 import type { ChildProcess } from 'node:child_process';
@@ -365,6 +366,106 @@ describe('a SIGKILL the kernel REFUSES, every time', () => {
       child.end({ code: null, signal: 'SIGKILL' });
       log.guard.release();
     }
+  });
+});
+
+/** A supervised stand-in whose polls and clock the case drives by hand: silent, under a 1 s budget. */
+interface DrivenRun {
+  readonly child: StandInChild;
+  readonly run: ReturnType<typeof superviseRun>;
+  /** Fire the next poll `gapMs` after the one before it, then let two event-loop turns pass. */
+  poll(gapMs: number): Promise<void>;
+}
+
+/** The poll interval of a 1 s budget. */
+const ON_TIME_MS = 100;
+
+/**
+ * Supervise a silent stand-in with every poll and the monotonic clock driven by hand.
+ *
+ * @param drive - What the case does with the run
+ */
+async function withDrivenRun(drive: (driven: DrivenRun) => Promise<void>): Promise<void> {
+  const child = new StandInChild();
+  spawnMock.mockReturnValue(child);
+  statMock.mockImplementation(() => ({ size: 0 }));
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const log = progressLog();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const run = superviseRun({ verb: 'resources check', args: [], log, budgetMs: 1000, format: 'json', stderr: 'inherit' });
+    const poll = async (gapMs: number): Promise<void> => {
+      clock += gapMs;
+      vi.advanceTimersToNextTimer();
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    await drive({ child, run, poll });
+    if (child.exitCode === null) child.end({ code: null, signal: 'SIGKILL' });
+    await run;
+  } finally {
+    vi.useRealTimers();
+    log.guard.release();
+  }
+}
+
+describe('a late poll waits for the SIGCONT that says why it is late', () => {
+  // 🚨 The kernel may hand SIGCONT to any thread, so its listener can run after the late poll and
+  // after that poll's `setImmediate`. A judgment made by then kills a healthy run at its `fg`.
+  it.skipIf(process.platform === 'win32')('a listener that runs after the late poll\'s setImmediate still saves the run, and later silence counts', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      await poll(5000);
+      process.emit('SIGCONT', 'SIGCONT');
+      for (let polls = 0; polls < 10; polls += 1) await poll(ON_TIME_MS);
+      expect(child.kill).not.toHaveBeenCalled();
+
+      // The stop and the wait are left out; a whole budget of silence after them is not.
+      await poll(ON_TIME_MS);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('a run stopped again during the wait is not killed', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      // The second stop discards the first SIGCONT while it is still pending: only the last is seen.
+      await poll(5000);
+      await poll(5000);
+      process.emit('SIGCONT', 'SIGCONT');
+      await poll(ON_TIME_MS);
+      expect(child.kill).not.toHaveBeenCalled();
+    });
+  });
+
+  it('a silent child is killed one poll after a late one when no SIGCONT comes', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      await poll(5000);
+      expect(child.kill).not.toHaveBeenCalled();
+      await poll(ON_TIME_MS);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('a machine on which every poll is late still kills a silent child, at the third', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      await poll(5000);
+      await poll(5000);
+      expect(child.kill).not.toHaveBeenCalled();
+      await poll(5000);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('a child that exits during the wait is not killed, and nothing is left listening or polling', async () => {
+    const listening = process.listenerCount('SIGCONT');
+    await withDrivenRun(async ({ child, run, poll }) => {
+      await poll(5000);
+      child.end({ code: 3, signal: null });
+      await expect(run).resolves.toMatchObject({ outcome: 'abnormal', death: { kind: 'no-output', code: 3 } });
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+    expect(process.listenerCount('SIGCONT')).toBe(listening);
   });
 });
 

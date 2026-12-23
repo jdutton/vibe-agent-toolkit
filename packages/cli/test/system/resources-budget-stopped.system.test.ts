@@ -4,24 +4,21 @@
  *
  * The supervisor and its child share the terminal's process group (the child is never `detached`),
  * so Ctrl-Z's SIGTSTP stops both by its default action and `fg`'s SIGCONT continues both. The
- * supervisor never intercepts SIGTSTP; it only observes SIGCONT, and a late poll is judged one
- * event-loop turn later, by when a pending SIGCONT has been delivered, so the gap the stop lay in
- * is left out of the silence. Before, the whole stopped interval read as silence, and the first
- * poll after `fg` killed a healthy run as a runaway. `check` and `query` share the one supervisor;
- * this drives `query`, the cheaper of the two.
+ * supervisor never intercepts SIGTSTP; it only observes SIGCONT, and a late poll leaves the
+ * judgment to the next one, by when the SIGCONT has been handled, so the gap the stop lay in is
+ * left out of the silence. A SIGCONT handled later than the late poll is pinned on a hand-driven
+ * clock in `check-supervisor-guard.test.ts`: which thread the kernel gives it to is not ours to
+ * set. `check` and `query` share the one supervisor; this drives `query`, the cheaper of the two.
  *
  * The cases send signals to the group, as a terminal does. The group is a job in this session
  * (`ownGroup: 'job'`), never a new session: a new session's group is orphaned, and the kernel
  * discards SIGTSTP sent to one.
  *
- * The last case pins the event-loop ordering the design rests on, on whatever platform runs it.
- *
  * ⚠️ Not on Windows: there is no stop signal there, and so no stopped time to count.
  */
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 
 import { gitExecutable, NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -168,31 +165,5 @@ describe.skipIf(process.platform === 'win32')('a supervised run stopped and cont
     expect(ending, `the supervisor never ended; stopped: ${String(isStopped(supervisorPid))}`).toBeDefined();
     expect(ending?.code, ending?.stderr).toBe(0);
     expect(JSON.stringify(ending?.document)).toContain('a.md');
-  });
-
-  it('the ordering the watchdog rests on: a pending SIGCONT is delivered before the late timer\'s setImmediate', async () => {
-    const probe = spawn('perl', ['-e', 'setpgrp(0, 0); exec @ARGV or die "exec: $!"', NODE_EXECUTABLE,
-      fileURLToPath(new URL('test-helpers/sigcont-ordering-probe.mjs', import.meta.url))], { stdio: ['ignore', 'pipe', 'inherit'] });
-    let out = '';
-    probe.stdout.on('data', (chunk: Buffer) => {
-      out += chunk.toString('utf-8');
-    });
-    const exited = new Promise<void>((resolve) => probe.once('exit', () => resolve()));
-    try {
-      expect(await within(10_000, () => out.startsWith('ready'))).toBe(true);
-      const pid = probe.pid ?? Number.NaN;
-      process.kill(-pid, 'SIGTSTP');
-      expect(await within(5000, () => isStopped(pid))).toBe(true);
-      await sleep(500);
-      process.kill(-pid, 'SIGCONT');
-      await exited;
-      const line = out.split('\n')[1] ?? '{}';
-      // The measurement itself, in the CI log for each platform: the module header cites it.
-      console.info(`SIGCONT ordering, ${process.platform} ${process.version}: ${line}`);
-      const measuredOrder = JSON.parse(line) as { inImmediate?: boolean };
-      expect(measuredOrder.inImmediate, out).toBe(true);
-    } finally {
-      if (probe.exitCode === null) probe.kill('SIGKILL');
-    }
   });
 });
