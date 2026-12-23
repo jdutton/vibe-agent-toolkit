@@ -154,6 +154,31 @@ describe('a directory a files: pattern searches and cannot list', () => {
     expect(issues[1]?.message).toContain("dist/gen/locked: read refused with EACCES; files: source 'dist/gen/**/*' needs it");
   });
 
+  // A directory with read permission and no search: its names are listed, and nothing more is told of them.
+  it('is refused too when it lists its names and lets none of them be looked at', async () => {
+    const { projectRoot, skillOutputDir } = makeApplySandbox();
+    const match = toForwardSlash(safePath.join(projectRoot, 'dist', 'gen', DATA_FILE));
+    const refusing = async <T>(run: () => Promise<T>): Promise<T> => {
+      const session = installFaultFs({ within: projectRoot, faults: [{ op: 'lstat', path: (path) => path === match, errno: 'EACCES' }] });
+      try {
+        return await run();
+      } finally {
+        session.restore();
+      }
+    };
+    await expect(refusing(() => applyFilesConfig({ filesConfig: [LOCKED_ENTRY], projectRoot, skillOutputDir })))
+      .rejects.toMatchObject({ code: FS_FAULT_CODE, side: 'source', errno: 'EACCES', path: match });
+    const { unreadable, skipped } = await refusing(() => collectPreBuildGlobFindings([LOCKED_ENTRY], projectRoot, 'report'));
+    expect({ unreadable, skipped }).toEqual({ unreadable: [{ source: LOCKED_ENTRY.source, absPath: match, errno: 'EACCES' }], skipped: [] });
+  });
+
+  // `ignore` does nothing for a build, so the way out it is given for other paths is not one here.
+  it('is told how to fix it: no severity makes a build go on', async () => {
+    const [issue] = await reported([LOCKED_ENTRY], 'EACCES');
+    expect(issue?.fix).toMatch(/narrow the pattern/);
+    expect(issue?.fix).toMatch(/hides this in `vat audit` only/);
+  });
+
   it.each(['EMFILE', 'EBUSY'] as const)('still stops a run that reports when the machine answers %s', async (errno) => {
     await expect(reported([LOCKED_ENTRY], errno)).rejects.toMatchObject({ code: FS_FAULT_CODE, errno });
   });

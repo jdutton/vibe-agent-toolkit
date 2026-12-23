@@ -123,7 +123,7 @@ async function resolveGitUrl(
  */
 function requireRequestable(url: string, shown: string): void {
   if (loginCannotBePlaced(url)) {
-    throw new SkillSourceFetchError(`Invalid url skill source ${shown}: where its login ends cannot be told. Percent-encode a #, ? or / in the login.`);
+    throw new SkillSourceFetchError(String.raw`Invalid url skill source ${shown}: where its login ends cannot be told. Percent-encode a #, ?, / or \ (%5C) in the login.`);
   }
   if (URL.parse(url) === null) throw new SkillSourceFetchError(`Invalid url skill source ${shown}: it is not a URL.`);
 }

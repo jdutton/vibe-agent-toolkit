@@ -50,7 +50,7 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, type PreBuildGlobFindings, preBuildGlobFindingsToIssues } from '../files-config.js';
+import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues, unreadableGlobPathToIssue } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
@@ -134,6 +134,16 @@ export interface ExcludedReferenceDetail {
   matchedPattern?: string | undefined;
 }
 
+/** A path behind a `SCAN_PATH_UNREADABLE` issue of a {@link PackagingValidationResult}. */
+interface RefusedPath {
+  readonly absPath: string;
+  /**
+   * The message of its issue. A path outside the root that locations are relative to leaves its issue
+   * without one, and then only the message says which issue is this path's.
+   */
+  readonly message: string;
+}
+
 /**
  * Enhanced validation result using the unified framework
  */
@@ -181,11 +191,10 @@ export interface PackagingValidationResult {
   ignoredErrors: AllowRecord[];
 
   /**
-   * Absolute paths behind the `SCAN_PATH_UNREADABLE` issues in `allErrors` that a `files:` pattern
-   * needed. Such a path can lie outside the root locations are relative to, and its issue then has no
-   * location: a caller that met the path some other way recognises it here. Never published.
+   * The paths a `files:` pattern needed and the system would not show, whether or not a severity took
+   * their `SCAN_PATH_UNREADABLE` issue out of `allErrors`. Never published.
    */
-  refusedPaths: readonly string[];
+  refusedPaths: readonly RefusedPath[];
 
   /**
    * Capability observations rolled up from compat detectors.
@@ -609,11 +618,6 @@ function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' |
   return shared.unreadable === 'refuse' ? 'refuse' : 'report';
 }
 
-/** The `refusedPaths` of a result: none when a severity of `ignore` or an allow entry took their issues out of `emitted`. */
-function filedRefusals({ unreadable }: PreBuildGlobFindings, emitted: readonly ValidationIssue[]): string[] {
-  return emitted.some(({ code }) => code === 'SCAN_PATH_UNREADABLE') ? unreadable.map(({ absPath }) => absPath) : [];
-}
-
 /**
  * Validate a skill for packaging
  *
@@ -896,7 +900,7 @@ export async function validateSkillForPackaging(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
-    refusedPaths: filedRefusals(globFindings, framework.emitted),
+    refusedPaths: globFindings.unreadable.map((path) => ({ absPath: path.absPath, message: unreadableGlobPathToIssue(path, locationRoot).message })),
     observations,
     evidence,
     metadata: {

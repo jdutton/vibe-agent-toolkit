@@ -298,6 +298,18 @@ describe('stageHarness - links in the plugin\'s manifest directory', () => {
     expect(result.manifest.entries).toHaveLength(1);
   });
 
+  it('lists a directory many links lead to once to hash it and once to follow its links', async ({ skip }) => {
+    const tmp = getTempDir();
+    const session = installFaultFs({ within: normalizedTmpdir() });
+    try {
+      await stageWithLink(tmp, `../${REL_SKILL_PATH}`, 'dir', skip, ['one', 'two', 'three']);
+    } finally {
+      session.restore();
+    }
+    const listed = session.calls.filter(({ family, path }) => family === 'list' && /\.claude-plugin\/(?:one|two|three)$/.test(path));
+    expect(listed).toHaveLength(2);
+  });
+
   it('refuses a link back to the plugin', async ({ skip }) => {
     await expect(stageWithLink(getTempDir(), '..', 'dir', skip)).rejects.toThrow(/leads the walk back into itself/);
   });

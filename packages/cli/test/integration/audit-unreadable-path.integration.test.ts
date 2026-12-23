@@ -141,6 +141,27 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     },
   );
 
+  // The skill's own `ignore` speaks for the skill: the walk met the directory too, and nobody hid that.
+  it.each([
+    ['ignore', undefined, [['unknown', 'warning']]],
+    ['ignore', 'error', [['unknown', 'error']]],
+    ['info', 'error', [['agent-skill', 'info']]],
+  ] as const)('is still reported when the skill rates it %s and the project %s', async (ofSkill, ofProject, expected) => {
+    fs.chmodSync(unreadableDir, UNREADABLE);
+    const config = safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml');
+    const severity = (value: string, indent: string): string => `${indent}validation:\n${indent}  severity:\n${indent}    SCAN_PATH_UNREADABLE: ${value}\n`;
+    // Outside `include`, so the skill has a block by its name and no config declares it.
+    fs.writeFileSync(config, 'version: 1\nskills:\n  include: ["none/*/SKILL.md"]\n'
+      + (ofProject === undefined ? '' : `  defaults:\n${severity(ofProject, '    ')}`)
+      + `  config:\n    demo:\n${severity(ofSkill, '      ')}`);
+    try {
+      const results = await runAudit(skillDir, { warnUnreferencedFiles: true });
+      expect(results.flatMap(r => r.issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => [r.type, i.severity]))).toEqual(expected);
+    } finally {
+      fs.rmSync(config);
+    }
+  });
+
   // Excluded on purpose, so no lane says it was not read; the files that can be are still judged.
   it.each(['sub', 'sub/**'])('says nothing of it under --exclude %s, and still names an unreferenced file', async (pattern) => {
     fs.chmodSync(unreadableDir, UNREADABLE);

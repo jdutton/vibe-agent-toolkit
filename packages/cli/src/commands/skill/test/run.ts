@@ -393,6 +393,15 @@ function loadGlobalTestConfig(cwd: string): SkillTestGlobalConfig {
   return loadConfig(projectRoot, 'source')?.test;
 }
 
+/**
+ * Refuse a URL given as a directory. Taken for a path, it would make directories named by its parts, a
+ * login among them. The refusal does not repeat the value: it can hold that login.
+ */
+function requireNotUrl(value: string | undefined, flagName: string): void {
+  if (value === undefined || !/https?:/i.test(value)) return;
+  throw new CommandRefusalError('USAGE_INVALID', `${flagName} takes the path of a directory, and the value given holds "http:" or "https:".`);
+}
+
 /** Copy flag-only passthrough options (no config counterpart) onto opts. */
 function applyFlagOnlyOptions(opts: HarnessOpts, options: SkillTestRunOptions): void {
   if (options.refresh !== undefined) opts.refresh = options.refresh;
@@ -1335,6 +1344,8 @@ async function preflightKnobsAndConfig(
   try {
     assertValidAuth(options.auth);
     assertValidRequireAuth(options.requireAuth);
+    requireNotUrl(options.out, '--out');
+    requireNotUrl(options.workdir, '--workdir');
     return {
       knobs: coerceKnobs(options),
       config: await loadTestConfig(subject, cwd),

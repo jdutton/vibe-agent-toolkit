@@ -774,6 +774,21 @@ describe('vat skill test run (--evals resolves against the cwd)', () => {
     expect(opts.evalsSubpath).toBeUndefined();
   });
 
+  // Taken for a path, it would make a directory whose name is the login.
+  it.each([
+    ['--out', { out: 'https://operator:s3cret@host.invalid/out' }],
+    ['--workdir', { workdir: './HTTP://operator:s3cret@host.invalid/work' }],
+    ['--workdir', { workdir: 'https:/operator:s3cret@host.invalid/work' }],
+  ])('refuses a URL given as %s, without repeating it', async (flag, flags) => {
+    const { harnessSpy, stderrSpy } = installRunSpies();
+    const stdout = vi.spyOn(process.stdout, 'write');
+    await runSkillTestRun(ENV_TEST_SKILL, { ...flags, iUnderstandThisRunsSkillCode: true });
+    expect(harnessSpy).not.toHaveBeenCalled();
+    const printed = stdout.mock.calls.map((c) => String(c[0]));
+    expect(publishedDocument(printed)['error']).toMatchObject({ code: 'USAGE_INVALID', message: expect.stringContaining(flag) as unknown });
+    expect([...printed, ...stderrSpy.mock.calls.map((c) => String(c[0]))].join('')).not.toContain('s3cret');
+  });
+
   // A reference on the command line that names nothing is the invocation's mistake,
   // refused before the harness runs — never an INTERNAL_ERROR out of staging.
   it.each([

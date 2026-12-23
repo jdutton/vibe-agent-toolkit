@@ -12,6 +12,7 @@ import { type FSOption, glob } from 'glob';
 
 import { compareCodeUnits } from '../../compare-code-units.js';
 import { fsFaultOf, isUnresolvableLinkError } from '../../errors/errno-table.js';
+import { toForwardSlash } from '../../path-core.js';
 import { lstat, lstatSync, readdir, readdirSync, readlink, readlinkSync } from '../fs/primitives.js';
 import { withGivenRoot } from '../place/root-store.js';
 
@@ -34,9 +35,12 @@ class Refusals {
     if (!isUnresolvableLinkError(error) && !this.#byPath.has(path)) this.#byPath.set(path, error);
   }
 
-  /** The errors kept, one a path. Listings answer in any order, so by path: the same tree always gives the same answer. */
+  /**
+   * The errors kept, one a path. Listings answer in any order, so by path: the same tree always gives
+   * the same answer, on Windows too, where the library's `\` sorts after the letters `/` sorts before.
+   */
   inOrder(): unknown[] {
-    return [...this.#byPath].toSorted(([a], [b]) => compareCodeUnits(a, b)).map(([, error]) => error);
+    return [...this.#byPath].toSorted(([a], [b]) => compareCodeUnits(toForwardSlash(a), toForwardSlash(b))).map(([, error]) => error);
   }
 }
 

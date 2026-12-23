@@ -864,6 +864,19 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** file a row for every `getUnreadableResources()` entry among the linked files, and the
   same from the projection lane.
 
+### A URL in a project's own files is quoted with its login or key
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (a secret in a report)
+- **Mechanism:** a URL given to a command is shown without its login and query (`shownUrl`), and so is
+  an MCP server's in audit evidence. A command that prints what a project's file holds prints it as
+  written: `vat inventory` copies the `mcpServers` block of a manifest whole.
+- **Reproduce:** give a plugin's `plugin.json` the server
+  `"api": {"type": "http", "url": "https://user:secret@host.invalid/mcp?key=k3y"}` and run
+  `vat inventory <plugin>`: the output holds the whole `url`. Reproduced.
+- **Where:** [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
+- **Fix:** hide the URLs where the inventory is written, not where it is read (the compatibility analysis
+  needs the host), then look for other commands that quote a project's file.
+
 ### `vat inventory` lists no links for a gitignored skill, and does not say why
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes

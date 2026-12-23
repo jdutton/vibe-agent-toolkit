@@ -49,7 +49,9 @@ const httpStart = (url: string): number => url.search(/https?:/i);
 
 /**
  * Whether `url` is an http(s) URL that looks to hold a login nothing can tell from the rest of it,
- * such as `https://user:p#ss@host/`: {@link shownUrl} shows nothing of it, and no one can use it.
+ * such as `https://user:p#ss@host/`: {@link shownUrl} shows nothing of it, and no one can use it. So is
+ * one whose host depends on who reads it: of `https://corp\user:pw@host/` a URL parser asks `corp`,
+ * with the password in the path, where git and whoever typed it mean `host`.
  *
  * What cannot be told apart, and is taken for a path with an `@` in it: a login with a `/` whose first
  * part reads as a host (`https://user/pw@host/`), and `https:\corp\user:pw@host\`, which Windows makes
@@ -62,8 +64,9 @@ export function loginCannotBePlaced(url: string): boolean {
   if (start === -1) return false;
   const http = url.slice(start);
   if (CUT_LOGIN.test(http)) return true;
-  const parsed = URL.parse(hideLogins(http));
-  return parsed === null ? http.includes('@') : parsed.username !== '' || parsed.password !== '';
+  const shown = URL.parse(hideLogins(http));
+  if (shown === null) return http.includes('@');
+  return shown.username !== '' || shown.password !== '' || URL.parse(http)?.host !== shown.host;
 }
 
 /**

@@ -85,7 +85,7 @@ export function parseGitUrl(input: string): ParsedGitUrl {
 
   const shown = shownUrl(trimmed);
   if (loginCannotBePlaced(trimmed)) {
-    throw new Error(`Invalid git URL ${shown}: where its login ends cannot be told. Percent-encode a #, ? or / in the login.`);
+    throw new Error(String.raw`Invalid git URL ${shown}: where its login ends cannot be told. Percent-encode a #, ?, / or \ (%5C) in the login.`);
   }
 
   // file:// form: file:///path/to/repo[#ref[:subpath]] — used primarily by

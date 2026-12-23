@@ -4,6 +4,11 @@
   `vat claude plugin build`, `vat skills validate`, `vat validate`, `vat verify` and `vat skill review`**
   (exit 2). Its files were left out of the skill without a word. Make it readable, or narrow the pattern.
   `vat audit` goes on, and reports `SCAN_PATH_UNREADABLE` on each skill that needs it; `--exclude` drops that.
+  A directory that lists its names but lets none of its files be looked at counts too.
+- **An http(s) URL with a `\` in its login (`https://corp\user:password@host/...`) is refused**, wherever a
+  command takes a git or `.zip` URL: programs disagree on which server it names. Write `%5C` for the `\`.
+- **`vat skill test run` refuses a URL given as `--out` or `--workdir`** (`USAGE_INVALID`). It made
+  directories named after the URL, its login included.
 - **`vat skill test run` needs `--evals` for a `url:` skill with a query, unless the skill ships its own
   `evals.json`** (`USAGE_INVALID`). VAT hides the query, so it cannot keep a suite for it by name.
 - **`vat skill test run` refuses a skill source holding a named pipe, socket or device**
@@ -52,7 +57,9 @@
 
 ### Fixed
 
-- **A login in a URL, or the query of an http(s) URL, no longer reaches what VAT prints, names or writes.**
+- **A login in a URL you give a command, or the query of an http(s) one, no longer reaches what VAT prints,
+  names or writes**, nor does one in the places listed here. A URL in a project's own files can still be
+  quoted elsewhere: `vat inventory` prints an MCP server's `url` as it is written.
   If you shared any of these, change the login: the report, harness directory, `staged.manifest.json` and
   `provenance.json` of `vat skill test run`; `data.provenance.url` of `vat audit <git-url>`, and the clone
   `--debug` keeps; the sources in `vat corpus scan`'s `summary.yaml`; the commit message

@@ -111,6 +111,7 @@ describe('copyTree onto: fresh / merge — what is already there', () => {
 
     expect(ops.indexOf('open')).toBeGreaterThan(ops.indexOf('unlink'));
     expect(ops).toContain('unlink');
+    expect(ops).not.toContain('mkdir');
     expect((await fs.lstat(target)).isFile()).toBe(true);
     expect(await fs.readdir(root)).not.toContain('absent.txt');
   });

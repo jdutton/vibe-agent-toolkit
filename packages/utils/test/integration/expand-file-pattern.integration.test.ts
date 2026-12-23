@@ -390,6 +390,17 @@ describe('a directory it must read but cannot is thrown', () => {
     expect(fsFaultOf(await rejection(() => expandOrThrow('**/*', { directory: plain, dotFiles: true })))).toMatchObject({ errno: 'EIO' });
   });
 
+  // On Windows the library names paths with a backslash, which sorts after the letters.
+  it('in path order whichever way the system separates a path', async () => {
+    const directory = scratch.create();
+    plantFiles(directory, { 'a/in/x.md': '', 'aB/x.md': '' });
+    const refusedAt = (name: string): FaultRule => ({ family: 'list', path: (path) => path === toForwardSlash(safePath.join(directory, name)), errno: 'EACCES' });
+    session = installFaultFs({ within: directory, faults: [refusedAt('aB'), refusedAt('a/in')] });
+    const refused: string[] = [];
+    await expandFilePattern('**/*', { directory, dotFiles: true, unreadable: { degrade: (error) => refused.push(toForwardSlash(fsFaultOf(error)?.path ?? '')) } });
+    expect(refused).toEqual(['a/in', 'aB'].map((name) => toForwardSlash(safePath.join(directory, name))));
+  });
+
   it('a directory gone since its parent was listed is not', async () => {
     refuse({ family: 'list', path: at('docs/deep'), errno: 'ENOENT' });
     expect(await expandOrThrow('docs/**', { directory: plain, dotFiles: true })).toEqual(['docs/B.md', 'docs/a.md', 'docs/note.txt']);

@@ -153,14 +153,19 @@ describe('a source that cannot be staged', () => {
   });
 });
 
-it('resolves, and names as a leftover, a replaced copy the OS will not delete', async () => {
-  const { stagedDir } = await resolveIt();
+it.each([
+  ['path', resolveIt, `path-${FIXED_HASH}`],
+  ['npm', (): Promise<ResolvedSkillSource> => resolveNpmSource('fixed@1.0.0/skill', suite.ctx), `npm-${FIXED_HASH}`],
+])('resolves, and names as a leftover, a replaced copy the OS will not delete (%s)', async (_kind, resolve, stagedName) => {
+  plantFiles(safePath.join(suite.root, 'node_modules', 'fixed'), { 'package.json': '{}' });
+  plantFiles(safePath.join(suite.root, 'node_modules', 'fixed', 'skill'), FIXED_TREE);
+  const { stagedDir } = await resolve();
   const kept: FaultRule = { op: 'rm', path: (at) => at.endsWith('.previous'), errno: 'EBUSY' };
 
-  const { value } = await traced([kept], resolveIt);
+  const { value } = await traced([kept], resolve);
 
   expect(existsSync(stagedDir)).toBe(true);
   expect(value.leftovers).toHaveLength(1);
   expect(isFsFaultError(value.leftovers[0])).toBe(true);
-  expect((value.leftovers[0] as Error).message).toContain(`.path-${FIXED_HASH}`);
+  expect((value.leftovers[0] as Error).message).toContain(`.${stagedName}`);
 });

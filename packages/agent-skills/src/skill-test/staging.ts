@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, forEachInOrder, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
-import { applyTreePlan, copyTree, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, forEachInOrder, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { applyTreePlan, copyTree, followedRealpathSync, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from '../skill-source/content-hash.js';
 import type {
@@ -246,12 +246,16 @@ export function stagedDirName(name: string): string {
 
 /**
  * Follow every entry under `dir`, and throw at a link that leads nowhere in the staged tree `within`.
- * Only on a tree {@link hashDirectory} has walked: it refuses the loop this would not end on.
+ *
+ * @param followed - The directories already followed, by real path: many links may lead to one
  */
-function requireLiveLinks(dir: string, within: string): void {
+function requireLiveLinks(dir: string, within: string, followed: Set<string>): void {
+  const real = toForwardSlash(followedRealpathSync(dir, within));
+  if (followed.has(real)) return;
+  followed.add(real);
   for (const name of readdirSync(dir)) {
     const path = safePath.join(dir, name);
-    if (requireFollowedStatSync(path, within).isDirectory()) requireLiveLinks(path, within);
+    if (requireFollowedStatSync(path, within).isDirectory()) requireLiveLinks(path, within, followed);
   }
 }
 
@@ -269,7 +273,7 @@ async function stagedContentHash({ skillDir, pluginRoot }: { skillDir: string; p
     if (pluginRoot === null) return skill;
     const manifestDir = safePath.joinUnderRoot(pluginRoot, PLUGIN_MANIFEST_DIR);
     const manifest = await hashDirectory(manifestDir);
-    requireLiveLinks(manifestDir, pluginRoot);
+    requireLiveLinks(manifestDir, pluginRoot, new Set());
     return createHash('sha256').update(`${manifest}:${skill}`).digest('hex');
   } catch (error) {
     // `hashDirectory` calls what it reads the author's source; this tree is VAT's own copy of it.

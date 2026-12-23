@@ -8,10 +8,11 @@
  */
 
 import fs from 'node:fs';
+import { basename } from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
+import { CANNOT_DENY_READS, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
@@ -28,9 +29,9 @@ const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Shor
 
 /**
  * A project where each of `shippers` has a pattern over `base`, whose `locked/` nobody may list.
- * `failing` is the one that rates an unreadable path an error.
+ * `failing` is the one that rates an unreadable path an error, `mode` what `locked/` has instead of none.
  */
-function lockedProject(base: string, shippers: readonly string[], failing?: string): string {
+function lockedProject(base: string, shippers: readonly string[], { failing, mode = 0o000 }: { failing?: string; mode?: number } = {}): string {
   const root = fs.mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-files-unreadable-'));
   const files: Record<string, string> = {
     'vibe-agent-toolkit.config.yaml': [
@@ -50,7 +51,7 @@ function lockedProject(base: string, shippers: readonly string[], failing?: stri
   };
   const write = writerUnder(root);
   for (const [rel, body] of Object.entries(files)) write(rel, body);
-  fs.chmodSync(safePath.join(root, base, 'locked'), 0o000);
+  fs.chmodSync(safePath.join(root, base, 'locked'), mode);
   return root;
 }
 
@@ -68,10 +69,102 @@ function refusalOf(args: readonly string[], cwd: string): { status: number | nul
 
 const STOPPED = { status: 2, refusal: 'INPUT_UNREADABLE' };
 
+/** `vat <args>` in a project whose skill has a pattern over `base`. */
+function inLockedProject<T>(base: string, run: (root: string) => T): T {
+  const root = lockedProject(base, ['shipper']);
+  try {
+    return run(root);
+  } finally {
+    removeProject(root, base);
+  }
+}
+
 // `dist/` is build output, which the link-graph crawl never enters, so for the skills verbs only the
 // pattern meets it. `assets/` is project content, which that crawl lists as well.
-describe.skipIf(CANNOT_DENY_READS).each(['dist/gen', 'assets/gen'])('an unreadable directory under a files: pattern over %s', (base) => {
+describe.skipIf(CANNOT_DENY_READS).each(['dist/gen', 'assets/gen'])('vat audit, with an unreadable directory under a files: pattern over %s', (base) => {
   const lockedRel = `${base}/locked`;
+  let projectDir: string;
+  let results: Awaited<ReturnType<typeof runAudit>>;
+
+  beforeAll(async () => {
+    projectDir = lockedProject(base, ['shipper']);
+    results = await runAudit(projectDir);
+  });
+
+  afterAll(() => {
+    removeProject(projectDir, base);
+  });
+
+  it('files it once, on that directory, and keeps every other finding', () => {
+    const issues = results.flatMap((result) => result.issues);
+    expect(issues.filter(({ code }) => code === UNREADABLE_CODE).map(({ location, severity }) => ({ location, severity })))
+      .toEqual([{ location: lockedRel, severity: 'warning' }]);
+    expect(issues.filter(({ code }) => code === OTHER_CODE).map(({ location }) => location).sort((a, b) => String(a).localeCompare(String(b))))
+      .toEqual([NEIGHBOUR, SHIPPER]);
+  });
+
+  it('files it on the skill whose pattern it is, naming the pattern and no absolute path', () => {
+    const holder = results.find((result) => result.issues.some(({ code }) => code === UNREADABLE_CODE));
+    expect(holder?.type).toBe('agent-skill');
+    expect(holder?.path.endsWith(SHIPPER)).toBe(true);
+    const message = holder?.issues.find(({ code }) => code === UNREADABLE_CODE)?.message ?? '';
+    expect(message).toContain(`${base}/**/*`);
+    expect(message).toContain('EACCES');
+    expect(message).not.toContain(projectDir);
+  });
+
+  it.each([lockedRel, `${base}/**`])('says nothing of it under --exclude %s', async (pattern) => {
+    const codes = (await runAudit(projectDir, { exclude: [pattern] })).flatMap((result) => result.issues.map(({ code }) => code));
+    expect(codes).not.toContain(UNREADABLE_CODE);
+    expect(codes).toContain(OTHER_CODE);
+  });
+});
+
+/** The type of each result that names `<base>/locked`, refused to every listing, when the skill alone is audited. */
+async function holders(projectDir: string, base: string, exclude: readonly string[]): Promise<string[]> {
+  const locked = safePath.join(projectDir, base, 'locked');
+  // One rule fails one call, so there is one for each listing the audit may make of it.
+  const refusals = Array.from({ length: 4 }, () => ({ family: 'list' as const, path: (path: string) => path === locked, errno: 'EACCES' as const }));
+  const session = installFaultFs({ within: projectDir, faults: refusals });
+  try {
+    return (await runAudit(safePath.join(projectDir, 'skills/shipper'), { exclude: [...exclude] }))
+      .flatMap((result) => result.issues.filter(({ code }) => code === UNREADABLE_CODE).map(() => result.type));
+  } finally {
+    session.restore();
+  }
+}
+
+// The directory lies outside what is audited, so its finding has no location to be recognised by. The
+// refusal is injected, so these run on Windows, where a path outside is spelled another way too.
+describe('vat audit of the skill alone, whose files: pattern needs an unreadable directory outside it', () => {
+  // The pattern and the link graph both list it.
+  const base = 'assets/gen';
+  let projectDir: string;
+
+  beforeAll(() => {
+    projectDir = lockedProject(base, ['shipper'], { mode: 0o755 });
+  });
+
+  afterAll(() => {
+    removeProject(projectDir, base);
+  });
+
+  it('files it once, on the skill', async () => {
+    expect(await holders(projectDir, base, [])).toEqual(['agent-skill']);
+  });
+
+  it.each([`${base}/**`, `../../${base}/locked`, '**/locked'])('says nothing of it under --exclude %s', async (pattern) => {
+    expect(await holders(projectDir, base, [pattern])).toEqual([]);
+  });
+
+  // Every path outside is under the directories the scan itself is in, so their names exclude nothing.
+  it('still files it when a pattern matches only a directory that holds the scan', async () => {
+    expect(await holders(projectDir, base, [`**/${basename(projectDir)}/**`, 'gen/**'])).toEqual(['agent-skill']);
+  });
+});
+
+describe.skipIf(CANNOT_DENY_READS)('the verbs that need every file of the skill stop at an unreadable directory under its files: pattern', () => {
+  const base = 'dist/gen';
   let projectDir: string;
 
   beforeAll(() => {
@@ -82,54 +175,23 @@ describe.skipIf(CANNOT_DENY_READS).each(['dist/gen', 'assets/gen'])('an unreadab
     removeProject(projectDir, base);
   });
 
-  it('vat audit files it once, on that directory, and keeps every other finding', async () => {
-    const results = await runAudit(projectDir);
-
-    const issues = results.flatMap((result) => result.issues);
-    expect(issues.filter(({ code }) => code === UNREADABLE_CODE).map(({ location, severity }) => ({ location, severity })))
-      .toEqual([{ location: lockedRel, severity: 'warning' }]);
-    expect(issues.filter(({ code }) => code === OTHER_CODE).map(({ location }) => location).sort((a, b) => String(a).localeCompare(String(b))))
-      .toEqual([NEIGHBOUR, SHIPPER]);
-  });
-
-  it('vat audit files it on the skill whose pattern it is, naming the pattern and no absolute path', async () => {
-    const results = await runAudit(projectDir);
-
-    const holder = results.find((result) => result.issues.some(({ code }) => code === UNREADABLE_CODE));
-    expect(holder?.type).toBe('agent-skill');
-    expect(holder?.path.endsWith(SHIPPER)).toBe(true);
-    const message = holder?.issues.find(({ code }) => code === UNREADABLE_CODE)?.message ?? '';
-    expect(message).toContain(`${base}/**/*`);
-    expect(message).toContain('EACCES');
-    expect(message).not.toContain(projectDir);
-  });
-
-  // The directory lies outside what is audited, so it has no location to be recognised by.
-  it('vat audit of the skill alone files each unreadable directory once, on the skill', async () => {
-    const holders = (await runAudit(safePath.join(projectDir, 'skills/shipper')))
-      .flatMap((result) => result.issues.filter(({ code }) => code === UNREADABLE_CODE).map(() => result.type));
-    expect(holders).toEqual(['agent-skill']);
-  });
-
-  it.each([lockedRel, `${base}/**`])('vat audit --exclude %s says nothing of it', async (pattern) => {
-    const codes = (await runAudit(projectDir, { exclude: [pattern] })).flatMap((result) => result.issues.map(({ code }) => code));
-    expect(codes).not.toContain(UNREADABLE_CODE);
-    expect(codes).toContain(OTHER_CODE);
-  });
-
-  it.each(['validate', 'build'])('vat skills %s stops', (verb) => {
+  it.each(['validate', 'build'])('vat skills %s', (verb) => {
     expect(refusalOf(['skills', verb], projectDir)).toEqual(STOPPED);
   });
 
   // This verb writes a document for a person, so its refusal is text on stderr.
-  it('vat skill review stops with no review', () => {
+  it('vat skill review, with no review', () => {
     const { status, stdout, stderr } = executeCli(binPath, ['skill', 'review', SHIPPER], { cwd: projectDir });
     expect({ status, stdout }).toEqual({ status: 2, stdout: '' });
-    expect(stderr).toContain(lockedRel);
+    expect(stderr).toContain(`${base}/locked`);
   });
 
-  it.each(['validate', 'verify'])('vat %s does not finish', (verb) => {
+  it.each(['validate', 'verify'])('vat %s, unfinished', (verb) => {
     expect(refusalOf([verb], projectDir)).toEqual({ status: 2, refusal: 'RUN_INCOMPLETE' });
+  });
+
+  it('vat skills build, over project content too', () => {
+    expect(inLockedProject('assets/gen', (root) => refusalOf(['skills', 'build'], root))).toEqual(STOPPED);
   });
 });
 
@@ -148,7 +210,7 @@ describe.skipIf(CANNOT_DENY_READS)('an unreadable directory the skills of a proj
 
   // Neither skill can be built, and each may rate it differently.
   it('is a vat audit finding of each skill that names it, at that skill\'s severity', () => {
-    const root = lockedProject(base, ['shipper', 'neighbour'], 'shipper');
+    const root = lockedProject(base, ['shipper', 'neighbour'], { failing: 'shipper' });
     try {
       const { status, stdout } = runAuditCli(root);
       const report = parseYaml(stdout) as {

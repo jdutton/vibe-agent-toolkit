@@ -40,7 +40,6 @@ describe('shownUrl', () => {
     ['a login after three slashes', 'https:///s3cret@host.example/skill.zip', 'https:///host.example/skill.zip'],
     ['a login after backslashes', String.raw`https:\\operator:s3cret@host.example\skill.zip`, String.raw`https:\\host.example\skill.zip`],
     ['a login in a url Windows resolved as a path', String.raw`C:\w\https:\operator:s3cret@host.example\a.zip?sig=s3cret`, String.raw`C:\w\https:\host.example\a.zip?***`],
-    ['a user with a domain', String.raw`https://corp\operator:s3cret@host.example/a.zip`, 'https://host.example/a.zip'],
     ['a query', 'https://host.example/skill.zip?sig=s3cret&s3cret', 'https://host.example/skill.zip?***'],
     ['a query before a fragment', 'https://host.example/get?t=s3cret&f=repo.git#main', 'https://host.example/get?***#main'],
     ['both, after what names the url', 'dep=url:https://s3cret@host.example/a.zip?sig=s3cret', 'dep=url:https://host.example/a.zip?***'],
@@ -57,13 +56,18 @@ describe('shownUrl', () => {
     'https:operator:s3cret#more@host.example/repo.git',
     String.raw`https:\operator:s3cret#more@host.example\repo.git`,
     String.raw`https://more\operator:s3cret#more@host.example/repo.git`,
+    // A URL parser ends the host at the backslash, git and a person at the `@`.
+    String.raw`https://more\operator:s3cret@host.example/a.zip`,
+    String.raw`http://more\operator:s3cret@host.example:8443/a.zip?sig=more`,
+    String.raw`https://operator:s3cret\more@host.example/a.zip`,
+    String.raw`https://operator\@more:s3cret@host.example/a.zip`,
     'url:https://operator:s3cret#more@host.example/repo.git',
   ])('shows nothing of a url whose login it cannot place: %s', (url) => {
     expect(loginCannotBePlaced(url)).toBe(true);
     expect(shownUrl(url)).not.toMatch(/s3cret|operator|more|host/);
   });
 
-  it.each([REPO, 'https://operator:s3cret@host.example/a.zip?sig=a@b', 'git@host.example:team/repo.git', 'team/repo', ''])(
+  it.each([REPO, 'https://operator:s3cret@host.example/a.zip?sig=a@b', 'https://corp%5Coperator:s3cret@host.example/a.zip', String.raw`https:\\operator:s3cret@host.example\a.zip`, 'https://operator:s3cret@HOST.example:443/a.zip', 'git@host.example:team/repo.git', 'team/repo', ''])(
     'places the login of a url that has one, and asks nothing of the rest: %s',
     (url) => {
       expect(loginCannotBePlaced(url)).toBe(false);

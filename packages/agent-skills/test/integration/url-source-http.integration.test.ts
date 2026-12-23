@@ -11,12 +11,12 @@ import { inspect } from 'node:util';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES } from '@vibe-agent-toolkit/utils/archive';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { zipFixture } from '@vibe-agent-toolkit/utils/testing';
+import { installFaultFs, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SKILL_SOURCE_FETCH_FAILED_CODE } from '../../src/skill-source/source-errors.js';
 import { resolveUrlSource } from '../../src/skill-source/sources/url-source.js';
-import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js';
+import type { ResolvedSkillSource, ResolveSkillSourceContext } from '../../src/skill-source/types.js';
 import { rejectionOf } from '../skill-source/test-helpers.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 
@@ -98,6 +98,22 @@ it('downloads a .zip over http, through a redirect, and stages it', async () => 
   expect(result.identity).toBe(`url:${url}:${zipSha}`);
 });
 
+it('names as a leftover the staged copy it replaced and the OS will not delete', async () => {
+  const resolve = (): Promise<ResolvedSkillSource> => resolveUrlSource(`http://${at}/skill.zip`, zipSha, ctx);
+  await resolve();
+  const session = installFaultFs({ within: root, faults: [{ op: 'rm', path: (path) => path.endsWith('.previous'), errno: 'EBUSY' }] });
+  let result: ResolvedSkillSource;
+  try {
+    result = await resolve();
+  } finally {
+    await session.settled();
+    session.restore();
+  }
+
+  expect(readFileSync(safePath.join(result.stagedDir, 'SKILL.md'), 'utf-8')).toBe(ZIP_SKILL_BODY);
+  expect(result.leftovers.map(String)).toEqual([expect.stringContaining(`.url-zip-${zipSha}`)]);
+});
+
 it('follows five redirects and no sixth', async () => {
   // Hop n sends on to n - 1, and 0 is the archive.
   answer = (request, response) => {
@@ -129,6 +145,14 @@ describe('a .zip url with a login in it', () => {
     expect(logins).toEqual([undefined, `Basic ${Buffer.from(sent).toString('base64')}`]);
     expect(readFileSync(safePath.join(result.stagedDir, 'SKILL.md'), 'utf-8')).toBe(ZIP_SKILL_BODY);
     expect(result.identity).toBe(`url:http://${at}/skill.zip:${zipSha}`);
+  });
+
+  // A URL parser ends the host at the backslash, so the server before it would be sent the password.
+  it.each(['skill.zip', 'repo.git'])('is refused before any request when a backslash in it makes a server of its first part: %s', async (path) => {
+    const error = await rejectionOf(() => resolveUrlSource(String.raw`http://${at}\operator:s3cret@host.invalid/${path}`, zipSha, ctx));
+    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringContaining('%5C') });
+    expect(asked).toEqual([]);
+    expect(inspect(error, { depth: Infinity, showHidden: true })).not.toMatch(/s3cret|operator/);
   });
 
   it('is not shown when the server refuses it', async () => {
