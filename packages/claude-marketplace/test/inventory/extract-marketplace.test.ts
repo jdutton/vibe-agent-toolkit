@@ -35,26 +35,26 @@ function writeMarketplaceJson(root: string, content: string): string {
 describe('extractClaudeMarketplaceInventory', () => {
 	describe('local fixture (all four source types)', () => {
 		it('returns correct kind and vendor', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.kind).toBe('marketplace');
 			expect(inv.vendor).toBe('claude-code');
 		});
 
 		it('populates manifest name from marketplace.json', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.manifest.name).toBe('local-test-marketplace');
 		});
 
 		it('declares all four plugin entries', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.plugins).toHaveLength(4);
 		});
 
 		it('path-source entry that exists has source=path and exists=true', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const fooRef = inv.declared.plugins.find(p => p.manifestPath === './plugins/foo');
 			expect(fooRef).toBeDefined();
@@ -63,7 +63,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 		});
 
 		it('path-source entry that is missing has source=path and exists=false', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const missingRef = inv.declared.plugins.find(p => p.manifestPath === './plugins/missing');
 			expect(missingRef).toBeDefined();
@@ -72,7 +72,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 		});
 
 		it('github-source entry has source=git', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const gitRef = inv.declared.plugins.find(p => p.source === 'git');
 			expect(gitRef).toBeDefined();
@@ -81,7 +81,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 		});
 
 		it('npm-source entry has source=npm', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const npmRef = inv.declared.plugins.find(p => p.source === 'npm');
 			expect(npmRef).toBeDefined();
@@ -90,20 +90,20 @@ describe('extractClaudeMarketplaceInventory', () => {
 		});
 
 		it('discovers exactly the one existing path-source plugin', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.discovered.plugins).toHaveLength(1);
 		});
 
 		it('discovered plugin has correct manifest name', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const first = inv.discovered.plugins[0];
 			expect(first?.manifest.name).toBe('foo');
 		});
 
 		it('has no parse errors', async () => {
-			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(safePath.join(FIXTURE_BASE, 'local'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.parseErrors).toEqual([]);
 		});
@@ -113,7 +113,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 		it('returns empty inventory with a parse error', async () => {
 			const inv = await extractClaudeMarketplaceInventory(
 				safePath.join(FIXTURE_BASE, 'does-not-exist'),
-				{ gitTrackerSource: NO_GIT_TRACKER },
+				{ gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' },
 			);
 
 			expect(inv.kind).toBe('marketplace');
@@ -138,7 +138,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 		it('returns empty inventory with parse error when marketplace.json is malformed JSON', async () => {
 			const root = writeMarketplaceJson(safePath.join(tempDir, 'malformed'), '{ not valid json');
 
-			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.plugins).toEqual([]);
 			expect(inv.discovered.plugins).toEqual([]);
@@ -154,7 +154,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 				JSON.stringify({ name: 123, plugins: [], owner: { name: 'X' } }),
 			);
 
-			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.parseErrors.length).toBeGreaterThanOrEqual(1);
 			expect(inv.parseErrors[0]?.message).toContain('schema validation failed');
@@ -173,7 +173,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 				}),
 			);
 
-			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.plugins).toHaveLength(3);
 			for (const p of inv.declared.plugins) {
@@ -203,7 +203,7 @@ describe('extractClaudeMarketplaceInventory', () => {
 				}),
 			);
 
-			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const order = [URL_PLUG, PIP_PLUG, MYSTERY_PLUG, NUMERIC];
 			const byName = new Map(inv.declared.plugins.map((p, i) => [order[i] ?? '', p]));
@@ -267,7 +267,7 @@ function everyPublishedPath(inv: Inventory): string[] {
  * never at `../`.
  */
 async function expectRefusedWithoutLeaving(root: string, outside: string, source: string): Promise<void> {
-	const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+	const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 	expect(inv.discovered.plugins).toEqual([]);
 	for (const p of everyPublishedPath(inv)) {
@@ -297,7 +297,7 @@ async function expectRefusedWithoutLeaving(root: string, outside: string, source
  * parse error saying WHY, the same two channels an outside source uses.
  */
 async function expectRefusedByName(root: string, source: string, reason: string): Promise<void> {
-	const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+	const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 	expect(inv.discovered.plugins).toEqual([]);
 	const ref = inv.declared.plugins.find(p => p.manifestPath === source);
@@ -308,7 +308,7 @@ async function expectRefusedByName(root: string, source: string, reason: string)
 }
 
 async function expectWalked(root: string, pluginName: string): Promise<void> {
-	const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+	const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 	expect(inv.parseErrors).toEqual([]);
 	expect(inv.discovered.plugins.map(p => p.manifest.name)).toEqual([pluginName]);
@@ -400,7 +400,7 @@ describe('a declared source never leaves the marketplace root', () => {
 		const restore = refuseSyncFs('statSync', pluginDir, 'EACCES');
 		try {
 			await expectRefusedByName(root, 'plugins/locked', 'EACCES');
-			const { parseErrors } = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const { parseErrors } = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 			expect(parseErrors).toEqual([expect.objectContaining({ unreadable: true })]);
 		} finally {
 			restore();

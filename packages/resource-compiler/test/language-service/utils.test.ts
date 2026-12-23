@@ -3,21 +3,14 @@
  */
 
 
-import { writeFileSync, unlinkSync } from 'node:fs';
-
-
-import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
-import { clearCache } from '../../src/language-service/markdown-cache.js';
 import {
   findNodeAtPosition,
   getMarkdownPathFromImport,
   getMarkdownPathFromExpression,
   findHeadingPosition,
-  loadMarkdownResource,
 } from '../../src/language-service/utils.js';
 
 /**
@@ -81,14 +74,6 @@ function findExpressionInfoInAST(
 }
 
 describe('language-service utils', () => {
-  let testDir: string;
-
-  beforeEach(() => {
-    testDir = safePath.join(normalizedTmpdir(), `ls-utils-test-${Date.now()}`);
-    mkdirSyncReal(testDir, { recursive: true });
-    clearCache();
-  });
-
   describe('findNodeAtPosition', () => {
     it('should find node at cursor position', () => {
       const sourceCode = 'const x = 5;';
@@ -254,47 +239,6 @@ Content`;
 
       expect(position).not.toBeNull();
       expect(position?.line).toBe(0);
-    });
-  });
-
-  describe('loadMarkdownResource', () => {
-    it('should load and parse markdown file', () => {
-      const testFile = safePath.join(testDir, 'test.md');
-      writeFileSync(
-        testFile,
-        `---
-title: Test
----
-## Fragment One
-Content one
-
-## Fragment Two
-Content two`,
-      );
-
-      const resource = loadMarkdownResource(testFile, testDir);
-
-      expect(resource.frontmatter).toEqual({ title: 'Test' });
-      expect(resource.fragments).toHaveLength(2);
-      expect(resource.fragments[0]?.heading).toBe('Fragment One');
-      expect(resource.fragments[1]?.heading).toBe('Fragment Two');
-
-      unlinkSync(testFile);
-    });
-
-    it('should cache loaded resources', () => {
-      const testFile = safePath.join(testDir, 'test.md');
-      writeFileSync(testFile, '## Fragment\nContent');
-
-      // First load
-      const resource1 = loadMarkdownResource(testFile, testDir);
-
-      // Second load - should return cached version
-      const resource2 = loadMarkdownResource(testFile, testDir);
-
-      expect(resource1).toBe(resource2); // Same object reference
-
-      unlinkSync(testFile);
     });
   });
 });

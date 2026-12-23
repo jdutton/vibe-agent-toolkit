@@ -4,11 +4,12 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types -- TypeScript Language Service plugin API requires any */
 
+import { resolveMarkdownPath } from '../transformer/path-resolver.js';
+
 import {
   findNodeAtPosition,
   getMarkdownPathFromImport,
   getMarkdownPathFromExpression,
-  resolveMarkdownPath,
   resolveAndLoadMarkdown,
   findHeadingPosition,
 } from './utils.js';
@@ -47,7 +48,7 @@ export function enhanceDefinitions(
     }
 
     // Check if clicking on a markdown import
-    const importPath = getMarkdownPathFromImport(ts, node);
+    const importPath = getMarkdownPathFromImport(ts, ts.isStringLiteral(node) ? node.parent : node);
     if (importPath) {
       return createMarkdownFileDefinition(importPath, fileName);
     }

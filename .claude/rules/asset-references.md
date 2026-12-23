@@ -36,6 +36,7 @@ Call sites today — the templates for a new one (generated; regenerate with
 - `packages/agent-skills/src/skill-test/run-harness.ts`
 - `packages/cli/src/commands/skill/test/run.ts`
 - `packages/rag/src/embedding-providers/openai-embedding-provider.ts`
+- `packages/resource-compiler/src/transformer/path-resolver.ts`
 - `packages/resources/src/okf/config.ts`
 - `packages/resources/src/projection/tsconfig-declared.ts`
 - `packages/resources/src/resource-registry.ts`

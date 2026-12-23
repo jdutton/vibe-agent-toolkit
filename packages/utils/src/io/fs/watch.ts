@@ -1,51 +1,61 @@
 /**
- * Watching a directory tree: "something under here may have changed, look again".
+ * Watching a directory tree: "something you care about may have changed, look again".
  *
- * One plain watch per real directory, each telling only that it changed. What changed, and the name,
- * differ by system and are sometimes missing, so neither is passed on: the caller looks, and compares
- * with its last look. A burst of events is one look, and looks never overlap.
+ * macOS and Windows watch a whole tree in one watch. Linux has only a watch per directory, so one is
+ * made for each directory that can hold what the caller cares about. An event about anything else is
+ * dropped; of the rest the caller hears only that there was one, since what an event says of a change
+ * differs by system: the caller looks, and compares with its last look. A burst of events is one look,
+ * and looks never overlap.
  *
  * ## What is not promised
  *
  * - Any system: a change made and undone between two looks is never seen. A linked directory is not
- *   entered, and a change to what a link leads to is not seen when it lies outside the tree. A network
- *   drive or a container mount may deliver no event at all.
+ *   entered, and a change to what a link leads to is not seen when it lies outside the tree. The tree
+ *   moved away and another put in its place, by renaming it or a directory above it, may go unseen. A
+ *   network drive or a container mount may deliver no event at all.
  * - macOS: a watch begins a moment after it is asked for, and events are delivered late. The extra look
  *   after a new watch covers a beginning shorter than the settling time; on a machine too busy for that,
  *   a change in between is seen at the next one.
- * - Linux: every directory takes one of the user's inotify watches (`fs.inotify.max_user_watches`).
- *   A directory past the limit is reported (`ENOSPC`), not watched.
- * - Windows: each watched directory is held open, so deleting or renaming a parent of one may be
+ * - Linux: a rename of a directory above the tree is never seen. Every directory takes one of the user's
+ *   inotify watches (`fs.inotify.max_user_watches`); one past the limit is reported (`ENOSPC`), not watched.
+ * - Windows: the tree's root is held open, so deleting it, or renaming a directory above it, may be
  *   refused, or finish only once the watch has let go of it.
  */
 
 import { AsyncResource } from 'node:async_hooks';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 
 import { fsFaultOf, isPathAbsentError } from '../../errors/errno-table.js';
 import { isLinkChainRefusedError } from '../../errors/link-chain-refused.js';
-import { safePath } from '../../path-core.js';
+import { safePath, toForwardSlash } from '../../path-core.js';
 import { withGivenRoot } from '../place/root-store.js';
 
 import { realpathNativeSync } from './link-following.js';
 import { lstatSync, readdirSync, type WatchedDirectory, watchDirectory } from './primitives.js';
 
-/** How long a burst of events is gathered into one look. */
+/** How long a burst of events is gathered into one look, counted from the first of them. */
 const SETTLE_MS = 100;
+
+/** Whether the system watches a whole tree in one watch. */
+const watchesTrees = (): boolean => process.platform === 'darwin' || process.platform === 'win32';
 
 /** What {@link watchDirectories} tells its caller. */
 export interface WatchDirectoriesOptions {
-  /** How long to gather events before a look, counted from the first of them. */
-  readonly settleMs?: number;
   /**
-   * Look at the tree. Called at the start, and again whenever something may have changed since the last
-   * call began, or a directory was new to that call; never while a call is still running. A throw ends
-   * the watch.
+   * Whether anything at `path`, or beneath it, matters: relative to the root, forward-slashed. Of a
+   * pattern's files, `filePatternReach` (`./expand`) answers it.
+   */
+  readonly concerns: (path: string) => boolean;
+  /**
+   * Look at the tree. Called at the start, and again whenever something that matters may have changed
+   * since the last call began, or a watch was new to that call; never while a call is still running. A
+   * throw ends the watch.
    */
   readonly onChange: () => Promise<void>;
   /**
-   * `directory` cannot be listed or watched: a change in it goes unseen until it can be. Told once
-   * while that lasts, before the look it is missing from. The rest of the tree is still watched.
+   * `directory` cannot be listed or watched: a change in it goes unseen. Told once while that lasts,
+   * before the look it is missing from. The rest of the tree is still watched. A directory the system
+   * refused outright is tried again at each look; one it stopped watching, only once it is another one.
    */
   readonly onUnwatched: (directory: string, error: unknown) => void;
 }
@@ -64,19 +74,30 @@ interface Watched {
   readonly watch: WatchedDirectory;
 }
 
+/** Directories to watch. */
+interface Places {
+  /** Each directory, with its {@link identityOf}. */
+  readonly there: ReadonlyMap<string, string>;
+  readonly recursive: boolean;
+  /** Whether an event at `name` in `directory` matters. */
+  readonly matters: (directory: string, name: string) => boolean;
+}
+
 /**
  * Which directory is at `path`: one deleted and made again is another directory, and the watch on
  * the first tells nothing about the second. The creation time tells them apart where an inode
- * number is reused.
+ * number is reused. `undefined` when no directory is there.
  */
-function identityOf(path: string): string {
-  const { dev, ino, birthtimeNs } = lstatSync(path, { bigint: true });
-  return [dev, ino, birthtimeNs].join(':');
+function identityOf(path: string): string | undefined {
+  const stats = lstatSync(path, { bigint: true });
+  return stats.isDirectory() ? [stats.dev, stats.ino, stats.birthtimeNs].join(':') : undefined;
 }
 
 class DirectoriesWatcher {
   readonly ended = Promise.withResolvers<void>();
-  private readonly watched = new Map<string, Watched>();
+  private watched = new Map<string, Watched>();
+  /** Directories whose watch the system ended: which each was, and why. */
+  private readonly lost = new Map<string, { readonly identity: string; readonly error: Error }>();
   /** What could not be watched at the last look, already told. */
   private unwatched: ReadonlyMap<string, unknown> = new Map();
   private readonly look: () => Promise<void>;
@@ -93,15 +114,15 @@ class DirectoriesWatcher {
     this.look = AsyncResource.bind(options.onChange);
   }
 
-  /** One look: the directories first, so nothing that changes after the caller read it goes unseen. */
+  /** One look: the watches first, so nothing that changes after the caller read it goes unseen. */
   async turn(): Promise<void> {
     this.looking = true;
     this.again = false;
     const added = this.watchWhatIsThere();
     await this.look();
     this.looking = false;
-    // A new watch misses what changed before it began: at once on Linux, a moment later on macOS, where
-    // adding one also restarts the others. One more look covers that.
+    // A new watch misses what changed before it began: at once on Linux, a moment later on macOS. One
+    // more look covers that.
     if (this.again || added) this.schedule();
   }
 
@@ -127,68 +148,115 @@ class DirectoriesWatcher {
         this.ended.reject(error);
         this.close();
       });
-    }, this.options.settleMs ?? SETTLE_MS);
+    }, SETTLE_MS);
   }
 
-  /** Watch every directory there is, and no other. Whether a watch was added. */
+  /** Watch the tree, and nothing else; whether a watch was added. */
   private watchWhatIsThere(): boolean {
     const failures = new Map<string, unknown>();
-    const there = this.directoriesThere(failures);
-    this.dropAllBut(there);
-    const added = this.watchEach(there, failures);
+    // The real spelling, which Windows needs: events come in long names, never `RUNNER~1`.
+    const root = unlessFailing(this.root, failures, () => realpathNativeSync(this.root, this.root)) ?? safePath.resolve(this.root);
+    const tree = this.treeAt(root, failures);
+    const added = this.watchOnly(tree, failures);
     for (const [directory, error] of failures) {
       if (!this.unwatched.has(directory)) this.options.onUnwatched(directory, error);
     }
     this.unwatched = failures;
-    if (this.watched.size === 0) {
-      throw new Error(`Nothing can be watched: neither ${this.root} nor a directory above it`, { cause: [...failures.values()].at(-1) });
-    }
-    return added;
+    if (added !== undefined) return added;
+    // The directory above would tell nothing of what is in a root that is there.
+    if (tree.there.has(root) && this.lost.get(root)?.identity === tree.there.get(root)) throw cannotWatch(root, failures);
+    return this.watchAbove(root, failures);
+  }
+
+  /** What to watch of the tree at `root`: nothing, when it is not there or cannot be listed. */
+  private treeAt(root: string, failures: Map<string, unknown>): Places {
+    const recursive = watchesTrees();
+    const { concerns } = this.options;
+    const matters = (directory: string, name: string): boolean => {
+      const below = safePath.relative(root, directory);
+      return concerns(below === '' ? name : `${below}/${name}`);
+    };
+    const there = withGivenRoot(root, () => directoriesIn(root, failures, recursive ? null : (path) => concerns(safePath.relative(root, path))));
+    return { there, recursive, matters };
   }
 
   /**
-   * The tree's directories; or, while its root is missing or refused, the nearest directory above it,
-   * which tells when that changes.
+   * Nothing of the tree could be watched: its root is missing, gone since it was looked at, or refused.
+   * The nearest directory above it tells when that changes.
+   *
+   * @throws When no directory can be watched
    */
-  private directoriesThere(failures: Map<string, unknown>): Map<string, string> {
-    // The real spelling, which Windows needs: events come in long names, never `RUNNER~1`.
-    const root = unlessFailing(this.root, failures, () => realpathNativeSync(this.root, this.root));
-    const there = root === undefined ? new Map<string, string>() : withGivenRoot(root, () => directoriesIn(root, failures));
-    if (there.size > 0) return there;
-    return directoryAbove(root ?? safePath.resolve(this.root), failures);
-  }
-
-  private dropAllBut(there: ReadonlyMap<string, string>): void {
-    for (const [path, { identity, watch }] of this.watched) {
-      if (there.get(path) === identity) continue;
-      watch.close();
-      this.watched.delete(path);
+  private watchAbove(root: string, failures: ReadonlyMap<string, unknown>): boolean {
+    const refused = new Map(failures);
+    let below = root;
+    for (let above = dirname(root); above !== below; above = dirname(above)) {
+      const directory = above;
+      const isNext = sameNameAs(basename(below));
+      const identity = unlessFailing(directory, refused, () => withGivenRoot(directory, () => identityOf(directory)));
+      const there = new Map(identity === undefined ? [] : [[directory, identity]]);
+      const added = this.watchOnly({ there, recursive: false, matters: (_directory, name) => isNext(name) }, refused);
+      if (added !== undefined) return added;
+      below = above;
     }
+    throw cannotWatch(root, refused);
   }
 
-  private watchEach(there: ReadonlyMap<string, string>, failures: Map<string, unknown>): boolean {
+  /**
+   * Watch each of these directories, and no other: whether a watch was added. `undefined`, and what was
+   * watched still is, when none of them can be.
+   */
+  private watchOnly(places: Places, failures: Map<string, unknown>): boolean | undefined {
+    const watching = new Map<string, Watched>();
     let added = false;
-    for (const [path, identity] of there) {
-      if (this.watched.has(path)) continue;
-      const watch = unlessFailing(path, failures, () => withGivenRoot(path, () => this.watchOne(path)));
-      if (watch === undefined) continue;
-      this.watched.set(path, { identity, watch });
-      added = true;
+    for (const [path, identity] of places.there) {
+      const now = this.watched.get(path);
+      const watched = now?.identity === identity ? now : this.watchNew(path, identity, places, failures);
+      if (watched === undefined) continue;
+      watching.set(path, watched);
+      added ||= watched !== now;
     }
+    if (watching.size === 0) return undefined;
+    for (const [path, watched] of this.watched) {
+      if (watching.get(path) !== watched) watched.watch.close();
+    }
+    this.watched = watching;
     return added;
   }
 
-  private watchOne(path: string): WatchedDirectory {
-    const watch = watchDirectory(path, {
-      changed: () => this.changed(),
-      // Windows ends a watch this way when its directory is deleted. The next look watches what is there.
-      failed: () => {
-        if (this.watched.get(path)?.watch === watch) this.watched.delete(path);
+  private watchNew(path: string, identity: string, places: Places, failures: Map<string, unknown>): Watched | undefined {
+    const lost = this.lost.get(path);
+    if (lost?.identity === identity) {
+      // Tried again it would most likely end again, a look each time.
+      failures.set(path, lost.error);
+      return undefined;
+    }
+    const watch = unlessFailing(path, failures, () => withGivenRoot(path, () => this.watchOne(path, identity, places)));
+    return watch === undefined ? undefined : { identity, watch };
+  }
+
+  private watchOne(path: string, identity: string, { recursive, matters }: Places): WatchedDirectory {
+    const itself = basename(path);
+    const watch = watchDirectory(path, recursive, {
+      changed: (name) => {
+        // Of a directory that was itself deleted or moved, Linux gives its own name.
+        if (name === null || name === itself || matters(path, toForwardSlash(name))) this.changed();
+      },
+      // Windows ends a watch this way when its directory is deleted; macOS, when it has too many.
+      failed: (error) => {
+        if (this.watched.get(path)?.watch !== watch) return;
+        this.watched.delete(path);
+        this.lost.set(path, { identity, error });
         this.changed();
       },
     });
     return watch;
   }
+}
+
+function cannotWatch(root: string, failures: ReadonlyMap<string, unknown>): Error {
+  const cause = [...failures.values()].at(-1);
+  const why = cause instanceof Error ? `: ${cause.message}` : '';
+  return new Error(`${root} cannot be watched${why}`, { cause });
 }
 
 /** `act`'s answer; `undefined` when `path` is gone, or when it fails, which `failures` then says. */
@@ -204,34 +272,40 @@ function unlessFailing<T>(path: string, failures: Map<string, unknown>, act: () 
   }
 }
 
-/** `root` and every real directory below it that can be listed, with its identity. */
-function directoriesIn(root: string, failures: Map<string, unknown>): Map<string, string> {
+/**
+ * `root`, and every real directory below it that `enter` admits (`null`: none, and nothing is listed),
+ * each with its identity. One that cannot be listed is left out, and `failures` says so.
+ */
+function directoriesIn(root: string, failures: Map<string, unknown>, enter: ((path: string) => boolean) | null): Map<string, string> {
   const there = new Map<string, string>();
   const pending = [root];
   for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
     const at = path;
     unlessFailing(at, failures, () => {
       const identity = identityOf(at);
-      const below = readdirSync(at, { withFileTypes: true }).filter((entry) => !entry.isSymbolicLink() && entry.isDirectory());
+      if (identity === undefined) return;
+      const entries = enter === null ? [] : readdirSync(at, { withFileTypes: true });
       there.set(at, identity);
-      for (const entry of below) pending.push(safePath.join(at, entry.name));
+      for (const entry of entries) {
+        const path = safePath.join(at, entry.name);
+        if (!entry.isSymbolicLink() && entry.isDirectory() && enter?.(path) === true) pending.push(path);
+      }
     });
   }
   return there;
 }
 
-/** The nearest directory above `path` that is there, with its identity. */
-function directoryAbove(path: string, failures: Map<string, unknown>): Map<string, string> {
-  const above = dirname(path);
-  const identity = unlessFailing(above, failures, () => withGivenRoot(above, () => identityOf(above)));
-  if (identity !== undefined) return new Map([[above, identity]]);
-  return above === path ? new Map() : directoryAbove(above, failures);
+/** Whether another name is `name`, for a system that may ignore case or spell letters its own way: when in doubt, yes. */
+function sameNameAs(name: string): (other: string) => boolean {
+  const spelled = (one: string): string => one.normalize('NFC').toLowerCase();
+  const wanted = spelled(name);
+  return (other) => spelled(other) === wanted;
 }
 
 /**
- * Watch `root` and every directory below it, whatever appears or goes, calling `onChange` at the start
- * and whenever something may have changed. A root that is not there is waited for. The module header
- * says what no system promises.
+ * Watch `root` for what {@link WatchDirectoriesOptions.concerns} says matters, whatever directory
+ * appears or goes, calling `onChange` at the start and whenever something may have changed. A root that
+ * is not there is waited for. The module header says what no system promises.
  *
  * @param root - The directory: absolute, or relative to cwd
  * @returns The running watch, once the first `onChange` is done

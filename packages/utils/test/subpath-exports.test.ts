@@ -78,6 +78,7 @@ const IO_EXPORTS = [
   'ensureTimingDirectory',
   'entryIdentities',
   'entryPresentAs',
+  'entryPresentIn',
   'envSnapshot',
   'exceedsDecodableLength',
   'existsSync',
@@ -460,7 +461,7 @@ const CRAWL_EXPORTS = [
   'settleRefusal',
 ];
 
-const EXPAND_EXPORTS = ['expandFilePattern'];
+const EXPAND_EXPORTS = ['expandFilePattern', 'filePatternReach'];
 
 /**
  * The runtime export set of every published subpath that has a source module, keyed by the subpath
@@ -542,7 +543,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'RefuseListingContext',
     'UnreadablePolicy',
   ],
-  './expand': [],
+  './expand': ['UnreadablePathRuling'],
   './git': [
     'BatchFrame',
     'BatchHeader',

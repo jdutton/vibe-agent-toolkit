@@ -6,10 +6,7 @@
 
 import { dirname } from 'node:path';
 
-import { readFileSync } from '@vibe-agent-toolkit/utils/io';
-
-import { toMarkdownResource } from '../compiler/markdown-parser.js';
-import { resolveMarkdownPath as resolveMarkdownPathFromTransformer } from '../transformer/path-resolver.js';
+import { resolveMarkdownPath } from '../transformer/path-resolver.js';
 
 import { getMarkdownResource, type SourcedMarkdown } from './markdown-cache.js';
 
@@ -190,34 +187,6 @@ function findImportPathForIdentifier(
 }
 
 /**
- * Resolve a markdown import path to an absolute file path
- *
- * @param modulePath - Import path from TypeScript
- * @param containingFile - Absolute path of the file doing the import
- * @returns Absolute path to markdown file, or null if not found
- */
-export function resolveMarkdownPath(
-  modulePath: string,
-  containingFile: string,
-): string | null {
-  return resolveMarkdownPathFromTransformer(modulePath, containingFile);
-}
-
-/**
- * Load and parse a markdown file with caching
- *
- * @param filePath - Absolute path to markdown file
- * @param within - The tree it is read in: the importing file's directory
- * @returns Parsed markdown resource
- */
-export function loadMarkdownResource(filePath: string, within: string): SourcedMarkdown {
-  return getMarkdownResource(filePath, within, () => {
-    const source = readFileSync(filePath).toString('utf-8');
-    return { ...toMarkdownResource(source), source };
-  });
-}
-
-/**
  * Find the position (line/character) of a heading in markdown content
  *
  * @param content - Markdown file content
@@ -302,7 +271,7 @@ export function resolveAndLoadMarkdown(
     return null;
   }
 
-  const resource = loadMarkdownResource(absolutePath, dirname(containingFile));
+  const resource = getMarkdownResource(absolutePath, dirname(containingFile));
   return { absolutePath, resource };
 }
 

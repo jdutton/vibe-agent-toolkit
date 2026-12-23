@@ -8,8 +8,8 @@
 import * as fs from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { ioBesideProject, removeScratchDir, refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing';
+import { createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { CANNOT_DENY_READS, ioBesideProject, refuseAsyncFs, refuseSyncFs, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -242,7 +242,7 @@ describe('settings auditor answer shapes', () => {
 
   describe('probePathAccess', () => {
     it('answers false for a path that is genuinely absent', async () => {
-      const access = await probePathAccess(missingFile, 'user');
+      const access = await probePathAccess(missingFile, 'claudeSettings');
 
       expect(access.exists).toBe(false);
       expect(access.readable).toBe(false);
@@ -250,7 +250,7 @@ describe('settings auditor answer shapes', () => {
     });
 
     it('answers true for a readable file', async () => {
-      const access = await probePathAccess(validUserFile, 'user');
+      const access = await probePathAccess(validUserFile, 'claudeSettings');
 
       expect(access).toEqual({ exists: true, readable: true });
     });
@@ -260,18 +260,18 @@ describe('settings auditor answer shapes', () => {
     // is the subject, so it is injected: the case runs on every host.
     it('reports ENAMETOOLONG from the probe as UNDETERMINED, never as absent', async () => {
       const tooLong = `${dir}/too-long.json`;
-      const restores = [refuseAsyncFs('open', tooLong, 'ENAMETOOLONG'), refuseAsyncFs('lstat', tooLong, 'ENAMETOOLONG')];
+      const restores = [refuseAsyncFs('open', tooLong, 'ENAMETOOLONG'), refuseSyncFs('lstatSync', tooLong, 'ENAMETOOLONG')];
       try {
-        expect(await probePathAccess(tooLong, 'user')).toEqual({ exists: 'undetermined', readable: 'undetermined', accessError: 'ENAMETOOLONG' });
+        expect(await probePathAccess(tooLong, 'claudeSettings')).toEqual({ exists: 'undetermined', readable: 'undetermined', accessError: 'ENAMETOOLONG' });
       } finally {
         for (const restore of restores) restore();
       }
     });
 
     it('answers UNDETERMINED, never "there", when a directory above it refuses the look too', async () => {
-      const restores = [refuseAsyncFs('open', validUserFile, 'EACCES'), refuseAsyncFs('lstat', validUserFile, 'EACCES')];
+      const restores = [refuseAsyncFs('open', validUserFile, 'EACCES'), refuseSyncFs('lstatSync', validUserFile, 'EACCES')];
       try {
-        expect(await probePathAccess(validUserFile, 'user')).toEqual({ exists: 'undetermined', readable: 'undetermined', accessError: 'EACCES' });
+        expect(await probePathAccess(validUserFile, 'claudeSettings')).toEqual({ exists: 'undetermined', readable: 'undetermined', accessError: 'EACCES' });
       } finally {
         for (const restore of restores) restore();
       }
@@ -280,7 +280,7 @@ describe('settings auditor answer shapes', () => {
     // …and for real where the OS raises it. Windows does not: a path component over 255 characters is
     // ERROR_INVALID_NAME there, which Node reports as ENOENT — an honest "nothing is there".
     it.skipIf(process.platform === 'win32')('reports a name too long for this host as UNDETERMINED, never as absent', async () => {
-      const access = await probePathAccess(`${dir}/${'n'.repeat(300)}.json`, 'user');
+      const access = await probePathAccess(`${dir}/${'n'.repeat(300)}.json`, 'claudeSettings');
 
       expect(access).toEqual({ exists: 'undetermined', readable: 'undetermined', accessError: 'ENAMETOOLONG' });
     });
@@ -288,7 +288,7 @@ describe('settings auditor answer shapes', () => {
     it('answers UNDETERMINED when the probe itself fails', async () => {
       // A non-ENOENT failure means we could not look. Reporting `exists: false`
       // would claim we looked and it was not there.
-      const access = await probePathAccess(`${dir}/x${NUL}y`, 'user');
+      const access = await probePathAccess(`${dir}/x${NUL}y`, 'claudeSettings');
 
       expect(access.exists).toBe('undetermined');
       expect(access.readable).toBe('undetermined');
@@ -298,7 +298,7 @@ describe('settings auditor answer shapes', () => {
     it('answers "there, not readable" for a file whose open the OS refuses', async () => {
       const restore = refuseAsyncFs('open', validUserFile, 'EACCES');
       try {
-        expect(await probePathAccess(validUserFile, 'user')).toEqual({ exists: true, readable: false });
+        expect(await probePathAccess(validUserFile, 'claudeSettings')).toEqual({ exists: true, readable: false });
       } finally {
         restore();
       }
@@ -307,7 +307,7 @@ describe('settings auditor answer shapes', () => {
     it('answers "there, not known readable" when the open fails for another reason', async () => {
       const restore = refuseAsyncFs('open', validUserFile, 'EMFILE');
       try {
-        expect(await probePathAccess(validUserFile, 'user')).toEqual({ exists: true, readable: 'undetermined', accessError: 'EMFILE' });
+        expect(await probePathAccess(validUserFile, 'claudeSettings')).toEqual({ exists: true, readable: 'undetermined', accessError: 'EMFILE' });
       } finally {
         restore();
       }
@@ -315,20 +315,32 @@ describe('settings auditor answer shapes', () => {
 
     // Opening one could wait for ever, so it is refused before a byte is read.
     it.skipIf(process.platform === 'win32')('never calls a device a readable settings file', async () => {
-      expect(await probePathAccess('/dev/null', 'managed')).toEqual({ exists: true, readable: 'undetermined', accessError: 'EFTYPE' });
+      expect(await probePathAccess('/dev/null', 'claudeSettings')).toEqual({ exists: true, readable: 'undetermined', accessError: 'EFTYPE' });
     });
 
-    // Only the levels Claude keeps outside a project are read outside it on purpose.
-    it.each([
-      ['user', undefined],
-      ['managed', undefined],
-      ['project', 2],
-      ['project-local', 2],
-    ] as const)('probes a %s settings file as what it is', async (level, unintended) => {
-      const moved = await ioBesideProject(dir, () => probePathAccess(validUserFile, level));
+    it.skipIf(CANNOT_DENY_READS)('answers UNDETERMINED for a link into a directory it may not search', async (ctx) => {
+      const capability = symlinkCapability();
+      if (capability === null) return ctx.skip('this process may not make a link');
+      const closed = safePath.join(dir, 'closed');
+      const link = safePath.join(dir, 'linked.json');
+      await fs.mkdir(closed);
+      await fs.writeFile(safePath.join(closed, 'settings.json'), '{}');
+      createSymlink(capability, safePath.join(closed, 'settings.json'), link, 'file');
+      await fs.chmod(closed, 0o000);
+      try {
+        expect(await probePathAccess(link, 'claudeSettings')).toEqual({ exists: 'undetermined', readable: 'undetermined', accessError: 'EACCES' });
+      } finally {
+        await fs.chmod(closed, 0o700);
+      }
+      expect(await probePathAccess(link, 'claudeSettings')).toEqual({ exists: true, readable: true });
+    });
 
-      expect(moved['io.place.unintended']).toBe(unintended);
-      expect(moved['io.fs.open']).toBe(1);
+    it.each(['claudeSettings', 'operatorPath'] as const)('probes a file outside the project on purpose (%s), refused or not', async (purpose) => {
+      const restore = refuseAsyncFs('open', missingFile, 'EACCES');
+      const moved = await ioBesideProject(dir, async () => [await probePathAccess(validUserFile, purpose), await probePathAccess(missingFile, purpose)]);
+      restore();
+      expect(moved['io.fs.open']).toBe(2);
+      expect(moved['io.place.unintended']).toBeUndefined();
     });
   });
 });

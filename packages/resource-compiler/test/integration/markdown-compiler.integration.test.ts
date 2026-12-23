@@ -57,6 +57,19 @@ describe('compileMarkdownResources', () => {
       expect(results.map((result) => result.sourcePath)).toEqual(['a.md', 'a/z.md', 'b.md'].map((name) => safePath.join(inputDir, name)));
     });
 
+    it('are not in a dot directory, nor of a dot name', async () => {
+      createMultipleMarkdownFiles(inputDir, ['a.md', '.hidden.md', '.shut/b.md']);
+      const results = await compileMarkdownResources({ inputDir, outputDir });
+      expect(results.map((result) => result.sourcePath)).toEqual([safePath.join(inputDir, 'a.md')]);
+    });
+
+    it('are found in an input directory given relative to the working one', async () => {
+      createMultipleMarkdownFiles(inputDir, ['sub/a.md']);
+      const results = await compileMarkdownResources({ inputDir: safePath.relative(process.cwd(), inputDir), outputDir });
+      expect(results.map((result) => result.success)).toEqual([true]);
+      expect(existsSync(safePath.join(outputDir, 'sub/a.js'))).toBe(true);
+    });
+
     it('are none, loudly, when a directory cannot be read', async () => {
       createMultipleMarkdownFiles(inputDir, ['a.md', 'shut/b.md']);
       const session = refusedListing(inputDir, safePath.join(inputDir, 'shut'));

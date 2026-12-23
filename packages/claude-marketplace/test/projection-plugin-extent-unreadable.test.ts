@@ -127,6 +127,20 @@ describe('the MANIFEST_UNREADABLE condition names its reason', () => {
     expect(unreadableMessages(projection)).toEqual([expect.stringContaining(`manifest (${TextTooLargeError.code})`)]);
   });
 
+  it('never files a defect of its own as a manifest that cannot be read', async () => {
+    const root = suite.getTempDir();
+    plantPlugin(root, JSON.stringify({ name: 'plug', version: '1.0.0' }));
+    try {
+      // Once the base has read what it needs, so the extent's own read is the one that fails.
+      const failing = (): void => {
+        vi.spyOn(RunContentCache.prototype, 'read').mockRejectedValue(new TypeError('a defect'));
+      };
+      await expect(project(root, failing)).rejects.toThrow('a defect');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('records no condition for a manifest it can read (the positive case)', async () => {
     const root = suite.getTempDir();
     plantPlugin(root, JSON.stringify({ name: 'plug', version: '1.0.0' }));

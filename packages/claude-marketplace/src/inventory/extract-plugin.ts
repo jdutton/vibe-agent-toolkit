@@ -9,8 +9,8 @@ import type {
 } from '@vibe-agent-toolkit/agent-skills';
 import { type ResourceRegistry, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, memoized, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { readdir, readFile } from '@vibe-agent-toolkit/utils/io';
 
+import { type InputPurpose, listInput, readInputText } from '../input-reads.js';
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
 
 import {
@@ -70,6 +70,8 @@ function memoizeSharedRegistry(
  */
 export interface ClaudePluginInventoryOptions
 	extends Omit<ClaudeSkillInventoryOptions, 'sharedPopulation' | 'dispatcher'> {
+	/** REQUIRED. Whose files these are: `claudeSettings` for what Claude installed, `operatorPath` for a path the operator gave. */
+	purpose: InputPurpose;
 	/**
 	 * Optional projection-backed membership lane — see {@link SharedPopulationSource}.
 	 *
@@ -88,7 +90,7 @@ export async function extractClaudePluginInventory(
 	pluginPath: string,
 	options: ClaudePluginInventoryOptions,
 ): Promise<ClaudePluginInventory> {
-	const { sharedRegistry, sharedPopulation, gitTrackerSource } = options;
+	const { sharedRegistry, sharedPopulation, gitTrackerSource, purpose } = options;
 	const absolute = safePath.resolve(pluginPath);
 	const parseErrors: ParseErrors = [];
 
@@ -109,7 +111,7 @@ export async function extractClaudePluginInventory(
 	}
 
 	const manifestFilePath = safePath.join(absolute, '.claude-plugin', PLUGIN_JSON);
-	const { rawManifest, manifest } = await readManifest(manifestFilePath, absolute, parseErrors);
+	const { rawManifest, manifest } = await readManifest(manifestFilePath, absolute, parseErrors, purpose);
 
 	const rootSkillMd = safePath.join(absolute, SKILL_MD);
 	const hasRootSkill = presenceOrRecord(rootSkillMd, absolute, parseErrors) === 'present';
@@ -117,7 +119,7 @@ export async function extractClaudePluginInventory(
 		rawManifest !== undefined && hasRootSkill ? SHAPE_SKILL_CLAUDE_PLUGIN : 'claude-plugin';
 
 	const declared = buildDeclared({ base: absolute, parseErrors }, rawManifest);
-	const list = listingsOf(parseErrors);
+	const list = listingsOf(parseErrors, purpose);
 	const discovered = await buildDiscovered(
 		{ absolute, shape, rootSkillMd, parseErrors, list },
 		memoizeSharedRegistry(sharedRegistry),
@@ -126,7 +128,7 @@ export async function extractClaudePluginInventory(
 	);
 	const unexpected = await buildUnexpected(absolute, shape, list);
 
-	await collectAssetParseErrors(absolute, parseErrors);
+	await collectAssetParseErrors(absolute, parseErrors, purpose);
 
 	return new ClaudePluginInventory({
 		path: absolute,
@@ -145,12 +147,12 @@ type ManifestResult = {
 	manifest: ClaudePluginInventory['manifest'];
 };
 
-async function readManifest(manifestFilePath: string, pluginRoot: string, parseErrors: ParseErrors): Promise<ManifestResult> {
+async function readManifest(manifestFilePath: string, pluginRoot: string, parseErrors: ParseErrors, purpose: InputPurpose): Promise<ManifestResult> {
 	if (presenceOrRecord(manifestFilePath, pluginRoot, parseErrors) !== 'present') {
 		return { rawManifest: undefined, manifest: {} };
 	}
 
-	const raw = await readFile(manifestFilePath).then((bytes) => bytes.toString('utf-8')).catch((e: unknown) => {
+	const raw = await readInputText(purpose, manifestFilePath).catch((e: unknown) => {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return null;
 	});
@@ -459,12 +461,12 @@ type ListDirectory = (dir: string) => Promise<Dirent<string>[]>;
  * OS refused must not look like a plugin with no skills. So is a directory that was there a moment
  * ago and is gone.
  */
-function listingsOf(parseErrors: ParseErrors): ListDirectory {
+function listingsOf(parseErrors: ParseErrors, purpose: InputPurpose): ListDirectory {
 	const listings = new Map<string, Promise<Dirent<string>[]>>();
 	return (dir) =>
 		memoized(listings, dir, async () => {
 			try {
-				return await readdir(dir, { withFileTypes: true });
+				return await listInput(purpose, dir);
 			} catch (e) {
 				recordOnce(parseErrors, dir, e);
 				return [];
@@ -554,7 +556,7 @@ async function buildUnexpected(
  * is recorded too — it used to be skipped like a missing one, which passed an
  * unreadable hooks.json as valid.
  */
-async function collectAssetParseErrors(absolute: string, parseErrors: ParseErrors): Promise<void> {
+async function collectAssetParseErrors(absolute: string, parseErrors: ParseErrors, purpose: InputPurpose): Promise<void> {
 	const checks: Array<{ path: string; label: string }> = [
 		{ path: safePath.join(absolute, 'hooks', 'hooks.json'), label: 'hooks/hooks.json' },
 		{ path: safePath.join(absolute, '.mcp.json'), label: '.mcp.json' },
@@ -565,7 +567,7 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 		if (presenceOrRecord(path, absolute, parseErrors) !== 'present') return;
 		let raw: string;
 		try {
-			raw = (await readFile(path)).toString('utf-8');
+			raw = await readInputText(purpose, path);
 		} catch (e) {
 			parseErrors.push(recordedFailure(path, `${label} could not be read: ${(e as Error).message}`, e));
 			return;

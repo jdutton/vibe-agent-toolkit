@@ -26,9 +26,6 @@
 - **`new FsLookupCache(within)` and `crawlDirectorySync({ outputs, … })` take required arguments**
   (on `@vibe-agent-toolkit/utils/io`, `FsLookupCache`; on `@vibe-agent-toolkit/utils/crawl`, `crawlDirectorySync`; library-only): the cache names the tree its paths are crawled in, and
   `crawlDirectorySync` requires `outputs` exactly as `crawlDirectory` does (`[]` for a read-only caller).
-- **`@vibe-agent-toolkit/resource-compiler/language-service`: `loadMarkdownResource(filePath, within)` and
-  `getMarkdownResource(filePath, within, loader)` take a required `within`** (library-only) — the
-  directory of the file that imports the markdown.
 - **The `@vibe-agent-toolkit/utils` `.` barrel no longer re-exports process, git, crawl, skill-test, YAML-edit
   or link-auth code** (library-only). Change the import path; the names are unchanged:
   - `./process`: `isToolAvailable`, `getToolVersion`, `safeExecSync`, `safeExecResult`, `safeExecFromString`,

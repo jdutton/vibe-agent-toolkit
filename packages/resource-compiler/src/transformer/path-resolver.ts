@@ -6,8 +6,8 @@
 
 import { dirname, isAbsolute } from 'node:path';
 
-import { nodeModulesAbove, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { isVatError, nodeModulesAbove, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { ASSET_REFERENCE_UNRESOLVED_CODE, entryPresentIn, followedKindSync, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 /** Whether `candidate` resolves, its link chain read beneath the importing file's directory (a refusal throws). */
 function markdownPathPresent(candidate: string, containingFile: string): boolean {
@@ -20,6 +20,7 @@ function markdownPathPresent(candidate: string, containingFile: string): boolean
  * @param modulePath - The import path (e.g., "./core.md", "@pkg/prompts/core.md")
  * @param containingFile - The absolute path of the file doing the import
  * @returns Absolute path to the markdown file, or null if not found
+ * @throws When the system refuses a look, a link leads to the network, or a package's own manifest is broken
  *
  * @example
  * ```typescript
@@ -46,7 +47,7 @@ export function resolveMarkdownPath(modulePath: string, containingFile: string):
   }
 
   // Handle node_modules paths
-  return resolveNodeModulesPath(modulePath, containingFile);
+  return resolvePackagePath(modulePath, dirname(containingFile));
 }
 
 /** {@link resolveMarkdownPath} for a relative path. */
@@ -57,8 +58,22 @@ function resolveRelativePath(modulePath: string, containingFile: string): string
   return markdownPathPresent(absolutePath, containingFile) ? absolutePath : null;
 }
 
-/** {@link resolveMarkdownPath} for a package's path: the file in the nearest package that has it. */
-function resolveNodeModulesPath(modulePath: string, containingFile: string): string | null {
-  const candidates = nodeModulesAbove(dirname(containingFile)).map((directory) => safePath.join(directory, modulePath));
-  return candidates.find((candidate) => markdownPathPresent(candidate, containingFile)) ?? null;
+/**
+ * {@link resolveMarkdownPath} for a package's path: the file in the nearest package that has it there,
+ * and only then the one a package's `exports` maps the path to.
+ */
+function resolvePackagePath(modulePath: string, containingDir: string): string | null {
+  const holder = nodeModulesAbove(containingDir).find((directory) => entryPresentIn(directory, modulePath, 'packageResolution'));
+  return holder === undefined ? resolveExportedPath(modulePath, containingDir) : safePath.join(holder, modulePath);
+}
+
+function resolveExportedPath(modulePath: string, containingDir: string): string | null {
+  try {
+    const resolved = toForwardSlash(resolveAssetReference(modulePath, containingDir));
+    // What no package has, it takes for a path beside the importer; an import never means that.
+    return resolved === safePath.resolve(containingDir, modulePath) ? null : resolved;
+  } catch (error) {
+    if (isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE)) return null;
+    throw error;
+  }
 }

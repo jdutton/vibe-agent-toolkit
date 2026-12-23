@@ -162,6 +162,7 @@ export const PRIMITIVE_COUNTERS = {
   expand: {
     // Its driver expands `**/*` in a directory of one file: a look at the directory, then its listing.
     expandFilePattern: classified({ 'io.fs.lstat': 1, 'io.fs.readdir': 1 }, 2),
+    filePatternReach: PURE,
   },
   fs: {
     lstatSync: LSTAT,

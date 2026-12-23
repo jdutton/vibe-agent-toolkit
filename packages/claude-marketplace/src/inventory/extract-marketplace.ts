@@ -1,7 +1,9 @@
 import type { PluginInventory, PluginRef } from '@vibe-agent-toolkit/agent-skills';
 import { MarketplaceManifestSchema } from '@vibe-agent-toolkit/agent-skills';
 import { forEachInOrder, hasParentTraversalSegment, isPathAbsentError, isVatError, PathEscapesRootError, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { requireFollowedStatSync, normalizePath, readFile } from '@vibe-agent-toolkit/utils/io';
+import { requireFollowedStatSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
+
+import { type InputPurpose, readInputText } from '../input-reads.js';
 
 import { extractClaudePluginInventory } from './extract-plugin.js';
 import type { GitTrackerSource } from './extract-skill.js';
@@ -34,6 +36,8 @@ export interface ClaudeMarketplaceInventoryOptions {
 	 * pass `NO_GIT_TRACKER` to choose the tracker-less walk for all of them.
 	 */
 	gitTrackerSource: GitTrackerSource;
+	/** REQUIRED. Whose files these are, its plugins' included: `claudeSettings` for what Claude installed, `operatorPath` for a path the operator gave. */
+	purpose: InputPurpose;
 }
 
 /**
@@ -67,7 +71,7 @@ export async function extractClaudeMarketplaceInventory(
 
 	let raw: unknown;
 	try {
-		raw = JSON.parse((await readFile(manifestFilePath)).toString('utf-8'));
+		raw = JSON.parse(await readInputText(options.purpose, manifestFilePath));
 	} catch (e) {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return new ClaudeMarketplaceInventory({
@@ -139,6 +143,7 @@ export async function extractClaudeMarketplaceInventory(
 			discovered.push(
 				await extractClaudePluginInventory(ref.resolvedPath, {
 					gitTrackerSource: options.gitTrackerSource,
+					purpose: options.purpose,
 				}),
 			);
 		}

@@ -11,6 +11,7 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { fsFaultOf, isPathAbsentError } from '@vibe-agent-toolkit/utils';
 
+import { inputPresent, type InputPurpose, readInputText, tryOpenInput } from '../input-reads.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import {
   getManagedSettingsCandidatePaths,
@@ -23,7 +24,6 @@ import {
 } from '../schemas/settings.js';
 import type { SettingsLevel } from '../types.js';
 
-import { INPUT_READS, readsForLevel } from './settings-file-reads.js';
 import type { EffectiveSettings, SettingsLayer } from './settings-merger.js';
 import { readSettingsLayers } from './settings-reader.js';
 import type { ReadSettingsOptions } from './settings-reader.js';
@@ -116,8 +116,13 @@ export interface SettingsValidateResult {
 
 /** The errno a probe failed with, for the report; a failure that is not a filesystem errno reports its own code. */
 function errorCode(err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
+  const code = fsFaultOf(err)?.errno ?? (err as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : 'UNKNOWN';
+}
+
+/** Nothing is known of the path, since `err`. */
+function undetermined(err: unknown): { exists: 'undetermined'; readable: 'undetermined'; accessError: string } {
+  return { exists: 'undetermined', readable: 'undetermined', accessError: errorCode(err) };
 }
 
 /**
@@ -134,31 +139,32 @@ function errorCode(err: unknown): string {
  * socket or device is there but never waited on: `EFTYPE`.
  *
  * @param filePath - The settings file
- * @param level - Whose file it is: the managed and user ones lie outside any project
+ * @param purpose - Whose file it is: `claudeSettings` for a managed or user one, `operatorPath` for a
+ *   project's or one the operator named
  */
 export async function probePathAccess(
   filePath: string,
-  level: SettingsLevel,
+  purpose: InputPurpose,
 ): Promise<{
   exists: boolean | 'undetermined';
   readable: boolean | 'undetermined';
   accessError?: string;
 }> {
-  const reads = readsForLevel(level);
   let refusal: unknown;
   try {
-    await reads.tryOpen(filePath);
+    await tryOpenInput(purpose, filePath);
     return { exists: true, readable: true };
   } catch (err) {
     if (fsFaultOf(err)?.faultClass === 'absent') return { exists: false, readable: false };
     refusal = err;
   }
 
-  // Refused, but where? A directory above it that cannot be searched says nothing of the file itself.
+  // Refused, but where? A directory that cannot be searched, above the file or above what it links to,
+  // says nothing of the file itself.
   try {
-    await reads.look(filePath);
+    if (!inputPresent(purpose, filePath)) return undetermined(refusal);
   } catch (err) {
-    return { exists: 'undetermined', readable: 'undetermined', accessError: errorCode(err) };
+    return undetermined(err);
   }
   if (fsFaultOf(refusal)?.faultClass === 'refused') return { exists: true, readable: false };
   return { exists: true, readable: 'undetermined', accessError: errorCode(refusal) };
@@ -254,7 +260,7 @@ export async function resolveSettingsPaths(projectDir?: string): Promise<Setting
 
   const resolved: SettingsPathEntry[] = await Promise.all(
     paths.map(async (candidate) => {
-      const access = await probePathAccess(candidate.path, candidate.level);
+      const access = await probePathAccess(candidate.path, candidate.level === 'managed' || candidate.level === 'user' ? 'claudeSettings' : 'operatorPath');
       return { ...candidate, ...access };
     })
   );
@@ -311,7 +317,7 @@ export async function validateSettingsFile(
   typeHint?: Exclude<SettingsDetectedType, 'unknown'>
 ): Promise<SettingsValidateResult> {
   // A read error propagates (see @throws); only content that does not parse is a finding.
-  const content = await INPUT_READS.text(filePath);
+  const content = await readInputText('operatorPath', filePath);
   let raw: unknown;
   try {
     raw = JSON.parse(content) as unknown;
@@ -396,7 +402,7 @@ export async function getSettingsFileFields(
 async function readSettingsObject(filePath: string): Promise<Record<string, unknown> | null> {
   let content: string;
   try {
-    content = await INPUT_READS.text(filePath);
+    content = await readInputText('operatorPath', filePath);
   } catch (error) {
     if (isPathAbsentError(error)) return null;
     throw error;

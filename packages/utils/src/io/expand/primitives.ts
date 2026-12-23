@@ -8,11 +8,11 @@
  * those, a realpath is refused: it would follow a link nothing has examined ({@link neverAsked}).
  */
 
-import { type FSOption, glob } from 'glob';
+import { type FSOption, Glob, glob } from 'glob';
 
 import { compareCodeUnits } from '../../compare-code-units.js';
 import { fsFaultOf, isUnresolvableLinkError } from '../../errors/errno-table.js';
-import { toForwardSlash } from '../../path-core.js';
+import { safePath, toForwardSlash } from '../../path-core.js';
 import { lstat, lstatSync, readdir, readdirSync, readlink, readlinkSync } from '../fs/primitives.js';
 import { withGivenRoot } from '../place/root-store.js';
 
@@ -49,7 +49,7 @@ class Refusals {
  * not show: throw, or go on with the files it can reach and hand over each error. A caller that goes
  * on reports each one: its answer is short of the files beneath that path.
  */
-type UnreadablePathRuling = 'refuse' | { readonly degrade: (error: unknown) => void };
+export type UnreadablePathRuling = 'refuse' | { readonly degrade: (error: unknown) => void };
 
 /**
  * Stands where the library's realpath would. It asks for one only for the `realpath` and `follow`
@@ -121,7 +121,7 @@ export async function expandFilePattern(
 ): Promise<string[]> {
   const refusals = new Refusals();
   const found = await withGivenRoot(options.directory, () =>
-    glob(pattern, { cwd: options.directory, dot: options.dotFiles, nodir: true, absolute: false, posix: true, fs: countedFs(refusals) }),
+    glob(pattern, globOptions(options.directory, options.dotFiles, refusals)),
   );
   for (const error of refusals.inOrder()) {
     // Anything but a file-system error is a defect here, whatever the caller does with a refusal.
@@ -129,4 +129,49 @@ export async function expandFilePattern(
     options.unreadable.degrade(error);
   }
   return found.toSorted(compareCodeUnits);
+}
+
+/** The library's options for one pattern in one directory: the same for finding files and for {@link filePatternReach}. */
+function globOptions(directory: string, dotFiles: boolean, refusals: Refusals) {
+  return { cwd: directory, dot: dotFiles, nodir: true, absolute: false, posix: true, fs: countedFs(refusals) } as const;
+}
+
+type GlobPattern = Glob<{ readonly cwd: string }>['patterns'][number];
+
+/** Whether {@link expandFilePattern} could answer with the path, or with one beneath it. */
+type PatternReach = (path: string) => boolean;
+
+/**
+ * Where the files a pattern names can be, for a caller that watches them: a path the pattern cannot
+ * match, nor match anything beneath, need not be watched. It reads nothing, so a directory name the
+ * pattern matches whole counts, and what a link leads to is a path of its own.
+ *
+ * @param pattern - As {@link expandFilePattern}
+ * @param options - As {@link expandFilePattern}
+ * @returns Tells it of a path relative to `directory`, forward-slashed
+ */
+export function filePatternReach(pattern: string, options: { readonly directory: string; readonly dotFiles: boolean }): PatternReach {
+  const directory = toForwardSlash(safePath.resolve(options.directory));
+  const { patterns, nocase } = new Glob(pattern, globOptions(directory, options.dotFiles, new Refusals()));
+  const spelled = (name: string): string => (nocase ? name.normalize('NFKD').toLowerCase() : name.normalize('NFKD'));
+
+  const reaches = (from: GlobPattern | null, names: readonly string[]): boolean => {
+    const [name, ...below] = names;
+    if (name === undefined) return true;
+    if (from === null) return false;
+    const part = from.pattern();
+    if (part === '.') return reaches(from.rest(), names);
+    if (typeof part === 'string') return spelled(part) === spelled(name) && reaches(from.rest(), below);
+    if (typeof part === 'object') return part.test(name) && reaches(from.rest(), below);
+    // `**`: no directory, or this one and any below it.
+    return (from.hasMore() && reaches(from.rest(), names)) || ((options.dotFiles || !name.startsWith('.')) && reaches(from, below));
+  };
+
+  return (path) =>
+    patterns.some((from) => {
+      const root = from.root();
+      if (root === '') return reaches(from, toForwardSlash(path).split('/'));
+      const whole = safePath.join(directory, path);
+      return spelled(whole).startsWith(spelled(root)) && reaches(from.rest(), toForwardSlash(whole.slice(root.length)).split('/'));
+    });
 }

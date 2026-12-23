@@ -1639,7 +1639,7 @@ async function runInventoryDetectors(
     ];
   }
   if (type === 'marketplace') {
-    const inv = prebuiltInv?.kind === 'marketplace' ? prebuiltInv : await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot });
+    const inv = prebuiltInv?.kind === 'marketplace' ? prebuiltInv : await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot, purpose: 'operatorPath' });
     return detectMarketplacePluginSourceMissing(inv, locationRoot);
   }
   return [];
@@ -2036,7 +2036,7 @@ async function validateAuditSubject(
 			// recursion into co-located, path-source plugins. discovered.plugins[]
 			// is populated only for path sources that exist on disk (git/npm/unknown
 			// sources are declarations only and stay out of scope).
-			const marketplaceInv = await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot });
+			const marketplaceInv = await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot, purpose: 'operatorPath' });
 			const marketplaceInventoryIssues = await runInventoryDetectors(scanPath, 'marketplace', locationRoot, marketplaceInv);
 			appendIssues(result, marketplaceInventoryIssues);
 			logger.debug(`Inventory detectors emitted ${marketplaceInventoryIssues.length.toString()} issues for marketplace at ${scanPath}`);
@@ -3073,6 +3073,7 @@ function pluginInventoryAt(dir: string): Promise<Awaited<ReturnType<typeof extra
       ? {}
       : { sharedRegistry: () => getOrCreateInventoryRegistry(projectRoot) }),
     gitTrackerSource: gitTrackerForProjectRoot,
+    purpose: 'operatorPath',
   });
 }
 

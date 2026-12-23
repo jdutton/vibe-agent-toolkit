@@ -5,13 +5,15 @@
 import { dirname } from 'node:path';
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import { expandFilePattern, filePatternReach, type UnreadablePathRuling } from '@vibe-agent-toolkit/utils/expand';
 import { mkdirSyncReal, readFileSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
 import { generateJavaScript } from './javascript-generator.js';
 import { toMarkdownResource } from './markdown-parser.js';
 import type { CompileOptions, CompileResult } from './types.js';
+
+const DEFAULT_PATTERN = '**/*.md';
 
 /**
  * Compile markdown resources to JavaScript and TypeScript declarations
@@ -40,18 +42,18 @@ import type { CompileOptions, CompileResult } from './types.js';
 export async function compileMarkdownResources(
   options: CompileOptions,
 ): Promise<CompileResult[]> {
-  return compileFiles(await findMarkdownFiles(options), options);
+  return compileFiles(await findMarkdownFiles(options, 'refuse'), options);
 }
 
 /**
  * The files a compile takes: what the pattern matches in the input directory.
  *
  * @param options - Compilation options
+ * @param unreadable - What to do about a directory the pattern needs and the system will not show
  * @returns Paths relative to the input directory, forward-slashed and sorted
- * @throws When a directory the pattern needs cannot be read
  */
-export async function findMarkdownFiles(options: CompileOptions): Promise<string[]> {
-  const { inputDir, outputDir, pattern = '**/*.md', verbose = false } = options;
+export async function findMarkdownFiles(options: CompileOptions, unreadable: UnreadablePathRuling): Promise<string[]> {
+  const { inputDir, outputDir, pattern = DEFAULT_PATTERN, verbose = false } = options;
 
   if (verbose) {
     console.log(`Compiling markdown resources from ${inputDir}`);
@@ -59,13 +61,18 @@ export async function findMarkdownFiles(options: CompileOptions): Promise<string
     console.log(`Output: ${outputDir}`);
   }
 
-  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, unreadable });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);
   }
 
   return files;
+}
+
+/** Whether {@link findMarkdownFiles} could answer with the path, relative to the input directory, or one beneath it. */
+export function markdownFilesReach({ inputDir, pattern = DEFAULT_PATTERN }: CompileOptions): (path: string) => boolean {
+  return filePatternReach(pattern, { directory: inputDir, dotFiles: false });
 }
 
 /**

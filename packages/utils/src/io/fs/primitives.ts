@@ -307,20 +307,23 @@ const chmodAs = async (purpose: CalledWith, path: string, mode: number): Promise
 
 /** What a watched directory tells its watcher. */
 interface DirectoryListener {
-  /** Something in the directory changed. What, the OS says differently on each system, so it is not passed on. */
-  readonly changed: () => void;
+  /** Something changed: at `name`, relative to the directory in the host's separators, when the OS says where. */
+  readonly changed: (name: string | null) => void;
   /** The OS stopped watching: the directory tells nothing more. */
   readonly failed: (error: Error) => void;
 }
 
-/** One directory's watch. */
+/** A watch on one directory. */
 export interface WatchedDirectory {
   close(): void;
 }
 
-/** Watches one directory, never those below it. Counted once, when the watch is asked for. */
-const watchDirectoryAs = (purpose: CalledWith, path: string, listener: DirectoryListener): WatchedDirectory => {
-  const watcher = performSync('watchDirectory', OP.watch, path, purpose, () => nodeFs.watch(path, listener.changed));
+/**
+ * Watches one directory: all below it when `recursive`, which macOS and Windows do in one watch and
+ * Node imitates elsewhere, uncounted. Counted once, when the watch is asked for.
+ */
+const watchDirectoryAs = (purpose: CalledWith, path: string, recursive: boolean, listener: DirectoryListener): WatchedDirectory => {
+  const watcher = performSync('watchDirectory', OP.watch, path, purpose, () => nodeFs.watch(path, { recursive }, (_event, name) => listener.changed(name)));
   watcher.on('error', listener.failed);
   return {
     close() {

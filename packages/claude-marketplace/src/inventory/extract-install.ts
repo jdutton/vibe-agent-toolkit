@@ -106,7 +106,7 @@ async function collectMarketplaces(
 				return;
 			}
 			if (kind !== 'directory') return;
-			marketplaces.push(await extractClaudeMarketplaceInventory(mpPath, { gitTrackerSource }));
+			marketplaces.push(await extractClaudeMarketplaceInventory(mpPath, { gitTrackerSource, purpose: 'claudeSettings' }));
 		});
 	} catch (e) {
 		parseErrors.push(recordedFailure(marketplacesDir, (e as Error).message, e));
@@ -180,7 +180,7 @@ async function collectPluginsInMarketplaceCache(
 				// 1.5x SLOWER than the N+1. UNVERIFIED whether cached plugin dirs under
 				// ~/.claude typically HAVE a project root at all; if they mostly do not, the
 				// guard makes this a no-op and the win is smaller than the numbers above imply.
-				plugins.push(await extractClaudePluginInventory(versionDir, { gitTrackerSource }));
+				plugins.push(await extractClaudePluginInventory(versionDir, { gitTrackerSource, purpose: 'claudeSettings' }));
 			} catch (e) {
 				parseErrors.push(recordedFailure(versionDir, (e as Error).message, e));
 			}

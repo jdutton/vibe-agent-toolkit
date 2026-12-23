@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { compareCodeUnits } from '../../src/compare-code-units.js';
 import { fsFaultOf } from '../../src/errors/errno-table.js';
-import { expandFilePattern } from '../../src/expand.js';
+import { expandFilePattern, filePatternReach } from '../../src/expand.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { type FaultFsSession, installFaultFs } from '../../src/testing/fault-fs.js';
@@ -414,5 +414,35 @@ describe('a directory it must read but cannot is thrown', () => {
     expect(found).toEqual(['dist/out.md', 'docs/B.md', 'docs/a.md', 'docs/note.txt']);
     expect(refused.map((error) => fsFaultOf(error)?.errno)).toEqual(['EIO', 'EACCES']);
     expect(refused.map((error) => toForwardSlash(fsFaultOf(error)?.path ?? ''))).toEqual(['docs/deep', 'pk'].map((name) => toForwardSlash(safePath.join(plain, name))));
+  });
+});
+
+describe('filePatternReach', () => {
+  const reach = (pattern: string, dotFiles = false): ((path: string) => boolean) => filePatternReach(pattern, { directory: '/in/tree', dotFiles });
+
+  it.each<[pattern: string, reached: string[], not: string[]]>([
+    ['docs/**/*.md', ['docs', 'docs/a', 'docs/a/b.md', 'docs/a.txt'], ['node_modules', 'node_modules/x/a.md', 'doc', 'docs/.git', 'docs/.git/a.md']],
+    ['*.md', ['a.md'], ['a.txt', 'docs', 'docs/a.md', '.a.md']],
+    ['docs/*/x.md', ['docs', 'docs/a', 'docs/a/x.md'], ['docs/a/y.md', 'docs/a/x.md/b', 'x.md']],
+    ['{docs,src}/**/*.md', ['docs/a', 'src/a.md'], ['lib', 'lib/a.md']],
+    ['./docs/a.md', ['docs', 'docs/a.md'], ['docs/b.md', 'a.md']],
+    ['**/deep/*.md', ['a', 'a/b/c', 'a/deep/x.md'], ['.a/deep/x.md']],
+    ['**', ['a', 'a/b.txt'], ['.a', 'a/.b']],
+    ['.config/**/*.md', ['.config', '.config/a.md'], ['.other/a.md']],
+    ['/in/tree/docs/*.md', ['docs', 'docs/a.md'], ['a.md', 'docs/a/b.md']],
+    ['/elsewhere/*.md', [], ['a.md', 'elsewhere/a.md']],
+    ['../tree2/*.md', [], ['a.md', 'tree2/a.md']],
+  ])('%s', (pattern, reached, not) => {
+    const paths = [...reached, ...not];
+    expect(paths.filter(reach(pattern))).toEqual(reached);
+  });
+
+  it('takes a name that starts with a dot when the files do', () => {
+    expect(reach('**/*.md', true)('.a/.b.md')).toBe(true);
+  });
+
+  it('reads nothing', async () => {
+    const delta = await ioDeltaOf(() => reach('docs/**/*.md')('docs/a.md'));
+    expect(Object.keys(delta).filter((name) => name.startsWith('io.'))).toEqual([]);
   });
 });

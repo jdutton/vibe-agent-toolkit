@@ -42,14 +42,18 @@ describe('readSettingsLayers user layer', () => {
     expect(user?.file).toBe(getClaudeUserPaths().userSettingsPath);
   });
 
-  it("reads Claude's own files outside the project on purpose, and a file the operator named as ordinary input", async () => {
+  it("reads outside the project on purpose: Claude's own files, a project's, and one the operator named", async () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
     const settingsFile = safePath.join(configDir, 'settings.json');
 
     const own = await ioBesideProject(configDir, () => readSettingsLayers());
-    const named = await ioBesideProject(configDir, () => readSettingsLayers({ settingsFile }));
+    const projectDir = safePath.join(configDir, 'project');
+    await fs.mkdir(safePath.join(projectDir, '.claude'), { recursive: true });
+    await fs.writeFile(safePath.join(projectDir, '.claude', 'settings.json'), '{}');
+    const named = await ioBesideProject(configDir, () => readSettingsLayers({ settingsFile, projectDir }));
 
-    expect(own['io.place.unintended']).toBeUndefined();
-    expect(named['io.place.unintended']).toBe(1);
+    // On top of what the first reads: the named file, the project's, and its local one, which is not there.
+    for (const moved of [own, named]) expect(moved['io.place.unintended']).toBeUndefined();
+    expect(named['io.fs.reads']).toBe(4);
   });
 });
