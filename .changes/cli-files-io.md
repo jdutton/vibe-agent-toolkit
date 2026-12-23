@@ -4,7 +4,7 @@
   file**: by `vat claude plugin build` for the project's `package.json` and a plugin's `hooks/hooks.json`,
   `.mcp.json` or `.claude-plugin/plugin.json`; by `vat claude marketplace publish` for the README, changelog or
   license; by `vat claude plugin install` for the `package.json` of a directory; and by
-  `vat claude plugin uninstall --all` for the project's `package.json`. A README or license that links to
+  `vat verify` and `vat claude plugin uninstall --all` for the project's `package.json`. A README or license that links to
   `/dev/null` was published empty.
 
 ### Changed

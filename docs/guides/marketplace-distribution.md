@@ -233,8 +233,9 @@ Strings are validated against known SPDX identifiers. Paths are distinguished by
 Each marketplace maintains its own `CHANGELOG.md` following [Keep a Changelog](https://keepachangelog.com/) format. The marketplace release cadence may differ from source package releases.
 
 - Author maintains the changelog source file in the repo (path configured in YAML)
-- On publish, it's copied **byte-for-byte** to `CHANGELOG.md` in the published tree — publish never
-  stamps or rewrites it; stamp `[Unreleased]` yourself (`bump-version` does this in VAT's own repo)
+- On publish, its text goes unchanged to `CHANGELOG.md` in the published tree (one in UTF-16 or with a
+  byte-order mark is written as plain UTF-8) — publish never stamps or rewrites it; stamp
+  `[Unreleased]` yourself (`bump-version` does this in VAT's own repo)
 - The release note for the commit body is the `## [<version>]` section matching the published
   version when one exists and is non-empty (single-plugin marketplaces), otherwise the non-empty
   `[Unreleased]` section; publish refuses when both are empty
