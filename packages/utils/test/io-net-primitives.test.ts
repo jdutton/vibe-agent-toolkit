@@ -324,6 +324,20 @@ describe('between requests', () => {
   });
 });
 
+it('a proxy\'s connection is taken with bytes unread on it, where Node would ask whether there are', async () => {
+  const answer = start({ body: 'discard' });
+  const made = await request();
+  const handles = [{ hasPendingRead: () => true }, {}, null];
+  for (const _handle of handles) {
+    made.emit('proxy', { proxy: 'made-up', socket: Object.assign(new FakeSocket(), { _handle, setTimeout: vi.fn() }) });
+  }
+  await made.answer(200);
+  expect((await answer).status).toBe(200);
+  expect(handles[0]?.hasPendingRead?.()).toBe(false);
+  // Nothing is added where Node has no such question.
+  expect(handles.slice(1)).toEqual([{}, null]);
+});
+
 describe('a failure', () => {
   it('of the connection is the first one heard, not what closing it raises', async () => {
     const answer = start();
