@@ -70,7 +70,7 @@ describe('prepareHarnessRoot', () => {
   );
 
   it('still throws HarnessLocationError when the path is a symlink', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const { link } = createSymlinkedDir(tmpBase, cap);
     await expect(prepareHarnessRoot(link, 'vat')).rejects.toThrow(HarnessLocationError);
   });
@@ -95,7 +95,7 @@ describe('prepareHarnessRoot', () => {
   );
 
   it('still refuses an operator-supplied symlink', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const { link } = createSymlinkedDir(tmpBase, cap);
     await expect(prepareHarnessRoot(link, 'operator')).rejects.toThrow(HarnessLocationError);
   });

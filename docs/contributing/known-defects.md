@@ -757,6 +757,19 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
+### `vat audit --warn-unreferenced-files` checks no skill the project config declares
+
+- **Severity:** Important · **Effort:** S · **User-visible:** yes, as findings that are missing
+- **Mechanism:** the option reaches only `validateSkill`, the lane of a skill no config governs. A skill
+  that `skills.include` matches goes through `validateSkillForPackaging`, which never runs the check, and
+  nothing says so.
+- **Reproduce:** a project whose config has `skills.include: ["skills/a/SKILL.md"]`, and `skills/a` and
+  `skills/b` each with an `orphan.md` nothing links. `vat audit . --warn-unreferenced-files` reports
+  `skills/b/orphan.md` only, and `vat audit skills/a --warn-unreferenced-files` is `ok`.
+- **Where:** `warnUnreferencedFiles` in [`audit.ts`](../../packages/cli/src/commands/audit.ts);
+  `detectUnreferencedFiles` in [`skill-validator.ts`](../../packages/agent-skills/src/validators/skill-validator.ts)
+- **Fix:** run the check in both lanes, leaving out what the skill's `files:` ships.
+
 ### `vat audit` reads one marketplace.json several times, so its findings can describe two versions
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** only when the file is saved during the run
@@ -1226,6 +1239,22 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   `packages/resources/test/schema-loader-share.test.ts`
 - **Fix:** resolve a bare specifier through the guarded link walk (read each `node_modules` link
   before following it), not through `require.resolve`.
+
+### `vat skill test run` cannot start an eval suite for a `url:` skill on Windows
+
+- **Severity:** Minor (traced on macOS, not run on Windows) · **Effort:** M (existing suites move) ·
+  **User-visible:** yes, on Windows a refusal in place of the starter `evals.json`
+- **Mechanism:** the suite of a skill named by a URL is kept at the subject resolved as a path, so at
+  `<repo>/url:https:/host/...`. Windows allows no `:` in a name, so the directory cannot be made. Elsewhere
+  it is made, and is an odd place to look for a file the user must fill in.
+- **Reproduce:** `vat skill test run url:https://<host>/<skill>.git`, for a repository that ships no
+  `evals/evals.json`. On macOS and Linux the run ends with `Reason: bootstrap` and a path under `url:https:`.
+- **Where:** `resolveScaffoldEvalsPath` in
+  [`run-harness.ts`](../../packages/agent-skills/src/skill-test/run-harness.ts); the skipped case in
+  `packages/agent-skills/test/integration/url-subject.integration.test.ts`
+- **Workaround:** name a suite with `--evals`.
+- **Fix:** keep the suite under one name every system allows, on every system, and say in the changelog
+  where an existing one must move.
 
 ### `isSingleFsSegment` does not consider Win32 name normalisation
 

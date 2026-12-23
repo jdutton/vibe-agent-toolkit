@@ -56,7 +56,7 @@ describe('hashDirectory', () => {
 
   // The names are what is hashed, so two names for one directory are two copies of its files.
   it('hashes a directory two links lead to under both names', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     for (const tree of ['linked', 'copied']) {
       for (const name of tree === 'linked' ? ['real'] : ['real', 'one', 'two']) {
         mkdirSyncReal(safePath.join(dir, tree, name, 'sub'), { recursive: true });
@@ -73,7 +73,7 @@ describe('hashDirectory', () => {
     ['a link to a directory above it', [['a/b/loop', '../..']]],
     ['two links that lead into each other', [['a/to-c', '../c'], ['c/to-a', '../a']]],
   ] as const)('refuses a loop: %s', async ([, links], { skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     mkdirSyncReal(safePath.join(dir, 'a', 'b'), { recursive: true });
     mkdirSyncReal(safePath.join(dir, 'c'));
     for (const [at, target] of links) createSymlink(cap, target, safePath.join(dir, at), 'dir');

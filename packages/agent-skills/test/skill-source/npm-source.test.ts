@@ -1,8 +1,9 @@
 import { statSync, writeFileSync } from 'node:fs';
+import nodeModule, { createRequire } from 'node:module';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { ASSET_REFERENCE_UNRESOLVED_CODE, normalizePath, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   locateNpmSource,
@@ -95,6 +96,24 @@ describe('resolveNpmSource', () => {
     expect(toForwardSlash(locateNpmSource('@scope/alias-skill@2.0.0/skill', suite.root))).toBe(
       toForwardSlash(normalizePath(safePath.join(pkgDir, 'dist', 'real', 'SKILL.md'), { within: pkgDir })),
     );
+  });
+
+  // Node finds it there; what is staged must not depend on a variable of the machine.
+  it('does not find a package that only NODE_PATH leads to', () => {
+    const elsewhere = safePath.join(suite.root, 'elsewhere');
+    mkdirSyncReal(safePath.join(elsewhere, 'only-node-path'), { recursive: true });
+    writeFileSync(safePath.join(elsewhere, 'only-node-path', 'package.json'), '{}');
+    // Node reads the variable once, at its start; this reads it again.
+    const { _initPaths: readNodePath } = nodeModule as unknown as { _initPaths: () => void };
+    vi.stubEnv('NODE_PATH', elsewhere);
+    readNodePath();
+    try {
+      expect(() => createRequire(safePath.join(suite.root, 'x.js')).resolve('only-node-path/package.json')).not.toThrow();
+      expect(() => locateNpmSource('only-node-path@1.0.0', suite.root)).toThrow(expect.objectContaining({ code: ASSET_REFERENCE_UNRESOLVED_CODE }));
+    } finally {
+      vi.unstubAllEnvs();
+      readNodePath();
+    }
   });
 
   it('refuses a subpath that climbs out of the package as SKILL_SOURCE_SPEC_INVALID', () => {

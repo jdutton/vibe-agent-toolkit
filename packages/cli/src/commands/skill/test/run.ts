@@ -280,11 +280,11 @@ export function parseWithFlags(pairs: string[] | undefined): Record<string, Skil
   return record;
 }
 
-/** Derive a stable name for a config-supplied (nameless) skill source descriptor. */
+/** Derive a stable name for a config-supplied (nameless) skill source descriptor, fit to show: any value may be a url. */
 function descriptorName(d: SkillSourceDescriptor): string {
   if ('workspace' in d) return d.workspace;
-  if ('npm' in d) return d.npm.replace(/@[^@/]+$/, '');
-  if ('path' in d) return lastPathSegment(d.path) || d.path;
+  if ('npm' in d) return shownUrl(d.npm).replace(/@[^@/]+$/, '');
+  if ('path' in d) return lastPathSegment(shownUrl(d.path)) || shownUrl(d.path);
   if ('url' in d) return 'url-dep';
   return 'skill-creator';
 }

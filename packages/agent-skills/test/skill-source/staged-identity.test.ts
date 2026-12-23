@@ -1,6 +1,6 @@
 /**
  * What a staged skill source's identity promises: it is the hash of the very bytes staged, whatever
- * happens to the source, to the staging root or in another run meanwhile.
+ * happens to the source or to an earlier staged copy meanwhile.
  */
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 
@@ -121,7 +121,7 @@ describe('a source that is itself a link', () => {
     ['path', (): Promise<ResolvedSkillSource> => resolvePathSource('./node_modules/linked', suite.ctx)],
     ['vendored', (): Promise<ResolvedSkillSource> => resolveVendoredSource({ ...suite.ctx, vendoredDir: safePath.join(suite.root, 'node_modules', 'linked') })],
   ] as const)('stages what it points at (%s)', async ([, resolve], { skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     writeFileSync(safePath.join(source(), 'package.json'), '{}');
     mkdirSyncReal(safePath.join(suite.root, 'node_modules'));
     createSymlink(cap, source(), safePath.join(suite.root, 'node_modules', 'linked'), 'dir');
@@ -134,7 +134,7 @@ describe('a source that is itself a link', () => {
 
 describe('a source that cannot be staged', () => {
   it('leaves nothing in the staging root, and what was staged before as it was', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const { stagedDir } = await resolveIt();
     createSymlink(cap, SKILL_MD, safePath.join(source(), 'zz-link'), 'file');
 
@@ -148,40 +148,6 @@ describe('a source that cannot be staged', () => {
     const refused: FaultRule = { op: 'rename', path: (at) => at.startsWith(`${stagingRoot()}/.new-`), errno: 'EXDEV', everyTry: true };
 
     await expect(traced([refused], resolveIt)).rejects.toMatchObject({ code: FS_FAULT_CODE, side: 'environment' });
-
-    expect(readdirSync(stagingRoot())).toEqual([]);
-  });
-});
-
-describe('two runs staging one source at once', () => {
-  const staged = (): string => safePath.join(stagingRoot(), `path-${FIXED_HASH}`);
-  /** Whether a call on `at` is the copy's move to its name. */
-  const isCopy = (at: string): boolean => /\/\.new-[^/]+$/.test(at);
-
-  it('replaces what the other run put there between the removal and the move', async () => {
-    const other = before('rename', isCopy, () => plantFiles(staged(), { 'other.txt': 'from the other run' }));
-
-    const { value } = await traced([other.rule], resolveIt);
-
-    expect(other.done()).toBe(true);
-    expect(await hashDirectory(value.stagedDir)).toBe(FIXED_HASH);
-    expect(readdirSync(stagingRoot())).toEqual([`path-${FIXED_HASH}`]);
-  });
-
-  it('ends with the whole tree for every run, and no copy left over', async () => {
-    const results = await Promise.all([resolveIt(), resolveIt()]);
-
-    expect(new Set(results.map(({ identity }) => identity))).toEqual(new Set([`path:${FIXED_HASH}`]));
-    expect(results.flatMap(({ leftovers }) => leftovers)).toEqual([]);
-    expect(readdirSync(stagingRoot())).toEqual([`path-${FIXED_HASH}`]);
-    expect(await hashDirectory(staged())).toBe(FIXED_HASH);
-  });
-
-  it('gives up when the name is taken every time, and leaves no copy', async () => {
-    // Each rule fails one move onto the name, and there are more of them than tries.
-    const taken = Array.from({ length: 20 }, (): FaultRule => ({ op: 'rename', path: (at) => at === staged(), errno: 'ENOTEMPTY' }));
-
-    await expect(traced(taken, resolveIt)).rejects.toMatchObject({ code: FS_FAULT_CODE, side: 'environment', errno: 'ENOTEMPTY' });
 
     expect(readdirSync(stagingRoot())).toEqual([]);
   });

@@ -165,6 +165,8 @@ vat skill test run ./dist/skills/my-skill/ --i-understand-this-runs-skill-code
 
 Edit `evals.json` to fill in expected behaviors, then re-run. The template includes annotated comments explaining each field.
 
+A `url:` skill with a query in its URL gets no template: pass `--evals <path>`, unless the skill ships its own suite. Without either the run is refused (exit 2, `Reason: preflight`).
+
 ## Authoring `evals.json` — the part that actually matters
 
 A run is only as good as its evals. The harness, isolation, and grading are plumbing; the eval suite is where you encode *what "working" means* for your skill. These practices come straight from Anthropic's `skill-creator` methodology and its grader rubric — VAT reuses both.

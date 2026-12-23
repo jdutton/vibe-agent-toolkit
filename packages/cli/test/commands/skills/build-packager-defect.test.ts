@@ -25,6 +25,7 @@ import { runSkillsBuildPhase, type BuildSkillSpec, type SkillBuildRun } from '..
 import type { DiscoveredSkill } from '../../../src/commands/skills/command-helpers.js';
 import { publishedPhase } from '../../helpers/published-phase.js';
 import { runSkillBuildInRun } from '../../helpers/skills-build-fixture.js';
+import { captureStderr } from '../../projection-store-test-doubles.js';
 import { createTempDirTracker } from '../../system/test-common.js';
 import { silentLogger } from '../../test-doubles.js';
 
@@ -64,11 +65,16 @@ async function buildWithPackagerThrowing(cwd: string, thrown: Error[]): Promise<
   return runSkillBuildInRun({ specs, cwd, logger: silentLogger, projectSkills: [], onlySkill: undefined, verbose: false, runOutputs: [], resourcesValidation: {} });
 }
 
-/** What `vat skills build` would publish for the project, and the exit code that document derives. */
-async function publishedBuild(cwd: string, thrown: Error[]): Promise<ReturnType<typeof publishedPhase<Report<unknown>>>> {
+/** What `vat skills build` would publish for the project, the exit code that document derives, and what it said on stderr. */
+async function publishedBuild(cwd: string, thrown: Error[]): Promise<ReturnType<typeof publishedPhase<Report<unknown>>> & { stderr: string[] }> {
   await seedProject(cwd, thrown);
   await writeFile(safePath.join(cwd, 'vibe-agent-toolkit.config.yaml'), 'skills:\n  include: ["skills/**/SKILL.md"]\n');
-  return publishedPhase('skills build', await runSkillsBuildPhase(cwd, {}, []));
+  const stderr = captureStderr();
+  try {
+    return { ...publishedPhase('skills build', await runSkillsBuildPhase(cwd, {}, [])), stderr: stderr.written };
+  } finally {
+    stderr.restore();
+  }
 }
 
 function codedRefusal(code = 'SKILL_PACKAGING_INPUT_INVALID'): VatError {
@@ -141,9 +147,10 @@ describe('vat skills build - the document a packager throw publishes', () => {
   });
 
   it('publishes an uncoded throw as INTERNAL_ERROR, exit 2, with no finding blaming the skill', async () => {
-    const { exitCode, document } = await publishedBuild(createTempDir(), [codedRefusal(), DEFECT]);
+    const { exitCode, document, stderr } = await publishedBuild(createTempDir(), [codedRefusal(), DEFECT]);
 
     expect(exitCode).toBe(ExitCode.ERROR);
+    expect(stderr.join('')).toContain(DEFECT.stack);
     expect(document).toMatchObject({ status: 'error', error: { code: 'INTERNAL_ERROR', message: DEFECT.message }, findings: [] });
   });
 

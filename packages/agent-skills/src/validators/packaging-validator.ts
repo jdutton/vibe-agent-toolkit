@@ -50,7 +50,7 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues } from '../files-config.js';
+import { collectPreBuildGlobFindings, type PreBuildGlobFindings, preBuildGlobFindingsToIssues } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
@@ -179,6 +179,13 @@ export interface PackagingValidationResult {
 
   /** Issues suppressed by allow entries */
   ignoredErrors: AllowRecord[];
+
+  /**
+   * Absolute paths behind the `SCAN_PATH_UNREADABLE` issues in `allErrors` that a `files:` pattern
+   * needed. Such a path can lie outside the root locations are relative to, and its issue then has no
+   * location: a caller that met the path some other way recognises it here. Never published.
+   */
+  refusedPaths: readonly string[];
 
   /**
    * Capability observations rolled up from compat detectors.
@@ -602,6 +609,11 @@ function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' |
   return shared.unreadable === 'refuse' ? 'refuse' : 'report';
 }
 
+/** The `refusedPaths` of a result: none when a severity of `ignore` or an allow entry took their issues out of `emitted`. */
+function filedRefusals({ unreadable }: PreBuildGlobFindings, emitted: readonly ValidationIssue[]): string[] {
+  return emitted.some(({ code }) => code === 'SCAN_PATH_UNREADABLE') ? unreadable.map(({ absPath }) => absPath) : [];
+}
+
 /**
  * Validate a skill for packaging
  *
@@ -748,12 +760,8 @@ export async function validateSkillForPackaging(
   //     gate is what adopters run before that build. Reporting the harmless drop
   //     while staying silent about the fatal zero-match was the asymmetry that
   //     let `vat skills validate` return success on a config that cannot build.
-  appendAll(rawIssues, 
-    preBuildGlobFindingsToIssues(
-      await collectPreBuildGlobFindings(packagedFiles, projectRoot, unreadableGlobPathsOf(shared)),
-      locationRoot,
-    ),
-  );
+  const globFindings = await collectPreBuildGlobFindings(packagedFiles, projectRoot, unreadableGlobPathsOf(shared));
+  appendAll(rawIssues, preBuildGlobFindingsToIssues(globFindings, locationRoot));
 
   const walkOptions: Parameters<typeof walkLinkGraph>[2] = {
     maxDepth,
@@ -888,6 +896,7 @@ export async function validateSkillForPackaging(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
+    refusedPaths: filedRefusals(globFindings, framework.emitted),
     observations,
     evidence,
     metadata: {
@@ -982,6 +991,7 @@ function parseLimitResult(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
+    refusedPaths: [],
     observations: [],
     evidence: [],
     metadata: {

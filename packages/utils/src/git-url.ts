@@ -1,4 +1,4 @@
-import { shownUrl, URL_NOT_SHOWN } from './shown-url.js';
+import { loginCannotBePlaced, shownUrl } from './shown-url.js';
 
 /**
  * Parsed representation of a git URL accepted by `vat audit`.
@@ -84,7 +84,7 @@ export function parseGitUrl(input: string): ParsedGitUrl {
   }
 
   const shown = shownUrl(trimmed);
-  if (shown === URL_NOT_SHOWN) {
+  if (loginCannotBePlaced(trimmed)) {
     throw new Error(`Invalid git URL ${shown}: where its login ends cannot be told. Percent-encode a #, ? or / in the login.`);
   }
 
@@ -107,7 +107,8 @@ export function parseGitUrl(input: string): ParsedGitUrl {
     const ghWeb =
       // eslint-disable-next-line security/detect-unsafe-regex -- Anchored ^...$ with bounded character classes; the only variable-length group is the trailing subpath. Safe from ReDoS.
       /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/tree\/([^/]+)(?:\/(.+))?$/.exec(
-        trimmed
+        // The query is the page's, never part of the ref or the subpath; it may hold a token.
+        trimmed.replace(/^([^?#]*)\?[^#]*/, '$1')
       );
     if (ghWeb) {
       const owner = ghWeb[1] ?? '';

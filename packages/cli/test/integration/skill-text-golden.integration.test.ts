@@ -140,8 +140,12 @@ function thisTree(root: string): SkillsLane {
         logger,
         run,
       ),
-      validateForPackaging: (skill, context) =>
-        validateSkillForPackaging(skill.sourcePath, config.resources?.validation ?? {}, skill.packagingConfig as never, 'source', context as never),
+      validateForPackaging: async (skill, context) => {
+        const { refusedPaths, ...result } = await validateSkillForPackaging(skill.sourcePath, config.resources?.validation ?? {}, skill.packagingConfig as never, 'source', context as never);
+        // Newer than the golden, and nothing in the corpus is refused.
+        expect(refusedPaths).toEqual([]);
+        return result;
+      },
       validateConfigFree: (skillPath) => validateSkill({
         skillPath, locationRoot: root, validation: {}, resourcesValidation: {}, side: 'source', run: run.population,
       }),

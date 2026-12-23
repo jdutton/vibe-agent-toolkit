@@ -95,6 +95,26 @@ describe('copyTree onto: fresh / merge — what is already there', () => {
     expect(await fs.readFile(safePath.join(dest, 'notes'), 'utf-8')).toBe('already there');
   });
 
+  // Windows answers an exclusive create at a dangling link by making the file the link names, so the
+  // link is found by a look, on every system, and is gone before anything is opened there.
+  it('merge replaces a dangling link already at a name, and opens nothing while it stands', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
+    const { src, dest } = await sourceWith('notes');
+    await fs.mkdir(dest);
+    const target = safePath.join(dest, 'notes');
+    await createSymlinkAsync(cap, at('absent.txt'), target, 'file');
+    session = installFaultFs({ within: root, faults: [] });
+
+    await copyTree(src, dest, '', MERGE);
+    const ops = session.calls.filter(({ path }) => path === target).map(({ op }) => op);
+    session.restore();
+
+    expect(ops.indexOf('open')).toBeGreaterThan(ops.indexOf('unlink'));
+    expect(ops).toContain('unlink');
+    expect((await fs.lstat(target)).isFile()).toBe(true);
+    expect(await fs.readdir(root)).not.toContain('absent.txt');
+  });
+
   it('merge replaces a file already there and adopts a real directory (a build output written again)', async () => {
     const { src, dest } = await sourceWith('notes');
     await fs.mkdir(at('src', 'sub'));
@@ -169,7 +189,8 @@ describe.each(['fresh', 'merge'] as const)('copyTree onto: %s — two source nam
     await expectAliasRefusal(await copyTwoNames(onto));
   });
 
-  it('refuses the pair as the source\'s layout when the second create answers EEXIST (the alias, simulated on every host)', async ({ skip }) => {
+  // Where case is folded, a merge has already found the real link when it looked: the test above.
+  it.skipIf(onto === 'merge' && tmpdirFoldsCase())('refuses the pair as the source\'s layout when the second create answers EEXIST (the alias, simulated)', async ({ skip }) => {
     if (symlinkCapability() === null) skip(SKIP_NO_LINKS);
     const collided = at('dest', 'notes');
     session = installFaultFs({ within: root, faults: [{ op: 'open', family: 'write', path: (p) => p === collided, errno: 'EEXIST' }] });

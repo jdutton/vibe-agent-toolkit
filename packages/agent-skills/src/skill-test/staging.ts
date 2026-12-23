@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, forEachInOrder, hideUrlSecrets, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, forEachInOrder, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { applyTreePlan, copyTree, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from '../skill-source/content-hash.js';
@@ -17,15 +17,11 @@ import { assertSafeHarnessRoot, createHarnessRoot } from './harness-location.js'
 import type { StagedEntry, StagedManifest } from './manifest.js';
 import type { PluginLayout } from './plugin-layout.js';
 
-/** `item` under a name fit to write down: a subject given as a url is named by it, a login and all. */
-function withShownName(item: StageItem): StageItem {
-  return 'url' in item.source ? { ...item, name: hideUrlSecrets(item.name, item.source.url) } : item;
-}
-
 /** The directory that makes a tree a Claude plugin. */
 const PLUGIN_MANIFEST_DIR = '.claude-plugin';
 
 export interface StageItem {
+  /** Written down, and names its staged directory: without the login or query of a url. */
   name: string;
   source: SkillSource;
   /**
@@ -336,7 +332,7 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
     return preserved;
   };
   // In order: every resolver stages into one root, and a required item fails closed in order.
-  await forEachInOrder(opts.items.map(withShownName), async (item) => {
+  await forEachInOrder(opts.items, async (item) => {
     // A `--with-optional` companion degrades to skip-with-warning on ANY failure
     // resolving or staging it (unresolvable source, build failure, etc.) — it must
     // never take down a run whose subject and required `--with` companions are
@@ -353,7 +349,7 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
         entries.push({ name: item.name, identity: resolved.identity, contentHash: await stagedContentHash(staged) });
         pluginDirs.push(staged.pluginDir);
       } catch (error) {
-        skippedOptional.push({ name: item.name, reason: hideUrlSecrets(error instanceof Error ? error.message : String(error)) });
+        skippedOptional.push({ name: item.name, reason: error instanceof Error ? error.message : String(error) });
         // What the failed item could not clean up is still on disk: the skip keeps it for the run to report.
         appendAll(leftovers, suppressedFaultsOf(error));
       }

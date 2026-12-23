@@ -33,11 +33,12 @@ function validated(skillPath: string): Promise<ValidationResult> {
   return validateSkillWithUnreferencedFileCheck(skillPath, dirname(skillPath));
 }
 
-/** The result while listing `directory` is refused with `errno`. */
-async function validatedWhileRefused(skillPath: string, directory: string, errno: InjectedErrno): Promise<ValidationResult> {
+/** The result while listing each of `directories` is refused with `errno`. */
+async function validatedWhileRefused(skillPath: string, directories: readonly string[], errno: InjectedErrno): Promise<ValidationResult> {
   const session = installFaultFs({
     within: dirname(skillPath),
-    faults: [{ family: 'list', op: 'readdir', path: (path) => path === directory, errno }],
+    // One fault per directory: a fault answers one call.
+    faults: directories.map((directory) => ({ family: 'list', op: 'readdir', path: (path) => path === directory, errno })),
   });
   try {
     return await validated(skillPath);
@@ -51,17 +52,16 @@ const messagesOf = (result: ValidationResult): string[] => result.issues.map((is
 describe('markdown files nothing in the skill links to', () => {
   const { getTempDir } = setupTempDir('unreferenced-files-');
 
-  // The order is part of the report: a directory's own files by name, then its subdirectories, last name first.
-  it('names each one with forward slashes, in the listing order, leaving out what starts with a dot', async () => {
+  it('names each one with forward slashes, in path order, leaving out what starts with a dot', async () => {
     const skillPath = plant(getTempDir(), '\n# Notes\n\nSee [linked](a/linked.md), and `m/a/z.md`.\n', [
       'z.md', 'B.md', 'a.md', 'a/x.md', 'a/b.md', 'a/b/c.md', 'a/linked.md', 'a-b/q.md', 'm/n.md', 'm/a/z.md',
       'README.md', 'node_modules/p/r.md', '.dot.md', '.d/x.md', 'm/.hid/x.md',
     ]);
 
     expect(messagesOf(await validated(skillPath))).toEqual([
-      ...['B.md', 'a.md', 'z.md', 'node_modules/p/r.md', 'm/n.md'].map((name) => `${UNREFERENCED}${name}`),
+      ...['B.md', 'a-b/q.md', 'a.md', 'a/b.md', 'a/b/c.md', 'a/x.md'].map((name) => `${UNREFERENCED}${name}`),
       'File implicitly referenced (not via markdown link) in SKILL.md: (a/linked.md), and `m/a/z.md`.',
-      ...['a-b/q.md', 'a/b.md', 'a/x.md', 'a/b/c.md'].map((name) => `${UNREFERENCED}${name}`),
+      ...['m/n.md', 'node_modules/p/r.md', 'z.md'].map((name) => `${UNREFERENCED}${name}`),
     ]);
   });
 
@@ -71,16 +71,19 @@ describe('markdown files nothing in the skill links to', () => {
     expect(messagesOf(await validated(skillPath))).toEqual([`${UNREFERENCED}guide.md/inside.md`]);
   });
 
-  it('reports a directory it cannot list as one finding there, and keeps the rest of the report', async () => {
-    const skillPath = plant(getTempDir(), '\n# Notes\n\nSee [gone](gone.md).\n', ['a.md', LOCKED_NOTE]);
+  it('reports each directory it cannot list as one finding there, and still names the files it can see', async () => {
+    const skillPath = plant(getTempDir(), '\n# Notes\n\nSee [gone](gone.md).\n', ['a.md', LOCKED_NOTE, 'shut/hidden.md']);
+    const skillDir = dirname(skillPath);
 
-    const result = await validatedWhileRefused(skillPath, safePath.join(dirname(skillPath), 'locked'), 'EACCES');
+    const result = await validatedWhileRefused(skillPath, [safePath.join(skillDir, 'shut'), safePath.join(skillDir, 'locked')], 'EACCES');
 
     expect(result.issues.map(({ code, location, severity }) => ({ code, location, severity }))).toEqual([
       { code: 'LINK_INTEGRITY_BROKEN', location: 'SKILL.md', severity: 'error' },
       { code: UNREADABLE_CODE, location: 'locked', severity: 'warning' },
+      { code: UNREADABLE_CODE, location: 'shut', severity: 'warning' },
+      { code: 'SKILL_UNREFERENCED_FILE', location: 'a.md', severity: 'info' },
     ]);
-    expect(result.issues[1]?.message).toContain('locked: listing refused with EACCES; no unreferenced file of this skill is reported');
+    expect(result.issues[1]?.message).toContain('locked: listing refused with EACCES; an unreferenced file beneath it is not reported');
     expect(result.issues[1]?.message).not.toContain(dirname(skillPath));
     expect(result.metadata?.name).toBe('notes');
   });
@@ -89,7 +92,7 @@ describe('markdown files nothing in the skill links to', () => {
   it('gives the finding no location when it is the skill directory that cannot be listed', async () => {
     const skillPath = plant(getTempDir(), '\n# Notes\n', ['a.md']);
 
-    const result = await validatedWhileRefused(skillPath, dirname(skillPath), 'EACCES');
+    const result = await validatedWhileRefused(skillPath, [dirname(skillPath)], 'EACCES');
 
     expect(result.issues.map(({ code, location }) => ({ code, location }))).toEqual([{ code: UNREADABLE_CODE, location: undefined }]);
     expect(messagesOf(result)[0]).toContain('.: listing refused with EACCES');
@@ -98,7 +101,7 @@ describe('markdown files nothing in the skill links to', () => {
   it('throws when the machine ran out: that says nothing about the skill', async () => {
     const skillPath = plant(getTempDir(), '\n# Notes\n', [LOCKED_NOTE]);
 
-    await expect(validatedWhileRefused(skillPath, safePath.join(dirname(skillPath), 'locked'), 'EMFILE'))
+    await expect(validatedWhileRefused(skillPath, [safePath.join(dirname(skillPath), 'locked')], 'EMFILE'))
       .rejects.toThrow(expect.objectContaining({ code: 'FS_FAULT', errno: 'EMFILE', side: 'source' }));
   });
 });

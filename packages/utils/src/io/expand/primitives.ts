@@ -11,7 +11,7 @@
 import { type FSOption, glob } from 'glob';
 
 import { compareCodeUnits } from '../../compare-code-units.js';
-import { isUnresolvableLinkError } from '../../errors/errno-table.js';
+import { fsFaultOf, isUnresolvableLinkError } from '../../errors/errno-table.js';
 import { lstat, lstatSync, readdir, readdirSync, readlink, readlinkSync } from '../fs/primitives.js';
 import { withGivenRoot } from '../place/root-store.js';
 
@@ -24,23 +24,28 @@ type CountedFs = Required<Pick<FSOption, 'lstatSync' | 'readdir' | 'readdirSync'
 
 /** What the library was refused and says nothing about: it goes on as if the directory were empty. */
 class Refusals {
-  #first: { readonly path: string; readonly error: unknown } | undefined;
+  readonly #byPath = new Map<string, unknown>();
 
   /**
    * Keep `error`, unless it says only that nothing is there: an absent path, a file where a directory
-   * was looked for, a link that resolves to nothing. Listings answer in any order, so the one kept is
-   * the one whose path sorts first: the same tree always gives the same error.
+   * was looked for, a link that resolves to nothing.
    */
   note(path: string, error: unknown): void {
-    if (isUnresolvableLinkError(error)) return;
-    if (this.#first === undefined || compareCodeUnits(path, this.#first.path) < 0) this.#first = { path, error };
+    if (!isUnresolvableLinkError(error) && !this.#byPath.has(path)) this.#byPath.set(path, error);
   }
 
-  /** @throws the error kept, unchanged; nothing when there was none */
-  throwFirst(): void {
-    if (this.#first !== undefined) throw this.#first.error;
+  /** The errors kept, one a path. Listings answer in any order, so by path: the same tree always gives the same answer. */
+  inOrder(): unknown[] {
+    return [...this.#byPath].toSorted(([a], [b]) => compareCodeUnits(a, b)).map(([, error]) => error);
   }
 }
+
+/**
+ * What {@link expandFilePattern} does with a path the pattern needs that is there and the system will
+ * not show: throw, or go on with the files it can reach and hand over each error. A caller that goes
+ * on reports each one: its answer is short of the files beneath that path.
+ */
+type UnreadablePathRuling = 'refuse' | { readonly degrade: (error: unknown) => void };
 
 /**
  * Stands where the library's realpath would. It asks for one only for the `realpath` and `follow`
@@ -100,15 +105,24 @@ function countedFs(refusals: Refusals): CountedFs {
  * @param pattern - The pattern: relative to `directory`, or absolute
  * @param options.directory - The directory to look in. An absent one, or a file, holds nothing
  * @param options.dotFiles - Whether `*` and `**` match a name that starts with a dot
+ * @param options.unreadable - `'refuse'` to throw on a directory or file the pattern needs and the
+ *   system will not show, or `{ degrade }` to be handed each such error, one a path in path order
  * @returns The paths relative to `directory`, forward-slashed, directories left out, in code-unit order
- * @throws the file-system error, unchanged (`fsFaultOf` gives its class), when a directory or file the
- *   pattern needs is there and the system will not show it
+ * @throws the file-system error, unchanged (`fsFaultOf` gives its class), under `'refuse'`: of several,
+ *   the one whose path sorts first
  */
-export async function expandFilePattern(pattern: string, options: { readonly directory: string; readonly dotFiles: boolean }): Promise<string[]> {
+export async function expandFilePattern(
+  pattern: string,
+  options: { readonly directory: string; readonly dotFiles: boolean; readonly unreadable: UnreadablePathRuling },
+): Promise<string[]> {
   const refusals = new Refusals();
   const found = await withGivenRoot(options.directory, () =>
     glob(pattern, { cwd: options.directory, dot: options.dotFiles, nodir: true, absolute: false, posix: true, fs: countedFs(refusals) }),
   );
-  refusals.throwFirst();
+  for (const error of refusals.inOrder()) {
+    // Anything but a file-system error is a defect here, whatever the caller does with a refusal.
+    if (options.unreadable === 'refuse' || fsFaultOf(error) === undefined) throw error;
+    options.unreadable.degrade(error);
+  }
   return found.toSorted(compareCodeUnits);
 }

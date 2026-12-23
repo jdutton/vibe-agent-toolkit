@@ -67,6 +67,16 @@ describe('parseGitUrl — GitHub web URL form', () => {
   });
 });
 
+describe('parseGitUrl — GitHub web URL with a query', () => {
+  it.each([
+    ['after the ref', 'https://github.com/foo/bar/tree/main?token=s3cret', { ref: 'main' }],
+    ['with a slash in it', 'https://github.com/foo/bar/tree/main?token=s3/cret', { ref: 'main' }],
+    ['after the subpath', `https://github.com/foo/bar/tree/main/${SUBPATH_BAZ}?token=s3cret`, { ref: 'main', subpath: SUBPATH_BAZ }],
+  ])('leaves out a query %s', (_where, url, named) => {
+    expect(parseGitUrl(url)).toEqual({ cloneUrl: HTTPS_CLONE_URL, inferredFromShorthand: false, ...named });
+  });
+});
+
 describe('parseGitUrl — GitHub shorthand', () => {
   it('expands `owner/repo` to a full HTTPS clone URL', () => {
     expect(parseGitUrl('foo/bar')).toEqual({

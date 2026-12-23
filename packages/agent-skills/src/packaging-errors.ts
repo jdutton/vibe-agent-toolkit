@@ -19,7 +19,7 @@
  */
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { type FsFaultClass, isFsFaultError, isVatError, VatError } from '@vibe-agent-toolkit/utils';
+import { type FsFaultClass, type FsFaultError, isFsFaultError, isVatError, VatError } from '@vibe-agent-toolkit/utils';
 
 import type { PackageSkillResult } from './skill-packager.js';
 
@@ -91,6 +91,14 @@ export function asPackagerRefusal(error: unknown): unknown {
 const CAPACITY_CLASSES: ReadonlySet<FsFaultClass> = new Set(['exhausted', 'busy']);
 
 /**
+ * Whether a fault says only that the machine ran out or was busy. Nothing about the content is known
+ * then, so it is the run's refusal, never a finding.
+ */
+export function isMachineFault(fault: Pick<FsFaultError, 'faultClass'>): boolean {
+  return CAPACITY_CLASSES.has(fault.faultClass);
+}
+
+/**
  * Whether `error` is the packager refusing the skill's content (the adopter's
  * to fix) — published by every packaging lane as the `SKILL_PACKAGING_FAILED`
  * finding — rather than a defect or a run that did not finish.
@@ -108,5 +116,5 @@ const CAPACITY_CLASSES: ReadonlySet<FsFaultClass> = new Set(['exhausted', 'busy'
 export function isSkillPackagingInputError(error: unknown): boolean {
   if (isVatError(error, SKILL_PACKAGING_INPUT_INVALID_CODE) || isVatError(error, SKILL_NAME_NOT_A_SEGMENT_CODE)) return true;
   if (isVatError(error, SKILL_PACKAGE_CHECKS_FAILED_CODE)) return true;
-  return isFsFaultError(error) && error.side === 'source' && error.origin !== 'config' && !CAPACITY_CLASSES.has(error.faultClass);
+  return isFsFaultError(error) && error.side === 'source' && error.origin !== 'config' && !isMachineFault(error);
 }

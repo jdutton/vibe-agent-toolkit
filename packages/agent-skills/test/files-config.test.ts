@@ -73,12 +73,17 @@ describe('applyFilesConfig - a glob match the machine could not examine', () => 
 
 const LOCKED_ENTRY = { source: 'dist/gen/**/*', dest: 'data' };
 
-/** The findings `entries` give under `'report'` while listing `dist/gen/locked` answers `errno`. */
-async function reported(entries: Array<typeof LOCKED_ENTRY>, errno: 'EACCES' | 'EMFILE' | 'EBUSY') {
+/**
+ * The findings `entries` give under `'report'` while listing `dist/gen/locked` and `dist/gen/shut`
+ * answers `errno`. `beside` are files that can be read, under `dist/gen`.
+ */
+async function reported(entries: Array<typeof LOCKED_ENTRY>, errno: 'EACCES' | 'EMFILE' | 'EBUSY', beside: readonly string[] = []) {
   const { projectRoot } = makeApplySandbox();
-  const locked = safePath.join(projectRoot, 'dist', 'gen', 'locked');
-  mkdirSyncReal(locked, { recursive: true });
-  const session = installFaultFs({ within: projectRoot, faults: [{ family: 'list', path: (p) => p === toForwardSlash(locked), errno }] });
+  const gen = safePath.join(projectRoot, 'dist', 'gen');
+  for (const file of beside) writeFileSync(safePath.join(gen, file), 'x');
+  const refused = ['locked', 'shut'].map((name) => safePath.join(gen, name));
+  for (const directory of refused) mkdirSyncReal(directory, { recursive: true });
+  const session = installFaultFs({ within: projectRoot, faults: refused.map((directory) => ({ family: 'list', path: (p) => p === toForwardSlash(directory), errno })) });
   try {
     return preBuildGlobFindingsToIssues(await collectPreBuildGlobFindings(entries, projectRoot, 'report'), projectRoot);
   } finally {
@@ -117,12 +122,34 @@ describe('a directory a files: pattern searches and cannot list', () => {
     }
   });
 
+  const REFUSALS = ['locked', 'shut'].map((name) => ({ code: 'SCAN_PATH_UNREADABLE', location: `dist/gen/${name}` }));
+
+  it('does not hide what the same entry leaves out among the files that can be read', async () => {
+    const issues = await reported([LOCKED_ENTRY], 'EACCES', ['README.md']);
+
+    expect(issues.map(({ code, location }) => ({ code, location }))).toEqual([
+      { code: 'FILES_GLOB_DROPPED_NEVER_PACKAGED', location: 'dist/gen/README.md' },
+      ...REFUSALS,
+    ]);
+  });
+
+  // What such an entry ships is not known, so "matched nothing" and "all of them refused" are not said.
+  it.each([
+    ['no file', '*/*.csv', []],
+    ['only a file that never ships', '{README.md,*/*}', [{ code: 'FILES_GLOB_DROPPED_NEVER_PACKAGED', location: 'dist/gen/README.md' }]],
+  ])('gives no verdict on an entry that could reach %s', async (_case, pattern, others) => {
+    const issues = await reported([{ source: `dist/gen/${pattern}`, dest: 'data' }], 'EACCES', ['README.md']);
+
+    expect(issues.map(({ code, location }) => ({ code, location }))).toEqual([...others, ...REFUSALS]);
+  });
+
   it('is one finding for a run that reports, and the entries that do not need it are still judged', async () => {
     const issues = await reported([LOCKED_ENTRY, { source: 'dist/**/*', dest: 'all' }, { source: 'dist/gen/*.none', dest: 'none' }], 'EACCES');
 
     expect(issues.map(({ code, location }) => ({ code, location }))).toEqual([
       { code: 'FILES_GLOB_MATCHED_NOTHING', location: 'dist/gen' },
       { code: 'SCAN_PATH_UNREADABLE', location: 'dist/gen/locked' },
+      { code: 'SCAN_PATH_UNREADABLE', location: 'dist/gen/shut' },
     ]);
     expect(issues[1]?.message).toContain("dist/gen/locked: read refused with EACCES; files: source 'dist/gen/**/*' needs it");
   });

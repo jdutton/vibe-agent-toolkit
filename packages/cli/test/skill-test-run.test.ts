@@ -2416,6 +2416,13 @@ describe('companion-name deduplication (fail-closed, not last-wins)', () => {
     );
   });
 
+  it.each([
+    ['a path', { path: 'https://host.invalid/a.zip?sig=s3cret' }],
+    ['an npm package', { npm: 'https://operator:s3#cret@host.invalid/r.git' }],
+  ])('descriptorsToRecord names a url given for %s without its login or query', (_what, descriptor) => {
+    expect(Object.keys(descriptorsToRecord([descriptor]) ?? {}).join()).not.toMatch(/s3|cret|operator/);
+  });
+
   it('descriptorsToRecord accepts descriptors with distinct derived names', () => {
     const record = descriptorsToRecord([{ workspace: 'alpha' }, { workspace: 'beta' }]);
     expect(Object.keys(record ?? {})).toEqual(['alpha', 'beta']);

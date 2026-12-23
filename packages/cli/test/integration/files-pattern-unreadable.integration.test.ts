@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
 import { executeCli } from '../system/test-helpers/cli-runner.js';
-import { binPath, runAudit, writerUnder } from '../test-helpers.js';
+import { binPath, runAudit, runAuditCli, writerUnder } from '../test-helpers.js';
 
 const UNREADABLE_CODE = 'SCAN_PATH_UNREADABLE';
 /** Filed on `description: Short.` by the config-aware lane only. */
@@ -26,8 +26,11 @@ const NEIGHBOUR = 'skills/neighbour/SKILL.md';
 
 const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Short.\n---\n\n# ${name}\n\nBody.\n`;
 
-/** A project where each of `shippers` has a pattern over `base`, whose `locked/` nobody may list. */
-function lockedProject(base: string, shippers: readonly string[]): string {
+/**
+ * A project where each of `shippers` has a pattern over `base`, whose `locked/` nobody may list.
+ * `failing` is the one that rates an unreadable path an error.
+ */
+function lockedProject(base: string, shippers: readonly string[], failing?: string): string {
   const root = fs.mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-files-unreadable-'));
   const files: Record<string, string> = {
     'vibe-agent-toolkit.config.yaml': [
@@ -36,7 +39,8 @@ function lockedProject(base: string, shippers: readonly string[]): string {
       '    - "skills/*/SKILL.md"',
       '  config:',
       '    unused: {}',
-      ...shippers.flatMap((name) => [`    ${name}:`, '      files:', `        - source: "${base}/**/*"`, '          dest: data']),
+      ...shippers.flatMap((name) => [`    ${name}:`, '      files:', `        - source: "${base}/**/*"`, '          dest: data',
+        ...(name === failing ? ['      validation:', '        severity:', `          ${UNREADABLE_CODE}: error`] : [])]),
       '',
     ].join('\n'),
     [SHIPPER]: skillMd('shipper'),
@@ -56,9 +60,9 @@ function removeProject(root: string, base: string): void {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
-/** The exit code of `vat skills <verb>` in `cwd`, and the code of its refusal. */
-function skillsVerb(verb: string, cwd: string): { status: number | null; refusal: string | undefined } {
-  const { status, stdout } = executeCli(binPath, ['skills', verb], { cwd });
+/** The exit code of `vat <args>` in `cwd`, and the code of its refusal. */
+function refusalOf(args: readonly string[], cwd: string): { status: number | null; refusal: string | undefined } {
+  const { status, stdout } = executeCli(binPath, [...args], { cwd });
   return { status, refusal: (parseYaml(stdout) as { error?: { code?: string } }).error?.code };
 }
 
@@ -100,8 +104,32 @@ describe.skipIf(CANNOT_DENY_READS).each(['dist/gen', 'assets/gen'])('an unreadab
     expect(message).not.toContain(projectDir);
   });
 
+  // The directory lies outside what is audited, so it has no location to be recognised by.
+  it('vat audit of the skill alone files each unreadable directory once, on the skill', async () => {
+    const holders = (await runAudit(safePath.join(projectDir, 'skills/shipper')))
+      .flatMap((result) => result.issues.filter(({ code }) => code === UNREADABLE_CODE).map(() => result.type));
+    expect(holders).toEqual(['agent-skill']);
+  });
+
+  it.each([lockedRel, `${base}/**`])('vat audit --exclude %s says nothing of it', async (pattern) => {
+    const codes = (await runAudit(projectDir, { exclude: [pattern] })).flatMap((result) => result.issues.map(({ code }) => code));
+    expect(codes).not.toContain(UNREADABLE_CODE);
+    expect(codes).toContain(OTHER_CODE);
+  });
+
   it.each(['validate', 'build'])('vat skills %s stops', (verb) => {
-    expect(skillsVerb(verb, projectDir)).toEqual(STOPPED);
+    expect(refusalOf(['skills', verb], projectDir)).toEqual(STOPPED);
+  });
+
+  // This verb writes a document for a person, so its refusal is text on stderr.
+  it('vat skill review stops with no review', () => {
+    const { status, stdout, stderr } = executeCli(binPath, ['skill', 'review', SHIPPER], { cwd: projectDir });
+    expect({ status, stdout }).toEqual({ status: 2, stdout: '' });
+    expect(stderr).toContain(lockedRel);
+  });
+
+  it.each(['validate', 'verify'])('vat %s does not finish', (verb) => {
+    expect(refusalOf([verb], projectDir)).toEqual({ status: 2, refusal: 'RUN_INCOMPLETE' });
   });
 });
 
@@ -112,17 +140,25 @@ describe.skipIf(CANNOT_DENY_READS)('an unreadable directory the skills of a proj
   it('stops vat skills validate with no pattern over it', () => {
     const root = lockedProject(base, []);
     try {
-      expect(skillsVerb('validate', root)).toEqual(STOPPED);
+      expect(refusalOf(['skills', 'validate'], root)).toEqual(STOPPED);
     } finally {
       removeProject(root, base);
     }
   });
 
-  it('is one vat audit finding when two skills name it', async () => {
-    const root = lockedProject(base, ['shipper', 'neighbour']);
+  // Neither skill can be built, and each may rate it differently.
+  it('is a vat audit finding of each skill that names it, at that skill\'s severity', () => {
+    const root = lockedProject(base, ['shipper', 'neighbour'], 'shipper');
     try {
-      const issues = (await runAudit(root)).flatMap((result) => result.issues);
-      expect(issues.filter(({ code }) => code === UNREADABLE_CODE).map(({ location }) => location)).toEqual([`${base}/locked`]);
+      const { status, stdout } = runAuditCli(root);
+      const report = parseYaml(stdout) as {
+        findings: Array<{ code: string; severity: string; location?: string }>;
+        data: { files: Array<{ path: string; summary: { errors: number; warnings: number } }> };
+      };
+      expect(report.findings.filter(({ code }) => code === UNREADABLE_CODE).map(({ severity, location }) => [severity, location]))
+        .toEqual([['warning', `${base}/locked`], ['error', `${base}/locked`]]);
+      expect(report.data.files.map(({ path, summary }) => [path, summary.errors])).toEqual([[NEIGHBOUR, 0], [SHIPPER, 1]]);
+      expect(status).toBe(1);
     } finally {
       removeProject(root, base);
     }

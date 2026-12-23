@@ -1,12 +1,10 @@
 import { hideUrlSecrets } from '@vibe-agent-toolkit/utils';
 
-/** Every http(s) URL on the command line, as typed and as resolving it for a path spells it. */
-function typedUrls(): string[] {
+/** Every http(s) URL on the command line, without what names it (`url:`, `dep=url:`). */
+export function typedUrls(): readonly string[] {
   return process.argv.slice(2).flatMap((arg) => {
-    const start = arg.search(/https?:\/\//i);
-    if (start === -1) return [];
-    const url = arg.slice(start);
-    return [url, url.replace('://', ':/')];
+    const start = arg.search(/https?:/i);
+    return start === -1 ? [] : [arg.slice(start)];
   });
 }
 
@@ -17,5 +15,5 @@ function typedUrls(): string[] {
  * placed is hidden whole.
  */
 export function hideTypedUrlSecrets(text: string): string {
-  return hideUrlSecrets(text, ...typedUrls());
+  return hideUrlSecrets(text, typedUrls());
 }
