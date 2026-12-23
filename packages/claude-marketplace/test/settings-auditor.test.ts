@@ -10,7 +10,7 @@ import * as fs from 'node:fs/promises';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, ioBesideProject, refuseAsyncFs, refuseSyncFs, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   getSettingsPaths,
@@ -18,6 +18,9 @@ import {
   resolveSettingsPaths,
   validateSettingsFile,
 } from '../src/settings/settings-auditor.js';
+
+// This machine's own managed settings are no part of these tests.
+vi.mock('../src/paths/managed-settings-path.js', async (actual) => (await import('./helpers/managed-settings.js')).managedBeneathConfigDir(await actual<object>()));
 
 
 const NUL = String.fromCodePoint(0);
@@ -192,6 +195,9 @@ describe('settings auditor answer shapes', () => {
   });
 
   describe('resolveSettingsPaths', () => {
+    beforeEach(() => { vi.stubEnv('CLAUDE_CONFIG_DIR', safePath.join(dir, 'claude')); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
     it('resolves every candidate to a determined access answer', async () => {
       const { paths } = await resolveSettingsPaths(dir);
 
