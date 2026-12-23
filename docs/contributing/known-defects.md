@@ -1091,9 +1091,9 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** every resources lane asks the store one question, keyed by the tree hash and the
   git index. Any edit misses that key, and the miss re-populates the whole tree. What remains after
   reuse of stored per-file facts and git-object keys: the extent (membership, realizations, edges)
-  is fully derived. A git snapshot member is keyed by its object id with no read, so only the edited
-  files are read (from git's object store) and parsed; files outside git's view are still read and
-  hashed from disk. Before, a membership-only command (`vat resources scan`,
+  is fully derived, each file opened once and every extent row written. A git snapshot member is
+  keyed by its object id with no read, so only the edited files are sized, read (from git's object
+  store) and parsed; files outside git's view are still read and hashed from disk. Before, a membership-only command (`vat resources scan`,
   `vat resources validate`) keyed nothing, so the pre-commit edit loop is slower than it was.
 - **Reproduce:** on a committed tree with the store on, run `vat resources validate`, edit one
   `.md`, run it again: the second run reports `population: derived`; it derives the whole extent,
@@ -1102,6 +1102,20 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts);
   `populate` in [`merge.ts`](../../packages/resources/src/projection/merge.ts)
 - **Fix:** derive the extent incrementally. Its own change.
+
+### `vat resources validate` with the store off drops a file it cannot stat without a word
+
+- **Severity:** Important · **Effort:** S · **User-visible:** yes (exit 0 over a tracked file nothing checked)
+- **Mechanism:** a tracked file in a directory that can be listed but not searched (mode 444) is
+  missing from the store-off listing's members: `examined` is one short and nothing says so.
+  Store-on reports it as `RESOURCE_UNREADABLE`, exit 1, and `vat resources check` reports it either
+  way. Where the store-off listing drops it is not traced.
+- **Reproduce:** commit `docs/shut/a.md`, `chmod 444 docs/shut`, run `vat resources validate` with
+  `VAT_PROJECTION_STORE=off` and then with a cold store.
+- **Where:** `buildResourceListing` in
+  [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts)
+- **Fix:** keep the name and let its read report it. `offAgrees` in
+  `cache-differential-unsearchable-directory.system.test.ts` then becomes true for both verbs.
 
 ### An edit to a declared gitignored file is served stale
 

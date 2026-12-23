@@ -14,7 +14,7 @@ import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
 import { PROJECTION_STORE_ROWS_EVICTED_CODE, StoredRowsEvictedError } from '@vibe-agent-toolkit/resources';
 import { isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { PROJECTION_STORE_ENV, TEST_EVICT_ROW_SET_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
-import { __resetWorkCountersForTest, createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
+import { __resetWorkCountersForTest, createTempDir, overOutputRowsMarkdown, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { rowsByContent } from '../helpers/cache-differential.js';
@@ -118,6 +118,27 @@ describe('blob_references on a store hit', () => {
     expect(JSON.stringify(derived.rows)).toContain('"at-prefixed"');
     // By content: the store-on run keys a git member by its object, store-off by its bytes.
     expect(rowsByContent(served.rows as Record<string, unknown>[], treeA)).toEqual(rowsByContent(derived.rows as Record<string, unknown>[], treeA));
+  });
+
+  it('answers a rebuild from the store it filed, populating once though a parse was refused', async () => {
+    const cache = createTempDir('vat-stored-copy-cache-');
+    made.push(cache);
+    vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
+    // A refused parse is never filed, so a copy that asked for its key would find it missing.
+    const tree = plantTree({ ...TREE_A, 'refused.md': overOutputRowsMarkdown(null) });
+    await ask(tree, EVERY_REFERENCE);
+    writeFileSync(safePath.join(tree, 'b.md'), '# B edited\n\nBack to @a.md.\n', 'utf8');
+
+    __resetWorkCountersForTest();
+    const rebuilt = await ask(tree, EVERY_REFERENCE);
+    const counted = readWorkCounters();
+    vi.stubEnv(PROJECTION_STORE_ENV, 'off');
+    const derived = await ask(tree, EVERY_REFERENCE);
+
+    expect(rebuilt.population).toBe('derived');
+    expect(counted['extent.derived'], 'one population').toBe(1);
+    expect(counted['hydration.rows.copied'], 'every reference came from the store').toBe((derived.rows as unknown[]).length);
+    expect(rowsByContent(rebuilt.rows as Record<string, unknown>[], tree)).toEqual(rowsByContent(derived.rows as Record<string, unknown>[], tree));
   });
 
   it('populates again when a key the hit admitted is evicted before the copy', async () => {

@@ -342,6 +342,7 @@ describe('blob facts', () => {
     await store.writeBlobFacts({
       rows: { ...rootA, harnessBlobFacts: [], harnessBlobImports: [] },
       coveredAtRead: [FIRST_BLOB],
+      narrowAtRead: [],
       settledAtRead: [],
     });
 
@@ -765,7 +766,7 @@ describe('a row this process already decoded from the file is counted as repeate
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
     const first = readWorkCounters()['store.rows.decoded.persistent'];
     // Covered at read and held, with no harness pair to settle: the writer keeps the stored rows.
-    await store.writeBlobFacts({ rows: { ...everyFormRows().rows, harnessBlobFacts: [], harnessBlobImports: [] }, coveredAtRead: [FIRST_BLOB], settledAtRead: [] });
+    await store.writeBlobFacts({ rows: { ...everyFormRows().rows, harnessBlobFacts: [], harnessBlobImports: [] }, coveredAtRead: [FIRST_BLOB], narrowAtRead: [], settledAtRead: [] });
 
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
 
@@ -1533,6 +1534,7 @@ describe('the blob ledger records exactly what each key stores', () => {
     await store.writeBlobFacts({
       rows: sampleBlobRows(key),
       coveredAtRead: [key],
+      narrowAtRead: [],
       settledAtRead: [{ contentKey: key, harness: HARNESS }],
     });
 
@@ -1549,6 +1551,7 @@ describe('the blob ledger records exactly what each key stores', () => {
     await store.writeBlobFacts({
       rows: withPair(a, SECOND_HARNESS, 5),
       coveredAtRead: [a],
+      narrowAtRead: [],
       settledAtRead: [{ contentKey: a, harness: HARNESS }],
     });
     // A concurrent pair: b covered, its second pair unsettled, so deleted and
@@ -1556,6 +1559,7 @@ describe('the blob ledger records exactly what each key stores', () => {
     await store.writeBlobFacts({
       rows: { ...withPair(b, SECOND_HARNESS, 40), blobs: [...sampleBlobRows(b).blobs, ...sampleBlobRows(c).blobs] },
       coveredAtRead: [b],
+      narrowAtRead: [],
       settledAtRead: [{ contentKey: b, harness: HARNESS }],
     });
     // A replace of a again, which takes its second harness's pair with it.

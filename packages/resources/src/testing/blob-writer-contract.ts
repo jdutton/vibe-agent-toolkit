@@ -150,7 +150,7 @@ function mergedBlobRows(bundles: readonly BlobScopedRows[]): BlobScopedRows {
  * @returns The write
  */
 export function uncoveredBlobWrite(rows: BlobScopedRows): BlobFactsWrite {
-  return { rows, coveredAtRead: [], settledAtRead: [] };
+  return { rows, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] };
 }
 
 /**
@@ -164,6 +164,7 @@ function coveredBlobWrite(rows: BlobScopedRows, covered: readonly ContentKey[]):
   return {
     rows,
     coveredAtRead: covered,
+    narrowAtRead: [],
     settledAtRead: covered.map((contentKey) => ({ contentKey, harness: HARNESS })),
   };
 }
@@ -286,6 +287,23 @@ export const BLOB_WRITER_CONTRACT: readonly BlobWriterContractCase[] = [
     }),
   },
   {
+    name: 'a covered key read narrowly is re-stamped, and one evicted since the read is not filed short',
+    mutant: 'heal a narrowly read key from the write\'s own rows',
+    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, evict, ledgerBytes }) => {
+      const [kept, evicted] = [contractKey('narrow-kept'), contractKey('narrow-evicted')];
+      const rows = mergedBlobRows([contractBlobRows(kept), contractBlobRows(evicted)]);
+      await store.writeBlobFacts(uncoveredBlobWrite(rows));
+      const first = await heldRows(store, [kept]);
+      await evict(evicted);
+
+      // The evicted key's harness pair is unsettled too: a pair is no more to be filed than its rows.
+      await store.writeBlobFacts({ rows, coveredAtRead: [kept, evicted], narrowAtRead: [kept, evicted], settledAtRead: [{ contentKey: kept, harness: HARNESS }] });
+
+      deepStrictEqual(await heldRows(store, [kept, evicted]), first, 'a narrowly read key was rewritten, or filed after its eviction');
+      deepStrictEqual(trackedKeys(await ledgerBytes()), [kept], 'an evicted key read narrowly is in the ledger');
+    }),
+  },
+  {
     name: 'every held key is re-stamped before eviction',
     mutant: 'stamp only replaced keys and protect only the replaced keys from the budget',
     // A budget of one byte: only the held keys' exclusion keeps anything.
@@ -315,6 +333,7 @@ export const BLOB_WRITER_CONTRACT: readonly BlobWriterContractCase[] = [
       await store.writeBlobFacts({
         rows: { ...altered, harnessBlobFacts: [...altered.harnessBlobFacts, reached] },
         coveredAtRead: [key],
+        narrowAtRead: [],
         settledAtRead: [{ contentKey: key, harness: HARNESS }],
       });
 

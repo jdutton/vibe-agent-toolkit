@@ -413,6 +413,7 @@ describe('the two passes of the Claude-context lane', () => {
 const MEMBERS_OF_NO_FIXTURE_FILE: GitMembers = {
   repositoryRoot: '/members-of-no-fixture-file',
   memberAt: () => undefined,
+  paths: () => [],
   sizeOf: () => Promise.reject(new Error('no member is sized')),
   bytesOf: () => Promise.reject(new Error('no member is read')),
 };

@@ -19,6 +19,7 @@ const ROOT = safePath.join(normalizedTmpdir(), 'vat-rag-content-after-run');
 const SOME_MEMBERS: GitMembers = {
   repositoryRoot: ROOT,
   memberAt: () => undefined,
+  paths: () => [],
   sizeOf: () => Promise.reject(new Error('no member is sized')),
   bytesOf: () => Promise.reject(new Error('no member is read')),
 };

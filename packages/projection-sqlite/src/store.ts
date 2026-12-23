@@ -479,7 +479,7 @@ interface TablePlan {
  *   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
  * });
  * const { blobs, extent } = splitProjectionByScope(projection);
- * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], settledAtRead: [] });
+ * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
  * await store.writeExtent({ rootId, treeHash }, extent);
  * await store.close();
  */
@@ -1350,7 +1350,9 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  *    ledger, are replaced: every row of the key is deleted, in every table,
  *    partitioned ones included, then the write's rows are inserted. Every
  *    carried harness pair not settled at read of a key NOT replaced is replaced
- *    pair by pair. A covered key still in the ledger keeps its other rows;
+ *    pair by pair. A covered key still in the ledger keeps its other rows. A key
+ *    read narrowly (`narrowAtRead`) that left the ledger is left out of the write
+ *    altogether: its rows here are not all of them;
  * 3. every held key is re-stamped, after the inserts, with its bytes: a replaced
  *    key with what this write inserted for it, any other with its recorded bytes
  *    plus what this write inserted for it less what it deleted of it;
@@ -1376,15 +1378,15 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  */
 function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly string[] {
   const bundle = write.rows as unknown as RowBundle;
-  const held = uniqueContentKeys(bundle);
-  if (held.length === 0) return [];
+  const named = uniqueContentKeys(bundle);
+  if (named.length === 0) return [];
 
   let evicted = 0;
   let written = 0;
   let changed: readonly string[] = [];
   inTransaction(tables.database, () => {
-    const replaced = keysToReplace(tables, held, write.coveredAtRead);
-    const replacing = rowsToReplace(bundle, replaced, write.settledAtRead);
+    const { held, replaced } = heldBlobWrite(tables, named, write);
+    const replacing = rowsToReplace(bundle, { held, replaced }, write.settledAtRead);
     changed = uniqueContentKeys(replacing);
     const deleted = clearSpaceForBlobs(tables, replacing, replaced);
     const inserted = insertBlobBundle(tables, replacing);
@@ -1408,31 +1410,47 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
   return changed;
 }
 
+/** What one blob write does with the keys its rows name; a named key it does not hold is not written. */
+interface HeldBlobWrite {
+  /** The keys the write files or re-stamps. */
+  readonly held: readonly string[];
+  /** The held keys whose rows it deletes and inserts. */
+  readonly replaced: ReadonlySet<string>;
+}
+
 /**
- * The held keys a blob write replaces: those its read did not cover, and the
- * covered ones evicted since — a ledger lookup per covered key, under the
- * write lock, so an eviction cannot land between the lookup and the insert.
+ * The keys a blob write holds, and which of them it replaces: those its read did
+ * not cover, and the covered ones evicted since — a ledger lookup per covered
+ * key, under the write lock, so an eviction cannot land between the lookup and
+ * the insert. An evicted key that was read narrowly is not held.
  *
  * @param tables - The connection's statements
- * @param held - The keys the write holds rows for
- * @param coveredAtRead - The keys the caller's read covered
- * @returns The keys to delete and insert
+ * @param named - The keys the write names rows for
+ * @param write - What the caller's read covered, and what of it was read narrowly
+ * @returns The keys to re-stamp, and those to delete and insert
  */
-function keysToReplace(tables: StoreTables, held: readonly string[], coveredAtRead: readonly string[]): ReadonlySet<string> {
-  const covered = new Set(coveredAtRead);
-  return new Set(held.filter((key) => !covered.has(key) || tables.blobKeyPresent.get(key) === undefined));
+function heldBlobWrite(tables: StoreTables, named: readonly string[], write: BlobFactsWrite): HeldBlobWrite {
+  const covered = new Set<string>(write.coveredAtRead);
+  const narrow = new Set<string>(write.narrowAtRead);
+  const replaced = new Set(named.filter((key) => !covered.has(key) || tables.blobKeyPresent.get(key) === undefined));
+  return {
+    held: named.filter((key) => !(narrow.has(key) && replaced.has(key))),
+    replaced: new Set([...replaced].filter((key) => !narrow.has(key))),
+  };
 }
 
 /**
  * The rows of one blob write that replace what the store holds: every row of a
- * replaced key, and each partitioned row whose pair was not settled at read.
+ * replaced key, and each partitioned row of a held key whose pair was not
+ * settled at read.
  *
  * @param bundle - The write's rows
- * @param replaced - {@link keysToReplace}
+ * @param keys - {@link heldBlobWrite}
  * @param settledAtRead - The pairs the caller's read settled
  * @returns The rows to insert, every blob-scoped table present
  */
-function rowsToReplace(bundle: RowBundle, replaced: ReadonlySet<string>, settledAtRead: BlobFactsWrite['settledAtRead']): RowBundle {
+function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: BlobFactsWrite['settledAtRead']): RowBundle {
+  const held = new Set(keys.held);
   const settled = new Set(settledAtRead.map((pair) => pairId(pair.contentKey, pair.harness)));
   const replacing: RowBundle = {};
   for (const spec of allSpecs().filter((candidate) => candidate.scope === 'blob')) {
@@ -1440,8 +1458,8 @@ function rowsToReplace(bundle: RowBundle, replaced: ReadonlySet<string>, settled
     const partition = spec.partitionColumn;
     replacing[spec.key] = (bundle[spec.key] ?? []).filter((row) => {
       const key = String(row[column]);
-      if (replaced.has(key)) return true;
-      return partition !== undefined && !settled.has(pairId(key, String(row[partition])));
+      if (keys.replaced.has(key)) return true;
+      return partition !== undefined && held.has(key) && !settled.has(pairId(key, String(row[partition])));
     });
   }
   return replacing;
@@ -1975,7 +1993,7 @@ function inReadTransaction<T>(database: DatabaseSync, work: () => T): T {
  *
  * @param tables - The connection's statements
  * @param replacing - {@link rowsToReplace}: the rows the write inserts
- * @param replaced - {@link keysToReplace}
+ * @param replaced - {@link heldBlobWrite}'s replaced keys
  * @returns Per key not replaced, the bytes of the stored rows it deleted
  */
 function clearSpaceForBlobs(

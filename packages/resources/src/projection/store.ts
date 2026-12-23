@@ -147,6 +147,13 @@ export interface BlobFactsWrite {
   readonly rows: BlobScopedRows;
   /** The keys the one coverage predicate called covered in the run's read; a key `rows` does not hold is not written. */
   readonly coveredAtRead: readonly ContentKey[];
+  /**
+   * The covered keys whose read left rows out (a request naming only some reference forms), so
+   * `rows` does not hold everything the store does for them. Such a key is only ever re-stamped: one
+   * that left the ledger since the read is not written at all, because filing what is here would
+   * file it short for good. The next run misses it and derives it whole.
+   */
+  readonly narrowAtRead: readonly ContentKey[];
   /** The reached (blob, harness) pairs the run served from that read. */
   readonly settledAtRead: readonly HarnessPair[];
 }
@@ -487,7 +494,8 @@ export interface FactStore {
    * settled in it. In one transaction it (1) looks up each covered key in the
    * ledger, which answers whether the key was evicted since the read, not
    * whether it is present; (2) replaces the keys uncovered at read or evicted
-   * since, and the pairs not settled at read; (3) re-stamps every held key,
+   * since, and the pairs not settled at read, but skips an evicted key read
+   * narrowly ({@link BlobFactsWrite.narrowAtRead}); (3) re-stamps every held key,
    * after the inserts and before eviction; (4) keeps the newest keys whose
    * recorded bytes fit the backend's byte budget and evicts the rest, never a
    * key the write holds: those are excluded by key, not by timestamp, so neither
@@ -807,7 +815,7 @@ export function isProjectionStoreDirectoryName(name: string): boolean {
  *
  * @example
  * const { blobs, extent } = splitProjectionByScope(projection);
- * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], settledAtRead: [] });
+ * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
  * await store.writeExtent(key, extent);
  */
 export function splitProjectionByScope(

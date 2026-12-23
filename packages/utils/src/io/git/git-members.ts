@@ -38,6 +38,8 @@ export interface GitMembers {
   readonly repositoryRoot: string;
   /** The member at this absolute spelling, or undefined (then the path is keyed from disk). */
   memberAt(absolutePath: string): GitMember | undefined;
+  /** Every member's absolute spelling, the one {@link memberAt} answers to. */
+  paths(): Iterable<string>;
   /**
    * The member's size, asked of git once per object and only for a member asked about.
    *
@@ -101,6 +103,10 @@ class MemberSet implements GitMembers {
 
   memberAt(absolutePath: string): GitMember | undefined {
     return this.members.get(absolutePath);
+  }
+
+  paths(): Iterable<string> {
+    return this.members.keys();
   }
 
   async sizeOf(member: GitMember): Promise<number> {

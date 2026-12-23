@@ -873,6 +873,20 @@ export class ProjectionBuilder {
   }
 
   /**
+   * Refuse, from now on, every read of the base's `blobReferences`: the run decodes only some forms
+   * of a stored key's, so a contributor would take a short list for the whole one.
+   */
+  withholdReferences(): void {
+    Object.defineProperty(this.base(), 'blobReferences', {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        throw new Error('This population decodes only the AST references of a stored file, so no contributor may read `blobReferences` from its base.');
+      },
+    });
+  }
+
+  /**
    * Freeze the accumulated rows into an immutable projection.
    *
    * Copies rather than freezing in place, so the builder stays usable — the

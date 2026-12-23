@@ -21,7 +21,7 @@ import {
 import { __resetWorkCountersForTest, createTempDir, plantFiles, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { computeContentKey, formatContentKey } from '../../src/content-key.js';
+import { computeContentKey, type ContentKey, formatContentKey } from '../../src/content-key.js';
 import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache, type RunMembersSource } from '../../src/projection/content-cache.js';
 import { collectRealization } from '../../src/projection/realizations.js';
 import { type PopulationRun, withPopulationRun } from '../../src/projection/run-population.js';
@@ -166,6 +166,37 @@ describe('RunContentCache over members', () => {
   // Every route that meets a missing object refuses the run the same way: the error reaches the
   // command, which refuses it INPUT_UNREADABLE (`command-refusal.ts`). No route classes it as a
   // filesystem fault: no fault class is true of it, and "the file is gone" would be false.
+  it('asks git the size of no member the store holds facts of, and still opens and admits each', async () => {
+    const held = 'held.md';
+    const oversize = 'oversize.md';
+    committed({ [held]: LF_TEXT, [DOC]: '# new to the store\n', [oversize]: '# held past the cap\n', 'sub/other.md': '# elsewhere\n' });
+    const cache = new RunContentCache(treeMembers());
+    const markdownKey = (path: string): ContentKey => formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: oidOf(path) });
+    const asked: (readonly ContentKey[])[] = [];
+    await cache.learnSizes(safePath.join(dir, 'sub'), () => 'markdown', (keys) => { asked.push(keys); return Promise.resolve(new Map()); });
+    await cache.learnSizes(dir, () => 'markdown', () => Promise.resolve(new Map([
+      [markdownKey(held), LF_TEXT.length],
+      [markdownKey(oversize), POPULATION_PARSE_LIMITS.inputBytes + 1],
+    ])));
+
+    expect(asked, 'only the members under the root asked about').toStrictEqual([[markdownKey('sub/other.md')]]);
+    expect(await cache.key(safePath.join(dir, held), 'markdown')).toBe(markdownKey(held));
+    await expect(cache.key(safePath.join(dir, oversize), 'markdown'), 'refused by its stored size').rejects.toThrow();
+    expect(readWorkCounters()['content.gitSized'], 'neither held object is sized').toBe(0);
+    await cache.key(safePath.join(dir, DOC), 'markdown');
+    expect(readWorkCounters()['content.gitSized'], 'the new one is').toBe(1);
+    expect(readWorkCounters()['fs.stat'], 'one open per file, held or not').toBe(3);
+  });
+
+  it('learns nothing with no members: a file read from disk is sized by its bytes', async () => {
+    committed({ [DOC]: LF_TEXT });
+    const cache = new RunContentCache(NO_GIT_MEMBERS);
+
+    await cache.learnSizes(dir, () => 'markdown', () => Promise.reject(new Error('the store was asked')));
+
+    expect(await cache.key(safePath.join(dir, DOC), 'markdown')).toBe(computeContentKey(Buffer.from(LF_TEXT), 'markdown'));
+  });
+
   it('refuses the run when a member\'s object is missing, keying it eagerly', async () => {
     const { cache, gone, kept } = prunedMember('gone.md', 'kept.md');
     const context = { root: dir, extentId: 'git', contentCache: cache };
