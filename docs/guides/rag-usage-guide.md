@@ -554,6 +554,11 @@ const provider = await LanceDBRAGProvider.create({
 - `close()` releases the connection; a later `indexResources()`, `deleteResource()`,
   `getDocument()`, `query()` or `getStats()` on the same instance reopens it and does the work
   it reports.
+- `close()` and `clear()` wait for every operation already called on the same instance, a whole
+  `indexResources()` run included, and operations called after them wait for them. An embedding
+  provider that calls either from inside `embed()` or `embedBatch()` gets a rejection, because each
+  would wait for the other. From `onProgress`, start one without awaiting it: it runs
+  when the index run is over.
 
 ---
 

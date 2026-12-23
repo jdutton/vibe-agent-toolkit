@@ -741,22 +741,19 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`admin-schema.ts:30`](../../packages/cli/src/commands/rag/admin-schema.ts)
 - **Fix:** record the index time when `rag index` writes, and make `lastIndexed` nullable.
 
-### `clear()` or `close()` during `indexResources()` damages the index, and `clear()` reports success
+### Operations that overlap a database's first index run can fail
 
-- **Blocks:** the stable tag
-- **Severity:** Critical · **Effort:** M · **User-visible:** yes, to a program that uses the library; no command does it
-- **Mechanism:** `LanceDBRAGProvider.close()`, which `clear()` calls first, waits for the embed under way
-  (`dispose()` of the embedding provider), not for the `indexResources()` that asked for it. That run goes on: it
-  reopens the connection the close dropped, or writes through a table that is being closed.
-- **Reproduce:** index several documents with an `embedBatch` that calls `clear()` on the same provider, without
-  awaiting it, at its fourth call. `clear()` resolves, `indexResources()` counts every document with no error, and
-  the index holds only those after the clear, or fewer. With `close()` instead, a document can fail with
-  `Table 'rag_chunks' already exists`. Either can print `The same native value cannot be borrowed mutably`.
-  An index that no longer opens after `clear()`, and surplus chunks after `close()`, have been seen too.
-- **Where:** `close` and `clear` in
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, to a program that uses the library; no command does it
+- **Mechanism:** until the chunk table exists, each `indexResources()` of a `LanceDBRAGProvider` that finds none
+  creates it, and LanceDB lists a table whose files it is still writing. The provider lets both kinds of
+  operation overlap; only `close()` and `clear()` wait.
+- **Reproduce:** on a new database, start two `indexResources()` calls together: documents are left out, with
+  `Table 'rag_chunks' already exists` in `errors`. Call `getStats()` repeatedly during one such run: some calls
+  throw `RAG_DATABASE_UNREADABLE`, "its files are damaged", though the index ends up whole. Neither
+  happens once the table exists.
+- **Where:** `indexResource` and `reconnectAndOpenTable` in
   [`lancedb-rag-provider.ts`](../../packages/rag-lancedb/src/lancedb-rag-provider.ts)
-- **Fix:** the provider tracks its running operations, and `close()` and `clear()` wait for them. Test it with a
-  clear during an embed.
+- **Fix:** let index runs overlap no other index run, and create the table where no read can see it half made.
 
 ### A mid-run `rag index` failure discards the partial counts
 

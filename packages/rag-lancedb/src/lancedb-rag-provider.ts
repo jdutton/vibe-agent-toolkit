@@ -57,6 +57,7 @@ import {
 } from './document-helpers.js';
 import { buildWhereClause, escapeSQLString } from './filter-builder.js';
 import { inferredFields, openRagStore, type RagStore, type RagTable } from './lancedb-primitives.js';
+import { OperationGate } from './operation-gate.js';
 import {
   chunkToLanceRow,
   deserializeMetadata,
@@ -222,6 +223,9 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
 
   /** Opened lazily and reused: the documents table is written once per resource. */
   private documentsTable: RagTable | null = null;
+
+  /** Every public operation runs through it: `close()` and `clear()` overlap none. */
+  private readonly gate = new OperationGate();
 
   private constructor(config: LanceDBConfig<TMetadata>) {
     this.config = {
@@ -393,7 +397,11 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
   /**
    * Query the RAG database
    */
-  async query(query: RAGQuery<TMetadata>): Promise<RAGResult<TMetadata>> {
+  query(query: RAGQuery<TMetadata>): Promise<RAGResult<TMetadata>> {
+    return this.gate.shared('query', () => this.runQuery(query));
+  }
+
+  private async runQuery(query: RAGQuery<TMetadata>): Promise<RAGResult<TMetadata>> {
     // Refuse a malformed query BEFORE doing any work. The schema is strict, so an unknown
     // filter key or a removed field (`hybridSearch`, `filters.tags`) is an error here, and the
     // check needs neither a connection nor an embedding.
@@ -449,7 +457,11 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
   /**
    * Get database statistics
    */
-  async getStats(): Promise<RAGStats> {
+  getStats(): Promise<RAGStats> {
+    return this.gate.shared('getStats', () => this.readStats());
+  }
+
+  private async readStats(): Promise<RAGStats> {
     // Workaround for vectordb@0.4.20 + Bun Arrow buffer lifecycle bug
     // After table modifications, we need to recreate the connection entirely
     await this.reconnectAndOpenTable();
@@ -493,7 +505,11 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * @param resourceId - ID of the resource to retrieve
    * @returns Full document record or null
    */
-  async getDocument(resourceId: string): Promise<DocumentResult | null> {
+  getDocument(resourceId: string): Promise<DocumentResult | null> {
+    return this.gate.shared('getDocument', () => this.readDocument(resourceId));
+  }
+
+  private async readDocument(resourceId: string): Promise<DocumentResult | null> {
     // "No such table" is null; a failure to connect or open is left to surface.
     // A released connection is reopened (see `connected`) rather than read as
     // "not found", and a swallowed open failure used to read the same way.
@@ -534,10 +550,18 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *   failure, so the whole batch, for the same reason; mid-batch, as an
    *   `IndexBatchRefusedError` carrying what the batch recorded before it
    */
-  async indexResources(
+  indexResources(
     resources: ResourceMetadata[],
     content: RunContentCache,
     onProgress?: (progress: IndexProgress) => void
+  ): Promise<IndexResult> {
+    return this.gate.shared('indexResources', () => this.runIndex(resources, content, onProgress));
+  }
+
+  private async runIndex(
+    resources: ResourceMetadata[],
+    content: RunContentCache,
+    onProgress: ((progress: IndexProgress) => void) | undefined
   ): Promise<IndexResult> {
     if (this.config.readonly) {
       throw new Error('Cannot index in readonly mode');
@@ -610,14 +634,13 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       // After each resource, never before: a caller reading this is told what has
       // actually happened, and the rethrow above leaves the loop without
       // reporting a resource the batch never finished.
-      onProgress?.(
-        progressAfter(result, {
-          current: processedCount,
-          total: totalResources,
-          elapsedMs: Date.now() - startTime,
-          resourceId: resource.id,
-        }),
-      );
+      const progress = progressAfter(result, {
+        current: processedCount,
+        total: totalResources,
+        elapsedMs: Date.now() - startTime,
+        resourceId: resource.id,
+      });
+      this.gate.detached(() => onProgress?.(progress));
     });
 
     return this.finishBatch(result, startTime);
@@ -925,7 +948,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     // chunk or embed (no package, no key, no network) keeps the rows and the record it had.
     const removeOldRows = async (): Promise<void> => {
       if (action !== 'update') return;
-      await this.deleteResource(resource.id);
+      await this.removeResource(resource.id);
       result.chunksDeleted += deleteCount;
       result.resourcesUpdated++;
     };
@@ -1012,7 +1035,11 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *
    * @param resourceId - ID of resource to delete
    */
-  async deleteResource(resourceId: string): Promise<void> {
+  deleteResource(resourceId: string): Promise<void> {
+    return this.gate.shared('deleteResource', () => this.removeResource(resourceId));
+  }
+
+  private async removeResource(resourceId: string): Promise<void> {
     if (this.config.readonly) {
       throw new Error('Cannot delete in readonly mode');
     }
@@ -1042,17 +1069,22 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *
    * Deletes all data and removes the database directory.
    * This is a destructive operation that cannot be undone.
+   * Waits and refuses as `close()` does.
    *
    * @throws {VatError} `TREE_DEST_NOT_OWNED` when the path is a link or holds anything a RAG database does not
    *   (see `removeRagDatabase`); nothing is removed then
    */
-  async clear(): Promise<void> {
+  clear(): Promise<void> {
+    return this.gate.exclusive('clear', () => this.removeDatabase());
+  }
+
+  private async removeDatabase(): Promise<void> {
     if (this.config.readonly) {
       throw new Error('Cannot clear in readonly mode');
     }
 
     // Close connection first
-    await this.close();
+    await this.release();
 
     // Delete the database directory — refused if it holds anything a database does not. Once it is off
     // its path the clear is done; a deletion the OS then stops is still this call's failure, naming where it is.
@@ -1062,8 +1094,16 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
 
   /**
    * Close database connection
+   *
+   * Waits for every operation called before it, a whole index run included; any called after it waits for it.
+   *
+   * @throws {Error} when the embedding provider calls it from inside an operation, which would wait for it in turn
    */
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    return this.gate.exclusive('close', () => this.release());
+  }
+
+  private async release(): Promise<void> {
     // Release the embedding provider first (frees the WASM inference session's
     // heap for the default OnnxEmbeddingProvider; a no-op for providers that
     // don't implement dispose(), like OpenAIEmbeddingProvider), then the
