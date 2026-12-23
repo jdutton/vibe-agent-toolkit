@@ -19,12 +19,14 @@ import * as expandPrimitives from '../../src/io/expand/primitives.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import * as fsPrimitives from '../../src/io/fs/primitives.js';
 import * as gitPrimitives from '../../src/io/git/primitives.js';
+import * as libraryPrimitives from '../../src/io/library/primitives.js';
 import * as netPrimitives from '../../src/io/net/primitives.js';
-import { CHILD_RUNNING, ioTimer } from '../../src/io/place/io-timing.js';
+import { CHILD_RUNNING, ioTimer, SQLITE_STATEMENT } from '../../src/io/place/io-timing.js';
 import * as placePrimitives from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
 import * as processPrimitives from '../../src/io/process/primitives.js';
 import * as resolvePrimitives from '../../src/io/resolve/primitives.js';
+import * as sqlitePrimitives from '../../src/io/sqlite/primitives.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
 import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
@@ -55,10 +57,12 @@ const MODULES: Readonly<Record<Area, Readonly<Record<string, unknown>>>> = {
   expand: expandPrimitives,
   fs: fsPrimitives,
   git: gitPrimitives,
+  library: libraryPrimitives,
   net: netPrimitives,
   place: placePrimitives,
   process: processPrimitives,
   resolve: resolvePrimitives,
+  sqlite: sqlitePrimitives,
 };
 
 // ---- exports --------------------------------------------------------------------------------
@@ -236,6 +240,9 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     GIT_MODE_SYMLINK: op(() => gitPrimitives.GIT_MODE_SYMLINK),
     stripGitEnv: op(() => gitPrimitives.stripGitEnv({ GIT_DIR: '/x', PATH: '/bin' })),
   },
+  library: {
+    libraryCall: op((t) => libraryPrimitives.libraryCall('onnxruntime-web', 'vatState', t.member, () => Promise.resolve())),
+  },
   net: {
     fetch: async (t) => {
       stubProxyEnv();
@@ -264,6 +271,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     cacheRootIfDecided: inFreshTemp(() => placePrimitives.cacheRootIfDecided()),
     vatStateSpellings: inFreshTemp(() => placePrimitives.vatStateSpellings()),
     configuredVatCacheRoot: op(() => placePrimitives.configuredVatCacheRoot()),
+    modelCacheDirectory: op(() => placePrimitives.modelCacheDirectory()),
     defaultCacheRootUnder: op((t) => placePrimitives.defaultCacheRootUnder(t.root)),
   },
   process: {
@@ -297,6 +305,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
       }
       process.stdin.pause();
     }),
+    installSqliteWarningFilter: op(() => processPrimitives.installSqliteWarningFilter()()),
   },
   resolve: {
     resolvePackage: op(() => resolvePrimitives.resolvePackage(import.meta.url, 'which')),
@@ -304,6 +313,14 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
       const path = moduleIn(t);
       return await inRoot(t, () => resolvePrimitives.importModule(path));
     },
+  },
+  sqlite: {
+    openDatabase: op((t) => {
+      const database = sqlitePrimitives.openDatabase('vatState', fresh(t, 'opened.db'));
+      database.exec('CREATE TABLE made (id INTEGER)');
+      database.close();
+    }),
+    openMemoryDatabase: op(() => sqlitePrimitives.openMemoryDatabase().close()),
   },
 };
 
@@ -418,11 +435,11 @@ function callsOf(delta: IoDelta, except: IoCounter | undefined): IoDelta {
   return Object.fromEntries(Object.entries(delta).filter(([counter]) => !apart.has(counter)));
 }
 
-/** The calls timed since the reset, by the counter each op and place has. A child's run is no call: its start is. */
+/** The calls timed since the reset, by the counter each op and place has. A child's run is no call, as its start is; a statement is timed and counted by none. */
 function timedCalls(): Record<string, number> {
   const timed: Record<string, number> = {};
   for (const { op: name, place, calls } of ioTimer.read().rows) {
-    if (name === CHILD_RUNNING) continue;
+    if (name === CHILD_RUNNING || name === SQLITE_STATEMENT) continue;
     for (const counter of place === 'none' ? [name] : [name, `io.place.${place}`]) timed[counter] = (timed[counter] ?? 0) + calls;
   }
   return timed;
@@ -481,6 +498,7 @@ const NEEDS_OWN_TREE: ReadonlySet<string> = new Set([
   ...['writeFileSync', 'writeFile', 'mkdirSync', 'mkdir', 'mkdtemp', 'rmSync', 'rm', 'rmdir', 'unlink', 'unlinkSync', 'rename', 'symlinkSync', 'symlink', 'chmod', 'openFile'].map((name) => `fs ${name}`),
   'process openChildOutput',
   'process startWorker',
+  'sqlite openDatabase',
   ...['tempRootSpellings', 'resolvedTempRootSpellings', 'cacheRootIfDecided', 'vatStateSpellings'].map((name) => `place ${name}`),
 ]);
 

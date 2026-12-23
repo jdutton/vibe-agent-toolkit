@@ -82,6 +82,10 @@
       "types": "./dist/net.d.ts",
       "import": "./dist/net.js"
     },
+    "./sqlite": {
+      "types": "./dist/sqlite.d.ts",
+      "import": "./dist/sqlite.js"
+    },
     "./crawl": {
       "types": "./dist/crawl.d.ts",
       "import": "./dist/crawl.js"

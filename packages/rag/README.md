@@ -327,7 +327,7 @@ const customProvider = new OpenAIEmbeddingProvider({
   up per model, with 8191 (the lowest documented limit) for an unrecognized one
 - **Use case**: Production agents requiring highest quality
 
-**Installation**: `bun add openai` (optional dependency)
+**Installation**: nothing beyond this package
 
 ### Choosing an Embedding Provider
 

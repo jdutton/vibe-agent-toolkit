@@ -9,10 +9,10 @@
  * not ours: a recursive removal must not take it.
  */
 
-import fs from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { assertUnresolvableLink, fsFaultOf, isPathAbsentError, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { realpathNativeSync, planTreeChanges, applyTreePlanOrLeftover, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
+import { realpathNativeSync, planTreeChanges, applyTreePlanOrLeftover, outside, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
 
 /** The chunk table: every indexed chunk and its embedding. */
 export const TABLE_NAME = 'rag_chunks';
@@ -59,20 +59,22 @@ function litterSignature(name: string): Buffer | undefined {
 
 /**
  * Whether the file at `filePath` starts with `signature`, reading only that
- * many bytes. A file that cannot be opened or read is not proven litter.
+ * many bytes. A file that cannot be opened or read is not proven litter, nor is
+ * a link or a pipe that took its name since the listing: neither is followed or waited on.
  */
 function startsWithSignature(filePath: string, signature: Buffer): boolean {
   if (signature.length === 0) return true;
-  let fd: number | undefined;
   try {
-    fd = fs.openSync(filePath, 'r');
-    const head = Buffer.alloc(signature.length);
-    return fs.readSync(fd, head, 0, signature.length, 0) === signature.length && head.equals(signature);
+    const file = outside.openForReadingNoFollowSync('operatorPath', filePath);
+    try {
+      const head = Buffer.alloc(signature.length);
+      return file.read(head, 0) === signature.length && head.equals(signature);
+    } finally {
+      file.close();
+    }
   } catch (error) {
     if (fsFaultOf(error) !== undefined) return false;
     throw error;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -101,6 +103,37 @@ export function foreignDatabaseEntries(dbPath: string, entries: readonly Databas
   return entries.filter((entry) => !DATABASE_ENTRIES.has(entry.name) && !isOsLitter(dbPath, entry)).map((entry) => entry.name);
 }
 
+/** How a refusal to examine the link at `dbPath`, or where it leads, is reported. */
+const linkFault = (dbPath: string) => ({ side: 'destination', path: dbPath, action: 'examine the link at the RAG database path' }) as const;
+
+/** What is at `dbPath` itself, no link followed; `undefined` when nothing is. */
+function entryAt(dbPath: string): Stats | undefined {
+  return withFsFaultSync(linkFault(dbPath), () => {
+    try {
+      return outside.lstatSync('operatorPath', dbPath);
+    } catch (error: unknown) {
+      if (isPathAbsentError(error)) return undefined;
+      throw error;
+    }
+  });
+}
+
+/** Where the link at `dbPath` leads, as {@link linkedDatabasePath} answers it. */
+function leadsTo(dbPath: string): string {
+  const fault = linkFault(dbPath);
+  return withFsFaultSync(fault, () => {
+    try {
+      // Within the link's own directory: the link itself is read before the kernel follows it.
+      return realpathNativeSync(dbPath, safePath.resolve(dbPath, '..'));
+    } catch (error: unknown) {
+      // Resolves to nothing (dangling, a cycle, a share that is not there): name where it
+      // points, absolute. A refusal stops the removal — the one link predicate's write lane.
+      assertUnresolvableLink(error, fault);
+      return safePath.resolve(safePath.join(dbPath, '..'), outside.readlinkSync('operatorPath', dbPath));
+    }
+  });
+}
+
 /**
  * Where a database path that is a symbolic link really leads (absolute; a dangling link resolves
  * as far as its own target): what a caller names to clear the database itself.
@@ -110,26 +143,7 @@ export function foreignDatabaseEntries(dbPath: string, entries: readonly Databas
  *   or the link's chain names a network or device path VAT never asks the OS to follow
  */
 export function linkedDatabasePath(dbPath: string): string | undefined {
-  const fault = { side: 'destination', path: dbPath, action: 'examine the link at the RAG database path' } as const;
-  return withFsFaultSync(fault, () => {
-    let stats;
-    try {
-      stats = fs.lstatSync(dbPath);
-    } catch (error: unknown) {
-      if (isPathAbsentError(error)) return undefined;
-      throw error;
-    }
-    if (!stats.isSymbolicLink()) return undefined;
-    try {
-      // Within the link's own directory: the link itself is read before the kernel follows it.
-      return realpathNativeSync(dbPath, safePath.resolve(dbPath, '..'));
-    } catch (error: unknown) {
-      // Resolves to nothing (dangling, a cycle, a share that is not there): name where it
-      // points, absolute. A refusal stops the removal — the one link predicate's write lane.
-      assertUnresolvableLink(error, fault);
-      return safePath.resolve(safePath.join(dbPath, '..'), fs.readlinkSync(dbPath));
-    }
-  });
+  return entryAt(dbPath)?.isSymbolicLink() === true ? leadsTo(dbPath) : undefined;
 }
 
 /**
@@ -143,13 +157,13 @@ export function linkedDatabasePath(dbPath: string): string | undefined {
 function recogniseRagDatabase(dbPath: string): OwnershipVerdict {
   // The database is the user state the removal writes: a refusal examining it is a destination fault.
   const fault = { side: 'destination', path: dbPath } as const;
-  const real = linkedDatabasePath(dbPath);
-  if (real !== undefined) {
-    return { owned: false, reason: `it is a symbolic link to ${real}, and removing the link would leave that database in place; name the database directory itself` };
+  // Gone since the plan found it: this second look is the fault the plan reports.
+  const stats = entryAt(dbPath) ?? withFsFaultSync({ ...fault, action: 'examine the RAG database to remove' }, () => outside.lstatSync('operatorPath', dbPath));
+  if (stats.isSymbolicLink()) {
+    return { owned: false, reason: `it is a symbolic link to ${leadsTo(dbPath)}, and removing the link would leave that database in place; name the database directory itself` };
   }
-  const stats = withFsFaultSync({ ...fault, action: 'examine the RAG database to remove' }, () => fs.lstatSync(dbPath));
   if (!stats.isDirectory()) return { owned: false, reason: 'it is not a directory, so it is not a RAG database' };
-  const foreign = foreignDatabaseEntries(dbPath, withFsFaultSync({ ...fault, action: 'list the RAG database to remove' }, () => fs.readdirSync(dbPath, { withFileTypes: true })));
+  const foreign = foreignDatabaseEntries(dbPath, withFsFaultSync({ ...fault, action: 'list the RAG database to remove' }, () => outside.readdirSync('operatorPath', dbPath, { withFileTypes: true })));
   return foreign.length === 0 ? { owned: true } : { owned: false, reason: `it is not a RAG database (it holds ${foreign.join(', ')})` };
 }
 

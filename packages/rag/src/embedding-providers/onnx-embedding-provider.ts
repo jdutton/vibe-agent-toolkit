@@ -18,13 +18,15 @@
  * first use and cached under `~/.cache/vat-onnx-models`.
  */
 
+import { modelCacheDirectory, outside } from '@vibe-agent-toolkit/utils/io';
+
 import type { EmbeddingProvider } from '../interfaces/embedding.js';
+import { loadOnnx, type ModelInput, type OnnxModel } from '../onnx-primitives.js';
 
 import {
   BertTokenizer,
   DEFAULT_ONNX_MODEL,
   DEFAULT_ONNX_QUANTIZED,
-  defaultOnnxCacheDir,
   IncompatibleVocabError,
   ensureModelFiles,
   l2Normalize,
@@ -107,71 +109,22 @@ export interface OnnxEmbeddingConfig {
   onTruncation?: (event: TruncationEvent) => void;
 }
 
-/** WASM runtime environment knobs we set (subset of onnxruntime-web's `env`). */
-interface OrtEnv {
-  wasm: { numThreads: number };
-}
-
-/** Shape of the onnxruntime-web module surface we use */
-interface OrtModule {
-  Tensor: new (
-    type: string,
-    data: BigInt64Array,
-    dims: readonly number[],
-  ) => OrtTensor;
-  InferenceSession: {
-    create: (path: string) => Promise<OrtSession>;
-  };
-  env: OrtEnv;
-}
-
-/** Minimal ONNX tensor interface */
-interface OrtTensor {
-  data: Float32Array | BigInt64Array;
-  dims: readonly number[];
-}
-
-/** Minimal ONNX session interface */
-interface OrtSession {
-  run: (feeds: Record<string, OrtTensor>) => Promise<Record<string, OrtTensor>>;
-  /** Frees the session's WASM-heap resources. Must be called explicitly — the WASM backend has no finalizer. */
-  release: () => Promise<void>;
-}
-
 /** Loaded model resources */
 interface LoadedModel {
-  session: OrtSession;
+  session: OnnxModel;
   tokenizer: BertTokenizer;
 }
 
 /**
- * Lazily import onnxruntime-web with a clear error message.
+ * The model's inputs for a batch the tokenizer made: 64-bit integers of shape
+ * [batchSize, sequenceLength].
  */
-async function loadOnnxRuntime(): Promise<OrtModule> {
-  try {
-    const ort = await import('onnxruntime-web');
-    return ort as unknown as OrtModule;
-  } catch (cause) {
-    throw new Error(
-      'onnxruntime-web is not installed. Reinstall dependencies: npm install',
-      { cause },
-    );
-  }
-}
-
-/**
- * Build batched ONNX tensors from tokenizer output.
- *
- * Creates int64 tensors for input_ids and attention_mask with
- * shape [batchSize, sequenceLength].
- */
-function createBatchTensors(
-  ort: OrtModule,
+function batchInputs(
   inputIds: number[][],
   attentionMask: number[][],
   batchSize: number,
   sequenceLength: number,
-): { inputIdsTensor: OrtTensor; attentionMaskTensor: OrtTensor; tokenTypeIdsTensor: OrtTensor } {
+): Record<string, ModelInput> {
   const flatInputIds = new BigInt64Array(batchSize * sequenceLength);
   const flatMask = new BigInt64Array(batchSize * sequenceLength);
 
@@ -192,13 +145,11 @@ function createBatchTensors(
 
   const dims = [batchSize, sequenceLength] as const;
 
-  // token_type_ids is all zeros for single-segment inputs (standard for embedding models)
-  const flatTokenTypeIds = new BigInt64Array(batchSize * sequenceLength);
-
   return {
-    inputIdsTensor: new ort.Tensor('int64', flatInputIds, dims),
-    attentionMaskTensor: new ort.Tensor('int64', flatMask, dims),
-    tokenTypeIdsTensor: new ort.Tensor('int64', flatTokenTypeIds, dims),
+    input_ids: { data: flatInputIds, dims },
+    attention_mask: { data: flatMask, dims },
+    // All zeros for single-segment inputs (standard for embedding models)
+    token_type_ids: { data: new BigInt64Array(batchSize * sequenceLength), dims },
   };
 }
 
@@ -257,7 +208,7 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
     this.model = config.model ?? DEFAULT_ONNX_MODEL;
     this.dimensions = config.dimensions ?? 384;
     this.configModelPath = config.modelPath;
-    this.cacheDir = config.cacheDir ?? defaultOnnxCacheDir();
+    this.cacheDir = config.cacheDir ?? modelCacheDirectory();
     this.quantized = config.quantized ?? DEFAULT_ONNX_QUANTIZED;
     this.maxInputTokens = config.maxSequenceLength ?? 256;
     this.numThreads = config.numThreads ?? 1;
@@ -278,11 +229,17 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
    * Initialize the ONNX session and tokenizer.
    *
    * Uses a single promise to avoid race conditions when multiple
-   * embed calls happen concurrently.
+   * embed calls happen concurrently. A load that failed is not kept: the next
+   * call tries again.
    */
   private initialize(): Promise<LoadedModel> {
-    this.initPromise ??= this.loadModel();
-    return this.initPromise;
+    if (this.initPromise) return this.initPromise;
+    const load: Promise<LoadedModel> = this.loadModel().catch((error: unknown): never => {
+      if (this.initPromise === load) this.initPromise = null;
+      throw error;
+    });
+    this.initPromise = load;
+    return load;
   }
 
   /**
@@ -292,10 +249,7 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
    * model files are downloaded to the cache directory.
    */
   private async loadModel(): Promise<LoadedModel> {
-    const ort = await loadOnnxRuntime();
-
-    // Single-threaded WASM: no worker threads spawned, deterministic, clean teardown.
-    ort.env.wasm.numThreads = this.numThreads;
+    const openModel = await loadOnnx();
 
     let modelPath: string;
     let vocabPath: string;
@@ -315,8 +269,10 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
     }
 
     try {
-      const session = await ort.InferenceSession.create(modelPath);
+      // The vocabulary first: a session made before one that will not load would never be released.
       const tokenizer = await BertTokenizer.fromVocabFile(vocabPath, this.model);
+      const bytes = await (this.configModelPath ? outside.readFile('operatorPath', modelPath) : outside.readFile('vatState', modelPath));
+      const session = await openModel(bytes, this.numThreads);
 
       return { session, tokenizer };
     } catch (cause) {
@@ -382,7 +338,7 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
   /**
    * Embed multiple text chunks efficiently using batched inference.
    *
-   * Tokenizes all texts, creates batched ONNX tensors, runs a single
+   * Tokenizes all texts, creates the batch's inputs, runs a single
    * inference call, then applies mean pooling and L2 normalization.
    *
    * @param texts - Array of texts to embed
@@ -394,7 +350,6 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
     }
 
     const { session, tokenizer } = await this.initialize();
-    const ort = await loadOnnxRuntime();
 
     const { inputIds, attentionMask, maxLen, truncatedTexts, droppedTokens } =
       tokenizer.tokenizeBatch(texts, this.maxInputTokens);
@@ -402,27 +357,12 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
     this.recordTruncation(texts.length, truncatedTexts, droppedTokens);
 
     const batchSize = texts.length;
-    const { inputIdsTensor, attentionMaskTensor, tokenTypeIdsTensor } = createBatchTensors(
-      ort,
-      inputIds,
-      attentionMask,
-      batchSize,
-      maxLen,
-    );
+    const hiddenData = await session.run(batchInputs(inputIds, attentionMask, batchSize, maxLen), 'last_hidden_state');
 
-    const outputs = await session.run({
-      input_ids: inputIdsTensor,
-      attention_mask: attentionMaskTensor,
-      token_type_ids: tokenTypeIdsTensor,
-    });
-
-    const lastHiddenState = outputs['last_hidden_state'];
-
-    if (!lastHiddenState) {
+    if (!hiddenData) {
       throw new Error('ONNX model did not return last_hidden_state output');
     }
 
-    const hiddenData = lastHiddenState.data as Float32Array;
     const pooled = meanPooling(
       hiddenData,
       attentionMask,

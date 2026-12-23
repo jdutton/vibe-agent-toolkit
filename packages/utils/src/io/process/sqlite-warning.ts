@@ -1,46 +1,10 @@
 /**
- * Filter for the one `ExperimentalWarning` `node:sqlite` emits at load.
+ * Filter for the one `ExperimentalWarning` `node:sqlite` emits as it loads, on every Node VAT supports.
  *
- * ## Whose obligation this is, and why it lands here
- *
- * `@vibe-agent-toolkit/projection-sqlite` imports `node:sqlite`, which loads
- * without a flag from Node 22.13.0 — but **unflagged is not silent**: Node
- * still emits one `ExperimentalWarning` per process. That package deliberately
- * does not suppress it, and says why in its own header: a blanket
- * `NODE_NO_WARNINGS` would hide real ones. It assigns the work instead —
- * *"any caller that turns this backend on by default has to filter that one
- * warning by name at its own boundary."*
- *
- * The CLI is that caller. `hydrateRunDatabase()` is where the query lane's SQL
- * runs, with or without a store selected, so a user running
- * `vat resources query` gets the warning on a perfectly ordinary run with no
- * way to silence it short of silencing everything.
- *
- * Measured on Node v24.13.1 against the built CLI, before this filter existed:
- *
- * | Command | `ExperimentalWarning`s printed |
- * |---|---|
- * | `vat resources query "SELECT …"` | **1** |
- * | `vat resources check`, no checks declared | **0** |
- *
- * ⚠️ That second row corrects a claim in `projection-store.ts`, which says
- * `node:sqlite` is required "on every default run of those two commands".
- * True of `query`; too strong for `check`, which never opens a store when the
- * project declares no checks for it to evaluate. The obligation is real either
- * way — it just fires on one command rather than two.
- *
- * ## Why the predicate is deliberately narrow
- *
- * The failure being avoided is not "a warning printed"; it is "a warning
- * suppressed that someone needed to see". So the match requires BOTH the
- * `ExperimentalWarning` type and SQLite's own message, and every near miss —
- * another experimental builtin, a `DeprecationWarning` that mentions SQLite, an
- * untyped string — is passed straight through. The test suite spends most of
- * its assertions on what this does *not* swallow, because that is the property
- * worth defending.
- *
- * ⛔ Do not widen this to "any ExperimentalWarning". The next experimental
- * builtin VAT starts loading is one a maintainer should be told about.
+ * The match requires BOTH the `ExperimentalWarning` type and SQLite's own message, and every near miss
+ * (another experimental builtin, a `DeprecationWarning` that mentions SQLite, an untyped string) is
+ * passed on. Do not widen it: the next experimental builtin VAT starts loading is one a maintainer
+ * should be told about. `NODE_NO_WARNINGS` would hide every other warning too.
  */
 
 /** Node's own text for the SQLite warning, matched as a substring. */
@@ -64,9 +28,6 @@ export function isSqliteExperimentalWarning(warning: unknown, type?: unknown): b
   const message = isError ? warning.message : warning;
   return typeof message === 'string' && message.includes(SQLITE_WARNING_FRAGMENT);
 }
-
-/** Restores the emitter this filter replaced. */
-export type RestoreWarningEmitter = () => void;
 
 /** The shape of `process.emitWarning`, as this module calls it. */
 type EmitWarning = (...args: unknown[]) => void;
@@ -115,13 +76,10 @@ function isFilterEmitter(value: unknown): value is FilterEmitter {
  * replacing the `'warning'` listener means re-implementing Node's default
  * formatting, which then drifts from it silently.
  *
- * @param host - The process-like object to patch; injected so the behaviour is
- *   testable without mutating the real process
+ * @param host - The process, or in a test an object with its emitter
  * @returns A function restoring the previous emitter
  */
-export function installSqliteWarningFilter(
-  host: Pick<NodeJS.Process, 'emitWarning'> = process,
-): RestoreWarningEmitter {
+export function filterSqliteWarning(host: Pick<NodeJS.Process, 'emitWarning'>): () => void {
   const filtered = ((...args: unknown[]): void => {
     if (!filtered.retired && isSqliteExperimentalWarning(args[0], args[1])) return;
     // Read through the node, not through a captured local: `previous` is

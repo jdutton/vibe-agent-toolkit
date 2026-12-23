@@ -6,17 +6,27 @@
  * ⛔ Nothing here touches the filesystem at import; the probe runs when a gated suite asks.
  */
 
-import { everywhere } from '@vibe-agent-toolkit/utils';
-import { pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { homedir } from 'node:os';
+
+import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { modelCacheDirectory, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   DEFAULT_ONNX_MODEL,
   DEFAULT_ONNX_QUANTIZED,
-  defaultOnnxCacheDir,
   onnxModelFiles,
 } from '../src/embedding-providers/onnx-utils.js';
 
-export { DEFAULT_ONNX_MODEL, DEFAULT_ONNX_QUANTIZED, defaultOnnxCacheDir, onnxModelFiles } from '../src/embedding-providers/onnx-utils.js';
+export { DEFAULT_ONNX_MODEL, DEFAULT_ONNX_QUANTIZED, onnxModelFiles } from '../src/embedding-providers/onnx-utils.js';
+
+/**
+ * The provider's model cache for the user whose home directory is `home`.
+ *
+ * @param home - The current user's when omitted
+ */
+export function defaultOnnxCacheDir(home: string = homedir()): string {
+  return safePath.join(home, safePath.relative(homedir(), modelCacheDirectory()));
+}
 
 /**
  * Whether the default model is already in the default cache, so embedding fetches nothing.

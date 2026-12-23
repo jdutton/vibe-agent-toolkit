@@ -30,14 +30,16 @@
  * manifests still advertised support for them. The toolkit floor moved to
  * `>=22.13.0` to stop advertising what it cannot do, and later to `>=22.16.0`
  * for `StatementSync.columns()` above. This declaration stays
- * because the requirement is **intrinsic here** — this is the code that imports
- * `node:sqlite` — not because it differs any more. The
+ * because the requirement is **intrinsic here** — this is the code that runs on
+ * `node:sqlite` (through `@vibe-agent-toolkit/utils/sqlite`, which opens it) — not
+ * because it differs any more. The
  * module needs no flag from 22.13.0 onward, but **unflagged is not
  * silent**: it still emits one `ExperimentalWarning` per process there, as it
  * does on Node 22 — verified on 24.13.1. This package deliberately does not
  * suppress it (a blanket `NODE_NO_WARNINGS` would hide real ones), so any
  * caller that turns this backend on *by default* has to filter that one warning
- * by name at its own boundary, or every one of its invocations prints it.
+ * by name at its own boundary (`installSqliteWarningFilter`, on
+ * `@vibe-agent-toolkit/utils/process`), or every one of its invocations prints it.
  *
  * 🪤 Bun's runtime has no `node:sqlite` — it ships `bun:sqlite`, a different
  * API. Nothing in VAT executes under Bun (the shipped `bin/vat` is

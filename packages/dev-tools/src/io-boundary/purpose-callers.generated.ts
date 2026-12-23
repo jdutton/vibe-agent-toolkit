@@ -29,6 +29,8 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/cli/src/commands/resources/check-supervisor.ts',
     'packages/cli/src/utils/staging-dir.ts',
     'packages/projection-sqlite/src/store.ts',
+    'packages/rag/src/embedding-providers/onnx-embedding-provider.ts',
+    'packages/rag/src/embedding-providers/onnx-utils.ts',
     'packages/resources/src/external-link-cache.ts',
     'packages/resources/src/parse-cache.ts',
     'packages/utils/src/io/fs/cache-root.ts',
@@ -51,12 +53,18 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/utils/src/io/git/git-root.ts',
   ],
   packageResolution: [
+    'packages/rag/src/onnx-primitives.ts',
     'packages/utils/src/io/resolve/asset-reference.ts',
     'packages/utils/src/io/resolve/primitives.ts',
   ],
   operatorPath: [
     'packages/cli/src/utils/project-root-policy.ts',
     'packages/cli/src/utils/rag-database.ts',
+    'packages/rag-lancedb/src/chunk-table-failure.ts',
+    'packages/rag-lancedb/src/database-directory.ts',
+    'packages/rag-lancedb/src/directory-size.ts',
+    'packages/rag-lancedb/src/lancedb-primitives.ts',
+    'packages/rag/src/embedding-providers/onnx-embedding-provider.ts',
     'packages/resources/src/ard/manifest.ts',
     'packages/utils/src/io/process/primitives.ts',
   ],
@@ -74,5 +82,10 @@ export const PURPOSE_CALLERS: PurposeCallers = {
   serviceApi: [
     'packages/claude-marketplace/src/org/org-api-client.ts',
   ],
-  modelDownload: [],
+  embeddings: [
+    'packages/rag/src/embedding-providers/openai-request.ts',
+  ],
+  modelDownload: [
+    'packages/rag/src/embedding-providers/onnx-utils.ts',
+  ],
 };

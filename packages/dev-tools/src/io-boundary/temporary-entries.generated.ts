@@ -7,20 +7,4 @@
 import { parseTemporary, type TemporaryEntries } from './entries.js';
 
 export const IO_BOUNDARY_TEMPORARY: TemporaryEntries = parseTemporary(`
-packages/rag-lancedb/src/chunk-table-failure.ts
-  builtin node:fs#*
-packages/rag-lancedb/src/database-directory.ts
-  builtin node:fs#*
-packages/rag-lancedb/src/directory-size.ts
-  builtin node:fs#*
-packages/rag/src/embedding-providers/onnx-embedding-provider.ts
-  package onnxruntime-web
-packages/rag/src/embedding-providers/onnx-utils.ts
-  builtin node:fs/promises#mkdir
-  builtin node:fs/promises#unlink
-  builtin node:fs/promises#writeFile
-  builtin node:os#homedir
-  global fetch
-packages/rag/src/embedding-providers/openai-embedding-provider.ts
-  package openai
 `);

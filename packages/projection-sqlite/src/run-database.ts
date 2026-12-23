@@ -25,7 +25,7 @@
  * learning which relations exist by asking the schema instead.
  */
 
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import {
   compareRows,
@@ -48,6 +48,7 @@ import {
   StoredRowsEvictedError,
 } from '@vibe-agent-toolkit/resources';
 import { countWork, promised } from '@vibe-agent-toolkit/utils';
+import { openMemoryDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
 import { registerScalarFunctions } from './scalar-functions.js';
 import {
@@ -460,7 +461,7 @@ export function hydrateRunDatabase(hydration: RunDatabaseHydration): RunDatabase
       throw new Error(`"${name}" cannot be copied from the store: it is not copy-eligible (isCopyEligible), so its copied rows are not proved to be the run's in compareRows' order.`);
     }
   }
-  const database = new DatabaseSync(':memory:');
+  const database = openMemoryDatabase();
   try {
     registerScalarFunctions(database);
     // 🚨 Only what was planned. A relation absent from the map is ABSENT from
@@ -680,7 +681,7 @@ function insertRelation(
  * @returns An open probe; close it when done
  */
 export function openProjectionCompileProbe(): ProjectionCompileProbe {
-  const database = new DatabaseSync(':memory:');
+  const database = openMemoryDatabase();
   try {
     registerScalarFunctions(database);
     for (const { createSql } of queryableSpecs()) database.exec(createSql);

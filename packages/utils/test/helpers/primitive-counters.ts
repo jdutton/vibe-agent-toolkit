@@ -33,7 +33,7 @@ export type PrimitivePlace = `io.place.${IoPlace | 'unclassified'}` | 'classifie
 export type CountsNothingBecause =
   /** It parses or builds bytes it is handed: an I/O-set library making no syscall. */
   | 'inMemory'
-  /** It signals a process, or waits for its supervisor's end: control, not I/O. */
+  /** It signals a process, waits for its supervisor's end or filters its warnings: control, not I/O. */
   | 'processControl'
   /** It reads or sets this process's own state (home, temp name, current directory), as the environment is read. */
   | 'processState'
@@ -221,6 +221,9 @@ export const PRIMITIVE_COUNTERS = {
     GIT_MODE_SYMLINK: PURE,
     stripGitEnv: PURE,
   },
+  library: {
+    libraryCall: once('io.library.calls'),
+  },
   net: {
     // Its driver is redirected once, on this machine, and reads the last answer's body.
     fetch: operation(NETWORK, { [REQUESTS]: 2, 'io.net.requests.loopback': 2, 'io.net.redirects': 1, 'io.net.bytes': PAYLOAD }, 2),
@@ -248,6 +251,7 @@ export const PRIMITIVE_COUNTERS = {
     // realpath refuses and the walk answers (two). The failure is kept for counting.
     vatStateSpellings: operation(VAT_STATE, { [REALPATHS]: 3 }, 3),
     configuredVatCacheRoot: PROCESS_STATE,
+    modelCacheDirectory: PROCESS_STATE,
     defaultCacheRootUnder: PURE,
   },
   process: {
@@ -261,10 +265,15 @@ export const PRIMITIVE_COUNTERS = {
     startWorker: nowhere('io.process.threads'),
     writeOutput: nowhere('io.process.outputs'),
     whenStandardInputEnds: PROCESS_CONTROL,
+    installSqliteWarningFilter: PROCESS_CONTROL,
   },
   resolve: {
     resolvePackage: RESOLVE,
     importModule: once('io.import.dynamic'),
+  },
+  sqlite: {
+    openDatabase: once('io.sqlite.opens'),
+    openMemoryDatabase: nowhere('io.sqlite.opens'),
   },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, PrimitiveCounting>>>>;
 

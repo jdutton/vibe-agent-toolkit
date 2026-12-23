@@ -66,8 +66,8 @@ interface BodyBounds {
   readonly maxBytes: number;
   /** The longest wait for the next bytes. */
   readonly idleMs: number;
-  /** The longest the whole body may take, from its headers. */
-  readonly totalMs: number;
+  /** The longest the whole body may take, from its headers; `null` for one that may take as long as it keeps coming. */
+  readonly totalMs: number | null;
 }
 
 /** What every request states: there is no default. */
@@ -105,6 +105,11 @@ interface WriteRequest extends RequestBounds {
   readonly method: 'POST' | 'DELETE';
   /** Sent as it is, and not to be changed until the call ends; `null` sends none. */
   readonly content: Uint8Array | null;
+  /**
+   * Through the proxy the environment names, or to the server itself whatever it names. A proxy is sent
+   * all of a plain http request, headers too: one that carries a key over it goes `direct`.
+   */
+  readonly route: 'environment' | 'direct';
 }
 
 export type NetRequest = NetReadRequest | WriteRequest;
@@ -224,17 +229,19 @@ class Exchange {
   /** The agent that picks a proxy from the environment, or none, as the library does, and says which it picked. */
   #agent(library: typeof ProxyLibrary): ProxyLibrary.ProxyAgent {
     const { url } = this.#hop;
+    const request = this.#request;
+    const direct = isWrite(request) && request.route === 'direct';
     const options = { signal: this.#connections.signal };
     const agent = new library.ProxyAgent(options);
     // Said, not left to the library, which otherwise reads it off a stack trace.
     agent.protocol = url.protocol;
     const settingFor = agent.getProxyForUrl;
-    agent.getProxyForUrl = async (read, request) => {
+    agent.getProxyForUrl = async (read, sent) => {
       if (read !== this.#shown) throw misread(url);
-      const setting = await settingFor(read, request);
+      const setting = direct ? '' : await settingFor(read, sent);
       if (setting === '') return setting;
       this.#proxy = proxyRouteOf(setting, Object.keys(library.proxies));
-      if (this.#proxy.needsTimeout) agent.connectOpts = { ...options, timeout: this.#request.connectTimeoutMs };
+      if (this.#proxy.needsTimeout) agent.connectOpts = { ...options, timeout: request.connectTimeoutMs };
       return setting;
     };
     return agent;
@@ -422,7 +429,7 @@ class Exchange {
     if (this.#request.method !== 'HEAD' && Number(message.headers['content-length']) > maxBytes) throw tooLarge();
     const chunks: Uint8Array[] = [];
     let size = 0;
-    this.#allow(this.#wholeBody, 'whole body', totalMs);
+    if (totalMs !== null) this.#allow(this.#wholeBody, 'whole body', totalMs);
     this.#allow(this.#waiting, 'body', idleMs);
     message.on('data', (chunk: Uint8Array) => {
       countIo('io.net.bytes', chunk.byteLength);
@@ -478,7 +485,7 @@ async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library
 
 /**
  * Make one HTTP request, through the proxy the environment names (`HTTP_PROXY`, `HTTPS_PROXY`,
- * `ALL_PROXY`, `NO_PROXY`). A `GET` or `HEAD` follows redirects. The method is kept across them; caller
+ * `ALL_PROXY`, `NO_PROXY`), unless a write states `direct`. A `GET` or `HEAD` follows redirects. The method is kept across them; caller
  * headers and a login in the URL are not kept across origins. A login is sent only once its origin
  * answers 401 asking for Basic. A redirect with no `Location`, or to the same URL, is the answer.
  *

@@ -2,10 +2,10 @@
  * Byte count of a directory tree, for `getStats().dbSizeBytes`.
  */
 
-import fs from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { outside, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * Total size of every file under `dirPath`, recursively.
@@ -27,7 +27,7 @@ export function getDirectorySize(dirPath: string): number {
 function sizeBeneath(dirPath: string, within: string): number {
   let items: string[];
   try {
-    items = fs.readdirSync(dirPath);
+    items = outside.readdirSync('operatorPath', dirPath);
   } catch (error) {
     if (isPathAbsentError(error)) return 0;
     throw error;
@@ -36,7 +36,7 @@ function sizeBeneath(dirPath: string, within: string): number {
   let totalSize = 0;
   for (const item of items) {
     const itemPath = safePath.join(dirPath, item);
-    let stats: fs.Stats;
+    let stats: Stats;
     try {
       stats = requireFollowedStatSync(itemPath, within);
     } catch (error) {

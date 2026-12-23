@@ -17,15 +17,6 @@ companies. Line numbers drift: search for the symbol.
 
 ## Filesystem and I/O
 
-### `rag` and `rag-lancedb` do file I/O directly, not through the one counted module
-- **Where:** `packages/rag` and `packages/rag-lancedb`, every file with an entry in `IO_BOUNDARY_TEMPORARY`
-  (`packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`): a shipping file outside the
-  io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
-- **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
-  `/crawl`, `/archive`, `/net`).
-- **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
-  **Effort:** S.
-
 ### Real-path containment is computed in several places
 - **Where:** `isUnderRoot` (`utils/src/io/fs/path-containment.ts`) is the relation; these compare real
   paths with their own code: `isUnderSource` (`cli/src/commands/claude/plugin/tree-copy.ts`),
@@ -130,21 +121,15 @@ companies. Line numbers drift: search for the symbol.
 - **Survives:** the plugin.
 - **Removed by:** a generated rule index. **Effort:** S.
 
-### The warning filter patches process.emitWarning (permanent exception)
-- **Where:** `cli/src/utils/sqlite-experimental-warning.ts` replaces `process.emitWarning` to drop the
-  one warning `node:sqlite` prints.
-- **Survives:** the filter.
-- **Removed by:** an io/sqlite open primitive that holds the filter. **Effort:** S.
-
-### SQLite files opened outside the io module (permanent exception)
-- **Where:** `node:sqlite` `DatabaseSync` in `projection-sqlite/src/run-database.ts` and `store.ts`,
-  counted by `store.*` and `hydration.*`.
-- **Survives:** the store's counters.
-- **Removed by:** an io/sqlite open primitive. **Effort:** S.
-
 ### LanceDB's native addon does its own I/O (permanent exception)
-- **Where:** `@lancedb/lancedb` in `rag-lancedb/src`.
+- **Where:** `@lancedb/lancedb`, reached only through `rag-lancedb/src/lancedb-primitives.ts`, whose
+  calls are counted (`io.library.calls`) and timed. What the addon reads and writes is not.
 - **Survives:** the addon. **Removed by:** nothing planned. **Effort:** L.
+
+### onnxruntime-web reads its own files (permanent exception)
+- **Where:** `onnxruntime-web`, reached only through `rag/src/onnx-primitives.ts`, whose calls are
+  counted (`io.library.calls`) and timed. The library's read of its own WebAssembly file is not.
+- **Survives:** the library. **Removed by:** nothing planned. **Effort:** L.
 
 ## Network
 

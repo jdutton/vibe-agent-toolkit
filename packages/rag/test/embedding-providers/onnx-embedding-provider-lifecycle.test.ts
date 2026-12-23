@@ -6,6 +6,9 @@
  * error/dispose paths without a real model download or WASM inference.
  */
 
+import type * as UtilsIo from '@vibe-agent-toolkit/utils/io';
+import { modelCacheDirectory } from '@vibe-agent-toolkit/utils/io';
+import { errnoError } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { OnnxEmbeddingProvider } from '../../src/embedding-providers/onnx-embedding-provider.js';
@@ -13,7 +16,6 @@ import {
   BertTokenizer,
   DEFAULT_ONNX_MODEL,
   DEFAULT_ONNX_QUANTIZED,
-  defaultOnnxCacheDir,
   ensureModelFiles,
 } from '../../src/embedding-providers/onnx-utils.js';
 import type * as OnnxUtils from '../../src/embedding-providers/onnx-utils.js';
@@ -22,6 +24,23 @@ const mockRelease = vi.fn();
 const mockRun = vi.fn();
 const mockSessionCreate = vi.fn();
 const mockEnv = { wasm: { numThreads: 0 } };
+/** What stops the library loading, or nothing. */
+const library = vi.hoisted(() => ({ failure: undefined as Error | undefined, missing: undefined as Error | undefined }));
+
+/** What the model file holds: the planted path, as bytes. */
+const modelBytes = (path: string): Uint8Array => new Uint8Array(Buffer.from(path));
+
+vi.mock('@vibe-agent-toolkit/utils/io', async (original) => {
+  const actual = await original<typeof UtilsIo>();
+  return {
+    ...actual,
+    outside: { ...actual.outside, readFile: async (_purpose: string, path: string) => modelBytes(path) },
+    resolvePackage: (from: string, specifier: string) => {
+      if (library.missing !== undefined) throw library.missing;
+      return actual.resolvePackage(from, specifier);
+    },
+  };
+});
 
 vi.mock('onnxruntime-web', () => ({
   Tensor: class MockTensor {
@@ -32,9 +51,12 @@ vi.mock('onnxruntime-web', () => ({
     ) {}
   },
   InferenceSession: {
-    create: (path: string) => mockSessionCreate(path) as unknown,
+    create: (bytes: Uint8Array) => mockSessionCreate(Buffer.from(bytes).toString()) as unknown,
   },
-  env: mockEnv,
+  get env() {
+    if (library.failure !== undefined) throw library.failure;
+    return mockEnv;
+  },
 }));
 
 vi.mock('../../src/embedding-providers/onnx-utils.js', async (importOriginal) => {
@@ -86,6 +108,8 @@ function batchLosing(truncatedTexts: number, droppedTokens: number): () => Token
  */
 function installProviderMocks(firstBatch: () => TokenizedBatch): void {
   vi.clearAllMocks();
+  library.failure = undefined;
+  library.missing = undefined;
   mockEnv.wasm.numThreads = 0;
 
   mockEnsureModelFiles.mockResolvedValue({
@@ -118,7 +142,7 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
 
     await provider.embed('hello');
 
-    expect(mockEnsureModelFiles).toHaveBeenCalledWith(DEFAULT_ONNX_MODEL, defaultOnnxCacheDir(), DEFAULT_ONNX_QUANTIZED);
+    expect(mockEnsureModelFiles).toHaveBeenCalledWith(DEFAULT_ONNX_MODEL, modelCacheDirectory(), DEFAULT_ONNX_QUANTIZED);
   });
 
   it('dispose() before any embed call is a no-op', async () => {
@@ -160,6 +184,36 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
 
     await expect(provider.dispose()).resolves.toBeUndefined();
     expect(mockRelease).not.toHaveBeenCalled();
+  });
+
+  it('tries again after a first load that failed, instead of failing for good', async () => {
+    mockEnsureModelFiles.mockRejectedValueOnce(new Error('network down'));
+    const provider = new OnnxEmbeddingProvider();
+    // Both wait on the one load, and both are told how it ended.
+    const together = await Promise.allSettled([provider.embed('a'), provider.embed('b')]);
+    expect(together.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(mockEnsureModelFiles).toHaveBeenCalledTimes(1);
+
+    await expect(provider.embed('c')).resolves.toHaveLength(EMBEDDING_DIM);
+    expect(mockEnsureModelFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds no session when the vocabulary will not load', async () => {
+    mockFromVocabFile.mockRejectedValueOnce(new Error('no vocabulary'));
+    const provider = new OnnxEmbeddingProvider();
+    await expect(provider.embed('hello')).rejects.toThrow(/Failed to load ONNX model/);
+    expect(mockSessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('says the library is not installed only when it is not', async () => {
+    library.missing = Object.assign(new Error("Cannot find module 'onnxruntime-web'"), { code: 'MODULE_NOT_FOUND' });
+    await expect(new OnnxEmbeddingProvider().embed('hello')).rejects.toThrow('onnxruntime-web is not installed. Reinstall dependencies: npm install');
+
+    library.missing = undefined;
+    library.failure = errnoError('EACCES', 'open', 'ort.wasm');
+    const failure = await new OnnxEmbeddingProvider().embed('hello').catch((error: unknown) => error as Error);
+    expect(failure).toMatchObject({ message: expect.stringMatching(/^onnxruntime-web is installed, but it did not load: .*EACCES/u), cause: library.failure });
+    expect(mockEnsureModelFiles).not.toHaveBeenCalled();
   });
 
   it('dispose() propagates a failure to release the session rather than leaking it silently', async () => {

@@ -106,7 +106,7 @@
  * than a partial projection.
  */
 
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import {
   type BlobFactsRead,
@@ -152,6 +152,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isPathAbsentError, isVatError, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
 import { entryPresentAs, markVatCacheRoot, mkdirSyncRealAs, outside } from '@vibe-agent-toolkit/utils/io';
+import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
 import {
   BLOB_KEYS_TABLE,
@@ -531,7 +532,7 @@ function requireBudget(tier: string, budget: unknown): void {
  * @returns The open store
  */
 function openStoreAt(databasePath: string, options: SqliteStoreOptions): FactStore {
-  const database = new DatabaseSync(databasePath);
+  const database = openDatabase('vatState', databasePath);
   // A file that is not a database opens without complaint and fails at the
   // first statement, so everything after the open releases the connection on
   // the way out; an unclosed handle keeps the file locked on Windows.
@@ -819,7 +820,7 @@ export function isStoreInUse(directory: string): boolean {
   if (!entryPresentAs('vatState', databasePath, everywhere('destination'))) return false;
   let probe: DatabaseSync | undefined;
   try {
-    probe = new DatabaseSync(databasePath);
+    probe = openDatabase('vatState', databasePath);
     probe.exec(NO_BUSY_WAIT_SQL);
     probe.exec('PRAGMA locking_mode = EXCLUSIVE');
     probe.exec('BEGIN EXCLUSIVE');

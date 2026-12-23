@@ -207,17 +207,41 @@ function cacheRootSpellings(): readonly string[] {
   return keptCache.value.spellings;
 }
 
-let keptState: { readonly temp: readonly string[]; readonly cache: readonly string[]; readonly all: readonly string[] } | undefined;
+/**
+ * The directory VAT keeps the model files it downloads in: under the home directory and not VAT's cache
+ * root, which is cleared, and by default lies in a temp directory.
+ *
+ * @returns Absolute, forward-slashed; it may not exist
+ */
+export function modelCacheDirectory(): string {
+  return safePath.join(nodeOs.homedir(), '.cache', 'vat-onnx-models');
+}
+
+/** {@link modelCacheDirectory}, for counting: as it is named, which is how every model file is, so with no realpath. */
+function modelDirectorySpellings(): readonly string[] {
+  try {
+    return [modelCacheDirectory()];
+  } catch (error) {
+    // Only a user with no home directory, as in some containers: no model file is under it, and counting fails no operation.
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_SYSTEM_ERROR') throw error;
+    return [];
+  }
+}
+
+let keptState: { readonly temp: readonly string[]; readonly cache: readonly string[]; readonly model: string | undefined; readonly all: readonly string[] } | undefined;
 
 /**
- * The spellings of VAT's state roots (temp and cache), asked only for a path outside the root.
+ * The spellings of VAT's state roots (temp, cache and the model directory), asked only for a path outside the root.
  *
  * @returns Absolute, forward-slashed spellings
  */
 export function vatStateSpellings(): readonly string[] {
   const temp = tempRootSpellings().spellings;
   const cache = cacheRootSpellings();
-  if (keptState?.temp !== temp || keptState.cache !== cache) keptState = { temp, cache, all: [...temp, ...cache] };
+  const models = modelDirectorySpellings();
+  if (keptState?.temp !== temp || keptState.cache !== cache || keptState.model !== models[0]) {
+    keptState = { temp, cache, model: models[0], all: [...temp, ...cache, ...models] };
+  }
   return keptState.all;
 }
 
@@ -333,8 +357,8 @@ export function performAtGit<T>(op: IoOperation, call: () => T): T {
   return ioTimer.sync(op, countAt(op, 'git'), call);
 }
 
-/** {@link performSync} for the two operations that touch no place: counts `op` alone, and is timed at place `none`. */
-export function performNowhere<T>(op: 'io.process.threads' | 'io.process.outputs', call: () => T): T {
+/** {@link performSync} for the operations that touch no place: counts `op` alone, and is timed at place `none`. */
+export function performNowhere<T>(op: 'io.process.threads' | 'io.process.outputs' | 'io.sqlite.opens', call: () => T): T {
   countIo(op, 1);
   return ioTimer.sync(op, 'none', call);
 }

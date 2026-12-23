@@ -820,33 +820,19 @@ const noRestrictedImportsConfig = restrictedImports(null);
 // anything in the extensionless bins, which ESLint does not lint.
 const NETWORK_PRIMITIVES_FILE = 'packages/utils/src/io/net/primitives.ts';
 const NETWORK_MESSAGE = 'Make a request with fetch from @vibe-agent-toolkit/utils/net: the one path that is counted and bounded, uses the proxy, and keeps URLs and credentials out of its errors.';
-/** The source of a regex for every spelling of `names`: a built-in with or without `node:`, a package or a file of it. */
-const networkSpecifier = (names) => {
-  const spelled = (known) => known.filter((name) => names.includes(name)).join('|').replaceAll('/', String.raw`\u002f`);
-  return String.raw`^(?:node:)?(?:${spelled(NETWORK.builtins)})$|^(?:${spelled(NETWORK.packages)})(?:\u002f|$)`;
-};
-const NETWORK_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(`/${networkSpecifier([...NETWORK.builtins, ...NETWORK.packages])}/`, NETWORK_MESSAGE);
+/** The source of a regex for every spelling of every banned module: a built-in with or without `node:`, a package or a file of it. */
+const spelledInRegex = (names) => names.join('|').replaceAll('/', String.raw`\u002f`);
+const NETWORK_SPECIFIER = String.raw`^(?:node:)?(?:${spelledInRegex(NETWORK.builtins)})$|^(?:${spelledInRegex(NETWORK.packages)})(?:\u002f|$)`;
+const NETWORK_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(`/${NETWORK_SPECIFIER}/`, NETWORK_MESSAGE);
 /**
- * The static half and the globals, but for the name `lifted`. The import rule is typescript-eslint's, a
- * rule of its own here, so no block that sets `no-restricted-imports` can drop the ban.
+ * The static half and the globals. The import rule is typescript-eslint's, a rule of its own here, so no
+ * block that sets `no-restricted-imports` can drop the ban.
  */
-const networkRules = (lifted) => {
-  const names = Object.values(NETWORK).flat().filter((name) => name !== lifted);
-  const globals = NETWORK.globals.filter((name) => names.includes(name));
-  return {
-    '@typescript-eslint/no-restricted-imports': ['error', { patterns: [{ regex: networkSpecifier(names), message: NETWORK_MESSAGE, allowTypeImports: true }] }],
-    'no-restricted-globals': ['error', ...globals.map((name) => ({ name, message: NETWORK_MESSAGE }))],
-    'no-restricted-properties': ['error', ...['globalThis', 'global'].flatMap((object) => globals.map((property) => ({ object, property, message: NETWORK_MESSAGE })))],
-  };
+const NETWORK_RULES = {
+  '@typescript-eslint/no-restricted-imports': ['error', { patterns: [{ regex: NETWORK_SPECIFIER, message: NETWORK_MESSAGE, allowTypeImports: true }] }],
+  'no-restricted-globals': ['error', ...NETWORK.globals.map((name) => ({ name, message: NETWORK_MESSAGE }))],
+  'no-restricted-properties': ['error', ...['globalThis', 'global'].flatMap((object) => NETWORK.globals.map((property) => ({ object, property, message: NETWORK_MESSAGE })))],
 };
-/**
- * The files that still reach the network themselves, each by the one name its row lifts: a static import
- * or a global, never a dynamic load. `network-ban.integration.test.ts` holds the rows to the uses the
- * boundary scan finds, both ways; a row goes when its file moves onto `utils/net`.
- */
-const NETWORK_EXEMPTIONS = [
-  { file: 'packages/rag/src/embedding-providers/onnx-utils.ts', name: 'fetch', reason: 'downloads the embedding model weights; not yet moved' },
-];
 /** What the network ban does not cover under a `src/`: the primitives, `utils`' test support and the private packages. */
 const NETWORK_BAN_IGNORES = [
   NETWORK_PRIMITIVES_FILE,
@@ -1121,9 +1107,8 @@ export default [
     files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
     ignores: NETWORK_BAN_IGNORES,
     plugins: { '@typescript-eslint': tseslint },
-    rules: networkRules(null),
+    rules: NETWORK_RULES,
   },
-  ...NETWORK_EXEMPTIONS.map(({ file, name }) => ({ files: [file], rules: networkRules(name) })),
   {
     files: [PRODUCT_SOURCE_TS],
     ignores: NETWORK_BAN_IGNORES,

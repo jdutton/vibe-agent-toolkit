@@ -21,12 +21,11 @@
  * Real LanceDB: the claim is about what reaches the disk.
  */
 
-import * as lancedb from '@lancedb/lancedb';
 import type { ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { openRagStore } from '../../src/lancedb-primitives.js';
 import { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
-import { listAllTableNames } from '../../src/table-names.js';
 import {
   createStubEmbeddingProvider,
   createTestMarkdownFile,
@@ -43,9 +42,9 @@ afterEach(suite.afterEach);
  * @returns The table names on disk, read through a connection of this test's own
  */
 async function tablesOnDisk(): Promise<string[]> {
-  const connection = await lancedb.connect(suite.dbPath);
-  const names = await listAllTableNames(connection);
-  connection.close();
+  const store = await openRagStore(suite.dbPath);
+  const names = await store.tableNames();
+  await store.close();
   return names.sort((x, y) => x.localeCompare(y));
 }
 

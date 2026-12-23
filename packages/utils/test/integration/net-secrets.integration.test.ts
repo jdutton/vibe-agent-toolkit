@@ -28,7 +28,7 @@ const SOON_MS = 20;
 const servers = new LocalServers();
 
 const { maxRedirects: _reads, ...BOUNDS } = READ;
-const WRITE: WriteRequest = { ...BOUNDS, method: 'POST', content: new Uint8Array(Buffer.from(CONTENT.repeat(20_000))), headers: { Authorization: HEADER } };
+const WRITE: WriteRequest = { ...BOUNDS, method: 'POST', route: 'environment', content: new Uint8Array(Buffer.from(CONTENT.repeat(20_000))), headers: { Authorization: HEADER } };
 
 /** What one way of failing asks, and the proxy it asks through. */
 interface Attempt {

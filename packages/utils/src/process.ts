@@ -32,6 +32,7 @@ export {
   type ChildOutput,
   type ChildOutputSlot,
   type ChildSpawnOptions,
+  installSqliteWarningFilter,
   openChildOutput,
   spawn,
   spawnSync,

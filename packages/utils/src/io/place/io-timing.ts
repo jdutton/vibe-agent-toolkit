@@ -40,7 +40,13 @@ export const GIT_OBJECT_REQUEST = 'git object request';
 /** What is waited for and is no counted operation of its own. */
 type IoWait = typeof CHILD_RUNNING | typeof GIT_OBJECT_REQUEST;
 
-type TimedOp = IoOperation | IoWait;
+/** One call of an open database: SQLite's computing and its disk together. Its open is a counted `io.sqlite.opens`. */
+export const SQLITE_STATEMENT = 'sqlite statement';
+
+/** What blocks its thread: a counted operation, or a statement, which no counter counts. */
+type BlockingOp = IoOperation | typeof SQLITE_STATEMENT;
+
+type TimedOp = BlockingOp | IoWait;
 
 /** The calls of one op at one place in one mode. No path and no file text. */
 export interface IoTimeRow {
@@ -70,7 +76,7 @@ const NOT_OPERATIONS = /^io\.(?:place\.|net\.requests\.|net\.redirects$)|bytes$/
 
 const isOperation = (name: IoCounter): name is IoOperation => !NOT_OPERATIONS.test(name);
 
-const OPS: readonly TimedOp[] = [...IO_COUNTER_NAMES.filter((name) => isOperation(name)), CHILD_RUNNING, GIT_OBJECT_REQUEST];
+const OPS: readonly TimedOp[] = [...IO_COUNTER_NAMES.filter((name) => isOperation(name)), CHILD_RUNNING, GIT_OBJECT_REQUEST, SQLITE_STATEMENT];
 const PLACE_INDEX: Readonly<Record<TimedPlace, number>> = { git: 0, root: 1, package: 2, vatInstall: 3, vatState: 4, host: 5, network: 6, unclassified: 7, none: 8 };
 const PLACES = Object.keys(PLACE_INDEX) as TimedPlace[];
 const MODES = ['sync', 'async'] as const;
@@ -205,7 +211,7 @@ export class IoTimer {
   }
 
   /** Time `call`, which blocks this thread; it is handed its place. */
-  sync<T>(op: IoOperation, place: TimedPlace, call: (place: TimedPlace) => T): T {
+  sync<T>(op: BlockingOp, place: TimedPlace, call: (place: TimedPlace) => T): T {
     if (!this.#on) return call(place);
     return this.#self(() => call(place), (ms) => {
       this.#own.add(op, place, 'sync', 1, ms);
@@ -230,7 +236,7 @@ export class IoTimer {
   }
 
   /** One call made in several blocking steps, whose caller runs between them: only the steps are timed. */
-  steps(op: IoOperation, place: TimedPlace): <T>(call: () => T) => T {
+  steps(op: BlockingOp, place: TimedPlace): <T>(call: () => T) => T {
     if (!this.#on) return (call) => call();
     let calls = 1;
     return (call) =>

@@ -222,7 +222,6 @@ packages/cli/src/utils/relativize-paths.ts PathEntry dead
 packages/cli/src/utils/resource-loader.ts scopeIncludeToSubtree dead
 packages/cli/src/utils/root-argv.ts RootArgvGrammar dead
 packages/cli/src/utils/skill-quality-footer.ts SKILL_QUALITY_FOOTER_CODES dead
-packages/cli/src/utils/sqlite-experimental-warning.ts RestoreWarningEmitter dead
 packages/cli/src/utils/verdict-helpers.ts verdictToIssue dead
 packages/cli/test/anchor-contract-helpers.ts AnchorSighting dead
 packages/cli/test/anchor-contract-helpers.ts collectAnchors dead

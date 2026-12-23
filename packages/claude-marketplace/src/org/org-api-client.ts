@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { VatError, visibleText } from '@vibe-agent-toolkit/utils';
 import { readEnv } from '@vibe-agent-toolkit/utils/io';
-import { fetch, NetError, type NetRequest, retryAfterMs } from '@vibe-agent-toolkit/utils/net';
+import { fetch, isKeyText, NetError, type NetRequest, retryAfterMs, withoutKey } from '@vibe-agent-toolkit/utils/net';
 
 const ANTHROPIC_API_BASE = 'https://api.anthropic.com';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -518,9 +518,6 @@ function failureOf(asked: string, error: NetError): ApiRequestError | ApiTranspo
   return new ApiTransportError(`${asked}: ${error.message}`, { contentSent, status, outcome }, { cause: error });
 }
 
-/** The characters an API key is made of: those of a bearer token (RFC 6750, section 2.1). */
-const KEY_CHARACTERS = /^[\w.~+/=-]+$/u;
-
 /**
  * `key`, when it can be one. Refused here, as Node refuses a header it cannot send with an error like
  * a lost connection's, which would be tried again.
@@ -528,26 +525,8 @@ const KEY_CHARACTERS = /^[\w.~+/=-]+$/u;
  * @param variable - Where it comes from; the key itself is never quoted
  */
 function usableKey(key: string, variable: string): string {
-  if (KEY_CHARACTERS.test(key)) return key;
+  if (isKeyText(key)) return key;
   throw new VatError(ORG_API_REQUEST_REFUSED_CODE, `${variable} looks malformed: it holds a character no API key has, such as a line break or a quote. Nothing was sent.`);
-}
-
-/** An ASCII character or a slash as JSON may escape it, also inside a string of JSON, where each backslash is doubled. */
-const JSON_ESCAPE = /\\{1,8}(?:u00([2-7][\dA-Fa-f])|\/)/gu;
-
-/**
- * `text` without `key`, which a server or a proxy can send back, and an answer is quoted in errors and
- * printed. JSON can spell a character of the key as an escape, so it is looked for with those undone.
- * Never by parsing: writing deeply nested JSON anew overflows the stack. Text without the key is
- * returned as it was sent.
- */
-function withoutKey(text: string, key: string | undefined): string {
-  if (key === undefined) return text;
-  const plain = text.replaceAll(JSON_ESCAPE, (escape, hex?: string) => {
-    const character = hex === undefined ? '/' : String.fromCodePoint(Number.parseInt(hex, 16));
-    return KEY_CHARACTERS.test(character) ? character : escape;
-  });
-  return plain.includes(key) ? plain.replaceAll(key, '(the API key)') : text;
 }
 
 /** What a request's body says; one that was compressed against what was asked for is not read. */
@@ -737,7 +716,7 @@ export class OrgApiClient {
       throw new VatError(ORG_API_REQUEST_REFUSED_CODE, `Not a path of ${ANTHROPIC_API_BASE}. Nothing was sent.`);
     }
     const request: NetRequest =
-      method === 'GET' ? { ...API_BOUNDS, method, headers, maxRedirects: 0 } : { ...API_BOUNDS, method, headers, content: body ?? null };
+      method === 'GET' ? { ...API_BOUNDS, method, headers, maxRedirects: 0 } : { ...API_BOUNDS, method, route: 'environment', headers, content: body ?? null };
     const answer = await fetch('serviceApi', url, request).catch((error: unknown) => {
       throw error instanceof NetError ? failureOf(`${method} ${target.origin}${target.pathname}`, error) : error;
     });

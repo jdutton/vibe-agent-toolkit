@@ -224,7 +224,7 @@ the median wall whole, one block per vat process:
   startup (process start to the moment io timing began, once the entry point's modules had loaded)
   and idle (the event loop had nothing to run) stand beside it. `UNATTRIBUTED` is the wall less all
   of them. It is always printed and never clamped: below zero, something was counted twice. It holds
-  computing, garbage collection, SQLite, console output, modules loaded after startup, the blocking
+  computing, garbage collection, console output, modules loaded after startup, the blocking
   part of an awaited pass (encoding a cache entry), and blocking calls made outside vat's io module.
 - **`io.process.spawns at git`** counts vat's calls, not processes. A tree snapshot goes through
   `@vibe-validate/git` and is one call that starts four git processes, so a run with one snapshot

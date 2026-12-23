@@ -165,7 +165,7 @@ describe('each bound', () => {
 /** A `POST` of `bytes`, under the same bounds as every read here. */
 const writeOf = (bytes: number): NetRequest => {
   const { userAgent, connectTimeoutMs, responseTimeoutMs, body } = REQUEST;
-  return { userAgent, connectTimeoutMs, responseTimeoutMs, body, method: 'POST', content: new Uint8Array(bytes) };
+  return { userAgent, connectTimeoutMs, responseTimeoutMs, body, method: 'POST', route: 'environment', content: new Uint8Array(bytes) };
 };
 
 /** A write of `bytes`, whose first piece was handed over. */

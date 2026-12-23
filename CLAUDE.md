@@ -56,12 +56,11 @@ factor or a TODO. Tells and fixes: [`docs/contributing/drift-classes.md`](docs/c
   (enforced by: `no-restricted-imports`)
 - Shipping code does I/O (files, processes, network, environment) only through the `utils` io module
   (`packages/utils/src/io/`); a network request goes through `fetch` from
-  `@vibe-agent-toolkit/utils/net`; the files that do not yet are `NETWORK_EXEMPTIONS` in
-  `eslint.config.js`, each with its reason. A new member of the I/O
-  set in a file fails until it has an entry. The temporary entries are being removed and the list is
-  deleted when empty: move the code, never add or re-seed an entry to admit one. (enforced by:
+  `@vibe-agent-toolkit/utils/net`. A new member of the I/O
+  set in a file fails until it has an entry. The temporary list is empty and is to be
+  deleted: move the code, never add or re-seed an entry to admit one. (enforced by:
   `io-boundary.integration.test.ts`; network names also by the network ban in `eslint.config.js`,
-  literal purposes by `local/io-shape`; that nobody adds an entry or an exemption is not)
+  literal purposes by `local/io-shape`; that nobody adds an entry is not)
 - Every config-supplied "where is this file?" value resolves through `resolveAssetReference` from
   `@vibe-agent-toolkit/utils/io` — never a parallel path-only resolver. Scope, exclusions and the
   call-site templates: [`.claude/rules/asset-references.md`](.claude/rules/asset-references.md).

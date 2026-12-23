@@ -255,6 +255,15 @@ describe('a body that is read', () => {
     await server.allClosed();
   });
 
+  it('has no total time when none is stated, however slowly it comes', async () => {
+    const server = await servers.http((_request, response) => {
+      response.write('x');
+      setTimeout(() => response.end('y'), SOON_MS);
+    });
+    const { body } = await check(server.origin, { ...READ, body: { maxBytes: 1000, idleMs: 600_000, totalMs: null } });
+    expect(Buffer.from(body ?? []).toString()).toBe('xy');
+  });
+
   it('fails when it is cut short', async () => {
     const server = await servers.raw((socket) => {
       socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npart'));

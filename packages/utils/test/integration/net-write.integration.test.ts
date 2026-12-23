@@ -16,7 +16,7 @@ const KEY = 'made-up-key';
 /** Every byte value, over several pieces and not a whole number of them. */
 const CONTENT = Uint8Array.from({ length: 200_001 }, (_byte, at) => at % 256);
 const { maxRedirects: _reads, ...BOUNDS } = READ;
-const POST: WriteRequest = { ...BOUNDS, method: 'POST', content: CONTENT, headers: { 'X-Key': KEY } };
+const POST: WriteRequest = { ...BOUNDS, method: 'POST', route: 'environment', content: CONTENT, headers: { 'X-Key': KEY } };
 const DELETE: WriteRequest = { ...POST, method: 'DELETE', content: null };
 const WRITES = [['POST', POST], ['DELETE', DELETE]] as const;
 /** A bound that is meant to run out. */
@@ -134,6 +134,24 @@ it.each([
 ])('an answer with no body is an answer, though %s calls it encoded', async (_what, said, status) => {
   const server = await saying(said, (socket) => socket.end());
   expect(await write(server.origin, DELETE)).toMatchObject({ status, body: new Uint8Array() });
+});
+
+describe('the route a write states', () => {
+  it.each([['http', 'HTTP_PROXY'], ['https', 'HTTPS_PROXY']] as const)('direct: a proxy named for %s is never asked', async (scheme, variable) => {
+    const proxy = scheme === 'http' ? await servers.http(created) : await servers.tunnel(200);
+    stubProxyEnv({ [variable]: proxy.origin, ALL_PROXY: proxy.origin });
+    const server = await servers[scheme](created);
+    trust(servers.tls.cert);
+    expect(await write(server.origin, { ...POST, route: 'direct' })).toMatchObject({ status: 201, forwarded: false });
+    expect([server.received.length, proxy.connections()]).toEqual([1, 0]);
+  });
+
+  it('environment: the proxy it names is asked', async () => {
+    const proxy = await servers.http(created);
+    stubProxyEnv({ HTTP_PROXY: proxy.origin });
+    expect(await write('http://a.test/', POST)).toMatchObject({ status: 201, forwarded: true });
+    expect(proxy.received.map(({ url }) => url)).toEqual(['http://a.test/']);
+  });
 });
 
 describe('a write that fails says', () => {

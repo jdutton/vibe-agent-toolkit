@@ -45,7 +45,7 @@ describe('scanSources: loading a module', () => {
     ['getBuiltinModule', "process.getBuiltinModule('node:fs');", ['builtin node:fs#*', 'process getBuiltinModule']],
     ['a package', "import { glob } from 'glob';", ['package glob']],
     ['a package subpath', "import x from '@lancedb/lancedb/embedding';", ['package @lancedb/lancedb']],
-    ['a package by require', "const { OpenAI } = require('openai');", ['package openai']],
+    ['a package by require', "const { glob } = require('glob');", ['package glob']],
     ['a pure package', "import { z } from 'zod';", []],
     ['a pure built-in', "import path from 'node:path'; path.join('a');", []],
     ['a relative module', "import { x } from './fs.js'; await import('./fs.js');", []],

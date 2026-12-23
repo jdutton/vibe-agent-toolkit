@@ -33,8 +33,10 @@ export const PURPOSE_PLACES = {
   webCheck: ['network'],
   /** Content fetched from the web (link-auth, url sources). */
   webContent: ['network'],
-  /** A service API (embeddings, the org API). */
+  /** A service API (the org API). */
   serviceApi: ['network'],
+  /** Text sent to a service that answers its embeddings. */
+  embeddings: ['network'],
   /** A model download; the files it writes are vatState. */
   modelDownload: ['network'],
 } as const satisfies Readonly<Record<string, readonly IoPlace[]>>;

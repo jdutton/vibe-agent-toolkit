@@ -74,6 +74,11 @@ jobs:
           fail_ci_if_error: true
           verbose: true
 
+      # The model the RAG suites load, so that they do not need huggingface.co on every run.
+      - name: Embedding model
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/embedding-model
+
       # The integration and system tiers, serially, for the duration ratchet
       # alone (their verdicts as tests are validate.yml's, on Node 24 and on
       # Windows). After the upload, which runs whatever the unit tier's ratchet

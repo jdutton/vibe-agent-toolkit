@@ -37,13 +37,14 @@
  *
  * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.process.threads` (started),
  *   `io.process.outputs` (calls of `writeOutput`), `io.net.requests`,
- *   `io.resolve.calls`, `io.import.dynamic`.
+ *   `io.resolve.calls`, `io.import.dynamic`, `io.sqlite.opens` (databases opened, in memory ones too),
+ *   `io.library.calls` (calls into a library whose native code does I/O no other counter sees).
  * - Beside a request, no operation of its own: `io.net.requests.loopback` or
  *   `io.net.requests.remote`, by the host as written, and `io.net.redirects`, one per redirect
  *   followed. `io.net.requests` counts every request made: each redirect, retry and answer to a login challenge.
  * - Per place: `io.place.*`, one per operation, by the place the operation touched: the place
  *   classifier's answer (`io/place/classify.ts`), or `io.place.git` by construction for the git
- *   primitives. A thread start and a `writeOutput` touch no place, and count none.
+ *   primitives. A thread start, a `writeOutput` and a database in memory touch no place, and count none.
  * - Intent: `io.place.unintended` (an ordinary call outside the root) and
  *   `io.place.purposeMismatch` (a purpose call outside its purpose's places), counted by
  *   {@link noteIntent}, which also keeps, while the counts are observed, a count and the first
@@ -62,6 +63,8 @@
  *   own request to a proxy, and its download of a PAC file, are part of the one request). A child
  *   process's own I/O counts once, as its `io.process.spawns`; objects read through an open git
  *   `cat-file` child add no io counter.
+ * - What a statement of an open database reads and writes: its time is in the io timing dump alone, so
+ *   timing a run moves no counter.
  * - Environment reads and writes, `os.homedir()` and the temp root's name read process state and
  *   are not counted; a path built from them is classified when a later primitive acts on it.
  * - stderr, the console and `process.stdout`, which most documents go through, are the run's answer,
@@ -129,6 +132,8 @@ export const IO_COUNTER_NAMES = [
   'io.net.bytes',
   'io.resolve.calls',
   'io.import.dynamic',
+  'io.sqlite.opens',
+  'io.library.calls',
   'io.place.git',
   'io.place.root',
   'io.place.package',

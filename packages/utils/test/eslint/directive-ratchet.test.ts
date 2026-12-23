@@ -91,7 +91,7 @@ const CEILINGS: Readonly<Record<string, number>> = {
   'sonarjs/no-nested-functions': 1,
   'sonarjs/regex-complexity': 1,
   'sonarjs/void-use': 1,
-  'unicorn/prefer-structured-clone': 4,
+  'unicorn/prefer-structured-clone': 1,
 };
 
 /** `// eslint-disable…` or `/* eslint-disable…` — a directive, as opposed to prose that mentions one. */

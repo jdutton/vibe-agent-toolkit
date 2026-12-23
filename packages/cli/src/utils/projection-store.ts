@@ -84,12 +84,12 @@ import {
   withGitSnapshotCache,
 } from '@vibe-agent-toolkit/utils/git';
 import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
 import type { HydrationPlan } from './projection-lenses.js';
 import { RUN_MEMBER_BYTES, type RunVerb } from './run-lanes.js';
-import { installSqliteWarningFilter } from './sqlite-experimental-warning.js';
 
 /**
  * {@link PROJECTION_STORE_ENV}'s value that names the SQLite backend. Redundant

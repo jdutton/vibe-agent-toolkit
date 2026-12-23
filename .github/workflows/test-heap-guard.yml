@@ -20,9 +20,13 @@ jobs:
       - name: Setup toolchain
         uses: ./.github/actions/setup
 
+      # The model the RAG suites load, so that they do not need huggingface.co on every run.
+      - name: Embedding model
+        uses: ./.github/actions/embedding-model
+
       # NET_AVAILABLE as in validate.yml: the guard re-runs the CLI's integration
       # and system tiers, and the rag suites there embed with the ONNX model,
-      # which a fresh runner must download from huggingface.co. Without it they
+      # which is downloaded from huggingface.co when no copy was kept. Without it they
       # skip and their heap goes unmeasured. It also turns on the CLI's GitHub
       # clone suites (audit-git-url, corpus-scan), so this guard depends on
       # huggingface.co and github.com. No GH_TOKEN: those clones are of public

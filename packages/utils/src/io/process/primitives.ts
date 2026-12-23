@@ -11,7 +11,8 @@
  *   file. No file descriptor leaves: {@link spawn} alone unwraps the slot a child's output goes to.
  * - {@link startWorker} counts `io.process.threads`, and {@link writeOutput} `io.process.outputs`; neither
  *   touches a place.
- * - {@link kill} and {@link whenStandardInputEnds} count nothing: they are process control, not I/O.
+ * - {@link kill}, {@link whenStandardInputEnds} and {@link installSqliteWarningFilter} count nothing: they
+ *   are process control, not I/O.
  *
  * Each node function is looked up at call time on the module's default object, so a patch of that
  * object (a spy, a fault double) sees every call. The count is made before the node function, so a
@@ -36,6 +37,7 @@ import { CHILD_RUNNING, ioTimer, type TimedPlace } from '../place/io-timing.js';
 import { performAtGit, performLater, performLookup, performNowhere, performSync } from '../place/primitives.js';
 import type { IoPurpose } from '../place/purposes.js';
 
+import { filterSqliteWarning } from './sqlite-warning.js';
 import { writeAllSync } from './write-all.js';
 
 /**
@@ -295,4 +297,14 @@ export function whenStandardInputEnds(end: () => void): void {
   stdin.resume();
   // A file's stream has none.
   stdin.unref?.();
+}
+
+/**
+ * Drop the one warning `node:sqlite` prints as it loads, and pass every other on, until the answer is
+ * called. For around a dynamic import of what loads it; here and not on `./sqlite`, which loads it.
+ *
+ * @returns What takes the filter off again
+ */
+export function installSqliteWarningFilter(): () => void {
+  return filterSqliteWarning(process);
 }

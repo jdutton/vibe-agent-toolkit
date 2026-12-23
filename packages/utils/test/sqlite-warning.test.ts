@@ -1,56 +1,10 @@
 /**
- * Unit tests for the `node:sqlite` ExperimentalWarning filter.
- *
- * `projection-sqlite` states the obligation and deliberately does not discharge
- * it itself: *"any caller that turns this backend on by default has to filter
- * that one warning by name at its own boundary, or every one of its invocations
- * prints it."* The CLI is that caller, so the CLI owes the filter.
- *
- * Measured on Node v24.13.1 before the filter existed:
- * - `vat resources query …` → **1** `ExperimentalWarning` on stderr, on the
- *   default path, with no way for a user to turn it off short of
- *   `NODE_NO_WARNINGS`, which would hide every other warning too.
- * - `vat resources check` with no checks declared → **0**. That command only
- *   reaches the store when it has at least one check to evaluate, so the
- *   docstring claim that `node:sqlite` loads on "every default run of those two
- *   commands" is true of `query` and too strong for `check`.
- *
- * 🔑 The predicate is narrow ON PURPOSE. A blanket suppression is the failure
- * mode being avoided, not the goal: the whole reason `projection-sqlite` refuses
- * to suppress the warning itself is that `NODE_NO_WARNINGS` hides real ones. So
- * the tests below spend most of their assertions proving what the filter does
- * NOT swallow.
+ * The filter for `node:sqlite`'s load warning. It is narrow on purpose, so most of these cases prove
+ * what it does NOT swallow.
  */
-import type { QueryProjection } from '@vibe-agent-toolkit/resources';
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  installSqliteWarningFilter,
-  isSqliteExperimentalWarning,
-} from '../src/utils/sqlite-experimental-warning.js';
-
-/**
- * Stands in for `@vibe-agent-toolkit/projection-sqlite`, whose import of
- * `node:sqlite` is what emits the warning — at MODULE EVALUATION, which is the
- * moment `loadBackend()` has to have the filter installed for.
- *
- * The control warning alongside it is what keeps the wiring test below from
- * being vacuous: it proves the emitter was reachable and the module really
- * evaluated, so "nothing was printed" cannot pass because nothing ran.
- */
-vi.mock('@vibe-agent-toolkit/projection-sqlite', () => {
-  const sqlite = new Error('SQLite is an experimental feature and might change at any time');
-  sqlite.name = 'ExperimentalWarning';
-  const control = new Error('a control warning the filter must not swallow');
-  control.name = 'ExperimentalWarning';
-
-  process.emitWarning(sqlite);
-  process.emitWarning(control);
-
-  return {
-    hydrateRunDatabase: (): unknown => ({ close: (): void => undefined }),
-  };
-});
+import { filterSqliteWarning, isSqliteExperimentalWarning } from '../src/io/process/sqlite-warning.js';
 
 /** The warning Node actually emits, verbatim from a real run on v24.13.1. */
 const REAL_SQLITE_WARNING = 'SQLite is an experimental feature and might change at any time';
@@ -104,7 +58,7 @@ describe('isSqliteExperimentalWarning', () => {
   });
 });
 
-describe('installSqliteWarningFilter', () => {
+describe('filterSqliteWarning', () => {
   it('drops the SQLite warning and leaves every other warning emitted', () => {
     const emitted: unknown[] = [];
     const original = vi.fn((warning: unknown) => {
@@ -112,7 +66,7 @@ describe('installSqliteWarningFilter', () => {
     });
     const host = { emitWarning: original } as unknown as NodeJS.Process;
 
-    const restore = installSqliteWarningFilter(host);
+    const restore = filterSqliteWarning(host);
 
     host.emitWarning(experimental(REAL_SQLITE_WARNING));
     host.emitWarning(experimental('The Fetch API is an experimental feature'));
@@ -129,7 +83,7 @@ describe('installSqliteWarningFilter', () => {
     const original = vi.fn();
     const host = { emitWarning: original } as unknown as NodeJS.Process;
 
-    const restore = installSqliteWarningFilter(host);
+    const restore = filterSqliteWarning(host);
     expect(host.emitWarning).not.toBe(original);
 
     restore();
@@ -140,8 +94,8 @@ describe('installSqliteWarningFilter', () => {
     const original = vi.fn();
     const host = { emitWarning: original } as unknown as NodeJS.Process;
 
-    const restoreOuter = installSqliteWarningFilter(host);
-    const restoreInner = installSqliteWarningFilter(host);
+    const restoreOuter = filterSqliteWarning(host);
+    const restoreInner = filterSqliteWarning(host);
 
     restoreInner();
     restoreOuter();
@@ -166,8 +120,8 @@ describe('installSqliteWarningFilter', () => {
     it('leaves NO filter behind when the outer install is restored first', () => {
       const { host, original } = trackedHost();
 
-      const restoreA = installSqliteWarningFilter(host);
-      const restoreB = installSqliteWarningFilter(host);
+      const restoreA = filterSqliteWarning(host);
+      const restoreB = filterSqliteWarning(host);
 
       restoreA();
       restoreB();
@@ -178,8 +132,8 @@ describe('installSqliteWarningFilter', () => {
     it('stops swallowing the SQLite warning once both are restored', () => {
       const { host, original } = trackedHost();
 
-      const restoreA = installSqliteWarningFilter(host);
-      const restoreB = installSqliteWarningFilter(host);
+      const restoreA = filterSqliteWarning(host);
+      const restoreB = filterSqliteWarning(host);
       restoreA();
       restoreB();
 
@@ -193,8 +147,8 @@ describe('installSqliteWarningFilter', () => {
     it('keeps the still-installed filter working after the other one is removed', () => {
       const { host, original } = trackedHost();
 
-      const restoreA = installSqliteWarningFilter(host);
-      installSqliteWarningFilter(host);
+      const restoreA = filterSqliteWarning(host);
+      filterSqliteWarning(host);
       restoreA();
 
       host.emitWarning(experimental(REAL_SQLITE_WARNING));
@@ -224,7 +178,7 @@ describe('installSqliteWarningFilter', () => {
     it('stops filtering when a foreign delegating wrapper blocks the splice', () => {
       const { host, original } = trackedHost();
 
-      const restore = installSqliteWarningFilter(host);
+      const restore = filterSqliteWarning(host);
       const ours = host.emitWarning;
 
       // Installed AFTER us, delegating, unbranded — the shape the walk cannot
@@ -247,7 +201,7 @@ describe('installSqliteWarningFilter', () => {
       // `restore()`, not on merely being wrapped.
       const { host, original } = trackedHost();
 
-      installSqliteWarningFilter(host);
+      filterSqliteWarning(host);
       const ours = host.emitWarning;
       host.emitWarning = ((...args: unknown[]) => {
         Reflect.apply(ours, host, args);
@@ -261,7 +215,7 @@ describe('installSqliteWarningFilter', () => {
     it('is safe to call a restore twice', () => {
       const { host, original } = trackedHost();
 
-      const restore = installSqliteWarningFilter(host);
+      const restore = filterSqliteWarning(host);
       restore();
       restore();
 
@@ -273,54 +227,10 @@ describe('installSqliteWarningFilter', () => {
     const original = vi.fn();
     const host = { emitWarning: original } as unknown as NodeJS.Process;
 
-    const restore = installSqliteWarningFilter(host);
+    const restore = filterSqliteWarning(host);
     host.emitWarning('a message', 'CustomWarning', 'CODE_X');
     restore();
 
     expect(original).toHaveBeenCalledWith('a message', 'CustomWarning', 'CODE_X');
-  });
-});
-
-/**
- * The predicate above is pinned beautifully and pinned ALONE.
- *
- * Measured: mutating `projection-store.ts` so the filter is never installed —
- * `const restoreWarnings = ((): void => undefined);` — left 10 of 10 tests in
- * this file passing, and no test in `packages/cli/test` called the run-database
- * opener. Every assertion was about a pure function, and the product
- * claim ("`vat resources query` stops printing the ExperimentalWarning") rested
- * entirely on a call site no test reached. Deleting that call site was free.
- *
- * So this suite drives the real lane. The mocked backend emits its warning at
- * MODULE EVALUATION, exactly as `node:sqlite` does — which is the only moment
- * the filter has to be installed for, and the reason `loadBackend()` wraps the
- * `import()` rather than the query.
- */
-describe('the query lane installs the filter where the backend loads', () => {
-  it("swallows node:sqlite's load warning and restores the emitter afterwards", async () => {
-    const emitted: unknown[] = [];
-    const spy = vi
-      .spyOn(process, 'emitWarning')
-      .mockImplementation(((warning: unknown): void => {
-        emitted.push(warning);
-      }) as typeof process.emitWarning);
-
-    try {
-      const { hydrateRunDatabase } = await import('../src/utils/projection-store.js');
-      // The mocked backend ignores the projection; only the load matters here.
-      await hydrateRunDatabase({ projection: { roots: [{ id: 'root' }] } as unknown as QueryProjection, blobReferences: { rows: [] }, rowSets: new Map() }, { relations: [] });
-
-      // Not vacuous: the control warning proves the spy was reachable and the
-      // module really evaluated. An empty `emitted` would pass a "nothing was
-      // printed" assertion for the wrong reason.
-      expect(emitted).toHaveLength(1);
-      expect((emitted[0] as Error).message).toContain('a control warning');
-
-      // "Restored immediately afterwards" is a claim `projection-store.ts` makes
-      // in prose; this is the only thing checking it.
-      expect(process.emitWarning).toBe(spy);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });

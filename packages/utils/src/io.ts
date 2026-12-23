@@ -26,6 +26,8 @@ export {
 } from './io/fs/text-file.js';
 export * from './io/resolve/asset-reference.js';
 export { resolvePackage } from './io/resolve/primitives.js';
+export { libraryCall } from './io/library/primitives.js';
+export { modelCacheDirectory } from './io/place/primitives.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
 export { type DirectoriesWatch, watchDirectories, type WatchDirectoriesOptions } from './io/fs/watch.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';

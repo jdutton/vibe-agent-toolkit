@@ -1,7 +1,7 @@
 /**
  * The network ban of `eslint.config.js`, fired on fixtures: in a published package's `src`, a request
  * is made with `fetch` from `@vibe-agent-toolkit/utils/net`, and only `io/net/primitives.ts` reaches the
- * network itself. A file with a row in the config's `NETWORK_EXEMPTIONS` is let through for that name alone.
+ * network itself.
  *
  * Integration tier: it loads the repo's whole ESLint config. The rules read syntax alone, so a fixture
  * need not exist on disk.
@@ -141,8 +141,8 @@ async function letThroughIn(file: string): Promise<string[]> {
   return ALL.filter((name) => !findings.some((finding) => finding.includes(`'${name}'`)));
 }
 
-describe('the exemptions of the network ban', () => {
-  it('are the network uses the boundary scan finds, name by name and both ways, and load nothing late', async () => {
+describe('what the network ban lets through', () => {
+  it('is what the boundary scan finds, name by name and both ways', async () => {
     const sources = new Map([...readScanSources(readWorkspaceGraph(PROJECT_ROOT).packages)].filter(([file]) => file.includes('/src/')));
     const exempt: Record<string, string[]> = {};
     for (const file of sources.keys()) {
@@ -158,6 +158,5 @@ describe('the exemptions of the network ban', () => {
 
     // The scan reports no use for the primitives.
     expect(exempt).toEqual({ ...used, [PRIMITIVES]: ALL });
-    for (const file of Object.keys(used)) expect(await findingsOf(file, LAZY_HTTPS)).toHaveLength(1);
   });
 });

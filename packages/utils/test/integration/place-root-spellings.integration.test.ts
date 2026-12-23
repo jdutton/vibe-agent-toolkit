@@ -314,6 +314,25 @@ describe('cacheRootIfDecided', () => {
     }
   });
 
+  it('the model directory is VAT state, named as the home directory is and never resolved', () => {
+    const home = safePath.resolve('/a-home-that-is-not-there');
+    const homedir = vi.spyOn(nodeOs, 'homedir').mockReturnValue(home);
+    try {
+      vatStateSpellings();
+      resetWorkCounterState();
+      const given = { root: [safePath.resolve('/a-root')], vatInstall: VAT_INSTALL_DIRECTORIES, vatState: vatStateSpellings };
+      const placeOf = (...under: string[]): string => classifyPlace(safePath.join(home, ...under), given).place;
+      expect([placeOf('.cache', 'vat-onnx-models', 'm', 'vocab.txt'), placeOf('.cache', 'other')]).toEqual(['vatState', 'host']);
+      homedir.mockImplementation(() => {
+        throw Object.assign(new Error('A system error occurred: uv_os_homedir returned ENOENT'), { code: 'ERR_SYSTEM_ERROR' });
+      });
+      expect(placeOf('.cache', 'vat-onnx-models')).toBe('host');
+      expect(count('io.fs.realpath')).toBe(0);
+    } finally {
+      homedir.mockRestore();
+    }
+  });
+
   it('is null, never a throw, when a relative VAT_CACHE_DIR cannot be resolved', () => {
     vi.stubEnv(VAT_CACHE_DIR_ENV, 'some-relative-cache');
     cwdRefused();

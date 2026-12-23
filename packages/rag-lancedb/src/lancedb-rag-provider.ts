@@ -4,8 +4,6 @@
  * Implements both RAGQueryProvider and RAGAdminProvider using LanceDB.
  */
 
-import type { Connection, Table } from '@lancedb/lancedb';
-import * as lancedb from '@lancedb/lancedb';
 import type {
   ChunkingConfig,
   DefaultRAGMetadata,
@@ -55,10 +53,10 @@ import {
   mismatchedDocumentColumns,
   missingDocumentColumns,
   overlayChunkMetadata,
-  type DocumentColumn,
   type DocumentRecord,
 } from './document-helpers.js';
 import { buildWhereClause, escapeSQLString } from './filter-builder.js';
+import { inferredFields, openRagStore, type RagStore, type RagTable } from './lancedb-primitives.js';
 import {
   chunkToLanceRow,
   deserializeMetadata,
@@ -67,7 +65,6 @@ import {
   type LanceDBRow,
   type SerializedMetadata,
 } from './schema.js';
-import { listAllTableNames } from './table-names.js';
 
 /**
  * Configuration for LanceDBRAGProvider (generic over metadata type)
@@ -173,17 +170,6 @@ function progressAfter(
 }
 
 /**
- * An Arrow schema field as a name and a printed type, the form the documents
- * table's shape is compared and reported in.
- *
- * @param field - A field of an Arrow schema
- * @returns Its name and its type's printed form (`Utf8`, `Float64`, …)
- */
-function arrowColumn(field: { name: string; type: { toString(): string } }): DocumentColumn {
-  return { name: field.name, type: String(field.type) };
-}
-
-/**
  * What the documents table remembers about a resource, minus its content.
  *
  * `contenthash` and `totalchunks` together say "seen at this hash, and it
@@ -224,8 +210,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
   implements RAGAdminProvider<TMetadata> {
   private readonly config: RequiredLanceDBConfig<TMetadata>;
   private readonly metadataSchema: ZodObject<ZodRawShape>;
-  private connection: Connection | null = null;
-  private table: Table | null = null;
+  private connection: RagStore | null = null;
+  private table: RagTable | null = null;
   private readonly tokenCounter = new ApproximateTokenCounter();
 
   /** Resolved once from the embedding provider's real limit. */
@@ -235,7 +221,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
   private chunkingWarnings: readonly string[] = [];
 
   /** Opened lazily and reused: the documents table is written once per resource. */
-  private documentsTable: Table | null = null;
+  private documentsTable: RagTable | null = null;
 
   private constructor(config: LanceDBConfig<TMetadata>) {
     this.config = {
@@ -319,15 +305,15 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *
    * @returns The connection just opened
    */
-  private async reconnectAndOpenTable(): Promise<Connection> {
-    const connection = await lancedb.connect(this.config.dbPath);
+  private async reconnectAndOpenTable(): Promise<RagStore> {
+    const connection = await openRagStore(this.config.dbPath);
     this.connection = connection;
     // The memoized documents handle belongs to the connection just replaced.
     // Keeping it would hand later writes a table bound to a dead connection —
     // the same buffer-lifecycle hazard this reconnect exists to avoid.
     this.documentsTable = null;
 
-    const tableNames = await listAllTableNames(connection);
+    const tableNames = await connection.tableNames();
     if (tableNames.includes(TABLE_NAME)) {
       this.table = await this.openChunkTable(connection);
     } else {
@@ -348,7 +334,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * @returns The opened table
    * @throws {VatError} `RAG_DATABASE_UNREADABLE` when LanceDB cannot open it
    */
-  private openChunkTable(connection: Connection): Promise<Table> {
+  private openChunkTable(connection: RagStore): Promise<RagTable> {
     return this.readingChunkTable(() => connection.openTable(TABLE_NAME));
   }
 
@@ -363,7 +349,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * @returns What it returned
    * @throws {VatError} `RAG_DATABASE_UNREADABLE` when LanceDB fails the read
    */
-  private async readingChunkTable<T>(read: () => Promise<T>, table?: Table): Promise<T> {
+  private async readingChunkTable<T>(read: () => Promise<T>, table?: RagTable): Promise<T> {
     try {
       return await read();
     } catch (error) {
@@ -379,9 +365,9 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * Refuse a chunk table this build does not write before reading or writing
    * it: LanceDB accepts rows of another vector size, truncating them.
    */
-  private async requireChunkTableShape(table: Table): Promise<void> {
-    const schema = await this.readingChunkTable(() => table.schema(), table);
-    const refusal = foreignTableRefusal(this.chunkTableShape(), schema.fields);
+  private async requireChunkTableShape(table: RagTable): Promise<void> {
+    const fields = await this.readingChunkTable(() => table.fields(), table);
+    const refusal = foreignTableRefusal(this.chunkTableShape(), fields);
     if (refusal) throw refusal;
   }
 
@@ -400,7 +386,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *
    * @returns A connection every write path can rely on
    */
-  private connected(): Promise<Connection> {
+  private connected(): Promise<RagStore> {
     return this.connection ? Promise.resolve(this.connection) : this.reconnectAndOpenTable();
   }
 
@@ -427,32 +413,23 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
           'and `resourcesEmpty` for resources that had no prose to index (frontmatter-only or blank).',
       );
     }
-    await this.requireChunkTableShape(this.table);
+    const table = this.table;
+    await this.requireChunkTableShape(table);
 
     const startTime = Date.now();
 
     // Embed query text
     const queryEmbedding = await this.config.embeddingProvider.embed(query.text);
 
-    // Perform vector search
-    let search = this.table.vectorSearch(queryEmbedding).limit(query.limit ?? 10);
-
     // Apply filters if provided
-    if (query.filters) {
-      const whereClause = buildWhereClause(query.filters, this.metadataSchema);
-      if (whereClause) {
-        search = search.where(whereClause);
-      }
-    }
+    const whereClause = query.filters ? buildWhereClause(query.filters, this.metadataSchema) : null;
+    const where = whereClause === '' ? undefined : (whereClause ?? undefined);
 
-    const results = await this.readingChunkTable(() => search.toArray(), this.table);
-
-    // Convert results to plain objects immediately to avoid Arrow buffer issues
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- JSON.parse/stringify is intentional workaround for Arrow buffer lifecycle bug
-    const materializedResults = JSON.parse(JSON.stringify(results)) as LanceDBRow<TMetadata>[];
+    // Perform vector search
+    const results = (await this.readingChunkTable(() => table.search(queryEmbedding, { where, limit: query.limit ?? 10 }), table)) as LanceDBRow<TMetadata>[];
 
     // Convert results to RAGChunks using the metadata schema
-    const chunks = materializedResults.map((row) => lanceRowToChunk<TMetadata>(row, this.metadataSchema));
+    const chunks = results.map((row) => lanceRowToChunk<TMetadata>(row, this.metadataSchema));
 
     const searchDurationMs = Date.now() - startTime;
 
@@ -492,9 +469,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     const count = await this.readingChunkTable(() => table.countRows(), table);
 
     // Distinct resources, from the one column that names them — never the text and vectors.
-    // Each id is copied out to a primitive at once, before the Arrow buffers can detach.
-    const idRows = await this.readingChunkTable(() => table.query().select(['resourceid']).toArray(), table);
-    const uniqueResources = new Set(idRows.map((row: Pick<LanceDBRow, 'resourceid'>) => String(row.resourceid))).size;
+    const idRows = await this.readingChunkTable(() => table.rows({ columns: ['resourceid'] }), table);
+    const uniqueResources = new Set(idRows.map((row) => String(row['resourceid']))).size;
 
     // Calculate database size by traversing the directory
     const dbSizeBytes = getDirectorySize(this.config.dbPath);
@@ -526,18 +502,10 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       return null;
     }
 
-    const rows = await docsTable.query()
-      .where(`resourceid = '${escapeSQLString(resourceId)}'`)
-      .limit(1)
-      .toArray();
-
-    if (rows.length === 0) {
+    const [row] = (await docsTable.rows({ where: `resourceid = '${escapeSQLString(resourceId)}'`, limit: 1 })) as DocumentRecord[];
+    if (row === undefined) {
       return null;
     }
-
-    // Materialize immediately to avoid Arrow buffer issues
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- JSON.parse/stringify is intentional workaround for Arrow buffer lifecycle bug
-    const row = JSON.parse(JSON.stringify(rows[0])) as DocumentRecord;
 
     return {
       resourceId: row.resourceid,
@@ -677,15 +645,10 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       return new Map();
     }
 
-    const rows = await table.query()
-      .select(['resourceid', 'contenthash', 'totalchunks'])
-      .where('1 = 1')
-      .toArray();
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- JSON.parse/stringify is intentional workaround for Arrow buffer lifecycle bug
-    const materialized = JSON.parse(JSON.stringify(rows)) as ({ resourceid: string } & DocumentedResource)[];
+    const rows = (await table.rows({ columns: ['resourceid', 'contenthash', 'totalchunks'], where: '1 = 1' })) as unknown as ({ resourceid: string } & DocumentedResource)[];
 
     return new Map(
-      materialized.map((row) => [
+      rows.map((row) => [
         row.resourceid,
         { contenthash: row.contenthash, totalchunks: row.totalchunks },
       ]),
@@ -706,7 +669,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *    `false`, silently and permanently (`addColumns` cannot retype a column).
    *    Refused by name, with both types and the remedy, before anything is
    *    deleted. The expected type is not hand-written: it is what LanceDB's own
-   *    inference (`makeArrowTable`) assigns to the record this build writes, so
+   *    inference (`inferredFields`) assigns to the record this build writes, so
    *    it moves with the writer and with LanceDB, never with a constant here.
    * 2. **A column the table lacks.** Added, filling existing rows with the
    *    "absent" sentinel. LanceDB refuses a record with a column the table
@@ -727,10 +690,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       return;
     }
 
-    const stored = (await table.schema()).fields.map(arrowColumn);
-    const expected = lancedb
-      .makeArrowTable([serializeMetadata<Record<string, unknown>>({}, this.metadataSchema)])
-      .schema.fields.map(arrowColumn);
+    const stored = await table.fields();
+    const expected = inferredFields([serializeMetadata<Record<string, unknown>>({}, this.metadataSchema)]);
     const mismatched = mismatchedDocumentColumns(stored, expected);
     if (mismatched.length > 0) {
       throw new Error(describeDocumentColumnMismatches(DOCUMENTS_TABLE_NAME, this.config.dbPath, mismatched));
@@ -760,7 +721,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    *
    * @returns The documents table, or null when nothing has created it
    */
-  private async openDocumentsTable(): Promise<Table | null> {
+  private async openDocumentsTable(): Promise<RagTable | null> {
     if (this.documentsTable) {
       return this.documentsTable;
     }
@@ -768,7 +729,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     // Null means "no such table" and nothing else: a released connection is
     // reopened, not read as an absent table.
     const connection = await this.connected();
-    const tableNames = await listAllTableNames(connection);
+    const tableNames = await connection.tableNames();
     if (!tableNames.includes(DOCUMENTS_TABLE_NAME)) {
       return null;
     }
@@ -812,7 +773,6 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * Detect whether a resource needs indexing, updating, or can be skipped.
    *
    * Queries existing rows for the resource and compares content hashes.
-   * All Arrow data is materialized before returning to avoid buffer lifecycle issues.
    *
    * @param resourceId - Resource to inspect
    * @param contentHash - Hash of the content this run would index
@@ -830,10 +790,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     }
 
     const table = this.table;
-    const existingRows = await this.readingChunkTable(() => table.query().where(`resourceid = '${escapeSQLString(resourceId)}'`).toArray(), table);
-    // Materialize immediately to avoid Arrow buffer issues
-    // eslint-disable-next-line unicorn/prefer-structured-clone -- JSON.parse/stringify is intentional workaround for Arrow buffer lifecycle bug
-    const existing = JSON.parse(JSON.stringify(existingRows)) as LanceDBRow[];
+    const existing = (await this.readingChunkTable(() => table.rows({ where: `resourceid = '${escapeSQLString(resourceId)}'` }), table)) as LanceDBRow[];
 
     if (existing.length === 0) {
       return { action: 'new', deleteCount: 0 };
@@ -1117,7 +1074,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     // LanceDB's native runtime.
     await this.config.embeddingProvider.dispose?.();
     try {
-      this.table?.close();
+      await this.table?.close();
     } catch (error) {
       // close() is expected to be idempotent (safe to call from a `finally`
       // block even if already closed), so we don't rethrow — but a genuine
@@ -1125,7 +1082,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       console.error('LanceDBRAGProvider.close(): failed to close table:', error);
     }
     try {
-      this.connection?.close();
+      await this.connection?.close();
     } catch (error) {
       console.error('LanceDBRAGProvider.close(): failed to close connection:', error);
     }

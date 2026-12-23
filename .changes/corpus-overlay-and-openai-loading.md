@@ -1,9 +1,3 @@
-### Breaking
-
-- **`new OpenAIEmbeddingProvider()` no longer throws when the `openai` package or the API key is
-  missing.** The first `embed` or `embedBatch` rejects instead: move a `try` around `new` to cover it.
-  `indexResources` does not reject, so check its `result.errors`.
-
 ### Fixed
 
 - **`vat corpus scan` overwrote `vibe-agent-toolkit.config.yaml` in a local source whose seed entry
@@ -18,8 +12,6 @@
   `SCAN_PATH_UNREADABLE` finding, so an entry's counts may change.
 - **`vat corpus scan --with-review` recorded a defect in VAT as one skill's failed review and exited 0.**
   It now exits 2. Warnings VAT raises while reviewing go to the scan's stderr, not `<name>-review.md`.
-- **`OpenAIEmbeddingProvider` always said "OpenAI SDK not installed" under Node, installed or not.**
-  Any other failure to load it now reports its own cause, and a later call tries again.
 - **Indexing a changed document whose embedding failed removed it from the RAG index.** Its old chunks
   and record now stay until a run can replace them. Re-run `vat rag index` to restore a document lost this way.
 - **`vat audit --user` missed `SKILL_MISCONFIGURED_LOCATION` when `CLAUDE_CONFIG_DIR` is set.**

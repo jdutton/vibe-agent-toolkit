@@ -270,8 +270,7 @@ const provider = await LanceDBRAGProvider.create({
 });
 ```
 
-`OpenAIEmbeddingProvider` loads the `openai` package on its first embed; it is an optional
-dependency, so install it in your project before using this path.
+`OpenAIEmbeddingProvider` needs nothing installed. A missing or unusable key fails its first embed.
 
 A database is bound to the embedding model that built it. Changing the provider means re-indexing
 into a fresh path (or `vat rag clear` first).
