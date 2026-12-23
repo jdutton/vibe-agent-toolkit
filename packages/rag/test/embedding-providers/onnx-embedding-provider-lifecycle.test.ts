@@ -194,7 +194,7 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
     expect(mockRelease).not.toHaveBeenCalled();
   });
 
-  it('tries again after a first load that failed, instead of failing for good', async () => {
+  it('asks once for a model that will not load, however many texts come, until dispose()', async () => {
     mockEnsureModelFiles.mockRejectedValueOnce(new Error('network down'));
     const provider = new OnnxEmbeddingProvider();
     // Both wait on the one load, and both are told how it ended.
@@ -202,7 +202,12 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
     expect(together.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
     expect(mockEnsureModelFiles).toHaveBeenCalledTimes(1);
 
-    await expect(provider.embed('c')).resolves.toHaveLength(EMBEDDING_DIM);
+    await expect(provider.embed('c')).rejects.toThrow('network down');
+    await expect(provider.embed('d')).rejects.toThrow('network down');
+    expect(mockEnsureModelFiles).toHaveBeenCalledTimes(1);
+
+    await provider.dispose();
+    await expect(provider.embed('e')).resolves.toHaveLength(EMBEDDING_DIM);
     expect(mockEnsureModelFiles).toHaveBeenCalledTimes(2);
   });
 
@@ -257,6 +262,15 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
     await disposed;
     expect(mockRelease).toHaveBeenCalledTimes(1);
     expect((await embedding)[0].status).toBe(status);
+  });
+
+  it('hands back a copy, whatever the library later writes in the same memory', async () => {
+    const shared = Float32Array.of(1, 2);
+    mockRun.mockResolvedValue({ y: { data: shared } });
+    const model = await (await loadOnnx())(modelBytes('model'), 1);
+    const first = await model.run({}, 'y');
+    shared.fill(9);
+    expect(first).toEqual(Float32Array.of(1, 2));
   });
 
   it('a run that starts after the release began is refused, and never reaches the library', async () => {

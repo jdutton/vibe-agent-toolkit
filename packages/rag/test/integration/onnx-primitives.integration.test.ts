@@ -31,7 +31,7 @@ const TO_FLOAT = Buffer.concat([
   ]),
 ]);
 
-it('runs a model given as bytes, hands back copies, and counts each call into the library', async () => {
+it('runs a model given as bytes, and counts each call into the library', async () => {
   const calls = (): number => readWorkCounters()['io.library.calls'];
   const before = calls();
   const model = await (await loadOnnx())(TO_FLOAT, 1);

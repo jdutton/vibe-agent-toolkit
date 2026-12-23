@@ -14,7 +14,7 @@ import { type EmbeddingService, embeddingService, requestEmbeddings } from './op
  */
 export interface OpenAIEmbeddingConfig {
   /** OpenAI API key. `OPENAI_API_KEY` is read when this is `undefined`, not when it is empty. */
-  apiKey: string;
+  apiKey: string | undefined;
   /** Model name (default: text-embedding-3-small). Supports text-embedding-3-small, text-embedding-3-large, text-embedding-ada-002, etc. */
   model?: string;
   /** Custom dimensions (only for text-embedding-3-* models) */

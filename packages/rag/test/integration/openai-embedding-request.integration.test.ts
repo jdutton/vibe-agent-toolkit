@@ -15,7 +15,7 @@ import type { MadeRequest } from '../helpers/recording-net.js';
 const state = vi.hoisted(() => ({
   requests: [] as MadeRequest[],
   waits: [] as number[],
-  /** The time allowed to the headers instead of the one asked for. */
+  /** The time allowed to the headers of the first request instead of the one asked for. */
   responseTimeoutMs: undefined as number | undefined,
   /** Answers without a request, for a URL no test server can be at. */
   refuse: undefined as Error | undefined,
@@ -25,7 +25,8 @@ vi.mock('@vibe-agent-toolkit/utils/net', async (original) => {
   const { recordingNet } = await import('../helpers/recording-net.js');
   return recordingNet(await original(), state.requests, (url, request) => {
     if (state.refuse !== undefined) throw state.refuse;
-    return { url, request: { ...request, responseTimeoutMs: state.responseTimeoutMs ?? request.responseTimeoutMs } };
+    const limitMs = state.requests.length === 1 ? state.responseTimeoutMs : undefined;
+    return { url, request: { ...request, responseTimeoutMs: limitMs ?? request.responseTimeoutMs } };
   });
 });
 vi.mock('node:timers/promises', () => {
@@ -36,8 +37,6 @@ vi.mock('node:timers/promises', () => {
 });
 
 const KEY = 'sk-a/secret+key';
-/** What a caller without types can pass. */
-const MISSING = undefined as unknown as string;
 const FAILED = 'EMBEDDING_REQUEST_FAILED';
 const servers: LocalServer[] = [];
 
@@ -51,7 +50,7 @@ const answer = (response: ServerResponse, ...embeddings: unknown[]): void => {
   response.end(JSON.stringify({ data: embeddings.map((embedding, index) => ({ index, embedding })) }));
 };
 type Answer = (response: ServerResponse, asked: Asked) => void;
-const good: Answer = (response) => answer(response, encoded(1, 0.5));
+const good = (response: ServerResponse): void => answer(response, encoded(1, 0.5));
 
 /** A server that gives each answer once, and the last one from then on. */
 async function serve(...answers: Answer[]): Promise<LocalServer> {
@@ -126,12 +125,14 @@ describe('what is sent', () => {
 
 describe('the key', () => {
   it.each([
-    ['of the environment, when none is given', MISSING, ' sk-environment ', 'sk-environment'],
+    ['of the environment, when none is given', undefined, ' sk-environment ', 'sk-environment'],
     ['that is given, whatever the environment has', KEY, 'sk-environment', KEY],
     // A server of the operator's own takes whatever key it was given.
     ['with a space in it', 'not needed', '', 'not needed'],
     ['with other punctuation', 'sk-a!b', '', 'sk-a!b'],
     ['that is a login', 'user:pass', '', 'user:pass'],
+    ['with an accent', 'sk-\u00E9', '', 'sk-\u00E9'],
+    ['with a tab inside', 'sk-a\tb', '', 'sk-a\tb'],
   ])('is the one %s', async (_what, apiKey, inEnvironment, sent) => {
     const { asked } = await serve(good);
     vi.stubEnv('OPENAI_API_KEY', inEnvironment);
@@ -169,6 +170,7 @@ describe('what is not sent at all', () => {
 
   it.each([
     ['a key that no header can hold', { apiKey: 'sk-one\nsk-two' }, {}, 'sk-two'],
+    ['a key of characters past Latin-1', { apiKey: 'sk-\u4E2D' }, {}, '\u4E2D'],
     ['an empty key', { apiKey: ' ' }, {}, undefined],
     ['a base URL with a login', {}, { OPENAI_BASE_URL: 'https://someone:hidden@example.test/v1' }, 'hidden'],
     ['a base that is no URL', {}, { OPENAI_BASE_URL: 'hidden.example.test' }, 'hidden'],
@@ -183,7 +185,7 @@ describe('what is not sent at all', () => {
   });
 
   it('a missing key, when the environment has none either', async () => {
-    expect(await failure({ apiKey: MISSING })).toMatchObject({ code: FAILED });
+    expect(await failure({ apiKey: undefined })).toMatchObject({ code: FAILED });
     expect(state.requests).toEqual([]);
   });
 
@@ -227,10 +229,12 @@ describe('asking again', () => {
 
   it('happens after an answer that does not come in time', async () => {
     state.responseTimeoutMs = 50;
-    // The second answer must not be judged by the short time.
-    const { asked } = await serve(() => { state.responseTimeoutMs = undefined; }, good);
+    // Told apart by the number made: the first may be given up before the server has seen it.
+    await serve((response) => {
+      if (state.requests.length > 1) good(response);
+    });
     expect(await provider().embed('hello')).toEqual([1, 0.5]);
-    expect(asked).toHaveLength(2);
+    expect(state.requests).toHaveLength(2);
   });
 
   it.each([
@@ -307,10 +311,19 @@ describe('what a failure says', () => {
   });
 });
 
+it.each([1, 2, 3])('takes a vector of %i numbers whose base64 has no padding', async (count) => {
+  const numbers = Array.from({ length: count }, (_, at) => at + 0.5);
+  await serve((response) => answer(response, encoded(...numbers).replaceAll('=', '')));
+  expect(await provider().embed('hello')).toEqual(numbers);
+});
+
 describe('an answer that is not the vectors asked for', () => {
   it.each([
     ['is plain numbers', (response) => answer(response, [1, 0.5])],
     ['is not base64', (response) => answer(response, `!${encoded(1)}`)],
+    ['is padded too much', (response) => answer(response, `${encoded(1)}=`)],
+    ['is compressed', status(200, { 'content-encoding': 'gzip' }, 'packed')],
+    ['says it is over 64 MiB', status(200, { 'content-length': '67108865' })],
     ['ends inside a number', (response) => answer(response, Buffer.alloc(6).toString('base64'))],
     ['holds an empty vector', (response) => answer(response, '')],
     ['is not JSON', (response) => response.end('<html>')],

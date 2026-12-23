@@ -230,17 +230,13 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
    * Initialize the ONNX session and tokenizer.
    *
    * Uses a single promise to avoid race conditions when multiple
-   * embed calls happen concurrently. A load that failed is not kept: the next
-   * call tries again.
+   * embed calls happen concurrently. A load that failed is kept too, until
+   * dispose(): asked again for each text, an index run would wait on a dead
+   * network once per document.
    */
   private initialize(): Promise<LoadedModel> {
-    if (this.initPromise) return this.initPromise;
-    const load: Promise<LoadedModel> = this.loadModel().catch((error: unknown): never => {
-      if (this.initPromise === load) this.initPromise = null;
-      throw error;
-    });
-    this.initPromise = load;
-    return load;
+    this.initPromise ??= this.loadModel();
+    return this.initPromise;
   }
 
   /**

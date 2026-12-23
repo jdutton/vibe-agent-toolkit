@@ -73,8 +73,8 @@ function targetOf(base: string): URL {
   return url;
 }
 
-/** What Node can send in a header. The key is held to no more: the operator's own server may take any. */
-const HEADER_TEXT = /^[ -~]+$/u;
+/** What Node sends in a header: a tab, printable ASCII and the upper half of Latin-1. */
+const HEADER_TEXT = /^[\t -~\u0080-\u00FF]+$/u;
 
 /** The headers. Node refuses one it cannot send as it reports a lost connection, which would be asked again. */
 function headersOf({ key, organization, project }: EmbeddingService): Record<string, string> {
@@ -147,8 +147,9 @@ const AnswerSchema = z.object({ data: z.array(z.object({ embedding: z.string() }
 /** One vector: 32-bit little-endian floats in base64; `undefined` when it is anything else. */
 function decoded(text: string): number[] | undefined {
   const bytes = Buffer.from(text, 'base64');
-  // Node skips what is not base64, so only text that comes back the same was all of it.
-  if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.toString('base64') !== text) return undefined;
+  const whole = bytes.toString('base64');
+  // Node skips what is not base64, so only text that comes back the same was all of it. Its padding may be left out.
+  if (bytes.length === 0 || bytes.length % 4 !== 0 || ![whole, whole.replaceAll('=', '')].includes(text)) return undefined;
   return Array.from({ length: bytes.length / 4 }, (_, at) => bytes.readFloatLE(at * 4));
 }
 
