@@ -1,12 +1,10 @@
 /**
- * `readSettingsLayers` / `readEffectiveSettings` against a FAKE filesystem: each
- * case scripts what `readFile` answers per path, so the layer order, the skip of
+ * `readSettingsLayers` / `readEffectiveSettings` with its reads FAKED: each
+ * case scripts what a read answers per path, so the layer order, the skip of
  * an absent file, and the refusal of an unreadable or malformed one are pinned
  * with no real settings file. The real-file wiring is in
  * `integration/settings-reader.integration.test.ts`.
  */
-
-import type * as Fs from 'node:fs';
 
 import { FS_FAULT_CODE } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,15 +14,13 @@ import { readEffectiveSettings, readSettingsLayers } from '../src/settings/setti
 
 const files = vi.hoisted(() => new Map<string, string | NodeJS.ErrnoException>());
 
-vi.mock('node:fs', async (importOriginal) => {
-  const real = await importOriginal<typeof Fs>();
-  const readFile = vi.fn((path: string) => {
-    const answer = files.get(String(path));
-    if (answer === undefined) return Promise.reject(Object.assign(new Error(`ENOENT: ${String(path)}`), { code: 'ENOENT' }));
-    return typeof answer === 'string' ? Promise.resolve(Buffer.from(answer)) : Promise.reject(answer);
-  });
-  const faked = { ...real, promises: { ...real.promises, readFile } };
-  return { ...faked, default: faked };
+vi.mock('../src/input-reads.js', () => {
+  const read = (path: string): Promise<string> => {
+    const answer = files.get(path);
+    if (answer === undefined) return Promise.reject(Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }));
+    return typeof answer === 'string' ? Promise.resolve(answer) : Promise.reject(answer);
+  };
+  return { readNamedText: read, readTreeText: (_purpose: string, path: string) => read(path) };
 });
 
 vi.mock('../src/paths/managed-settings-path.js', () => ({ getManagedSettingsCandidatePaths: () => ['/sys/a.json', '/sys/b.json'] }));

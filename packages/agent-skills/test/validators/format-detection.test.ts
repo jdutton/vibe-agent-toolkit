@@ -160,7 +160,7 @@ describe('detectResourceFormat', () => {
 			expect(reasonOf(notJson)).toMatch(/marketplace\.json could not be read.*JSON/);
 
 			fs.writeFileSync(marketplaceJson, '{}');
-			const refused = await withSyncFsRefused('readFileSync', marketplaceJson, 'EACCES', () =>
+			const refused = await withSyncFsRefused('openSync', marketplaceJson, 'EACCES', () =>
 				detectResourceFormat(ambiguousDir),
 			);
 			expect(refused.type).toBe('unknown');
@@ -355,7 +355,7 @@ describe('enumerateSurfaces', () => {
 		// Not co-located → the plugin surface is NOT collapsed into the marketplace.
 		expect((await enumerateSurfaces(dir)).map((s) => s.type)).toEqual([SURFACE_TYPE_CLAUDE_PLUGIN, 'marketplace']);
 
-		await withSyncFsRefused('readFileSync', marketplaceJson, 'EACCES', async () => {
+		await withSyncFsRefused('openSync', marketplaceJson, 'EACCES', async () => {
 			await expect(enumerateSurfaces(dir)).rejects.toThrow(/EACCES/);
 		});
 	});
@@ -373,11 +373,12 @@ describe('enumerateSurfaces', () => {
 		['detectResourceFormat', detectResourceFormat],
 	] as const)('%s reads marketplace.json once, and no other file', async (_name, detect) => {
 		const dir = createAmbiguousDirectory(getTempDir(), { id: 'p' }, { plugins: [{ source: './' }] }, 'read-once');
-		const before = readWorkCounters()['io.fs.reads'];
+		const before = readWorkCounters()['io.fs.readBytes'];
 
 		await detect(dir);
 
-		expect(readWorkCounters()['io.fs.reads'] - before).toBe(1);
+		const { size } = fs.statSync(safePath.join(dir, '.claude-plugin', 'marketplace.json'));
+		expect(readWorkCounters()['io.fs.readBytes'] - before).toBe(size);
 	});
 
 	it('collapses co-located plugin+marketplace to a single marketplace surface', async () => {

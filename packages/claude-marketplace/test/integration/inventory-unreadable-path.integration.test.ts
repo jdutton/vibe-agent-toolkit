@@ -23,7 +23,7 @@ import { NO_GIT_TRACKER } from '../../src/inventory/extract-skill.js';
 
 // Every tree below lives in a per-test scratch that is also TMPDIR/TEMP/TMP.
 const scratch = registerScratchTmpdir('inventory-unreadable-', { beforeEach, afterEach });
-const OPTIONS = { gitTrackerSource: NO_GIT_TRACKER } as const;
+const OPTIONS = { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' } as const;
 
 /** Write `file` under `dir`, making `dir`. */
 function writeAt(dir: string, file: string, content: string): string {

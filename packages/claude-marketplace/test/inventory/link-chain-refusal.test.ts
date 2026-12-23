@@ -48,7 +48,7 @@ describe.skipIf(CAPABILITY === null)('a plugin link to a network path (win32 sem
 	it('is recorded by the plugin extractor as a refusal against the link, never read as absent', async () => {
 		const root = plugin();
 
-		const inventory = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+		const inventory = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 		const hooksJson = safePath.join(root, 'hooks', 'hooks.json');
 		expect(inventory.parseErrors).toContainEqual(expect.objectContaining({ path: hooksJson, unreadable: true, message: expect.stringContaining('Refusing to resolve') }));

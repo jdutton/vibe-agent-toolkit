@@ -33,6 +33,8 @@ export interface WalkRefusal {
 export interface WalkedTree {
   /** Every regular file reached (through links), absolute, in walk order. */
   files: string[];
+  /** Everything else that is there, through links: directories, named pipes, sockets and devices. */
+  notFiles: string[];
   /** Every path beneath the root the walk could not list or, for a link, resolve. */
   unlistable: WalkRefusal[];
 }
@@ -57,7 +59,7 @@ interface FileKind {
 
 /**
  * What a directory entry is, through a symlink when it is one. A link whose
- * target is gone is neither — there is nothing there to read. A link whose
+ * target is gone is `unseen` — there is nothing there to read. A link whose
  * target the OS REFUSES to examine (`EACCES` on a component, `ELOOP` on a link
  * chain) is recorded in `unlistable`, the same row a directory that cannot be
  * listed gets: it used to take the "gone" exit, and a refused skill directory
@@ -70,14 +72,14 @@ async function entryKind(
   entryPath: string,
   rootDir: string,
   unlistable: WalkRefusal[],
-): Promise<'file' | 'directory' | 'other'> {
+): Promise<'file' | 'directory' | 'other' | 'unseen'> {
   let target: FileKind = entry;
   if (entry.isSymbolicLink()) {
     try {
       target = await requireFollowedStat(entryPath, rootDir);
     } catch (error) {
       if (!isPathAbsentError(error)) unlistable.push({ path: entryPath, reason: reasonOf(error) });
-      return 'other';
+      return 'unseen';
     }
   }
   if (target.isFile()) return 'file';
@@ -93,6 +95,7 @@ async function entryKind(
  */
 export async function walkFollowingLinks(rootDir: string, options: WalkOptions = {}): Promise<WalkedTree> {
   const files: string[] = [];
+  const notFiles: string[] = [];
   const unlistable: WalkRefusal[] = [];
   const visited = new Set<string>();
 
@@ -109,9 +112,9 @@ export async function walkFollowingLinks(rootDir: string, options: WalkOptions =
     await forEachInOrder(entries, async (entry) => {
       const entryPath = safePath.join(dir, entry.name);
       const kind = await entryKind(entry, entryPath, rootDir, unlistable);
-      if (kind === 'file') {
-        files.push(entryPath);
-      } else if (kind === 'directory' && options.skipDirectory?.(entry.name) !== true) {
+      if (kind === 'file') files.push(entryPath);
+      else if (kind !== 'unseen') notFiles.push(entryPath);
+      if (kind === 'directory' && options.skipDirectory?.(entry.name) !== true) {
         await scanDir(entryPath);
       }
     });
@@ -130,5 +133,5 @@ export async function walkFollowingLinks(rootDir: string, options: WalkOptions =
 
   // The root is listed WITHOUT the catch: its refusal is the caller's whole answer.
   await scanEntries(rootDir, await listDir(rootDir));
-  return { files, unlistable };
+  return { files, notFiles, unlistable };
 }

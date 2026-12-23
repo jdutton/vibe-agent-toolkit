@@ -78,6 +78,17 @@ describe('vat audit --compat --settings: a settings conflict is a finding', () =
     expect(stderr).toContain('1 settings conflict(s) found');
   });
 
+  it('publishes it once, on the plugin, when the plugin is also the marketplace that lists it', () => {
+    const both = writeSettingsPlugin(tempDir, 'listed-plugin', { deploy: bashSkill('deploy') });
+    fs.writeFileSync(safePath.join(both, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'shop', owner: { name: 'Me' }, plugins: [{ name: 'listed-plugin', source: './', description: 'A plugin.' }] }));
+    const { stderr, report } = auditWithSettings(both, denyBash);
+    const envelope = report as unknown as Envelope;
+    expect(conflictsOf(envelope)).toHaveLength(1);
+    expect(envelope.data.files.find((file) => file.type === 'marketplace')).toMatchObject({ status: 'ok', summary: { warnings: 0 } });
+    expect(envelope.data.files.filter((file) => file.compatibility !== undefined).map((file) => file.type)).toEqual(['claude-plugin']);
+    expect(stderr).toContain('1 settings conflict(s) found');
+  });
+
   // A file the analyzer could not parse is listed under `compatibility.unchecked`, and no scan
   // finding says so: the document must, or its `status: ok` is a verdict over fewer files than it claims.
   it('publishes a path the analyzer could not read as COMPAT_NOT_CHECKED at that path, once', () => {

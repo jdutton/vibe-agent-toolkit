@@ -162,6 +162,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   accessSync: (fs, t) => fs.accessSync(t.member, ['read', 'enter']),
   readFileSync: (fs, t) => fs.readFileSync(fileIn(t)),
   readFile: (fs, t) => fs.readFile(fileIn(t)),
+  readFileForText: (fs, t) => fs.readFileForText(fileIn(t)),
   writeFileSync: (fs, t) => fs.writeFileSync(fresh(t, 'written.txt'), WRITTEN),
   writeFile: (fs, t) => fs.writeFile(fresh(t, 'written.txt'), WRITTEN),
   mkdirSync: (fs, t) => fs.mkdirSync(fresh(t, 'made')),
@@ -177,9 +178,6 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   symlinkSync: (fs, t) => fs.symlinkSync(t.member, fresh(t, 'new-link'), 'junction'),
   symlink: (fs, t) => fs.symlink(t.member, fresh(t, 'new-link'), 'junction'),
   chmod: (fs, t) => fs.chmod(fileIn(t), 0o644),
-  watchDirectory: (fs, t) => {
-    fs.watchDirectory(t.member, { changed: () => undefined, failed: () => undefined }).close();
-  },
   openFile: async (fs, t) => {
     const file = await fs.openFile(fresh(t, 'opened.txt'), 'w');
     await file.close();
@@ -214,7 +212,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     zipOfLocalFolder: op((t) => archivePrimitives.zipOfLocalFolder(t.member)),
   },
   expand: {
-    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, unreadable: 'refuse' })),
+    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, throughLink: false, unreadable: 'refuse' })),
   },
   fs: {
     ...(Object.fromEntries(Object.entries(FS_OPERATIONS).map(([name, call]) => [name, op((t) => call(ORDINARY, t))])) as Record<keyof typeof FS_OPERATIONS, Driver>),
@@ -357,6 +355,7 @@ const FETCHED = 'fetched';
 const PAYLOAD_BYTES: Readonly<Record<string, number>> = {
   'fs readFileSync': Buffer.byteLength(MEMBER_TEXT),
   'fs readFile': Buffer.byteLength(MEMBER_TEXT),
+  'fs readFileForText': Buffer.byteLength(MEMBER_TEXT),
   'fs writeFileSync': Buffer.byteLength(WRITTEN),
   'fs writeFile': Buffer.byteLength(WRITTEN),
   'net fetch': Buffer.byteLength(FETCHED),

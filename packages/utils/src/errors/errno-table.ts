@@ -386,6 +386,11 @@ export function isNotARegularFileError(error: unknown): boolean {
   return hasAnyErrno(error, ['EFTYPE']);
 }
 
+/** What opening a socket's path answers: `ENXIO`, and on macOS an errno libuv has no name for (its `EOPNOTSUPP`, 102). */
+export function isSocketOpenError(error: unknown): boolean {
+  return hasAnyErrno(error, ['ENXIO', 'Unknown system error -102']);
+}
+
 /** `ETIMEDOUT`: an operation (a child process given a `timeout`, a network filesystem) ran out of time. */
 export function isTimedOutError(error: unknown): boolean {
   return hasAnyErrno(error, ['ETIMEDOUT']);

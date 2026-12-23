@@ -27,7 +27,7 @@
  * through `handleFileEntry` — the one lane that already deduped. So:
  *
  * - `pluginDir` adds `.claude-plugin/plugin.json`, routing the same tree through
- *   `validatePluginSkillsViaInventory` → `validateSingleSkill`, which minted a
+ *   `validatePluginSkills` → `validateSingleSkill`, which minted a
  *   `new Set()` per call. A 40-skill plugin printed 40 identical warnings while
  *   the bare-directory assertion below stayed green.
  * - `yamlDir` carries a YAML SYNTAX error rather than a schema failure, because

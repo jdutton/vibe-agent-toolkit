@@ -41,7 +41,6 @@ export type {
 export {
   auditSettings,
   getSettingsPaths,
-  getSettingsFileFields,
   probePathAccess,
   resolveSettingsPaths,
   validateSettingsFile,

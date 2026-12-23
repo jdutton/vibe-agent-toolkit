@@ -4,12 +4,14 @@
  */
 
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
+import { NODE_EXECUTABLE, resolveExecutable, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import ts from 'typescript';
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
@@ -346,6 +348,36 @@ Content.`,
       expect(result.success).toBe(false);
       expect(result.diagnostics.length).toBeGreaterThan(0);
     });
+  });
+
+  it('keeps the frontmatter behind a byte-order mark', () => {
+    const { outputPath } = compileTestProjectSuccess(projectDir, "import doc from './resources/marked.md';\nconsole.log(doc.text);\n", {
+      'marked.md': '\uFEFF---\ntitle: Marked\n---\n\n## One\n',
+    });
+    expect(readFileSync(outputPath, 'utf-8')).toMatch(/title"?: "Marked"/);
+  });
+
+  // In a process of its own: opening a pipe blocks the one that waits for a writer, and its time limit with it.
+  it.skipIf(process.platform === 'win32').each([['the importing file is in', 'package.json'], ['it imports from', 'node_modules/prompts/package.json']])('never waits on a named pipe as the package.json of the package %s', (_what, pipe) => {
+    mkdirSyncReal(safePath.join(projectDir, 'node_modules/prompts'), { recursive: true });
+    execFileSync(resolveExecutable('mkfifo'), [safePath.join(projectDir, pipe)]);
+    const resolver = pathToFileURL(safePath.join(import.meta.dirname, '../../dist/transformer/path-resolver.js')).href;
+    const code = `import { resolveMarkdownPath } from ${JSON.stringify(resolver)};
+try { resolveMarkdownPath('prompts/core.md', ${JSON.stringify(safePath.join(projectDir, 'index.ts'))}); } catch (error) { console.log(error.message); }`;
+    const { signal, stdout } = spawnSync(NODE_EXECUTABLE, ['--input-type=module', '-e', code], { encoding: 'utf-8', killSignal: 'SIGKILL', timeout: 10_000 });
+    expect(signal).toBeNull();
+    expect(stdout).toContain('EFTYPE');
+  });
+
+  it.skipIf(process.platform === 'win32').each([['compile', ['out']], ['generate-types', []]])('%s fails naming a document that is a pipe, and takes the one beside it', (command, output) => {
+    writeFileSync(safePath.join(projectDir, 'a.md'), '# A\n');
+    execFileSync(resolveExecutable('mkfifo'), [safePath.join(projectDir, 'b.md')]);
+    const bin = safePath.join(import.meta.dirname, '../../bin/vat-compile-resources');
+    const { signal, status, stdout, stderr } = spawnSync(NODE_EXECUTABLE, [bin, command, '.', ...output], { cwd: projectDir, encoding: 'utf-8', killSignal: 'SIGKILL', timeout: 10_000 });
+    expect(signal).toBeNull();
+    expect(status).not.toBe(0);
+    expect(stdout + stderr).toMatch(/b\.md.*EFTYPE|EFTYPE.*b\.md/);
+    expect(readdirSync(projectDir, { recursive: true }).map(String)).toEqual(expect.arrayContaining([expect.stringMatching(/a\.(md\.)?d\.ts$/)]));
   });
 
   describe('complex markdown structures', () => {

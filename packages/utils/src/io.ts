@@ -29,9 +29,8 @@ export { resolvePackage } from './io/resolve/primitives.js';
 export { libraryCall } from './io/library/primitives.js';
 export { modelCacheDirectory } from './io/place/primitives.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
-export { type DirectoriesWatch, watchDirectories, type WatchDirectoriesOptions } from './io/fs/watch.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';
-export { entryPresentAs, pathPresent, type PresenceMode } from './io/fs/path-present.js';
+export { entryPresentAs, entryPresentIn, pathPresent, type PresenceMode } from './io/fs/path-present.js';
 export {
   assertLocalChain,
   type FollowedPathKind,
@@ -199,6 +198,7 @@ export {
   readdirSync,
   readFile,
   readFileSync,
+  readFileForText,
   readlink,
   readlinkSync,
   realpath,

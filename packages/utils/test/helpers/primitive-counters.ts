@@ -184,6 +184,7 @@ export const PRIMITIVE_COUNTERS = {
     accessSync: once('io.fs.access'),
     readFileSync: READ,
     readFile: READ,
+    readFileForText: READ,
     writeFileSync: WRITE,
     writeFile: WRITE,
     mkdirSync: MKDIR,
@@ -198,7 +199,6 @@ export const PRIMITIVE_COUNTERS = {
     symlinkSync: SYMLINK,
     symlink: SYMLINK,
     chmod: once('io.fs.chmod'),
-    watchDirectory: once('io.fs.watch'),
     // The open alone; the counted file's own operations count as they are made.
     openFile: OPEN,
     openForReading: OPEN_FOR_READING,

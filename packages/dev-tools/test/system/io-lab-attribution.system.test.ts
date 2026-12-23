@@ -15,10 +15,10 @@
  * - the git processes `@vibe-validate/git` starts itself. One call of it is one count, so the spawns
  *   lie between the primitives' own and those plus the library's;
  * - how many documents the writes to standard output were: at least one, at most one per write;
- * - PATH searches, module resolution, dynamic imports, thread starts, bytes and places, which are no
- *   `node:fs` call and are not compared.
+ * - PATH searches, module resolution, dynamic imports, thread starts, database opens, library calls,
+ *   bytes and places, which are no `node:fs` call and are not compared.
  *
- * No command here reaches {@link NOT_EXERCISED}, nor the primitives `accessSync`, `openForReadingNoFollowSync`, `opendirNamesSync`, `rmSync`,
+ * No command here reaches the primitives `accessSync`, `openForReadingNoFollowSync`, `opendirNamesSync`, `rmSync`,
  * `rmdir`, `unlink`, `unlinkSync`, `symlinkSync`, `spawnSync`, `openChildOutput` and
  * `zipOfLocalFolder`.
  *
@@ -62,8 +62,6 @@ const FORWARD = 'resources check, forwarding its child\'s document';
 const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE, FORWARD] as const;
 type Name = (typeof NAMES)[number];
 
-/** Operations no command here performs: only the resource compiler watches. */
-const NOT_EXERCISED = ['io.fs.watch'];
 /** Performed only where the fixtures can hold a link, which Windows refuses an account without the privilege. */
 const NEED_A_LINK = new Set(['io.fs.readlink', 'io.fs.symlink']);
 
@@ -275,11 +273,11 @@ describe('the I/O boundary at run time', () => {
     expect(runOf(SUPERVISE).stderr).toContain('[CUSTOM:mdrows]');
   });
 
-  it('together they perform every operation but the ones named here', () => {
+  it('together they perform every operation compared here', () => {
     const readings = NAMES.flatMap((name) => countReadings({ ...runOf(name), builtLine }).readings);
     const performed = new Set(readings.filter(({ counted }) => (counted ?? 0) > 0).map(({ op }) => op));
     const never = [...new Set(readings.map(({ op }) => op))].filter((op) => !performed.has(op));
 
-    expect(links === null ? never.filter((op) => !NEED_A_LINK.has(op)) : never).toEqual(NOT_EXERCISED);
+    expect(links === null ? never.filter((op) => !NEED_A_LINK.has(op)) : never).toEqual([]);
   });
 });
