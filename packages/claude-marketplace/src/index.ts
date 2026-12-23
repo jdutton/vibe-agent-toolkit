@@ -111,25 +111,23 @@ export type {
 export { listLocalPlugins } from './install/plugin-list.js';
 
 // Org API client
-export type { OrgApiClientOptions, PaginationParams, ReportPaginationParams, MultipartFile, MultipartResult } from './org/org-api-client.js';
+export type { ApiOutcome, OrgApiClientOptions, PaginationParams, ReportPaginationParams, MultipartFile, MultipartResult } from './org/org-api-client.js';
 export {
-  // Every client method rejects with this, and only this, on a failed exchange.
+  // Every client method rejects with this when the API answered with a failure.
   // Unexported, a caller outside the package could not name it and had to match
   // on message TEXT to tell a 429 from a 400 — which is exactly the brittleness
   // the typed error was added to remove.
   API_REQUEST_CODE,
   ApiRequestError,
-  // Its counterpart for a failure that never earned a status. It carries the
-  // bytes that actually left the socket, which is the only fact a caller may
-  // build a claim about the request on — the CLI previously inferred one from
-  // `!(error instanceof ApiRequestError)` and told an operator with no API key
-  // that a connection had closed mid-upload.
+  // Its counterpart for a request whose answer could not be read. Both carry `outcome`,
+  // the only fact a caller may build a claim about the request on.
   API_TRANSPORT_CODE,
   ApiTransportError,
   buildMultipartFormData,
   createOrgApiClientFromEnv,
   OrgApiClient,
   ORG_API_KEY_MISSING_CODE,
+  ORG_API_REQUEST_REFUSED_CODE,
   // The one spelling of a skill's versions path, so the CLI's `versions list`
   // and `delete --all` address the same resource the client's POST and DELETE
   // do, with the same id encoding.

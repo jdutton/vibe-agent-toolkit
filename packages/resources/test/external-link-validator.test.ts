@@ -1,5 +1,5 @@
 import { promised } from '@vibe-agent-toolkit/utils';
-import { fetch, NetError, type NetErrorCode, type NetRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, type NetErrorCode, type NetReadRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExternalLinkCache } from '../src/external-link-cache.js';
@@ -26,13 +26,18 @@ function answerAlways(status: number, headers: Record<string, string> = {}): voi
 }
 
 /** HEAD and GET get different answers. */
-function answerByMethod(answers: Record<NetRequest['method'], () => NetResponse>): void {
-	mockedFetch.mockImplementation((_purpose, _url, { method }) => promised(answers[method]));
+function answerByMethod(answers: Record<NetReadRequest['method'], () => NetResponse>): void {
+	mockedFetch.mockImplementation((_purpose, _url, request) => promised(answers[asRead(request).method]));
 }
 
 const refuse = (code: NetErrorCode, message = 'said so') => (): never => {
 	throw new NetError(code, message);
 };
+
+/** A link check changes nothing at the server. */
+function asRead(request: Parameters<typeof fetch>[2]): NetReadRequest {
+	return 'maxRedirects' in request ? request : expect.fail(`a ${request.method} was sent`);
+}
 
 const methodsSent = (): string[] => mockedFetch.mock.calls.map(([, , { method }]) => method);
 
@@ -86,7 +91,7 @@ describe('ExternalLinkValidator', () => {
 
 			await suite.validator.validateLink(EXAMPLE_URL);
 
-			expect(mockedFetch.mock.calls.map(([, , request]) => [request.method, request.retry429])).toEqual([
+			expect(mockedFetch.mock.calls.map(([, , request]) => [request.method, asRead(request).retry429])).toEqual([
 				['HEAD', undefined],
 				['GET', { times: 2, withoutHeaderMs: 60_000 }],
 			]);
@@ -98,7 +103,7 @@ describe('ExternalLinkValidator', () => {
 
 			await validator.validateLink(EXAMPLE_URL);
 
-			const requests = mockedFetch.mock.calls.map(([, , request]) => request);
+			const requests = mockedFetch.mock.calls.map(([, , request]) => asRead(request));
 			expect(requests.map(({ responseTimeoutMs }) => responseTimeoutMs)).toEqual([1234, 1234]);
 			expect(requests.map(({ userAgent }) => userAgent)).toEqual(['TestBot/1.0', 'TestBot/1.0']);
 			expect(requests[1]?.retry429?.times).toBe(0);

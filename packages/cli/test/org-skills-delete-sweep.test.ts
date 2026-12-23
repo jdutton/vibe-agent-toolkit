@@ -11,7 +11,7 @@
  * the ones after it.
  */
 
-import type { OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
+import { ApiRequestError, type OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { describe, expect, it } from 'vitest';
 
 import { buildOrgCommandEnding } from '../src/commands/claude/org/helpers.js';
@@ -29,7 +29,7 @@ import { recordingLogger } from './helpers/upload-logger.js';
  * recording every version it was ASKED about — which is the fact these tests
  * turn on, since the defect was versions never being asked about at all.
  */
-function clientRefusing(refused: Record<string, string>): {
+function clientRefusing(refused: Record<string, string | Error>): {
   client: OrgApiClient;
   attempted: string[];
 } {
@@ -37,7 +37,8 @@ function clientRefusing(refused: Record<string, string>): {
   const deleteSkillVersion = (_skillId: string, version: string): Promise<unknown> => {
     attempted.push(version);
     const reason = refused[version];
-    return reason === undefined ? Promise.resolve(undefined) : Promise.reject(new Error(reason));
+    if (reason === undefined) return Promise.resolve(undefined);
+    return Promise.reject(reason instanceof Error ? reason : new Error(reason));
   };
   return { client: { deleteSkillVersion } as unknown as OrgApiClient, attempted };
 }
@@ -55,7 +56,18 @@ describe('deleteEveryVersion', () => {
     // The loop CONTINUED: v3 was tried, which the old code never did.
     expect(attempted).toEqual(['v1', 'v2', 'v3']);
     expect(sweep.deleted).toEqual(['v1', 'v3']);
-    expect(sweep.failures).toEqual([{ version: 'v2', reason: RATE_LIMITED }]);
+    expect(sweep.failures).toEqual([{ version: 'v2', reason: RATE_LIMITED, unconfirmed: false }]);
+  });
+
+  it('keeps a version whose delete may have happened apart from one still there', async () => {
+    const { client } = clientRefusing({ v2: new ApiRequestError('API error 500: boom', 500, undefined, 'unknown') });
+    const logger = recordingLogger();
+
+    const sweep = await deleteEveryVersion(client, 'skill_abc', ['v1', 'v2'], logger);
+
+    expect(sweep.failures).toEqual([{ version: 'v2', unconfirmed: true, reason: expect.stringContaining('`vat claude org skills versions list skill_abc`') }]);
+    expect(logger.lines.join('\n')).toContain('version v2 may or may not have been deleted');
+    expect(logger.lines.join('\n')).not.toContain('was not deleted');
   });
 
   it('records the version that WAS deleted when the very first one refuses', async () => {
@@ -92,8 +104,8 @@ describe('deleteEveryVersion', () => {
 describe('describeVersionSweepFailures', () => {
   it('names every version that failed and why, not just the first', () => {
     const said = describeVersionSweepFailures([
-      { version: 'v2', reason: RATE_LIMITED },
-      { version: 'v5', reason: 'API error 503: unavailable' },
+      { version: 'v2', reason: RATE_LIMITED, unconfirmed: false },
+      { version: 'v5', reason: 'API error 503: unavailable', unconfirmed: false },
     ]);
 
     expect(said).toContain('v2');
@@ -108,7 +120,8 @@ describe('reportHalfDeleted', () => {
     const ending = buildOrgCommandEnding(reportHalfDeleted({
       skillId: 'skill_abc',
       deletedVersions: ['v1', 'v3'],
-      failedVersions: ['v2'],
+      failures: [{ version: 'v2', reason: RATE_LIMITED, unconfirmed: false }],
+      skillUnconfirmed: false,
       reason: 'v2: API error 429: rate limited',
     }));
     const document = ending.document as Record<string, unknown>;
@@ -130,11 +143,28 @@ describe('reportHalfDeleted', () => {
     expect(String(document['note'])).toContain('still exists');
   });
 
+  it('never says a version, or the skill, is still there when its answer was lost', () => {
+    const { document, outcome } = buildOrgCommandEnding(reportHalfDeleted({
+      skillId: 'skill_abc',
+      deletedVersions: [],
+      failures: [{ version: 'v1', reason: 'cut', unconfirmed: true }],
+      skillUnconfirmed: false,
+      reason: 'cut',
+    }));
+    expect(document).toMatchObject({ failedVersions: [], unconfirmedVersions: ['v1'], unconfirmed: false });
+    expect(outcome).toStrictEqual({ kind: 'partial', failed: 2 });
+
+    const skill = buildOrgCommandEnding(reportHalfDeleted({ skillId: 'skill_abc', deletedVersions: ['v1'], failures: [], skillUnconfirmed: true, reason: 'cut' }));
+    expect(skill.document).toMatchObject({ unconfirmed: true, note: expect.stringContaining('not known') });
+    expect(String((skill.document as Record<string, unknown>)['note'])).not.toContain('The skill itself still exists');
+  });
+
   it('keeps the failure tag out of the published document', () => {
     const ending = buildOrgCommandEnding(reportHalfDeleted({
       skillId: 'skill_abc',
       deletedVersions: ['v1'],
-      failedVersions: [],
+      failures: [],
+      skillUnconfirmed: false,
       reason: 'API error 400: cannot delete',
     }));
 

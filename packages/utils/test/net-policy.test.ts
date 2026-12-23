@@ -17,6 +17,7 @@ import {
   type HopLimits,
   NetError,
   nextHop,
+  onlyHop,
   notSent,
   proxyRefused,
   proxyRouteOf,
@@ -68,6 +69,10 @@ describe('firstHop', () => {
 
   it.each([['hOsT', 'a Host'], ['eXpEcT', 'an Expect'], ['tRaIlEr', 'a Trailer']])('refuses %s, which does not go with a request made here', (name, named) => {
     expect(failureOf(() => firstHop(START, { [name]: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: `request to a.test:443 not sent: ${named} header cannot be set` });
+  });
+
+  it.each([['cOnTeNt-LeNgTh', 'a Content-Length'], ['tRaNsFeR-eNcOdInG', 'a Transfer-Encoding'], ['HOST', 'a Host']])('refuses %s with content, whose length only the content says', (name, named) => {
+    expect(failureOf(() => onlyHop(START, { [name]: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: `request to a.test:443 not sent: ${named} header cannot be set` });
   });
 });
 

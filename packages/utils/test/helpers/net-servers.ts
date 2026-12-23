@@ -13,7 +13,7 @@ import { networkInterfaces } from 'node:os';
 
 import { onTestFinished, vi } from 'vitest';
 
-import type { NetRequest } from '../../src/net.js';
+import type { NetReadRequest, NetRequest } from '../../src/net.js';
 import { selfSignedCert } from '../../src/testing/self-signed-cert.js';
 
 const LOOPBACK = '127.0.0.1';
@@ -265,8 +265,10 @@ export const over = (scheme: string, rest: string): string => `${scheme}://${res
 /** A time no test reaches: a wait this long ends by what the test does, or the test hangs. */
 export const NEVER_MS = 600_000;
 
+export type WriteRequest = Exclude<NetRequest, NetReadRequest>;
+
 /** A request that is read whole and never runs out of time. */
-export const READ: NetRequest = {
+export const READ: NetReadRequest = {
   method: 'GET',
   userAgent: 'vat-test',
   maxRedirects: 5,
@@ -276,4 +278,4 @@ export const READ: NetRequest = {
 };
 
 /** A link check's request. */
-export const CHECK: NetRequest = { ...READ, body: 'discard' };
+export const CHECK: NetReadRequest = { ...READ, body: 'discard' };

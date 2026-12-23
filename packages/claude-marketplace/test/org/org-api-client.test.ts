@@ -1,14 +1,13 @@
-import { EventEmitter } from 'node:events';
+import { inspect } from 'node:util';
 
-import { describe, expect, it, vi, afterEach } from 'vitest';
+import type * as Net from '@vibe-agent-toolkit/utils/net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { HttpRequester } from '../../src/org/org-api-client.js';
 import {
+  type ApiOutcome,
   ApiRequestError,
   ApiTransportError,
-  CONNECT_TIMEOUT_MS,
   OrgApiClient,
-  REQUEST_INACTIVITY_TIMEOUT_MS,
   attemptMayHaveActed,
   buildMultipartFormData,
   createOrgApiClientFromEnv,
@@ -19,6 +18,18 @@ import {
   parseRetryAfterMs,
   skillVersionsPath,
 } from '../../src/org/org-api-client.js';
+
+const seam = vi.hoisted(() => ({ fetch: vi.fn<typeof Net.fetch>(), slept: [] as number[] }));
+
+vi.mock('@vibe-agent-toolkit/utils/net', async (original) => ({ ...(await original<typeof Net>()), fetch: seam.fetch }));
+vi.mock('node:timers/promises', () => {
+  const setTimeout = async (ms: number): Promise<void> => {
+    seam.slept.push(ms);
+  };
+  return { default: { setTimeout }, setTimeout };
+});
+
+const { NetError } = await import('@vibe-agent-toolkit/utils/net');
 
 const ADMIN_KEY = 'sk-ant-admin-test';
 const API_KEY = 'sk-ant-api-test';
@@ -32,298 +43,47 @@ const NOT_FOUND_MESSAGE = 'API error 404: not found';
 /** What a rethrown 404 reads as, whatever body the fixture gave it. */
 const NOT_FOUND_PREFIX = 'API error 404';
 
-// ── Transport test double ──────────────────────────────────────────────
-// `https.request` is injected, so the response/timeout/retry handling is exercised
-// with no network at all. A 'stall' exchange never answers, which is how the
-// inactivity timeout is driven.
+// The requests are scripted here; what a real server is sent and answers is in
+// `../integration/org-api-client.integration.test.ts`.
 
-/**
- * One scripted outcome.
- *
- * The `reset*` forms exist because a transport failure is not one thing, and the
- * client has to tell them apart: bytes may or may not have left the socket, a
- * socket may not exist yet, and the failure may arrive on the REQUEST or on the
- * RESPONSE stream.
- */
-type Exchange =
-  | 'stall'
-  /** A socket is assigned and reaches whatever readiness event is configured, then silence. */
-  | 'connected-stall'
-  /** The connection drops after the body was written — the live `socket hang up`. */
-  | 'reset'
-  /** It drops WITH a socket in hand, before a byte of THIS request was flushed. */
-  | 'reset-before-write'
-  /** It fails before a socket exists at all — DNS, or a refused connection. */
-  | 'reset-before-socket'
-  /** It drops after the headers arrived, which emits on the RESPONSE stream. */
-  | 'reset-after-headers'
-  | ResponseExchange;
+/** One scripted outcome: an answer, or the failure the network module would report. */
+type Exchange = Net.NetError | { readonly statusCode: number; readonly headers?: Record<string, string>; readonly body?: string | null };
 
-interface ResponseExchange {
-  statusCode?: number;
-  headers?: Record<string, string>;
-  body?: string;
-}
+const failed = (code: Net.NetErrorCode, contentSent: number | null, status: number | null = null): Net.NetError =>
+  new NetError(code, 'socket hang up', { contentSent, status });
+/** The connection dropped once the request was on its way. */
+const RESET = failed('NET_FAILED', 0);
+/** It was never made. */
+const REFUSED = failed('NET_FAILED', null);
+/** It dropped after a success was announced. */
+const CUT_SHORT = failed('NET_FAILED', 0, 200);
 
-/**
- * Bytes the fake charges a request for its HEADERS.
- *
- * Non-zero on purpose. The old fake assigned a fresh socket per request reporting
- * exactly `body.length`, so the byte assertion compared the fixture to itself and
- * could not see that the client was reading a per-SOCKET counter. A real request
- * always writes a header block, so `bytesSent` is never the body length.
- */
-const FAKE_HEADER_BYTES = 140;
+type Call = { readonly url: string; readonly request: Net.NetRequest };
 
-/**
- * A socket whose `bytesWritten` is CUMULATIVE, as Node's is — the property the
- * fake previously could not express, and the whole reason the defect was
- * invisible. An `EventEmitter` so `'connect'` / `'secureConnect'` are real events
- * the client can wait on.
- */
-type FakeSocket = EventEmitter & { bytesWritten: number; connecting: boolean };
-
-/** Which readiness event the fake socket fires; `'none'` is a handshake that never completes. */
-type ReadyEvent = 'connect' | 'secureConnect' | 'none';
-
-interface SocketOptions {
-  /**
-   * One socket shared by every request, as `https.globalAgent` does on Node >= 19
-   * (`keepAlive: true` by default). The counter then accumulates across requests.
-   */
-  keepAlive?: boolean;
-  /** What the socket's counter already stood at before the first request. */
-  startBytes?: number;
-  /** A TLS socket carries `encrypted` and signals readiness with `'secureConnect'`. */
-  tls?: boolean;
-  readyEvent?: ReadyEvent;
-}
-
-function createFakeSocket(startBytes: number, tls: boolean): FakeSocket {
-  const socket = Object.assign(new EventEmitter(), { bytesWritten: startBytes, connecting: true });
-  if (tls) Object.assign(socket, { encrypted: true });
-  return socket;
-}
-
-interface CapturedCall {
-  options: {
-    method?: string;
-    hostname?: string;
-    port?: string;
-    protocol?: string;
-    path?: string;
-    headers?: Record<string, string>;
-  };
-  body: Buffer;
-  timeoutMs: number | undefined;
-  destroyedWith: Error | undefined;
-  fireTimeout: () => void;
-  /** What THIS request alone put on the wire: headers plus body. */
-  bytesThisRequestWrote: number | undefined;
-  /** The socket's CUMULATIVE counter once this request was done writing to it. */
-  socketBytesWrittenAtEnd: number | undefined;
-  /** Run the connect deadline's callback, as an unanswered DNS query would. */
-  fireConnectDeadline: () => void;
-  connectDeadlineCleared: boolean;
-  connectDeadlineUnrefed: boolean;
-}
-
-/** Marks the fake handle the connect deadline was given, so clears are attributable. */
-const CONNECT_DEADLINE_HANDLE = Symbol('connect-deadline');
-
-/** The one exchange that fails on the RESPONSE stream rather than the request. */
-const RESET_AFTER_HEADERS = 'reset-after-headers';
-
-/** A socket is assigned and reaches its readiness event, then nothing more happens. */
-const CONNECTED_STALL = 'connected-stall';
-
-/** A socket is assigned, then the connection drops before this request writes a byte. */
-const RESET_BEFORE_WRITE = 'reset-before-write';
-
-/**
- * Start a request and let the fake get as far as assigning its socket.
- *
- * A `connected-stall` request never settles, so it is raced against an immediate
- * rather than awaited — awaiting it would hang, and a bare floating promise is a
- * lint error and an unhandled rejection waiting to happen.
- */
-async function settleSocketAssignment(pending: Promise<unknown>): Promise<void> {
-  await Promise.race([
-    pending.catch(() => undefined),
-    new Promise((done) => setImmediate(done)),
-  ]);
-}
-
-/**
- * Intercept ONLY the connect deadline's timer, so a test can fire it without
- * waiting 30 real seconds and can observe that a successful request cleared it.
- *
- * Keyed on the delay, which is the one property that identifies it here — the
- * inactivity budget goes through `req.setTimeout`, which the fake request object
- * captures separately, and `node:timers/promises` `sleep` is a different binding
- * this does not touch.
- */
-function interceptConnectDeadline(currentCall: () => CapturedCall | undefined): void {
-  const realSetTimeout = globalThis.setTimeout;
-  const realClearTimeout = globalThis.clearTimeout;
-
-  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
-    fn: () => void, ms?: number, ...rest: unknown[]
-  ) => {
-    if (ms !== CONNECT_TIMEOUT_MS) {
-      return realSetTimeout<unknown[]>(fn, ms, ...rest);
-    }
-    const call = currentCall();
-    const handle = {
-      [CONNECT_DEADLINE_HANDLE]: true,
-      unref: (): unknown => {
-        if (call) call.connectDeadlineUnrefed = true;
-        return handle;
-      },
-    };
-    if (call) call.fireConnectDeadline = fn;
-    return handle;
-  }) as unknown as typeof setTimeout);
-
-  vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: unknown) => {
-    if (handle !== null && typeof handle === 'object' && CONNECT_DEADLINE_HANDLE in handle) {
-      const call = currentCall();
-      if (call) call.connectDeadlineCleared = true;
-      return;
-    }
-    (realClearTimeout as (h: unknown) => void)(handle);
-  }) as unknown as typeof clearTimeout);
-}
-
-/**
- * Hand the request its socket the way Node does: emitted on the REQUEST, before a
- * byte is written, and only then signalling readiness. The order is load-bearing —
- * the client takes its byte baseline in the `'socket'` handler, so a fake that
- * wrote first would make every delta zero and pass vacuously.
- */
-function assignFakeSocket(
-  req: EventEmitter & Record<string, unknown>,
-  socket: FakeSocket,
-  readyEvent: ReadyEvent,
-): void {
-  req['socket'] = socket;
-  req.emit('socket', socket);
-  if (socket.connecting && readyEvent !== 'none') {
-    socket.connecting = false;
-    socket.emit(readyEvent);
-  }
-}
-
-/** Charge the socket for this request's headers plus body, cumulatively. */
-function chargeSocket(call: CapturedCall, socket: FakeSocket, wroteBody: boolean): void {
-  const written = wroteBody ? FAKE_HEADER_BYTES + call.body.length : 0;
-  socket.bytesWritten += written;
-  call.bytesThisRequestWrote = written;
-  call.socketBytesWrittenAtEnd = socket.bytesWritten;
-}
-
-function emitScriptedResponse(
-  callback: (res: unknown) => void,
-  exchange: ResponseExchange | typeof RESET_AFTER_HEADERS,
-): void {
-  if (exchange === RESET_AFTER_HEADERS) {
-    const aborted = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
-    callback(aborted);
-    aborted.emit('error', new Error('aborted'));
-    return;
-  }
-  const res = Object.assign(new EventEmitter(), {
-    statusCode: exchange.statusCode ?? 200,
-    headers: exchange.headers ?? {},
-  });
-  callback(res);
-  res.emit('data', Buffer.from(exchange.body ?? ''));
-  res.emit('end');
-}
-
-function createFakeTransport(
-  script: Exchange[],
-  socketOptions: SocketOptions = {},
-): { calls: CapturedCall[]; requester: HttpRequester } {
-  const calls: CapturedCall[] = [];
+function clientWith(script: readonly Exchange[]): { readonly calls: Call[]; readonly client: OrgApiClient } {
+  const calls: Call[] = [];
   const pending = [...script];
-  const tls = socketOptions.tls ?? true;
-  const readyEvent = socketOptions.readyEvent ?? 'secureConnect';
-  const startBytes = socketOptions.startBytes ?? 0;
-  // One socket for every request, or a fresh one each time — the difference the
-  // per-request delta has to survive.
-  const shared = socketOptions.keepAlive === true ? createFakeSocket(startBytes, tls) : undefined;
-  interceptConnectDeadline(() => calls.at(-1));
-
-  const requester = (options: unknown, callback: (res: unknown) => void): unknown => {
-    const chunks: Buffer[] = [];
-    const req: EventEmitter & Record<string, unknown> = Object.assign(new EventEmitter(), {} as Record<string, unknown>);
-    const call: CapturedCall = {
-      options: options as CapturedCall['options'],
-      body: Buffer.alloc(0),
-      timeoutMs: undefined,
-      destroyedWith: undefined,
-      fireTimeout: () => undefined,
-      bytesThisRequestWrote: undefined,
-      socketBytesWrittenAtEnd: undefined,
-      fireConnectDeadline: () => undefined,
-      connectDeadlineCleared: false,
-      connectDeadlineUnrefed: false,
-    };
-
-    const runExchange = (exchange: Exchange): void => {
-      if (exchange === 'reset-before-socket') {
-        req.emit('error', new Error('getaddrinfo ENOTFOUND api.anthropic.com'));
-        return;
-      }
-      // 'stall' is a DNS blackhole: the request never gets a socket at all.
-      if (exchange === 'stall') return;
-      const socket = shared ?? createFakeSocket(startBytes, tls);
-      assignFakeSocket(req, socket, readyEvent);
-      if (exchange === CONNECTED_STALL) return;
-      chargeSocket(call, socket, exchange !== RESET_BEFORE_WRITE);
-      if (exchange === 'reset' || exchange === RESET_BEFORE_WRITE) {
-        req.emit('error', new Error('socket hang up'));
-        return;
-      }
-      emitScriptedResponse(callback, exchange);
-    };
-
-    req['setTimeout'] = (ms: number, onTimeout: () => void): unknown => {
-      call.timeoutMs = ms;
-      call.fireTimeout = onTimeout;
-      return req;
-    };
-    req['write'] = (chunk: Buffer): boolean => {
-      chunks.push(chunk);
-      return true;
-    };
-    req['destroy'] = (error?: Error): unknown => {
-      call.destroyedWith = error;
-      if (error) req.emit('error', error);
-      return req;
-    };
-    req['end'] = (): unknown => {
-      call.body = Buffer.concat(chunks);
-      const exchange = pending.shift();
-      if (exchange !== undefined) setImmediate(() => { runExchange(exchange); });
-      return req;
-    };
-
-    calls.push(call);
-    return req;
-  };
-
-  return { calls, requester: requester as unknown as HttpRequester };
+  seam.fetch.mockImplementation(async (_purpose, url, request) => {
+    calls.push({ url, request });
+    const next = pending.shift();
+    if (next === undefined) throw new Error('one request more than was scripted');
+    if (next instanceof NetError) throw next;
+    const { statusCode, headers = {}, body = '' } = next;
+    return { status: statusCode, headers, forwarded: false, body: body === null ? null : new Uint8Array(Buffer.from(body)) };
+  });
+  return { calls, client: new OrgApiClient({ adminApiKey: ADMIN_KEY, apiKey: API_KEY }) };
 }
 
-function clientWith(
-  script: Exchange[],
-  socketOptions: SocketOptions = {},
-): { calls: CapturedCall[]; client: OrgApiClient } {
-  const { calls, requester } = createFakeTransport(script, socketOptions);
-  return { calls, client: new OrgApiClient({ apiKey: API_KEY, httpRequest: requester }) };
-}
+const failureOf = async (work: Promise<unknown>): Promise<ApiRequestError | ApiTransportError> =>
+  await work.then(
+    () => expect.fail('it resolved'),
+    (error: unknown) => error as ApiRequestError,
+  );
+const NOTHING = buildMultipartFormData({}, []);
+
+beforeEach(() => {
+  seam.slept.length = 0;
+});
 
 describe('OrgApiClient', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -624,8 +384,7 @@ describe('interpretApiResponse', () => {
 
   /**
    * Success is 2xx and ONLY 2xx. Refusing merely `>= 400` let a 1xx or 3xx through
-   * as `{ ok: true, value: undefined }`, and Node's HTTP client does not follow
-   * redirects, so a 3xx arrives here verbatim: a TLS-terminating proxy answering
+   * as `{ ok: true, value: undefined }`, and a redirect is not followed, so a 3xx arrives here verbatim: a TLS-terminating proxy answering
    * `DELETE /v1/skills/{id}` with `302 Found` and an empty body resolved
    * `undefined`, which the delete reporter reads as "no error type, therefore
    * deleted" — `status: success`, exit 0, skill still there.
@@ -634,7 +393,7 @@ describe('interpretApiResponse', () => {
     it('refuses a 302 with an empty body, which is what a proxy answers a DELETE with', () => {
       const outcome = interpretApiResponse<unknown>(302, '');
       expect(outcome.ok).toBe(false);
-      expect(outcome.ok ? '' : outcome.message).toBe('API error 302: (empty body)');
+      expect(outcome.ok ? '' : outcome.message).toBe('API error 302: a redirect, and a request that carries an API key follows none');
     });
 
     it('refuses a 304, naming the status rather than resolving undefined', () => {
@@ -687,47 +446,56 @@ describe('request status handling, end to end through the transport', () => {
   });
 });
 
-/**
- * The URL's port and protocol have to reach the transport. They are not reachable
- * today — the base URL is a constant on 443 — but dropping them arms the trap for
- * the first base-URL override, which would then be sent somewhere else in silence.
- */
-describe('request options carry the whole URL, not just its host and path', () => {
-  it('passes the protocol through, and leaves an absent port undefined rather than empty', async () => {
-    const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }]);
-    await client.getSkills(SKILLS_PATH);
+describe('a request', () => {
+  it('to read is a GET that follows no redirect, with the key of its surface', async () => {
+    const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }, { statusCode: 200, body: '{}' }]);
+    await client.getSkills(SKILLS_PATH, { limit: '5' });
+    await client.get('/v1/organizations/users?a=1', { b: 2 });
+    expect(calls.map(({ url, request }) => [url, request.method, request.headers?.['x-api-key']])).toEqual([
+      ['https://api.anthropic.com/v1/skills?limit=5', 'GET', API_KEY],
+      ['https://api.anthropic.com/v1/organizations/users?a=1&b=2', 'GET', ADMIN_KEY],
+    ]);
+    expect(calls.map(({ request }) => 'maxRedirects' in request && request.maxRedirects)).toEqual([0, 0]);
+  });
 
-    expect(calls[0]?.options.protocol).toBe('https:');
-    expect(calls[0]?.options.hostname).toBe('api.anthropic.com');
-    // `new URL(...).port` is '' for a default port, and '' is not a port.
-    expect(calls[0]?.options.port).toBeUndefined();
+  it.each(['@elsewhere.invalid/v1', '.elsewhere.invalid/v1', ':8443/v1', ':pw@elsewhere.invalid/'])('whose path is %j is not made, so its key goes nowhere', async (path) => {
+    const { calls, client } = clientWith([]);
+    const failure = await failureOf(client.get(path));
+    expect(failure).toMatchObject({ code: 'ORG_API_REQUEST_REFUSED' });
+    expect(failure.message).not.toContain('elsewhere');
+    expect(calls).toEqual([]);
+  });
+
+  it.each(['', '.', '..'])('for an id %j, which would name something else, is not made', async (id) => {
+    const { calls, client } = clientWith([]);
+    for (const ask of [() => client.deleteSkill(id), () => client.deleteSkillVersion('skill_1', id), () => client.uploadSkillVersion(id, NOTHING)]) {
+      expect(await failureOf(ask())).toMatchObject({ code: 'ORG_API_REQUEST_REFUSED' });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('that gets no answer names its method and path, and neither its query nor a header', async () => {
+    const { client } = clientWith([failed('NET_TIMEOUT', 0)]);
+    const { message } = await failureOf(client.getSkills('/v1/skills/skill_abc', { page: 'cursor' }));
+    expect(message).toBe('GET https://api.anthropic.com/v1/skills/skill_abc: socket hang up');
   });
 });
 
-// ── D2: a stalled connection must not hang forever ─────────────────────
-
-describe('inactivity timeout', () => {
-  it('arms a socket-inactivity timeout on every request', async () => {
-    const { calls, client } = clientWith(['stall']);
-    const pending = client.getSkills(SKILLS_PATH).catch((error: unknown) => error);
-    const call = calls[0];
-    expect(call?.timeoutMs).toBe(REQUEST_INACTIVITY_TIMEOUT_MS);
-
-    call?.fireTimeout();
-    expect(String(await pending)).toContain('timed out');
-    expect(call?.destroyedWith).toBeInstanceOf(Error);
+/** An echo of the request, by a server or by something in front of it, must not put the key where it is shown. */
+describe('the key', () => {
+  it.each([
+    ['an error message', { statusCode: 400, body: `{"error":{"message":"bad key ${API_KEY}"}}` }],
+    ['an error page', { statusCode: 502, body: `<pre>x-api-key: ${API_KEY}</pre>` }],
+    ['a page that is not JSON', { statusCode: 200, body: `x-api-key: ${API_KEY}` }],
+    ['a header', { statusCode: 429, headers: { 'retry-after': API_KEY } }],
+  ])('sent back in %s is not in the error', async (_where, exchange) => {
+    const { client } = clientWith([exchange]);
+    expect(inspect(await failureOf(client.uploadSkill(NOTHING)), { depth: Infinity, showHidden: true })).not.toContain(API_KEY);
   });
 
-  it('names the method and path that stalled, and carries no header value', async () => {
-    const { calls, client } = clientWith(['stall']);
-    const pending = client.deleteSkill('skill_abc').catch((error: unknown) => error);
-    calls[0]?.fireTimeout();
-    const message = String(await pending);
-
-    expect(message).toContain('DELETE');
-    expect(message).toContain('/v1/skills/skill_abc');
-    expect(message).toContain(String(REQUEST_INACTIVITY_TIMEOUT_MS));
-    expect(message).not.toContain(API_KEY);
+  it('sent back in a success is not in the result', async () => {
+    const { client } = clientWith([{ statusCode: 200, body: `{"id":"x","echo":"${API_KEY}"}` }]);
+    expect(await client.getSkills(SKILLS_PATH)).toEqual({ id: 'x', echo: '(the API key)' });
   });
 });
 
@@ -818,108 +586,98 @@ describe('retry, end to end through the transport', () => {
 // ── A failure that never earned a status ───────────────────────────────
 
 /**
- * The two rejection shapes are not interchangeable, and the CLI's error text
- * depends on telling them apart: a completed exchange is an `ApiRequestError`
- * carrying a status, and a transport failure is an `ApiTransportError` carrying
- * the bytes that left the socket. The CLI used to infer the second from "not the
- * first", which made a missing API key print "the connection closed … VAT sent
- * 6.8 KiB".
+ * What a failure says about a write is what the caller tells the operator, so each says as much as is
+ * known of all its attempts and no more.
  */
-describe('a transport failure carries what actually left the socket', () => {
-  /**
-   * A GET is idempotent, so a dropped connection IS replayed — the whole
-   * attempt budget has to be scripted or the client is left waiting on an
-   * exchange the fake never answers. Scripting one and letting the retry stall
-   * is how this suite hung the first time it was written.
-   */
-  const everyAttempt = (exchange: Exchange): Exchange[] => [exchange, exchange, exchange];
+describe('a write that fails says what is known', () => {
+  const POST = (client: OrgApiClient): Promise<unknown> => client.uploadSkill(NOTHING);
+  const DELETE = (client: OrgApiClient): Promise<unknown> => client.deleteSkill('skill_1');
+  const GATEWAY: Exchange = { statusCode: 504, body: '' };
+  const DECLINED: Exchange = { statusCode: 503, body: '{}' };
 
-  it('rejects with an ApiTransportError naming the bytes written', async () => {
-    const multipart = buildMultipartFormData({ display_title: 'x' }, []);
-    const { client } = clientWith(['reset']); // a POST is never replayed
-    const failure = await client.uploadSkill(multipart).catch((error: unknown) => error);
+  const NOT_SENT = 'Nothing was sent: the API did not get this request, so nothing changed.';
+  const UNKNOWN = 'Whether the API carried it out is not known: it may have been applied.';
+  const SAID: Readonly<Record<ApiOutcome, string | null>> = {
+    'not-sent': NOT_SENT,
+    unknown: UNKNOWN,
+    accepted: 'but its answer could not be read: it was applied, and what came of it is not confirmed.',
+    refused: null,
+  };
 
-    expect(failure).toBeInstanceOf(ApiTransportError);
-    // Headers plus body — computed here, not read back off the fixture. A request
-    // always writes a header block, so the count is never the body length.
-    expect((failure as ApiTransportError).bytesSent).toBe(FAKE_HEADER_BYTES + multipart.body.length);
-    expect((failure as ApiTransportError).bytesSent).not.toBe(multipart.body.length);
-    expect((failure as ApiTransportError).deadlineExceeded).toBe(false);
+  it.each<[string, (client: OrgApiClient) => Promise<unknown>, readonly Exchange[], ApiOutcome]>([
+    ['a POST never connected', POST, [REFUSED], 'not-sent'],
+    ['a POST reset', POST, [failed('NET_FAILED', 10)], 'unknown'],
+    ['a POST that ran out of time', POST, [failed('NET_TIMEOUT', 10)], 'unknown'],
+    ['a POST answered 201, then cut', POST, [failed('NET_FAILED', 10, 201)], 'accepted'],
+    ['a POST answered 200 with too much', POST, [failed('NET_TOO_LARGE', 10, 200)], 'accepted'],
+    ['a POST answered 200 with no JSON', POST, [{ statusCode: 200, body: 'ok' }], 'accepted'],
+    ['a POST answered 200, compressed', POST, [failed('NET_ENCODED', 10, 200)], 'accepted'],
+    ['a POST answered 101', POST, [failed('NET_FAILED', 10, 101)], 'unknown'],
+    ['a POST answered 500', POST, [{ statusCode: 500, body: '{}' }], 'unknown'],
+    ['a POST answered 500, then cut', POST, [failed('NET_FAILED', 10, 500)], 'unknown'],
+    ['a POST answered 502', POST, [{ statusCode: 502, body: null }], 'unknown'],
+    ['a POST answered 303', POST, [{ statusCode: 303 }], 'unknown'],
+    ['a POST answered 307', POST, [{ statusCode: 307 }], 'refused'],
+    ['a POST answered 400', POST, [{ statusCode: 400, body: '{}' }], 'refused'],
+    ['a POST answered 413, then cut', POST, [failed('NET_FAILED', 10, 413)], 'refused'],
+    ['a POST answered 503', POST, [DECLINED], 'refused'],
+    ['a DELETE never connected', DELETE, [REFUSED, REFUSED, REFUSED], 'not-sent'],
+    ['a DELETE reset, then never connected', DELETE, [RESET, REFUSED, REFUSED], 'unknown'],
+    ['a DELETE answered 504, then turned away', DELETE, [GATEWAY, DECLINED, DECLINED], 'unknown'],
+    ['a DELETE never connected, then turned away', DELETE, [REFUSED, DECLINED, DECLINED], 'refused'],
+    ['a DELETE cut short after 200 each time', DELETE, [CUT_SHORT, CUT_SHORT, CUT_SHORT], 'accepted'],
+  ])('%s', async (_what, write, script, outcome) => {
+    const { calls, client } = clientWith(script);
+    const failure = await failureOf(write(client));
+    expect(failure.outcome).toBe(outcome);
+    for (const [of, text] of Object.entries(SAID)) if (text !== null) expect(failure.message.includes(text), of).toBe(of === outcome);
+    expect(calls).toHaveLength(script.length);
   });
 
-  it('reports zero bytes when no socket was ever assigned', async () => {
-    const { client } = clientWith(everyAttempt('reset-before-socket'));
-    const failure = await client.getSkills(SKILLS_PATH).catch((error: unknown) => error);
-
-    expect((failure as ApiTransportError).bytesSent).toBe(0);
+  it('and a read, which changes nothing, says none of it', async () => {
+    const { client } = clientWith([RESET, RESET, RESET]);
+    expect((await failureOf(client.getSkills(SKILLS_PATH))).message).toBe('GET https://api.anthropic.com/v1/skills: socket hang up');
   });
 
-  /**
-   * 🚨 `socket.bytesWritten` is a per-SOCKET cumulative counter, and this client
-   * passes no `agent`, so it gets `https.globalAgent` — `keepAlive: true` on Node
-   * >= 19. Sequential requests therefore share one socket and the raw counter is
-   * the running total: measured locally as 140, 280, 420, 560 across four
-   * header-only GETs. Reading it raw made every count after the first a sum of
-   * other requests' traffic.
-   */
-  describe('the byte count belongs to the REQUEST, not to the socket it borrowed', () => {
-    const REUSED = { keepAlive: true } as const;
-
-    it('reports only this attempt, on a socket three attempts have written to', async () => {
-      const { calls, client } = clientWith(everyAttempt('reset'), REUSED);
-      const failure = await client.getSkills(SKILLS_PATH).catch((error: unknown) => error);
-
-      // The fake really is expressing a reused socket: one connection, three
-      // requests, a counter that accumulated to their sum.
-      expect(calls).toHaveLength(3);
-      expect(calls[2]?.socketBytesWrittenAtEnd).toBe(3 * FAKE_HEADER_BYTES);
-      // …and the client reports one request's worth, not the socket's total.
-      expect((failure as ApiTransportError).bytesSent).toBe(FAKE_HEADER_BYTES);
-    });
-
-    /**
-     * The `bytesSent === 0` branch is what tells an operator that NOTHING was
-     * created. Read raw, it was unreachable after the first request on a
-     * keep-alive socket: a reset before a byte of the 4th DELETE was flushed
-     * reported the previous three requests' bytes as this one's.
-     */
-    it('reports zero when a reset beat the first byte out, on an already-written socket', async () => {
-      const { calls, client } = clientWith(everyAttempt(RESET_BEFORE_WRITE), {
-        keepAlive: true,
-        startBytes: 3 * FAKE_HEADER_BYTES,
-      });
-      const failure = await client.deleteSkill('skill_1').catch((error: unknown) => error);
-
-      expect(calls[0]?.socketBytesWrittenAtEnd).toBe(3 * FAKE_HEADER_BYTES);
-      expect((failure as ApiTransportError).bytesSent).toBe(0);
-    });
+  it.each([413, 500])('and keeps the status %i of an answer cut short, for a caller to branch on', async (status) => {
+    const { client } = clientWith([failed('NET_FAILED', 10, status)]);
+    const failure = await failureOf(POST(client));
+    expect(failure).toBeInstanceOf(ApiRequestError);
+    expect(failure).toMatchObject({ statusCode: status, message: expect.stringContaining(`API error ${status}`) });
   });
 
-  /**
-   * A reset AFTER the headers arrived emits on the RESPONSE stream. With no
-   * listener there Node turns it into an unhandled 'error' event — a throw out of
-   * an emit, not a rejected promise — so the command died with a raw stack.
-   */
-  it('rejects rather than throwing when the response stream errors', async () => {
-    const { client } = clientWith(everyAttempt(RESET_AFTER_HEADERS));
-
-    await expect(client.getSkills(SKILLS_PATH)).rejects.toBeInstanceOf(ApiTransportError);
+  it('with the facts it rests on', async () => {
+    const { client } = clientWith([failed('NET_TIMEOUT', 10)]);
+    expect(await failureOf(POST(client))).toMatchObject({ contentSent: 10, status: null, repeatable: false });
   });
 
-  it('replays a dropped DELETE, so `delete --all` does not stop half-deleted', async () => {
-    // The OTHER half of the half-delete class. Retrying only STATUSES left a
-    // dropped connection part-way through the loop aborting it exactly as a 429
-    // used to.
-    const { calls, client } = clientWith(['reset', { statusCode: 204, body: '' }]);
+  it('does not tell anyone to run a POST again that a gateway may have passed on', async () => {
+    const { client } = clientWith([GATEWAY]);
+    const { message } = await failureOf(POST(client));
+    expect(message).toContain('Not retried');
+    expect(message).not.toMatch(/re-?run/iu);
+  });
+});
 
+describe('a call that fails before the network', () => {
+  it('is passed on as it is', async () => {
+    const { client } = clientWith([]);
+    seam.fetch.mockRejectedValue(new RangeError('a fault of ours'));
+    await expect(client.deleteSkill('skill_1')).rejects.toThrow(RangeError);
+  });
+});
+
+describe('a dropped connection', () => {
+  it('replays a DELETE, so `delete --all` does not stop half-deleted', async () => {
+    const { calls, client } = clientWith([RESET, { statusCode: 204, body: '' }]);
     await expect(client.deleteSkillVersion('skill_1', 'v1')).resolves.toBeUndefined();
     expect(calls).toHaveLength(2);
+    expect(seam.slept).toEqual([500]);
   });
 
-  it('never replays a dropped POST, which may already have created the skill', async () => {
-    const { calls, client } = clientWith(['reset', { statusCode: 200, body: '{"id":"unreachable"}' }]);
-
-    await expect(client.uploadSkill(buildMultipartFormData({}, []))).rejects.toBeInstanceOf(ApiTransportError);
+  it.each([['on its way', RESET], ['never sent', REFUSED], ['answered', CUT_SHORT]])('never replays a POST that was %s', async (_when, dropped) => {
+    const { calls, client } = clientWith([dropped, { statusCode: 200, body: '{"id":"unreachable"}' }]);
+    await expect(client.uploadSkill(NOTHING)).rejects.toBeInstanceOf(ApiTransportError);
     expect(calls).toHaveLength(1);
   });
 });
@@ -937,9 +695,8 @@ describe('a transport failure carries what actually left the socket', () => {
  * from `deletedVersions` the one version it had definitely destroyed. The
  * operator saw a failure, an incomplete record, and a half-deleted skill.
  *
- * The distinguishing fact is the ATTEMPT NUMBER, and only this client holds it:
- * a 404 on the FIRST attempt is a resource that was never there, and a 404 on a
- * REPLAY is the answer to a request this client already made.
+ * The distinguishing fact is whether an EARLIER ATTEMPT may have been carried out,
+ * and only this client holds it.
  */
 describe('a DELETE replayed after a lost response', () => {
   const GONE = { statusCode: 404, body: '{"error":{"message":"skill version not found"}}' };
@@ -948,10 +705,17 @@ describe('a DELETE replayed after a lost response', () => {
   it('reads the 404 as the delete it already performed, not as a failure', async () => {
     // The first attempt reaches the origin and the connection drops before the
     // answer gets back — the shape that makes the replay necessary at all.
-    const { calls, client } = clientWith(['reset', GONE]);
+    const { calls, client } = clientWith([RESET, GONE]);
 
     await expect(client.deleteSkillVersion('skill_1', 'v1')).resolves.toBeUndefined();
     // It really did replay: the 404 came from the SECOND exchange.
+    expect(calls).toHaveLength(2);
+  });
+
+  it('refuses a 404 after a connection that was never made, because nothing was sent on it', async () => {
+    const { calls, client } = clientWith([REFUSED, GONE]);
+
+    expect(await failureOf(client.deleteSkillVersion('skill_1', 'v1'))).toMatchObject({ statusCode: 404, outcome: 'refused' });
     expect(calls).toHaveLength(2);
   });
 
@@ -1056,7 +820,7 @@ describe('a DELETE replayed after a lost response', () => {
    */
   it('reads a 404 as its own delete when a transport loss preceded a 429', async () => {
     const { calls, client } = clientWith([
-      'reset',
+      RESET,
       { statusCode: 429, headers: { 'retry-after': '0' }, body: RATE_LIMITED_BODY },
       GONE,
     ]);
@@ -1090,9 +854,12 @@ describe('a DELETE replayed after a lost response', () => {
 });
 
 describe('decideRetry', () => {
-  const reset = (): ApiTransportError => new ApiTransportError('socket hang up', 1024);
+  const reset = (): ApiTransportError =>
+    new ApiTransportError('socket hang up', { contentSent: 1024, status: null, repeatable: true, outcome: 'unknown' });
   const deadline = (): ApiTransportError =>
-    new ApiTransportError('timed out', 1024, { deadlineExceeded: true });
+    new ApiTransportError('timed out', { contentSent: 1024, status: null, repeatable: false, outcome: 'unknown' });
+  const neverSent = (): ApiTransportError =>
+    new ApiTransportError('refused', { contentSent: null, status: null, repeatable: true, outcome: 'not-sent' });
 
   it('replays a dropped connection on an idempotent method', () => {
     expect(decideRetry('DELETE', 0, reset(), false)).toEqual({ delayMs: expect.any(Number) });
@@ -1129,41 +896,30 @@ describe('decideRetry', () => {
    * and a replayed GET deleted nothing whatever preceded it.
    */
   it('resolves a 404 that answers a DELETE replayed after a possible act', () => {
-    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined);
+    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
     expect(decideRetry('DELETE', 1, gone, true)).toEqual({ alreadyGone: true });
   });
 
   it('rethrows a 404 on a DELETE replayed after an attempt that did not act', () => {
-    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined);
+    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
     expect(decideRetry('DELETE', 1, gone, false)).toEqual({ rethrow: expect.any(ApiRequestError) });
   });
 
   it('rethrows a 404 on the FIRST delete attempt', () => {
-    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined);
+    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
     expect(decideRetry('DELETE', 0, gone, false)).toEqual({ rethrow: expect.any(ApiRequestError) });
   });
 
   it('rethrows a 404 on a replayed GET, which changed nothing', () => {
-    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined);
+    const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
     expect(decideRetry('GET', 1, gone, true)).toEqual({ rethrow: expect.any(ApiRequestError) });
   });
 
-  /**
-   * The fact the loop carries: a lost response can have acted, and so can a
-   * status that only says the RESPONSE was lost — a gateway that timed out
-   * (504, RFC 9110 §15.6.5) or got garbage (502, §15.6.3) waiting on an origin
-   * that may already have done the work. A 429 or 503 is the server declining
-   * to handle the request, so those did not act.
-   */
-  it('says which failures may have reached the origin', () => {
-    expect(attemptMayHaveActed(reset())).toBe(true);
-    expect(attemptMayHaveActed(deadline())).toBe(true);
-    expect(attemptMayHaveActed(new ApiRequestError('API error 504', 504, undefined))).toBe(true);
-    expect(attemptMayHaveActed(new ApiRequestError('API error 502', 502, undefined))).toBe(true);
-    expect(attemptMayHaveActed(new ApiRequestError('API error 429', 429, '0'))).toBe(false);
-    expect(attemptMayHaveActed(new ApiRequestError('API error 503', 503, undefined))).toBe(false);
-    expect(attemptMayHaveActed(new ApiRequestError('API error 500', 500, undefined))).toBe(false);
-    expect(attemptMayHaveActed(new Error('no key'))).toBe(false);
+  /** The fact the loop carries. */
+  it('says which failures may have been carried out', () => {
+    const answered = (outcome: ApiOutcome): ApiRequestError => new ApiRequestError('API error', 500, undefined, outcome);
+    expect([reset(), deadline(), answered('unknown'), answered('accepted')].map((error) => attemptMayHaveActed(error))).toEqual([true, true, true, true]);
+    expect([neverSent(), answered('refused'), new Error('no key')].map((error) => attemptMayHaveActed(error))).toEqual([false, false, false]);
   });
 
   /**
@@ -1173,7 +929,7 @@ describe('decideRetry', () => {
    * a cause. Diagnosability only, but the asymmetry is the kind that gets copied.
    */
   it('keeps the original error as the cause when it rebuilds one to add a note', () => {
-    const original = new ApiRequestError('API error 429: rate', 429, '1');
+    const original = new ApiRequestError('API error 429: rate', 429, '1', 'refused');
     const decision = decideRetry('POST', 0, original, false) as { rethrow: ApiRequestError };
 
     expect(decision.rethrow).not.toBe(original);
@@ -1184,119 +940,28 @@ describe('decideRetry', () => {
   });
 });
 
-// ── Getting a socket at all ────────────────────────────────────────────
-
-/**
- * `req.setTimeout` arms on socket ASSIGNMENT, so until a socket exists there is
- * no inactivity to measure. A DNS blackhole — a resolver that accepts the query
- * and never answers — therefore hung the CLI indefinitely with no output, which
- * is precisely the symptom the inactivity timeout was added to prevent.
- */
-describe('connect deadline', () => {
-  it('destroys the request when no socket ever connects', async () => {
-    const { calls, client } = clientWith(['stall']);
-    const pending = client.getSkills(SKILLS_PATH).catch((error: unknown) => error);
-
-    calls[0]?.fireConnectDeadline();
-
-    const failure = await pending;
-    expect(String(failure)).toContain('Could not connect');
-    expect(String(failure)).toContain(String(CONNECT_TIMEOUT_MS));
-    // Nothing reached the wire, so the CLI must not speak of an unknown outcome.
-    expect((failure as ApiTransportError).bytesSent).toBe(0);
-    expect((failure as ApiTransportError).deadlineExceeded).toBe(true);
+describe('an upload', () => {
+  it('goes to the collection of the skill it was given, its id encoded', async () => {
+    const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }, { statusCode: 200, body: '{}' }]);
+    await client.uploadSkill(NOTHING);
+    await client.uploadSkillVersion('skill/../evil', NOTHING);
+    expect(calls.map(({ url, request }) => [request.method, url])).toEqual([
+      ['POST', 'https://api.anthropic.com/v1/skills'],
+      ['POST', 'https://api.anthropic.com/v1/skills/skill%2F..%2Fevil/versions'],
+    ]);
   });
 
-  it('is cleared once the socket connects, so a long upload is never cut off', async () => {
-    const { calls, client } = clientWith([{ statusCode: 200, body: '{"ok":true}' }]);
-
-    await client.getSkills(SKILLS_PATH);
-
-    expect(calls[0]?.connectDeadlineCleared).toBe(true);
-  });
-
-  it('never holds the process open on its own', async () => {
-    const { calls, client } = clientWith([{ statusCode: 200, body: '{"ok":true}' }]);
-    await client.getSkills(SKILLS_PATH);
-
-    expect(calls[0]?.connectDeadlineUnrefed).toBe(true);
-  });
-
-  /**
-   * The budget claims to cover "DNS plus TCP plus TLS". For `https` the socket is a
-   * `TLSSocket` whose `'connect'` fires when the TCP connection is up — BEFORE the
-   * handshake begins; `'secureConnect'` is the handshake-complete signal. Probed
-   * against a `net` server that accepts and never speaks TLS: `'connect'` fired at
-   * once, `'secureConnect'` never. Disarming on `'connect'` therefore retired the
-   * 30 s budget early and dropped the request into the 120 s inactivity budget —
-   * four times the documented wait, ending in a message about a connection that
-   * "moved no data", which misdescribes a handshake that never started.
-   */
-  describe('covers the TLS handshake, not just the TCP connect', () => {
-    it('stays armed when a TLS socket connects at TCP but never completes the handshake', async () => {
-      const { calls, client } = clientWith([CONNECTED_STALL], { tls: true, readyEvent: 'connect' });
-      const pending = client.getSkills(SKILLS_PATH).catch((error: unknown) => error);
-      // Let the fake assign the socket and fire its TCP 'connect'.
-      await settleSocketAssignment(pending);
-
-      expect(calls[0]?.connectDeadlineCleared).toBe(false);
-
-      // The budget is still the one that fires, and it says nothing was sent.
-      calls[0]?.fireConnectDeadline();
-      const failure = await pending;
-      expect(String(failure)).toContain('Could not connect');
-      expect((failure as ApiTransportError).bytesSent).toBe(0);
-    });
-
-    it('disarms on secureConnect, so a long upload over a live TLS session is never cut off', async () => {
-      const { calls, client } = clientWith([CONNECTED_STALL], { tls: true, readyEvent: 'secureConnect' });
-      await settleSocketAssignment(client.getSkills(SKILLS_PATH));
-
-      expect(calls[0]?.connectDeadlineCleared).toBe(true);
-    });
-
-    it('falls back to connect for a socket with no TLS layer', async () => {
-      const { calls, client } = clientWith([CONNECTED_STALL], { tls: false, readyEvent: 'connect' });
-      await settleSocketAssignment(client.getSkills(SKILLS_PATH));
-
-      expect(calls[0]?.connectDeadlineCleared).toBe(true);
-    });
-  });
-});
-
-// ── D7: the version-upload method and the content-type override ────────
-
-describe('uploadSkillVersion', () => {
-  it('POSTs to the versions collection of the skill it was given', async () => {
-    const { calls, client } = clientWith([{ statusCode: 200, body: '{"id":"skill_1"}' }]);
-    await client.uploadSkillVersion('skill_abc123', buildMultipartFormData({}, []));
-
-    expect(calls[0]?.options.method).toBe('POST');
-    expect(calls[0]?.options.path).toBe('/v1/skills/skill_abc123/versions');
-  });
-
-  it('percent-encodes the id on the wire, not only in the path builder', async () => {
-    const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }]);
-    await client.uploadSkillVersion('skill/../evil', buildMultipartFormData({}, []));
-    expect(calls[0]?.options.path).toBe('/v1/skills/skill%2F..%2Fevil/versions');
-  });
-
-  it('sends the multipart content-type, overriding the JSON default from buildSkillsHeaders', async () => {
+  it('is the bytes it was given, under their own content type', async () => {
     const multipart = buildMultipartFormData({ display_title: 'x' }, []);
     const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }]);
     await client.uploadSkillVersion('skill_abc123', multipart);
-
-    const headers = calls[0]?.options.headers ?? {};
-    expect(headers['content-type']).toBe(multipart.contentType);
-    expect(headers['content-type']).not.toBe('application/json');
-    expect(headers['content-length']).toBe(String(multipart.body.length));
-    expect(headers['anthropic-beta']).toBe('skills-2025-10-02');
-  });
-
-  it('sends the multipart body bytes', async () => {
-    const multipart = buildMultipartFormData({ display_title: 'sentinel-value' }, []);
-    const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }]);
-    await client.uploadSkillVersion('skill_abc123', multipart);
-    expect(calls[0]?.body.toString('utf-8')).toContain('sentinel-value');
+    const request = calls[0]?.request;
+    expect(request !== undefined && 'content' in request && request.content).toBe(multipart.body);
+    expect(request?.headers).toEqual({
+      'x-api-key': API_KEY,
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'skills-2025-10-02',
+      'content-type': multipart.contentType,
+    });
   });
 });

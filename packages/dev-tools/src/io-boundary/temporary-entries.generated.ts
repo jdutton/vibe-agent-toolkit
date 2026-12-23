@@ -7,10 +7,6 @@
 import { parseTemporary, type TemporaryEntries } from './entries.js';
 
 export const IO_BOUNDARY_TEMPORARY: TemporaryEntries = parseTemporary(`
-packages/claude-marketplace/src/org/org-api-client.ts
-  builtin node:https#*
-  process env:ANTHROPIC_ADMIN_API_KEY
-  process env:ANTHROPIC_API_KEY
 packages/cli/src/bin.ts
   process env
   process env:VAT_CONTEXT
@@ -52,7 +48,6 @@ packages/cli/src/commands/claude/marketplace/git-publish.ts
 packages/cli/src/commands/claude/marketplace/validate.ts
   builtin node:fs#readdirSync
 packages/cli/src/commands/claude/org/skills.ts
-  builtin node:fs#readFileSync
   builtin node:fs#readdirSync
   process cwd
 packages/cli/src/commands/claude/plugin/build.ts

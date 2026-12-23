@@ -272,7 +272,7 @@ The ONE module that reads or writes a ZIP or a tarball. `adm-zip` and `tar` are 
 
 ### Network — `@vibe-agent-toolkit/utils/net`
 
-The ONE way to make an HTTP request. `fetch(purpose, url, request)` follows redirects, honours the operator's proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and answers `{ status, headers, forwarded, body }` for any status. `forwarded` says a proxy (one a PAC file names included) answered any request of the call in the target's place, as one does for plain `http:`, so a refusal may be the proxy's own. Every bound is stated by the caller; there are no defaults.
+The ONE way to make an HTTP request. `fetch(purpose, url, request)` sends a `HEAD`, `GET`, `POST` or `DELETE`, follows the redirects of a read, honours the operator's proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and answers `{ status, headers, forwarded, body }` for any status. `forwarded` says a proxy (one a PAC file names included) answered any request of the call in the target's place, as one does for plain `http:`, so a refusal may be the proxy's own. Every bound is stated by the caller; there are no defaults.
 
 ```ts
 import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
@@ -296,9 +296,17 @@ What the request's fields mean:
 - With `body: 'discard'` the connection closes once the headers are in; `{ maxBytes, idleMs, totalMs }` reads the body under all three bounds. A body that is read is asked for unencoded, and nothing decodes one: an encoded body fails with `NET_ENCODED`, or, on a status outside 2xx, is left unread (`body` is `null`) so the status is kept
 - With `retry429: { times, withoutHeaderMs? }` a 429 is asked again after its `Retry-After` (seconds or a date), up to a minute; a server that asks for longer has given its answer
 
+A `POST` or `DELETE` carries `content` (its bytes, or `null` for none), takes no `maxRedirects` or `retry429`, and differs from a read:
+
+- It is sent once. A redirect, a 401 or a 429 is the answer, and nothing repeats it after a lost connection
+- `responseTimeoutMs` runs from the last piece of `content` the connection took, so a long upload that keeps moving is not cut off
+- Its length is that of `content`: a `Content-Length` or `Transfer-Encoding` among `headers` is refused
+- A status outside 2xx that arrives before all of `content` was sent ends the sending, and is the answer
+- A login in the URL is not sent
+
 What comes back:
 
-- `NetError` - every failure, by `code`: `NET_ABORTED`, `NET_BAD_URL`, `NET_ENCODED`, `NET_FAILED`, `NET_PROXY`, `NET_REDIRECT`, `NET_TIMEOUT`, `NET_TLS`, `NET_TOO_LARGE`. `NET_PROXY` says nothing about the target, a refused tunnel included. The message names a system code, a host and a port, and never a URL, a header, a login or another library's error, which is not attached either
+- `NetError` - every failure, by `code`: `NET_ABORTED`, `NET_BAD_URL`, `NET_ENCODED`, `NET_FAILED`, `NET_PROXY`, `NET_REDIRECT`, `NET_TIMEOUT`, `NET_TLS`, `NET_TOO_LARGE`. `NET_PROXY` says nothing about the target, a refused tunnel included. The message names a system code, a host and a port, and never a URL, a header, a login or another library's error, which is not attached either. `contentSent` is `null` when nothing of the last request was sent, so the server cannot have acted on it, and otherwise the bytes of `content` handed over; `status` is the status that had arrived, or `null`
 - Counted per request in `io.net.requests`, by `io.net.requests.loopback` / `io.net.requests.remote` and `io.net.redirects`, with `io.net.bytes` for bodies read
 
 ### Test helpers — `@vibe-agent-toolkit/utils/testing`
@@ -311,7 +319,8 @@ What comes back:
 - `CANNOT_DENY_READS` / `PERMISSIONS_ENFORCED` - whether a `chmod 000` denies anything on this host (Windows and uid 0 read everything); route through `skip()` so the skip is visible
 - `tmpdirFoldsCase()` - whether the OS temp dir's filesystem folds letter case (probed once, not inferred from the platform); gate a case-alias fixture on it
 - `NODE_EXECUTABLE` / `gitExecutable()` / `resolveExecutable(name)` / `findExecutable(name)` (`undefined` instead of a throw, for a test that skips without the tool) / `executableCandidates(name, platform, pathext)` - absolute paths for the binaries a fixture spawns: the running node, and `git` found by walking `PATH` once for the first regular executable file (`PATHEXT` names on Windows) and cached. A fixture spawns these instead of a bare `'git'` or `'node'`, so no writable directory on `PATH` decides what runs.
-- `selfSignedCert()` - a key and certificate for a `node:https` server on 127.0.0.1, made in memory and trusted by nobody, so no private key is committed
+- `selfSignedCert(host?)` - a key and certificate for a `node:https` server on 127.0.0.1, and for the name `host` when one is given, made in memory and trusted by nobody, so no private key is committed
+- `impersonateHost(name, answer)` - a local server a client takes for `name` on port 443, behind a proxy that opens a tunnel to nothing else, so no request leaves the machine: set `HTTPS_PROXY` to its `proxy` and trust its `cert`. It keeps every request it `received`, and all the proxy was `asked`
 - `buildHostileTree(base)` / `hostileTreePerTest(prefix)` / `HOSTILE_NAMES` - the one hostile fixture every sink is tested against: a root with a member, a `..`-named member, a symlink pointing out, one pointing in, a dangling one, an alias link to the root, an unreadable directory, a 200-character name, plus a sibling `victim/secret.txt` outside the root; and the table of names (`../victim`, `..`, `.`, `''`, `/victim`, `C:\victim`, a NUL byte, …) a sink must refuse. Fields the host cannot build are `null`
 - `installFaultFs({ within, faults, rewrites })` / `injectedErrnoError()` - an in-process fs fault injector: patches `node:fs`, `fs.promises` and `FileHandle.prototype` (then `syncBuiltinESMExports`) so a named import, node-tar, adm-zip and write streams are all reached; fails the nth matching call under `within` with a chosen errno (`ENOSPC`, `EACCES`, ...) and can rewrite `stat` results (`ino: 0`, case aliasing). Install BEFORE opening a handle; `cpSync` and native recursive `rmSync` can be failed as a call but not per file inside. `await session.settled()` before `restore()`: a caller's promise can settle while fs work it started goes on (Node's `rm` rejects on its first failed child and leaves the siblings running), and that work would otherwise run under the next session
 - `INJECTED_ERRNOS` - every errno the injector can raise; each has a class in the fs-fault table (a unit test pins it).

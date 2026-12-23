@@ -59,6 +59,8 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/agent-skills/src/skill-source/sources/url-source.ts',
     'packages/resources/src/link-auth-content-fetch.ts',
   ],
-  serviceApi: [],
+  serviceApi: [
+    'packages/claude-marketplace/src/org/org-api-client.ts',
+  ],
   modelDownload: [],
 };

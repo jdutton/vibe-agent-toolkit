@@ -19,22 +19,23 @@
  * upload failed that still reported `status: success`.
  */
 
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 
 import { API_SKILL_MAX_UPLOAD_BYTES } from '@vibe-agent-toolkit/agent-skills';
 import { ApiRequestError, ApiTransportError, buildMultipartFormData } from '@vibe-agent-toolkit/claude-marketplace';
-import type { MultipartFile, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
+import type { ApiOutcome, MultipartFile, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { classifyFsFault, safePath } from '@vibe-agent-toolkit/utils';
 import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildOrgCommandEnding } from '../src/commands/claude/org/helpers.js';
 import type { SkillUploadFailure, SkillUploadResult } from '../src/commands/claude/org/skills.js';
 import {
   buildUploadBodyOrRefuse,
   collectSkillUploadFiles,
+  deleteSkillOrExplain,
   EXISTING_VERSIONS_REFUSAL,
-  explainAnsweredNothing,
+  explainUploadFailure,
   findSkillsDir,
   installFromLocal,
   listNodeModulePackages,
@@ -53,9 +54,24 @@ import {
   withRemedy,
 } from '../src/commands/claude/org/skills.js';
 import { exitCodeForExternal, type ExternalOutcome } from '../src/report-schemas.js';
+import { refusalCodeOf } from '../src/utils/command-refusal.js';
 
 import { recordingLogger } from './helpers/upload-logger.js';
 import { skillMdBytes, writeZipFixture } from './helpers/zip-fixtures.js';
+
+/** What another process does to the directory between the listing and the first read. */
+const beforeRead = vi.hoisted((): { swap: (() => void) | undefined } => ({ swap: undefined }));
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
+  const real = await importOriginal<{ readonly readRegularFile: (path: string) => Promise<Buffer> }>();
+  return {
+    ...real,
+    readRegularFile: async (path: string) => {
+      beforeRead.swap?.();
+      beforeRead.swap = undefined;
+      return await real.readRegularFile(path);
+    },
+  };
+});
 
 let tempDir: string;
 
@@ -1035,6 +1051,7 @@ describe('a display_title already taken', () => {
     'API error 400: Skill cannot reuse an existing display_title',
     400,
     undefined,
+    'refused',
   );
 
   it('points at versions add, and at how to find the id', async () => {
@@ -1059,7 +1076,7 @@ describe('a display_title already taken', () => {
 
   it('leaves an unrelated 400 exactly as the API worded it', async () => {
     const unrelated = new ApiRequestError(
-      'API error 400: invalid_request_error: files[] is required', 400, undefined,
+      'API error 400: invalid_request_error: files[] is required', 400, undefined, 'refused',
     );
     const failing = (): Promise<object> => installFromLocal(
       smallSkillDir('other-400'), undefined, clientRejectingWith(unrelated), recordingLogger(),
@@ -1071,7 +1088,7 @@ describe('a display_title already taken', () => {
 
   it('leaves a non-400 failure alone, even one that mentions the title', async () => {
     const notFour = new ApiRequestError(
-      'API error 500: display_title handler crashed', 500, undefined,
+      'API error 500: display_title handler crashed', 500, undefined, 'unknown',
     );
 
     await expect(installFromLocal(
@@ -1098,6 +1115,7 @@ describe('a skill that still has versions', () => {
     'API error 400: Cannot delete skill with existing versions. Delete all versions first.',
     400,
     undefined,
+    'refused',
   );
 
   /** What a `delete` run without `--all` carries. */
@@ -1113,6 +1131,10 @@ describe('a skill that still has versions', () => {
     expect(message).toContain('Cannot delete skill with existing versions');
   });
 
+  it('keeps what is known of the request, and the refusal as its cause', () => {
+    expect(withRemedy(vendor400, remedies)).toMatchObject({ statusCode: 400, outcome: 'refused', cause: vendor400 });
+  });
+
   it('adds nothing when this run already deleted the versions', () => {
     // A `--all` run carries NO remedies, because pointing an operator who just
     // watched --all delete every version back at --all is the loop this remedy
@@ -1122,14 +1144,14 @@ describe('a skill that still has versions', () => {
   });
 
   it('leaves an unrelated 400 exactly as the API worded it', () => {
-    const unrelated = new ApiRequestError('API error 400: skill_id is malformed', 400, undefined);
+    const unrelated = new ApiRequestError('API error 400: skill_id is malformed', 400, undefined, 'refused');
 
     expect(withRemedy(unrelated, remedies)).toBe(unrelated);
   });
 
   it('leaves a non-400 alone, even one that mentions versions', () => {
     const notFound = new ApiRequestError(
-      'API error 404: no such skill, so it has no versions', 404, undefined,
+      'API error 404: no such skill, so it has no versions', 404, undefined, 'refused',
     );
 
     expect(withRemedy(notFound, remedies)).toBe(notFound);
@@ -1146,7 +1168,7 @@ describe('a skill that still has versions', () => {
    */
   it('requires EVERY pattern, not just one — a 400 matching half gets no remedy', () => {
     const halfMatch = new ApiRequestError(
-      'API error 400: this skill has 3 versions, and the latest is malformed', 400, undefined,
+      'API error 400: this skill has 3 versions, and the latest is malformed', 400, undefined, 'refused',
     );
 
     // Matches /versions?/i and nothing in the verdict alternation.
@@ -1165,7 +1187,7 @@ describe('a skill that still has versions', () => {
  */
 describe('a versions-add name refusal', () => {
   const renamed = new ApiRequestError(
-    'API error 400: skill name must match the existing skill', 400, undefined,
+    'API error 400: skill name must match the existing skill', 400, undefined, 'refused',
   );
 
   it('offers both fixes: restore the name, or publish it as a new skill', () => {
@@ -1178,7 +1200,7 @@ describe('a versions-add name refusal', () => {
   });
 
   it('leaves an unrelated 400 alone', () => {
-    const unrelated = new ApiRequestError('API error 400: files[] is required', 400, undefined);
+    const unrelated = new ApiRequestError('API error 400: files[] is required', 400, undefined, 'refused');
 
     expect(withRemedy(unrelated, [VERSION_NAME_MISMATCH_REFUSAL])).toBe(unrelated);
   });
@@ -1186,72 +1208,131 @@ describe('a versions-add name refusal', () => {
 
 // ── A request the server never answered ────────────────────────────────
 
-describe('a transport failure on an upload', () => {
-  /**
-   * Observed once at the ceiling: `OrgSkillsInstall failed: socket hang up`,
-   * with the same input returning a clean 413 twice afterwards. The server drop
-   * is not ours to fix; what the client can add is the size it actually sent and
-   * the fact that a POST which failed with no status may still have created
-   * something. No threshold constant for "near the ceiling" — the two numbers
-   * are printed and the reader draws the conclusion.
-   */
-  it('reports what it sent, the ceiling, and the duplicate risk', () => {
-    const hangup = new ApiTransportError('socket hang up', 30_900_000);
+describe('a failed upload', () => {
+  const lost = (contentSent: number | null, outcome: ApiOutcome): ApiTransportError =>
+    new ApiTransportError('socket hang up', { contentSent, status: null, repeatable: false, outcome });
+  const said = (error: unknown): string => {
+    const explained = explainUploadFailure(error, 31_000_000);
+    expect(refusalCodeOf(explained)).toBe('EXTERNAL_API_FAILED');
+    expect((explained as Error).cause).toBe(error);
+    return (explained as Error).message;
+  };
+  const DUPLICATE = 'before re-running this command: running it again can publish a duplicate';
 
-    const explained = explainAnsweredNothing(hangup, 31_000_000) as Error;
+  it('with no answer reports what it sent, the body, the ceiling and the duplicate risk', () => {
+    const message = said(lost(30_900_000, 'unknown'));
 
-    expect(explained.message).toContain('socket hang up');
-    // The bytes that LEFT THE SOCKET, then the body they were part of.
-    expect(explained.message).toContain('29.5 MiB');
-    expect(explained.message).toContain('29.6 MiB');
-    expect(explained.message).toContain('30.0 MiB');
-    expect(explained.message).toContain('never replays a POST');
-    expect(explained.message).toContain('vat claude org skills list');
-    expect(explained.cause).toBe(hangup);
+    expect(message).toContain('socket hang up');
+    expect(message).toContain('29.5 MiB of a 29.6 MiB request body against a 30.0 MiB ceiling');
+    expect(message).toContain('vat claude org skills list');
+    expect(message).toContain(DUPLICATE);
   });
 
-  it('leaves a completed exchange alone — a 413 is a verdict, not a lost connection', () => {
-    const refused = new ApiRequestError('API error 413: requests up to 30MBs', 413, undefined);
+  it('that the API accepted says to look, and nothing of a dropped connection', () => {
+    const message = said(new ApiTransportError('cut', { contentSent: 31_000_000, status: 200, repeatable: false, outcome: 'accepted' }));
 
-    expect(explainAnsweredNothing(refused, 31_457_281)).toBe(refused);
+    expect(message).toContain(DUPLICATE);
+    expect(message).not.toContain('ceiling');
   });
 
-  /**
-   * 🚨 The regression this suite existed to have caught and did not.
-   *
-   * The gate used to be `if (error instanceof ApiRequestError) return error;` —
-   * "anything that is not a completed exchange must be a dropped connection".
-   * `buildSkillsHeaders()` throws a plain Error BEFORE a socket is opened, so
-   * `ANTHROPIC_API_KEY= vat claude org skills install <dir>` told a first-time
-   * operator that a connection had closed, that VAT had sent 6.8 KiB, and that
-   * the outcome was unknown — then sent them to a recovery command that fails
-   * with the same missing-key error. Three false claims and a loop.
-   *
-   * The old tests pinned a plain `Error('socket hang up')` and a real
-   * `ApiRequestError`, and BOTH still pass under the broken gate. Only an error
-   * from neither class distinguishes them.
-   */
-  it('leaves a failure that never reached the transport completely alone', () => {
+  it('that a server error answered says to look: the API may have acted first', () => {
+    expect(said(new ApiRequestError('API error 500: boom', 500, undefined, 'unknown'))).toContain(DUPLICATE);
+  });
+
+  it('that was refused is left alone: a 413 is a verdict, not a lost connection', () => {
+    const refused = new ApiRequestError('API error 413: requests up to 30MBs', 413, undefined, 'refused');
+
+    expect(explainUploadFailure(refused, 31_457_281)).toBe(refused);
+  });
+
+  // A missing key is thrown before there is a request at all: it says nothing of a connection.
+  it('that never became a request is left alone', () => {
     const noKey = new Error('ANTHROPIC_API_KEY is required for workspace skills commands.');
 
-    const result = explainAnsweredNothing(noKey, 6_900);
-
-    expect(result).toBe(noKey);
-    expect((result as Error).message).not.toContain('connection closed');
+    expect(explainUploadFailure(noKey, 6_900)).toBe(noKey);
   });
 
-  it('says nothing was sent — not "unknown" — when no byte left the socket', () => {
-    // A DNS blackhole or a refused connection. The outcome is not unknown here,
-    // it is KNOWN: nothing happened. Sending the operator to `skills list` to
-    // check for a skill that was never sent is advice about a fiction.
-    const dead = new ApiTransportError('getaddrinfo ENOTFOUND api.anthropic.com', 0);
+  it('that sent nothing says nothing was created, and sends no one to look for it', () => {
+    const message = said(lost(0, 'not-sent'));
 
-    const explained = explainAnsweredNothing(dead, 6_900) as Error;
+    expect(message).toContain('Nothing was created');
+    expect(message).not.toContain('duplicate');
+    expect(message).not.toContain('vat claude org skills list');
+  });
+});
 
-    expect(explained.message).toContain('ENOTFOUND');
-    expect(explained.message).toContain('No byte of the request left this machine');
-    expect(explained.message).not.toContain('unknown');
-    expect(explained.message).not.toContain('vat claude org skills list');
+describe('a failed delete', () => {
+  const deleting = async (error: unknown): Promise<unknown> =>
+    await deleteSkillOrExplain({ deleteSkill: async () => await Promise.reject(error) }, 'skill_1', []).catch((thrown: unknown) => thrown);
+
+  it('that may have happened says where to look, and that repeating it is safe', async () => {
+    const error = await deleting(new ApiRequestError('API error 500: boom', 500, undefined, 'unknown'));
+
+    expect((error as Error).message).toContain('Check whether it is gone with `vat claude org skills list`. Deleting it again is safe');
+    expect(refusalCodeOf(error)).toBe('EXTERNAL_API_FAILED');
+  });
+
+  it('that was refused is left alone', async () => {
+    const refused = new ApiRequestError('API error 403: forbidden', 403, undefined, 'refused');
+
+    expect(await deleting(refused)).toBe(refused);
+  });
+});
+
+// ── The bytes that are checked are the bytes that are sent ─────────────
+
+/** A skill directory whose files are touched by `swap` after they were listed, and before they are read. */
+async function uploadAfter(name: string, swap: (dir: string) => void, skillMd = 'SKILL.md'): Promise<{ sent: string[]; error: unknown }> {
+  const dir = smallSkillDir(name);
+  renameSync(safePath.join(dir, 'SKILL.md'), safePath.join(dir, skillMd));
+  const sent: string[] = [];
+  const client = { uploadSkill: async (payload: { body: Buffer }) => {
+    sent.push(payload.body.toString('utf8'));
+    return await Promise.resolve({ id: 'skill_1', latest_version: '1', display_title: name, created_at: CREATED_AT });
+  } } as unknown as OrgApiClient;
+  beforeRead.swap = () => swap(dir);
+  const error = await installFromLocal(dir, undefined, client, recordingLogger()).then(() => undefined, (thrown: unknown) => thrown);
+  return { sent, error };
+}
+
+describe('what installFromLocal reads from a directory', () => {
+  const NOT_THE_SKILL = 'not part of the skill';
+
+  it.skipIf(SYMLINK_CAP === null)('refuses a file replaced by a link after it was looked at, and sends nothing', async () => {
+    const outside = safePath.join(tempDir, 'outside.txt');
+    writeFileSync(outside, NOT_THE_SKILL);
+    const { sent, error } = await uploadAfter('swapped-link', (dir) => {
+      rmSync(safePath.join(dir, 'SKILL.md'));
+      createSymlink(SYMLINK_CAP as SymlinkCapability, outside, safePath.join(dir, 'SKILL.md'), 'file');
+    });
+
+    expect(sent).toEqual([]);
+    expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
+    expect((error as Error).message).toContain('SKILL.md');
+  });
+
+  // A disk that ignores case answers to `SKILL.md`; one that does not has no such file.
+  it('takes a skill.md where the disk calls it SKILL.md, and refuses it where it does not', async () => {
+    const { sent, error } = await uploadAfter('lower-case', () => undefined, 'skill.md');
+
+    if (existsSync(safePath.join(tempDir, 'lower-case', 'SKILL.md'))) {
+      expect(error).toBeUndefined();
+      expect(sent[0]).toContain('filename="sample/skill.md"');
+    } else {
+      expect(sent).toEqual([]);
+      expect(refusalCodeOf(error)).not.toBe('INTERNAL_ERROR');
+    }
+  });
+
+  it('names the skill after the SKILL.md it sends, not an earlier one', async () => {
+    const { sent, error } = await uploadAfter('swapped-name', (dir) => {
+      writeFileSync(safePath.join(dir, 'SKILL.md'), '---\nname: second-name\ndescription: d\n---\n');
+    });
+
+    expect(error).toBeUndefined();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('filename="second-name/SKILL.md"');
+    expect(sent[0]).toContain('name: second-name\n');
   });
 });
 
@@ -1479,11 +1560,12 @@ describe('skillUploadFailure', () => {
   // One payload, one error shape: a per-skill row carries the same `{ code, message }`
   // the top-level refusal does, so a reader branches on `code` in both places.
   it('carries the refusal code the thrown value maps to, beside its message', () => {
-    const vendor403 = new ApiRequestError('API error 403: forbidden', 403, undefined);
+    const vendor403 = new ApiRequestError('API error 403: forbidden', 403, undefined, 'refused');
 
     expect(skillUploadFailure('a', vendor403)).toStrictEqual({
       skill: 'a',
       error: { code: 'EXTERNAL_API_FAILED', message: 'API error 403: forbidden' },
+      unconfirmed: false,
     });
   });
 
@@ -1491,7 +1573,25 @@ describe('skillUploadFailure', () => {
     expect(skillUploadFailure('b', new TypeError('defect'))).toStrictEqual({
       skill: 'b',
       error: { code: 'INTERNAL_ERROR', message: 'defect' },
+      unconfirmed: false,
     });
+  });
+
+  it('marks an upload that may have landed', () => {
+    const lost = explainUploadFailure(new ApiRequestError('API error 500: boom', 500, undefined, 'unknown'), 10);
+
+    expect(skillUploadFailure('a', lost)).toMatchObject({ unconfirmed: true, error: { code: 'EXTERNAL_API_FAILED' } });
+  });
+
+  it('marks an upload whose answer names no identifier: the API accepted it', () => {
+    let unread: unknown;
+    try {
+      readSkillVersionResponse({});
+    } catch (error) {
+      unread = error;
+    }
+
+    expect(skillUploadFailure('a', unread)).toMatchObject({ unconfirmed: true, error: { message: expect.stringContaining('The API accepted it') } });
   });
 });
 
@@ -1506,9 +1606,9 @@ describe('summarizeNpmInstall', () => {
 
   it('does not report success when EVERY skill failed', () => {
     const errors: SkillUploadFailure[] = [
-      { skill: 'a', error: { code: 'EXTERNAL_API_FAILED', message: '403 forbidden' } },
-      { skill: 'b', error: { code: 'USAGE_INVALID', message: 'over the upload ceiling' } },
-      { skill: 'c', error: { code: 'USAGE_INVALID', message: 'SKILL.md has no usable frontmatter "name" field' } },
+      { skill: 'a', error: { code: 'EXTERNAL_API_FAILED', message: '403 forbidden' }, unconfirmed: false },
+      { skill: 'b', error: { code: 'USAGE_INVALID', message: 'over the upload ceiling' }, unconfirmed: false },
+      { skill: 'c', error: { code: 'USAGE_INVALID', message: 'SKILL.md has no usable frontmatter "name" field' }, unconfirmed: false },
     ];
     const result = ending(summarizeNpmInstall('pkg@1.0.0', [], errors, undefined));
 
@@ -1519,11 +1619,20 @@ describe('summarizeNpmInstall', () => {
     expect(result.document['errors']).toEqual(errors);
   });
 
+  it('does not say that no skill was uploaded when one may have been', () => {
+    const lost: SkillUploadFailure = { skill: 'a', error: { code: 'EXTERNAL_API_FAILED', message: 'cut' }, unconfirmed: true };
+    const result = ending(summarizeNpmInstall('pkg@1.0.0', [], [lost], undefined));
+
+    expect(result.exitCode).toBe(2);
+    expect(result.outcome).toStrictEqual({ kind: 'partial', failed: 1 });
+    expect(result.document['errors']).toEqual([lost]);
+  });
+
   it('does not report success when SOME skills failed', () => {
     const result = ending(summarizeNpmInstall(
       'pkg@1.0.0',
       [uploaded('a')],
-      [{ skill: 'b', error: { code: 'EXTERNAL_API_FAILED', message: '413 payload too large' } }],
+      [{ skill: 'b', error: { code: 'EXTERNAL_API_FAILED', message: '413 payload too large' }, unconfirmed: false }],
       undefined,
     ));
 

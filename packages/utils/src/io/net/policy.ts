@@ -34,13 +34,29 @@ export type NetErrorCode =
   /** The body is larger than the caller allows. */
   | 'NET_TOO_LARGE';
 
-/** Every failure of a request. Its message names a code, a host and a port, and never a URL, a header or a login. */
-export class NetError extends VatError {
-  override readonly code: NetErrorCode;
+/** How far the last request a call made had got when it failed. */
+interface Progress {
+  /**
+   * How many bytes of its content were handed over to be sent; `null` when nothing of the request was,
+   * its headers included. Never too few: only `null` says the server cannot have acted on it.
+   */
+  readonly contentSent: number | null;
+  /** The status it was answered with, when that came before the failure. */
+  readonly status: number | null;
+}
 
-  constructor(code: NetErrorCode, message: string) {
+/** Every failure of a request. Its message names a code, a host and a port, and never a URL, a header or a login. */
+export class NetError extends VatError implements Progress {
+  override readonly code: NetErrorCode;
+  readonly contentSent: number | null;
+  readonly status: number | null;
+
+  /** @param progress - Omitted where no request was made: whoever makes one adds how far it got to every failure of it */
+  constructor(code: NetErrorCode, message: string, progress: Progress = { contentSent: null, status: null }) {
     super(code, message);
     this.code = code;
+    this.contentSent = progress.contentSent;
+    this.status = progress.status;
   }
 }
 
@@ -126,6 +142,15 @@ function bare(url: URL): URL {
  */
 const REFUSED_HEADERS: Readonly<Record<string, string>> = { host: 'a Host', expect: 'an Expect', trailer: 'a Trailer' };
 
+/** Those no caller can set on content either: told another length than it has, a server would take the rest for a second request. */
+const REFUSED_WITH_CONTENT: Readonly<Record<string, string>> = { 'content-length': 'a Content-Length', 'transfer-encoding': 'a Transfer-Encoding' };
+
+/** @throws NetError `NET_FAILED` when `headers`, named in lower case, hold one of `refused` */
+function refuseHeaders(url: URL, headers: Readonly<Record<string, string>>, refused: Readonly<Record<string, string>>): void {
+  const named = Object.entries(refused).find(([name]) => Object.hasOwn(headers, name));
+  if (named !== undefined) throw new NetError('NET_FAILED', `request to ${endpointOf(url)} not sent: ${named[1]} header cannot be set`);
+}
+
 /**
  * The first request of a call.
  *
@@ -138,8 +163,7 @@ export function firstHop(url: string, headers: Readonly<Record<string, string>>)
   if (written === null) throw new NetError('NET_BAD_URL', 'not a valid URL');
   if (!isHttp(written)) throw new NetError('NET_BAD_URL', 'not an http or https URL');
   const own = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
-  const refused = Object.entries(REFUSED_HEADERS).find(([name]) => Object.hasOwn(own, name));
-  if (refused !== undefined) throw new NetError('NET_FAILED', `request to ${endpointOf(written)} not sent: ${refused[1]} header cannot be set`);
+  refuseHeaders(written, own, REFUSED_HEADERS);
   return {
     url: bare(written),
     headers: own,
@@ -148,6 +172,13 @@ export function firstHop(url: string, headers: Readonly<Record<string, string>>)
     redirects: 0,
     retries: 0,
   };
+}
+
+/** The only request of a write: {@link firstHop}, with the headers refused that say where its content ends. */
+export function onlyHop(url: string, headers: Readonly<Record<string, string>>): Hop {
+  const hop = firstHop(url, headers);
+  refuseHeaders(hop.url, hop.headers, REFUSED_WITH_CONTENT);
+  return hop;
 }
 
 /**

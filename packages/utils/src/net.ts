@@ -5,5 +5,5 @@
  * `proxy-agent`, which is loaded by the first request and not by importing this.
  */
 
-export { fetch, type NetRequest, type NetResponse } from './io/net/primitives.js';
+export { fetch, type NetReadRequest, type NetRequest, type NetResponse } from './io/net/primitives.js';
 export { NetError, type NetErrorCode } from './io/net/policy.js';

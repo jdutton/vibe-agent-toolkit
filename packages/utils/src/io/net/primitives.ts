@@ -11,7 +11,7 @@
  * The URL that was checked is the only authority on where a request goes. The proxy library parses the
  * request's path again, against the `Host` header, in three places, and a path such as `//other.test/x`
  * is another host to it. So it is given a whole URL as the path, which reads the same against
- * anything; the path a server is asked for is put in once the route is known, just before sending.
+ * anything; the path a server is asked for is put in once the route is known, before anything is sent.
  * For https that URL is only the origin: a PAC file's script is shown it, and is no party to the rest.
  * One request keeps the whole URL though no proxy forwards it: a plain http one whose PAC file named a
  * forwarding proxy that failed, then another way. The library wrote it for the first, and nothing public
@@ -48,6 +48,7 @@ import {
   type NextHop,
   nextHop,
   notSent,
+  onlyHop,
   type ProxyRoute,
   proxyRefused,
   proxyRouteOf,
@@ -67,27 +68,49 @@ interface BodyBounds {
   readonly totalMs: number;
 }
 
-/** One request, redirects and retries included. Every bound is stated: there is no default. */
-export interface NetRequest {
-  readonly method: 'HEAD' | 'GET';
+/** What every request states: there is no default. */
+interface RequestBounds {
   readonly userAgent: string;
   /** Sent to the URL's own origin only. Every value is treated as a secret. */
   readonly headers?: Readonly<Record<string, string>>;
-  /** One redirect more fails. */
-  readonly maxRedirects: number;
   /**
    * Per request: the time to connect, a proxy's tunnel and TLS included. A PAC file's script runs on
    * this thread, so one that never returns is ended by neither this nor any other bound, nor by `signal`.
    */
   readonly connectTimeoutMs: number;
-  /** Per request: from the connection to the headers. */
+  /** Per request: from the connection to the headers. Each piece of the content that is accepted starts it again. */
   readonly responseTimeoutMs: number;
-  /** Omitted, a 429 is an answer like any other. */
-  readonly retry429?: Retry429;
   /** `discard` closes the connection once the headers are in. */
   readonly body: 'discard' | BodyBounds;
   readonly signal?: AbortSignal;
 }
+
+/** One that changes nothing at the server: redirects and retries are followed. */
+export interface NetReadRequest extends RequestBounds {
+  readonly method: 'HEAD' | 'GET';
+  /** One redirect more fails. */
+  readonly maxRedirects: number;
+  /** Omitted, a 429 is an answer like any other. */
+  readonly retry429?: Retry429;
+}
+
+/**
+ * One that may change something there: it is made exactly once. A redirect, a 429 and a login
+ * challenge are answers like any other, so its headers and content reach the URL's own origin alone,
+ * and a login in the URL is not sent.
+ */
+interface WriteRequest extends RequestBounds {
+  readonly method: 'POST' | 'DELETE';
+  /** Sent as it is, and not to be changed until the call ends; `null` sends none. */
+  readonly content: Uint8Array | null;
+}
+
+export type NetRequest = NetReadRequest | WriteRequest;
+
+const isWrite = (request: NetRequest): request is WriteRequest => request.method === 'POST' || request.method === 'DELETE';
+
+/** How much content is handed over at a time: what {@link NetError.contentSent} counts by. */
+const PIECE_BYTES = 65_536;
 
 /** The last answer: any status, a 404 or a 500 included. */
 export interface NetResponse extends Answer {
@@ -108,6 +131,8 @@ export interface NetResponse extends Answer {
 type Exchanged = { readonly next: NextHop; readonly forwarded: boolean } | { readonly next: null; readonly response: NetResponse };
 
 const aborted = (): NetError => new NetError('NET_ABORTED', 'the request was aborted');
+
+const isSuccess = (status: number): boolean => status >= 200 && status < 300;
 
 /** One timer: setting it again replaces what it waits for. */
 class Deadline {
@@ -150,6 +175,10 @@ class Exchange {
   /** Why the target could not be reached, when the last thing a PAC file said to try was to go there directly. */
   #direct: { readonly error: unknown } | null = null;
   #connected = false;
+  /** See {@link NetError.contentSent}. */
+  #contentSent: number | null = null;
+  /** The answer's status, once there is one. */
+  #status: number | null = null;
 
   constructor(hop: Hop, request: NetRequest) {
     this.#hop = hop;
@@ -166,6 +195,9 @@ class Exchange {
     try {
       sent = this.#send(agent);
       return await this.#ended.promise;
+    } catch (error: unknown) {
+      if (!(error instanceof NetError)) throw error;
+      throw new NetError(error.code, error.message, { contentSent: this.#contentSent, status: this.#status });
     } finally {
       signal?.removeEventListener('abort', cancel);
       this.#waiting.clear();
@@ -221,7 +253,7 @@ class Exchange {
         defaultPort,
         // For the proxy library to read; {@link Exchange.#dispatch} puts in what the server is asked.
         path: this.#shown,
-        headers: headersOf(this.#hop, this.#request.userAgent, this.#request.body !== 'discard'),
+        headers: this.#headers(),
         agent,
         // Node's own check, told the host: through a tunnel to an address it is otherwise given the proxy's.
         checkServerIdentity: (_name: string, certificate: nodeTls.PeerCertificate) => nodeTls.checkServerIdentity(host, certificate),
@@ -230,12 +262,13 @@ class Exchange {
       sent.on('error', this.#fail);
       this.#watchProxy(sent);
       sent.once('socket', (socket) => {
-        this.#watchConnection(socket, secure);
-        this.#dispatch(sent);
+        this.#aim(sent);
+        this.#watchConnection(socket, secure, () => this.#dispatch(sent));
       });
       sent.once('response', (message) => this.#take(message));
       // Without a listener Node closes the connection and says nothing.
-      sent.once('upgrade', (_message, socket: Socket) => {
+      sent.once('upgrade', (message, socket: Socket) => {
+        this.#status = message.statusCode ?? null;
         socket.destroy();
         this.#ended.reject(switchedProtocol(url));
       });
@@ -245,8 +278,14 @@ class Exchange {
     }
   }
 
-  /** Send the request, now that its route is known: a proxy that forwards is asked for the whole URL, any other server for its path. */
-  #dispatch(sent: ClientRequest): void {
+  #headers(): Record<string, string> {
+    const request = this.#request;
+    const headers = headersOf(this.#hop, request.userAgent, request.body !== 'discard');
+    return isWrite(request) && request.content !== null ? { ...headers, 'content-length': String(request.content.byteLength) } : headers;
+  }
+
+  /** Name what is asked for, now that the route is known: a proxy that forwards is asked for the whole URL, any other server for its path. */
+  #aim(sent: ClientRequest): void {
     const { url } = this.#hop;
     const secure = url.protocol === 'https:';
     try {
@@ -255,12 +294,47 @@ class Exchange {
       // Its request line can no longer change. Plain http's is right as it is, with the whole URL.
       if (secure && sent.headersSent) throw writtenEarly(url);
       if (!this.#forwarding) sent.path = url.href.slice(url.origin.length);
-      sent.end();
     } catch (error: unknown) {
-      this.#ended.reject(error instanceof NetError ? error : notSent(error, url));
-      // At once: Node sends what is already written as soon as this returns.
-      sent.destroy();
+      this.#abandon(sent, error);
     }
+  }
+
+  /** End a request that could not be sent. At once: Node sends what is already written as soon as its event returns. */
+  #abandon(sent: ClientRequest, error: unknown): void {
+    this.#ended.reject(error instanceof NetError ? error : notSent(error, this.#hop.url));
+    sent.destroy();
+  }
+
+  /** Send the request, now that there is a connection to its server: until here, nothing of it can have been. */
+  #dispatch(sent: ClientRequest): void {
+    if (sent.destroyed) return;
+    const request = this.#request;
+    this.#contentSent = 0;
+    try {
+      if (isWrite(request) && request.content !== null) this.#upload(sent, request.content);
+      else sent.end();
+    } catch (error: unknown) {
+      if (!sent.headersSent) this.#contentSent = null;
+      this.#abandon(sent, error);
+    }
+  }
+
+  /** Hand over what is left of `content`, a piece at a time, each once the one before was accepted. */
+  #upload(sent: ClientRequest, content: Uint8Array): void {
+    const from = this.#contentSent ?? 0;
+    if (from === content.byteLength) {
+      sent.end();
+      return;
+    }
+    const piece = content.subarray(from, from + PIECE_BYTES);
+    // Before it is written: a failure must never count too few.
+    this.#contentSent = from + piece.byteLength;
+    sent.write(piece, (error) => {
+      // A server that has refused does not want the rest. The answer's own bounds hold once it has come.
+      if (error || (this.#status !== null && !isSuccess(this.#status))) return;
+      if (this.#status === null) this.#allow(this.#waiting, 'answer', this.#request.responseTimeoutMs);
+      this.#upload(sent, content);
+    });
   }
 
   /** Follow what the proxy library says on the request. Its events carry the proxy's URL, password included: nothing of it is kept. */
@@ -284,12 +358,13 @@ class Exchange {
     });
   }
 
-  #watchConnection(socket: Socket, secure: boolean): void {
+  #watchConnection(socket: Socket, secure: boolean, ready: () => void): void {
     // Heard here first: a SOCKS agent answers a failed handshake by destroying the request, which hides why.
     socket.on('error', this.#fail);
     const connected = (): void => {
       this.#connected = true;
       this.#allow(this.#waiting, 'answer', this.#request.responseTimeoutMs);
+      ready();
     };
     if (secure) socket.once('secureConnect', connected);
     else if (socket.connecting) socket.once('connect', connected);
@@ -299,6 +374,7 @@ class Exchange {
   /** Take an answer, in the same step as its headers: a body nobody reads can be malformed, and must not be heard first. */
   #take(message: IncomingMessage): void {
     this.#waiting.clear();
+    this.#status = message.statusCode ?? null;
     message.on('error', this.#fail);
     try {
       this.#settle(message);
@@ -314,7 +390,7 @@ class Exchange {
     if (answer.status === 101) throw switchedProtocol(this.#hop.url);
     // A 407 from a proxy that forwards can only be its own.
     if (this.#proxy !== null && this.#forwarding && answer.status === 407) throw proxyRefused(this.#proxy, answer.status);
-    const next = nextHop(this.#hop, answer, this.#request, Date.now());
+    const next = isWrite(this.#request) ? null : nextHop(this.#hop, answer, this.#request, Date.now());
     if (next !== null) {
       this.#ended.resolve({ next, forwarded: this.#forwarding });
       return;
@@ -332,14 +408,14 @@ class Exchange {
     const encoded = method === 'HEAD' ? null : encodedBody(answer.headers, this.#hop.url);
     if (encoded === null) return body;
     // A failure's status matters more than its text, so it is not lost to the refusal.
-    if (answer.status >= 200 && answer.status < 300) throw encoded;
+    if (isSuccess(answer.status)) throw encoded;
     return null;
   }
 
   #read(message: IncomingMessage, { maxBytes, idleMs, totalMs }: BodyBounds, end: (body: Uint8Array) => void): void {
     const tooLarge = (): NetError => new NetError('NET_TOO_LARGE', `the body from ${endpointOf(this.#hop.url)} is larger than ${maxBytes} bytes`);
     // An answer to HEAD declares the length of the body it leaves out.
-    if (this.#request.method === 'GET' && Number(message.headers['content-length']) > maxBytes) throw tooLarge();
+    if (this.#request.method !== 'HEAD' && Number(message.headers['content-length']) > maxBytes) throw tooLarge();
     const chunks: Uint8Array[] = [];
     let size = 0;
     this.#allow(this.#wholeBody, 'whole body', totalMs);
@@ -392,16 +468,19 @@ async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library
 
 /**
  * Make one HTTP request, through the proxy the environment names (`HTTP_PROXY`, `HTTPS_PROXY`,
- * `ALL_PROXY`, `NO_PROXY`), following redirects. The method is kept across them; caller headers and
- * a login in the URL are not kept across origins. A login is sent only once its origin answers 401
- * asking for Basic. A redirect with no `Location`, or to the same URL, is the answer.
+ * `ALL_PROXY`, `NO_PROXY`). A `GET` or `HEAD` follows redirects. The method is kept across them; caller
+ * headers and a login in the URL are not kept across origins. A login is sent only once its origin
+ * answers 401 asking for Basic. A redirect with no `Location`, or to the same URL, is the answer.
+ *
+ * A `POST` or `DELETE` is one request, whatever it is answered. When it fails, the error's `contentSent`
+ * is `null` only if the server cannot have acted on it, and `status` is what it had answered by then.
  *
  * @param purpose - Why the request is made
  * @param url - An absolute http or https URL; its fragment is not sent
  * @returns The last answer, whatever its status
- * @throws NetError for everything else, by `code`; it carries no URL, header, login or foreign error
+ * @throws NetError for everything else, by `code`; it carries no URL, header, login, content or foreign error
  */
 export async function fetch(purpose: IoPurpose, url: string, request: NetRequest): Promise<NetResponse> {
-  const hop = firstHop(url, request.headers ?? {});
+  const hop = (isWrite(request) ? onlyHop : firstHop)(url, request.headers ?? {});
   return await follow(purpose, hop, request, await import('proxy-agent'), false);
 }

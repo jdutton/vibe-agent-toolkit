@@ -300,7 +300,14 @@ Output is the API's payload, passed through with no VAT status word. A refused r
 step — that is the one-step path, and the refusal's own remedy names it. To do it by hand instead,
 use `versions list` to find versions, `versions delete` each one, then `delete` the skill. `--all`
 deletes irreversibly and in a loop: if it fails part-way, the versions it already destroyed are
-listed under `deletedVersions` in the output and are not recoverable.
+listed under `deletedVersions` in the output and are not recoverable; the ones whose answer was lost
+are under `unconfirmedVersions` and may be gone too.
+
+**A failed write may have landed.** The error says what is known: nothing was sent, it may have been
+applied, or the API accepted it and its answer was lost. An upload is never sent twice by itself, so
+after either of the last two look (`skills list`, `skills versions list <id>`) before you run it
+again: a second `install` can publish a duplicate. Under `--from-npm` such a skill has
+`unconfirmed: true` in `errors`. Repeating a delete is safe.
 
 **Publishing a change to a skill you already shipped:** `install` always CREATES; use
 `vat claude org skills versions add <skill-id> <built-skill-dir>` to add a version to an existing
