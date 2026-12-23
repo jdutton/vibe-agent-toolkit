@@ -158,9 +158,9 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 	});
 	if (raw === null) return { rawManifest: undefined, manifest: {} };
 
-	let parsed: Record<string, unknown> | undefined;
+	let parsed: Record<string, unknown> | null | undefined;
 	try {
-		parsed = JSON.parse(raw) as Record<string, unknown>;
+		parsed = JSON.parse(raw) as Record<string, unknown> | null;
 	} catch (e) {
 		parseErrors.push({ path: manifestFilePath, message: (e as Error).message });
 	}
@@ -170,7 +170,7 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 	if (result.success) {
 		const { name, version, description } = result.data;
 		return {
-			rawManifest: parsed,
+			rawManifest: parsed ?? undefined,
 			manifest: {
 				name,
 				...(version !== undefined && { version }),
@@ -183,6 +183,8 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 		path: manifestFilePath,
 		message: `plugin.json schema validation failed: ${result.error.issues.map(i => i.message).join('; ')}`,
 	});
+	// JSON that is `null` parsed, and holds no fields.
+	if (parsed === null) return { rawManifest: undefined, manifest: {} };
 	return {
 		rawManifest: parsed,
 		manifest: {

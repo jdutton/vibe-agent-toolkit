@@ -21,20 +21,20 @@ const manifest = JSON.stringify({ name: 'one', version: '1.0.0', description: 'O
 
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-audit-pipe-');
 
-/** What an audit of `target` ends on and prints, `pipe` being a named pipe beside `files`. */
-function auditWithPipe(files: Record<string, string>, pipe: string, target: string, ...args: string[]): { ended: string; stdout: string } {
+/** What `vat audit` with `args` ends on and prints, `pipe` being a named pipe beside `files`. */
+function auditWithPipe(files: Record<string, string>, pipe: string, ...args: string[]): { ended: string; stdout: string; stderr: string } {
   const root = createTempDir();
   writeFileTree(root, files);
   mkdirSyncReal(safePath.join(root, pipe, '..'), { recursive: true });
   execFileSync(resolveExecutable('mkfifo'), [safePath.join(root, pipe)]);
-  const { signal, status, stdout } = spawnSync(NODE_EXECUTABLE, [getBinPath(import.meta.url), 'audit', target, ...args], {
+  const { signal, status, stdout, stderr } = spawnSync(NODE_EXECUTABLE, [getBinPath(import.meta.url), 'audit', ...args], {
     cwd: root,
     encoding: 'utf-8',
     env: { ...process.env, CLAUDE_CONFIG_DIR: safePath.join(root, 'claude') },
     killSignal: 'SIGKILL',
     timeout: HANG_MS,
   });
-  return { ended: signal === null ? `exit ${String(status)}` : 'waited on the pipe', stdout };
+  return { ended: signal === null ? `exit ${String(status)}` : 'waited on the pipe', stdout, stderr };
 }
 
 describe.skipIf(process.platform === 'win32')('vat audit, a named pipe in place of a file it reads', () => {
@@ -60,5 +60,16 @@ describe.skipIf(process.platform === 'win32')('vat audit, a named pipe in place 
     const { ended, stdout } = auditWithPipe(files, pipe, 'shop/one', '--compat');
     expect(ended).not.toBe('waited on the pipe');
     expect(stdout).toContain('EFTYPE');
+  });
+
+  const SETTINGS = ['.claude/settings.json', '.claude/settings.local.json', 'claude/settings.json'];
+
+  it.each(SETTINGS)('ends when %s is a pipe, comparing a plugin with the settings and showing them', (pipe) => {
+    const files = { [PLUGIN]: manifest, 'given.json': '{}' };
+    for (const args of [['.', '--compat', '--settings', 'given.json'], ['settings']] as const) {
+      const { ended, stdout, stderr } = auditWithPipe(files, pipe, ...args);
+      expect(ended).not.toBe('waited on the pipe');
+      expect(stdout + stderr).toContain('EFTYPE');
+    }
   });
 });

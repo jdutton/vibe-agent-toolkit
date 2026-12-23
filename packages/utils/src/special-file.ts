@@ -5,6 +5,8 @@
  * whether one file is read or a whole tree is.
  */
 
+import { isSocketOpenError } from './errors/errno-table.js';
+
 /** An OS errno (BSD's "inappropriate file type"), not a VAT code: the shape every errno predicate reads. */
 const NOT_A_REGULAR_FILE_ERRNO = 'EFTYPE';
 
@@ -17,10 +19,20 @@ const NOT_A_REGULAR_FILE_ERRNO = 'EFTYPE';
  */
 export function refuseSpecialFile(stats: { isFile(): boolean; isDirectory(): boolean }, filePath: string): void {
   if (stats.isFile() || stats.isDirectory()) return;
-  throw Object.assign(
-    new Error(`${NOT_A_REGULAR_FILE_ERRNO}: not a regular file (a named pipe, socket or device), refused unread: ${filePath}`),
-    { code: NOT_A_REGULAR_FILE_ERRNO, path: filePath, syscall: 'open' },
-  );
+  throw specialFileRefused(filePath);
+}
+
+/** What a failed open says: of a socket, which the system itself refuses, the refusal of {@link refuseSpecialFile}. */
+export function openRefused(filePath: string, error: unknown): unknown {
+  return isSocketOpenError(error) ? specialFileRefused(filePath, error) : error;
+}
+
+function specialFileRefused(filePath: string, cause?: unknown): Error {
+  return Object.assign(new Error(`${NOT_A_REGULAR_FILE_ERRNO}: not a regular file (a named pipe, socket or device), refused unread: ${filePath}`, { cause }), {
+    code: NOT_A_REGULAR_FILE_ERRNO,
+    path: filePath,
+    syscall: 'open',
+  });
 }
 
 /** Refuse a symbolic link, unread, as {@link refuseSpecialFile} refuses a pipe: the same errno, its own words. */

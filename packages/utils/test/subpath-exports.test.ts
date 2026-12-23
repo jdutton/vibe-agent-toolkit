@@ -179,7 +179,6 @@ const IO_EXPORTS = [
   'untrustedTextRefusal',
   'vatCacheRoot',
   'vatLinkCacheDirectory',
-  'watchDirectories',
   'win32FoldedName',
   'withPlaceKindSnapshot',
   'withTempDir',
@@ -461,7 +460,7 @@ const CRAWL_EXPORTS = [
   'settleRefusal',
 ];
 
-const EXPAND_EXPORTS = ['expandFilePattern', 'filePatternReach'];
+const EXPAND_EXPORTS = ['expandFilePattern'];
 
 /**
  * The runtime export set of every published subpath that has a source module, keyed by the subpath
@@ -593,7 +592,6 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'CountedFile',
     'CountedReader',
     'CountedReaderSync',
-    'DirectoriesWatch',
     'EntryContainment',
     'EntryKind',
     'EntrySameness',
@@ -636,7 +634,6 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'TreeRollbackStranded',
     'TreeWalkOptions',
     'VerifiedPrefix',
-    'WatchDirectoriesOptions',
     'WriteOptions',
   ],
   './net': [

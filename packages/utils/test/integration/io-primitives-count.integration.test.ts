@@ -172,9 +172,6 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   symlinkSync: (fs, t) => fs.symlinkSync(t.member, fresh(t, 'new-link'), 'junction'),
   symlink: (fs, t) => fs.symlink(t.member, fresh(t, 'new-link'), 'junction'),
   chmod: (fs, t) => fs.chmod(fileIn(t), 0o644),
-  watchDirectory: (fs, t) => {
-    fs.watchDirectory(t.member, false, { changed: () => undefined, failed: () => undefined }).close();
-  },
   openFile: async (fs, t) => {
     const file = await fs.openFile(fresh(t, 'opened.txt'), 'w');
     await file.close();
@@ -209,7 +206,6 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
   },
   expand: {
     expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, throughLink: false, unreadable: 'refuse' })),
-    filePatternReach: op((t) => expandPrimitives.filePatternReach('**/*', { directory: t.member, dotFiles: true })('a')),
   },
   fs: {
     ...(Object.fromEntries(Object.entries(FS_OPERATIONS).map(([name, call]) => [name, op((t) => call(ORDINARY, t))])) as Record<keyof typeof FS_OPERATIONS, Driver>),

@@ -8,6 +8,7 @@ import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import type { Command } from 'commander';
 
+import { inputFile } from '../compiler/markdown-compiler.js';
 import { toMarkdownResource } from '../compiler/markdown-parser.js';
 import { readMarkdownText } from '../compiler/markdown-text.js';
 import { generateMarkdownDeclarationFile, getDeclarationPath } from '../transformer/declaration-generator.js';
@@ -104,7 +105,7 @@ export async function generateTypes(
 
   // Process each file
   const directory = safePath.resolve(inputDir);
-  return files.map((file) => processMarkdownFile(safePath.join(directory, file), inputDir, verbose));
+  return files.map((file) => processMarkdownFile(inputFile(directory, file), inputDir, verbose));
 }
 
 /**

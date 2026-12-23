@@ -52,8 +52,8 @@ describe('readSettingsLayers user layer', () => {
     await fs.writeFile(safePath.join(projectDir, '.claude', 'settings.json'), '{}');
     const named = await ioBesideProject(configDir, () => readSettingsLayers({ settingsFile, projectDir }));
 
-    // On top of what the first reads: the named file, the project's, and its local one, which is not there.
     for (const moved of [own, named]) expect(moved['io.place.unintended']).toBeUndefined();
-    expect(named['io.fs.reads']).toBe(4);
+    // The project's file and the user's, each opened. The named one may be a pipe, so it is read without that.
+    expect(named['io.fs.open']).toBe(3);
   });
 });

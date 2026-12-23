@@ -6,10 +6,13 @@
  *
  * System tier: the fixture is a real FIFO, made by spawning `mkfifo`. POSIX only.
  */
+import { createServer } from 'node:net';
+
 import { describe, expect, it } from 'vitest';
 
 import { fsFaultOf } from '../../src/errors/errno-table.js';
 import { readDecodableBytes, readTextContent, readTextContentSync } from '../../src/io/fs/text-file.js';
+import { safePath } from '../../src/path.js';
 
 import { outcomeOrHang, setupFifoSuite } from './fifo-race.js';
 
@@ -23,6 +26,19 @@ describe.skipIf(process.platform === 'win32')('text-file readers — a named pip
     const outcome = await outcomeOrHang(read(suite.fifo()));
     expect(outcome).toMatchObject({ code: 'EFTYPE', path: suite.fifo() });
     expect(fsFaultOf(outcome)).toBeDefined();
+  });
+
+  it('and so is a socket, which the system itself will not open', async () => {
+    const socket = safePath.join(suite.dir(), 's');
+    const server = createServer();
+    await new Promise<void>((resolve) => { server.listen(socket, resolve); });
+    try {
+      const expected: unknown = expect.objectContaining({ code: 'EFTYPE', path: socket });
+      await expect(readTextContent(socket)).rejects.toThrow(expected as Error);
+      expect(() => readTextContentSync(socket)).toThrow(expected as Error);
+    } finally {
+      await new Promise((resolve) => { server.close(resolve); });
+    }
   });
 
   it('readTextContentSync refuses it the same way', () => {

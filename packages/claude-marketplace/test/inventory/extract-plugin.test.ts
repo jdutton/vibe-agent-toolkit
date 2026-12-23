@@ -252,6 +252,15 @@ describe('extractClaudePluginInventory', () => {
 			expect(inv.parseErrors[0]?.path).toContain('plugin.json');
 		});
 
+		it('records a plugin.json that is null as one of the wrong shape', async () => {
+			const root = makePluginWithManifest(safePath.join(tempDir, 'null-manifest'), 'null');
+
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+
+			expect(inv.manifest).toEqual({});
+			expect(inv.parseErrors.map(({ message }) => message)).toEqual([expect.stringContaining('schema validation failed')]);
+		});
+
 		it('records schema validation error and falls back to raw fields', async () => {
 			// `name` is required to be a string — make it a number.
 			// Other fields (version, description) are also numbers to exercise the typeof guards.

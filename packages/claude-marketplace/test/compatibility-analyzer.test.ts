@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import type { ParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { describe, expect, it } from 'vitest';
+import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { analyzeCompatibility } from '../src/compatibility-analyzer.js';
 
@@ -28,6 +29,9 @@ const PYTHON_SCRIPT_PLUGIN = 'python-script-plugin';
 const DESKTOP_INCOMPATIBLE_PLUGIN = 'desktop-incompatible-plugin';
 const TARGET_CLAUDE_CODE = 'claude-code' as const;
 const TARGET_CLAUDE_CHAT = 'claude-chat' as const;
+
+const scratch = tempDirTracker('compat-null-');
+afterEach(scratch.cleanupAll);
 
 describe('analyzeCompatibility', () => {
   it('produces no observations for a pure instruction plugin', async () => {
@@ -84,6 +88,19 @@ describe('analyzeCompatibility', () => {
     const nonexistent = safePath.resolve(import.meta.dirname, 'fixtures', 'nonexistent');
     await expect(analyzeCompatibility(nonexistent, nonexistent, parseDispatcher()))
       .rejects.toThrow();
+  });
+
+  it('blames the plugin for a plugin.json that is null', async () => {
+    const plugin = scratch.create();
+    plantFiles(plugin, { '.claude-plugin/plugin.json': 'null' });
+    await expect(analyzeCompatibility(plugin, plugin, parseDispatcher())).rejects.toThrow(new SyntaxError(`${safePath.join(plugin, '.claude-plugin/plugin.json')} holds null, not an object`));
+  });
+
+  it.each(['hooks/hooks.json', '.mcp.json'])('calls a %s that is null unchecked, and goes on', async (name) => {
+    const plugin = scratch.create();
+    plantFiles(plugin, { '.claude-plugin/plugin.json': '{ "name": "one" }', [name]: 'null' });
+    const { unchecked } = await analyzeCompatibility(plugin, plugin, parseDispatcher());
+    expect(unchecked).toEqual([expect.objectContaining({ path: name, reason: expect.stringContaining('holds null, not an object') })]);
   });
 
   describe('configTargets option', () => {

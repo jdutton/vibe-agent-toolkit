@@ -1,44 +1,33 @@
 /**
- * What `watch` compiles, and says, when files change. `watchDirectories` has its own tests: here a stand-in
- * hands over what it is given, and the test takes each look itself, so none waits for one. The real one
- * is used where its events, its watches or the process are the subject.
+ * What `watch` compiles, and says, when files change. The pause between two looks is the test's: each
+ * ends when the test says so, so nothing here waits for time to pass, but the one test of the real process.
  */
 
-import { spawn } from 'node:child_process';
-import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { type ChildProcess, spawn } from 'node:child_process';
+import { chmodSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { createSymlink, type DirectoriesWatch, mkdirSyncReal, symlinkCapability, type watchDirectories } from '@vibe-agent-toolkit/utils/io';
-import { atLeastTierTimeout, CANNOT_DENY_READS, countersMoved, NODE_EXECUTABLE, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { atLeastTierTimeout, CANNOT_DENY_READS, NODE_EXECUTABLE, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest';
 
-import { compileOnChange, registerWatchCommand } from '../../src/cli/watch-command.js';
+import { compileOnChange, pauseAfter, registerWatchCommand } from '../../src/cli/watch-command.js';
 
-type Options = Parameters<typeof watchDirectories>[1];
-type Watch = (root: string, options: Options) => Promise<DirectoriesWatch>;
-
-/** What stands for `watchDirectories`, and the real one. */
-const watching = vi.hoisted(() => ({ watch: undefined as unknown as Watch, real: undefined as unknown as Watch }));
-vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
-  const io = await importOriginal<{ watchDirectories: Watch }>();
-  watching.real = io.watchDirectories;
-  return { ...io, watchDirectories: ((...given) => watching.watch(...given)) satisfies Watch };
-});
-
-/** For what another process or the system does, on a loaded machine. */
+/** For what another process does, on a loaded machine. */
 const PATIENCE = { timeout: atLeastTierTimeout(inject('tierTestTimeout'), 20_000), interval: 10 };
 
 const scratch = tempDirTracker('watch-command-');
-const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
 let base: string;
 let input: string;
 let output: string;
 let said: string[];
-let watch: DirectoriesWatch | undefined;
-/** What the watch was asked for. */
-let asked: Options;
+/** The pause the watch is in: ends it, and resolves when the next one begins. */
+let look: () => Promise<void>;
+/** When the next file is written, in seconds: two writes are never at the same time, however coarse the disk's clock. */
+let now: number;
+let child: ChildProcess | undefined;
 
 beforeEach(() => {
   base = scratch.create();
@@ -46,12 +35,7 @@ beforeEach(() => {
   output = safePath.join(base, 'out');
   mkdirSyncReal(input);
   said = [];
-  asked = undefined as unknown as Options;
-  watching.watch = async (_root, options) => {
-    asked = options;
-    await options.onChange();
-    return { close: () => undefined, ended: Promise.resolve() };
-  };
+  now = 1_000_000_000;
   const say = (...parts: unknown[]): void => {
     // The time of day is not the subject.
     said.push(parts.join(' ').replace(/^\[[^\]]*\]/u, '[time]').replaceAll(base, '<base>'));
@@ -60,10 +44,10 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(say);
 });
 afterEach(() => {
-  watch?.close();
-  watch = undefined;
+  // However its test ended.
+  child?.kill('SIGKILL');
+  child = undefined;
   vi.restoreAllMocks();
-  Object.defineProperty(process, 'platform', platform);
   scratch.cleanupAll();
 });
 
@@ -71,19 +55,34 @@ const write = (name: string, text: string): void => {
   const path = safePath.join(input, name);
   mkdirSyncReal(safePath.join(path, '..'), { recursive: true });
   writeFileSync(path, text);
+  now += 1;
+  utimesSync(path, now, now);
 };
 const compiled = (name: string): string => readFileSync(safePath.join(output, name), 'utf8');
 
 /** Start the watch, its first look taken. */
-async function start(pattern?: string): Promise<void> {
-  watch = await compileOnChange({ inputDir: input, outputDir: output, ...(pattern === undefined ? {} : { pattern }) });
+async function start(pattern = '**/*.md', inputDir = input): Promise<void> {
+  let paused = Promise.withResolvers<void>();
+  let resume = Promise.withResolvers<void>();
+  const running = compileOnChange({ inputDir, outputDir: output, pattern }, () => {
+    paused.resolve();
+    return resume.promise;
+  });
+  look = async () => {
+    const pause = resume;
+    paused = Promise.withResolvers();
+    resume = Promise.withResolvers();
+    pause.resolve();
+    await Promise.race([paused.promise, running]);
+  };
+  await Promise.race([paused.promise, running]);
 }
 
-/** Do `change`, and take one look: what it said. */
+/** Do `change`, and have the watch look: what it said. */
 async function saidAfter(change: () => void): Promise<string[]> {
   const from = said.length;
   change();
-  await asked.onChange();
+  await look();
   return said.slice(from);
 }
 
@@ -149,31 +148,104 @@ describe('compileOnChange', () => {
   });
 });
 
-describe('compileOnChange, what it cannot see', () => {
-  const unseen = (file: string): string => `Note: ${file} leads to a file that is not watched: a change to it is seen only when something watched changes too`;
+describe('compileOnChange, whatever way a change is made', () => {
+  const capability = symlinkCapability();
+  const at = (...names: string[]): string => safePath.join(base, ...names);
+  const link = (target: string, path: string, type: 'dir' | 'file' = 'dir'): void => {
+    if (capability !== null) createSymlink(capability, target, path, type);
+  };
+  const changed = (file: string): string[] => [`[time] File changed: ${file}`, RECOMPILED];
+  const GONE = 'Note: <base>/in is not there: waiting for it';
 
-  it('names a match that leads out of the input or of the pattern, at the start and when it is added', async (ctx) => {
-    const capability = symlinkCapability();
-    if (capability === null) return ctx.skip('this process may not make a link');
-    writeFileSync(safePath.join(base, 'shared.md'), '# Shared');
-    write('docs/inside.md', '# Inside');
-    write('other/target.md', '# Target');
-    const link = (target: string, name: string): void => createSymlink(capability, target, safePath.join(input, 'docs', name), 'file');
-    link(safePath.join(base, 'shared.md'), 'out.md');
-    link(safePath.join(input, 'other', 'target.md'), 'beside.md');
-    link(safePath.join(input, 'docs', 'inside.md'), 'within.md');
-    await start('docs/*.md');
-    expect(said).toEqual([unseen('docs/beside.md'), unseen('docs/out.md'), 'Initial compilation: 4 succeeded, 0 failed', '']);
+  interface Case {
+    /** Beside `in/a.md`, `# A`. */
+    readonly given?: () => void;
+    readonly pattern?: string;
+    /** Each change, one look after it, and what that said. */
+    readonly steps: readonly (readonly [change: () => void, said: readonly string[]])[];
+  }
+  const CASES: Record<string, Case> = {
+    'an edit that leaves the length as it was': { steps: [[() => write('a.md', '# B'), changed('a.md')]] },
+    'a save by a rename over the file': {
+      steps: [[() => { write('a.tmp', '# B'); renameSync(at('in/a.tmp'), at('in/a.md')); }, changed('a.md')]],
+    },
+    'a rename': { steps: [[() => renameSync(at('in/a.md'), at('in/b.md')), ['[time] File removed: a.md', '[time] File added: b.md', RECOMPILED]]] },
+    'the input removed, then made again': {
+      steps: [
+        [() => rmSync(input, { recursive: true }), [GONE, '[time] File removed: a.md']],
+        [() => write('a.md', '# A'), ['[time] File added: a.md', RECOMPILED]],
+        [() => write('a.md', '# B'), changed('a.md')],
+      ],
+    },
+    'an edit outside the input, which the pattern climbs to': {
+      given: () => write('../beside/x.md', '# X'),
+      pattern: '../beside/*.md',
+      steps: [[() => write('../beside/x.md', '# Y'), changed('../beside/x.md')]],
+    },
+  };
+  const LINK_CASES: Record<string, Case> = {
+    'an edit to the file a link leads to': {
+      given: () => { write('../beside/x.md', '# X'); link(at('beside/x.md'), at('in/linked.md'), 'file'); },
+      steps: [[() => write('../beside/x.md', '# Y'), changed('linked.md')]],
+    },
+    'a link to a file pointed elsewhere, and an edit there': {
+      given: () => { write('../one.txt', '# 1'); write('../two.txt', '# 2'); link(at('one.txt'), at('in/linked.md'), 'file'); },
+      steps: [
+        [() => { rmSync(at('in/linked.md')); rmSync(at('one.txt')); link(at('two.txt'), at('in/linked.md'), 'file'); }, changed('linked.md')],
+        [() => write('../two.txt', '# 3'), changed('linked.md')],
+      ],
+    },
+    'an edit to the file a link inside the input leads to': {
+      given: () => { write('kept/x.txt', '# X'); link(at('in/kept/x.txt'), at('in/linked.md'), 'file'); },
+      steps: [[() => write('kept/x.txt', '# Y'), changed('linked.md')]],
+    },
+    'an edit behind a linked folder': {
+      given: () => { write('../beside/x.md', '# X'); link(at('beside'), at('in/docs')); },
+      pattern: 'docs/*.md',
+      steps: [[() => write('../beside/x.md', '# Y'), changed('docs/x.md')]],
+    },
+    'the input, a link, pointed elsewhere, and an edit there': {
+      given: () => {
+        write('../two/a.md', '# 2');
+        renameSync(input, at('one'));
+        link(at('one'), input);
+      },
+      steps: [
+        [() => { rmSync(input); link(at('two'), input); }, changed('a.md')],
+        [() => rmSync(at('one'), { recursive: true }), []],
+        [() => write('../two/a.md', '# 3'), changed('a.md')],
+      ],
+    },
+  };
 
-    expect(await saidAfter(() => link(safePath.join(base, 'shared.md'), 'late.md'))).toEqual(['[time] File added: docs/late.md', unseen('docs/late.md'), RECOMPILED]);
+  const check = async ({ given, pattern, steps }: Case): Promise<void> => {
+    write('a.md', '# A');
+    given?.();
+    await start(pattern);
+    for (const [change, expected] of steps) expect(await saidAfter(change)).toEqual(expected);
+    // Seen once.
+    expect(await saidAfter(() => undefined)).toEqual([]);
+  };
+  it.each(Object.entries(CASES))('sees %s', async (_what, row) => { await check(row); });
+  it.skipIf(capability === null).each(Object.entries(LINK_CASES))('sees %s', async (_what, row) => { await check(row); });
+
+  it.skipIf(CANNOT_DENY_READS || capability === null)('calls nothing removed below a folder that cannot be read, a pattern climbing out of a linked input', async () => {
+    write('../closed/x.md', '# X');
+    renameSync(input, at('real'));
+    link(at('real'), input);
+    await start('../closed/*.md');
+    chmodSync(at('closed'), 0o000);
+    try {
+      expect(await saidAfter(() => undefined)).toEqual([expect.stringMatching(/^Watcher error: <base>\/closed is left out until it can be read: EACCES/)]);
+      expect(await saidAfter(() => undefined)).toEqual([]);
+    } finally {
+      chmodSync(at('closed'), 0o755);
+    }
+    expect(await saidAfter(() => write('../closed/x.md', '# Y'))).toEqual(changed('../closed/x.md'));
   });
+});
 
-  it('names what the pattern itself finds outside the input', async () => {
-    writeFileSync(safePath.join(base, 'beside.md'), '# Beside');
-    await start('../*.md');
-    expect(said[0]).toBe(unseen('../beside.md'));
-  });
-
+describe('compileOnChange, what it cannot read', () => {
   it.skipIf(CANNOT_DENY_READS)('names a directory it cannot read once, compiles the rest, and does not call its files removed', async () => {
     write('closed/a.md', '# A');
     write('b.md', '# B');
@@ -183,8 +255,6 @@ describe('compileOnChange, what it cannot see', () => {
       chmodSync(closed, 0o000);
       const lines = await saidAfter(() => {
         write('c.md', '# C');
-        // A directory at a time, as on Linux, the watch meets the refusal too.
-        asked.onUnwatched(closed, watchError('EACCES', -13));
       });
       expect(lines).toEqual([expect.stringMatching(/^Watcher error: <base>\/in\/closed is left out until it can be read: EACCES/), '[time] File added: c.md', RECOMPILED]);
       expect(await saidAfter(() => write('d.md', '# D'))).toEqual(['[time] File added: d.md', RECOMPILED]);
@@ -212,71 +282,19 @@ describe('compileOnChange, what it cannot see', () => {
     }
     expect(await saidAfter(() => undefined)).toEqual(['[time] File added: a.md', RECOMPILED]);
   });
-
-  it('names each directory the system will not watch, and counts those past its limit', async () => {
-    await start();
-    const refuse = (code: string, errno: number, ...names: string[]): void => {
-      for (const name of names) asked.onUnwatched(safePath.join(input, name), watchError(code, errno));
-    };
-    expect(await saidAfter(() => {
-      refuse('EACCES', -13, 'shut', 'closed');
-      refuse('ENOSPC', -28, 'a', 'b', 'c');
-    })).toEqual([
-      'Watcher error: changes in <base>/in/shut are not seen: EACCES: refused, watch',
-      'Watcher error: changes in <base>/in/closed are not seen: EACCES: refused, watch',
-      'Watcher error: changes in 3 directories, the first of them <base>/in/a, are not seen: ENOSPC: refused, watch',
-    ]);
-    expect(await saidAfter(() => refuse('ENOSPC', -28, 'd'))).toEqual(['Watcher error: changes in <base>/in/d are not seen: ENOSPC: refused, watch']);
-  });
 });
 
-/** What `fs.watch` throws. */
-function watchError(code: string, errno: number): Error {
-  return Object.assign(new Error(`${code}: refused, watch`), { code, errno, syscall: 'watch' });
-}
-
-describe('compileOnChange, over the real watch', () => {
-  beforeEach(() => {
-    watching.watch = (...given) => watching.real(...given);
-  });
-
-  it('compiles what the system says was saved', async () => {
-    write('docs/a.md', '# A');
-    await start('docs/**/*.md');
-    await vi.waitUntil(() => {
-      write('docs/b.md', '# B');
-      return said.includes(RECOMPILED);
-    }, PATIENCE);
-    expect(said).toContain('[time] File added: docs/b.md');
-    expect(compiled('docs/b.js')).toContain('# B');
-  });
-
-  it('watches, a directory at a time, only those the pattern looks in', async () => {
-    Object.defineProperty(process, 'platform', { value: 'linux' });
-    write('docs/deep/a.md', '# A');
-    write('node_modules/one/lib/readme.md', '# One');
-    // The input, docs and docs/deep.
-    expect(await countersMoved(['io.fs.watch'], () => start('docs/**/*.md'))).toEqual({ 'io.fs.watch': 3 });
-  });
+it('pauses a second between two looks, or twenty times what the last one took', () => {
+  expect([0, 50, 51, 3000].map((looked) => pauseAfter(looked))).toEqual([1000, 1000, 1020, 60_000]);
 });
 
 describe('the watch command', () => {
-  it('passes the pattern on, waits for the watch to end, and exits 2 when it fails', async () => {
-    const failing = Promise.withResolvers<void>();
-    watching.watch = async (_root, options) => {
-      asked = options;
-      return { close: () => undefined, ended: failing.promise };
-    };
+  it('says why it cannot go on, and exits 2', async () => {
     const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
     const program = new Command();
     registerWatchCommand(program);
-    const running = program.parseAsync(['watch', input, output, '--pattern', 'docs/*.md'], { from: 'user' });
-    await vi.waitFor(() => expect(asked).toBeDefined(), PATIENCE);
-    expect(['docs/a.md', 'a.md'].filter((path) => asked.concerns(path))).toEqual(['docs/a.md']);
-    expect(exit).not.toHaveBeenCalled();
-    failing.reject(new Error('the disk is gone'));
-    await running;
-    expect(said.at(-1)).toBe('Watcher error: the disk is gone');
+    await program.parseAsync(['watch', input, output, '--pattern', 'a'.repeat(70_000)], { from: 'user' });
+    expect(said.at(-1)).toBe('Watcher error: pattern is too long');
     expect(exit).toHaveBeenCalledExactlyOnceWith(2);
   });
 });
@@ -285,23 +303,20 @@ describe('vat-compile-resources watch', () => {
   it('compiles, sees a change, and ends on a signal', async () => {
     write('a.md', '# A');
     const bin = safePath.join(import.meta.dirname, '../../bin/vat-compile-resources');
-    const child = spawn(NODE_EXECUTABLE, [bin, 'watch', input, output], { stdio: ['ignore', 'pipe', 'inherit'] });
-    const ended = new Promise<unknown[]>((resolve) => child.once('exit', (...how) => resolve(how)));
+    const running = spawn(NODE_EXECUTABLE, [bin, 'watch', input, output], { stdio: ['ignore', 'pipe', 'inherit'] });
+    child = running;
+    let ended: unknown[] | undefined;
+    running.once('exit', (...how) => { ended = how; });
     const lines: string[] = [];
-    createInterface({ input: child.stdout }).on('line', (line) => lines.push(line));
+    createInterface({ input: running.stdout }).on('line', (line) => lines.push(line));
     const has = (text: string): boolean => lines.some((line) => line.includes(text));
-    try {
-      await vi.waitUntil(() => has('Initial compilation: 1 succeeded, 0 failed'), PATIENCE);
-      await vi.waitUntil(() => {
-        write('b.md', '# B');
-        return has('File added: b.md');
-      }, PATIENCE);
-      child.kill('SIGTERM');
-      expect(await ended).toEqual([null, 'SIGTERM']);
-      // Windows ends a process from outside without a word to it.
-      expect(has('Stopping file watcher...')).toBe(process.platform !== 'win32');
-    } finally {
-      child.kill('SIGKILL');
-    }
+    await vi.waitUntil(() => has('Initial compilation: 1 succeeded, 0 failed'), PATIENCE);
+    write('b.md', '# B');
+    await vi.waitUntil(() => has('File added: b.md'), PATIENCE);
+    running.kill('SIGTERM');
+    await vi.waitUntil(() => ended !== undefined, PATIENCE);
+    expect(ended).toEqual([null, 'SIGTERM']);
+    // Windows ends a process from outside without a word to it.
+    await vi.waitUntil(() => process.platform === 'win32' || has('Stopping file watcher...'), PATIENCE);
   });
 });

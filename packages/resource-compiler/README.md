@@ -269,19 +269,15 @@ Compiles everything `compile` would, then again each file that is added or chang
 npx vat-compile-resources watch <input> <output> [options]
 ```
 
-The arguments and options are those of `compile`. An input directory that is not there is
-looked for about once a second, and `watch` says so.
-What was compiled from a file you delete is left in place.
+The arguments and options are those of `compile`. `watch` looks at the matched files about once a second and
+compares each file's size, times and identity with the last look, through links and outside the input directory too.
+On a very large tree it looks less often, so that looking takes at most about a twentieth of the time. It works the
+same on network drives and container mounts.
 
-What it cannot see:
-- A change to a matched link's target that lies outside the input directory or the pattern: `watch` names the
-  link, and compiles it at the next change it does see.
-- A directory it may not read: `watch` names it once, keeps what it compiled from it, and goes on with the rest.
-- A link on the way to the input directory that is pointed elsewhere.
-- On Linux, a rename of a directory above the input directory.
-- On macOS, a directory above the input directory that is deleted, until the tree is made again.
-- Changes on some network drives and container mounts, where the system reports none.
-- On Linux, a directory past the user's inotify limit (`fs.inotify.max_user_watches`): `watch` counts them in one line.
+- An input directory that is not there is waited for, and `watch` says so.
+- A directory it may not read is named once. What was compiled from it is kept, and the rest goes on.
+- What was compiled from a file you delete is left in place.
+- Not seen: a change made and undone between two looks, or one that leaves a file's size, times and identity as they were.
 
 #### `generate-types` - Generate .md.d.ts Declaration Files
 

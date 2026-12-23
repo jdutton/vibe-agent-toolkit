@@ -31,7 +31,7 @@ import type { FileHandle } from 'node:fs/promises';
 import nodeOs from 'node:os';
 
 import { isLinkLoopError } from '../../errors/errno-table.js';
-import { linkRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
+import { linkRefused, openRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
 import { countIo } from '../../work-counters.js';
 import { readEnv } from '../env.js';
 import type { IoOperation } from '../place/io-timing.js';
@@ -54,7 +54,6 @@ const OP = {
   rename: 'io.fs.rename',
   symlink: 'io.fs.symlink',
   chmod: 'io.fs.chmod',
-  watch: 'io.fs.watch',
 } as const satisfies Readonly<Record<string, IoOperation>>;
 
 /** The purpose an operation was called with: `null` for an ordinary call. */
@@ -303,35 +302,6 @@ const chmodAs = async (purpose: CalledWith, path: string, mode: number): Promise
   await performAsync('chmod', OP.chmod, path, purpose, () => nodeFs.promises.chmod(path, mode));
 };
 
-// ---- watch ----------------------------------------------------------------------------------
-
-/** What a watched directory tells its watcher. */
-interface DirectoryListener {
-  /** Something changed: at `name`, relative to the directory in the host's separators, when the OS says where. */
-  readonly changed: (name: string | null) => void;
-  /** The OS stopped watching: the directory tells nothing more. */
-  readonly failed: (error: Error) => void;
-}
-
-/** A watch on one directory. */
-export interface WatchedDirectory {
-  close(): void;
-}
-
-/**
- * Watches one directory: all below it when `recursive`, which macOS and Windows do in one watch and
- * Node imitates elsewhere, uncounted. Counted once, when the watch is asked for.
- */
-const watchDirectoryAs = (purpose: CalledWith, path: string, recursive: boolean, listener: DirectoryListener): WatchedDirectory => {
-  const watcher = performSync('watchDirectory', OP.watch, path, purpose, () => nodeFs.watch(path, { recursive }, (_event, name) => listener.changed(name)));
-  watcher.on('error', listener.failed);
-  return {
-    close() {
-      watcher.close();
-    },
-  };
-};
-
 // ---- open files -----------------------------------------------------------------------------
 
 /**
@@ -526,7 +496,9 @@ async function openJudged(
   flags: number,
   judge: (handle: FileHandle) => Promise<OpenedFacts>,
 ): Promise<CountedReader> {
-  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags));
+  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags)).catch((error: unknown) => {
+    throw openRefused(path, error);
+  });
   let facts: OpenedFacts;
   try {
     facts = await judge(handle);
@@ -611,7 +583,12 @@ const openForReadingNoFollowAs = async (purpose: CalledWith, path: string): Prom
 
 /** {@link openForReadingAs}, synchronously. */
 const openForReadingSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
-  const fd = performSync(OPEN_FOR_READING_SYNC, OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking()));
+  let fd: number;
+  try {
+    fd = performSync(OPEN_FOR_READING_SYNC, OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking()));
+  } catch (error: unknown) {
+    throw openRefused(path, error);
+  }
   let stats: Stats;
   try {
     stats = performSync(OPEN_FOR_READING_SYNC, OP.stat, path, purpose, () => nodeFs.fstatSync(fd));
@@ -662,7 +639,6 @@ export const rename = ordinary(renameAs);
 export const symlinkSync = ordinary(symlinkSyncAs);
 export const symlink = ordinary(symlinkAs);
 export const chmod = ordinary(chmodAs);
-export const watchDirectory = ordinary(watchDirectoryAs);
 export const openFile = ordinary(openFileAs);
 export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
@@ -704,7 +680,6 @@ export const outside = Object.freeze({
   symlinkSync: purposed(symlinkSyncAs),
   symlink: purposed(symlinkAs),
   chmod: purposed(chmodAs),
-  watchDirectory: purposed(watchDirectoryAs),
   openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),

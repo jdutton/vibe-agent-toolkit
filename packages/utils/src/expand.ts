@@ -11,8 +11,6 @@
  *   they mean to use, or for a tree that was built or installed.
  * - `crawlDirectory` (`./crawl`) answers "which files belong to this project": ignore rules apply, and
  *   what it does with a directory it cannot list is the caller's choice.
- *
- * `filePatternReach` tells, reading nothing, where the first one's answers can be: what to watch.
  */
 
-export { expandFilePattern, filePatternReach, type UnreadablePathRuling } from './io/expand/primitives.js';
+export { expandFilePattern, type UnreadablePathRuling } from './io/expand/primitives.js';

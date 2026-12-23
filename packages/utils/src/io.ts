@@ -26,7 +26,6 @@ export {
 } from './io/fs/text-file.js';
 export * from './io/resolve/asset-reference.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
-export { type DirectoriesWatch, watchDirectories, type WatchDirectoriesOptions } from './io/fs/watch.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';
 export { entryPresentAs, entryPresentIn, pathPresent, type PresenceMode } from './io/fs/path-present.js';
 export {

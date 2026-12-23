@@ -1,6 +1,6 @@
 /**
- * An input directory that is itself a link. The `glob` library does not take `**` into one, so each
- * command found nothing there and called that a success.
+ * Which files each command takes where the `glob` library has a rule of its own: an input directory that is
+ * itself a link, which it does not take `**` into, and a pattern far from the input, which it answers absolutely.
  */
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
@@ -31,9 +31,9 @@ const COMMANDS: Record<string, (inputDir: string, pattern: string) => Promise<st
   'generate-types': async (inputDir, pattern) => (await generateTypes(inputDir, pattern, false)).map(({ sourcePath }) => sourcePath),
   watch: async (inputDir, pattern) => {
     const processed = vi.mocked(console.log).mock.calls;
-    const watch = await compileOnChange({ inputDir, outputDir: at('out'), pattern, verbose: true });
-    watch.close();
-    return processed.flatMap(([line]) => /^ {2}Processing (.*)\.\.\.$/.exec(String(line))?.[1] ?? []).map((file) => safePath.join(inputDir, file));
+    const looked = new Error('one look is enough');
+    await expect(compileOnChange({ inputDir, outputDir: at('out'), pattern, verbose: true }, () => Promise.reject(looked))).rejects.toBe(looked);
+    return processed.flatMap(([line]) => /^ {2}Processing (.*)\.\.\.$/.exec(String(line))?.[1] ?? []).map((file) => safePath.resolve(inputDir, file));
   },
 };
 
@@ -52,4 +52,10 @@ describe.skipIf(capability === null).each(Object.keys(COMMANDS))('%s, an input d
     createSymlink(capability, at('real', 'docs'), at('real', 'linked'), 'dir');
     expect(await COMMANDS[command]?.(at(input), pattern)).toEqual(expected.map((path) => at(path)));
   });
+});
+
+it.each(Object.keys(COMMANDS))('%s takes the files of an absolute pattern far from its input', async (command) => {
+  plantFiles(base, { 'a.md': '# A' });
+  const far = process.platform === 'win32' ? 'C:/Windows' : '/usr';
+  expect(await COMMANDS[command]?.(far, at('*.md'))).toEqual([at('a.md')]);
 });

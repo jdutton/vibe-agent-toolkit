@@ -40,6 +40,13 @@ interface FileCounts {
   mcpConfigs: number;
 }
 
+/** The JSON object `raw` holds. `null` is a `SyntaxError`, like non-JSON: the plugin's fault, not VAT's. */
+function parseConfig(raw: string, path: string): Record<string, unknown> {
+  const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+  if (parsed === null) throw new SyntaxError(`${path} holds null, not an object`);
+  return parsed;
+}
+
 /**
  * Read and parse .claude-plugin/plugin.json from the plugin directory.
  * Throws if the file does not exist or is invalid JSON.
@@ -47,7 +54,7 @@ interface FileCounts {
 async function readPluginManifest(pluginDir: string): Promise<PluginManifest> {
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
   const raw = await textOf(openForReading(manifestPath));
-  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  const parsed = parseConfig(raw, manifestPath);
 
   if (!parsed['name'] || typeof parsed['name'] !== 'string') {
     // A `SyntaxError`, like non-JSON: the plugin's fault, not VAT's.
@@ -186,7 +193,7 @@ async function scanConfigFile(
   scan: typeof scanHooksConfig | typeof scanMcpConfig,
 ): Promise<EvidenceRecord[]> {
   const raw = (await readFile(fullPath)).toString('utf-8');
-  return scan(JSON.parse(raw) as Record<string, unknown>, fullPath, locationRoot);
+  return scan(parseConfig(raw, fullPath), fullPath, locationRoot);
 }
 
 /**

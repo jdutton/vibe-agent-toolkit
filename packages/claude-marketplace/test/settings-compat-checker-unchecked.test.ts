@@ -189,8 +189,8 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     expect(check.conflicts).toEqual([]);
   });
 
-  it.each(['directory', 'device'])('says that a hooks.json that is a %s was not checked, and takes it for no hooks', async (what) => {
-    if (what === 'device' && (cap === null || process.platform === 'win32')) return;
+  it.for(['directory', 'device'])('says that a hooks.json that is a %s was not checked, and takes it for no hooks', async (what, ctx) => {
+    if (what === 'device' && (cap === null || process.platform === 'win32')) ctx.skip();
     const plugin = safePath.join(getFixture().root, `hooks-${what}-plugin`);
     await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
     const hooks = safePath.join(plugin, 'hooks.json');
@@ -199,6 +199,13 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
 
     const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
     expect(check).toEqual({ conflicts: [], unchecked: [{ path: hooks, reason: expect.stringContaining('not a regular file') }] });
+  });
+
+  it('says that a SKILL.md that is a directory was not checked', async () => {
+    const plugin = safePath.join(getFixture().root, 'skill-directory-plugin');
+    const skill = safePath.join(plugin, SKILLS, 'a', 'SKILL.md');
+    await fs.mkdir(skill, { recursive: true });
+    expect(await checkSettingsCompatibility(plugin, DENY_BASH, parseDispatcher())).toEqual({ conflicts: [], unchecked: [{ path: skill, reason: expect.stringContaining('not a regular file') }] });
   });
 
   it('takes a Hooks.json for no hooks, whatever the disk thinks of case', async () => {

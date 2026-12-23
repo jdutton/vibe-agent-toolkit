@@ -10,7 +10,7 @@
 
 import type { Stats } from 'node:fs';
 
-import { type FSOption, Glob, glob } from 'glob';
+import { type FSOption, glob } from 'glob';
 
 import { compareCodeUnits } from '../../compare-code-units.js';
 import { fsFaultOf, isUnresolvableLinkError } from '../../errors/errno-table.js';
@@ -103,9 +103,9 @@ function countedFs(refusals: Refusals, look: (path: string) => Promise<Stats>): 
  * belong to a project, by its ignore rules, use `crawlDirectory` (`./crawl`).
  *
  * The matching is the `glob` library's. A name or a `*` goes through a linked directory; `**` mostly
- * does not, by the library's own rule, nor into `directory` itself unless `throughLink`. A link is itself answered as a file, whatever it leads to. A
- * backslash escapes the character after it on every system, so a pattern separates with `/`. Letter
- * case is ignored on macOS and Windows.
+ * does not, by the library's own rule, nor into `directory` itself unless `throughLink`. A link is
+ * itself answered as a file, whatever it leads to. A backslash escapes the character after it on every
+ * system, so a pattern separates with `/`. Letter case is ignored on macOS and Windows.
  *
  * Its calls are placed against `directory`, as a crawl's are against its base.
  *
@@ -115,7 +115,8 @@ function countedFs(refusals: Refusals, look: (path: string) => Promise<Stats>): 
  * @param options.throughLink - Whether `**` enters `directory` when that is a link. The paths found name the link all the same
  * @param options.unreadable - `'refuse'` to throw on a directory or file the pattern needs and the
  *   system will not show, or `{ degrade }` to be handed each such error, one a path in path order
- * @returns The paths relative to `directory`, forward-slashed, directories left out, in code-unit order
+ * @returns The paths relative to `directory`, forward-slashed, directories left out, in code-unit order. An
+ *   absolute pattern may be answered with absolute paths, for files far from `directory`: resolve each against it
  * @throws the file-system error, unchanged (`fsFaultOf` gives its class), under `'refuse'`: of several,
  *   the one whose path sorts first
  */
@@ -125,14 +126,22 @@ export async function expandFilePattern(
 ): Promise<string[]> {
   const refusals = new Refusals();
   const found = await withGivenRoot(options.directory, () =>
-    glob(pattern, globOptions(options.directory, options.dotFiles, refusals, options.throughLink ? lookThrough(options.directory) : lstat)),
+    glob(pattern, {
+      cwd: options.directory,
+      dot: options.dotFiles,
+      nodir: true,
+      absolute: false,
+      posix: true,
+      fs: countedFs(refusals, options.throughLink ? lookThrough(options.directory) : lstat),
+    }),
   );
   for (const error of refusals.inOrder()) {
     // Anything but a file-system error is a defect here, whatever the caller does with a refusal.
     if (options.unreadable === 'refuse' || fsFaultOf(error) === undefined) throw error;
     options.unreadable.degrade(error);
   }
-  return found.toSorted(compareCodeUnits);
+  // An absolute answer on Windows comes with the namespace prefix, which no path of the caller's has.
+  return found.map((path) => path.replace(/^\/\/\?\/(?=[a-z]:\/)/i, '')).toSorted(compareCodeUnits);
 }
 
 /**
@@ -145,49 +154,4 @@ function lookThrough(directory: string): (path: string) => Promise<Stats> {
     const followed = safePath.relative(directory, path) === '' ? await followedStat(path, path) : undefined;
     return followed ?? (await lstat(path));
   };
-}
-
-/** The library's options for one pattern in one directory: the same for finding files and for {@link filePatternReach}. */
-function globOptions(directory: string, dotFiles: boolean, refusals: Refusals, look: (path: string) => Promise<Stats>) {
-  return { cwd: directory, dot: dotFiles, nodir: true, absolute: false, posix: true, fs: countedFs(refusals, look) } as const;
-}
-
-type GlobPattern = Glob<{ readonly cwd: string }>['patterns'][number];
-
-/** Whether {@link expandFilePattern} could answer with the path, or with one beneath it. */
-type PatternReach = (path: string) => boolean;
-
-/**
- * Where the files a pattern names can be, for a caller that watches them: a path the pattern cannot
- * match, nor match anything beneath, need not be watched. It reads nothing, so a directory name the
- * pattern matches whole counts, and what a link leads to is a path of its own.
- *
- * @param pattern - As {@link expandFilePattern}
- * @param options - As {@link expandFilePattern}
- * @returns Tells it of a path relative to `directory`, forward-slashed
- */
-export function filePatternReach(pattern: string, options: { readonly directory: string; readonly dotFiles: boolean }): PatternReach {
-  const directory = toForwardSlash(safePath.resolve(options.directory));
-  const { patterns, nocase } = new Glob(pattern, globOptions(directory, options.dotFiles, new Refusals(), lstat));
-  const spelled = (name: string): string => (nocase ? name.normalize('NFKD').toLowerCase() : name.normalize('NFKD'));
-
-  const reaches = (from: GlobPattern | null, names: readonly string[]): boolean => {
-    const [name, ...below] = names;
-    if (name === undefined) return true;
-    if (from === null) return false;
-    const part = from.pattern();
-    if (part === '.') return reaches(from.rest(), names);
-    if (typeof part === 'string') return spelled(part) === spelled(name) && reaches(from.rest(), below);
-    if (typeof part === 'object') return part.test(name) && reaches(from.rest(), below);
-    // `**`: no directory, or this one and any below it.
-    return (from.hasMore() && reaches(from.rest(), names)) || ((options.dotFiles || !name.startsWith('.')) && reaches(from, below));
-  };
-
-  return (path) =>
-    patterns.some((from) => {
-      const root = from.root();
-      if (root === '') return reaches(from, toForwardSlash(path).split('/'));
-      const whole = safePath.join(directory, path);
-      return spelled(whole).startsWith(spelled(root)) && reaches(from.rest(), toForwardSlash(whole.slice(root.length)).split('/'));
-    });
 }

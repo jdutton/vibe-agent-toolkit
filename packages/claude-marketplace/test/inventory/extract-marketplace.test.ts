@@ -163,6 +163,14 @@ describe('extractClaudeMarketplaceInventory', () => {
 			expect(inv.declared.plugins).toEqual([]);
 		});
 
+		it('records a marketplace.json that is null as one of the wrong shape', async () => {
+			const root = writeMarketplaceJson(safePath.join(tempDir, 'null-manifest'), 'null');
+
+			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+
+			expect(inv).toMatchObject({ manifest: {}, parseErrors: [{ message: expect.stringContaining('schema validation failed') }] });
+		});
+
 		it('treats non-object plugin entries as source=unknown', async () => {
 			const root = writeMarketplaceJson(
 				safePath.join(tempDir, 'non-object-entry'),

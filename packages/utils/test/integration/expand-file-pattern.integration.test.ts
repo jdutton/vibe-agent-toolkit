@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { compareCodeUnits } from '../../src/compare-code-units.js';
 import { fsFaultOf } from '../../src/errors/errno-table.js';
-import { expandFilePattern, filePatternReach } from '../../src/expand.js';
+import { expandFilePattern } from '../../src/expand.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { type FaultFsSession, installFaultFs } from '../../src/testing/fault-fs.js';
@@ -243,6 +243,13 @@ describe('what it finds, stated', () => {
     expect(await expandOrThrow('**/*', { directory: safePath.join(plain, 'top.md'), dotFiles: true, throughLink })).toEqual([]);
   });
 
+  it('an absolute path for a file far from the directory, which still resolves against it', async () => {
+    const far = `${toForwardSlash(plain)}/docs/*.md`;
+    const directory = process.platform === 'win32' ? 'C:/Windows' : '/usr';
+    const found = await expandOrThrow(far, { directory, dotFiles: false });
+    expect(found.map((path) => toForwardSlash(safePath.resolve(directory, path)))).toEqual(['docs/B.md', 'docs/a.md'].map((name) => toForwardSlash(safePath.join(plain, name))));
+  });
+
   it('a directory that is itself a link, entered by ** only when asked', async ({ skip }) => {
     const linkedDirectory = safePath.join(linkedTree(skip), 'pk', 'two');
     const found = (pattern: string, throughLink: boolean, directory = linkedDirectory): Promise<string[]> => expandOrThrow(pattern, { directory, dotFiles: true, throughLink });
@@ -425,57 +432,5 @@ describe('a directory it must read but cannot is thrown', () => {
     expect(found).toEqual(['dist/out.md', 'docs/B.md', 'docs/a.md', 'docs/note.txt']);
     expect(refused.map((error) => fsFaultOf(error)?.errno)).toEqual(['EIO', 'EACCES']);
     expect(refused.map((error) => toForwardSlash(fsFaultOf(error)?.path ?? ''))).toEqual(['docs/deep', 'pk'].map((name) => toForwardSlash(safePath.join(plain, name))));
-  });
-});
-
-describe('filePatternReach', () => {
-  const reach = (pattern: string, dotFiles = false): ((path: string) => boolean) => filePatternReach(pattern, { directory: '/in/tree', dotFiles });
-
-  it.each<[pattern: string, reached: string[], not: string[]]>([
-    ['docs/**/*.md', ['docs', 'docs/a', 'docs/a/b.md', 'docs/a.txt'], ['node_modules', 'node_modules/x/a.md', 'doc', 'docs/.git', 'docs/.git/a.md']],
-    ['*.md', ['a.md'], ['a.txt', 'docs', 'docs/a.md', '.a.md']],
-    ['docs/*/x.md', ['docs', 'docs/a', 'docs/a/x.md'], ['docs/a/y.md', 'docs/a/x.md/b', 'x.md']],
-    ['{docs,src}/**/*.md', ['docs/a', 'src/a.md'], ['lib', 'lib/a.md']],
-    ['./docs/a.md', ['docs', 'docs/a.md'], ['docs/b.md', 'a.md']],
-    ['**/deep/*.md', ['a', 'a/b/c', 'a/deep/x.md'], ['.a/deep/x.md']],
-    ['**', ['a', 'a/b.txt'], ['.a', 'a/.b']],
-    ['.config/**/*.md', ['.config', '.config/a.md'], ['.other/a.md']],
-    ['/in/tree/docs/*.md', ['docs', 'docs/a.md'], ['a.md', 'docs/a/b.md']],
-    ['/elsewhere/*.md', [], ['a.md', 'elsewhere/a.md']],
-    ['../tree2/*.md', [], ['a.md', 'tree2/a.md']],
-  ])('%s', (pattern, reached, not) => {
-    const paths = [...reached, ...not];
-    expect(paths.filter(reach(pattern))).toEqual(reached);
-  });
-
-  it.each([
-    'docs/caf\u00E9/*.md',
-    'docs/cafe\u0301/*.md',
-    'DOCS/*.MD',
-    'docs/CAF\u00C9/a.md',
-    '{docs,Lib}/A.md',
-    'docs/\uFB01le/a.md',
-    'docs/file/a.md',
-  ])('admits exactly the files the pattern names, however this system spells them: %s', async (pattern) => {
-    const directory = scratch.create();
-    const files = ['docs/cafe\u0301/a.md', 'docs/b.md', 'docs/\uFB01le/a.md', 'lib/a.md', 'lib/b.txt'];
-    plantFiles(directory, Object.fromEntries(files.map((file) => [file, ''])));
-    // The pattern's own spelling comes back for a name it says in full.
-    const spelled = (file: string): string => file.normalize('NFKD').toLowerCase();
-    const named = new Set((await expandFilePattern(pattern, { directory, dotFiles: false, throughLink: false, unreadable: 'refuse' })).map(spelled));
-    const admits = filePatternReach(pattern, { directory, dotFiles: false });
-    expect(files.filter(admits)).toEqual(files.filter((file) => named.has(spelled(file))));
-    // And every directory on the way to one.
-    const above = [...named].flatMap((file) => [...file.matchAll(/\//g)].map(({ index }) => file.slice(0, index)));
-    expect(above.filter((directoryName) => !admits(directoryName))).toEqual([]);
-  });
-
-  it('takes a name that starts with a dot when the files do', () => {
-    expect(reach('**/*.md', true)('.a/.b.md')).toBe(true);
-  });
-
-  it('reads nothing', async () => {
-    const delta = await ioDeltaOf(() => reach('docs/**/*.md')('docs/a.md'));
-    expect(Object.keys(delta).filter((name) => name.startsWith('io.'))).toEqual([]);
   });
 });

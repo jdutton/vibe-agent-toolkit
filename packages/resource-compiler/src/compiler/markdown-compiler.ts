@@ -2,10 +2,10 @@
  * Markdown compiler orchestrator - coordinates the compilation pipeline
  */
 
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { expandFilePattern, filePatternReach, type UnreadablePathRuling } from '@vibe-agent-toolkit/utils/expand';
+import { expandFilePattern, type UnreadablePathRuling } from '@vibe-agent-toolkit/utils/expand';
 import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
@@ -51,7 +51,7 @@ export async function compileMarkdownResources(
  *
  * @param options - Compilation options
  * @param unreadable - What to do about a directory the pattern needs and the system will not show
- * @returns Paths relative to the input directory, forward-slashed and sorted
+ * @returns Paths relative to the input directory, or absolute ({@link inputFile}), forward-slashed and sorted
  */
 export async function findMarkdownFiles(options: CompileOptions, unreadable: UnreadablePathRuling): Promise<string[]> {
   const { inputDir, outputDir, pattern = DEFAULT_PATTERN, verbose = false } = options;
@@ -71,15 +71,15 @@ export async function findMarkdownFiles(options: CompileOptions, unreadable: Unr
   return files;
 }
 
-/** Whether {@link findMarkdownFiles} could answer with the path, relative to the input directory, or one beneath it. */
-export function markdownFilesReach({ inputDir, pattern = DEFAULT_PATTERN }: CompileOptions): (path: string) => boolean {
-  return filePatternReach(pattern, { directory: inputDir, dotFiles: false });
+/** The path of a file a pattern found, as the input directory was typed: an absolute pattern may find an absolute one. */
+export function inputFile(inputDir: string, file: string): string {
+  return isAbsolute(file) ? file : safePath.join(inputDir, file);
 }
 
 /**
  * Compile the files named, whatever the pattern says.
  *
- * @param files - Paths relative to the input directory
+ * @param files - Paths as {@link findMarkdownFiles} gives them
  * @param options - Compilation options
  * @returns One result per file, in the order given
  */
@@ -91,7 +91,7 @@ export function compileFiles(files: readonly string[], options: CompileOptions):
 /**
  * Compile a single markdown file
  *
- * @param relativeFilePath - Path relative to inputDir
+ * @param relativeFilePath - Path relative to inputDir, or absolute
  * @param inputDir - Input directory
  * @param outputDir - Output directory
  * @param verbose - Enable verbose logging
@@ -103,7 +103,7 @@ function compileSingleFile(
   outputDir: string,
   verbose: boolean,
 ): CompileResult {
-  const sourcePath = safePath.join(inputDir, relativeFilePath);
+  const sourcePath = inputFile(inputDir, relativeFilePath);
 
   try {
     // Read markdown file

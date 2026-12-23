@@ -48,6 +48,8 @@ describe('exportedPath', () => {
   it('tells a path the exports close from one they say nothing of', () => {
     expect(exportedPath({ './*': './*', './a.md': null }, './a.md')).toBeNull();
     expect(exportedPath({ './a.md': { deno: './b.md' } }, './a.md')).toBeNull();
+    // Closed to an import, whatever a require would take.
+    expect(exportedPath({ './a.md': { import: null, require: './b.md' } }, './a.md')).toBeNull();
     for (const exports of [undefined, null, './index.js', ['./index.js'], { import: './index.js' }, { './b.md': './b.md' }, { './deep/*': './*' }, { './a*.md': './b.md' }]) {
       expect(exportedPath(exports, './a.md')).toBeUndefined();
     }

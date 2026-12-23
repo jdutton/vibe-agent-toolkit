@@ -98,12 +98,22 @@ function packageAround(directory: string): string | undefined {
   return undefined;
 }
 
+/** The text of a `package.json`: a named pipe is refused, not waited on, and a byte-order mark is no part of it. */
+function textOf(manifest: string): string {
+  const reader = outside.openForReadingSync('packageResolution', manifest);
+  try {
+    return new TextDecoder('utf-8').decode(reader.readAll());
+  } finally {
+    reader.close();
+  }
+}
+
 /** What the `package.json` in `directory` says; `undefined` when there is none. */
 function manifestOf(directory: string, modulePath: string): { name?: unknown; exports?: unknown } | undefined {
   if (!entryPresentIn(directory, PACKAGE_JSON, 'packageResolution')) return undefined;
   const manifest = safePath.join(directory, PACKAGE_JSON);
   try {
-    return (JSON.parse(outside.readFileSync('packageResolution', manifest).toString('utf-8')) as { name?: unknown; exports?: unknown } | null) ?? undefined;
+    return (JSON.parse(textOf(manifest)) as { name?: unknown; exports?: unknown } | null) ?? undefined;
   } catch (cause) {
     throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(cause)}). Fix or reinstall the package.`, { cause });
   }

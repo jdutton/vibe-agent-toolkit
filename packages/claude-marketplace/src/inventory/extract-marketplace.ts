@@ -84,7 +84,7 @@ export async function extractClaudeMarketplaceInventory(
 	}
 
 	const result = MarketplaceManifestSchema.safeParse(raw);
-	const data = result.success ? result.data : (raw as Record<string, unknown>);
+	const data = result.success ? result.data : ((raw ?? {}) as Record<string, unknown>);
 
 	if (!result.success) {
 		parseErrors.push({

@@ -25,6 +25,7 @@ export function exportedPath(exports: unknown, subpath: string): string | null |
   for (const conditions of CONDITIONS) {
     const target = targetOf(exports[key], conditions);
     if (typeof target === 'string') return target.replaceAll('*', () => matched);
+    if (target === null) return null;
   }
   return null;
 }

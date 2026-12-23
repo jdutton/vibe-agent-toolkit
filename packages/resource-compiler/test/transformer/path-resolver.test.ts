@@ -122,6 +122,12 @@ describe('resolveMarkdownPath', () => {
       expect(resolveMarkdownPath('prompts/plain.md', importer)).toBe(safePath.join(root, 'node_modules/prompts/plain.md'));
     });
 
+    it('reads a package.json behind a byte-order mark, as Node does', () => {
+      const root = suite.create();
+      plantFiles(root, { 'node_modules/prompts/package.json': `\uFEFF${JSON.stringify({ exports: { './core.md': './dist/core.md' } })}`, 'node_modules/prompts/dist/core.md': '# Core' });
+      expect(resolveMarkdownPath('prompts/core.md', safePath.join(root, 'index.ts'))).toBe(safePath.join(root, 'node_modules/prompts/dist/core.md'));
+    });
+
     it('says a package is broken, not that the document is missing', () => {
       const { importer } = projectWith('node_modules/prompts/package.json');
       expect(() => resolveMarkdownPath('prompts/docs/core.md', importer)).toThrow(expect.objectContaining({ code: 'ASSET_REFERENCE_UNREADABLE' }));
