@@ -741,22 +741,22 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`admin-schema.ts:30`](../../packages/cli/src/commands/rag/admin-schema.ts)
 - **Fix:** record the index time when `rag index` writes, and make `lastIndexed` nullable.
 
-### `clear()` or `close()` during `indexResources()` damages the index, and `clear()` reports success
+### Overlapping `indexResources()` runs store documents twice, with no error
 
-- **Blocks:** the stable tag
-- **Severity:** Critical · **Effort:** M · **User-visible:** yes, to a program that uses the library; no command does it
-- **Mechanism:** `LanceDBRAGProvider.close()`, which `clear()` calls first, waits for the embed under way
-  (`dispose()` of the embedding provider), not for the `indexResources()` that asked for it. That run goes on: it
-  reopens the connection the close dropped, or writes through a table that is being closed.
-- **Reproduce:** index several documents with an `embedBatch` that calls `clear()` on the same provider, without
-  awaiting it, at its fourth call. `clear()` resolves, `indexResources()` counts every document with no error, and
-  the index holds only those after the clear, or fewer. With `close()` instead, a document can fail with
-  `Table 'rag_chunks' already exists`. Either can print `The same native value cannot be borrowed mutably`.
-  An index that no longer opens after `clear()`, and surplus chunks after `close()`, have been seen too.
-- **Where:** `close` and `clear` in
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, to a program that uses the library; no command
+  does it. Not a regression: 0.1.42 does the same.
+- **Mechanism:** `indexResource` looks for a document's rows, embeds it, then adds its rows. Two runs of one
+  `LanceDBRAGProvider` that hold the same new or changed document both look before either adds, so both add. The
+  provider lets index runs and reads overlap; only `close()` and `clear()` wait.
+- **Reproduce:** on an existing index, start two `indexResources()` calls together over the same new documents.
+  Both return `errors: []` and the index holds most of them twice; changed documents, often. Later runs skip
+  them, so the copies stay until the document changes or is deleted.
+- **On a database with no chunk table yet** the overlap also fails aloud: two runs both create the table, and
+  documents are left out with `Table 'rag_chunks' already exists` in `errors`. A `getStats()` meanwhile can throw
+  `RAG_DATABASE_UNREADABLE`, "its files are damaged", because LanceDB lists a table it is still writing.
+- **Where:** `indexResource` and `reconnectAndOpenTable` in
   [`lancedb-rag-provider.ts`](../../packages/rag-lancedb/src/lancedb-rag-provider.ts)
-- **Fix:** the provider tracks its running operations, and `close()` and `clear()` wait for them. Test it with a
-  clear during an embed.
+- **Fix:** let no two index runs overlap, and create the table where no read can see it half made.
 
 ### A mid-run `rag index` failure discards the partial counts
 
