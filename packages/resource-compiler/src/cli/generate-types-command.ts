@@ -96,7 +96,7 @@ export async function generateTypes(
   verbose: boolean,
 ): Promise<GenerateTypeResult[]> {
   // Find all markdown files
-  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, unreadable: 'refuse' });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, throughLink: true, unreadable: 'refuse' });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);

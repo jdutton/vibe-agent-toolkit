@@ -8,11 +8,14 @@
  * those, a realpath is refused: it would follow a link nothing has examined ({@link neverAsked}).
  */
 
+import type { Stats } from 'node:fs';
+
 import { type FSOption, Glob, glob } from 'glob';
 
 import { compareCodeUnits } from '../../compare-code-units.js';
 import { fsFaultOf, isUnresolvableLinkError } from '../../errors/errno-table.js';
 import { safePath, toForwardSlash } from '../../path-core.js';
+import { followedStat } from '../fs/link-following.js';
 import { lstat, lstatSync, readdir, readdirSync, readlink, readlinkSync } from '../fs/primitives.js';
 import { withGivenRoot } from '../place/root-store.js';
 
@@ -59,8 +62,8 @@ function neverAsked(path: string): never {
   throw new Error(`the glob library asked for the real path of ${path}, which no option given to it needs`);
 }
 
-/** Our counted functions in the library's shape, each telling `refusals` what it was refused. */
-function countedFs(refusals: Refusals): CountedFs {
+/** Our counted functions in the library's shape, `look` its look at a path, each telling `refusals` what it was refused. */
+function countedFs(refusals: Refusals, look: (path: string) => Promise<Stats>): CountedFs {
   const noted = <T>(call: (path: string) => T) => (path: string): T => {
     try {
       return call(path);
@@ -87,7 +90,7 @@ function countedFs(refusals: Refusals): CountedFs {
     readlinkSync: noted(readlinkSync),
     realpathSync: noted(neverAsked),
     promises: {
-      lstat: notedLater(lstat),
+      lstat: notedLater(look),
       readdir: list,
       readlink: notedLater(readlink),
       realpath: notedLater(neverAsked),
@@ -100,7 +103,7 @@ function countedFs(refusals: Refusals): CountedFs {
  * belong to a project, by its ignore rules, use `crawlDirectory` (`./crawl`).
  *
  * The matching is the `glob` library's. A name or a `*` goes through a linked directory; `**` mostly
- * does not, by the library's own rule. A link is itself answered as a file, whatever it leads to. A
+ * does not, by the library's own rule, nor into `directory` itself unless `throughLink`. A link is itself answered as a file, whatever it leads to. A
  * backslash escapes the character after it on every system, so a pattern separates with `/`. Letter
  * case is ignored on macOS and Windows.
  *
@@ -109,6 +112,7 @@ function countedFs(refusals: Refusals): CountedFs {
  * @param pattern - The pattern: relative to `directory`, or absolute
  * @param options.directory - The directory to look in. An absent one, or a file, holds nothing
  * @param options.dotFiles - Whether `*` and `**` match a name that starts with a dot
+ * @param options.throughLink - Whether `**` enters `directory` when that is a link. The paths found name the link all the same
  * @param options.unreadable - `'refuse'` to throw on a directory or file the pattern needs and the
  *   system will not show, or `{ degrade }` to be handed each such error, one a path in path order
  * @returns The paths relative to `directory`, forward-slashed, directories left out, in code-unit order
@@ -117,11 +121,11 @@ function countedFs(refusals: Refusals): CountedFs {
  */
 export async function expandFilePattern(
   pattern: string,
-  options: { readonly directory: string; readonly dotFiles: boolean; readonly unreadable: UnreadablePathRuling },
+  options: { readonly directory: string; readonly dotFiles: boolean; readonly throughLink: boolean; readonly unreadable: UnreadablePathRuling },
 ): Promise<string[]> {
   const refusals = new Refusals();
   const found = await withGivenRoot(options.directory, () =>
-    glob(pattern, globOptions(options.directory, options.dotFiles, refusals)),
+    glob(pattern, globOptions(options.directory, options.dotFiles, refusals, options.throughLink ? lookThrough(options.directory) : lstat)),
   );
   for (const error of refusals.inOrder()) {
     // Anything but a file-system error is a defect here, whatever the caller does with a refusal.
@@ -131,9 +135,21 @@ export async function expandFilePattern(
   return found.toSorted(compareCodeUnits);
 }
 
+/**
+ * A look at a path that, of `directory` alone, sees what a link leads to: the library then takes it for the
+ * directory it is, and still names everything by it. Its real path instead would move a `..` in the
+ * pattern, and what an absolute one is relative to.
+ */
+function lookThrough(directory: string): (path: string) => Promise<Stats> {
+  return async (path) => {
+    const followed = safePath.relative(directory, path) === '' ? await followedStat(path, path) : undefined;
+    return followed ?? (await lstat(path));
+  };
+}
+
 /** The library's options for one pattern in one directory: the same for finding files and for {@link filePatternReach}. */
-function globOptions(directory: string, dotFiles: boolean, refusals: Refusals) {
-  return { cwd: directory, dot: dotFiles, nodir: true, absolute: false, posix: true, fs: countedFs(refusals) } as const;
+function globOptions(directory: string, dotFiles: boolean, refusals: Refusals, look: (path: string) => Promise<Stats>) {
+  return { cwd: directory, dot: dotFiles, nodir: true, absolute: false, posix: true, fs: countedFs(refusals, look) } as const;
 }
 
 type GlobPattern = Glob<{ readonly cwd: string }>['patterns'][number];
@@ -152,7 +168,7 @@ type PatternReach = (path: string) => boolean;
  */
 export function filePatternReach(pattern: string, options: { readonly directory: string; readonly dotFiles: boolean }): PatternReach {
   const directory = toForwardSlash(safePath.resolve(options.directory));
-  const { patterns, nocase } = new Glob(pattern, globOptions(directory, options.dotFiles, new Refusals()));
+  const { patterns, nocase } = new Glob(pattern, globOptions(directory, options.dotFiles, new Refusals(), lstat));
   const spelled = (name: string): string => (nocase ? name.normalize('NFKD').toLowerCase() : name.normalize('NFKD'));
 
   const reaches = (from: GlobPattern | null, names: readonly string[]): boolean => {

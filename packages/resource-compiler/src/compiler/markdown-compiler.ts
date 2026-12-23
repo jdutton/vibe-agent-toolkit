@@ -62,7 +62,7 @@ export async function findMarkdownFiles(options: CompileOptions, unreadable: Unr
     console.log(`Output: ${outputDir}`);
   }
 
-  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, unreadable });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, throughLink: true, unreadable });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);

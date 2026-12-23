@@ -57,6 +57,8 @@
 - **An import of a package's markdown (`import * as Doc from 'pkg/doc.md'`) inlined the text of `doc.md.d.ts` when the
   package ships one.** It now inlines the document: the one the package's `exports` map the path to (`import` before
   `require`), or the file at that path when they do not map it. Compile again.
+- **`vat-compile-resources compile`, `generate-types` and `watch` found nothing in an input directory that is itself a
+  link, and reported success**, unless the pattern named its files without a leading `**`. They take its files.
 - **An import of a package's own markdown by its own name was not taken from the package's `exports`.** As in Node, the
   `exports` of the package the importing file is in now answer first, before an installed copy of that name.
 - **`vat audit` waited for ever on a named pipe in place of a plugin's `plugin.json`, `marketplace.json` or

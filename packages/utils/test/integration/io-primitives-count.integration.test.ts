@@ -208,7 +208,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     zipOfLocalFolder: op((t) => archivePrimitives.zipOfLocalFolder(t.member)),
   },
   expand: {
-    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, unreadable: 'refuse' })),
+    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, throughLink: false, unreadable: 'refuse' })),
     filePatternReach: op((t) => expandPrimitives.filePatternReach('**/*', { directory: t.member, dotFiles: true })('a')),
   },
   fs: {

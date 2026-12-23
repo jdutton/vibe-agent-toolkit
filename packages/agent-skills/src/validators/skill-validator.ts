@@ -543,7 +543,7 @@ function listMarkdownFiles(
       detail: `${location}: listing refused with ${fault.errno}; an unreferenced file beneath it is not reported`,
     }));
   };
-  return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, unreadable: { degrade } });
+  return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, throughLink: false, unreadable: { degrade } });
 }
 
 /**

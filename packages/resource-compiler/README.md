@@ -259,8 +259,7 @@ npx vat-compile-resources compile src/prompts dist/prompts
 npx vat-compile-resources compile src docs --pattern "guides/**/*.md"
 ```
 
-A directory the pattern needs that cannot be read fails the command. A pattern that starts with `**` finds nothing in
-an input directory that is itself a link: name the directory it leads to.
+A directory the pattern needs that cannot be read fails the command.
 
 #### `watch` - Compile on Change
 
