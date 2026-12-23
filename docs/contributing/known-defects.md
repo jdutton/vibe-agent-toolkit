@@ -455,8 +455,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:**
   - [`skill-packager.ts:2507`](../../packages/agent-skills/src/skill-packager.ts) `copyAndRewriteFile`:
     rewrites links only in `.md`/`.html`/`.htm`.
-  - [`post-build-checks.ts:147`](../../packages/agent-skills/src/post-build-checks.ts) (and 151, 312,
-    399, 472, 500): the packaged-link, unreferenced-file and packaged-path checks read only
+  - [`post-build-checks.ts`](../../packages/agent-skills/src/post-build-checks.ts) `documents`, `isHtml`,
+    `collectReferencedPaths` and `checkMissingReferencedPaths`: the packaged-link, unreferenced-file and packaged-path checks read only
     `.md`/`.html`/`.htm`, lower case.
   - [`skill-validator.ts:413`](../../packages/agent-skills/src/validators/skill-validator.ts)
     `processFileLinks`: `vat skills validate` follows only `.md` links.
@@ -756,6 +756,40 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   (`isUnreadablePathResult`, `countFilesByStatus`)
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
+
+### `vat audit` reads one marketplace.json several times, so its findings can describe two versions
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** only when the file is saved during the run
+- **Mechanism:** the surface listing, the format detection and the marketplace validation each read and
+  parse the file for themselves, and the validation detects the format again first. A file saved
+  between two of these reads is judged as a marketplace of one kind and validated as another.
+- **Reproduce:** make a directory with `.claude-plugin/plugin.json` (`{"name":"p","description":"d","version":"1.0.0"}`)
+  and `.claude-plugin/marketplace.json`
+  (`{"name":"m","owner":{"name":"o"},"plugins":[{"name":"p","source":"./","description":"d"}]}`). Save this
+  as `count.mjs`, and run
+  `NODE_OPTIONS="--import file:///<path>/count.mjs" node packages/cli/dist/bin.js audit <directory>`:
+  the last line gives more than one read.
+
+  ```js
+  import fs from 'node:fs';
+  import { syncBuiltinESMExports } from 'node:module';
+  let reads = 0;
+  for (const [owner, name] of [[fs, 'readFileSync'], [fs, 'openSync'], [fs.promises, 'readFile'], [fs.promises, 'open']]) {
+    const real = owner[name];
+    owner[name] = function (path, ...rest) {
+      if (String(path).endsWith('marketplace.json')) reads += 1;
+      return real.call(this, path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+  process.on('exit', () => process.stderr.write(`reads of marketplace.json: ${reads}\n`));
+  ```
+- **Where:** `enumerateSurfaces` and `detectResourceFormat` in
+  [`format-detection.ts`](../../packages/agent-skills/src/validators/format-detection.ts), their callers in
+  [`audit.ts`](../../packages/cli/src/commands/audit.ts), and
+  [`marketplace-validator.ts`](../../packages/agent-skills/src/validators/marketplace-validator.ts)
+- **Fix:** read and parse the manifest once per audited directory, and pass it to the detection and the
+  validation.
 
 ### A warm `vat validate` checks child re-reads every tracked file while one file's parse is refused
 

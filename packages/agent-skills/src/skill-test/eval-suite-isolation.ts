@@ -33,11 +33,10 @@
  * never a window in which the key exists in the sandbox.
  */
 
-import { lstatSync, readdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import { everywhere, forEachInOrder, isVatError, PathEscapesRootError, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
-import { pathPresent, applyTreePlan, copyRegularFile, copyTree, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
+import { direntKind, everywhere, forEachInOrder, isVatError, PathEscapesRootError, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { pathPresent, applyTreePlan, copyRegularFile, copyTree, lstatSync, planTreeChanges, readdirSync } from '@vibe-agent-toolkit/utils/io';
 
 import { makeWorkspaceDir } from './eval-inputs.js';
 
@@ -131,11 +130,11 @@ export interface IsolateEvalSuiteInput {
 }
 
 /** Copy one entry of the staged suite into the hold dir. VAT's own staged copy: its reads are the environment's. */
-async function holdEntry(from: string, holdDir: string, name: string): Promise<void> {
+async function holdEntry(from: string, holdDir: string, name: string, kind: 'directory' | 'file'): Promise<void> {
   const to = safePath.join(holdDir, name);
   // The reads are classified by the copy itself; a write into the hold dir — VAT's own scratch — here.
   await withFsFault({ side: 'environment', action: `hold the eval suite entry ${from} at ${to}` }, async () => {
-    if (lstatSync(from).isDirectory()) {
+    if (kind === 'directory') {
       await copyTree(from, holdDir, name, { links: 'preserve', side: 'environment', onto: 'fresh' });
       return;
     }
@@ -173,9 +172,10 @@ export async function isolateEvalSuite(input: IsolateEvalSuiteInput): Promise<bo
     // dir itself: a tree copy gives its root the SOURCE's mode, and the hold dir stays 0700.
     if (lstatSync(unit).isDirectory()) {
       const holdDir = input.holdDir;
-      await forEachInOrder(readdirSync(unit), (name) => holdEntry(safePath.join(unit, name), holdDir, name));
+      await forEachInOrder(readdirSync(unit, { withFileTypes: true }), (entry) =>
+        holdEntry(safePath.join(unit, entry.name), holdDir, entry.name, direntKind(entry) === 'directory' ? 'directory' : 'file'));
     } else {
-      await holdEntry(unit, input.holdDir, basename(unit));
+      await holdEntry(unit, input.holdDir, basename(unit), 'file');
     }
     preserved = true;
   }

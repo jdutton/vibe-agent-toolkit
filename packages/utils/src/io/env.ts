@@ -255,8 +255,17 @@ export function readOperatorEnv(name: string, purpose: OperatorEnvPurpose): stri
 /**
  * A frozen copy of the whole environment, for a spawned child's `env` or a cache key. Never look a
  * name up in it: the copy is a plain object, so it loses Windows' case-insensitive lookup. Read a
- * name with {@link readEnv} or {@link readOperatorEnv}.
+ * name with {@link readEnv} or {@link readOperatorEnv}, or look it up in {@link operatorEnvironment}.
  */
 export function envSnapshot(): Readonly<Record<string, string | undefined>> {
   return Object.freeze({ ...process.env });
+}
+
+/**
+ * The live environment itself, for code that looks up names the operator chose and only knows at
+ * run time. On Windows its lookups ignore case, as Windows does: `PATH` finds `Path`, which it does not in an
+ * {@link envSnapshot}. Changes show in it, so take a snapshot where the values must hold still.
+ */
+export function operatorEnvironment(): Readonly<NodeJS.ProcessEnv> {
+  return process.env;
 }

@@ -133,4 +133,16 @@ describe('io/env', () => {
     expect(snapshot['VAT_CONTEXT_PATH']).toBe('before');
     expect(Object.isFrozen(snapshot)).toBe(true);
   });
+
+  it('hands over the live environment, where a later change is seen', () => {
+    const environment = envModule.operatorEnvironment();
+    restorers.push(overrideEnv('OPERATOR_CHOSE_THIS', 'set later'));
+    expect(environment['OPERATOR_CHOSE_THIS']).toBe('set later');
+  });
+
+  it.skipIf(process.platform !== 'win32')('finds a name in any casing on Windows, which a copy does not', () => {
+    restorers.push(overrideEnv('Operator_Chose_This', 'found'));
+    expect(envModule.operatorEnvironment()['OPERATOR_CHOSE_THIS']).toBe('found');
+    expect(envModule.envSnapshot()['OPERATOR_CHOSE_THIS']).toBeUndefined();
+  });
 });

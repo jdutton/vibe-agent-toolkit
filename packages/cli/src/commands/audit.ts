@@ -1832,10 +1832,12 @@ async function auditSubject(
 /**
  * One refused path, one `SCAN_PATH_UNREADABLE` — however many lanes met it.
  *
- * Two lanes can reach the same unreadable directory in one run: the directory
- * walk (`scanDirectory`, which files the synthetic {@link unreadablePathResult})
- * and the distributed-tree detector, which crawls a skill's own directory at any
- * depth and reports what it could not list as an issue ON the skill's result.
+ * Several lanes can reach the same unreadable directory in one run: the directory
+ * walk (`scanDirectory`, which files the synthetic {@link unreadablePathResult}),
+ * and those that report it as an issue ON a result. The distributed-tree detector
+ * is one: it crawls a skill's own directory at any depth. The unreferenced-file
+ * check and a `files:` pattern's search are others, on that same skill, and a
+ * plugin's own crawl reaches the skills inside it.
  * Their populations overlap, but neither contains the other: the walk skips
  * what `--exclude`, the project's `resources.exclude` and gitignore skip, and
  * does not descend at all under `--no-recursive` or when the SKILL.md is named
@@ -1854,8 +1856,11 @@ async function auditSubject(
  * that somehow carried more keeps its other issues (it cannot today, but the
  * filter says what it means rather than assuming).
  *
- * A THIRD lane files synthetic results too: skill discovery under a governing
- * config, which refuses a directory its `skills.include` cannot list and is
+ * Among hosted issues the FIRST wins, across results as within one: the remedy is
+ * the same whichever skill needed the directory.
+ *
+ * Skill discovery under a governing config files synthetic results too: it
+ * refuses a directory its `skills.include` cannot list and is
  * recorded through {@link recordRefusedDiscovery}. In the directory lane the
  * walk has already filed its own synthetic result on that same directory, so
  * two synthetic results can carry one fact. Among synthetics the FIRST wins and
@@ -1865,40 +1870,25 @@ async function auditSubject(
  */
 function dedupeUnreadablePathResults(results: ValidationResult[]): ValidationResult[] {
 	const reported = new Set<string>();
-	for (const result of results) {
-		if (result.type === 'unknown') continue;
-		for (const issue of result.issues) {
-			if (issue.code === 'SCAN_PATH_UNREADABLE') reported.add(issue.location ?? '');
-		}
-	}
-	return results.flatMap((result) => {
+	// Every hosted issue is seen before any synthetic one, wherever it stands in the run.
+	const hosted = results.map((result) => (result.type === 'unknown' ? result : withFirstRefusals(result, reported)));
+	return hosted.flatMap((result) => {
 		if (result.type !== 'unknown') return [result];
-		const kept = withoutHostedRefusals(result, reported);
-		for (const survivor of kept) {
-			for (const issue of survivor.issues) {
-				if (issue.code === 'SCAN_PATH_UNREADABLE') reported.add(issue.location ?? '');
-			}
-		}
-		return kept;
+		const kept = withFirstRefusals(result, reported);
+		return kept.issues.length === 0 ? [] : [kept];
 	});
 }
 
-/**
- * A synthetic result minus the refusals some hosted result already carries —
- * as an empty array when nothing is left, so {@link dedupeUnreadablePathResults}
- * can `flatMap` it away.
- */
-function withoutHostedRefusals(result: ValidationResult, hosted: ReadonlySet<string>): ValidationResult[] {
-	const issues = result.issues.filter(
-		(issue) => !(issue.code === 'SCAN_PATH_UNREADABLE' && hosted.has(issue.location ?? '')),
-	);
-	if (issues.length === 0) return [];
-	if (issues.length === result.issues.length) return [result];
-	return [{
-		...result,
-		...describeIssues(issues, result.type),
-		issues,
-	}];
+/** `result` minus the refusals of a path in `reported`, to which it adds the ones it keeps. */
+function withFirstRefusals(result: ValidationResult, reported: Set<string>): ValidationResult {
+	const issues = result.issues.filter(({ code, location }) => {
+		if (code !== 'SCAN_PATH_UNREADABLE' || location === undefined) return true;
+		if (reported.has(location)) return false;
+		reported.add(location);
+		return true;
+	});
+	if (issues.length === result.issues.length) return result;
+	return { ...result, ...describeIssues(issues, result.type), issues };
 }
 
 async function validateAuditSubject(

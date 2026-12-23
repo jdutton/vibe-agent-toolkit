@@ -1,11 +1,10 @@
-import { existsSync, cpSync, readFileSync } from 'node:fs';
+import { existsSync, cpSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 
 import { countBySeverity, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { globSync } from 'glob';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { applyFilesConfig, mergeFilesConfig } from '../../src/files-config.js';
@@ -377,8 +376,9 @@ async function packageLinkedGlobSkill(
 
 /** Sorted rel paths of every file under `dir`, for whole-subtree comparisons. */
 function subtreeContents(dir: string): string[] {
-  return globSync('**/*', { cwd: dir, nodir: true, dot: true })
-    .map(toForwardSlash)
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isSymbolicLink() || !entry.isDirectory())
+    .map((entry) => safePath.relative(dir, safePath.join(entry.parentPath, entry.name)))
     .sort((a, b) => a.localeCompare(b));
 }
 

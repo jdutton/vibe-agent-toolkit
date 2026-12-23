@@ -72,6 +72,7 @@ export {
   type DroppedGlobMatch,
   type PreBuildGlobFindings,
   type UnmatchedGlobEntry,
+  type UnreadableGlobPath,
 } from './files-config.js';
 
 export {

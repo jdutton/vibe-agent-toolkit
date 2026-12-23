@@ -13,8 +13,6 @@
  * for link resolution and rewriting (replacing the previous inline regex approach).
  */
 
-import { lstatSync, readdirSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 
 import {
@@ -61,7 +59,7 @@ import {
 import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { pathPresent, applyTreePlan, type Ownership, followedKindSync, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, direntKindFollowingSync, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
+import { pathPresent, applyTreePlan, type Ownership, followedKindSync, lstatSync, mkdir, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, findProjectRoot, readdirSync, writeFile } from '@vibe-agent-toolkit/utils/io';
 
 import { copyIntoBundle } from './bundle-copy.js';
 import { getResourceSubdirForFile, type PackagingTarget } from './content-type-routing.js';
@@ -76,7 +74,7 @@ import {
 } from './files-config.js';
 import { packagingInputError, SKILL_NAME_NOT_A_SEGMENT_CODE, SkillPackageChecksFailedError } from './packaging-errors.js';
 import { refusedAmong, SKILL_REACHED_REFUSAL_CONSEQUENCE } from './parse-refusal-issues.js';
-import { checkBrokenPackagedLinks, checkMissingReferencedPaths, checkUnreferencedFiles } from './post-build-checks.js';
+import { checkMissingReferencedPaths, checkPackagedLinks, checkUnreferencedFiles, PackagedOutput } from './post-build-checks.js';
 import {
   checkPackagedTestInput,
   partitionTestInputFileEntries,
@@ -833,7 +831,7 @@ async function preparePackage(
   ];
 
   // 5. Calculate common ancestor of all files (for proper relative path calculation)
-  const allFiles = [skillPath, ...bundledFiles];
+  const allFiles: [string, ...string[]] = [skillPath, ...bundledFiles];
   const effectiveBasePath = findCommonAncestor(allFiles);
 
   // Get relative paths for result
@@ -977,7 +975,11 @@ async function preparePackage(
     // A SKILL.md is a skill definition marker — it must only exist at the root.
     // If another skill's SKILL.md was bundled as a resource, it creates duplicate
     // skill definitions that break marketplace sync and confuse skill consumers.
-    validateNoNestedSkillMd(outputPath, skillMetadata.name);
+    //
+    // The checks from here to `checkMissingReferencedPaths` share one listing, and one read of each
+    // document: every file is in place now, and nothing is written there again before step 14.
+    const packaged = new PackagedOutput(outputPath, options.registries.dispatcher);
+    validateNoNestedSkillMd(packaged, skillMetadata.name);
 
     // 13b. Post-build integrity checks (unreferenced files, broken packaged links).
     //
@@ -992,8 +994,8 @@ async function preparePackage(
       // channel as every other one rather than aborting the run from inside a
       // helper.
       ...collisionIssues,
-      ...await checkUnreferencedFiles(outputPath, filesConfigDests, { dispatcher: options.registries.dispatcher }),
-      ...await checkBrokenPackagedLinks(outputPath, droppedGlobDests, { dispatcher: options.registries.dispatcher }),
+      ...await checkUnreferencedFiles(packaged, filesConfigDests),
+      ...await checkPackagedLinks(packaged, droppedGlobDests),
       // The inverse of checkUnreferencedFiles: paths the docs NAME that the bundle
       // does not contain. Built phase only — a `files:` dest exists here and not in
       // the source tree, so the same check at source phase flags every injected
@@ -1003,7 +1005,7 @@ async function preparePackage(
       // directory, not the plugin the skill will be installed into, so there is no
       // wider root to give it — the sibling-search parameter that measured 1.9%
       // instead of 3.8% was deleted for having no caller. The shipped rate is 3.8%.
-      ...await checkMissingReferencedPaths(outputPath, target, { dispatcher: options.registries.dispatcher }),
+      ...await checkMissingReferencedPaths(packaged, target),
       // The only byte measurement in the pipeline. Built phase for the same reason
       // as its neighbour above: a `files:` entry materializes files here that the
       // source tree does not have, so the bytes that ship are only knowable now.
@@ -2549,7 +2551,7 @@ async function copyAndRewriteFile(
     { side: 'destination', shapeFromSource: true, action: `write ${subject} into the bundle` },
     async () => {
       await mkdir(dirname(targetPath), { recursive: true });
-      await writeFile(targetPath, text, 'utf-8');
+      await writeFile(targetPath, text);
     },
   );
 
@@ -2696,17 +2698,14 @@ function buildHrefRewriter(
  * This should never happen because the link graph walker excludes SKILL.md targets,
  * but this check acts as a safety net in case files are introduced through other means.
  */
-function validateNoNestedSkillMd(outputPath: string, skillName: string): void {
-  const entries = readdirSync(outputPath, { recursive: true, withFileTypes: true });
-  const nestedSkillMds = entries
-    // Followed: a symlinked nested SKILL.md is a nested skill marker all the same.
-    // The tree is VAT's own output: a refused probe is the output's fault, never "no nested skill".
-    .filter(entry => entry.name === 'SKILL.md' && withFsFaultSync(
-      { side: 'destination', origin: 'content', action: `examine ${entry.parentPath}/${entry.name}`, path: safePath.join(entry.parentPath, entry.name) },
-      () => direntKindFollowingSync(entry.parentPath, entry, outputPath),
-    ) === 'file')
-    .map(entry => safePath.relative(outputPath, safePath.join(entry.parentPath, entry.name)))
-    .filter(relativePath => relativePath !== 'SKILL.md'); // Exclude the root SKILL.md
+function validateNoNestedSkillMd(output: PackagedOutput, skillName: string): void {
+  const depth = (relativePath: string): number => toForwardSlash(relativePath).split('/').length;
+  const nestedSkillMds = output.files
+    // Its kind is what a link leads to: a symlinked nested SKILL.md is a nested skill marker all the same.
+    .filter(({ path, kind }) => kind === 'file' && basename(path) === 'SKILL.md')
+    .map(({ path }) => safePath.relative(output.dir, path))
+    .filter(relativePath => relativePath !== 'SKILL.md') // Exclude the root SKILL.md
+    .sort((a, b) => depth(a) - depth(b)); // The shallowest is named first
 
   if (nestedSkillMds.length > 0) {
     throw packagingInputError(
@@ -2796,16 +2795,12 @@ export function extractH1Title(content: string): string | undefined {
 /**
  * Find the common ancestor directory of all file paths
  *
- * @param filePaths - Array of absolute file paths
+ * @param filePaths - Absolute file paths, at least one
  * @returns Common ancestor directory path
  */
-export function findCommonAncestor(filePaths: string[]): string {
-  if (filePaths.length === 0) {
-    return process.cwd();
-  }
-
+export function findCommonAncestor(filePaths: readonly [string, ...string[]]): string {
   if (filePaths.length === 1) {
-    return dirname(filePaths[0] ?? process.cwd());
+    return dirname(filePaths[0]);
   }
 
   // Normalize all paths
@@ -2831,7 +2826,7 @@ export function findCommonAncestor(filePaths: string[]): string {
 
   // If no common directory (different roots), use first file's directory
   if (commonDepth === 0) {
-    return dirname(filePaths[0] ?? process.cwd());
+    return dirname(filePaths[0]);
   }
 
   // Reconstruct common ancestor path

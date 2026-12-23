@@ -3,7 +3,7 @@
  * walk ({@link FollowedWalk}, {@link DirectoryWalkRevisitedError}) and, for a walk
  * contained to a root, a link out of it ({@link CopyLinkEscapesSourceError}).
  * `proveTreeReadable` and `copyTree` under `links: 'follow-contained'` hold both;
- * every other following walk holds a {@link FollowedWalk}.
+ * every other following walk whose output has one path for a file holds a {@link FollowedWalk}.
  */
 
 import { classifyFsFault, type FsSide } from '../../../errors/fs-fault.js';
@@ -33,7 +33,7 @@ export class DirectoryWalkRevisitedError extends VatError {
  * A walk that follows links (`direntKindFollowing`) has no cycle guard by
  * construction: `scripts/loop -> .` makes a copy create `dest/loop/loop/…`,
  * writing every file at every level first, and a hashing walk do the same in
- * memory. Every following walk holds one of these and calls {@link enter}
+ * memory. Every following walk that must give a file one path holds one of these and calls {@link enter}
  * on every directory it recurses into — the root included. A REVISIT is
  * refused, not just a cycle: two links to one directory make the walk's
  * output ambiguous (which spelling is the file's path?), and a refusal that

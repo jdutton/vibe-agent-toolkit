@@ -13,6 +13,8 @@
  * nothing, or what it stands for. There is no default reading.
  */
 
+import { constants } from 'node:fs';
+
 import type { IoPlace } from '../../src/io/place/classify.js';
 import type { SpawnPlace } from '../../src/io/process/primitives.js';
 import type { IoCounter } from '../../src/work-counters.js';
@@ -137,6 +139,8 @@ const REMOVE = once('io.fs.remove');
 const SYMLINK = once('io.fs.symlink');
 /** An open for reading counts its open and its one `fstat`. */
 const OPEN_FOR_READING = classified({ 'io.fs.open': 1, 'io.fs.stat': 1 }, 2);
+/** The same, never through a link: a host with no `O_NOFOLLOW` (Windows) looks at the name before the open and after it. */
+const OPEN_NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) === undefined ? classified({ 'io.fs.open': 1, 'io.fs.stat': 1, 'io.fs.lstat': 2 }, 4) : OPEN_FOR_READING;
 const OPEN = once('io.fs.open');
 const SPAWN_CLASSIFIED = once(SPAWNS);
 const SPAWN_AT_GIT = operation(GIT, { [SPAWNS]: 1 }, 1);
@@ -154,6 +158,10 @@ export const PRIMITIVE_COUNTERS = {
     emptyZip: IN_MEMORY,
     // The library's own listing and reads, counted once each at its edge, in the folder's one place.
     zipOfLocalFolder: classified({ 'io.fs.readdir': 1, 'io.fs.reads': 1 }, 1),
+  },
+  expand: {
+    // Its driver expands `**/*` in a directory of one file: a look at the directory, then its listing.
+    expandFilePattern: classified({ 'io.fs.lstat': 1, 'io.fs.readdir': 1 }, 2),
   },
   fs: {
     lstatSync: LSTAT,
@@ -190,6 +198,7 @@ export const PRIMITIVE_COUNTERS = {
     openFile: OPEN,
     openForReading: OPEN_FOR_READING,
     openForReadingSync: OPEN_FOR_READING,
+    openForReadingNoFollow: OPEN_NO_FOLLOW,
     outside: { kind: 'purposeVariants' },
     homeDirectory: PROCESS_STATE,
     currentDirectory: PROCESS_STATE,

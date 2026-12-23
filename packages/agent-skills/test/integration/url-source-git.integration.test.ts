@@ -2,7 +2,7 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { GIT_CLONE_FAILED_CODE } from '../../src/skill-source/git-clone.js';
 import { resolveUrlSource } from '../../src/skill-source/sources/url-source.js';
@@ -107,4 +107,28 @@ it('refuses a repository that cannot be cloned with a coded refusal the operator
 it('embeds the full 40-char commit SHA in a git url identity (M3)', async () => {
   const result = await resolveUrlSource(bareUrl, undefined, suite.ctx);
   expect(result.identity).toMatch(/^url:.*:[0-9a-f]{40}$/);
+});
+
+// The operator's git config sends the url to a repository on this disk, and matches it as git was
+// given it: the clone works only if git was handed the login.
+it('clones a url with a login, and names the source without it', async () => {
+  const home = safePath.join(suite.root, 'home');
+  mkdirSyncReal(home);
+  const repo = bareUrl.replace('#main', '');
+  const logins = ['operator:s3cret', 's3cret'];
+  writeFileSync(safePath.join(home, '.gitconfig'), logins.map((login) => `[url "${repo}"]\n\tinsteadOf = https://${login}@host.invalid/team/repo.git\n`).join(''));
+  vi.stubEnv('HOME', home);
+  try {
+    const [first, second] = [
+      await resolveUrlSource(`https://${logins[0] ?? ''}@host.invalid/team/repo.git#main`, undefined, suite.ctx),
+      await resolveUrlSource(`https://${logins[1] ?? ''}@host.invalid/team/repo.git#main`, undefined, suite.ctx),
+    ];
+
+    expect(readFileSync(safePath.join(first.stagedDir, 'SKILL.md'), 'utf-8')).toBe('# git skill');
+    expect(first.identity).toMatch(/^url:https:\/\/host\.invalid\/team\/repo\.git#main:[0-9a-f]{40}$/);
+    // One source, whoever logs in to it.
+    expect(second).toEqual(first);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

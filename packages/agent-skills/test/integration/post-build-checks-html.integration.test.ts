@@ -12,7 +12,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { checkBrokenPackagedLinks, checkUnreferencedFiles } from '../../src/post-build-checks.js';
+import { checkBrokenPackagedLinks, checkUnreferencedFiles, withPackagedOutput } from '../../src/post-build-checks.js';
 
 const PACKAGED_BROKEN_LINK = 'PACKAGED_BROKEN_LINK';
 const PACKAGED_UNREFERENCED_FILE = 'PACKAGED_UNREFERENCED_FILE';
@@ -112,7 +112,7 @@ describe('post-build checks: HTML/HTM file support', () => {
       );
 
       // Act
-      const issues = await checkUnreferencedFiles(outputDir, [], { dispatcher: undefined });
+      const issues = await withPackagedOutput(outputDir, (output) => checkUnreferencedFiles(output, []), { dispatcher: undefined });
 
       // Assert: traversal follows HTML <a href> links so linked-page.html is NOT unreferenced
       const unreferencedLocations = issues

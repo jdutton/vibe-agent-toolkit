@@ -21,7 +21,8 @@
  *   `EFTYPE` errno `refuseSpecialFile` raises.
  * - A regular file is opened without blocking and judged again by `fstat` on that
  *   open file, which is the reader the visitor reads: a pipe swapped in after the listing
- *   is refused there, never waited on.
+ *   is refused there, never waited on. So is a link, unless the walk follows links: under
+ *   `preserve` and `refuse` the open never goes through one (`openForReadingNoFollow`).
  *
  * The ROOT is an entry like any other: it is `lstat`-ed, and a root that is a link is handed over
  * (`preserve`) or refused (`refuse`) exactly as a link under it would be. Only `follow-contained`
@@ -44,7 +45,7 @@ import { refuseSpecialFile } from '../../../special-file.js';
 import { withGivenRoot } from '../../place/root-store.js';
 import { requireFollowedStat } from '../link-following.js';
 import { isUnderRoot } from '../path-containment.js';
-import { type CountedReader, lstat, openForReading, readdir } from '../primitives.js';
+import { type CountedReader, lstat, openForReading, openForReadingNoFollow, readdir } from '../primitives.js';
 
 import { CopyLinkEscapesSourceError, FollowedWalk } from './followed-walk.js';
 
@@ -120,14 +121,13 @@ function readingTreeSync<T>(side: FsSide, entry: string, read: () => T): T {
 }
 
 /**
- * Open `path` without blocking and judge it by `fstat` on that open file (`openForReading`); hand
- * the reader to `use` and close it after. A special file is refused (`EFTYPE`) and closed before
+ * Open `path` by `open`, which never blocks and judges it by `fstat` on that open file; hand the reader to `use` and close it after. A special file is refused (`EFTYPE`) and closed before
  * `use` runs. When `use` fails, ITS error is the one reported: the file is still closed, but a
  * close that also fails must not replace a write the visitor failed (a source fault hiding a
  * destination one).
  */
-async function withRegularFile(side: FsSide, path: string, use: (source: CountedReader) => Promise<void>): Promise<void> {
-  const source = await readingTree(side, path, () => openForReading(path));
+async function withRegularFile(side: FsSide, path: string, open: (path: string) => Promise<CountedReader>, use: (source: CountedReader) => Promise<void>): Promise<void> {
+  const source = await readingTree(side, path, () => open(path));
   try {
     await use(source);
   } catch (error: unknown) {
@@ -228,7 +228,9 @@ class TreeWalk {
   /** A file by its listing or its link's target: a special one is refused unopened, a regular one opened. */
   async #nonDirectory(entry: WalkedEntry, kind: { isFile(): boolean; isDirectory(): boolean }): Promise<void> {
     readingTreeSync(this.#side, entry.path, () => refuseSpecialFile(kind, entry.path));
-    await withRegularFile(this.#side, entry.path, (source) => this.#visitor.file(entry, source));
+    // Only a walk that follows links holds a guard.
+    const open = this.#guard === undefined ? openForReadingNoFollow : openForReading;
+    await withRegularFile(this.#side, entry.path, open, (source) => this.#visitor.file(entry, source));
   }
 
   #enter(dir: string): void {

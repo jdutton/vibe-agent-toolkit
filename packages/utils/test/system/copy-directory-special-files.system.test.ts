@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FS_FAULT_CODE } from '../../src/errors/fs-fault.js';
 import { createSymlinkAsync, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
-import { proveTreeReadable } from '../../src/io/fs/tree-change/readable-tree.js';
+import { proveTreeReadable, readRegularFile } from '../../src/io/fs/tree-change/readable-tree.js';
 import { safePath } from '../../src/path.js';
 import { installFaultFs } from '../../src/testing/fault-fs.js';
 
@@ -86,12 +86,12 @@ describe.skipIf(process.platform === 'win32')('copyTree — a named pipe in the 
   // A regular file swapped for a pipe between the listing and the copy: the
   // listing still says "file", so only the handle the copy opens can tell. The
   // swap is simulated by a listing that reports the pipe as a regular file.
-  it('refuses an entry that is a named pipe by the time it is opened, without blocking on it', async () => {
+  it.for(['follow-contained', 'refuse'] as const)('refuses an entry that is a named pipe by the time it is opened (links: %s), without blocking on it', async (links) => {
     const src = safePath.join(suite.dir(), 'src');
     const asRegularFile = (entry: Dirent): Dirent =>
       Object.assign(Object.create(entry) as Dirent, { isFile: () => true, isFIFO: () => false });
     const outcome = await withListing(src, (entries) => entries.map((entry) => (entry.name === 'pipe' ? asRegularFile(entry) : entry)), () =>
-      outcomeOrHang(copyTree(src, safePath.join(suite.dir(), 'dest'), '', FOLLOW)),
+      outcomeOrHang(copyTree(src, safePath.join(suite.dir(), 'dest'), '', { ...FOLLOW, links })),
     );
     expect(outcome).toMatchObject(refusedSpecial(suite.fifo()));
   });
@@ -110,5 +110,19 @@ describe.skipIf(process.platform === 'win32')('proveTreeReadable — a named pip
   it('refuses a root that is a named pipe by its listing, without blocking on it', async () => {
     const outcome = await outcomeOrHang(proveTreeReadable(suite.fifo(), { links: 'preserve', side: 'source' }));
     expect(outcome).toMatchObject({ code: FS_FAULT_CODE, side: 'source', errno: 'ENOTDIR', path: suite.fifo() });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('readRegularFile - a named pipe', () => {
+  const suite = setupFifoSuite('vat-read-fifo-', 'pipe');
+
+  it('refuses it without blocking on it', async () => {
+    expect(await outcomeOrHang(readRegularFile(suite.fifo()))).toMatchObject({ code: 'EFTYPE', path: suite.fifo() });
+  });
+
+  it('refuses a link to one as a link', async ({ skip }) => {
+    const link = safePath.join(suite.dir(), 'link');
+    await createSymlinkAsync(symlinkCapability() ?? skip(), suite.fifo(), link, 'file');
+    expect(await outcomeOrHang(readRegularFile(link))).toMatchObject({ code: 'EFTYPE', path: link, message: expect.stringContaining('symbolic link') });
   });
 });

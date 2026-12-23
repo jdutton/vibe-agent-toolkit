@@ -8,10 +8,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { requireFollowedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { compareCodeUnits, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { outside, requireFollowedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
@@ -43,7 +42,7 @@ function collectFiles(dir: string, baseDir: string): string[] {
   const results: string[] = [];
 
   const walk = (current: string): void => {
-    const entries = readdirSync(current).sort((a, b) => a.localeCompare(b));
+    const entries = outside.readdirSync('vatAsset', current).sort(compareCodeUnits);
     for (const name of entries) {
       const abs = safePath.join(current, name);
       // Followed beneath the vendored tree: every link's chain is read by its text first.
@@ -63,7 +62,7 @@ function collectFiles(dir: string, baseDir: string): string[] {
 
 /** Compute SHA-256 hex of a single file's bytes. */
 function hashFile(absPath: string): string {
-  const bytes = readFileSync(absPath);
+  const bytes = outside.readFileSync('vatAsset', absPath);
   return createHash('sha256').update(bytes).digest('hex');
 }
 
@@ -92,7 +91,7 @@ export function regenerateVendoredManifest(vendorDir: string): void {
 
   const manifest: VendoredManifest = { files };
   const manifestPath = safePath.join(vendorDir, MANIFEST_FILENAME);
-  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  outside.writeFileSync('vatAsset', manifestPath, JSON.stringify(manifest, null, 2) + '\n', { encoding: 'utf8' });
 }
 
 /**
@@ -115,7 +114,7 @@ export function verifyVendoredManifest(vendorDir: string): boolean {
 
   let manifest: VendoredManifest;
   try {
-    const raw = readFileSync(manifestPath, 'utf8');
+    const raw = outside.readFileSync('vatAsset', manifestPath).toString('utf8');
     manifest = VendoredManifestSchema.parse(JSON.parse(raw));
   } catch (error) {
     // Not JSON, or JSON of the wrong shape: tampered, fail closed. A manifest the

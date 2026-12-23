@@ -13,10 +13,8 @@
  * read `_comment`.
  */
 
-import { writeFileSync } from 'node:fs';
-
-import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
-import { pathPresent, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { isAlreadyExistsError, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 /** Build the annotated evals.json template text for a given skill name. */
 export function buildEvalsTemplate(skillName: string): string {
@@ -73,11 +71,14 @@ export function buildEvalsTemplate(skillName: string): string {
 export function writeEvalsTemplate(evalsPath: string, skillName: string): string {
   const parent = safePath.join(evalsPath, '..');
   mkdirSyncReal(parent, { recursive: true });
-  // Defensive: never clobber an authored eval suite. Callers only reach here when
-  // the suite is absent, but guard so a stray call can never destroy real evals.
-  // The ENTRY (lstat): a dangling link there is not "absent", and is never written through.
-  if (!pathPresent(evalsPath, 'entry', everywhere('destination'), 'probe')) {
-    writeFileSync(evalsPath, buildEvalsTemplate(skillName), 'utf8');
-  }
+  // Never clobber an authored eval suite, one saved since the caller looked included: the exclusive
+  // create is the check. It refuses a link too, dangling or not, so it never writes through one.
+  withFsFaultSync({ side: 'destination', action: `write the starter eval suite ${evalsPath}` }, () => {
+    try {
+      writeFileSync(evalsPath, buildEvalsTemplate(skillName), { encoding: 'utf8', flag: 'wx' });
+    } catch (error) {
+      if (!isAlreadyExistsError(error)) throw error;
+    }
+  });
   return evalsPath;
 }

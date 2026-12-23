@@ -38,10 +38,11 @@
  * here is a silent zero everywhere.
  */
 
-import { lstatSync, readdirSync, type Dirent } from 'node:fs';
+import type { Dirent } from 'node:fs';
 
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { lstatSync, readdirSync } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * The Skills API's refusal ceiling, in bytes. The vendor documents it as "Total

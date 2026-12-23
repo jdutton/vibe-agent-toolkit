@@ -595,6 +595,14 @@ function missingFrontmatterIssue(frontmatterError: string | undefined, location:
 }
 
 /**
+ * The run's ruling on a path a `files:` glob must read and cannot: the one a directory the link-graph
+ * crawl cannot list falls under. Refused, or a finding on this skill.
+ */
+function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' | 'report' {
+  return shared.unreadable === 'refuse' ? 'refuse' : 'report';
+}
+
+/**
  * Validate a skill for packaging
  *
  * Performs comprehensive validation including:
@@ -742,7 +750,7 @@ export async function validateSkillForPackaging(
   //     let `vat skills validate` return success on a config that cannot build.
   appendAll(rawIssues, 
     preBuildGlobFindingsToIssues(
-      await collectPreBuildGlobFindings(packagedFiles, projectRoot),
+      await collectPreBuildGlobFindings(packagedFiles, projectRoot, unreadableGlobPathsOf(shared)),
       locationRoot,
     ),
   );

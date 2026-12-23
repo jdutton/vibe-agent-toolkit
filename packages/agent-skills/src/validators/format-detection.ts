@@ -1,8 +1,7 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { promised, safePath } from '@vibe-agent-toolkit/utils';
-import { followedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { followedStatSync, followedKindSync, readFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { ResourceFormat, Surface } from './types.js';
 
@@ -111,35 +110,13 @@ function detectDirectoryFormat(dirPath: string): ResourceFormat {
 
 	// Both files exist - check if this is a co-located plugin pattern
 	if (hasPlugin && hasMarketplace) {
-		// Read marketplace.json to check for co-located plugin pattern
 		try {
-			const marketplaceContent = fs.readFileSync(marketplaceJsonPath, 'utf-8');
-			const marketplaceData = JSON.parse(marketplaceContent) as Record<string, unknown>;
-			const plugins = marketplaceData['plugins'];
-
-			if (Array.isArray(plugins)) {
-				// Check if marketplace contains a plugin with source pointing to current directory
-				const hasColocatedPlugin = plugins.some((plugin: unknown) => {
-					if (typeof plugin !== 'object' || plugin === null) return false;
-					const source = (plugin as Record<string, unknown>)['source'];
-					// Only local path sources can be co-located; URL/GitHub sources are remote
-					if (typeof source !== 'string') return false;
-					// Check for various forms of "current directory" references
-					return (
-						source === './' ||
-						source === '.' ||
-						source === '.\\' ||
-						source === ''
-					);
-				});
-
-				// If marketplace has co-located plugin, treat as marketplace
-				if (hasColocatedPlugin) {
-					return {
-						type: 'marketplace',
-						path: dirPath,
-					};
-				}
+			// If marketplace has co-located plugin, treat as marketplace
+			if (declaresColocatedPlugin(marketplaceJsonPath)) {
+				return {
+					type: 'marketplace',
+					path: dirPath,
+				};
 			}
 		} catch (error) {
 			// The co-located check could not be made. Say so: falling through to the
@@ -282,7 +259,7 @@ function enumerateSurfacesNow(dirPath: string): Surface[] {
 	// directory via `source: "./"`, detectResourceFormat collapses to a single
 	// `marketplace` surface. Preserve that collapse here so a co-located
 	// marketplace does not produce two parallel results (marketplace AND plugin).
-	const isColocated = hasPlugin && hasMarketplace && hasColocatedPluginInMarketplace(marketplaceJsonPath);
+	const isColocated = hasPlugin && hasMarketplace && isColocatedMarketplace(marketplaceJsonPath);
 
 	if (hasPlugin && !isColocated) {
 		surfaces.push({ type: 'claude-plugin', path: dirPath });
@@ -296,29 +273,39 @@ function enumerateSurfacesNow(dirPath: string): Surface[] {
 }
 
 /**
- * Returns true when marketplace.json declares a plugin with `source` pointing
- * at the current directory (`./`, `.`, etc.), indicating a single-directory
- * marketplace that owns the co-located plugin.
- *
- * A marketplace.json that is not JSON is "not co-located" (there is no plugin
- * list to consult). One the OS refused to hand over is not that, and propagates.
+ * {@link declaresColocatedPlugin}, where a marketplace.json that is not JSON is
+ * "not co-located" (there is no plugin list to consult). One the OS refused to
+ * hand over is not that, and propagates.
  */
-function hasColocatedPluginInMarketplace(marketplaceJsonPath: string): boolean {
-	let data: Record<string, unknown>;
+function isColocatedMarketplace(marketplaceJsonPath: string): boolean {
 	try {
-		data = JSON.parse(fs.readFileSync(marketplaceJsonPath, 'utf-8')) as Record<string, unknown>;
+		return declaresColocatedPlugin(marketplaceJsonPath);
 	} catch (error) {
 		if (error instanceof SyntaxError) return false;
 		throw error;
 	}
-	const plugins = data['plugins'];
-	if (!Array.isArray(plugins)) {
-		return false;
-	}
-	return plugins.some((plugin: unknown) => {
-		if (typeof plugin !== 'object' || plugin === null) return false;
-		const source = (plugin as Record<string, unknown>)['source'];
-		if (typeof source !== 'string') return false;
-		return source === './' || source === '.' || source === '.\\' || source === '';
-	});
+}
+
+/**
+ * Whether marketplace.json declares a plugin with `source` pointing at the
+ * current directory (`./`, `.`, etc.): a single-directory marketplace that owns
+ * the co-located plugin. The one read of the file here, and it never answers for
+ * a file it could not read.
+ *
+ * @throws SyntaxError when the file is not JSON; the file-system error when it is refused
+ */
+function declaresColocatedPlugin(marketplaceJsonPath: string): boolean {
+	// `null` is JSON too: a manifest of the wrong shape is for the validators to report.
+	const data = JSON.parse(readFileSync(marketplaceJsonPath).toString('utf-8')) as Record<string, unknown> | null;
+	const plugins = data?.['plugins'];
+	return Array.isArray(plugins) && plugins.some(isInCurrentDirectory);
+}
+
+/** Whether a marketplace's plugin entry has the marketplace's own directory as its source. */
+function isInCurrentDirectory(plugin: unknown): boolean {
+	if (typeof plugin !== 'object' || plugin === null) return false;
+	const source = (plugin as Record<string, unknown>)['source'];
+	// Only a local path can be co-located; a URL or GitHub source is an object, and remote.
+	if (typeof source !== 'string') return false;
+	return source === './' || source === '.' || source === '.\\' || source === '';
 }

@@ -6,6 +6,7 @@
  * call any continuation; no command configured → no exec attempted.
  */
 
+import { spawnSync } from '@vibe-agent-toolkit/utils/process';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -17,6 +18,11 @@ import {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+vi.mock('@vibe-agent-toolkit/utils/process', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  spawnSync: vi.fn(() => ({ status: 0 })),
+}));
 
 const TEST_CONFIG_ROOT = '/repo/root';
 const TEST_BUILD_CMD = 'pnpm bundle:report';
@@ -55,6 +61,18 @@ describe('runPreStageBuild', () => {
     expect(opts.shell).toBe(true);
     // The hook's stdout goes to THIS process's stderr (fd 2): stdout carries the YAML report alone.
     expect(opts.stdio).toEqual(['inherit', 2, 'inherit']);
+  });
+
+  // No `env`, `timeout` or `signal`: the child inherits this process's own environment and runs to its end.
+  it('starts the command as one shell line, with nothing but its directory and streams set', () => {
+    runPreStageBuild({ buildCommand: TEST_BUILD_CMD, configRoot: TEST_CONFIG_ROOT });
+    expect(vi.mocked(spawnSync).mock.calls).toEqual([
+      [TEST_BUILD_CMD, [], { shell: true, cwd: TEST_CONFIG_ROOT, stdio: ['inherit', 2, 'inherit'] }],
+    ]);
+  });
+
+  it('fails the run when a signal ended the command', () => {
+    expect(() => runPreStageBuild(makeOptions({ buildCommand: TEST_BUILD_CMD, spawnFn: () => ({ status: null }) }))).toThrow(BuildHookError);
   });
 
   it('throws BuildHookError with command name and exit code on non-zero exit', () => {

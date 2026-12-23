@@ -17,7 +17,6 @@
  */
 
 import fs from 'node:fs';
-import { dirname } from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
@@ -25,20 +24,11 @@ import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
-import { runAudit, runAuditCli } from '../test-helpers.js';
+import { runAudit, runAuditCli, writerUnder } from '../test-helpers.js';
 
 const UNREADABLE = 0o000;
 const READABLE = 0o755;
 
-/** Write `rel` under `root`, creating parents, and return its absolute path. */
-function writerUnder(root: string): (rel: string, body: string) => string {
-  return (rel, body) => {
-    const abs = safePath.join(root, rel);
-    mkdirSyncReal(dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, body);
-    return abs;
-  };
-}
 const SKILL_DIR = 'demo';
 const UNREADABLE_SUBDIR = 'sub';
 const AGENT_INSTRUCTION_FILE = 'CLAUDE.md';
@@ -136,6 +126,20 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     const unreadable = results.flatMap(r => r.issues).filter(i => i.code === 'SCAN_PATH_UNREADABLE');
     expect(unreadable.map(i => i.location)).toEqual([UNREADABLE_SUBDIR]);
   });
+
+  // A third lane on the same skill: the unreferenced-file check lists the skill's own directory,
+  // and meets `sub` before the distributed-tree detector does.
+  it.each([['the skill directory', () => skillDir], ['the SKILL.md', () => safePath.join(skillDir, 'SKILL.md')]])(
+    'reports it exactly once with --warn-unreferenced-files, scanning %s',
+    async (_target, target) => {
+      fs.chmodSync(unreadableDir, UNREADABLE);
+      const results = await runAudit(target(), { warnUnreferencedFiles: true });
+
+      const unreadable = results.flatMap(r => r.issues).filter(i => i.code === 'SCAN_PATH_UNREADABLE');
+      expect(unreadable.map(i => i.location)).toEqual([UNREADABLE_SUBDIR]);
+      expect(unreadable[0]?.message).toContain('no unreferenced file of this skill is reported');
+    },
+  );
 
   // The lane the walk never covers: naming the SKILL.md directly. There is no
   // directory scan at all, so the ONLY pass that meets `sub` is the detector's
@@ -545,6 +549,20 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a skill directory
     // The readable sibling still scanned, and the refusal is not a scanned file.
     expect(report.data.files.some((f) => f.path.endsWith('skills/good/SKILL.md'))).toBe(true);
     expect(report.data.counts['pathsUnreadable']).toBe(0);
+  });
+
+  it('files it once on a plugin whose skill also searches it for unreferenced files', async () => {
+    const inside = safePath.join(pluginDir, 'skills', 'good', 'sub');
+    mkdirSyncReal(inside, { recursive: true });
+    fs.chmodSync(inside, UNREADABLE);
+    try {
+      const results = await runAudit(pluginDir, { warnUnreferencedFiles: true });
+      const refused = results.flatMap(r => r.issues).filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => i.location);
+      expect(refused.filter(location => location === 'skills/good/sub')).toHaveLength(1);
+    } finally {
+      fs.chmodSync(inside, READABLE);
+      fs.rmSync(inside, { recursive: true, force: true });
+    }
   });
 
   it('a root the OS will not list could not be audited at all: exit 2, the invocation\'s ending', () => {

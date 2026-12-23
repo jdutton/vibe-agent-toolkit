@@ -170,6 +170,21 @@ describe('identityOf', () => {
     expect(identityOf({ dev: 16777234n, ino: 4242n }, fold)).toEqual({ id: '16777234:4242' });
   });
 
+  // On Windows a path's stat may answer the whole 64-bit volume serial, and an open file's only its low half.
+  it('is one id for one file whether the device came whole or as its low 32 bits', () => {
+    const fold = (): Identity => ({ foldedRealPath: '/unused' });
+    const low = 0xda_7a_00_01n;
+    expect(identityOf({ dev: (0x1234_5678n << 32n) | low, ino: 9n }, fold)).toEqual(identityOf({ dev: low, ino: 9n }, fold));
+  });
+
+  // NTFS keeps a reuse count in the top 16 bits: as plain numbers these two are equal.
+  it('tells apart two inodes a double cannot', () => {
+    const fold = (): Identity => ({ foldedRealPath: '/unused' });
+    const ino = (33n << 48n) | 1n;
+    expect(Number(ino)).toBe(Number(ino - 1n));
+    expect(identityOf({ dev: 1n, ino }, fold)).not.toEqual(identityOf({ dev: 1n, ino: ino - 1n }, fold));
+  });
+
   it.each([
     ['no inode (FAT, some network mounts)', { dev: 5n, ino: 0n }],
     ['no device', { dev: 0n, ino: 7n }],

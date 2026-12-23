@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 
-import { everywhere, relativeEscapesRoot, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { pathPresent, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, compareCodeUnits, everywhere, isPathAbsentError, relativeEscapesRoot, safePath, VatError, withFsFaultSync, type FsSide } from '@vibe-agent-toolkit/utils';
+import { chmod, lstatSync, pathPresent, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 /** Harness-location failure — maps to exit code 2. */
 export class HarnessLocationError extends VatError {
@@ -26,7 +26,7 @@ export function deriveHarnessKey(skillNames: string[]): string {
   if (skillNames.length === 0) {
     throw new HarnessLocationError('Cannot derive a harness key from an empty skill set.');
   }
-  const sorted = [...skillNames].sort((a, b) => a.localeCompare(b));
+  const sorted = [...skillNames].sort(compareCodeUnits);
   const tokens = sorted.map(sanitize).join('+');
   const hash = createHash('sha256').update(sorted.join('\0')).digest('hex').slice(0, 8);
   return `${tokens}-${hash}`;
@@ -70,6 +70,21 @@ export function assertSafeWorkdir(dir: string, stopAt?: string): void {
 }
 
 /**
+ * What stands at `path` itself, from one look, or `undefined` when nothing does. The entry, never
+ * what a link resolves to: a dangling link is a link, not an absence.
+ *
+ * @throws {FsFaultError} On `side`, when the OS will not say - never read as an absence
+ */
+export function entryStats(path: string, side: FsSide): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (isPathAbsentError(error)) return undefined;
+    throw classifyFsFault(error, { side, origin: 'content', action: 'examine the path', path });
+  }
+}
+
+/**
  * Prepare the harness root directory so that `assertSafeHarnessRoot` will
  * pass on the next call. If the path does not exist, this is a no-op (the
  * caller creates it at 0700 via mkdirSyncReal). If it exists:
@@ -86,12 +101,12 @@ export function assertSafeWorkdir(dir: string, stopAt?: string): void {
  * Mode checks/changes are only performed on non-win32 (matching
  * assertSafeHarnessRoot's platform guard).
  */
-export function prepareHarnessRoot(dir: string, owner: 'vat' | 'operator'): void {
+export async function prepareHarnessRoot(dir: string, owner: 'vat' | 'operator'): Promise<void> {
   // The ENTRY, not what it resolves to: a dangling link is still a link, refused below — never
   // treated as absent and then created through.
-  if (!pathPresent(dir, 'entry', everywhere('destination'), 'probe')) return;
+  const ls = entryStats(dir, 'destination');
+  if (ls === undefined) return;
 
-  const ls = lstatSync(dir);
   if (ls.isSymbolicLink()) {
     throw new HarnessLocationError(`Refusing to use a symlinked harness root: ${dir}.`);
   }
@@ -105,7 +120,7 @@ export function prepareHarnessRoot(dir: string, owner: 'vat' | 'operator'): void
   if (owner === 'vat' && process.platform !== 'win32') {
     const mode = ls.mode & 0o777;
     if (mode !== 0o700) {
-      chmodSync(dir, 0o700);
+      await chmod(dir, 0o700);
     }
   }
 }
@@ -127,20 +142,20 @@ function isStrictlyUnder(root: string, child: string): boolean {
 }
 
 /**
- * The harness path components to validate, leaf-first: the leaf and every
+ * The harness path components to validate beside the leaf, nearest first: every
  * ancestor strictly between it and `trustedRoot` (exclusive). When the leaf is
- * not a descendant of `trustedRoot` (e.g. an explicit --out elsewhere), only the
- * leaf is returned — we cannot bound the walk without a trusted boundary, so we
+ * not a descendant of `trustedRoot` (e.g. an explicit --out elsewhere), there are
+ * none — we cannot bound the walk without a trusted boundary, so we
  * fall back to leaf-only validation.
  */
 function harnessAncestry(leaf: string, trustedRoot: string): string[] {
-  if (!isStrictlyUnder(trustedRoot, leaf)) return [leaf];
+  if (!isStrictlyUnder(trustedRoot, leaf)) return [];
   const components: string[] = [];
-  let current = leaf;
+  let current = safePath.join(leaf, '..');
   while (current !== trustedRoot) {
+    components.push(current);
     const parent = safePath.join(current, '..');
     if (parent === current) break; // reached the filesystem root defensively
-    components.push(current);
     current = parent;
   }
   return components;
@@ -150,12 +165,12 @@ function harnessAncestry(leaf: string, trustedRoot: string): string[] {
  * Reject a single harness path component that is a symlink or not owned by the
  * current user. A non-existent component is skipped (an absent ancestor cannot
  * be a live attacker-controlled symlink). On Windows the ownership check is
- * skipped (no real uids); the symlink refusal still applies.
+ * skipped (no real uids); the symlink refusal still applies. Returns what it looked at.
  */
-function assertComponentSafe(component: string, currentUid: number): void {
+function assertComponentSafe(component: string, currentUid: number): Stats | undefined {
   // The entry itself (lstat): a dangling link is a link, refused below — never skipped as absent.
-  if (!pathPresent(component, 'entry', everywhere('destination'), 'probe')) return;
-  const ls = lstatSync(component);
+  const ls = entryStats(component, 'destination');
+  if (ls === undefined) return undefined;
   if (ls.isSymbolicLink()) {
     throw new HarnessLocationError(`Refusing to use a symlinked harness path component: ${component}.`);
   }
@@ -164,6 +179,7 @@ function assertComponentSafe(component: string, currentUid: number): void {
       `Harness path component ${component} is not owned by the current user (uid ${ls.uid} != ${currentUid}).`,
     );
   }
+  return ls;
 }
 
 /**
@@ -191,16 +207,17 @@ export function assertSafeHarnessRoot(
   // eslint-disable-next-line local/no-unsafe-root-join -- single-arg normalization of the trusted boundary itself (no caller-controlled segment is joined here); it is only used as an equality boundary for the ancestry walk.
   const root = safePath.resolve(trustedRoot);
 
-  for (const component of harnessAncestry(resolved, root)) {
-    assertComponentSafe(component, currentUid);
+  const leaf = assertComponentSafe(resolved, currentUid);
+  for (const ancestor of harnessAncestry(resolved, root)) {
+    assertComponentSafe(ancestor, currentUid);
   }
 
   // Leaf-only 0700 check (intermediates are created 0700 by recursive mkdir and
   // need only the symlink/ownership guarantees above). Skipped on win32.
   // Not yet created — the caller creates it 0700. The leaf was proven a non-link above, so its
   // `lstat` is its `stat`.
-  if (!pathPresent(resolved, 'entry', everywhere('destination'), 'probe')) return;
-  const mode = lstatSync(resolved).mode & 0o777;
+  if (leaf === undefined) return;
+  const mode = leaf.mode & 0o777;
   if (mode !== 0o700 && process.platform !== 'win32') {
     throw new HarnessLocationError(
       `Harness root ${resolved} must be 0700 (found ${mode.toString(8)}). VAT does not change the mode of a `

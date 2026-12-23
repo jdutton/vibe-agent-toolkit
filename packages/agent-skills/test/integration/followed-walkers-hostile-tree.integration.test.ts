@@ -13,7 +13,7 @@ import { mkdirSyncReal, symlinkCapability, createSymlink, DirectoryWalkRevisited
 import { type HostileTree, hostileTreePerTest, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { checkUnreferencedFiles } from '../../src/post-build-checks.js';
+import { checkUnreferencedFiles, withPackagedOutput } from '../../src/post-build-checks.js';
 import { hashDirectory } from '../../src/skill-source/content-hash.js';
 import { detectBundledResourceWithoutLinks } from '../../src/validators/bundled-resource-link-detection.js';
 
@@ -60,7 +60,7 @@ describe('following walkers on a tree with a link back into itself', () => {
     const skillDir = plantLoopedSkill(tree());
     if (skillDir === '') skip('host cannot create symlinks');
 
-    await expect(checkUnreferencedFiles(skillDir, [], { dispatcher: undefined })).rejects.toThrow(DirectoryWalkRevisitedError);
+    await expect(withPackagedOutput(skillDir, (output) => checkUnreferencedFiles(output, []), { dispatcher: undefined })).rejects.toThrow(DirectoryWalkRevisitedError);
   });
 
   // The validator walks whatever tree its caller hands it — an author's skill, or a ZIP extracted
@@ -81,6 +81,6 @@ describe('following walkers on a tree with a link back into itself', () => {
 
     expect(await hashDirectory(skillDir)).toMatch(/^[0-9a-f]{64}$/);
     expect(await detectBundledResourceWithoutLinks(() => Promise.resolve('scripts/a.sh'), skillDir, [], skillDir, 'source')).toEqual([]);
-    expect(Array.isArray(await checkUnreferencedFiles(skillDir, [], { dispatcher: undefined }))).toBe(true);
+    expect(Array.isArray(await withPackagedOutput(skillDir, (output) => checkUnreferencedFiles(output, []), { dispatcher: undefined }))).toBe(true);
   });
 });

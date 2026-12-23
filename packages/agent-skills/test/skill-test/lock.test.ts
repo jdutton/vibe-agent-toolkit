@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -32,7 +32,7 @@ describe('acquireHarnessLock', () => {
   // A lockfile the OS will not let the run create (a full disk, a read-only root) is
   // the run not finishing — RUN_INCOMPLETE — never an uncoded errno (INTERNAL_ERROR).
   it('codes a lockfile the OS refuses to create as the run\'s output (a destination fault)', async () => {
-    await withSyncFsRefused('openSync', safePath.join(root, '.vat-skill-test.lock'), 'ENOSPC', () => {
+    await withSyncFsRefused('writeFileSync', safePath.join(root, '.vat-skill-test.lock'), 'ENOSPC', () => {
       expect(() => acquireHarnessLock(root)).toThrow(expect.objectContaining({ code: 'FS_FAULT', side: 'destination', faultClass: 'exhausted' }));
     });
   });
@@ -41,6 +41,13 @@ describe('acquireHarnessLock', () => {
     const lock = acquireHarnessLock(root);
     expect(() => acquireHarnessLock(root, { wait: false })).toThrow(HarnessLockBusyError);
     lock.release();
+  });
+
+  it("refuses another run's lockfile and leaves it as it is", () => {
+    const lockPath = safePath.join(root, '.vat-skill-test.lock');
+    writeFileSync(lockPath, 'theirs');
+    expect(() => acquireHarnessLock(root)).toThrow(HarnessLockBusyError);
+    expect(readFileSync(lockPath, 'utf8')).toBe('theirs');
   });
 
   /**

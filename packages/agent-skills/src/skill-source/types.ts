@@ -34,16 +34,16 @@ export interface ResolvedSkillSource {
    * Stable identity for reconciliation (spec §11b):
    *   workspace -> build-input hash
    *   npm       -> version + staged-tree content hash
-   *   url       -> url + sha256
+   *   url       -> url without its login and query + commit or sha256
    *   path      -> path content hash
    *   vendored  -> vendored manifest hash
    */
   identity: string;
   /**
-   * What resolving left behind once the source WAS resolved: a temporary directory the OS would
-   * not remove (`withTempDir`'s `leftover`), each the classified fault naming it. Never a refusal
+   * What resolving left behind once the source WAS resolved: a temporary directory, or an earlier
+   * staged copy this one replaced, that the OS would not remove, each the classified fault naming it. Never a refusal
    * of the resolution — the caller reports each as a `TREE_CLEANUP_INCOMPLETE` warning beside its
-   * work. Empty for a source that made no temporary directory. Required: no lane can drop one.
+   * work. Empty when everything went. Required: no lane can drop one.
    */
   leftovers: readonly unknown[];
 }

@@ -12,15 +12,14 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from 'node:fs';
-import { homedir } from 'node:os';
+import type { Stats } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type RefusalCode } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, direntKind, everyInOrder, everywhere, isPathAbsentError, isVatError, mapInOrder, prefixMessageOnce, recordSuppressedFault, safePath, toForwardSlashAnyPlatform, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
-import { pathPresent, applyTreePlan, disposeTempDir, renameFileAtomic, planTreeChanges, mkdirSyncReal, ASSET_REFERENCE_UNRESOLVED_CODE, normalizedTmpdir, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
+import { pathPresent, applyTreePlan, disposeTempDir, homeDirectory, operatorEnvironment, readFileSync, readdirSync, renameFileAtomic, rmSync, planTreeChanges, mkdirSyncReal, ASSET_REFERENCE_UNRESOLVED_CODE, lstatSync, normalizedTmpdir, resolveAssetReference, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import {
   getToolVersion,
   safeExecResult,
@@ -94,6 +93,7 @@ import {
   assertSafeWorkdir,
   createHarnessRoot,
   HarnessLocationError,
+  entryStats,
   prepareHarnessRoot,
   resolveHarnessRoot,
 } from './harness-location.js';
@@ -689,7 +689,8 @@ function buildPreflightInput(
     },
     costEstimate,
     authMode: opts.auth ?? 'auto',
-    sourceEnv: process.env,
+    // The operator's own names, by a requirement or `passEnv`: the live environment, never a copy.
+    sourceEnv: operatorEnvironment(),
   };
 
   if (opts.requireAuth !== undefined) preflightOpts.requireAuth = opts.requireAuth;
@@ -763,7 +764,7 @@ function emitFrictionReport(frictionPath: string | undefined): void {
     // VAT's own results dir is the tree: the report's link chain is read by text before the kernel
     // follows it. A refused probe is a warning line like a refused read — never "no report".
     if (!pathPresent(frictionPath, { follow: dirname(frictionPath) }, everywhere('destination'), 'probe')) return;
-    raw = JSON.parse(readFileSync(frictionPath, 'utf-8'));
+    raw = JSON.parse(readFileSync(frictionPath).toString('utf8'));
   } catch (err) {
     process.stderr.write(
       `warning: could not read the friction report at ${frictionPath}: ` +
@@ -1003,7 +1004,7 @@ async function stageWorkspacesForRun(
   // directory and nothing ever re-checks. Cheap: the leaf sits directly under the
   // trusted tmp boundary, so the ancestry walk degrades to one lstat + stat.
   assertSafeHarnessRoot(workspacesRoot, process.getuid?.() ?? -1);
-  const suite = parseEvalSuite(readFileSync(evalsPath, 'utf-8'));
+  const suite = parseEvalSuite(readFileSync(evalsPath).toString('utf8'));
   return {
     workspacesRoot: await stageEvalWorkspaces({
       suite,
@@ -1103,7 +1104,7 @@ function resolveDeclaredChildEnv(input: ResolveDeclaredChildEnvInput): ReturnTyp
   const injectEnv = resolveInjectEnv(input.opts.env, envTokens);
   const assembled = assembleChildEnv({
     base: input.resolvedAuth.forwardedEnv,
-    source: process.env,
+    source: operatorEnvironment(),
     ...(input.opts.passEnv ? { passEnv: input.opts.passEnv } : {}),
     ...(injectEnv ? { injectEnv } : {}),
     subjectPluginRoot: input.subjectPluginRoot,
@@ -1379,8 +1380,8 @@ async function cleanupHarness(harnessRoot: string, opts: CleanupHarnessOptions):
   // for the run's result to carry as a warning naming it.
   let entries: string[];
   try {
-    if (!pathPresent(harnessRoot, 'entry', everywhere('environment'), 'probe')) return [];
-    if (lstatSync(harnessRoot).isSymbolicLink()) return [];
+    const root = entryStats(harnessRoot, 'environment');
+    if (root === undefined || root.isSymbolicLink()) return [];
     entries = readdirSync(harnessRoot);
   } catch (err) {
     return [unexaminedLeftover(err, harnessRoot)];
@@ -1580,8 +1581,8 @@ function leftoversOf(outcomes: readonly unknown[]): unknown[] {
 async function removeVatOnlyDir(dir: string | undefined): Promise<unknown[]> {
   if (dir === undefined) return [];
   try {
-    if (!pathPresent(dir, 'entry', everywhere('environment'), 'probe')) return [];
-    if (lstatSync(dir).isSymbolicLink()) return [];
+    const entry = entryStats(dir, 'environment');
+    if (entry === undefined || entry.isSymbolicLink()) return [];
   } catch (err) {
     return [unexaminedLeftover(err, dir)];
   }
@@ -2045,7 +2046,7 @@ function resolveSkillContentNeedles(
   const skillMdPath = safePath.join(subjectStagedDir, 'SKILL.md');
   let markdown: string;
   try {
-    markdown = readFileSync(skillMdPath, 'utf8');
+    markdown = readFileSync(skillMdPath).toString('utf8');
   } catch (err) {
     if (isPathAbsentError(err)) return [];
     throw err;
@@ -2101,7 +2102,7 @@ function collectFixtureText(path: string, into: string[]): void {
     if (isPathAbsentError(err)) return;
     throw err;
   }
-  if (kind.isFile()) into.push(readFileSync(path, 'utf8'));
+  if (kind.isFile()) into.push(readFileSync(path).toString('utf8'));
   else if (kind.isDirectory()) walkFixtureDir(path, into, 0);
 }
 
@@ -2116,7 +2117,7 @@ function walkFixtureDir(dir: string, into: string[], depth: number): void {
     const kind = direntKind(child);
     // A link is skipped by design (see above): the walk reads only staged bytes.
     if (kind === 'symlink') continue;
-    if (kind === 'file') into.push(readFileSync(childPath, 'utf8'));
+    if (kind === 'file') into.push(readFileSync(childPath).toString('utf8'));
     else if (kind === 'directory') walkFixtureDir(childPath, into, depth + 1);
   }
 }
@@ -2424,7 +2425,7 @@ function openResultsDir(input: {
  */
 function writeResultJson(path: string, value: unknown): void {
   withFsFaultSync({ side: 'destination', action: `write the results file ${path}` }, () => {
-    writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf-8');
+    writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8' });
   });
 }
 
@@ -2809,7 +2810,7 @@ async function assertVatWroteArtifact(path: string, validate: (raw: unknown) => 
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, 'utf-8'));
+    raw = JSON.parse(readFileSync(path).toString('utf8'));
   } catch (err) {
     throw new InternalHarnessError(
       `vat-written ${label} at ${path} is not valid JSON (harness bug)${await quarantineArtifact(path)}: ` +
@@ -2940,7 +2941,7 @@ function resolveHarnessLocation(
     // PROJECT, and `$HOME/.claude` is global config that every Claude Code user has on
     // every platform — it was never the target. A project at `$HOME/proj` is still
     // caught, because the walk inspects `$HOME/proj` and stops only at `$HOME` itself.
-    assertSafeWorkdir(opts.workdir, homedir());
+    assertSafeWorkdir(opts.workdir, homeDirectory());
   }
 
   return {
@@ -2988,7 +2989,7 @@ async function runHarnessCollecting(opts: RunHarnessOptions, leftovers: unknown[
   // Tighten an existing VAT-derived directory to 0700 (if present) BEFORE mkdir.
   // An --out the operator supplied is never re-moded: the safety check below
   // refuses one that is not 0700, naming the fix. Symlink still throws.
-  prepareHarnessRoot(harnessRoot, rootOwner);
+  await prepareHarnessRoot(harnessRoot, rootOwner);
 
   // Ensure the harness root directory exists before validating it.
   createHarnessRoot(harnessRoot);

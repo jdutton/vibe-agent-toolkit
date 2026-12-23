@@ -77,6 +77,8 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     { entry: 'archive.ts', thirdParty: ['adm-zip', 'tar'] },
     // Loaded by the first request, not by importing the entry: this is reach, and only here.
     { entry: 'net.ts', thirdParty: ['proxy-agent'] },
+    // The pattern library, and the ONLY entry that reaches it: it walks with our counted functions.
+    { entry: 'expand.ts', thirdParty: ['glob'] },
     // `@vibe-validate/git` is reached only through the git primitives
     // (`io/git/primitives.ts`), the one module that imports it. `which` is
     // reached only through the process primitives (`whichSync`), which the

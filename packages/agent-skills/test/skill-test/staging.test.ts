@@ -2,7 +2,7 @@
  * Unit tests for staging.ts — the harness staging flow.
  *
  * `stageHarness` takes a dependency-injected `resolve` so the full staging flow
- * (incl. the module-private `stageOneItem` and `readExistingManifest`) is
+ * (incl. the module-private `stageOneItem`) is
  * exercised with a FAKE resolve that returns a prepared temp dir — no network,
  * no process spawning. Real fs is used throughout.
  *
@@ -10,7 +10,7 @@
  * (`process.platform !== 'win32'`).
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import type {
@@ -21,12 +21,11 @@ import type {
 } from '@vibe-agent-toolkit/agent-skills';
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
 import { recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, normalizedTmpdir, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
-  computeDirContentHash,
   descriptorToSource,
   stageHarness,
 } from '../../src/skill-test/staging.js';
@@ -134,34 +133,68 @@ async function stageFlat(
 
 type ResolvedHarness = Awaited<ReturnType<typeof stageHarness>>;
 
-describe('computeDirContentHash', () => {
+/** Stage `files`, written at `source`, as one standalone item; its entry's hash. */
+async function stagedHashOf(source: string, files: Record<string, string>): Promise<string> {
+  const { manifest } = await stageFlat(makeHarnessRoot(), buildTree(source, files));
+  return manifest.entries[0]?.contentHash ?? '';
+}
+
+/** Stage a plugin skill whose `.claude-plugin/` holds links, called `names`, with the text `target`. */
+async function stageWithLink(tmp: string, target: string, kind: 'file' | 'dir', skip: () => never, names: readonly string[] = ['linked']): Promise<ResolvedHarness> {
+  const cap = symlinkCapability() ?? skip();
+  const pluginRoot = writePluginRoot(tmp);
+  writeFileSync(safePath.join(pluginRoot, 'shared.json'), '{}');
+  for (const name of names) createSymlink(cap, target, safePath.join(pluginRoot, CLAUDE_PLUGIN_DIR, name), kind);
+  const sourceDir = writeSourceSkill(tmp);
+  return stageHarness({
+    harnessRoot: makeHarnessRoot(),
+    items: [{ name: SUBJECT_NAME, source: { path: sourceDir }, role: 'subject', pluginLayout: { pluginRoot, relPathUnderPlugin: REL_SKILL_PATH } }],
+    resolve: fakeResolve(sourceDir, FAKE_IDENTITY),
+    ctx: CTX,
+    currentUid,
+    ...EVAL_ISOLATION,
+  });
+}
+
+describe('stageHarness - the content hash of a staged item', () => {
   const { getTempDir } = setupTempDir('vat-staging-hash-');
 
-  it('is stable across repeated calls on the same tree', () => {
-    const dir = buildTree(safePath.join(getTempDir(), 'tree'), { 'a.txt': 'alpha', 'sub/b.txt': 'beta' });
-    expect(computeDirContentHash(dir)).toBe(computeDirContentHash(dir));
+  const contentHashOf = (name: string, files: Record<string, string>): Promise<string> =>
+    stagedHashOf(safePath.join(getTempDir(), name), files);
+
+  it('is the same for the same tree, whatever order its files were made in', async () => {
+    const first = await contentHashOf('first', { 'a.txt': 'alpha', 'sub/b.txt': 'beta', 'c.txt': 'gamma' });
+    const second = await contentHashOf('second', { 'c.txt': 'gamma', 'a.txt': 'alpha', 'sub/b.txt': 'beta' });
+    expect(second).toBe(first);
   });
 
-  it("changes when a file's bytes change", () => {
-    const before = buildTree(safePath.join(getTempDir(), 'v1'), { 'a.txt': 'alpha' });
-    const hashBefore = computeDirContentHash(before);
-    writeFileSync(safePath.join(before, 'a.txt'), 'ALPHA');
-    expect(computeDirContentHash(before)).not.toBe(hashBefore);
+  it("changes when a file's bytes change", async () => {
+    expect(await contentHashOf('before', { 'a.txt': 'alpha' })).not.toBe(await contentHashOf('after', { 'a.txt': 'ALPHA' }));
   });
 
-  it('is order-independent: identical content yields identical hash', () => {
-    const first = buildTree(safePath.join(getTempDir(), 'first'), {
-      'a.txt': 'alpha',
-      'sub/b.txt': 'beta',
-      'c.txt': 'gamma',
+  it('tells a file name from the bytes that follow it', async () => {
+    expect(await contentHashOf('short-name', { a: 'bX' })).not.toBe(await contentHashOf('long-name', { ab: 'X' }));
+  });
+
+  // Written out here, not taken from the code: a locale's collation puts `a` before `B`.
+  it('orders names by code unit, so every machine and locale gives one hash', async () => {
+    const expected = createHash('sha256').update('B.txt\0two\0a.txt\0one\0').digest('hex');
+    expect(await contentHashOf('case', { 'a.txt': 'one', 'B.txt': 'two' })).toBe(expected);
+  });
+
+  it("says a staged copy it cannot read is the environment's fault, never the author's source", async () => {
+    const source = buildTree(safePath.join(getTempDir(), 'refused'), { 'a.txt': 'alpha' });
+    const harnessRoot = makeHarnessRoot();
+    const faults = installFaultFs({
+      within: harnessRoot,
+      faults: [{ family: 'read', path: (path) => path.endsWith('/a.txt') && !path.includes('.vat-staged-'), errno: 'EACCES' }],
     });
-    // Same content created in a different insertion order → same hash.
-    const reordered = buildTree(safePath.join(getTempDir(), 'second'), {
-      'c.txt': 'gamma',
-      'a.txt': 'alpha',
-      'sub/b.txt': 'beta',
-    });
-    expect(computeDirContentHash(first)).toBe(computeDirContentHash(reordered));
+    try {
+      await expect(stageFlat(harnessRoot, source)).rejects.toMatchObject({ code: 'FS_FAULT', side: 'environment', faultClass: 'refused' });
+      expect(faults.fired).not.toEqual([]);
+    } finally {
+      faults.restore();
+    }
   });
 });
 
@@ -240,6 +273,57 @@ describe('stageHarness — plugin-layout path', () => {
 
     // The pushed plugin dir is the plugin root (not the nested skill dir).
     expect(toForwardSlash(result.pluginDirs[0] as string)).toBe(toForwardSlash(stagedPluginRoot));
+  });
+});
+
+describe('stageHarness - links in the plugin\'s manifest directory', () => {
+  const { getTempDir } = setupTempDir('vat-staging-links-');
+
+  // Only `.claude-plugin/` and the skill are staged: a link to anything else in the plugin is dead
+  // there, and a run that went on would test a plugin with a part missing.
+  it('stops the run when a link leads to a file that was not staged', async ({ skip }) => {
+    await expect(stageWithLink(getTempDir(), '../shared.json', 'file', skip)).rejects.toThrow(/ENOENT.*linked/);
+  });
+
+  it.for([
+    ['its file', `../${REL_SKILL_PATH}/${SKILL_FILE}`, 'file'],
+    ['its directory', `../${REL_SKILL_PATH}`, 'dir'],
+  ] as const)('accepts a link to the staged skill: %s', async ([, target, kind], { skip }) => {
+    const result = await stageWithLink(getTempDir(), target, kind, skip);
+    expect(result.manifest.entries).toHaveLength(1);
+  });
+
+  it('accepts two links to one directory', async ({ skip }) => {
+    const result = await stageWithLink(getTempDir(), `../${REL_SKILL_PATH}`, 'dir', skip, ['one', 'two']);
+    expect(result.manifest.entries).toHaveLength(1);
+  });
+
+  it('refuses a link back to the plugin', async ({ skip }) => {
+    await expect(stageWithLink(getTempDir(), '..', 'dir', skip)).rejects.toThrow(/leads the walk back into itself/);
+  });
+});
+
+describe('stageHarness - an item named by a url with a login', () => {
+  const { getTempDir } = setupTempDir('vat-staging-login-');
+
+  it('names it without the login: in the manifest, and on disk', async () => {
+    const sourceDir = writeSourceSkill(getTempDir());
+    const harnessRoot = makeHarnessRoot();
+    const url = 'https://host.example/team/repo.git';
+    const stageNamed = (source: string): Promise<ResolvedHarness> => stageHarness({
+      harnessRoot,
+      items: [{ name: `url:${source}`, source: { url: source }, role: 'subject' }],
+      resolve: fakeResolve(sourceDir, FAKE_IDENTITY),
+      ctx: CTX,
+      currentUid,
+      ...EVAL_ISOLATION,
+    });
+
+    const withLogin = await stageNamed('https://s3cret@host.example/team/repo.git');
+
+    expect(readFileSync(safePath.join(harnessRoot, MANIFEST_FILE), 'utf-8')).not.toMatch(/s3cret/);
+    expect(withLogin.manifest.entries[0]?.name).toBe(`url:${url}`);
+    expect(withLogin.subjectStagedDir).toBe((await stageNamed(url)).subjectStagedDir);
   });
 });
 
@@ -426,7 +510,7 @@ describe('stageHarness — optional item resolve failure (skip-with-warning)', (
   });
 });
 
-describe('stageHarness — manifest re-stage behavior (readExistingManifest)', () => {
+describe('stageHarness — the manifest of a second run', () => {
   const { getTempDir } = setupTempDir('vat-staging-manifest-');
 
   it('succeeds on a second run after the first wrote a manifest', async () => {
@@ -434,22 +518,20 @@ describe('stageHarness — manifest re-stage behavior (readExistingManifest)', (
     const harnessRoot = makeHarnessRoot();
 
     await stageFlat(harnessRoot, sourceDir);
-    // Second run reads the existing manifest then fully re-stages — must not throw.
     const second = await stageFlat(harnessRoot, sourceDir);
     expect(second.manifest.entries).toHaveLength(1);
     expect(existsSync(safePath.join(harnessRoot, MANIFEST_FILE))).toBe(true);
   });
 
-  // "Corrupt → re-stage" is the sentinel's case. A manifest vat cannot READ is not
-  // corrupt, and treating the refusal as "start over" hides a permission problem
-  // on the harness root that the very next write will hit anyway, less legibly.
-  it('propagates a refused manifest read instead of reading it as corrupt', async () => {
+  // Every run stages in full, so what an earlier one recorded decides nothing.
+  it('never reads the manifest of an earlier run', async () => {
     const sourceDir = writeSourceSkill(getTempDir());
     const harnessRoot = makeHarnessRoot();
     await stageFlat(harnessRoot, sourceDir);
 
     await withSyncFsRefused('readFileSync', safePath.join(harnessRoot, MANIFEST_FILE), 'EACCES', async () => {
-      await expect(stageFlat(harnessRoot, sourceDir)).rejects.toThrow(/EACCES/);
+      const second = await stageFlat(harnessRoot, sourceDir);
+      expect(second.manifest.entries).toHaveLength(1);
     });
   });
 
@@ -476,22 +558,11 @@ describe('stageHarness — manifest re-stage behavior (readExistingManifest)', (
     }
   });
 
-  it('treats a schema-invalid manifest as corrupt too (valid JSON, wrong shape) and re-stages', async () => {
-    const sourceDir = writeSourceSkill(getTempDir());
-    const harnessRoot = makeHarnessRoot();
-    await stageFlat(harnessRoot, sourceDir);
-    writeFileSync(safePath.join(harnessRoot, MANIFEST_FILE), JSON.stringify({ entries: 'nope' }));
-
-    const result = await stageFlat(harnessRoot, sourceDir);
-    expect(result.manifest.entries).toHaveLength(1);
-  });
-
-  it('treats a corrupt manifest as null and re-stages without throwing', async () => {
+  it('replaces a corrupt manifest', async () => {
     const sourceDir = writeSourceSkill(getTempDir());
     const harnessRoot = makeHarnessRoot();
 
     await stageFlat(harnessRoot, sourceDir);
-    // Corrupt the manifest to invalid JSON → readExistingManifest returns null.
     writeFileSync(safePath.join(harnessRoot, MANIFEST_FILE), '{ not json');
 
     const result = await stageFlat(harnessRoot, sourceDir);

@@ -1,5 +1,6 @@
 /**
- * Unit test for the ENV/config `cloneGitSource` hands to `git clone`.
+ * Unit test for the ENV/config `cloneGitSource` hands to `git clone`, and, at the end, for what a
+ * failed clone says of a url with a login in it.
  *
  * `git clone` against a nonexistent or private HTTPS URL blocks on an
  * interactive credential prompt. When the user typed bare `owner/repo` and got
@@ -13,11 +14,12 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { inspect } from 'node:util';
 
 import { parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cloneGitSource } from '../../src/skill-source/git-clone.js';
+import { cloneGitSource, GIT_CLONE_FAILED_CODE } from '../../src/skill-source/git-clone.js';
 
 vi.mock('node:child_process', () => ({ spawnSync: vi.fn() }));
 
@@ -116,5 +118,52 @@ describe('cloneGitSource — failure message names the shorthand expansion', () 
   it('adds no expansion hint when the user typed the URL', () => {
     expect(() => clone(EXPLICIT_HTTPS_URL)).toThrow(/Clone failed/);
     expect(() => clone(EXPLICIT_HTTPS_URL)).not.toThrow(/expanded to/);
+  });
+});
+
+const URL_WITH_LOGIN = 'https://operator:s3cret@host.example/team/repo.git';
+const SECRETS = /s3cret|operator/;
+
+/** What cloning `url` throws when the spawn of git ends as `result`. */
+function cloneError(url: string, result: Record<string, unknown>): Error {
+  vi.mocked(spawnSync).mockReturnValue({ status: 128, stdout: '', stderr: '', ...result } as unknown as ReturnType<typeof spawnSync>);
+  try {
+    cloneGitSource(parseGitUrl(url), CLONE_TARGET);
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error('expected the clone to fail');
+}
+
+/** The message, the stack, every cause and every field. */
+const everythingIn = (error: unknown): string => inspect(error, { depth: Infinity, showHidden: true });
+
+describe('cloneGitSource, given a url with a login', () => {
+  it('hands git the url as it was written', () => {
+    cloneError(URL_WITH_LOGIN, {});
+    expect(vi.mocked(spawnSync).mock.calls[0]?.[1]).toContain(URL_WITH_LOGIN);
+  });
+
+  it("hides the login in git's own words, and keeps the rest of them", () => {
+    const error = cloneError(URL_WITH_LOGIN, { stderr: `fatal: unable to access '${URL_WITH_LOGIN}/': Could not resolve host` });
+    expect(error).toMatchObject({ code: GIT_CLONE_FAILED_CODE });
+    expect(error.message).toContain("git: fatal: unable to access 'https://host.example/team/repo.git/': Could not resolve host");
+    expect(everythingIn(error)).not.toMatch(SECRETS);
+  });
+
+  it('hides it when the ref is not there', () => {
+    const error = cloneError(`${URL_WITH_LOGIN}#gone`, { stderr: 'fatal: Remote branch gone not found in upstream origin' });
+    expect(error.message).toContain('Reference not found in https://host.example/team/repo.git: gone');
+    expect(everythingIn(error)).not.toMatch(SECRETS);
+  });
+
+  // The spawn's own error lists the arguments git was given.
+  it('hides it when git is stopped for taking too long', () => {
+    const timedOut = Object.assign(new Error('spawnSync git ETIMEDOUT'), {
+      code: 'ETIMEDOUT', errno: -60, syscall: 'spawnSync git', path: 'git', spawnargs: ['clone', '--', URL_WITH_LOGIN, CLONE_TARGET],
+    });
+    const error = cloneError(URL_WITH_LOGIN, { status: null, signal: 'SIGTERM', error: timedOut });
+    expect(error.message).toMatch(/timed out after 60s/);
+    expect(everythingIn(error)).not.toMatch(SECRETS);
   });
 });

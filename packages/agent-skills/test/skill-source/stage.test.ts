@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing';
+import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { SKILL_SOURCE_UNREADABLE_CODE, stageDirInto } from '../../src/skill-source/stage.js';
@@ -30,7 +30,7 @@ describe('stageDirInto', () => {
   });
 
   it('copies the source into <stagingRoot>/<key> and returns a forward-slash path', async () => {
-    const staged = await stageDirInto(src, ctx, 'abc123');
+    const { stagedDir: staged } = await stageDirInto(src, ctx, 'abc123');
     expect(staged).toBe(safePath.join(ctx.stagingRoot, 'abc123'));
     expect(statSync(safePath.join(staged, 'SKILL.md')).isFile()).toBe(true);
   });
@@ -38,11 +38,11 @@ describe('stageDirInto', () => {
   // The staged copy is VAT's own scratch: a copy the OS refuses to write (a full disk)
   // is the run not finishing, classified on the environment side — never an uncoded errno.
   it('codes a copy the OS refuses to write as an environment fault', async () => {
-    const restore = refuseAsyncFs('writeFile', safePath.join(ctx.stagingRoot, 'abc123', 'SKILL.md'), 'ENOSPC');
+    const faults = installFaultFs({ within: root, faults: [{ family: 'write', path: (at) => at.endsWith('/SKILL.md'), errno: 'ENOSPC' }] });
     try {
       await expect(stageDirInto(src, ctx, 'abc123')).rejects.toMatchObject({ code: 'FS_FAULT', side: 'environment', faultClass: 'exhausted' });
     } finally {
-      restore();
+      faults.restore();
     }
   });
 
@@ -50,7 +50,7 @@ describe('stageDirInto', () => {
   it.skipIf(process.platform === 'win32')('keeps each staged file\'s source mode', async () => {
     writeFileSync(safePath.join(src, 'run.sh'), '#!/bin/sh\n');
     chmodSync(safePath.join(src, 'run.sh'), 0o751);
-    const staged = await stageDirInto(src, ctx, 'abc123');
+    const { stagedDir: staged } = await stageDirInto(src, ctx, 'abc123');
     expect((statSync(safePath.join(staged, 'run.sh')).mode & 0o777).toString(8)).toBe('751');
   });
 

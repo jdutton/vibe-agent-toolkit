@@ -23,4 +23,5 @@ export {
   toAbsolutePath,
   getRelativePath,
   issueLocation,
+  nodeModulesAbove,
 } from './path-core.js';

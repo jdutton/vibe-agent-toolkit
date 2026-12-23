@@ -109,6 +109,7 @@ const BARREL_EXPORTS = [
   'mapInOrder',
   'mapWithConcurrency',
   'memoized',
+  'nodeModulesAbove',
   'parseEnvBoolean',
   'parseWholeNumberAtLeast',
   'prefixMessageOnce',

@@ -8,17 +8,16 @@
  * - Copying declared build artifacts into a skill output dir (every build path)
  */
 
-import { lstat } from 'node:fs/promises';
-
 import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, fsFaultOf, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
-import { followedStatSync, isLinkChainRefusedError, followedKind, fileContentHash } from '@vibe-agent-toolkit/utils/io';
-import { glob } from 'glob';
+import { classifyFsFault, fsFaultOf, isFsFaultError, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import { followedStatSync, isLinkChainRefusedError, followedKind, fileContentHash, lstat } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { copyIntoBundle } from './bundle-copy.js';
 import { packagingInputError } from './packaging-errors.js';
+import { isMachineFault } from './validators/marketplace-validator.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
 import { isNeverPackagedBasename } from './validators/validation-rules.js';
 
@@ -52,10 +51,9 @@ function partitionNeverPackaged(matches: readonly string[]): { kept: string[]; d
 /**
  * Partition a glob's matches into the ones the OS can copy and the ones it cannot.
  *
- * `glob`'s `nodir: true` is NOT this check, and cannot be made into it: it filters
- * on what `glob` itself stat'd, and `glob` does not follow symlinks — so a symlink
- * pointing at a DIRECTORY is never a directory to it and arrives here as an
- * ordinary match. `copyFile` on that link then throws a raw `ENOTSUP` which, on
+ * `expandFilePattern` leaving directories out is NOT this check: it answers a link as
+ * itself, never as what it leads to — so a symlink pointing at a DIRECTORY arrives here
+ * as an ordinary match. `copyFile` on that link then throws a raw `ENOTSUP` which, on
  * macOS, renders as "operation not supported on socket" and misdescribes the
  * object outright.
  *
@@ -78,9 +76,9 @@ async function partitionRegularFiles(
   absoluteBase: string,
 ): Promise<{ regular: string[]; nonRegular: string[] }> {
   // Bounded concurrency, not a serial loop and not an unbounded `Promise.all`.
-  // This adds one or two stats per match, on the critical path of a command that already stats every match once inside
-  // `glob` — serially that is a latency floor proportional to the match count, and
-  // a monorepo glob can match thousands. Unbounded would trade it for EMFILE.
+  // This adds one or two stats per match, on a build's critical path — serially that
+  // is a latency floor proportional to the match count, and a monorepo glob can match
+  // thousands. Unbounded would trade it for EMFILE.
   //
   // Results are written BY INDEX rather than pushed, so the partition stays in the
   // caller's sorted order regardless of completion order — `droppedRel` and
@@ -574,11 +572,9 @@ export async function verifyDestSet(
   expectedRel: string[],
   source: string,
 ): Promise<void> {
-  // dot: true to stay symmetric with the copy glob (M10) — both sides must see
-  // hidden files, otherwise a dropped dot-file is invisible to integrity.
-  const actual = (await glob('**/*', { cwd: destDir, nodir: true, dot: true }))
-    .map((m) => toForwardSlash(m))
-    .sort((a, b) => a.localeCompare(b));
+  // Dot files too, as the copy's own expansion has them: otherwise a dropped dot file
+  // is invisible to integrity.
+  const actual = (await expandFilePattern('**/*', { directory: destDir, dotFiles: true })).sort((a, b) => a.localeCompare(b));
   const expected = [...expectedRel].sort((a, b) => a.localeCompare(b));
 
   const expectedSet = new Set(expected);
@@ -699,10 +695,12 @@ interface GlobExpansion {
  * knows whether it is a failure (the copy, after a build) or the expected state (a
  * validate run before one).
  *
- * @throws if the glob's magic remainder contains a `..` segment — `glob` honors it
+ * @throws if the glob's magic remainder contains a `..` segment — the expansion honors it
  *   and climbs above `absoluteBase`, so the pattern cannot be expanded safely at
  *   any phase. (The static base may legitimately contain a leading `..`: that is
  *   the deliberate sibling-base monorepo feature.)
+ * @throws FsFaultError on the source's side when a directory the pattern needs is there and
+ *   cannot be listed: the files in it would otherwise be missing from the skill unannounced
  */
 async function expandGlobEntry(
   entry: SkillFileEntry,
@@ -717,10 +715,16 @@ async function expandGlobEntry(
   }
   const absoluteBase = safePath.resolve(safePath.join(projectRoot, staticGlobBase(entry.source)));
 
-  // dot: true so hidden files under the source subtree are included — keeps the
-  // package symmetric with verifyDestSet (M10: silent dot-file drop).
-  const rawMatches = await glob(remainder, { cwd: absoluteBase, nodir: true, dot: true });
-  const allMatches = rawMatches.map((m) => toForwardSlash(m)).sort((a, b) => a.localeCompare(b));
+  // Dot files too: a pattern that named one must ship it, and verifyDestSet looks for it.
+  const allMatches = (await withFsFault(
+    {
+      side: 'source',
+      origin: 'content',
+      action: `find every file that files: source '${entry.source}' names under ${anchoredPath(absoluteBase, projectRoot)}, so the skill would ship without some of them`,
+      path: absoluteBase,
+    },
+    () => expandFilePattern(remainder, { directory: absoluteBase, dotFiles: true }),
+  )).sort((a, b) => a.localeCompare(b));
 
   // BEFORE the never-package split, because the two ask different questions and
   // only one of them can be answered about a non-file: `partitionNeverPackaged`
@@ -895,6 +899,16 @@ export interface AllRefusedGlobEntry {
   absRefused: string[];
 }
 
+/** A path a GLOB `files:` entry had to read and was refused: a directory to search, or a link to follow. */
+export interface UnreadableGlobPath {
+  /** The glob `source:` that needed it; the first one, when several do. */
+  source: string;
+  /** ABSOLUTE, forward-slashed. */
+  absPath: string;
+  /** What the OS answered. */
+  errno: string;
+}
+
 /**
  * What the project's GLOB `files:` entries look like BEFORE anything is built.
  *
@@ -932,6 +946,20 @@ export interface PreBuildGlobFindings {
    * dest) are the same three.
    */
   skipped: DroppedGlobMatch[];
+  /**
+   * Paths an entry had to read and could not; always empty under `'refuse'`. An entry that met one
+   * is in no other bucket: what it ships is not known.
+   */
+  unreadable: UnreadableGlobPath[];
+}
+
+/**
+ * The path `error` says was refused, or the error thrown on: for anything but a filesystem fault,
+ * and when the machine ran out, which says nothing about the entry.
+ */
+function unreadablePathOf(error: unknown, source: string): UnreadableGlobPath {
+  if (!isFsFaultError(error) || error.path === undefined || isMachineFault(error)) throw error;
+  return { source, absPath: error.path, errno: error.errno };
 }
 
 /**
@@ -944,7 +972,7 @@ export interface PreBuildGlobFindings {
  * free to disagree with the copy about what ships, which is the whole defect class
  * this module exists to close.
  *
- * Non-throwing by construction, unlike {@link copyGlobEntry}: a pre-build gate runs
+ * Zero matches never throw here, unlike in {@link copyGlobEntry}: a pre-build gate runs
  * before the artifact exists, so a glob over an unbuilt `dist/` matching nothing is
  * the expected state, not a failure. `copyGlobEntry` still raises there, where the
  * build HAS run and zero matches is real.
@@ -972,16 +1000,22 @@ export interface PreBuildGlobFindings {
  * failed when it worked. That filter is deliberately NOT applied to `allRefused`:
  * `copyGlobEntry` throws on an entry whose own kept-set is empty no matter what
  * any other entry ships, so filtering it would predict a green build that fails.
+ *
+ * @param unreadablePaths What a path an entry must read and cannot does: `'refuse'` throws, as the
+ *   build does; `'report'` returns it, for a run over trees it does not own
+ * @throws FsFaultError for such a path under `'refuse'`, and always when the machine ran out
  */
 export async function collectPreBuildGlobFindings(
   filesConfig: readonly SkillFileEntry[],
   projectRoot: string,
+  unreadablePaths: 'refuse' | 'report',
 ): Promise<PreBuildGlobFindings> {
   const shippedDests = new Set(explicitFilesConfigDests(filesConfig));
   const dropped: DroppedGlobMatch[] = [];
   const allRefused: AllRefusedGlobEntry[] = [];
   const unmatched: UnmatchedGlobEntry[] = [];
   const skipped: DroppedGlobMatch[] = [];
+  const unreadable: UnreadableGlobPath[] = [];
   // In order: `expandGlobEntry`'s throws must fire in `copyGlobEntry`'s order.
   await forEachInOrder(filesConfig, async (entry) => {
     if (!isGlob(entry.source)) return;
@@ -999,7 +1033,16 @@ export async function collectPreBuildGlobFindings(
     // pattern in `SkillFileEntrySchema.source` the way `dest` already is — at which
     // point this line becomes defense-in-depth against a config that cannot load.
     if (hasParentTraversalSegment(globMagicRemainder(entry.source))) return;
-    const expansion = await expandGlobEntry(entry, projectRoot);
+    let expansion: GlobExpansion;
+    try {
+      expansion = await expandGlobEntry(entry, projectRoot);
+    } catch (error) {
+      if (unreadablePaths === 'refuse') throw error;
+      const refused = unreadablePathOf(error, entry.source);
+      // Two entries that need one path are one fact, with one remedy.
+      if (!unreadable.some(({ absPath }) => absPath === refused.absPath)) unreadable.push(refused);
+      return;
+    }
     const absBase = toForwardSlash(expansion.absoluteBase);
     // The two predicates below are `copyGlobEntry`'s two throws, in its order and
     // keyed on its fields: zero total matches first, then zero SURVIVING matches.
@@ -1037,7 +1080,7 @@ export async function collectPreBuildGlobFindings(
     }
     appendAll(dropped, expansion.dropped.filter((d) => !shippedDests.has(normalizeRelPath(d.dest))));
   });
-  return { dropped, allRefused, unmatched, skipped };
+  return { dropped, allRefused, unmatched, skipped, unreadable };
 }
 
 /**
@@ -1077,6 +1120,13 @@ export function preBuildGlobFindingsToIssues(
       return materializeIssue('FILES_GLOB_MATCHED_NOTHING', {
         location: base,
         detail: `files: source '${entry.source}' expands under ${base}`,
+      });
+    }),
+    ...findings.unreadable.map(({ source, absPath, errno }) => {
+      const location = anchorBase(absPath);
+      return materializeIssue('SCAN_PATH_UNREADABLE', {
+        location,
+        detail: `${location}: read refused with ${errno}; files: source '${source}' needs it, so a build of this skill stops there`,
       });
     }),
   ];

@@ -14,7 +14,7 @@
  * lab's io counter and the refusal doubles patch that object, and a captured reference is blind to
  * them.
  *
- * No raw handle leaves: {@link openFile} and {@link openForReading} return counted objects, never
+ * No raw handle leaves: {@link openFile}, {@link openForReading} and {@link openForReadingNoFollow} return counted objects, never
  * a FileHandle, a file descriptor or a Dir.
  *
  * Each operation is written once, taking the purpose first (`null` for an ordinary call): the
@@ -27,9 +27,11 @@
  */
 
 import nodeFs, { type BigIntStats, type Dirent, type MakeDirectoryOptions, type RmOptions, type Stats } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import nodeOs from 'node:os';
 
-import { refuseSpecialFile } from '../../special-file.js';
+import { isLinkLoopError } from '../../errors/errno-table.js';
+import { linkRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
 import { countIo } from '../../work-counters.js';
 import { readEnv } from '../env.js';
 import type { IoOperation } from '../place/io-timing.js';
@@ -472,9 +474,49 @@ function readWithoutBlocking(): number {
   return nodeFs.constants.O_RDONLY | (nonBlocking ?? 0);
 }
 
-/** The entry point a reader's operations are listed under, async and sync. */
+/** The flag that has the OS refuse a link at the last name, or 0 where there is none (Windows). Read at the call, as above. */
+function noFollowFlag(): number {
+  const flag: number | undefined = nodeFs.constants.O_NOFOLLOW;
+  return flag ?? 0;
+}
+
+/** The entry points a reader's operations are listed under. */
 const OPEN_FOR_READING = 'openForReading';
 const OPEN_FOR_READING_SYNC = 'openForReadingSync';
+const OPEN_NO_FOLLOW = 'openForReadingNoFollow';
+
+/** What the one `fstat` of an open says of the file: all a {@link CountedReader} keeps of it. */
+type OpenedFacts = Pick<CountedReader, 'size' | 'mode'>;
+
+/** Open `path` with `flags`, have `judge` accept the open file or throw (it is closed then), and hand back its reader. */
+async function openJudged(
+  entryPoint: string,
+  purpose: CalledWith,
+  path: string,
+  flags: number,
+  judge: (handle: FileHandle) => Promise<OpenedFacts>,
+): Promise<CountedReader> {
+  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags));
+  let facts: OpenedFacts;
+  try {
+    facts = await judge(handle);
+  } catch (error: unknown) {
+    await handle.close();
+    throw error;
+  }
+  const { size, mode } = facts;
+  const later = performLater(entryPoint, path, purpose);
+  const read: CountedReader['read'] = async (buffer, position) =>
+    countRead((await later.async(OP.reads, () => handle.read(buffer, 0, buffer.byteLength, position))).bytesRead);
+  return {
+    read,
+    size,
+    mode,
+    chunks: () => chunksOf(read, 0),
+    readAll: () => bytesToEndOf(read, size),
+    close: () => handle.close(),
+  };
+}
 
 /**
  * Open `path` for reading without ever blocking on it: a named pipe, socket or device is refused
@@ -484,26 +526,57 @@ const OPEN_FOR_READING_SYNC = 'openForReadingSync';
  * @throws an `EFTYPE` errno for a special file, and whatever `open` or `fstat` throws otherwise
  */
 const openForReadingAs = async (purpose: CalledWith, path: string): Promise<CountedReader> => {
-  const handle = await performAsync(OPEN_FOR_READING, OP.open, path, purpose, () => nodeFs.promises.open(path, readWithoutBlocking()));
-  let stats: Stats;
-  try {
-    stats = await performAsync(OPEN_FOR_READING, OP.stat, path, purpose, () => handle.stat());
+  return await openJudged(OPEN_FOR_READING, purpose, path, readWithoutBlocking(), async (handle) => {
+    const stats = await performAsync(OPEN_FOR_READING, OP.stat, path, purpose, () => handle.stat());
     refuseSpecialFile(stats, path);
+    return stats;
+  });
+};
+
+/**
+ * {@link openForReadingAs}, never through a link at `path`: one there is refused (`EFTYPE`), however
+ * late it was put there.
+ *
+ * `O_NOFOLLOW` has the OS refuse it. Windows has no such flag, and its open follows a link, so there:
+ *
+ * 1. `lstat`: a link or special file already there is refused and never opened.
+ * 2. open, then `fstat` the open file.
+ * 3. `lstat` again, and refuse unless the name is that very file and no link. So the bytes are those
+ *    of the file that stood at `path` itself, at this moment. A link put there after step 1 is
+ *    refused as a link; one also taken away again leaves another file, refused as `EBUSY`; one put
+ *    there after step 3 changes nothing, as the file is already open.
+ *
+ * What stays possible:
+ * - Everywhere: a DIRECTORY on the way to `path` swapped for a link. Only the last name is judged.
+ * - On Windows: between steps 1 and 2 the open itself may follow a link, so its target (a network
+ *   path, say) is contacted, though no byte of it is read. And on a volume that gives files no ids,
+ *   a link put there after step 1 and gone by step 3 is not noticed.
+ *
+ * Counts the open and one `fstat`; without the flag, two `lstat`s more.
+ *
+ * @throws an `EFTYPE` errno for a link or a special file, `EBUSY` for a file replaced during the
+ *   open, and whatever `open`, `fstat` or `lstat` throws otherwise
+ */
+const openForReadingNoFollowAs = async (purpose: CalledWith, path: string): Promise<CountedReader> => {
+  const noFollow = noFollowFlag();
+  const look = (): Promise<BigIntStats> => performAsync(OPEN_NO_FOLLOW, OP.lstat, path, purpose, () => nodeFs.promises.lstat(path, { bigint: true }));
+  if (noFollow === 0) {
+    const before = await look();
+    if (before.isSymbolicLink()) throw linkRefused(path);
+    refuseSpecialFile(before, path);
+  }
+  try {
+    return await openJudged(OPEN_NO_FOLLOW, purpose, path, readWithoutBlocking() | noFollow, async (handle) => {
+      const opened = await performAsync(OPEN_NO_FOLLOW, OP.stat, path, purpose, () => handle.stat({ bigint: true }));
+      refuseSpecialFile(opened, path);
+      if (noFollow === 0) refuseUnlessNamed(opened, await look(), path);
+      return { size: Number(opened.size), mode: Number(opened.mode) };
+    });
   } catch (error: unknown) {
-    await handle.close();
+    // How the flag refuses a link; a loop among the directories above answers it too, and is links as well.
+    if (noFollow !== 0 && isLinkLoopError(error)) throw linkRefused(path, error);
     throw error;
   }
-  const later = performLater(OPEN_FOR_READING, path, purpose);
-  const read: CountedReader['read'] = async (buffer, position) =>
-    countRead((await later.async(OP.reads, () => handle.read(buffer, 0, buffer.byteLength, position))).bytesRead);
-  return {
-    read,
-    size: stats.size,
-    mode: stats.mode,
-    chunks: () => chunksOf(read, 0),
-    readAll: () => bytesToEndOf(read, stats.size),
-    close: () => handle.close(),
-  };
 };
 
 /** {@link openForReadingAs}, synchronously. */
@@ -562,6 +635,7 @@ export const chmod = ordinary(chmodAs);
 export const openFile = ordinary(openFileAs);
 export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
+export const openForReadingNoFollow = ordinary(openForReadingNoFollowAs);
 
 /**
  * The same operations with a REQUIRED first `purpose`, no default: the calls made outside the root
@@ -602,6 +676,7 @@ export const outside = Object.freeze({
   openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),
+  openForReadingNoFollow: purposed(openForReadingNoFollowAs),
 });
 
 // ---- process state, uncounted ---------------------------------------------------------------

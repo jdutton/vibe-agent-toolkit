@@ -1,9 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { everywhere, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { pathPresent, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { pathPresent, mkdirSyncReal, readFileSync, rmSync } from '@vibe-agent-toolkit/utils/io';
 import {
   parseStreamJsonTranscript,
   spawnHeadlessClaude,
@@ -352,7 +351,7 @@ function readAndConsumeFragmentFile(
       `Grader exited (status ${status}) without writing a fragment at ${fragmentOut} for eval "${evalId}".`,
     );
   }
-  const text = readFileSync(fragmentOut, 'utf-8');
+  const text = readFileSync(fragmentOut).toString('utf8');
   try {
     // `force` covers the one benign case — the file is already gone — so what the
     // catch sees is a refusal (EACCES/EPERM/EBUSY), never an absence.

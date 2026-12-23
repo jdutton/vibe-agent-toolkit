@@ -70,6 +70,68 @@ describe('applyFilesConfig - a glob match the machine could not examine', () => 
     }
   });
 });
+
+const LOCKED_ENTRY = { source: 'dist/gen/**/*', dest: 'data' };
+
+/** The findings `entries` give under `'report'` while listing `dist/gen/locked` answers `errno`. */
+async function reported(entries: Array<typeof LOCKED_ENTRY>, errno: 'EACCES' | 'EMFILE' | 'EBUSY') {
+  const { projectRoot } = makeApplySandbox();
+  const locked = safePath.join(projectRoot, 'dist', 'gen', 'locked');
+  mkdirSyncReal(locked, { recursive: true });
+  const session = installFaultFs({ within: projectRoot, faults: [{ family: 'list', path: (p) => p === toForwardSlash(locked), errno }] });
+  try {
+    return preBuildGlobFindingsToIssues(await collectPreBuildGlobFindings(entries, projectRoot, 'report'), projectRoot);
+  } finally {
+    session.restore();
+  }
+}
+
+// The files in a directory the system will not list cannot be named, so leaving them out in silence
+// would ship a skill short of files nobody was told about.
+describe('a directory a files: pattern searches and cannot list', () => {
+  afterEach(() => {
+    for (const dir of APPLY_TMP_DIRS.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each<[string, (projectRoot: string, skillOutputDir: string) => Promise<unknown>]>([
+    ['the build', (projectRoot, skillOutputDir) => applyFilesConfig({ filesConfig: [LOCKED_ENTRY], projectRoot, skillOutputDir })],
+    ['the check before a build', (projectRoot) => collectPreBuildGlobFindings([LOCKED_ENTRY], projectRoot, 'refuse')],
+  ])('stops %s, naming the entry and the directory', async (_lane, run) => {
+    const { projectRoot, skillOutputDir } = makeApplySandbox();
+    const locked = safePath.join(projectRoot, 'dist', 'gen', 'locked');
+    mkdirSyncReal(locked, { recursive: true });
+    writeFileSync(safePath.join(locked, 'b.json'), '{}');
+    const session = installFaultFs({ within: projectRoot, faults: [{ family: 'list', path: (p) => p === toForwardSlash(locked), errno: 'EACCES' }] });
+    try {
+      await expect(run(projectRoot, skillOutputDir)).rejects.toMatchObject({
+        code: FS_FAULT_CODE,
+        side: 'source',
+        origin: 'content',
+        errno: 'EACCES',
+        path: toForwardSlash(locked),
+        message: `Could not find every file that files: source 'dist/gen/**/*' names under dist/gen, `
+          + `so the skill would ship without some of them (EACCES): ${toForwardSlash(locked)}`,
+      });
+    } finally {
+      session.restore();
+    }
+  });
+
+  it('is one finding for a run that reports, and the entries that do not need it are still judged', async () => {
+    const issues = await reported([LOCKED_ENTRY, { source: 'dist/**/*', dest: 'all' }, { source: 'dist/gen/*.none', dest: 'none' }], 'EACCES');
+
+    expect(issues.map(({ code, location }) => ({ code, location }))).toEqual([
+      { code: 'FILES_GLOB_MATCHED_NOTHING', location: 'dist/gen' },
+      { code: 'SCAN_PATH_UNREADABLE', location: 'dist/gen/locked' },
+    ]);
+    expect(issues[1]?.message).toContain("dist/gen/locked: read refused with EACCES; files: source 'dist/gen/**/*' needs it");
+  });
+
+  it.each(['EMFILE', 'EBUSY'] as const)('still stops a run that reports when the machine answers %s', async (errno) => {
+    await expect(reported([LOCKED_ENTRY], errno)).rejects.toMatchObject({ code: FS_FAULT_CODE, errno });
+  });
+});
+
 /**
  * Shared shape for the "glob entry whose matched source is also link-bundled" cases.
  *
@@ -283,7 +345,7 @@ describe('collectPreBuildGlobFindings', () => {
 
   it('reports each never-packaged file a glob matched, spelled as its would-be dest', async () => {
     const projectRoot = makeExtrasSandbox();
-    const { dropped } = await collectPreBuildGlobFindings([extrasGlob], projectRoot);
+    const { dropped } = await collectPreBuildGlobFindings([extrasGlob], projectRoot, 'refuse');
     expect(dropped.map(d => d.dest).sort(byString))
       .toEqual([EXTRAS_CLAUDE_DEST, EXTRAS_README_DEST]);
     expect(dropped.every(d => d.source === EXTRAS_GLOB_SOURCE)).toBe(true);
@@ -294,7 +356,7 @@ describe('collectPreBuildGlobFindings', () => {
   // anything the author can open.
   it('carries the source file behind each drop, not only its would-be dest', async () => {
     const projectRoot = makeExtrasSandbox();
-    const { dropped } = await collectPreBuildGlobFindings([extrasGlob], projectRoot);
+    const { dropped } = await collectPreBuildGlobFindings([extrasGlob], projectRoot, 'refuse');
     expect(dropped.map(d => relTo(projectRoot, d.absFile)).sort(byString))
       .toEqual([EXTRAS_CLAUDE_SOURCE, EXTRAS_README_SOURCE]);
   });
@@ -304,6 +366,7 @@ describe('collectPreBuildGlobFindings', () => {
     const { dropped } = await collectPreBuildGlobFindings(
       [extrasGlob, { source: EXTRAS_README_SOURCE, dest: EXTRAS_README_DEST }],
       projectRoot,
+      'refuse',
     );
     // Order-independent: the filter is on the FINAL declared dest set, not on the
     // order the two entries were written.
@@ -315,8 +378,9 @@ describe('collectPreBuildGlobFindings', () => {
     const findings = await collectPreBuildGlobFindings(
       [{ source: EXTRAS_CLAUDE_SOURCE, dest: 'notes/CLAUDE.md' }],
       projectRoot,
+      'refuse',
     );
-    expect(findings).toEqual({ dropped: [], allRefused: [], unmatched: [], skipped: [] });
+    expect(findings).toEqual({ dropped: [], allRefused: [], unmatched: [], skipped: [], unreadable: [] });
   });
 
   // --- THREE reported populations (of FOUR verdicts) ------------------------
@@ -338,6 +402,7 @@ describe('collectPreBuildGlobFindings', () => {
     const { dropped, allRefused, unmatched } = await collectPreBuildGlobFindings(
       [extrasGlob],
       projectRoot,
+      'refuse',
     );
     expect(dropped.map(d => d.dest).sort(byString))
       .toEqual([EXTRAS_CLAUDE_DEST, EXTRAS_README_DEST]);
@@ -355,6 +420,7 @@ describe('collectPreBuildGlobFindings', () => {
     const { dropped, allRefused, unmatched } = await collectPreBuildGlobFindings(
       [{ source: EXTRAS_MD_GLOB_SOURCE, dest: EXTRAS_DEST }],
       projectRoot,
+      'refuse',
     );
     expect(unmatched).toEqual([]);
     expect(allRefused.map(e => e.source)).toEqual([EXTRAS_MD_GLOB_SOURCE]);
@@ -376,6 +442,7 @@ describe('collectPreBuildGlobFindings', () => {
     const { dropped, allRefused, unmatched } = await collectPreBuildGlobFindings(
       [UNBUILT_GLOB],
       projectRoot,
+      'refuse',
     );
     expect(dropped).toEqual([]);
     expect(allRefused).toEqual([]);
@@ -402,6 +469,7 @@ describe('collectPreBuildGlobFindings', () => {
     const { dropped, allRefused, unmatched } = await collectPreBuildGlobFindings(
       [malformed],
       projectRoot,
+      'refuse',
     );
 
     expect(unmatched.map(u => u.source)).not.toContain(PARENT_TRAVERSAL_GLOB_SOURCE);
@@ -421,6 +489,7 @@ describe('collectPreBuildGlobFindings', () => {
         { source: EXTRAS_README_SOURCE, dest: EXTRAS_README_DEST },
       ],
       projectRoot,
+      'refuse',
     );
     expect(allRefused.map(e => e.source)).toEqual([EXTRAS_MD_GLOB_SOURCE]);
   });
@@ -437,6 +506,7 @@ describe('collectPreBuildGlobFindings', () => {
       const { dropped, allRefused, unmatched, skipped } = await collectPreBuildGlobFindings(
         [nonRegularGlob],
         projectRoot,
+        'refuse',
       );
       expect(skipped.map(s => relTo(projectRoot, s.absFile))).toEqual([NON_REGULAR_LINK_SOURCE]);
       expect(skipped.map(s => s.dest)).toEqual([NON_REGULAR_LINK_DEST]);
@@ -459,7 +529,7 @@ describe('preBuildGlobFindingsToIssues', () => {
   it('anchors a drop at the source file and names the glob that caught it', async () => {
     const projectRoot = makeExtrasSandbox();
     const issues = preBuildGlobFindingsToIssues(
-      await collectPreBuildGlobFindings([extrasGlob], projectRoot),
+      await collectPreBuildGlobFindings([extrasGlob], projectRoot, 'refuse'),
       projectRoot,
     );
     const readme = issues.find(i => i.location === EXTRAS_README_SOURCE);
@@ -475,7 +545,7 @@ describe('preBuildGlobFindingsToIssues', () => {
   it('never anchors a drop at the dest it did not ship to', async () => {
     const projectRoot = makeExtrasSandbox();
     const issues = preBuildGlobFindingsToIssues(
-      await collectPreBuildGlobFindings([extrasGlob], projectRoot),
+      await collectPreBuildGlobFindings([extrasGlob], projectRoot, 'refuse'),
       projectRoot,
     );
     expect(issues.map(i => i.location)).not.toContain(EXTRAS_README_DEST);
@@ -485,7 +555,7 @@ describe('preBuildGlobFindingsToIssues', () => {
   it('reports an unmatched glob as info naming the build failure it predicts', async () => {
     const projectRoot = makeExtrasSandbox();
     const issues = preBuildGlobFindingsToIssues(
-      await collectPreBuildGlobFindings([UNBUILT_GLOB], projectRoot),
+      await collectPreBuildGlobFindings([UNBUILT_GLOB], projectRoot, 'refuse'),
       projectRoot,
     );
     expect(issues).toHaveLength(1);
@@ -505,6 +575,7 @@ describe('preBuildGlobFindingsToIssues', () => {
       await collectPreBuildGlobFindings(
         [{ source: EXTRAS_MD_GLOB_SOURCE, dest: EXTRAS_DEST }],
         projectRoot,
+        'refuse',
       ),
       projectRoot,
     );
@@ -530,6 +601,7 @@ describe('preBuildGlobFindingsToIssues', () => {
       await collectPreBuildGlobFindings(
         [{ source: EXTRAS_MD_GLOB_SOURCE, dest: EXTRAS_DEST }],
         projectRoot,
+        'refuse',
       ),
       projectRoot,
     );
@@ -1155,7 +1227,7 @@ describe('applyFilesConfig', () => {
     async ({ skip }) => {
       const { projectRoot } = makeNonRegularSandbox(skip);
       const issues = preBuildGlobFindingsToIssues(
-        await collectPreBuildGlobFindings([nonRegularGlob], projectRoot),
+        await collectPreBuildGlobFindings([nonRegularGlob], projectRoot, 'refuse'),
         projectRoot,
       );
 

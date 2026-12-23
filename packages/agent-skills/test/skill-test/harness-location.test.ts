@@ -1,14 +1,16 @@
-import { mkdtempSync, statSync, writeFileSync, rmSync } from 'node:fs';
+import nodeFs, { mkdtempSync, statSync, writeFileSync, rmSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   assertSafeHarnessRoot,
   assertSafeWorkdir,
   deriveHarnessKey,
   HarnessLocationError,
+  prepareHarnessRoot,
   resolveHarnessRoot,
 } from '../../src/skill-test/harness-location.js';
 import { createSymlinkedDir, useScratchTmpdir } from '../test-helpers.js';
@@ -67,6 +69,31 @@ describe('assertSafeHarnessRoot', () => {
   it('does not throw when the directory does not exist', () => {
     const dir = safePath.join(tmpBase, 'nonexistent');
     expect(() => assertSafeHarnessRoot(dir, dirUid(tmpBase))).not.toThrow();
+  });
+
+  // What it judges - a link, an owner, a mode - it reads from one look at the entry.
+  it('looks once at each path it judges', () => {
+    const parent = safePath.join(tmpBase, 'parent');
+    const leaf = safePath.join(parent, 'leaf');
+    mkdirSyncReal(leaf, { recursive: true, mode: 0o700 });
+    const lstat = vi.spyOn(nodeFs, 'lstatSync');
+    try {
+      assertSafeHarnessRoot(leaf, dirUid(leaf), tmpBase);
+      const looked = lstat.mock.calls.map(([path]) => toForwardSlash(String(path)));
+      expect(looked.filter((path) => path === leaf)).toHaveLength(1);
+      expect(looked.filter((path) => path === parent)).toHaveLength(1);
+    } finally {
+      lstat.mockRestore();
+    }
+  });
+
+  it('never takes a root it may not examine for an absent one', async () => {
+    const dir = safePath.join(tmpBase, 'hidden');
+    await withSyncFsRefused('lstatSync', dir, 'EACCES', async () => {
+      const refusal = { code: 'FS_FAULT', side: 'destination', faultClass: 'refused' };
+      expect(() => assertSafeHarnessRoot(dir, dirUid(tmpBase))).toThrow(expect.objectContaining(refusal));
+      await expect(prepareHarnessRoot(dir, 'vat')).rejects.toMatchObject(refusal);
+    });
   });
 
   it('throws when the harness root is a symlink', ({ skip }) => {

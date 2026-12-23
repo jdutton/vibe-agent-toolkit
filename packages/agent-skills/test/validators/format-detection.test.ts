@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
@@ -358,6 +358,26 @@ describe('enumerateSurfaces', () => {
 		await withSyncFsRefused('readFileSync', marketplaceJson, 'EACCES', async () => {
 			await expect(enumerateSurfaces(dir)).rejects.toThrow(/EACCES/);
 		});
+	});
+
+	it('treats a marketplace.json holding null as not co-located', async () => {
+		const dir = createAmbiguousDirectory(getTempDir(), { id: 'p' }, { plugins: [] }, 'null-marketplace');
+		fs.writeFileSync(safePath.join(dir, '.claude-plugin', MARKETPLACE_JSON), 'null');
+
+		expect((await enumerateSurfaces(dir)).map((s) => s.type)).toEqual([SURFACE_TYPE_CLAUDE_PLUGIN, 'marketplace']);
+		expect(reasonOf(await detectResourceFormat(dir))).not.toContain('Cannot read properties');
+	});
+
+	it.each([
+		['enumerateSurfaces', enumerateSurfaces],
+		['detectResourceFormat', detectResourceFormat],
+	] as const)('%s reads marketplace.json once, and no other file', async (_name, detect) => {
+		const dir = createAmbiguousDirectory(getTempDir(), { id: 'p' }, { plugins: [{ source: './' }] }, 'read-once');
+		const before = readWorkCounters()['io.fs.reads'];
+
+		await detect(dir);
+
+		expect(readWorkCounters()['io.fs.reads'] - before).toBe(1);
 	});
 
 	it('collapses co-located plugin+marketplace to a single marketplace surface', async () => {

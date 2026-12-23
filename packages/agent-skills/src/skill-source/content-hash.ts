@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
 
 import { appendAll, forEachInOrder, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
-import { FollowedWalk, direntKindFollowing } from '@vibe-agent-toolkit/utils/io';
+import { DirectoryWalkRevisitedError, direntKindFollowing, followedRealpath, readdir, readFile } from '@vibe-agent-toolkit/utils/io';
 
 /** A refusal while hashing is a fault of the skill source's content, naming the path read. */
 const SKILL_SOURCE = { side: 'source', origin: 'content' } as const;
@@ -13,17 +12,15 @@ const SKILL_SOURCE = { side: 'source', origin: 'content' } as const;
  * Walks the tree, sorts entries by forward-slash relative path, and feeds each
  * relative path plus its bytes into a single hash. Order-independent and
  * platform-independent (forward-slash keys). Symlinks are followed only via
- * the directory listing; callers that need symlink rejection use stageDirInto.
+ * the directory listing; staging, which refuses symlinks, hashes its own copy.
  *
  * @param dir Absolute path to the directory to hash.
  * @returns 64-char lowercase hex SHA-256.
+ * @throws {DirectoryWalkRevisitedError} When a link leads back to a directory it is in.
  * @throws {FsFaultError} A `source` fault, when the OS will not read a file or list a directory in it.
  */
 export async function hashDirectory(dir: string): Promise<string> {
-  // `dir` is the tree hashed: every link beneath it is read by its text before the kernel follows it.
-  const walk = new FollowedWalk(SKILL_SOURCE.side, dir);
-  walk.enter(dir);
-  const files = await collectFiles(dir, dir, walk);
+  const files = await collectFiles(dir, dir, new Map());
   files.sort((a, b) => {
     if (a.rel < b.rel) return -1;
     if (a.rel > b.rel) return 1;
@@ -41,29 +38,39 @@ export async function hashDirectory(dir: string): Promise<string> {
   return hash.digest('hex');
 }
 
+/**
+ * The files under `current`, at every name a link gives them.
+ *
+ * @param within - The directories `current` is in, by real path. Only a link back to one of those is
+ *   a loop. `FollowedWalk` refuses a second link to any directory, for a copy must choose one name;
+ *   a hash covers both.
+ */
 async function collectFiles(
   root: string,
   current: string,
-  walk: FollowedWalk,
+  within: ReadonlyMap<string, string>,
 ): Promise<Array<{ rel: string; abs: string }>> {
+  // `root` is the tree hashed: every link beneath it is read by its text before the kernel follows it.
+  const real = toForwardSlash(await withFsFault({ ...SKILL_SOURCE, action: `resolve ${current}`, path: current }, () => followedRealpath(current, root)));
+  const enteredAs = within.get(real);
+  if (enteredAs !== undefined) throw new DirectoryWalkRevisitedError(current, enteredAs);
+  const chain = new Map(within).set(real, current);
   const entries = await withFsFault(
     { ...SKILL_SOURCE, action: `list the skill source at ${current}`, path: current },
     () => readdir(current, { withFileTypes: true }),
   );
   const out: Array<{ rel: string; abs: string }> = [];
-  // In order: the walk guard's cycle detection depends on it.
   await forEachInOrder(entries, async (entry) => {
     const abs = safePath.join(current, entry.name);
     // The hash covers what ships, so a link is followed to its bytes. A
     // dangling link or a special file has no bytes to hash and contributes
     // nothing — decided here, by name, rather than by falling off the end.
-    // A link back into the tree is refused by the walk guard rather than
+    // A link back to a directory it is in is refused rather than
     // followed until the stack gives out.
     const kind = await withFsFault({ ...SKILL_SOURCE, action: `examine the skill source at ${abs}`, path: abs }, () => direntKindFollowing(current, entry, root));
     switch (kind) {
       case 'directory':
-        walk.enter(abs);
-        appendAll(out, await collectFiles(root, abs, walk));
+        appendAll(out, await collectFiles(root, abs, chain));
         break;
       case 'file':
         out.push({ rel: toForwardSlash(safePath.relative(root, abs)), abs });

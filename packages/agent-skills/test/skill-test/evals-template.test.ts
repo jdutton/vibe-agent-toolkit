@@ -6,6 +6,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -80,5 +82,29 @@ describe('writeEvalsTemplate', () => {
     expect(toForwardSlash(returned)).toBe(toForwardSlash(evalsPath));
     // The authored content must survive — the writer must not clobber it.
     expect(readFileSync(evalsPath, 'utf8')).toBe(authored);
+  });
+
+  // A look that finds nothing proves nothing a moment later: the write itself must refuse.
+  it('keeps a suite saved after anything looked for it', async () => {
+    const evalsPath = safePath.join(getTempDir(), 'evals.json');
+    writeFileSync(evalsPath, 'authored');
+    await withSyncFsRefused('lstatSync', evalsPath, 'ENOENT', () => writeEvalsTemplate(evalsPath, SKILL_NAME));
+    expect(readFileSync(evalsPath, 'utf8')).toBe('authored');
+  });
+
+  it('never writes through a dangling link', ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    const target = safePath.join(getTempDir(), 'elsewhere.json');
+    const evalsPath = safePath.join(getTempDir(), 'evals.json');
+    createSymlink(cap, target, evalsPath, 'file');
+    writeEvalsTemplate(evalsPath, SKILL_NAME);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it('codes a write the OS refuses as a destination fault', async () => {
+    const evalsPath = safePath.join(getTempDir(), 'evals.json');
+    await withSyncFsRefused('writeFileSync', evalsPath, 'ENOSPC', () => {
+      expect(() => writeEvalsTemplate(evalsPath, SKILL_NAME)).toThrow(expect.objectContaining({ code: 'FS_FAULT', side: 'destination' }));
+    });
   });
 });

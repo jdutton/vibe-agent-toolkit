@@ -19,15 +19,14 @@
  * (`vat skill test run` requires --i-understand-this-runs-skill-code).
  */
 
-import { spawnSync } from 'node:child_process';
-
 import { VatError } from '@vibe-agent-toolkit/utils';
+import { spawnSync } from '@vibe-agent-toolkit/utils/process';
 
 /**
  * Options for the pre-stage build hook.
  *
  * `spawnFn` is injectable for unit testing — production code uses the default
- * (node:child_process spawnSync). Tests inject a vi.fn() mock.
+ * (`spawnSync`). Tests inject a vi.fn() mock.
  */
 export interface BuildHookOptions {
   /** Shell command to run (from `test.build` in vibe-agent-toolkit.config.yaml). */
@@ -36,7 +35,7 @@ export interface BuildHookOptions {
   configRoot: string;
   /**
    * Injectable spawn function for unit testing.
-   * Defaults to node:child_process spawnSync when not provided.
+   * Defaults to `spawnSync` when not provided.
    */
   spawnFn?: (cmd: string, opts: { shell: boolean; cwd: string; stdio: BuildHookStdio }) => { status: number | null };
 }
@@ -67,8 +66,7 @@ export class BuildHookError extends VatError {
  * skill code via --i-understand-this-runs-skill-code.
  */
 function defaultSpawn(cmd: string, opts: { shell: boolean; cwd: string; stdio: BuildHookStdio }): { status: number | null } {
-   
-  return spawnSync(cmd, { ...opts, shell: true });
+  return spawnSync(cmd, [], { ...opts, shell: true });
 }
 
 /**
