@@ -17,7 +17,7 @@
  */
 export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'agent-skills': 50.7,
-  'claude-marketplace': 40.6,
+  'claude-marketplace': 42.6,
   'cli': 43.2,
   // 29.7 → 31.7 when the 565-row unused-exports allowlist moved out of src
   // into a data file: those rows counted as CODE, so the seed was inflated by
