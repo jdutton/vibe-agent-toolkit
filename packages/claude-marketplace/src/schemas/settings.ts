@@ -6,15 +6,12 @@ import { PermissionsConfigSchema } from './permissions.js';
 import { SandboxConfigSchema } from './sandbox-config.js';
 
 /**
- * Source descriptor for a known marketplace.
- * Uses .passthrough() per Postel's Law — liberal reading of external settings files.
+ * Source descriptor for a known marketplace: its kind, and whatever fields that kind has.
+ * Open on purpose. VAT only prints the value, and a closed list refuses the whole settings file at the vendor's next kind.
+ *
+ * @see https://code.claude.com/docs/en/plugins/marketplace-reference#marketplace-sources - every kind, with its fields
  */
-export const MarketplaceSourceSchema = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('github'), repo: z.string(), ref: z.string().optional(), sha: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */,
-  z.object({ source: z.literal('url'), url: z.string(), ref: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */,
-  z.object({ source: z.literal('npm'), package: z.string(), version: z.string().optional(), registry: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */,
-  z.object({ source: z.literal('hostPattern'), hostPattern: z.string() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */,
-]).and(z.object({}).passthrough());
+export const MarketplaceSourceSchema = z.object({ source: z.string() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */;
 
 export type MarketplaceSource = z.infer<typeof MarketplaceSourceSchema>;
 

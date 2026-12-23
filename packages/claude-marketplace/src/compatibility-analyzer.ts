@@ -210,10 +210,10 @@ async function scanConfigFile(
 }
 
 /**
- * Check if a file path matches a hooks config pattern.
+ * Check if a file path, relative to the plugin, matches a hooks config pattern.
  * Matches: hooks.json, hooks/hooks.json, hooks/*.json
  */
-function isHooksFile(relativePath: string): boolean {
+export function isHooksFile(relativePath: string): boolean {
   if (relativePath === 'hooks.json') return true;
   // eslint-disable-next-line local/no-path-startswith -- relativePath is forward-slashed by safePath.relative in collectFiles
   return relativePath.startsWith('hooks/') && relativePath.endsWith('.json');
