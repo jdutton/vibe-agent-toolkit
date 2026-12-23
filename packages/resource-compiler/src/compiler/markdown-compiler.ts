@@ -105,6 +105,9 @@ function compileSingleFile(
     const jsRelativePath = `${fileBaseName}.js`;
     const dtsRelativePath = `${fileBaseName}.d.ts`;
 
+    // A file outside the input has no place in the output: joined, it would land beside it, over whatever is there.
+    safePath.joinUnderRoot(outputDir, jsRelativePath);
+
     const jsPath = safePath.join(outputDir, jsRelativePath);
     const dtsPath = safePath.join(outputDir, dtsRelativePath);
 

@@ -72,6 +72,30 @@ describe('compileMarkdownResources', () => {
       expect(text.trimStart()).toMatch(/^## One/);
     });
 
+    it.each<[string, (root: string) => string]>([
+      ['an absolute pattern', (root) => safePath.join(root, 'other/sub/*.md')],
+      ['a pattern that climbs', () => '../other/sub/*.md'],
+    ])('are refused outside it, by %s, and nothing is written beside the output', async (_what, patternIn) => {
+      const root = safePath.join(inputDir, '..');
+      createMultipleMarkdownFiles(root, ['other/sub/o.md']);
+      const handWritten = safePath.join(root, 'other/sub/o.js');
+      writeFileSync(handWritten, 'mine');
+      const results = await compileMarkdownResources({ inputDir, outputDir, pattern: patternIn(root) });
+      expect(results).toEqual([expect.objectContaining({ success: false, error: expect.stringContaining('escapes root') })]);
+      expect(readFileSync(handWritten, 'utf-8')).toBe('mine');
+      expect(existsSync(safePath.join(root, 'other/sub/o.d.ts'))).toBe(false);
+    });
+
+    it.each<[string, (root: string) => string]>([
+      ['an absolute pattern inside it', () => safePath.join(inputDir, '**/*.md')],
+      ['a pattern that climbs and comes back', () => '../input/**/*.md'],
+    ])('are compiled by %s, each to its place', async (_what, patternIn) => {
+      createMultipleMarkdownFiles(inputDir, ['sub/a.md']);
+      const results = await compileMarkdownResources({ inputDir, outputDir, pattern: patternIn(inputDir) });
+      expect(results.map(({ success, jsPath }) => ({ success, jsPath }))).toEqual([{ success: true, jsPath: safePath.join(outputDir, 'sub/a.js') }]);
+      expect(existsSync(safePath.join(outputDir, 'sub/a.d.ts'))).toBe(true);
+    });
+
     it('are found in an input directory given relative to the working one', async () => {
       createMultipleMarkdownFiles(inputDir, ['sub/a.md']);
       const results = await compileMarkdownResources({ inputDir: safePath.relative(process.cwd(), inputDir), outputDir });
