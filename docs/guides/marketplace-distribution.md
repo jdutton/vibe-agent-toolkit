@@ -330,6 +330,7 @@ Standalone validation for manual/native marketplaces. Uses the same discovery lo
 | Missing version | Warning | Error |
 | Missing LICENSE | Ignored | Error |
 | Bad plugin.json | Warning | Error |
+| Bad hooks/hooks.json or .mcp.json | Error | Error |
 | Missing README | Ignored | Warning |
 | Missing CHANGELOG | Ignored | Warning |
 | Bad SKILL.md | Warning | Error |
@@ -592,7 +593,7 @@ The `plugins[].author` entries in the generated `marketplace.json` publish this 
 1. Discovery + validators (case-match, `hooks.json`/`.mcp.json` parse, empty-plugin guard)
 2. Tree-copy `plugins/<name>/` verbatim (skips `.claude-plugin/`, respects `.gitignore`)
 3. Pool-skill import via the plugin's `skills:` selector (from `dist/skills/`)
-4. `files[]` mapping (may overwrite tree-copied files; logged at info)
+4. `files[]` mapping (may overwrite tree-copied files; logged at info), then the built `hooks.json`/`.mcp.json` parse
 5. `.claude-plugin/plugin.json` merge-write (always last, always wins)
 
 **Run order:** `vat skills build && vat claude plugin build`. The plugin build reads pre-built pool skills from `dist/skills/` and raw plugin-local skills directly from `plugins/<name>/skills/`.

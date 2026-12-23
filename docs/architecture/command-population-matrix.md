@@ -427,7 +427,7 @@ is committed.
 ### Plugin-local skill visibility
 
 Plugin-local skill discovery and the tree-copy share one git visibility — tracked-only — with a build
-warning for each untracked skill directory, so an author who has not `git add`ed a skill is told
+warning for untracked skill directories and other files, so an author who has not `git add`ed one is told
 rather than silently shipped or silently dropped.
 
 `docs/architecture/skill-packaging.md` § *One listing, one answer*;

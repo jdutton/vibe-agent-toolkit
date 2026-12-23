@@ -95,9 +95,6 @@
   `plugin.json`.** It reports the same, and exits 1.
 - **`vat audit --compat` left out the plugin's compatibility block, without a word, for a `hooks/hooks.json` or `.mcp.json`
   that holds only `null`.** It reports the file as unchecked (`COMPAT_NOT_CHECKED`).
-- **`vat-compile-resources compile` failed (`ENOENT`) on every file of an absolute pattern that leads outside the input's
-  top-level folder.** It compiles them, each into its whole path beneath the output directory. Windows still
-  refuses that path, with its drive letter in the middle.
 - **The compiler lost the frontmatter of a markdown file that starts with a byte-order mark**, and took it for text.
   Compile again.
 - **Go to definition on a markdown import's path opened the generated `.md.d.ts` file.** It opens the
