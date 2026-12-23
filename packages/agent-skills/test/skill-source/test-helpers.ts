@@ -22,7 +22,7 @@ import {
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, beforeEach } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
 
 import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js';
 
@@ -33,6 +33,28 @@ import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js'
 /** Default SKILL.md content written into git fixture repos. */
 const FIXTURE_SKILL_MD =
   `---\nname: test-skill\ndescription: A test skill\ntriggers: []\n---\nContent\n`;
+
+/**
+ * Make git, for this test, reach each `from` url at `to` instead: a clone that works was handed `from`
+ * whole. Undone by `vi.unstubAllEnvs()`.
+ *
+ * @param home - A directory to be git's home
+ */
+export function stubGitUrls(home: string, rewrites: readonly (readonly [from: string, to: string])[]): void {
+  mkdirSyncReal(home, { recursive: true });
+  writeFileSync(safePath.join(home, '.gitconfig'), rewrites.map(([from, to]) => `[url "${to}"]\n\tinsteadOf = "${from}"\n`).join(''));
+  vi.stubEnv('HOME', home);
+}
+
+/** What `work` rejected with; a resolution fails the test. */
+export async function rejectionOf(work: () => Promise<unknown>): Promise<{ code?: string; message: string }> {
+  try {
+    await work();
+  } catch (error) {
+    return error as { code?: string; message: string };
+  }
+  throw new Error('expected a rejection');
+}
 
 /**
  * Run an arbitrary git command in `cwd`.

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
+import { loginCannotBePlaced, safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { applyTreePlan, planTreeChanges, withTempDir, openForReading } from '@vibe-agent-toolkit/utils/io';
@@ -116,19 +116,16 @@ async function resolveGitUrl(
 }
 
 /**
- * Refuse a URL that holds a login, which would be printed wherever the source is named. One that is
- * no URL but has an `@` may hold one too (`https://user:p#ss@host/`), and is not printed either.
+ * Refuse a URL that cannot be requested: one that is no URL, or whose login cannot be told from the
+ * rest of it, so that its host is a guess.
  *
- * @throws SkillSourceFetchError, naming nothing of the URL
+ * @throws SkillSourceFetchError, naming the URL as {@link shownUrl} gives it
  */
-function refuseLogin(url: string): void {
-  const parsed = URL.parse(url);
-  const holdsLogin = parsed === null ? url.includes('@') : parsed.username !== '' || parsed.password !== '';
-  if (!holdsLogin) return;
-  throw new SkillSourceFetchError(
-    'Refusing a url skill source with a login (user:password@) in its URL, which is not shown here: VAT names a source by its URL in messages and in its identity. '
-      + 'Remove the login from the URL; for an archive that needs one, download it and name it by a file:// URL.',
-  );
+function requireRequestable(url: string, shown: string): void {
+  if (loginCannotBePlaced(url)) {
+    throw new SkillSourceFetchError(String.raw`Invalid url skill source ${shown}: where its login ends cannot be told. Percent-encode a #, ?, / or \ (%5C) in the login.`);
+  }
+  if (URL.parse(url) === null) throw new SkillSourceFetchError(`Invalid url skill source ${shown}: it is not a URL.`);
 }
 
 async function resolveZipUrl(
@@ -136,8 +133,8 @@ async function resolveZipUrl(
   sha256: string | undefined,
   ctx: ResolveSkillSourceContext,
 ): Promise<ResolvedSkillSource> {
-  refuseLogin(url);
   const shown = shownUrl(url);
+  requireRequestable(url, shown);
   if (sha256 === undefined) {
     throw new SkillSourceDigestRequiredError(shown);
   }

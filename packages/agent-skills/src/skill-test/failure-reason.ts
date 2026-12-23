@@ -84,7 +84,7 @@ export function skillTestFailureReason(err: unknown): SkillTestFailureReason {
  *   `env` token, a `url` source naming a `.zip` with no `sha256`
  *   (`SKILL_SOURCE_DIGEST_REQUIRED`), the `test.build` hook, a skill reference the config does not
  *   declare (or `--no-build` with no dist), an unsafe `--workdir`, a held harness
- *   lock, the missing security ack. A `SkillBuildError` carrying a `cause` is
+ *   lock, the missing security ack, a url with a hidden query and no `--evals`. A `SkillBuildError` carrying a `cause` is
  *   classified by that cause, not by this row (see {@link SkillBuildError}).
  * - `CONFIG_INVALID` — a `test.evals` npm specifier that names nothing installed.
  * - `RUN_INCOMPLETE` — the fetch cache a `url` skill source is cached in, or the
@@ -117,6 +117,7 @@ export const SKILL_TEST_REFUSAL_BY_ERROR_CODE = {
   PROMPT_INVARIANT: 'USAGE_INVALID',
   SKILL_TEST_BUILD_FAILED: 'USAGE_INVALID',
   SKILL_TEST_DUPLICATE_STAGED_SKILL: 'USAGE_INVALID',
+  SKILL_TEST_EVALS_REQUIRED: 'USAGE_INVALID',
   SKILL_TEST_EVALS_UNRESOLVED: 'CONFIG_INVALID',
   SKILL_TEST_SECURITY_ACK_MISSING: 'USAGE_INVALID',
   UNKNOWN_ENV_TOKEN: 'USAGE_INVALID',
@@ -229,6 +230,21 @@ export class EvalsReferenceUnresolvedError extends VatError {
   readonly reason = 'preflight' as const;
   constructor(message: string, options?: ErrorOptions) {
     super('SKILL_TEST_EVALS_UNRESOLVED', message, options);
+  }
+}
+
+/**
+ * The skill under test is a url whose query VAT does not show, it ships no eval suite, and the run
+ * names none. VAT keeps a suite by the name it shows, and this one is every such url's: a suite
+ * found or started under it could be another skill's. Reason `preflight`.
+ */
+export class EvalsRequiredError extends VatError {
+  readonly reason = 'preflight' as const;
+  constructor(subject: string) {
+    super(
+      'SKILL_TEST_EVALS_REQUIRED',
+      `${subject} ships no eval suite, and its query is not shown, so VAT cannot keep one by its name. Pass --evals <path to its evals.json>.`,
+    );
   }
 }
 

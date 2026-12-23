@@ -421,7 +421,7 @@ function unloadableRow(entry: PluginEntry, error: string, durationMs: number): P
     source: shownUrl(entry.source),
     name: entry.name,
     validation_applied: false,
-    audit: { status: 'unloadable', duration_ms: durationMs, error: hideUrlSecrets(error, entry.source) },
+    audit: { status: 'unloadable', duration_ms: durationMs, error: hideUrlSecrets(error, [entry.source]) },
     review: SKIPPED_REVIEW,
   };
 }

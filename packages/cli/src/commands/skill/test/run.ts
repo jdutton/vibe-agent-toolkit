@@ -280,11 +280,11 @@ export function parseWithFlags(pairs: string[] | undefined): Record<string, Skil
   return record;
 }
 
-/** Derive a stable name for a config-supplied (nameless) skill source descriptor. */
+/** Derive a stable name for a config-supplied (nameless) skill source descriptor, fit to show: any value may be a url. */
 function descriptorName(d: SkillSourceDescriptor): string {
   if ('workspace' in d) return d.workspace;
-  if ('npm' in d) return d.npm.replace(/@[^@/]+$/, '');
-  if ('path' in d) return lastPathSegment(d.path) || d.path;
+  if ('npm' in d) return shownUrl(d.npm).replace(/@[^@/]+$/, '');
+  if ('path' in d) return lastPathSegment(shownUrl(d.path)) || shownUrl(d.path);
   if ('url' in d) return 'url-dep';
   return 'skill-creator';
 }
@@ -391,6 +391,15 @@ function loadGlobalTestConfig(cwd: string): SkillTestGlobalConfig {
   const projectRoot = findProjectRoot(cwd);
   if (projectRoot === null) return undefined;
   return loadConfig(projectRoot, 'source')?.test;
+}
+
+/**
+ * Refuse a URL given as a directory. Taken for a path, it would make directories named by its parts, a
+ * login among them. The refusal does not repeat the value: it can hold that login.
+ */
+function requireNotUrl(value: string | undefined, flagName: string): void {
+  if (value === undefined || !/https?:/i.test(value)) return;
+  throw new CommandRefusalError('USAGE_INVALID', `${flagName} takes the path of a directory, and the value given holds "http:" or "https:".`);
 }
 
 /** Copy flag-only passthrough options (no config counterpart) onto opts. */
@@ -1335,6 +1344,8 @@ async function preflightKnobsAndConfig(
   try {
     assertValidAuth(options.auth);
     assertValidRequireAuth(options.requireAuth);
+    requireNotUrl(options.out, '--out');
+    requireNotUrl(options.workdir, '--workdir');
     return {
       knobs: coerceKnobs(options),
       config: await loadTestConfig(subject, cwd),

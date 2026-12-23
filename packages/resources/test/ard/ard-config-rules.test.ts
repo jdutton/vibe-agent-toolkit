@@ -58,10 +58,19 @@ describe('ard.baseUrl must be a base entry URLs can RESOLVE against', () => {
 
   it.each([
     'https://example.com/catalog',
+    'https://example.com/@acme/catalog',
     'https://example.com/catalog/',
     'http://localhost:8080/catalog',
   ])('accepts %s', (baseUrl) => {
     expect(ArdConfigSchema.safeParse({ publisher: PUBLISHER, baseUrl }).success).toBe(true);
+  });
+});
+
+describe('ard.baseUrl is published in every entry, so it holds no login', () => {
+  it.each(['https://operator:s3cret@example.com/catalog', 'https://s3cret@example.com/catalog'])('refuses %s, and does not repeat it', (baseUrl) => {
+    const message = ArdConfigSchema.safeParse({ publisher: PUBLISHER, baseUrl }).error?.message;
+    expect(message).toMatch(/no login/);
+    expect(message).not.toMatch(/s3cret|operator/);
   });
 });
 

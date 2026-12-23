@@ -1738,7 +1738,7 @@ describe('cleanupHarness', () => {
   it(
     'does not follow a symlinked root — leaves the link target intact',
     async ({ skip }) => {
-      const cap = symlinkCapability() ?? skip();
+      const cap = symlinkCapability() ?? skip('host cannot create symlinks');
       const target = makeHarnessDir(getTempDir(), 'symlink-target');
       const link = safePath.join(getTempDir(), 'symlink-root');
       createSymlink(cap, target, link, 'dir');

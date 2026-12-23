@@ -65,7 +65,7 @@ describe('stageDirInto', () => {
   // The refusal logic is platform-agnostic and fully covered on POSIX CI, so this
   // probes the real capability rather than gating on raw platform.
   it('refuses to copy through a symlinked entry in the source tree', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     mkdirSyncReal(safePath.join(src, 'sub'));
     createSymlink(cap, '/etc', safePath.join(src, 'sub', 'evil'), 'dir');
     // Coded as the operator's input (`INPUT_UNREADABLE` in `vat skill test run`), never an uncoded throw.
@@ -79,7 +79,7 @@ describe('stageDirInto', () => {
   // the name is shown quoted and by its escapes. A C1 CSI and a right-to-left override, both legal
   // in a name on every host CI runs (NTFS refuses only C0 controls).
   it('shows a refused symlink\'s name by its escapes, never raw', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const csi = String.fromCodePoint(0x9b);
     const rlo = String.fromCodePoint(0x20_2e);
     createSymlink(cap, 'SKILL.md', safePath.join(src, `e${csi}v${rlo}il`), 'file');

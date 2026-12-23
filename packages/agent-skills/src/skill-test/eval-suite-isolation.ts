@@ -85,8 +85,8 @@ export function evalSuiteUnitPath(skillDir: string, evalsSubpath: string | undef
 /**
  * Throw unless `child` is inside `root`. Used as a last-line guard before any
  * removal: this module only ever deletes from the resolver's OWN staged copy
- * (every `resolveSkillSource` arm returns a `stageDirInto` result under
- * `ctx.stagingRoot`), and this asserts that invariant at the call site instead of
+ * (every `resolveSkillSource` arm copies its source into `ctx.stagingRoot` and
+ * returns that copy), and this asserts that invariant at the call site instead of
  * trusting it. If a future resolver ever returned a path to the user's real source
  * tree, this throws rather than deleting their authored evals.
  */
@@ -152,7 +152,7 @@ async function holdEntry(from: string, holdDir: string, name: string, kind: 'dir
  * when it was removed without being preserved.
  *
  * Symlinks are not a concern here: the staged copy is produced by
- * `copyTreeNoSymlinks`, which refuses to copy any symlinked entry, so the unit is
+ * `copySkillSource`, which refuses to copy any symlinked entry, so the unit is
  * always a real file or directory.
  */
 export async function isolateEvalSuite(input: IsolateEvalSuiteInput): Promise<boolean> {

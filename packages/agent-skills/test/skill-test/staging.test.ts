@@ -140,8 +140,8 @@ async function stagedHashOf(source: string, files: Record<string, string>): Prom
 }
 
 /** Stage a plugin skill whose `.claude-plugin/` holds links, called `names`, with the text `target`. */
-async function stageWithLink(tmp: string, target: string, kind: 'file' | 'dir', skip: () => never, names: readonly string[] = ['linked']): Promise<ResolvedHarness> {
-  const cap = symlinkCapability() ?? skip();
+async function stageWithLink(tmp: string, target: string, kind: 'file' | 'dir', skip: (note?: string) => never, names: readonly string[] = ['linked']): Promise<ResolvedHarness> {
+  const cap = symlinkCapability() ?? skip('host cannot create symlinks');
   const pluginRoot = writePluginRoot(tmp);
   writeFileSync(safePath.join(pluginRoot, 'shared.json'), '{}');
   for (const name of names) createSymlink(cap, target, safePath.join(pluginRoot, CLAUDE_PLUGIN_DIR, name), kind);
@@ -298,32 +298,20 @@ describe('stageHarness - links in the plugin\'s manifest directory', () => {
     expect(result.manifest.entries).toHaveLength(1);
   });
 
+  it('lists a directory many links lead to once to hash it and once to follow its links', async ({ skip }) => {
+    const tmp = getTempDir();
+    const session = installFaultFs({ within: normalizedTmpdir() });
+    try {
+      await stageWithLink(tmp, `../${REL_SKILL_PATH}`, 'dir', skip, ['one', 'two', 'three']);
+    } finally {
+      session.restore();
+    }
+    const listed = session.calls.filter(({ family, path }) => family === 'list' && /\.claude-plugin\/(?:one|two|three)$/.test(path));
+    expect(listed).toHaveLength(2);
+  });
+
   it('refuses a link back to the plugin', async ({ skip }) => {
     await expect(stageWithLink(getTempDir(), '..', 'dir', skip)).rejects.toThrow(/leads the walk back into itself/);
-  });
-});
-
-describe('stageHarness - an item named by a url with a login', () => {
-  const { getTempDir } = setupTempDir('vat-staging-login-');
-
-  it('names it without the login: in the manifest, and on disk', async () => {
-    const sourceDir = writeSourceSkill(getTempDir());
-    const harnessRoot = makeHarnessRoot();
-    const url = 'https://host.example/team/repo.git';
-    const stageNamed = (source: string): Promise<ResolvedHarness> => stageHarness({
-      harnessRoot,
-      items: [{ name: `url:${source}`, source: { url: source }, role: 'subject' }],
-      resolve: fakeResolve(sourceDir, FAKE_IDENTITY),
-      ctx: CTX,
-      currentUid,
-      ...EVAL_ISOLATION,
-    });
-
-    const withLogin = await stageNamed('https://s3cret@host.example/team/repo.git');
-
-    expect(readFileSync(safePath.join(harnessRoot, MANIFEST_FILE), 'utf-8')).not.toMatch(/s3cret/);
-    expect(withLogin.manifest.entries[0]?.name).toBe(`url:${url}`);
-    expect(withLogin.subjectStagedDir).toBe((await stageNamed(url)).subjectStagedDir);
   });
 });
 

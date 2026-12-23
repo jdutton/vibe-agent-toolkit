@@ -7,7 +7,7 @@
  *   ({@link archiveEntryRefusal}): only regular files and directories, each named inside the
  *   archive, no two of them one name.
  * - What is written is written by VAT, never by an archive library: each directory a plain
- *   `mkdir`, each file an exclusive create that no link satisfies (`createFileUnder`), with mode
+ *   `mkdir`, each file an exclusive create at a name where nothing stood (`createFileUnder`), with mode
  *   `0644` or `0755` by the archive's executable bit and nothing else of its mode — narrowed by
  *   the process's umask, as any file it creates is.
  *

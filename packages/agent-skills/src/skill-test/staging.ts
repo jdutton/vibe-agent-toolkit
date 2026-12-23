@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, forEachInOrder, hideUrlSecrets, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
-import { applyTreePlan, copyTree, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, forEachInOrder, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { applyTreePlan, copyTree, followedRealpathSync, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from '../skill-source/content-hash.js';
 import type {
@@ -17,15 +17,11 @@ import { assertSafeHarnessRoot, createHarnessRoot } from './harness-location.js'
 import type { StagedEntry, StagedManifest } from './manifest.js';
 import type { PluginLayout } from './plugin-layout.js';
 
-/** `item` under a name fit to write down: a subject given as a url is named by it, a login and all. */
-function withShownName(item: StageItem): StageItem {
-  return 'url' in item.source ? { ...item, name: hideUrlSecrets(item.name, item.source.url) } : item;
-}
-
 /** The directory that makes a tree a Claude plugin. */
 const PLUGIN_MANIFEST_DIR = '.claude-plugin';
 
 export interface StageItem {
+  /** Written down, and names its staged directory: without the login or query of a url. */
   name: string;
   source: SkillSource;
   /**
@@ -250,12 +246,16 @@ export function stagedDirName(name: string): string {
 
 /**
  * Follow every entry under `dir`, and throw at a link that leads nowhere in the staged tree `within`.
- * Only on a tree {@link hashDirectory} has walked: it refuses the loop this would not end on.
+ *
+ * @param followed - The directories already followed, by real path: many links may lead to one
  */
-function requireLiveLinks(dir: string, within: string): void {
+function requireLiveLinks(dir: string, within: string, followed: Set<string>): void {
+  const real = toForwardSlash(followedRealpathSync(dir, within));
+  if (followed.has(real)) return;
+  followed.add(real);
   for (const name of readdirSync(dir)) {
     const path = safePath.join(dir, name);
-    if (requireFollowedStatSync(path, within).isDirectory()) requireLiveLinks(path, within);
+    if (requireFollowedStatSync(path, within).isDirectory()) requireLiveLinks(path, within, followed);
   }
 }
 
@@ -273,7 +273,7 @@ async function stagedContentHash({ skillDir, pluginRoot }: { skillDir: string; p
     if (pluginRoot === null) return skill;
     const manifestDir = safePath.joinUnderRoot(pluginRoot, PLUGIN_MANIFEST_DIR);
     const manifest = await hashDirectory(manifestDir);
-    requireLiveLinks(manifestDir, pluginRoot);
+    requireLiveLinks(manifestDir, pluginRoot, new Set());
     return createHash('sha256').update(`${manifest}:${skill}`).digest('hex');
   } catch (error) {
     // `hashDirectory` calls what it reads the author's source; this tree is VAT's own copy of it.
@@ -336,7 +336,7 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
     return preserved;
   };
   // In order: every resolver stages into one root, and a required item fails closed in order.
-  await forEachInOrder(opts.items.map(withShownName), async (item) => {
+  await forEachInOrder(opts.items, async (item) => {
     // A `--with-optional` companion degrades to skip-with-warning on ANY failure
     // resolving or staging it (unresolvable source, build failure, etc.) — it must
     // never take down a run whose subject and required `--with` companions are
@@ -353,7 +353,7 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
         entries.push({ name: item.name, identity: resolved.identity, contentHash: await stagedContentHash(staged) });
         pluginDirs.push(staged.pluginDir);
       } catch (error) {
-        skippedOptional.push({ name: item.name, reason: hideUrlSecrets(error instanceof Error ? error.message : String(error)) });
+        skippedOptional.push({ name: item.name, reason: error instanceof Error ? error.message : String(error) });
         // What the failed item could not clean up is still on disk: the skip keeps it for the run to report.
         appendAll(leftovers, suppressedFaultsOf(error));
       }
