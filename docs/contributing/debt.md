@@ -22,7 +22,7 @@ companies. Line numbers drift: search for the symbol.
   (`packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`): a shipping file outside the
   io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
 - **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
-  `/crawl`, `/archive`).
+  `/crawl`, `/archive`, `/net`).
 - **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
   **Effort:** L.
 
@@ -34,12 +34,6 @@ companies. Line numbers drift: search for the symbol.
   test in `resources/src/projection/content-cache.ts`.
 - **Survives:** `isUnderRoot` / `treeContainment`.
 - **Removed by:** moving each caller onto the relation. **Effort:** S each.
-
-### Two web caches
-- **Where:** `resources/src/external-link-cache.ts` (link-check verdicts) and `ContentCache` in
-  `resources/src/content-cache.ts` (fetched bodies), exported but with no production constructor.
-- **Survives:** the external-link cache, as the one web cache.
-- **Removed by:** deleting `ContentCache` and its export. **Effort:** S.
 
 ### Process-lifetime memos beside per-run state
 - **Where:** the project-root walk memo (`utils/src/io/fs/project-utils.ts`, reset by
@@ -78,7 +72,10 @@ companies. Line numbers drift: search for the symbol.
   - Node's resolver under `utils/src/io/resolve/primitives.ts`;
   - the vendored TypeScript build (`resources/src/vendor/typescript.cjs`, generated): VAT reads no
     `ts.sys`, but loading the build makes one, which stats its own file name once per thread (not on
-    Windows) and reads `TSC_*` variables, uncounted.
+    Windows) and reads `TSC_*` variables, uncounted;
+  - `proxy-agent` (`utils/src/io/net/primitives.ts`): each request is counted and timed once, but what
+    the library does to reach a proxy is not counted on its own: the CONNECT or SOCKS exchange, the
+    download of a PAC file and the reads of the proxy variables.
 - **Survives:** the libraries.
 - **Removed by:** nothing planned. **Effort:** M.
 
@@ -168,6 +165,29 @@ companies. Line numbers drift: search for the symbol.
 ### LanceDB's native addon does its own I/O (permanent exception)
 - **Where:** `@lancedb/lancedb` in `rag-lancedb/src`.
 - **Survives:** the addon. **Removed by:** nothing planned. **Effort:** L.
+
+## Network
+
+### External checks have no limit on simultaneous requests to one host
+- **Where:** `resources/src/external-link-validator.ts` starts every link not in the cache together, so
+  many 429s from one host are also retried together. The 429 retry in `utils/src/io/net` waits for each
+  request alone.
+- **Survives:** one limit for each host, which a 429 slows for every request to that host.
+- **Removed by:** adding that limit. It is the next thing to fix here. **Effort:** M.
+
+### A caller cannot see which site finally answered
+- **Where:** a redirect to a sign-in page that answers 200 reads as success in
+  `resources/src/external-link-validator.ts` and in `fetchAuthenticated`
+  (`resources/src/link-auth-content-fetch.ts`).
+- **Survives:** `fetch` in `utils/src/io/net`, which knows the last hop.
+- **Removed by:** returning the origin that finally answered, and judging by it. Origin only: a full URL
+  may be signed. **Effort:** M.
+
+### A PAC script that never returns hangs VAT
+- **Where:** `proxy-agent`, called in `utils/src/io/net/primitives.ts`, runs the operator's PAC script on
+  the main thread. While it runs no timer can fire, so `connectTimeoutMs` does not end it.
+- **Survives:** the library, and the time limit on everything else about a request.
+- **Removed by:** running the script where it can be stopped, such as a worker thread. **Effort:** M.
 
 ## Caching
 

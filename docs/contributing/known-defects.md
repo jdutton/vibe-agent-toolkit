@@ -118,6 +118,80 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide before 0.2.0 stable. Either publish a `USAGE_INVALID` document from the ending
   handler, or state the exception in the report contract.
 
+### The per-collection external-URL settings are accepted and read by nothing
+
+- **Severity:** Important · **Effort:** M (choose: wire them up or remove them) · **User-visible:** yes
+- **Mechanism:** the config schema accepts `resources.collections.<id>.validation.checkUrlLinks` and
+  `validation.externalUrls` (`enabled`, `timeout`, `retryOn429`, `ignorePatterns`) with no warning, and
+  no code reads any of them. Only `--check-external-urls` turns the check on, for every collection, and
+  its limits are fixed. A URL that `ignorePatterns` names is still requested and reported.
+- **Reproduce:** in a collection, set `checkUrlLinks: false` and `externalUrls: { enabled: false,
+  ignorePatterns: ["127"] }`, and link to `http://127.0.0.1:1/x`. `vat resources validate
+  --check-external-urls` reports `EXTERNAL_URL_ERROR` for it.
+- **Where:** `ExternalUrlValidationSchema` and `CollectionValidationSchema` in
+  [`project-config.ts`](../../packages/resources/src/schemas/project-config.ts);
+  `ResourceRegistry.validateExternalUrls`, which would read them.
+- **Fix:** read them per collection, or remove them so the schema names them as unknown keys. Then
+  update [External URL Validation](../external-url-validation.md), which says they do nothing.
+
+### `linkAuth` accepts `check.method` and ignores it
+
+- **Severity:** Minor · **Effort:** S (remove the setting, or send it) · **User-visible:** yes
+- **Mechanism:** a `resources.linkAuth` provider must state `check.method`, `GET` or `HEAD`, and
+  `resolveAuthenticatedUrl` returns it in the plan, but the link check always sends `GET`. A provider
+  that says `HEAD` downloads nothing more, since the body is discarded, but its server sees another
+  method than the config names. Traced in code.
+- **Where:** `ProviderCheckSchema` in
+  [`link-auth.ts`](../../packages/resources/src/schemas/link-auth.ts);
+  `ExternalLinkValidator.validateAuthenticatedLink`.
+- **Fix:** remove `method` from the schema, the plan and the shipped macros.
+
+### There is no adopter guide for `resources.linkAuth`
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes
+- **Mechanism:** the remedies of several codes tell an adopter to configure `resources.linkAuth`, and no
+  document or shipped skill shows how: providers, rewrite rules, token sources, `check`, the `github`
+  and `sharepoint` macros, and `VAT_LINKAUTH_ALLOW_COMMAND` are described only for contributors.
+- **Where:** [`vat-linkauth-contributing.md`](vat-linkauth-contributing.md) holds what there is; the
+  `vat-knowledge-resources` skill does not mention it.
+- **Fix:** a guide under `docs/guides/`, linked from the codes' sections and from the skill.
+
+### A plain `http:` request that falls back from a dead proxy in a PAC file asks for the whole URL
+
+- **Severity:** Minor · **Effort:** L (the proxy library writes the request, and nothing public takes it
+  back) · **User-visible:** yes
+- **Mechanism:** when a PAC file answers `PROXY <down>; DIRECT`, or names another way after the proxy that
+  failed, `proxy-agent` has already written the request line for the first. The server is then asked for
+  `GET http://host/page` where it expects `GET /page`. Most servers accept that; a strict one answers 404,
+  so a working link is `EXTERNAL_URL_DEAD`. An `https:` link is not affected.
+- **Where:** the header and `Exchange.#dispatch` of
+  [`primitives.ts`](../../packages/utils/src/io/net/primitives.ts).
+- **Fix:** a way to choose the route before the request is written, from the library or in place of it.
+  Until then, link to `https:` or take the dead proxy out of the PAC file.
+
+### A connection a PAC file sends directly is blamed on the proxy when it times out
+
+- **Severity:** Minor · **Effort:** M (the proxy library must announce each attempt when it starts) ·
+  **User-visible:** yes
+- **Mechanism:** `proxy-agent` says which of a PAC file's answers it tried only once that one has
+  connected or failed. If a `DIRECT` answer is still connecting when the time to connect runs out, the
+  link is reported as `proxy failed: no connection within ...` instead of a timeout of the target. The
+  reverse happens when `DIRECT` failed and the proxy named after it then hangs. Neither is reported as a
+  dead link, and neither is cached.
+- **Where:** `Exchange.#reached` of [`primitives.ts`](../../packages/utils/src/io/net/primitives.ts).
+- **Fix:** an event from the library when an attempt starts.
+
+### `--format text` does not name the link of an external-URL finding
+
+- **Severity:** Important · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the text line is the file, the line, the severity and the message. An external-URL
+  message names no URL, because cached messages may not hold one, and the finding's `link` field is
+  printed only by YAML and JSON. Two dead links on one line give two identical lines.
+- **Reproduce:** link to `http://127.0.0.1:1/x` and run `vat resources validate --check-external-urls
+  --format text`.
+- **Where:** [`issue-rendering.ts`](../../packages/cli/src/utils/issue-rendering.ts).
+- **Fix:** print `link` when a finding has one and its message does not contain it.
+
 ### A config warning is headed "Invalid configuration in …"
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes

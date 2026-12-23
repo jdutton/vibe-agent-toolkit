@@ -11,6 +11,7 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import unicorn from 'eslint-plugin-unicorn';
 
 import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefusal, workspacePackages } from './eslint-config-support.js';
+import { NETWORK } from './packages/dev-tools/src/io-boundary/network-set.cjs';
 import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
 
@@ -161,7 +162,6 @@ const UNIT_TIER_IO_RATCHET = { allowFiles: [
   'packages/resources/test/external-link-validator-auth.test.ts',
   'packages/resources/test/external-link-validator-os-user.test.ts',
   'packages/resources/test/frontmatter-link-validator.test.ts',
-  'packages/resources/test/link-auth-content-fetch.test.ts',
   'packages/resources/test/link-parser.test.ts',
   'packages/resources/test/parse-cache.test.ts',
   'packages/resources/test/parse-pool.test.ts',
@@ -821,6 +821,54 @@ const restrictedImports = (lifted) => ['error', {
 }];
 const noRestrictedImportsConfig = restrictedImports(null);
 
+// The network ban: in a published package's `src`, a request VAT makes in this process is made with
+// `fetch` from `@vibe-agent-toolkit/utils/net`, and the names of `NETWORK` (`network-set.cjs`, which the
+// boundary scan reads too) are refused everywhere but in the primitives file that wraps them. What a
+// child process such as git or npm requests is not covered: it is counted as a process start. Types are
+// let through, as the scan lets them.
+//
+// Only the scan catches: `process.getBuiltinModule('https')`; `globalThis` handed on, assigned, cast or
+// read by a computed member (`Reflect.get(globalThis, 'fetch')`), or reached through itself; a loader
+// under another name (`load('https')`) or called indirectly (`require.apply(null, ['https'])`); and
+// anything in the extensionless bins, which ESLint does not lint.
+const NETWORK_PRIMITIVES_FILE = 'packages/utils/src/io/net/primitives.ts';
+const NETWORK_MESSAGE = 'Make a request with fetch from @vibe-agent-toolkit/utils/net: the one path that is counted and bounded, uses the proxy, and keeps URLs and credentials out of its errors.';
+/** The source of a regex for every spelling of `names`: a built-in with or without `node:`, a package or a file of it. */
+const networkSpecifier = (names) => {
+  const spelled = (known) => known.filter((name) => names.includes(name)).join('|').replaceAll('/', String.raw`\u002f`);
+  return String.raw`^(?:node:)?(?:${spelled(NETWORK.builtins)})$|^(?:${spelled(NETWORK.packages)})(?:\u002f|$)`;
+};
+const NETWORK_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(`/${networkSpecifier([...NETWORK.builtins, ...NETWORK.packages])}/`, NETWORK_MESSAGE);
+/**
+ * The static half and the globals, but for the name `lifted`. The import rule is typescript-eslint's, a
+ * rule of its own here, so no block that sets `no-restricted-imports` can drop the ban.
+ */
+const networkRules = (lifted) => {
+  const names = Object.values(NETWORK).flat().filter((name) => name !== lifted);
+  const globals = NETWORK.globals.filter((name) => names.includes(name));
+  return {
+    '@typescript-eslint/no-restricted-imports': ['error', { patterns: [{ regex: networkSpecifier(names), message: NETWORK_MESSAGE, allowTypeImports: true }] }],
+    'no-restricted-globals': ['error', ...globals.map((name) => ({ name, message: NETWORK_MESSAGE }))],
+    'no-restricted-properties': ['error', ...['globalThis', 'global'].flatMap((object) => globals.map((property) => ({ object, property, message: NETWORK_MESSAGE })))],
+  };
+};
+/**
+ * The files that still reach the network themselves, each by the one name its row lifts: a static import
+ * or a global, never a dynamic load. `network-ban.integration.test.ts` holds the rows to the uses the
+ * boundary scan finds, both ways; a row goes when its file moves onto `utils/net`.
+ */
+const NETWORK_EXEMPTIONS = [
+  { file: 'packages/agent-skills/src/skill-source/sources/url-source.ts', name: 'fetch', reason: 'downloads a skill archive with its own time and size limits; not yet moved' },
+  { file: 'packages/claude-marketplace/src/org/org-api-client.ts', name: 'https', reason: 'sends POST and DELETE, which `utils/net` does not, and its errors report how far the upload got' },
+  { file: 'packages/rag/src/embedding-providers/onnx-utils.ts', name: 'fetch', reason: 'downloads the embedding model weights; not yet moved' },
+];
+/** What the network ban does not cover under a `src/`: the primitives, `utils`' test support and the private packages. */
+const NETWORK_BAN_IGNORES = [
+  NETWORK_PRIMITIVES_FILE,
+  'packages/utils/src/testing/**', 'packages/utils/src/testing.ts', 'packages/utils/src/test-helpers.ts',
+  ...privatePackageSources(),
+];
+
 // No dispatch on error PROSE, and no bare `Error` subclass: the `src`-only
 // restrictions, named so the archive module's block below can keep them while
 // dropping the archive-library ban that every other file carries.
@@ -1082,10 +1130,24 @@ export default [
       'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX],
     },
   },
+  // The network ban (see NETWORK_MESSAGE): its static half, then its dynamic half beside what the block
+  // above restricts. The blocks below that restate `no-restricted-syntax` for one published file carry it too.
+  {
+    files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    ignores: NETWORK_BAN_IGNORES,
+    plugins: { '@typescript-eslint': tseslint },
+    rules: networkRules(null),
+  },
+  ...NETWORK_EXEMPTIONS.map(({ file, name }) => ({ files: [file], rules: networkRules(name) })),
+  {
+    files: [PRODUCT_SOURCE_TS],
+    ignores: NETWORK_BAN_IGNORES,
+    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
+  },
   // The git-silence classifier: the one file that may spell its two sentences (see GIT_NO_ANSWER_PROSE).
   {
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
-    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
   },
   // The files each elapsed-value ban lets through (see ELAPSED_VALUE_BANS).
   { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO) } },
@@ -1096,7 +1158,7 @@ export default [
     files: [ARCHIVE_PRIMITIVES_FILE],
     rules: {
       'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN, patterns: elapsedValuePatterns(IO_TIMER) }],
-      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX],
+      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX],
     },
   },
   // `existsSync` folds "could not look" into "absent", over product `src/` (the rule
@@ -1137,7 +1199,7 @@ export default [
   // selectors are lifted for it, and the specifier bans every other file carries are not.
   {
     files: ['packages/utils/src/errors/vat-error.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
   },
 
   // Plain JS / CJS / MJS files (eslint configs, dev-tools scripts, the rule
@@ -1192,6 +1254,12 @@ export default [
     files: ['**/*.mts'],
     languageOptions: { parser: tsparser, parserOptions: { ecmaVersion: 2024, sourceType: 'module' } },
     rules: { 'no-restricted-imports': noRestrictedImportsConfig, 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX] },
+  },
+  // The dynamic half of the network ban in the module flavours PRODUCT_SOURCE_TS does not match.
+  {
+    files: ['packages/*/src/**/*.{cts,mts,js,cjs,mjs}'],
+    ignores: NETWORK_BAN_IGNORES,
+    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
   },
   // Product source in the module flavours the TS blocks above do not match: a `.mts`, `.js` or
   // `.mjs` under `src/` handles a signal the same way, so the one-installation ban reaches it too.

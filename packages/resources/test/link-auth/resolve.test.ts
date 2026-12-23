@@ -6,7 +6,6 @@ import {
   resolveAuthenticatedUrl,
   type ResolveOutcome,
 } from '../../src/link-auth/resolve.js';
-import { LEAK_CANARY } from '../auth-fetch-mocks.js';
 
 function assertHasFetch(
   outcome: ResolveOutcome,
@@ -18,6 +17,8 @@ function assertHasFetch(
 
 const BEARER_TOKEN_TEMPLATE = 'Bearer ${token}';
 const GITHUB_RAW_ACCEPT = 'application/vnd.github.raw';
+/** Distinctive enough that finding it in a message is a leak and nothing else. */
+const LEAK_CANARY = 'ghp_leakcanary_0123456789abcdef';
 
 /**
  * Build the example.com provider used by the "token capture vs resolved

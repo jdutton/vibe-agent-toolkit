@@ -15,6 +15,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
   vatState: [
     'packages/cli/src/commands/resources/check-supervisor.ts',
     'packages/projection-sqlite/src/store.ts',
+    'packages/resources/src/external-link-cache.ts',
     'packages/resources/src/parse-cache.ts',
     'packages/utils/src/io/fs/cache-root.ts',
     'packages/utils/src/io/fs/symlink.ts',
@@ -38,8 +39,12 @@ export const PURPOSE_CALLERS: PurposeCallers = {
   projectRootSearch: [
     'packages/utils/src/io/fs/project-utils.ts',
   ],
-  webCheck: [],
-  webContent: [],
+  webCheck: [
+    'packages/resources/src/external-link-validator.ts',
+  ],
+  webContent: [
+    'packages/resources/src/link-auth-content-fetch.ts',
+  ],
   serviceApi: [],
   modelDownload: [],
 };

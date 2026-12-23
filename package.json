@@ -25,10 +25,8 @@
     "packages/*"
   ],
   "overrides": {
-    "undici": "7.30.1",
     "fast-uri": "3.1.9",
     "tar": "8.1.9",
-    "css-what": "8.1.0",
     "js-yaml": "4.3.2",
     "ip-address": "10.7.4",
     "form-data": "4.0.6",
@@ -48,7 +46,6 @@
     "minimatch": "11.0.13",
     "sharp": "0.35.5",
     "source-map-js": "1.2.2",
-    "parse5": "8.1.1",
     "vibe-agent-toolkit": "workspace:*"
   },
   "scripts": {

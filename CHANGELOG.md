@@ -737,10 +737,8 @@ with a regression test.
 
 - **A `linkAuth` credential in any header could reach stdout, and followed a cross-origin
   redirect to another host.** Only `authorization` was redacted, so a malformed `PRIVATE-TOKEN` or
-  `X-API-Key` value was printed verbatim in the thrown `TypeError`. Every rendered header value is
-  now redacted from any thrown error — including the hex/decimal spellings of a token held as bytes and
-  a `toJSON` on a nested `cause`/`AggregateError` member — and a cross-origin redirect carries **no**
-  adopter headers.
+  `X-API-Key` value was printed verbatim in the thrown `TypeError`. A failed request's error now holds
+  no header value at all, and a cross-origin redirect carries **no** adopter headers.
 
 - **`VAT_LINKAUTH_ALLOW_COMMAND` now fails closed**: `0`, `false`, `no`, `off` and any unreadable
   value disable command-sourced tokens (only the literal `0` did before); unset, `1`, `true`,
@@ -1010,10 +1008,6 @@ with a regression test.
   parent directory was traversable but not listable (`--x`).** The tracker now records the directory git
   could not open and asks `git check-ignore` about anything beneath it instead of reading its absence
   from the active set as an ignore.
-- **`vat resources validate` with `linkAuth`: a 5xx/429/404 from an authenticated content fetch was
-  served from the content cache for its 30-minute TTL;** only 2xx/3xx responses are cached now. **A
-  redirect whose `Location` is not a URL surfaced as a bare `Invalid URL` outside the credential-redaction
-  path;** it is now an `AuthTransportError` naming status and URL, every header value redacted.
 - **`vat rag index` dropped a declared resource it had enumerated but could not read (permission denied)
   and reported `success`.** It now reports `status: partial`, exits 1 and lists the file under `errors`.
 - **(library) After `close()`, `LanceDBRAGProvider.indexResources()` reported `resourcesIndexed` /
@@ -1027,7 +1021,7 @@ with a regression test.
 - **(library) `fetchAuthenticated` collapsed a provider that could not build the request into
   `{ outcome: 'unsupported' }`**, indistinguishable from "no provider claims this host". It now returns
   `{ outcome: 'provider-error', reason }` — a new `ContentFetchResult` variant; exhaustive switches must add
-  the arm. `authTransport` no longer follows a `Location` on a 304.
+  the arm.
 
 - **A command that merely mentions `resources`, `rag` or `agent` on its command line no longer
   prints that group's verbose help instead of running** — `vat inventory resources --verbose`
@@ -1081,8 +1075,8 @@ with a regression test.
 
 - **A network failure was cached as a broken link for 24 hours.** DNS, connect and timeout
   failures, `429`, a `503` with `Retry-After` and a rate-limited `403` were written to the
-  external-link cache as durable errors. None are cached now, on either lane (a bare `403` and any
-  other `5xx` stay durable), and a transient row an earlier release wrote is a miss after upgrading.
+  external-link cache as durable errors. None are cached now, on either lane, and neither is a `401`, a
+  `408` or any `5xx` except `501`. A plain `403` still is.
 
 - **`vat audit` printed "Audit failed" while exiting 0.** The line now names the count and says it
   is advisory. **No exit code changed.**

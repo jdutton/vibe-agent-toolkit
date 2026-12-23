@@ -193,4 +193,3 @@ console.log(Prompts.meta.title);
 ## Questions?
 
 - **Issues:** [GitHub Issues](https://github.com/jdutton/vibe-agent-toolkit/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/jdutton/vibe-agent-toolkit/discussions)

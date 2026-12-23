@@ -188,6 +188,7 @@ export {
   openForReading,
   openForReadingSync,
   opendirNamesSync,
+  operatorUserName,
   outside,
   readdir,
   readdirSync,

@@ -1,5 +1,5 @@
 /**
- * `io-shape`: a purpose handed to `outside.*` and a module name handed to a loader are string
+ * `io-shape`: a purpose handed to `outside.*` or to `utils/net`'s `fetch`, and a module name handed to a loader are string
  * literals, so a search of the source finds every one.
  */
 
@@ -9,6 +9,8 @@ import { type CaseError, expectRulePasses, type InvalidCase, RULE_TESTER_CASES, 
 
 const UTILS_IO = "'@vibe-agent-toolkit/utils/io'";
 const IMPORT_OUTSIDE = `import { outside } from ${UTILS_IO};`;
+const UTILS_NET = "'@vibe-agent-toolkit/utils/net'";
+const IMPORT_FETCH = `import { fetch } from ${UTILS_NET};`;
 const PRODUCT_FILE = 'packages/x/src/lib/run.ts';
 
 const purpose = (call: string): CaseError => ({ messageId: 'purposeNotLiteral', data: { call } });
@@ -60,6 +62,36 @@ const PURPOSES: RuleCases = {
   ],
 };
 
+const REQUESTS: RuleCases = {
+  valid: [
+    valid(`${IMPORT_FETCH} await fetch('webCheck', url, request);`),
+    valid(`${IMPORT_FETCH} await fetch(\`webCheck\`, url, request);`),
+    valid(`import { fetch as ask } from ${UTILS_NET}; await ask('webCheck', url, request);`),
+    valid(`import * as net from ${UTILS_NET}; await net.fetch('webCheck', url, request);`),
+    valid(`${IMPORT_FETCH} type Fetch = typeof fetch;`),
+    valid(`import { NetError } from ${UTILS_NET}; throw new NetError(code, text);`),
+    // Another fetch: the global, a local, a method, another module's.
+    valid('await fetch(url);'),
+    valid(`${IMPORT_FETCH} const f = (fetch) => fetch(url);`),
+    valid('await client.fetch(url);'),
+    valid("import { fetch } from './elsewhere.js'; await fetch(url);"),
+    // The published entry passes the primitive on: its importers are judged, at their calls.
+    valid("export { fetch } from './io/net/primitives.js';", 'packages/utils/src/net.ts'),
+  ],
+  invalid: [
+    invalid(`${IMPORT_FETCH} await fetch(purpose, url, request);`, purpose('fetch')),
+    invalid(`${IMPORT_FETCH} await fetch(ready ? 'webCheck' : 'webContent', url, request);`, purpose('fetch')),
+    invalid(`${IMPORT_FETCH} await fetch(...args);`, purpose('fetch')),
+    invalid(`${IMPORT_FETCH} await fetch();`, purpose('fetch')),
+    invalid(`import { fetch as ask } from ${UTILS_NET}; await ask(purpose, url, request);`, purpose('fetch')),
+    invalid(`import * as net from ${UTILS_NET}; await net.fetch(purpose, url, request);`, purpose('fetch')),
+    invalid(`const { fetch } = await import(${UTILS_NET}); await fetch(purpose, url, request);`, purpose('fetch')),
+    invalid("import { fetch } from '../io/net/primitives.js'; await fetch(purpose, url, request);", purpose('fetch')),
+    invalid(`${IMPORT_FETCH} run(fetch);`, value('fetch')),
+    invalid(`export { fetch } from ${UTILS_NET};`, value('fetch')),
+  ],
+};
+
 const LOADERS: RuleCases = {
   valid: [
     valid("await import('./a.js');"),
@@ -85,5 +117,6 @@ const LOADERS: RuleCases = {
 
 describe('io-shape', () => {
   it(`${RULE_TESTER_CASES} for a purpose`, () => { expectRulePasses('io-shape', PURPOSES); });
+  it(`${RULE_TESTER_CASES} for the purpose of a request`, () => { expectRulePasses('io-shape', REQUESTS); });
   it(`${RULE_TESTER_CASES} for a module name`, () => { expectRulePasses('io-shape', LOADERS); });
 });

@@ -244,6 +244,12 @@ function mergeEnvWithOverrides(overrides: Record<string, string>): NodeJS.Proces
   return merged;
 }
 
+/**
+ * For a run that must reach a server on 127.0.0.1: the machine's own proxy, which the command would
+ * otherwise use, is asked for nothing there. In both cases, because the lower-case name is read first.
+ */
+export const NO_PROXY_ENV = { NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } as const;
+
 /** What a spawned command may print on either stream before it is killed, unless the caller states more. */
 const DEFAULT_COLLECT_MAX_BUFFER = 10 * 1024 * 1024;
 

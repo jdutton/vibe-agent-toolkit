@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { type EntryInputs, entryFindings, parseTemporary, type PermanentEntry } from '../../src/io-boundary/entries.js';
+import { type EntryInputs, entryFindings, parseTemporary, type PermanentEntry, type TemporaryEntries } from '../../src/io-boundary/entries.js';
 import { seedTemporary, type SeedInputs } from '../../src/io-boundary/generate.js';
 import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
 import type { Use } from '../../src/io-boundary/scan.js';
@@ -51,7 +51,7 @@ describe('entryFindings', () => {
 
   it('red: a use with no entry', () => {
     expect(findings({ uses: [...CLEAN.uses, use(OTHER, READ)] })).toEqual([
-      `${OTHER}:7: uses 'builtin ${READ}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead (network I/O has no approved path there yet)`,
+      `${OTHER}:7: uses 'builtin ${READ}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead, or a network request through @vibe-agent-toolkit/utils/net`,
     ]);
   });
 
@@ -194,6 +194,22 @@ describe('seedTemporary', () => {
       `removed: ${FILE} builtin ${WRITE}`,
       `ADDED: ${OTHER} builtin ${WRITE}`,
     ]);
+  });
+
+  it.each<readonly [what: string, previous: TemporaryEntries | undefined, added: Use]>([
+    ['a file the list does not hold', {}, use(FILE, 'fetch', 'global')],
+    ['a file held for something else', { [FILE]: [`builtin ${READ}`, 'process env:fetch'] }, use(FILE, 'fetch', 'global')],
+    ['a file held for another network name', { [FILE]: ['global fetch'] }, use(FILE, 'node:https#*')],
+    ['a package', {}, use(FILE, 'undici', 'package')],
+    ['a first seed', undefined, use(FILE, 'node:dns/promises#lookup')],
+  ])('refuses to add a network use: %s', (_what, previous, added) => {
+    const refusal = `${FILE}: '${added.kind} ${added.member}' is a network use the list does not hold`;
+    expect(seedTemporary({ ...SEED, uses: [...SEED.uses, added], previous, reseed: true })).toEqual({ refusal: expect.stringContaining(refusal) });
+  });
+
+  it('keeps a network name the list holds for the file, whichever member is used', () => {
+    const { temporary } = seeded({ uses: [use(FILE, 'node:https#get')], previous: { [FILE]: ['builtin node:https#*'] }, reseed: true });
+    expect(temporary).toEqual({ [FILE]: ['builtin node:https#get'] });
   });
 
   it('refuses to list a use inside the io module', () => {

@@ -787,7 +787,7 @@ To require local committed files (no absolute URLs), add a `pattern` excluding s
 
 VAT walks four URI-family formats: `uri-reference`, `uri`, `iri-reference`, `iri`. `uri-template` (RFC 6570) is intentionally NOT walked — templated values contain placeholders.
 
-Absolute URLs in URI-reference fields feed into the existing external URL health-check pass when `checkUrlLinks: true` is set on the collection.
+Absolute `http(s)` URLs in URI-reference fields are checked with the other external links, only when you run `vat resources validate --check-external-urls`. No config setting turns that check on: `checkUrlLinks` and `externalUrls` under a collection's `validation` are accepted but have no effect.
 
 Opt-out: `checkFrontmatterLinks: false` per collection, or `--no-check-frontmatter-links` on the CLI.
 

@@ -115,6 +115,18 @@ describe('loadConfig', () => {
     expect(message).not.toContain('"code":');
   });
 
+  it('warns about the removed `linkAuth.cache`, and keeps the provider beside it', () => {
+    fs.writeFileSync(
+      safePath.join(tempDir, CONFIG_FILENAME),
+      'resources:\n  linkAuth:\n    cache:\n      ttlMinutes: 5\n    providers:\n      - use: github\n',
+    );
+
+    const { config, writes } = loadConfigCapturingStderr(tempDir);
+
+    expect(writes.join('')).toContain('resources.linkAuth: unrecognized key "cache"');
+    expect(config?.resources?.linkAuth).toEqual({ providers: [{ use: 'github' }] });
+  });
+
   it('still REFUSES a config it would otherwise misread', () => {
     // The boundary the downgrade must not cross: a wrong type means VAT would
     // act on a config it misunderstood, which is a different thing from a word

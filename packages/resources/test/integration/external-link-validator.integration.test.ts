@@ -6,19 +6,18 @@
  * It checked https://example.com/ before, behind `NET_AVAILABLE=1`, and redded
  * CI whenever that host refused a runner: the suite measured someone else's
  * uptime and bot policy. A server we own also reaches what a public host
- * cannot be made to do on demand: a 500, a 429 that clears on the third try,
- * a request that never answers.
+ * cannot be made to do on demand: a 500, a request that never answers.
  *
- * The anonymous lane is markdown-link-check (link-check + needle): HEAD first,
- * GET when HEAD is not 200, redirects followed, and a retry only on a 429.
- * Every `Retry-After` here is `0`, because link-check waits 60 s on a 429 that
- * carries none.
+ * The anonymous lane asks with HEAD first, then GET when HEAD is not 200, and
+ * follows redirects. What it does with a 429 is in the parity rows, which skip
+ * the wait before each retry.
  */
 import type { ServerResponse } from 'node:http';
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ExternalLinkValidator } from '../../src/external-link-validator.js';
+import { ExternalLinkValidator, type LinkValidationResult } from '../../src/external-link-validator.js';
+import { useNoProxySettings } from '../helpers/proxy-variables.js';
 import {
 	setupExternalLinkValidatorSuite,
 	startLinkTestServer,
@@ -32,15 +31,8 @@ const UNRESOLVABLE_URL = 'https://nonexistent.invalid/';
 /** Short enough that the no-answer cases cost well under a second. */
 const SHORT_TIMEOUT_MS = 100;
 
-/** The 429s a flaky route sends before it answers 200. */
-const FLAKY_FAILURES = 2;
-
 /** Routes held open until all of them have a request in flight. */
 const GATED_PATHS = ['/gate-a', '/gate-b', '/gate-c'];
-
-function tooManyRequests(response: ServerResponse): void {
-	response.writeHead(429, { 'retry-after': '0' }).end();
-}
 
 /**
  * A barrier: each request waits until every gated path has one in flight. A
@@ -57,13 +49,8 @@ function gatedRoutes(): Record<string, LinkTestRoute> {
 	return Object.fromEntries(GATED_PATHS.map((gatedPath) => [gatedPath, hold]));
 }
 
-function validatorIn(cacheDir: string, options: { timeout?: number; retries?: number }): ExternalLinkValidator {
+function validatorIn(cacheDir: string, options: { timeout?: number }): ExternalLinkValidator {
 	return new ExternalLinkValidator(cacheDir, { cacheTtlHours: 24, ...options });
-}
-
-/** How many GETs reached `routePath`: one per attempt once HEAD is refused. */
-function gets(server: LinkTestServer, routePath: string): number {
-	return server.requests(routePath).filter((method) => method === 'GET').length;
 }
 
 /**
@@ -71,13 +58,18 @@ function gets(server: LinkTestServer, routePath: string): number {
  * cached. A no-answer is refused at both ends of the cache, never written and
  * never read back: the stats see the write side, `second.cached` the two together.
  */
-async function expectNoAnswerNeverCached(validator: ExternalLinkValidator, url: string): Promise<void> {
+async function expectNoAnswerNeverCached(
+	validator: ExternalLinkValidator,
+	url: string,
+	failure: LinkValidationResult['failure'],
+): Promise<void> {
 	const first = await validator.validateLink(url);
 	const second = await validator.validateLink(url);
 
 	expect(first.url).toBe(url);
 	expect(first.status).toBe('error');
 	expect(first.statusCode).toBe(0);
+	expect(first.failure).toBe(failure);
 	expect(first.error).toBeDefined();
 	expect(second.cached).toBe(false);
 	expect(await validator.getCacheStats()).toEqual({ total: 0, expired: 0 });
@@ -95,15 +87,6 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 			'/never-answers': () => {
 				// Hold the socket open; close() destroys it.
 			},
-			// HEAD always refused, so every attempt also issues the GET counted below.
-			'/flaky': (request, response, seen) => {
-				if (request.method === 'GET' && seen >= FLAKY_FAILURES) {
-					response.writeHead(200).end('ok');
-					return;
-				}
-				tooManyRequests(response);
-			},
-			'/always-429': (_request, response) => tooManyRequests(response),
 			...gatedRoutes(),
 		});
 	});
@@ -112,6 +95,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		await server.close();
 	});
 
+	useNoProxySettings();
 	const suite = setupExternalLinkValidatorSuite('link-validator-integration-');
 	beforeEach(suite.beforeEach);
 	afterEach(suite.afterEach);
@@ -120,7 +104,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		const url = server.url('/ok');
 		const result = await suite.validator.validateLink(url);
 
-		expect(result).toEqual({ url, status: 'ok', statusCode: 200, cached: false });
+		expect(result).toEqual({ url, status: 'ok', statusCode: 200, failure: null, cached: false });
 	});
 
 	it.each([
@@ -132,6 +116,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 
 		expect(result.url).toBe(url);
 		expect(result.status).toBe('error');
+		expect(result.failure).toBeNull();
 		expect(result.statusCode).toBe(statusCode);
 		expect(result.cached).toBe(false);
 		expect(result.error).toBeDefined();
@@ -160,7 +145,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		const second = await suite.validator.validateLink(url);
 
 		expect(first.cached).toBe(false);
-		expect(second).toEqual({ url, status: 'ok', statusCode: 200, cached: true });
+		expect(second).toEqual({ url, status: 'ok', statusCode: 200, failure: null, cached: true });
 		expect(server.requests('/ok')).toHaveLength(requestsAfterFirst);
 	});
 
@@ -174,37 +159,52 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		expect(second.statusCode).toBe(404);
 	});
 
-	it('reports a server that never answers as an error, and does not cache it', async () => {
+	it('does not remember a refusal by the proxy in front of a plain http link', async () => {
+		const proxy = await startLinkTestServer({ '/ok': (_request, response) => response.writeHead(403).end() });
+		const url = server.url('/ok');
+		try {
+			vi.stubEnv('HTTP_PROXY', proxy.origin);
+			expect(await suite.validator.validateLink(url)).toMatchObject({ status: 'error', statusCode: 403 });
+			expect(proxy.requests('/ok')).toEqual(['HEAD', 'GET']);
+		} finally {
+			vi.stubEnv('HTTP_PROXY', undefined);
+			await proxy.close();
+		}
+
+		// The next run, reading the same file.
+		expect(await validatorIn(suite.tempDir, {}).validateLink(url)).toMatchObject({ status: 'ok', statusCode: 200, cached: false });
+	});
+
+	it('does not remember the block page a proxy redirects a plain http link to', async () => {
+		const blocked = await startLinkTestServer({ '/blocked': (_request, response) => response.writeHead(403).end() });
+		const proxy = await startLinkTestServer({
+			'/page': (_request, response) => response.writeHead(302, { location: blocked.url('/blocked') }).end(),
+		});
+		const url = `${'http'}://site.invalid/page`;
+		try {
+			vi.stubEnv('HTTP_PROXY', proxy.origin);
+			// The block page itself is reached directly, as an https one is through a tunnel.
+			vi.stubEnv('NO_PROXY', '127.0.0.1');
+
+			expect(await suite.validator.validateLink(url)).toMatchObject({ status: 'error', statusCode: 403 });
+
+			expect(blocked.requests('/blocked')).toEqual(['HEAD', 'GET']);
+			expect(proxy.requests('/page')).toEqual(['HEAD', 'GET']);
+			expect(await suite.validator.getCacheStats()).toEqual({ total: 0, expired: 0 });
+		} finally {
+			vi.stubEnv('HTTP_PROXY', undefined);
+			vi.stubEnv('NO_PROXY', undefined);
+			await Promise.all([proxy.close(), blocked.close()]);
+		}
+	});
+
+	it('reports a server that never answers as a timeout, and does not cache it', async () => {
 		const validator = validatorIn(suite.tempDir, { timeout: SHORT_TIMEOUT_MS });
-		await expectNoAnswerNeverCached(validator, server.url('/never-answers'));
+		await expectNoAnswerNeverCached(validator, server.url('/never-answers'), 'NET_TIMEOUT');
 	});
 
 	it('reports a name that can never resolve as an error, and does not cache it', async () => {
-		await expectNoAnswerNeverCached(suite.validator, UNRESOLVABLE_URL);
-	});
-
-	it('retries a 429 and succeeds once the server answers', async () => {
-		const validator = validatorIn(suite.tempDir, { retries: FLAKY_FAILURES });
-		const result = await validator.validateLink(server.url('/flaky'));
-
-		expect(result.status).toBe('ok');
-		expect(result.statusCode).toBe(200);
-		expect(gets(server, '/flaky')).toBe(FLAKY_FAILURES + 1);
-	});
-
-	it('stops after the configured retries and reports the 429 uncached', async () => {
-		const retries = 2;
-		const validator = validatorIn(suite.tempDir, { retries });
-		const url = server.url('/always-429');
-
-		const first = await validator.validateLink(url);
-		expect(first.status).toBe('error');
-		expect(first.statusCode).toBe(429);
-		expect(gets(server, '/always-429')).toBe(retries + 1);
-
-		const second = await validator.validateLink(url);
-		expect(second.cached).toBe(false);
-		expect(await validator.getCacheStats()).toEqual({ total: 0, expired: 0 });
+		await expectNoAnswerNeverCached(suite.validator, UNRESOLVABLE_URL, 'NET_FAILED');
 	});
 
 	it('checks multiple links concurrently and returns results in input order', async () => {

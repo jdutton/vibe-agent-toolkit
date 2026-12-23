@@ -118,6 +118,7 @@ const IO_EXPORTS = [
   'openForReading',
   'openForReadingSync',
   'opendirNamesSync',
+  'operatorUserName',
   'outside',
   'pathPresent',
   'pathSpellingFrom',
@@ -402,6 +403,7 @@ const TESTING_EXPORTS = [
   'resolveExecutable',
   'scratchTmpdirEnv',
   'seededRandom',
+  'selfSignedCert',
   'setupAsyncTempDirSuite',
   'setupSyncTempDirSuite',
   'snapshotTree',
@@ -420,6 +422,8 @@ const TESTING_EXPORTS = [
   'workerIoText',
   'zipFixture',
 ];
+
+const NET_EXPORTS = ['NetError', 'fetch'];
 
 const ARCHIVE_EXPORTS = [
   'ARCHIVE_DOWNLOAD_MAX_BYTES',
@@ -462,6 +466,7 @@ const PINNED: Readonly<Record<string, readonly string[]>> = {
   './git': GIT_EXPORTS,
   './glob': GLOB_EXPORTS,
   './io': IO_EXPORTS,
+  './net': NET_EXPORTS,
   './path': PATH_EXPORTS,
   './process': PROCESS_EXPORTS,
   './recorded-calls': RECORDED_CALLS_EXPORTS,
@@ -622,6 +627,11 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'TreeWalkOptions',
     'VerifiedPrefix',
     'WriteOptions',
+  ],
+  './net': [
+    'NetErrorCode',
+    'NetRequest',
+    'NetResponse',
   ],
   './path': [],
   './process': [
@@ -786,6 +796,7 @@ const LOADERS: Readonly<Record<string, () => Promise<Record<string, unknown>>>> 
   './git': async () => await import('../src/git.js'),
   './glob': async () => await import('../src/glob.js'),
   './io': async () => await import('../src/io.js'),
+  './net': async () => await import('../src/net.js'),
   './path': async () => await import('../src/path.js'),
   './process': async () => await import('../src/process.js'),
   './recorded-calls': async () => await import('../src/recorded-calls.js'),

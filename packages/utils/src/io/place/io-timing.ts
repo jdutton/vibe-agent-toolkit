@@ -25,8 +25,8 @@ import type { IoPlace } from './classify.js';
 /** Where a timed call acted: a place, or `unclassified` with no root open. */
 export type TimedPlace = IoPlace | 'unclassified';
 
-/** The counters that count calls: every io counter but the places, the intents and the byte counts. */
-export type IoOperation = Exclude<IoCounter, `io.place.${string}` | `io.${string}Bytes` | 'io.net.bytes'>;
+/** The counters that count calls: every io counter but the places, the intents, the byte counts and what describes a request. */
+export type IoOperation = Exclude<IoCounter, `io.place.${string}` | `io.${string}Bytes` | 'io.net.bytes' | 'io.net.redirects' | `io.net.requests.${string}`>;
 
 /** An async child process from its start to its exit. The start itself is a sync `io.process.spawns`. */
 export const CHILD_RUNNING = 'child running';
@@ -63,7 +63,9 @@ export interface IoTime {
   readonly inFlight: readonly IoInFlight[];
 }
 
-const isOperation = (name: IoCounter): name is IoOperation => !name.startsWith('io.place.') && !name.toLowerCase().endsWith('bytes');
+const NOT_OPERATIONS = /^io\.(?:place\.|net\.requests\.|net\.redirects$)|bytes$/iu;
+
+const isOperation = (name: IoCounter): name is IoOperation => !NOT_OPERATIONS.test(name);
 
 const OPS: readonly TimedOp[] = [...IO_COUNTER_NAMES.filter((name) => isOperation(name)), CHILD_RUNNING, GIT_OBJECT_REQUEST];
 const PLACE_INDEX: Readonly<Record<TimedPlace, number>> = { git: 0, root: 1, package: 2, vatInstall: 3, vatState: 4, host: 5, network: 6, unclassified: 7 };

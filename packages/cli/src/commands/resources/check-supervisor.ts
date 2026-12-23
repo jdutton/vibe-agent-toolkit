@@ -802,7 +802,7 @@ export type SupervisedRun =
 type OverlapStderr = { sink: ChildOutput; graceFrom: Promise<void>; abandoned: Promise<void> };
 
 /**
- * Create `stderr.log` beside the progress log, readable by this user alone, and open both its ends.
+ * Create `stderr.log` beside the progress log, readable by this user alone where files have modes, and open both its ends.
  *
  * @param logPath - The progress log
  * @returns The open output: the child's end to write, this process's to read

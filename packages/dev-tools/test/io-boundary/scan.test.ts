@@ -5,8 +5,9 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
+import { IO_SET, ioSetFindings, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
 import { Scope } from '../../src/io-boundary/lexical-scope.js';
+import { NETWORK } from '../../src/io-boundary/network-set.cjs';
 import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
 
 const FILE = 'packages/planted/src/a.ts';
@@ -279,6 +280,34 @@ describe('scanSources: globals and whole objects', () => {
     ['a parameter decorator', 'class A { constructor(@inject(fetch) a) {} }', ['global fetch']],
   ])('%s', (_form, body, expected) => {
     expect(usesIn(body)).toEqual(expected);
+  });
+});
+
+describe('scanSources: the network', () => {
+  it.each(NETWORK.builtins.flatMap((name) => [[name, name], [`node:${name}`, name]] as const))('reports the module %s', (specifier, name) => {
+    expect(usesIn(`import * as taken from '${specifier}';`)).toEqual([`builtin node:${name}#*`]);
+    expect(usesIn(`await import('${specifier}'); require('${specifier}');`)).toEqual([`builtin node:${name}#*`]);
+    expect(usesIn(`import type { A } from '${specifier}'; import { type B } from '${specifier}';`)).toEqual([]);
+  });
+
+  it.each(NETWORK.globals)('reports the global %s, bare, as a member and destructured', (name) => {
+    const uses = [`global ${name}`];
+    expect(usesIn(`take(${name});`)).toEqual(uses);
+    expect(usesIn(`globalThis.${name};`)).toEqual(uses);
+    expect(usesIn(`const { ${name}: taken } = globalThis;`)).toEqual(uses);
+    expect(usesIn(`function f(${name}) { ${name}(); }`)).toEqual([]);
+  });
+
+  it.each(NETWORK.packages)('refuses the package %s, as a use or as a package nobody classified', (name) => {
+    const { uses, specifiers } = scanSources(new Map([[FILE, `import { taken } from '${name}';`]]));
+    const unclassified = ioSetFindings({ ioSet: IO_SET, packages: [], specifiers }).filter((finding) => finding.includes(`loads '${name}'`));
+    expect([...uses.map(({ member }) => member), ...unclassified]).toEqual([expect.stringContaining(name)]);
+  });
+
+  it('is let through in the network primitives alone, not beside them', () => {
+    const body = "import https from 'node:https';";
+    expect(usesIn(body, 'packages/utils/src/io/net/primitives.ts')).toEqual([]);
+    expect(usesIn(body, 'packages/utils/src/io/net/policy.ts')).toEqual(['builtin node:https#*']);
   });
 });
 

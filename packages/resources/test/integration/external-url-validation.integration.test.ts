@@ -6,6 +6,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ResourceRegistry } from '../../src/resource-registry.js';
+import { useNoProxySettings } from '../helpers/proxy-variables.js';
 import { setupTempDirTestSuite, startLinkTestServer, type LinkTestServer } from '../test-helpers.js';
 
 /**
@@ -33,6 +34,7 @@ function deadLinkPath(): string {
  * case wants.
  */
 describe('ResourceRegistry external URL validation', () => {
+  useNoProxySettings();
   let server: LinkTestServer;
   beforeAll(async () => {
     server = await startLinkTestServer({});

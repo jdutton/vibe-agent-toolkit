@@ -72,7 +72,7 @@ const ROW_SET_TIER =
  * What every io counter answers to: the primitives' counting table, proved per primitive, not a cost row.
  */
 const IO_PRIMITIVES_COUNTED =
-  "one count per operation and one place per operation the utils io primitives make, each primitive's counters pinned by PRIMITIVE_COUNTERS and proved against a hostile tree in io-primitives-count.integration.test.ts (the io.net counters and io.place.network are declared not yet reached there); no cost row";
+  "one count per operation and one place per operation the utils io primitives make, each primitive's counters pinned by PRIMITIVE_COUNTERS and proved against a hostile tree in io-primitives-count.integration.test.ts; no cost row";
 
 /** Every io counter, declared rowless for the one reason they share. */
 const IO_COUNTERS_WITHOUT_A_ROW = Object.fromEntries(

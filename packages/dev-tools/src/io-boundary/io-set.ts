@@ -15,6 +15,8 @@ import { isBuiltin } from 'node:module';
 
 import { packageNameOf, type WorkspacePackage } from '../workspace-graph.js';
 
+import { NETWORK } from './network-set.cjs';
+
 /** A module judged member by member: the members on the named side, every other member on the other. */
 export type MemberRule = { readonly io: readonly string[] } | { readonly pure: readonly string[] };
 
@@ -53,8 +55,7 @@ export const TYPESCRIPT_IO = [
 export const IO_SET: IoSet = {
   builtins: {
     io: [
-      'fs', 'fs/promises', 'child_process', 'http', 'https', 'http2', 'net', 'tls', 'dgram', 'dns', 'dns/promises',
-      'sqlite', 'worker_threads',
+      ...NETWORK.builtins, 'fs', 'fs/promises', 'child_process', 'sqlite', 'worker_threads',
     ],
     pure: [
       'path', 'url', 'crypto', 'util', 'async_hooks', 'buffer', 'assert/strict', 'zlib', 'timers/promises', 'perf_hooks',
@@ -77,7 +78,7 @@ export const IO_SET: IoSet = {
   },
   packages: {
     io: [
-      '@vibe-validate/git', 'which', 'tar', 'adm-zip', 'glob', 'chokidar', 'markdown-link-check', 'proxy-agent', 'openai',
+      '@vibe-validate/git', 'which', 'tar', 'adm-zip', 'glob', 'chokidar', 'proxy-agent', 'openai',
       'onnxruntime-web', '@lancedb/lancedb', 'eslint',
     ],
     pure: [
@@ -90,7 +91,7 @@ export const IO_SET: IoSet = {
     },
   },
   // `Bun` is the whole of that runtime's own API, files and processes among it.
-  globals: ['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource', 'localStorage', 'BroadcastChannel', 'Bun'],
+  globals: [...NETWORK.globals, 'localStorage', 'BroadcastChannel', 'Bun'],
 };
 
 /** The `load` use that reaching `utils`' test support is: raw I/O that no run may make. */

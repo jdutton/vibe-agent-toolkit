@@ -394,48 +394,48 @@ Codes that fire when `vat resources validate` checks external `http(s)://` links
 ### `EXTERNAL_URL_DEAD`
 
 - **Default:** `warning`
-- **What:** An external URL returned an error status (4xx/5xx).
-- **Why it matters:** A 4xx/5xx response usually means the linked resource moved, was removed, or requires auth the validator does not have. Readers following the link hit an error page. A warning rather than an error because the status may be transient (a 503) or environment-specific (a 403 behind a corporate proxy).
-- **Fix:** Fix or remove the link; or set `severity.EXTERNAL_URL_DEAD` to `ignore` if the endpoint is expected to be unreachable from validation.
+- **What:** A server answered for an external URL with a status that does not count as a working link: any but 200, 206, 301, 302, 307 and 308, after redirects are followed. A 429 is reported here once its retries are used up. A link to a host that a [`resources.linkAuth`](#authenticated-external-link-codes) provider claims is judged by that provider's `check.aliveStatus` instead of this list, and its 401, 403, 404 and 410 have codes of their own; only its other statuses, such as a 429 or a 5xx, are reported here.
+- **Why it matters:** Such a status usually means the linked resource moved, was removed, or requires auth the validator does not have. Readers following the link hit an error page. A warning rather than an error because the status may be transient (a 503) or environment-specific: for a plain `http:` link, a proxy's own 403 cannot be told from the server's.
+- **Fix:** Read the status in the message. 404 or 410: fix or remove the link. 401 or 403: the page needs a login or refuses automated requests, so open it by hand; then add a `resources.linkAuth` provider for the host, or waive the link with `validation.allow`. 429, or a 5xx other than 501: the server was busy or failing, so run again later. Any other status: open the link, and if the page is right, waive the link with `validation.allow`. When a page that was reported works again, run once with `--no-cache`, because most answers are cached for up to 24 hours. Or set `severity.EXTERNAL_URL_DEAD` to `ignore`.
 
 ### `EXTERNAL_URL_TIMEOUT`
 
 - **Default:** `warning`
-- **What:** An external URL request timed out before a response arrived.
+- **What:** No connection, or no response headers, in the time allowed (see [the limits](external-url-validation.md#how-a-link-is-checked)).
 - **Why it matters:** A timeout may mean the host is slow, the link is dead, or the validating machine's network is constrained. The ambiguity is why this is a warning — a timeout is not proof the link is broken.
-- **Fix:** Retry; raise the request timeout; or set `severity.EXTERNAL_URL_TIMEOUT` to `ignore` for known-slow hosts.
+- **Fix:** Run again, since a timeout is not cached; check that this machine can reach the host, through a proxy if your network needs one; or set `severity.EXTERNAL_URL_TIMEOUT` to `ignore` for known-slow hosts. The time limits are fixed.
 
 ### `EXTERNAL_URL_ERROR`
 
 - **Default:** `warning`
-- **What:** An external URL request failed at the network level (DNS resolution failure, connection refused, TLS error).
-- **Why it matters:** A network-level failure often reflects a transient DNS or connectivity problem on the validating machine rather than a genuinely broken link, so it is surfaced as a warning rather than blocking the build.
-- **Fix:** Check the host (DNS, reachability, certificate); or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is intentionally unreachable from the validation environment.
+- **What:** An external URL got no usable answer: DNS failure, connection refused or reset, TLS error, a proxy that failed or refused, too many redirects or a redirect to something that is not an http or https URL, a link that is not a valid URL, or a [`resources.linkAuth`](#authenticated-external-link-codes) header that cannot be sent.
+- **Why it matters:** This often reflects a transient DNS or connectivity problem on the validating machine rather than a genuinely broken link, so it is surfaced as a warning rather than blocking the build.
+- **Fix:** Read the message: it names the cause. If the link is not a valid URL, correct it. For a request `not sent` because of a header, correct the headers or the token that the host's `resources.linkAuth` provider sends. For `proxy failed`, check the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`). For anything else, check the name of the host, whether this machine can reach it, its certificate and where it redirects. Then run again, since a failure is not cached; or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is meant to be unreachable from here.
 
 ## Authenticated External Link Codes
 
-Codes that fire when `vat resources validate` checks external links whose host is claimed by a provider in `resources.linkAuth` (e.g. private GitHub repos, SharePoint files). The validator issues an authenticated request via the configured token source and classifies the response; outcome-to-code mapping is per-provider because hosts disagree about what a 404 means (GitHub masks `403 access-denied` as `404`; Microsoft Graph distinguishes cleanly). All five codes are configurable like any other code (`validation.severity` / `validation.allow`); the provider's `check` block routes an outcome to a *code*, never to a *severity*.
+Codes that fire when `vat resources validate` checks external links whose host is claimed by a provider in `resources.linkAuth` (e.g. private GitHub repos, SharePoint files). The validator issues an authenticated request via the configured token source and classifies the response; outcome-to-code mapping is per-provider because hosts disagree about what a 404 means (GitHub masks `403 access-denied` as `404`; Microsoft Graph distinguishes cleanly). They are all configurable like any other code (`validation.severity` / `validation.allow`); the provider's `check` block routes an outcome to a *code*, never to a *severity*.
 
 ### `LINK_AUTH_DEAD`
 
 - **Default:** `error`
 - **What:** An authenticated external link returned `404` or `410` from a host whose provider declares `notFoundMeaning: dead` (i.e. honest-404 hosts like SharePoint). The request was authenticated, so `404` here is not a permissions problem — the resource is missing.
 - **Why it matters:** Unlike the anonymous external-URL check, an authenticated 404 against an honest-404 host is high-confidence evidence of link rot, which is why this is the only `LINK_AUTH_*` code that defaults to `error`. The provider declares this property; hosts that mask access-denied as 404 instead use [`LINK_AUTH_DEAD_OR_UNAUTHORIZED`](#link_auth_dead_or_unauthorized).
-- **Fix:** Fix or remove the link; or set `severity.LINK_AUTH_DEAD` to `ignore` if the path is expected to be transient.
+- **Fix:** Fix or remove the link; once the page is back, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set `severity.LINK_AUTH_DEAD` to `ignore` if the path is expected to be transient.
 
 ### `LINK_AUTH_DEAD_OR_UNAUTHORIZED`
 
 - **Default:** `warning`
 - **What:** An authenticated external link returned `404` from a host whose provider declares `notFoundMeaning: ambiguous` (i.e. hosts that mask `403 access-denied` as `404`, like GitHub). The link is either rotted *or* inaccessible to the current identity — the response alone cannot distinguish.
 - **Why it matters:** GitHub deliberately does not leak existence of private resources via `403`; both "the file doesn't exist" and "you don't have permission to see this file" return `404`. The checker cannot prove rot, so this is a warning rather than an error. Contributors on a repo where some links point at resources they lack access to will see warnings, not red builds.
-- **Fix:** Verify the URL by hand (or with a more-privileged token) to disambiguate; fix or remove if rotted; or set `severity.LINK_AUTH_DEAD_OR_UNAUTHORIZED` to `ignore` if cross-identity ambiguity is expected.
+- **Fix:** Verify the URL by hand (or with a more-privileged token) to disambiguate; fix or remove if rotted; once access is fixed, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set `severity.LINK_AUTH_DEAD_OR_UNAUTHORIZED` to `ignore` if cross-identity ambiguity is expected.
 
 ### `LINK_AUTH_FORBIDDEN`
 
 - **Default:** `warning`
 - **What:** An authenticated external link returned `403`: the configured identity is authenticated, but the resource refuses access. (Only fires for hosts that emit honest `403`s — see `LINK_AUTH_DEAD_OR_UNAUTHORIZED` for hosts that mask access-denied as `404`.)
 - **Why it matters:** A `403` is a permissions signal, not link rot. Treating it as an error would block builds whenever a contributor lacks access to some linked resource — common on cross-team docs. The remedy is granting access or switching identity, not editing the link.
-- **Fix:** Grant the identity access to the resource; switch to an identity that has access; or set `severity.LINK_AUTH_FORBIDDEN` to `ignore` if cross-identity inaccessibility is expected.
+- **Fix:** Grant the identity access to the resource; switch to an identity that has access; once access is fixed, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set `severity.LINK_AUTH_FORBIDDEN` to `ignore` if cross-identity inaccessibility is expected.
 
 ### `LINK_AUTH_UNAUTHORIZED`
 

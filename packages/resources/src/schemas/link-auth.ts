@@ -2,13 +2,11 @@
  * Zod schema for `resources.linkAuth` config.
  *
  * Validates the shape of an adopter's linkAuth configuration: providers
- * (each either a `use: <macro>` reference or a full inline provider) plus
- * an optional cache config. **Passthrough** — per the repo Postel's Law
- * rule, schemas that parse external data (adopter `vibe-agent-toolkit.config.yaml`)
- * are liberal: unknown fields pass through rather than abort the parse, so
- * an adopter with a forward-compatible field or a typo gets `vat resources
- * validate` degrading gracefully instead of crashing. Typo-catching DX is
- * a separate lint/warn pass, not a hard parse failure.
+ * (each either a `use: <macro>` reference or a full inline provider). The block
+ * itself is **strict**, like the config blocks around it, so the config reader
+ * warns about a setting VAT does not have, by name, and loads the rest. A provider
+ * and everything in it is **passthrough**: an unknown field there is kept, and
+ * nothing is said about it.
  *
  * Provider entries accept EITHER:
  *   - `{ use: <name>, ...overrides }` — reference a shipped macro by name;
@@ -139,25 +137,13 @@ export const ProviderEntrySchema = z
 // Top-level linkAuth config
 // ---------------------------------------------------------------------------
 
-export const LinkAuthCacheSchema = z
-  .object({
-    ttlMinutes: z
-      .number()
-      .int()
-      .positive()
-      .optional()
-      .describe('Content cache TTL in minutes (default 30 — used by slice 3 content-fetch)'),
-  })
-  .passthrough();
-
 export const LinkAuthConfigSchema = z
   .object({
-    cache: LinkAuthCacheSchema.optional(),
     providers: z
       .array(ProviderEntrySchema)
       .describe('Ordered list of providers — first claiming-by-host wins'),
   })
-  .passthrough()
+  .strict()
   .describe('`resources.linkAuth` — authenticated external link resolution config');
 
 /**

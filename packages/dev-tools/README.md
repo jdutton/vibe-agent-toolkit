@@ -37,7 +37,8 @@ Every top-level script under `src/`, by basename (generated from the directory; 
   not list. It refuses when the file exists.
 - `--reseed` replaces that file, printing each entry it adds or removes. It lists every use it finds,
   new ones included, so it is not the fix for a red test: move the file onto the io module and delete
-  its entries by hand. The entries are being removed; the file is deleted when none is left.
+  its entries by hand. The entries are being removed; the file is deleted when none is left. Neither
+  flag adds a network use the file does not hold.
 - `--purposes` writes `purpose-callers.generated.ts`: every file that states each purpose for
   leaving the root. Run it after reviewing a new purpose call.
 

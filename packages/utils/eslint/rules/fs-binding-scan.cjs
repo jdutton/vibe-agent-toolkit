@@ -3,7 +3,8 @@
  * `eslint-rule-factory.cjs` `node:os` and `node:child_process` too), however it is reached,
  * and from the io module that wraps it (`io/fs/primitives.js` and the published
  * `@vibe-agent-toolkit/utils/io` for `node:fs`, `io/process/primitives.js` for
- * `node:child_process`; {@link PRIMITIVE_MODULE_ALIASES}). A member of a purpose namespace
+ * `node:child_process`; {@link PRIMITIVE_MODULE_ALIASES}). The network module is there for its own
+ * `fetch`, which has no Node name to stand for. A member of a purpose namespace
  * (`outside.statSync(purpose, path)`; {@link PURPOSE_NAMESPACES}) is the call of the same name,
  * its arguments read after the purpose.
  *
@@ -105,6 +106,9 @@ function resolveRelative(filename, specifier) {
 /** The specifiers of the node fs module, callback, sync and promise flavours. */
 const FS_MODULES = ['node:fs', 'fs', 'node:fs/promises', 'fs/promises'];
 
+/** The published network module: a rule asking about its `fetch` names it, and the table adds the primitives behind it. */
+const NET_MODULE = '@vibe-agent-toolkit/utils/net';
+
 /**
  * The one alias table: an io module stands for the node modules it wraps. Its functions mirror
  * Node's names (`statSync`, `rmSync`, `execSync`), so a rule banning a node module's function bans
@@ -118,6 +122,8 @@ const PRIMITIVE_MODULE_ALIASES = [
   { suffix: '/io/fs/primitives.js', file: '/io/fs/primitives.ts', wraps: FS_MODULES },
   { suffix: '/io/process/primitives.js', file: '/io/process/primitives.ts', wraps: ['node:child_process', 'child_process'] },
   { specifier: '@vibe-agent-toolkit/utils/io', file: 'packages/utils/src/io.ts', wraps: FS_MODULES },
+  { suffix: '/io/net/primitives.js', file: '/io/net/primitives.ts', wraps: [NET_MODULE] },
+  { specifier: NET_MODULE, file: 'packages/utils/src/net.ts', wraps: [NET_MODULE] },
 ];
 
 /**
@@ -475,6 +481,7 @@ function productSourceFsBan({ docs, messageId, message, modules, banned, untyped
 
 module.exports = {
   FS_MODULES,
+  NET_MODULE,
   PURPOSE_ARGUMENTS_FROM,
   fsBindingVisitors,
   isPurposeNamespaceImport,

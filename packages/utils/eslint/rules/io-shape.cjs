@@ -3,7 +3,8 @@
  *
  * Two arguments must be string literals, written in the call:
  *
- * - the purpose, first argument of every `outside.*` operation of `@vibe-agent-toolkit/utils/io`;
+ * - the purpose, first argument of every `outside.*` operation of `@vibe-agent-toolkit/utils/io` and
+ *   of `fetch` of `@vibe-agent-toolkit/utils/net`;
  * - the module name given to `import()`, `require()` and `import.meta.resolve()`.
  *
  * Why: both say where a program reaches, and both are found by reading source. A purpose held in a
@@ -15,7 +16,7 @@
  * purpose is then out of sight.
  *
  * Not seen: values followed through data flow, such as a copy of the whole namespace
- * (`const o = outside`); `outside` imported by any relative path but the io primitives' own; and a
+ * (`const o = outside`); either imported by any relative path but its primitives' own; and a
  * module resolved or loaded through `require.resolve()`, `createRequire(...)(name)` called in place,
  * or a `require` under another name.
  *
@@ -28,9 +29,12 @@
 'use strict';
 
 const { memberName } = require('./callee-name.cjs');
-const { FS_MODULES, PURPOSE_ARGUMENTS_FROM, fsBindingVisitors, nestedNamespace } = require('./fs-binding-scan.cjs');
+const { FS_MODULES, NET_MODULE, PURPOSE_ARGUMENTS_FROM, fsBindingVisitors, nestedNamespace } = require('./fs-binding-scan.cjs');
 
-const FS_MODULE_SET = new Set(FS_MODULES);
+const SCANNED_MODULES = new Set([...FS_MODULES, NET_MODULE]);
+
+/** The one operation outside a purpose namespace that takes a purpose first; `node:fs` has none of that name. */
+const REQUEST = 'fetch';
 
 /** Every member of a scanned module except one that holds a namespace, which the scan steps into. */
 const EVERY_OPERATION = { has: (name) => nestedNamespace(name, 0) === null };
@@ -66,9 +70,9 @@ module.exports = {
   meta: {
     type: 'problem',
     docs: {
-      description: 'Require the purpose of an outside.* call, and the module named by import(), require() or import.meta.resolve(), to be a string literal',
+      description: 'Require the purpose of an outside.* call or a fetch of utils/net, and the module named by import(), require() or import.meta.resolve(), to be a string literal',
       category: 'Correctness',
-      bans: '`outside.stat(purpose, p)`, `outside.*` handed on as a value, `import(name)`, `require(name)`, `import.meta.resolve(name)`',
+      bans: '`outside.stat(purpose, p)`, `fetch(purpose, url, request)`, either handed on as a value, `import(name)`, `require(name)`, `import.meta.resolve(name)`',
       useInstead: 'the purpose or module name spelled out in the call; `dynamicImportPath(path)` for a module whose path is only known at run time',
       subpath: '/io',
       // Not recommended: loading a module by a computed name is ordinary in a plugin host or a CLI
@@ -96,10 +100,12 @@ module.exports = {
 
     /** One use of an operation of a scanned module: judged when it takes a purpose. */
     const judgeOperation = (node, name, argsFrom) => {
-      if (argsFrom !== PURPOSE_ARGUMENTS_FROM || node.parent.type === 'TSTypeQuery') {
+      const isRequest = argsFrom === 0 && name === REQUEST;
+      if ((argsFrom !== PURPOSE_ARGUMENTS_FROM && !isRequest) || node.parent.type === 'TSTypeQuery') {
         return;
       }
-      const data = { call: name === null ? 'outside[...]' : `outside.${name}` };
+      const member = name === null ? '[...]' : `.${name}`;
+      const data = { call: isRequest ? REQUEST : `outside${member}` };
       const call = callOf(node);
       if (call === null) {
         context.report({ node, messageId: 'purposeCallAsValue', data });
@@ -109,7 +115,7 @@ module.exports = {
     };
 
     return {
-      ...fsBindingVisitors(context, { modules: FS_MODULE_SET, banned: EVERY_OPERATION, report: judgeOperation }),
+      ...fsBindingVisitors(context, { modules: SCANNED_MODULES, banned: EVERY_OPERATION, report: judgeOperation }),
       ImportExpression(node) {
         requireLiteral(node.source, node, 'moduleNotLiteral', { loader: 'import()' });
       },

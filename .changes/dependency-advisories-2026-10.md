@@ -1,6 +1,5 @@
 ### Security
 
-- **Advisories cleared from the dependency tree:** `undici` 7.29.0 → 7.29.1, `fast-uri` 3.1.6 →
-  3.1.8, `ip-address` 10.3.1 → 10.7.3 and `basic-ftp` 5.3.1 → 6.2.1 via
-  root `overrides`; `brace-expansion` (1.x/2.x/5.x) and `markdown-it` 14.3.0 → 14.3.2 refreshed in
-  the lockfile. No action needed.
+- **Advisories cleared from the dependency tree:** `fast-uri` 3.1.6 to 3.1.9 and `ip-address` 10.3.1
+  to 10.7.4 via root `overrides`; `basic-ftp` 5.3.1 to 6.2.4, `brace-expansion` and `markdown-it`
+  14.3.0 to 14.3.3 refreshed in the lockfile; `undici` 7.x is no longer installed. No action needed.

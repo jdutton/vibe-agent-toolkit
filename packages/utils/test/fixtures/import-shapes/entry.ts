@@ -8,9 +8,9 @@
  * import defers evaluation, not installation" trap — was invisible to the very
  * gate meant to catch it.
  *
- * The last line is the OTHER half of the fixture: prose that is textually an
- * import edge (`from "…"`) and semantically a sentence. Admitting double quotes
- * put it in range, and it must NOT be reported as a package.
+ * The last two lines are the OTHER half of the fixture: prose that is textually an
+ * import edge (`from "…"`) and semantically a sentence, and a method named `from`.
+ * Neither may be reported as a package.
  *
  * Not built (the build tsconfig includes `src/**` only) and not linted
  * (`**\/test/fixtures/**` is ignored), so these unresolvable packages are inert.
@@ -48,3 +48,4 @@ export function required(): unknown {
 }
 
 export const notAnEdge = `(referenced from "${String(defaultImport)}")`;
+export const notAnEdgeEither = Buffer.from('method-argument');

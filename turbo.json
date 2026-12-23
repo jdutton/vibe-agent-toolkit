@@ -118,8 +118,8 @@
     //   (a shared test helper, a dev-tools generator), and what those import in
     //   turn: listed per package in a generated `packages/<pkg>/turbo.json`
     //   (`bun run generate:lint-config`; `validate-structure` checks it);
-    // - the rule sources, `eslint-config-support.js`, the reduce subjects and the
-    //   ignore files (`eslint.config.js` reads all of them for every package);
+    // - the rule sources, `eslint-config-support.js`, the reduce subjects, the network
+    //   names and the ignore files (`eslint.config.js` reads all of them for every package);
     // - `bun.lock`: a program reaching another package's source reads that
     //   package's external types, which this package's own external-dependency
     //   hash does not cover; and the installed linter and TypeScript manifests,
@@ -140,6 +140,7 @@
         "$TURBO_ROOT$/bun.lock",
         "$TURBO_ROOT$/eslint-config-support.js",
         "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/reduce-subjects.cjs",
+        "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/network-set.cjs",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/packages/dev-tools/corpus/compat-empirical/run/.gitignore",
         "$TURBO_ROOT$/node_modules/typescript/package.json",
@@ -173,6 +174,7 @@
         "*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "package.json", "packages/*/package.json", ".gitignore", "packages/dev-tools/corpus/compat-empirical/run/.gitignore",
         "packages/utils/eslint/**", "packages/dev-tools/src/io-boundary/reduce-subjects.cjs",
+        "packages/dev-tools/src/io-boundary/network-set.cjs",
         "node_modules/typescript/package.json",
         "node_modules/eslint/package.json",
         "node_modules/@eslint/js/package.json",

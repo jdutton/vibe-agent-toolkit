@@ -1,8 +1,9 @@
 # Contributor Guide: linkAuth Engine
 
 This guide is for developers working on the linkAuth feature inside VAT itself. For
-adopter documentation (how to configure `resources.linkAuth`), see the main README and
-`vibe-agent-toolkit.config.yaml` reference.
+what an adopter sees of a link check, see [External URL Validation](../external-url-validation.md); a guide
+to configuring `resources.linkAuth` is
+[still to be written](known-defects.md#there-is-no-adopter-guide-for-resourceslinkauth).
 
 Design: issue #113 in `jdutton/vibe-agent-toolkit`. Every `§n` cited in the source under
 `packages/resources/src/link-auth/` and `packages/resources/src/schemas/link-auth.ts` is a section
@@ -18,7 +19,7 @@ Adopter YAML config
       ↓
   Engine (packages/resources/src/link-auth/)
       ↓  builds LinkAuthConfig, resolves providers, runs rewrites
-  Validator (packages/resources/src/link-auth-validator.ts)
+  Validator (packages/resources/src/external-link-validator.ts)
       ↓  calls engine, classifies results as LINK_AUTH_* codes
   vat resources validate
 ```
@@ -33,7 +34,7 @@ Adopter YAML config
 | `select-provider.ts` | Match a URL against configured providers (host + `excludeHost` rules) |
 | `rewrite.ts` | URL rewrite rules (regex `when` + `to` with `${var}` substitution) |
 | `resolve-token.ts` | Token source resolution (`env:` + `command:` sources, GIT_* scrubbing, `VAT_LINKAUTH_ALLOW_COMMAND` opt-out) |
-| `build-headers.ts` | Build request headers, substitute `${token}` into templates; `sensitiveHeaderValues` + `redactSecretsInText` — the §8 token-redaction pair |
+| `build-headers.ts` | Build request headers, substitute `${token}` into templates, trim each value |
 | `template.ts` | Generic `${…}` template substitution with allowlist enforcement; `templateReferences` checks a template without rendering it |
 | `transforms.ts` | Transform functions callable inside templates (e.g. `base64url`) — the safety allowlist for template calls |
 | `compile-check.ts` | Config-time compilation of one provider (`assertProviderCompiles`, `LinkAuthConfigError`) — every statically knowable defect refuses the run here, by name, before any URL is seen |
@@ -48,36 +49,45 @@ unrecognized, so the caller picks the safe side.
 |---|---|
 | `schemas/link-auth.ts` | Zod schema for the `resources.linkAuth` YAML block |
 | `link-auth-config-build.ts` | `buildLinkAuthEngineConfig()` — turns the adopter config into an engine-ready `LinkAuthConfig` |
-| `link-auth-content-fetch.ts` | Orchestrates: call engine → fetch via `authTransport` → return response for classification |
+| `link-auth-content-fetch.ts` | `fetchAuthenticated`: call the engine, make one request, return the bytes and metadata |
 | `link-auth-classify.ts` | Maps HTTP outcomes to `LINK_AUTH_*` validation codes per the provider's `check` block |
-| `link-auth-transport.ts` | `authTransport` — HTTP fetch primitive. Cross-origin auth strip, `Retry-After`, timeout, signal propagation |
-| `external-link-validator.ts` | Validator entry point invoked by `vat resources validate` |
+| `external-link-validator.ts` | Checks links, with a provider's login or without, for `vat resources validate` |
 
-### Content cache
+Both make their requests through `fetch` from `@vibe-agent-toolkit/utils/net`; nothing in this
+package may reach the network another way. On both lanes the validator sends VAT's user agent (a
+provider's own header wins), applies its `retries` option, and reports a redirect over the limit as
+`EXTERNAL_URL_ERROR`, uncached; the limit itself is lower for authenticated links. `fetch`
+owns redirects, `Retry-After`, time limits, proxies and the dropping of headers across origins. What an
+adopter sees of it is in [External URL Validation](../external-url-validation.md).
+
+### Result cache
 
 `ExternalLinkCache` (packages/resources/src/external-link-cache.ts) stores auth results
-under `<cacheDir>/auth-${sanitizedOsUser}/external-links.json`. An entry is three scalars —
-`statusCode`, `statusMessage`, `timestamp` — and carries **no version field**; whether a
-stored entry is readable is decided by the `.strict()` `ExternalLinkCacheEntrySchema` at the
-load boundary, not by a number (see *Code style* below). Do not cache derived LINK_AUTH_*
+under `<cacheDir>/auth-${sanitizedOsUser}/external-links.json`. An entry is two numbers, `statusCode` and
+`timestamp`, and carries **no version field**; whether a stored entry is readable is decided by
+`ExternalLinkCacheEntrySchema` at the load boundary, not by a number (see *Code style* below). Do not cache derived LINK_AUTH_*
 codes — only the raw `statusCode`; re-classify on every cache hit under the current
 provider's `check` block.
 
-A **transient** refusal is not cached at all: `isTransientRefusal` in
-`external-link-validator.ts` keeps 429s, 403s and 503s carrying a rate-limit or `Retry-After`
-signal, and no-response results (`statusCode: 0` — DNS, connect, timeout) out of a store whose
-TTL is 24 hours. Both lanes — anonymous and authenticated — read that ONE predicate, on the
-write side and on the read side, so a row an older build already wrote for a transient status is
-a miss rather than an answer. A durable refusal — a plain 403, a 401, a 404 — is cached as
-before.
+An entry is filed under `requestKey`: one hash of the rewritten URL and the headers sent, because
+another login can get another answer. Links checked at the same time share a request by the same key.
+Never store a hash of a token or a header on its own.
 
-The **body** cache is a different tenant with a different rule. `ContentCache`
-(`content-cache.ts`) stores `(bytes, metadata)` for `fetchAuthenticated`
-(`link-auth-content-fetch.ts`) under a 30-minute TTL, and the write-through keeps only a
-response the origin stood behind — a 2xx, or the 3xx the transport hands back when it stops
-following (`isCacheableStatus`). A 5xx, a 429, a 404 or a 401 is returned to the caller with
-its status but never written: it used to be, and a 500 from a flapping origin was served as a
-hit for the whole window while the recovered origin never saw the next call.
+An answer that may soon change is not cached: `isTransientRefusal` in `external-link-validator.ts`
+keeps these out of a store whose TTL is 24 hours: no response (`statusCode: 0`), 401, 408, 429, every
+5xx except 501, a 403 with a rate-limit or `Retry-After` signal, and a 403 when a forwarding proxy
+answered any request of the check, whether the environment or a PAC file named it. Such an answer, or a
+failure, also drops the entry stored before it, which would otherwise answer the next run. The drop is an
+entry with status 0, so that another process cannot write the older one back. A plain 403, a 404, a 410 and a 501 are cached. Both lanes read that
+ONE predicate, on the write side and on the read side. A stored entry has no headers, so on a read only
+its status counts: a rate-limited 403 that an older build stored still answers until it expires.
+
+Fetched content is not cached: `fetchAuthenticated` makes a request on every call. Its `bytes` is `null`
+when the body was not read, because it was encoded and the status was not 2xx.
+
+A redirect to a sign-in page that answers 200 looks like success: the check counts the link as working,
+and `fetchAuthenticated` returns the sign-in page's content. A caller that must know has to look at the
+content.
 
 ## Adding a new built-in provider macro
 
@@ -120,9 +130,9 @@ To add a new macro `myprovider`:
 3. **Write an integration test** in `packages/resources/test/` that verifies a
    roundtrip through `buildLinkAuthEngineConfig` with `use: 'myprovider'`.
 
-4. **Document** the macro in the main README and in the linkAuth section of
-   `packages/vat-development-agents/resources/skills/vat-knowledge-resources.md`
-   (the skill that surfaces linkAuth config to agents).
+4. **Document** the macro. There is no adopter guide for `linkAuth` yet (see
+   [known defects](known-defects.md#there-is-no-adopter-guide-for-resourceslinkauth)); until there is,
+   add it to the provider notes in [External URL Validation](../external-url-validation.md).
 
 Per issue #113 §10: the design explicitly limits shipped macros to hosts where auth is
 universally needed and the pattern is stable. Do not add macros speculatively — open an
@@ -232,62 +242,32 @@ Two rules follow for anything under `link-auth/`:
 - **Substituted values are inert.** They are never re-scanned, so a value may contain `${`,
   `${{…}}`, or something that looks like a transform call, and it stays literal.
 
-## Token redaction (§8 "tokens never leak")
+## Secrets (§8 "tokens never leak")
 
-The mechanism is `sensitiveHeaderValues(headers)` + `redactSecretsInText(text, secrets)` in
-`link-auth/build-headers.ts`. One live call site:
+Every rendered `auth.headers` / `fetch.headers` value is a secret, whatever its header is called:
+`PRIVATE-TOKEN`, `X-API-Key` and `Authorization` are all just names. Nothing masks one after the fact.
+Instead, two rules keep them in:
 
-- `link-auth-transport.ts` — everything `fetchImpl` throws. **MEASURED on Node 24.13:** undici
-  embeds the header VALUE verbatim in its TypeError —
-  `Headers.append: "Bearer <tok>\0" is an invalid header value.` — and an `Authorization`
-  value carrying a NUL or an interior newline triggers it. `command: git credential fill`
-  produces exactly that, because `resolveToken` only trims the ends of stdout. That message
-  reached `vat resources validate`'s stdout through the validator's `safeSerializeError`.
-  The probe is `util.inspect` itself (unbounded depth, hidden and Symbol-keyed properties,
-  getter values, `Map`/`Headers` contents, a reassigned `.stack`, every byte of a `Buffer` —
-  the 50-byte `INSPECT_MAX_BYTES` cap is lifted for the span of the call — and every value on
-  one line, so a `Uint8Array` prints as one contiguous decimal list) plus `JSON.stringify` at
-  EVERY level — the thrown value, each `cause`, each `AggregateError` member — for the one thing
-  inspect does not print, a `toJSON` result. A top-level `JSON.stringify` alone never descends
-  into `cause` or `errors` (non-enumerable on a standard Error), so a `toJSON` one level down
-  was judged clean and rethrown intact, measured. The replacement error's message is the
-  compact `name: message` / `cause` / `errors` account, redacted, not the inspect dump.
-  The redaction matches the JSON-escaped, `util.inspect`-escaped, percent-encoded,
-  base64/base64url and case-folded forms of each secret as well as the verbatim bytes, and
-  the five spellings of its BYTES (contiguous and spaced hex, `66, 101, …` and `66,101,…`
-  decimal, and JSON's index-keyed `"0":66,…`) — what inspect and JSON print for a `Buffer`,
-  `ArrayBuffer` or `Uint8Array` own property holding the value. The inspect form exists
-  because inspect prints a NUL as `\x00` where JSON prints `\u0000`, and a NUL-bearing
-  credential on an own property matched neither, measured.
-- `link-auth-transport.ts` — a redirect whose `Location` is not a URL. `new URL` throws a
-  `TypeError: Invalid URL` carrying the raw header as `.input`; it used to escape the loop body
-  outside the catch above. It is now refused inside `computeRedirect` as an `AuthTransportError`
-  naming the status, the current URL and the header, all three redacted.
+- **Rendered values go to `fetch` from `@vibe-agent-toolkit/utils/net` and nowhere else.** It sends them
+  to the first URL's scheme, host and port only, and refuses a `Host`, `Expect` or `Trailer` header
+  (`NET_FAILED`). A redirect anywhere else drops every one, and a redirect back does not restore them.
+  The exception is a proxy: for a plain `http:` URL it reads every header. `NO_PROXY` for that host
+  sends them directly.
+- **A `NetError` never quotes another library's error.** Its message is composed from a system error
+  code, a host and a port (`packages/utils/src/io/net/policy.ts`), and no foreign error is rethrown or
+  attached as `cause`. This matters because an HTTP client can paste a header value into its own error
+  text: a value holding a NUL or a newline is enough, and `command: git credential fill` can produce
+  one.
 
-`link-auth/resolve.ts` deliberately has NO scrub. Every error its catch can see quotes the
-template, the pattern or a name — never a substituted value — so its reason text cannot
-carry a token, and `test/link-auth/resolve.test.ts` pins that property. A scrub there had
-no input that could contain a token, and its guard test passed with the call deleted.
+`link-auth/resolve.ts` needs no scrub either. Every error its catch can see quotes the template, the
+pattern or a name, never a substituted value, and `test/link-auth/resolve.test.ts` pins that.
 
-Two design notes worth keeping:
+Two things are outside these rules. An error thrown by a caller's own `runCommand` passes through as it
+is. `metadata.rewrittenUrl`, which `fetchAuthenticated` returns, is the full URL: it is data, not a
+message.
 
-- **An error is replaced only when redaction actually changed its text.** An ordinary network
-  failure keeps its original `Error` — exact message, real stack, real class. Rewrapping every
-  failure to guard the rare one would trade every diagnosis for one.
-- **A `redactHeaders(map) → map` helper used to be documented as this mechanism and had ZERO
-  production callers** — its only caller was its own test. It was deleted rather than wired
-  up: it is the wrong shape for the leak that was actually happening (it cannot touch a value
-  another library has already pasted into a string), and printing a header map is the shape
-  under which a name allowlist becomes an unconditional leak. There is no name allowlist any
-  more: redaction keys on every rendered header VALUE, because every `auth.headers` /
-  `fetch.headers` value is secret-bearing by contract (`PRIVATE-TOKEN`, `X-API-Key` and
-  `Authorization` are all just names). The same premise governs cross-origin redirects, which
-  are re-fetched bare — every adopter header dropped, not the one named `authorization`. If a
-  real map-serializing caller appears, reinstate a helper *with* that caller, keyed the same way.
-
-Any new site that can serialize a header, an error carrying one, or a token must route
-through the redaction pair, and must be pinned by a test asserting a literal token string is
-absent from the emitted output.
+A new site that can print a header, a token or an error carrying one must not exist. If one is
+unavoidable, pin it with a test asserting that a literal token string is absent from the output.
 
 ## Testing requirements
 
@@ -309,8 +289,10 @@ containing `}` or other special characters does not escape the template.
 
 `packages/resources/test/integration/linkauth-cross-slice.integration.test.ts` — verifies
 the engine wires together with the real Zod schema, real macro expansions, and the
-resources-side validator layer. No real network calls; inject a mock transport when
-adding new cases.
+resources-side validator layer. No real network calls: a new case starts a server on `127.0.0.1`
+with an ephemeral port, as `external-link-validator-auth.integration.test.ts` and
+`link-auth-content-fetch.integration.test.ts` do. Unit tests mock `@vibe-agent-toolkit/utils/net`
+instead (`test/helpers/net-answers.ts`).
 
 ### System tests
 
@@ -322,7 +304,7 @@ cross-platform canary: on Windows, binaries are `.cmd` shims and dispatch goes t
 
 ### What the system test does NOT cover
 
-- Real authenticated HTTP requests (too flaky for CI; test with a mock transport)
+- Real authenticated HTTP requests (too flaky for CI; the integration tests use a local server)
 - The full validator pipeline (covered by resources integration tests)
 - Cache persistence (covered by resources unit tests via `ExternalLinkCache`)
 
@@ -343,11 +325,12 @@ Follow the project-wide conventions in `CLAUDE.md`. A few linkAuth-specific note
   `Set<number>.has`, which no string is ever a member of — reporting a live link broken at
   full confidence, from a check that passed. It is gone. What decides whether a stored entry
   is readable is `ExternalLinkCacheEntrySchema` (`packages/resources/src/schemas/external-link-cache.ts`),
-  a `.strict()` Zod schema applied at the load boundary in `external-link-cache.ts`.
+  a Zod schema applied at the load boundary in `external-link-cache.ts`.
 
   **If you change the cache entry shape, change the schema — that is the whole migration.** An
-  entry written by the old shape carries a key this build has no field for, `.strict()` makes it
-  a miss, and it costs exactly one refetch. Do not add an integer, a `SCHEMA_VERSION`, or any
+  entry without a field this build requires, or with one of another type, is a miss and costs exactly
+  one refetch. A key this build has no field for is dropped, because every VAT version on the machine
+  shares the file and what is left still means the same. Do not add an integer, a `SCHEMA_VERSION`, or any
   other number a human must remember to bump; see the "🚫🚫 NO VERSIONS" section of the repo's
   `CLAUDE.md`, which admits no exception. The one change the schema cannot see is an added
   *optional* field, and the answer there is the TTL (bounded, not immediate) or an explicit

@@ -14,6 +14,7 @@ import { CODE_REGISTRY, createRegistryIssue, type IssueCode, runSingleUnitValida
 import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, forEachInOrder, issueLocation, isVatError, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { vatLinkCacheDirectory, requireFollowedStat, FsLookupCache, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
+import type { NetErrorCode } from '@vibe-agent-toolkit/utils/net';
 
 import {
   type ClaimedFile,
@@ -30,12 +31,14 @@ import {
 import { compileCollectionMembership } from './collection-matcher.js';
 import { type ContentKey, type KeyedContent, NO_PARSER_KIND, type ParserKind, readContentWithKey } from './content-key.js';
 import type { DeferredArtifacts } from './deferred-artifacts.js';
+import type { LinkValidationResult } from './external-link-validator.js';
 import {
   validateFrontmatterLinks,
   type FrontmatterExternalUrl,
 } from './frontmatter-link-validator.js';
 import { validateCompiledFrontmatter } from './frontmatter-validator.js';
 import { buildLinkAuthEngineConfig } from './link-auth-config-build.js';
+import { RESPONSE_TIMEOUT_MS } from './link-request-limits.js';
 import { fillLinkFacts, fragmentIndex, judgeLink, resolveLinkEntries, unreadableTargetsFrom, type FragmentIndex, type JudgeLinkOptions, type LinkEntry, type ValidateLinkOptions } from './link-validator.js';
 import { type NotAdmittedLog, notAdmittedIssues, parseRefusal } from './not-admitted.js';
 import { ParseCache, type ParseCacheStats } from './parse-cache.js';
@@ -2427,20 +2430,18 @@ export class ResourceRegistry implements ResourceCollectionInterface {
 
     // Expand any `resources.linkAuth` providers from macro refs into the engine
     // shape (linkAuth design §5). When the adopter has no linkAuth config, the
-    // validator skips the authenticated branch and uses the existing
-    // markdown-link-check path for every URL — identical to pre-linkAuth behavior.
+    // validator checks every URL anonymously.
     const adopterLinkAuth = this.config?.resources?.linkAuth;
     const linkAuthConfig = adopterLinkAuth
       ? buildLinkAuthEngineConfig(adopterLinkAuth)
       : undefined;
 
     // Create validator. Imported here rather than at module scope: this module
-    // is on every scan's critical path, while external-link-validator pulls
-    // `markdown-link-check` (~409ms of load on Windows) that only URL
-    // validation ever needs.
+    // is on every scan's critical path, and only URL validation needs the
+    // network.
     const { ExternalLinkValidator } = await import('./external-link-validator.js');
     const validator = new ExternalLinkValidator(cacheDir, {
-      timeout: 15000,
+      timeout: RESPONSE_TIMEOUT_MS,
       cacheTtlHours: noCache ? 0 : 24,
       ...(linkAuthConfig !== undefined && { linkAuthConfig }),
     });
@@ -2516,7 +2517,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * @private
    */
   private convertValidationResultsToIssues(
-    results: Array<{ url: string; status: 'ok' | 'error'; statusCode: number; error?: string; code?: IssueCode }>,
+    results: LinkValidationResult[],
     urlsToValidate: Map<string, Array<{ resourcePath: string; line?: number }>>,
   ): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
@@ -2533,9 +2534,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
 
       // Prefer a code surfaced by the validator's authenticated branch (linkAuth design §7) —
       // those LINK_AUTH_* codes encode per-provider notFoundMeaning routing that
-      // statusCode alone cannot express. Fall back to the statusCode mapping for
-      // the anonymous markdown-link-check path.
-      const issueCode = result.code ?? this.determineExternalUrlIssueCode(result.statusCode, result.error);
+      // statusCode alone cannot express.
+      const issueCode = result.code ?? externalUrlIssueCode(result.failure);
       const errorMessage = result.error ?? `HTTP ${result.statusCode}`;
 
       for (const location of locations) {
@@ -2550,21 +2550,6 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     }
 
     return issues;
-  }
-
-  /**
-   * Determine the registry issue code based on the external-URL validation error.
-   * @private
-   */
-  private determineExternalUrlIssueCode(statusCode: number, error?: string): IssueCode {
-    if (statusCode === 0) {
-      const errorLower = error?.toString().toLowerCase();
-      if (errorLower?.includes('timeout')) {
-        return 'EXTERNAL_URL_TIMEOUT';
-      }
-      return 'EXTERNAL_URL_ERROR';
-    }
-    return 'EXTERNAL_URL_DEAD';
   }
 
   /**
@@ -3181,6 +3166,24 @@ export function generateIdFromPath(filePath: string, baseDir?: string): string {
     .replaceAll(/-{2,}/g, '-') // Collapse multiple hyphens (2 or more)
     .replace(/^-/, '') // Trim leading hyphen
     .replace(/-$/, ''); // Trim trailing hyphen
+}
+
+/** The finding each kind of missing answer becomes: a new kind does not compile until it is given one. */
+const ISSUE_CODE_OF_FAILURE = {
+  NET_ABORTED: 'EXTERNAL_URL_ERROR',
+  NET_BAD_URL: 'EXTERNAL_URL_ERROR',
+  NET_ENCODED: 'EXTERNAL_URL_ERROR',
+  NET_FAILED: 'EXTERNAL_URL_ERROR',
+  NET_PROXY: 'EXTERNAL_URL_ERROR',
+  NET_REDIRECT: 'EXTERNAL_URL_ERROR',
+  NET_TIMEOUT: 'EXTERNAL_URL_TIMEOUT',
+  NET_TLS: 'EXTERNAL_URL_ERROR',
+  NET_TOO_LARGE: 'EXTERNAL_URL_ERROR',
+} as const satisfies Record<NetErrorCode, IssueCode>;
+
+/** The code of a broken external link: dead when a server answered for it, else why none did. */
+function externalUrlIssueCode(failure: NetErrorCode | null): IssueCode {
+  return failure === null ? 'EXTERNAL_URL_DEAD' : ISSUE_CODE_OF_FAILURE[failure];
 }
 
 /**

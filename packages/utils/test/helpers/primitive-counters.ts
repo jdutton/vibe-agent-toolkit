@@ -6,9 +6,8 @@
  * ways, then calls every entry once against a hostile tree and asserts the io delta exactly: each
  * op counter by the amount the entry names per call (a byte counter by the bytes its driver moves),
  * and each operation's place by its operations (nothing, for an entry that counts nothing). The
- * io family is accounted for here: a counter no entry can
- * move is either in {@link IO_COUNTERS_NOT_YET_REACHED} or a defect, and the test asserts that both
- * ways ({@link IO_COUNTERS_REACHED}).
+ * io family is accounted for here: a counter no entry can move is a defect
+ * ({@link IO_COUNTERS_REACHED}).
  *
  * Every field of every entry kind is required: an entry states what it moves, or why it moves
  * nothing, or what it stands for. There is no default reading.
@@ -97,11 +96,10 @@ export const CLASSIFIED_PLACE_COUNTERS = [
 /** The intent counters a classified operation outside the root may move (the place half's notes). */
 export const IO_INTENT_COUNTERS = ['io.place.unintended', 'io.place.purposeMismatch'] as const satisfies readonly IoCounter[];
 
-/** The io counters no primitive moves yet: the network ships in PR2. */
-export const IO_COUNTERS_NOT_YET_REACHED = ['io.net.requests', 'io.net.bytes', 'io.place.network'] as const satisfies readonly IoCounter[];
-
 const VAT_STATE = 'io.place.vatState';
 const GIT = 'io.place.git';
+const NETWORK = 'io.place.network';
+const REQUESTS = 'io.net.requests';
 const CLASSIFIED = 'classified';
 const OPERATION = 'operation';
 
@@ -196,6 +194,7 @@ export const PRIMITIVE_COUNTERS = {
     homeDirectory: PROCESS_STATE,
     currentDirectory: PROCESS_STATE,
     tempDirectoryName: PROCESS_STATE,
+    operatorUserName: PROCESS_STATE,
   },
   git: {
     executeGitCommand: SPAWN_AT_GIT,
@@ -206,12 +205,17 @@ export const PRIMITIVE_COUNTERS = {
     GIT_MODE_SYMLINK: PURE,
     stripGitEnv: PURE,
   },
+  net: {
+    // Its driver is redirected once, on this machine, and reads the last answer's body.
+    fetch: operation(NETWORK, { [REQUESTS]: 2, 'io.net.requests.loopback': 2, 'io.net.redirects': 1, 'io.net.bytes': PAYLOAD }, 2),
+  },
   place: {
     performSync: { kind: 'placeHalf' },
     performAsync: { kind: 'placeHalf' },
     performSteps: { kind: 'placeHalf' },
     performLater: { kind: 'placeHalf' },
     performAtGit: SPAWN_AT_GIT,
+    performAtNetwork: operation(NETWORK, { [REQUESTS]: 1, 'io.net.requests.remote': 1 }, 1),
     // A lookup that found a path; its miss (host, or unclassified) is pinned in each lookup's own test.
     performLookup: { kind: 'placeHalf' },
     // Only moves where the call it wraps is classified; it counts nothing of its own.
@@ -277,8 +281,5 @@ function reachedBy(table: Readonly<Record<string, Readonly<Record<string, Primit
   return reached;
 }
 
-/**
- * Every io counter a primitive can move, as {@link PRIMITIVE_COUNTERS} states it. With
- * {@link IO_COUNTERS_NOT_YET_REACHED} it is every io counter, and the two share none.
- */
+/** Every io counter a primitive can move, as {@link PRIMITIVE_COUNTERS} states it: every io counter there is. */
 export const IO_COUNTERS_REACHED: ReadonlySet<IoCounter> = reachedBy(PRIMITIVE_COUNTERS);

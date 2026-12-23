@@ -7,7 +7,7 @@ import { it, beforeAll, afterAll } from 'vitest';
 import { RESOURCES_SCAN_REPORT_SCHEMA } from '../../src/commands/resources/scan-schema.js';
 import { RESOURCES_VALIDATE_REPORT_SCHEMA } from '../../src/commands/resources/validate-schema.js';
 
-import { describe, executeCliAndParseYaml, expect, fs, getBinPath, safePath, spawnSync } from './test-common.js';
+import { describe, executeCliAndParseYaml, expect, fs, getBinPath, NO_PROXY_ENV, safePath, spawnSync } from './test-common.js';
 import {
   createTestTempDir,
   executeCli,
@@ -240,7 +240,7 @@ describe('Dead external URL severity → exit code (system test)', () => {
     const { result, parsed } = await executeCliAndParseYaml(
       binPath,
       ['resources', 'validate', '--check-external-urls', '--no-cache'],
-      { cwd: projectDir }
+      { cwd: projectDir, env: NO_PROXY_ENV }
     );
 
     // Default severity is warning → does NOT flip the exit code.
@@ -266,7 +266,7 @@ describe('Dead external URL severity → exit code (system test)', () => {
     const { result, parsed } = await executeCliAndParseYaml(
       binPath,
       ['resources', 'validate', '--check-external-urls', '--no-cache'],
-      { cwd: projectDir }
+      { cwd: projectDir, env: NO_PROXY_ENV }
     );
 
     // Promoted to error → fatal exit.

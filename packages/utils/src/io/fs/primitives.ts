@@ -21,8 +21,8 @@
  * exports here are the ordinary calls, and {@link outside} is the same operations with a REQUIRED
  * purpose.
  *
- * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName} and {@link currentDirectory}
- * read process state, as the environment does; a later primitive acting on a path built from them is
+ * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName}, {@link operatorUserName} and
+ * {@link currentDirectory} read process state, as the environment does; a later primitive acting on a path built from them is
  * classified. Closing a file is not counted, so not timed: it moves no bytes and touches no new place.
  */
 
@@ -31,6 +31,7 @@ import nodeOs from 'node:os';
 
 import { refuseSpecialFile } from '../../special-file.js';
 import { countIo } from '../../work-counters.js';
+import { readEnv } from '../env.js';
 import type { IoOperation } from '../place/io-timing.js';
 import { performAsync, performLater, performSteps, performSync } from '../place/primitives.js';
 import type { IoPurpose } from '../place/purposes.js';
@@ -613,6 +614,27 @@ export function homeDirectory(): string {
 /** The temp directory's name (`os.tmpdir()`), as Node spells it, unresolved. Counts nothing. */
 export function tempDirectoryName(): string {
   return nodeOs.tmpdir();
+}
+
+/**
+ * The name of the user this process runs as: the account's (`os.userInfo()`), else `USER`, else
+ * `USERNAME`. Counts nothing.
+ *
+ * @returns The name, or `undefined` when none of them has one
+ * @throws What `os.userInfo()` throws, unless it is that the user has no account entry (common in a container)
+ */
+export function operatorUserName(): string | undefined {
+  return [accountName, () => readEnv('USER'), () => readEnv('USERNAME')].map((name) => name()).find((name) => name !== undefined && name !== '');
+}
+
+/** The account's name, `undefined` when the user has no account entry. */
+function accountName(): string | undefined {
+  try {
+    return nodeOs.userInfo().username;
+  } catch (error: unknown) {
+    if ((error as { readonly code?: unknown }).code !== 'ERR_SYSTEM_ERROR') throw error;
+    return undefined;
+  }
 }
 
 /**

@@ -137,6 +137,15 @@ describe('docs/validation-codes.md', () => {
       expect(deEmphasize(section)).toContain(deEmphasize(entry.fix));
     });
   });
+
+  // The CLI shows the registry's remedy, and its reader follows the link to the doc's. Where they
+  // differed, the CLI named a setting that does not exist.
+  it.each(Object.entries(CODE_REGISTRY).filter(([code]) => /^(?:EXTERNAL_URL|LINK_AUTH)_/.test(code)))(
+    'the %s section gives the remedy the registry gives',
+    (code, entry) => {
+      expect(deEmphasize(sectionFor(doc, `### \`${code}\``))).toContain(`Fix: ${deEmphasize(entry.fix)}`);
+    },
+  );
 });
 
 /**

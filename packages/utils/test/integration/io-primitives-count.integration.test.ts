@@ -3,8 +3,8 @@
  * `io/<area>/primitives.ts` (and their function members) both ways, and every entry, called once
  * against a hostile tree, moves exactly the io delta it names: each op counter by its per-call
  * amount (a byte counter by its driver's bytes) and each operation's place by its operations, at
- * the place the driver acts on. The io family is accounted for both ways: every io counter is
- * reached by the table or declared not yet reached. Every counted call is also a timed one, at the
+ * the place the driver acts on. The io family is accounted for: every io counter is reached by the
+ * table. Every counted call is also a timed one, at the
  * same place, whether it answers or throws. Integration tier: real files, real children.
  */
 
@@ -18,6 +18,7 @@ import * as archivePrimitives from '../../src/io/archive/primitives.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import * as fsPrimitives from '../../src/io/fs/primitives.js';
 import * as gitPrimitives from '../../src/io/git/primitives.js';
+import * as netPrimitives from '../../src/io/net/primitives.js';
 import { CHILD_RUNNING, ioTimer } from '../../src/io/place/io-timing.js';
 import * as placePrimitives from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
@@ -28,10 +29,10 @@ import { type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-
 import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
 import { closed, QUIT } from '../helpers/children.js';
 import { type IoDelta, ioDeltaSinceReset } from '../helpers/io-delta.js';
+import { LocalServers, READ, stubProxyEnv } from '../helpers/net-servers.js';
 import {
   BYTE_COUNTERS,
   CLASSIFIED_PLACE_COUNTERS,
-  IO_COUNTERS_NOT_YET_REACHED,
   IO_COUNTERS_REACHED,
   IO_INTENT_COUNTERS,
   type OperationCounting,
@@ -39,6 +40,8 @@ import {
   PRIMITIVE_COUNTERS,
   type PrimitiveCounting,
 } from '../helpers/primitive-counters.js';
+
+const servers = new LocalServers();
 
 const SRC_IO = safePath.resolve(import.meta.dirname, '../../src/io');
 
@@ -50,6 +53,7 @@ const MODULES: Readonly<Record<Area, Readonly<Record<string, unknown>>>> = {
   archive: archivePrimitives,
   fs: fsPrimitives,
   git: gitPrimitives,
+  net: netPrimitives,
   place: placePrimitives,
   process: processPrimitives,
   resolve: resolvePrimitives,
@@ -201,6 +205,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     homeDirectory: op(() => fsPrimitives.homeDirectory()),
     currentDirectory: op(() => fsPrimitives.currentDirectory()),
     tempDirectoryName: op(() => fsPrimitives.tempDirectoryName()),
+    operatorUserName: op(() => fsPrimitives.operatorUserName()),
   },
   git: {
     executeGitCommand: op((t) => gitPrimitives.executeGitCommand(['--version'], { cwd: t.root })),
@@ -215,12 +220,23 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     GIT_MODE_SYMLINK: op(() => gitPrimitives.GIT_MODE_SYMLINK),
     stripGitEnv: op(() => gitPrimitives.stripGitEnv({ GIT_DIR: '/x', PATH: '/bin' })),
   },
+  net: {
+    fetch: async (t) => {
+      stubProxyEnv();
+      const { origin } = await servers.http((request, response) => {
+        if (request.url === '/start') response.writeHead(302, { location: '/end' }).end();
+        else response.end(FETCHED);
+      });
+      return await inRoot(t, () => netPrimitives.fetch('webContent', `${origin}/start`, READ));
+    },
+  },
   place: {
     performSync: op((t) => placePrimitives.performSync('probe', 'io.fs.access', t.member, null, () => undefined)),
     performAsync: op((t) => placePrimitives.performAsync('probe', 'io.fs.access', t.member, null, () => Promise.resolve())),
     performSteps: op((t) => placePrimitives.performSteps('probe', 'io.fs.access', t.member, null)(() => undefined)),
     performLater: op((t) => placePrimitives.performLater('probe', t.member, null).sync('io.fs.access', () => undefined)),
     performAtGit: op(() => placePrimitives.performAtGit('io.process.spawns', () => undefined)),
+    performAtNetwork: op(() => placePrimitives.performAtNetwork('probe', 'webCheck', 'remote', () => Promise.resolve())),
     performLookup: op((t) => placePrimitives.performLookup('probe', 'io.fs.access', 'packageResolution', () => t.member)),
     classifiedAtWalked: op((t) => placePrimitives.classifiedAtWalked(t.member, t.outside, () => undefined)),
     // A root no answer has resolved in this process.
@@ -284,12 +300,16 @@ const MEMBER_TEXT = 'member\n';
 /** What the fs write drivers write. */
 const WRITTEN = 'abc';
 
+/** What the network driver's server answers. */
+const FETCHED = 'fetched';
+
 /** The bytes each byte-moving driver moves: the {@link PAYLOAD} its entry names. */
 const PAYLOAD_BYTES: Readonly<Record<string, number>> = {
   'fs readFileSync': Buffer.byteLength(MEMBER_TEXT),
   'fs readFile': Buffer.byteLength(MEMBER_TEXT),
   'fs writeFileSync': Buffer.byteLength(WRITTEN),
   'fs writeFile': Buffer.byteLength(WRITTEN),
+  'net fetch': Buffer.byteLength(FETCHED),
 };
 
 /**
@@ -356,9 +376,12 @@ function eachOf(counting: PrimitiveCounting): readonly Placed[] {
 /** The one counter a label moves with no call of its own timed: the library's reads, timed in its listing. */
 const TIMED_ELSEWHERE: Readonly<Record<string, IoCounter>> = { 'archive zipOfLocalFolder': 'io.fs.reads' };
 
-/** The calls `delta` counts, by operation and by place: no bytes and no intents. */
+/** What describes a request already counted: its host's class, and that it followed a redirect. */
+const OF_A_REQUEST = ['io.net.requests.loopback', 'io.net.requests.remote', 'io.net.redirects'] as const satisfies readonly IoCounter[];
+
+/** The calls `delta` counts, by operation and by place: no bytes, no intents and nothing that describes a request. */
 function callsOf(delta: IoDelta, except: IoCounter | undefined): IoDelta {
-  const apart = new Set<string>([...BYTE_COUNTERS, ...IO_INTENT_COUNTERS, ...(except === undefined ? [] : [except])]);
+  const apart = new Set<string>([...BYTE_COUNTERS, ...IO_INTENT_COUNTERS, ...OF_A_REQUEST, ...(except === undefined ? [] : [except])]);
   return Object.fromEntries(Object.entries(delta).filter(([counter]) => !apart.has(counter)));
 }
 
@@ -444,12 +467,13 @@ describe('PRIMITIVE_COUNTERS', () => {
   afterAll(() => {
     shared.clear();
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     resetWorkCounterState();
     ioTimer.reset();
     own.clear();
+    await servers.closeAll();
   });
 
   describe('names every export of every io/<area>/primitives.ts, both ways', () => {
@@ -574,10 +598,8 @@ describe('PRIMITIVE_COUNTERS', () => {
   });
 
   describe('the io family is accounted for', () => {
-    it('every io counter is reached by the table or declared not yet reached, both ways', () => {
-      const notYet = new Set<IoCounter>(IO_COUNTERS_NOT_YET_REACHED);
-      expect([...IO_COUNTERS_REACHED].filter((name) => notYet.has(name))).toEqual([]);
-      expect([...IO_COUNTERS_REACHED, ...notYet].toSorted(compareCodeUnits)).toEqual([...IO_COUNTER_NAMES].toSorted(compareCodeUnits));
+    it('every io counter is reached by the table', () => {
+      expect([...IO_COUNTERS_REACHED].toSorted(compareCodeUnits)).toEqual([...IO_COUNTER_NAMES].toSorted(compareCodeUnits));
     });
 
     /** Where one stat lands, by the path it acts on. */

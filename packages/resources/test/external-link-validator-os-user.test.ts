@@ -1,35 +1,18 @@
 /**
- * `resolveOsUser` recovers from `os.userInfo()` throwing — but only from the
- * one failure it documents: a `SystemError` (`ERR_SYSTEM_ERROR`) for a user
- * with no passwd entry, common in containers. The `no-blind-catch` split:
- * anything else is a bug, and a bug absorbed here silently re-scopes the
- * auth cache to whatever `USER` says, or to `default`.
- *
- * Its own file because the `node:os` mock is module-wide.
+ * Whose results the authenticated cache holds when the account has no name: `USER`, else a shared
+ * `default` with a warning. A failure that is not the documented one is a bug, and absorbing it
+ * would silently re-scope the cache.
  */
 
-import { mkdtempSync } from 'node:fs';
-import type * as NodeOs from 'node:os';
+import { existsSync, mkdtempSync } from 'node:fs';
+import nodeOs from 'node:os';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExternalLinkValidator } from '../src/external-link-validator.js';
-
-type UserInfoBehaviour = 'real' | { readonly throws: unknown };
-
-const userInfoStub = vi.hoisted(() => ({ behaviour: 'real' as UserInfoBehaviour }));
-
-vi.mock('node:os', async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeOs>();
-  // One implementation behind `userInfo`'s three overloads: the cast is the overload set itself.
-  const userInfo = ((options?: NodeOs.UserInfoOptions) => {
-    if (userInfoStub.behaviour !== 'real') throw userInfoStub.behaviour.throws;
-    return options === undefined ? actual.userInfo() : actual.userInfo(options);
-  }) as typeof actual.userInfo;
-  return { ...actual, userInfo };
-});
 
 /** The shape Node throws from `os.userInfo()` for a user with no passwd entry. */
 function noPasswdEntry(): Error {
@@ -39,28 +22,54 @@ function noPasswdEntry(): Error {
   });
 }
 
-function construct(): ExternalLinkValidator {
-  const cacheDir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-os-user-'));
-  return new ExternalLinkValidator(cacheDir, {});
+let cacheDir: string;
+
+function userInfoThrows(error: unknown): void {
+  vi.spyOn(nodeOs, 'userInfo').mockImplementation(() => {
+    throw error;
+  });
 }
 
-describe('resolveOsUser (via the ExternalLinkValidator constructor)', () => {
-  afterEach(() => {
-    userInfoStub.behaviour = 'real';
+/** Whether a validator given no user keeps its authenticated results under `name`. */
+async function scopesTo(name: string): Promise<boolean> {
+  // Clearing writes both cache files, which needs no request.
+  await new ExternalLinkValidator(cacheDir).clearCache();
+  return existsSync(safePath.join(cacheDir, `auth-${name}`));
+}
+
+describe('the user an authenticated cache belongs to', () => {
+  beforeEach(() => {
+    cacheDir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-os-user-'));
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    await removeScratchDir(cacheDir);
   });
 
-  it('recovers from a missing passwd entry through the USER env var (positive control)', () => {
-    userInfoStub.behaviour = { throws: noPasswdEntry() };
+  it('is USER when the account has no passwd entry', async () => {
+    userInfoThrows(noPasswdEntry());
     vi.stubEnv('USER', 'container-user');
 
-    expect(() => construct()).not.toThrow();
+    expect(await scopesTo('container-user')).toBe(true);
   });
 
-  it('propagates a userInfo() failure that is not the documented SystemError', () => {
-    const bug = new TypeError('simulated defect inside userInfo');
-    userInfoStub.behaviour = { throws: bug };
+  it('is "default" when nothing names one, and says so once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    userInfoThrows(noPasswdEntry());
+    vi.stubEnv('USER', '');
+    vi.stubEnv('USERNAME', '');
 
-    expect(() => construct()).toThrow(bug);
+    expect(await scopesTo('default')).toBe(true);
+    expect(await scopesTo('default')).toBe(true);
+
+    expect(warn.mock.calls).toEqual([[expect.stringContaining("scoping auth cache to 'default'")]]);
+  });
+
+  it('is not guessed when os.userInfo() fails in a way it does not document', () => {
+    const bug = new TypeError('simulated defect inside userInfo');
+    userInfoThrows(bug);
+
+    expect(() => new ExternalLinkValidator(cacheDir)).toThrow(bug);
   });
 });
