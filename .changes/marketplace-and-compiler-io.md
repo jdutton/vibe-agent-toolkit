@@ -45,10 +45,15 @@
   or a named pipe.** It passed over a directory, and waited for ever on a pipe it had to read.
 - **`vat audit --compat --settings` no longer takes a `hooks.json` in the plugin's own directory for hooks when it is a
   directory**, nor a `Hooks.json` on a disk that ignores case.
+- **`vat audit --compat` of a directory with a `SKILL.md`, a `plugin.json` and a `marketplace.json` shows the plugin's
+  compatibility and settings blocks once**, on its `claude-plugin` entry. The `marketplace` entry repeated them: read
+  them from the plugin's.
 - **`vat audit` of a marketplace that is its own plugin (`"./"`, with a `plugin.json`) audits that plugin too**: its
   manifest, its skills and the files it declares.
 - **`vat audit` of a marketplace no longer says that a plugin's directory does not exist when the system refuses to show
   it** (`MARKETPLACE_PLUGIN_SOURCE_MISSING`, an error). It says it could not look (`SCAN_PATH_UNREADABLE`, a warning).
+- **`vat inventory` of a marketplace reports each plugin whose directory the system refuses to show**, at the plugin's own
+  path (`SCAN_PATH_UNREADABLE`, a warning). It listed the plugin with `exists: false` and said nothing.
 - **`@vibe-agent-toolkit/resource-compiler` no longer depends on `chokidar` and `glob`.** Install them yourself if
   you relied on getting them from it.
 
@@ -85,7 +90,9 @@
   file has the wrong shape. `vat inventory` ended so too: it lists the manifest under `parseErrors`, as it does one that
   is not JSON, and stays `ok`.
 - **`vat inventory` waited for ever on a named pipe in place of a plugin's `plugin.json`, `hooks/hooks.json` or
-  `.mcp.json`.** It reports a file it could not read (`EFTYPE`).
+  `.mcp.json`, or a `marketplace.json`.** It reports a file it could not read (`EFTYPE`).
+- **`vat claude marketplace validate` waited for ever on a named pipe in place of a `marketplace.json` or a plugin's
+  `plugin.json`.** It reports the same, and exits 1.
 - **`vat audit --compat` left out the plugin's compatibility block, without a word, for a `hooks/hooks.json` or `.mcp.json`
   that holds only `null`.** It reports the file as unchecked (`COMPAT_NOT_CHECKED`).
 - **`vat-compile-resources compile` failed (`ENOENT`) on every file of an absolute pattern that leads outside the input's
