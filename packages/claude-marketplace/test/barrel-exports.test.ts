@@ -61,6 +61,8 @@ const BARREL_EXPORTS = [
   'WINDOWS_LEGACY_MANAGED_SETTINGS_PATH',
   'analyzeCompatibility',
   'analyzeRuleConflicts',
+  'apiIdSegment',
+  'attemptMayHaveActed',
   'auditSettings',
   'buildClaudeUserPaths',
   'buildInventoryPopulation',

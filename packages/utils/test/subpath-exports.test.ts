@@ -428,7 +428,7 @@ const TESTING_EXPORTS = [
   'zipFixture',
 ];
 
-const NET_EXPORTS = ['NetError', 'fetch'];
+const NET_EXPORTS = ['NO_REQUEST_MADE', 'NetError', 'fetch', 'retryAfterMs'];
 
 const ARCHIVE_EXPORTS = [
   'ARCHIVE_DOWNLOAD_MAX_BYTES',

@@ -19,10 +19,13 @@ useScratchTmpdir('vat-scratch-cli-org-outcomes-');
 const binPath = getBinPath(import.meta.url);
 /** Made up, and unlike anything else here. */
 const API_KEY = 'MARKmade-up-api-key';
+const ADMIN_KEY = 'MARKmade-up-admin-key';
 
 type Answer = Parameters<typeof impersonateHost>[1];
 const json = (body: unknown, status = 200): Answer => (_request, response) => response.writeHead(status).end(JSON.stringify(body));
 const lost: Answer = (_request, response) => response.destroy();
+/** A success that cannot be read, and is not asked for again. */
+const unreadable: Answer = (_request, response) => response.writeHead(200, { 'content-encoding': 'gzip' }).end('x');
 const broken = json({ error: { message: 'boom' } }, 500);
 
 let dir: string;
@@ -44,14 +47,14 @@ afterEach(async () => {
   cleanupTestTempDir(dir);
 });
 
-/** Run it, and expect exit 2 and the key in nothing it says. */
+/** Run it, and expect exit 2 and neither key in anything it says. */
 async function runOrg(args: readonly string[], proxy = host.proxy): Promise<{ readonly document: Record<string, unknown>; readonly requests: string[]; readonly log: string }> {
-  const { result, parsed } = await executeCliAndParseYaml(binPath, ['claude', 'org', 'skills', ...args, '--debug'], {
+  const { result, parsed } = await executeCliAndParseYaml(binPath, ['claude', 'org', ...args, '--debug'], {
     cwd: dir,
-    env: { ANTHROPIC_API_KEY: API_KEY, ANTHROPIC_ADMIN_API_KEY: '', HTTPS_PROXY: proxy, HTTP_PROXY: '', ALL_PROXY: '', NO_PROXY: '', NODE_EXTRA_CA_CERTS: safePath.join(dir, 'ca.pem') },
+    env: { ANTHROPIC_API_KEY: API_KEY, ANTHROPIC_ADMIN_API_KEY: ADMIN_KEY, HTTPS_PROXY: proxy, HTTP_PROXY: '', ALL_PROXY: '', NO_PROXY: '', NODE_EXTRA_CA_CERTS: safePath.join(dir, 'ca.pem') },
   });
   expect(result.status, result.stderr).toBe(2);
-  expect(result.stdout + result.stderr).not.toContain(API_KEY);
+  expect(result.stdout + result.stderr).not.toMatch(/MARK/u);
   return { document: parsed, requests: host.received.map((request) => askedFor(request)), log: result.stderr };
 }
 const refusal = (message: string): object => ({ error: { code: 'EXTERNAL_API_FAILED', message: expect.stringContaining(message) } });
@@ -61,7 +64,7 @@ describe('an upload', () => {
 
   it('whose answer is lost is sent once, and is reported as one that may have been applied', async () => {
     answers = { [POST]: lost };
-    const { document, requests } = await runOrg(['install', 'sample']);
+    const { document, requests } = await runOrg(['skills', 'install', 'sample']);
     expect(requests).toEqual([POST]);
     expect(host.received[0]?.headers['x-api-key']).toBe(API_KEY);
     expect(document).toEqual(refusal('it may have been applied.'));
@@ -70,24 +73,52 @@ describe('an upload', () => {
 
   it('the API accepted without saying which skill it made is not called a failure to publish', async () => {
     answers = { [POST]: json({}) };
-    const { document } = await runOrg(['install', 'sample']);
+    const { document } = await runOrg(['skills', 'install', 'sample']);
     expect(document).toEqual(refusal('The API accepted it, so it was probably published'));
   });
 
   it('that never reached the API says that nothing was created', async () => {
     const { proxy } = host;
     await host.close();
-    const { document } = await runOrg(['install', 'sample'], proxy);
+    const { document } = await runOrg(['skills', 'install', 'sample'], proxy);
     expect(document).toEqual(refusal('Nothing was created, and there is nothing to clean up.'));
     expect(host.received).toEqual([]);
   });
+});
+
+it.each([
+  [['users', 'get', '..']],
+  [['users', 'get', '']],
+  [['workspaces', 'get', '..']],
+  [['workspaces', 'members', 'list', '..']],
+])('%j asks for nothing: it is no id, and would name something else', async (args) => {
+  answers = {};
+  const { document, requests } = await runOrg(args);
+  expect(document).toEqual({ error: { code: 'USAGE_INVALID', message: expect.stringContaining('Not an id') } });
+  expect(requests).toEqual([]);
+});
+
+it('versions add whose answer is lost is sent once, and warns of a duplicate', async () => {
+  const POST = 'POST /v1/skills/skill_1/versions';
+  answers = { [POST]: lost };
+  const { document, requests } = await runOrg(['skills', 'versions', 'add', 'skill_1', 'sample']);
+  expect(requests).toEqual([POST]);
+  expect(document).toEqual(refusal('running it again can publish a duplicate'));
+});
+
+it('versions delete whose answer cannot be read says to look', async () => {
+  const DELETE = 'DELETE /v1/skills/skill_1/versions/1';
+  answers = { [DELETE]: unreadable };
+  const { document, requests } = await runOrg(['skills', 'versions', 'delete', 'skill_1', '1']);
+  expect(requests).toEqual([DELETE]);
+  expect(document).toEqual(refusal('Check whether it is gone with `vat claude org skills versions list skill_1`'));
 });
 
 describe('delete --all', () => {
   const VERSIONS = 'GET /v1/skills/skill_1/versions';
   const [V1, V2, SKILL] = ['DELETE /v1/skills/skill_1/versions/1', 'DELETE /v1/skills/skill_1/versions/2', 'DELETE /v1/skills/skill_1'];
   const list = json({ data: [{ id: 'a', version: '1' }, { id: 'b', version: '2' }], has_more: false });
-  const deleteAll = ['delete', 'skill_1', '--all'] as const;
+  const deleteAll = ['skills', 'delete', 'skill_1', '--all'] as const;
 
   it('keeps a version that may be gone apart from one that is still there, and leaves the skill alone', async () => {
     answers = { [VERSIONS]: list, [V1]: broken, [V2]: json({ error: { message: 'no' } }, 403) };
@@ -101,6 +132,13 @@ describe('delete --all', () => {
     const refused = json({ error: { message: 'no' } }, 403);
     answers = { [VERSIONS]: list, [V1]: refused, [V2]: refused };
     expect((await runOrg(deleteAll)).document).toEqual(refusal('No version of skill_1 could be deleted'));
+  });
+
+  it('does not say a skill still exists that the API does not know', async () => {
+    const gone = json({ type: 'skill_version_deleted' });
+    answers = { [VERSIONS]: list, [V1]: gone, [V2]: gone, [SKILL]: json({ error: { message: 'not found' } }, 404) };
+    const { document } = await runOrg(deleteAll);
+    expect(document).toMatchObject({ deleted: false, unconfirmed: false, deletedVersions: ['1', '2'], note: expect.stringContaining('The API knows no skill skill_1') });
   });
 
   it('does not say the skill still exists when the answer to its own delete is lost', async () => {

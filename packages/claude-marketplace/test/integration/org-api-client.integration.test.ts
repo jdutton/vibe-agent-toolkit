@@ -13,6 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiRequestError, ApiTransportError, buildMultipartFormData, OrgApiClient } from '../../src/org/org-api-client.js';
 
+/** The waits between attempts, none of which is waited. */
+const seam = vi.hoisted(() => ({ slept: [] as number[] }));
+vi.mock('node:timers/promises', () => {
+  const setTimeout = async (ms: number): Promise<void> => {
+    seam.slept.push(ms);
+  };
+  return { default: { setTimeout }, setTimeout };
+});
+
 const HOST = 'api.anthropic.com';
 /** Made up, and unlike anything else here. */
 const API_KEY = 'MARKmade-up-api-key';
@@ -158,9 +167,15 @@ describe('a lost answer', () => {
 
   it('to a delete is asked again, and gone then means it was deleted', async () => {
     const gone: Answer = (_request, response) => response.writeHead(404).end('{}');
+    seam.slept.length = 0;
     await expect(client(leave, gone).deleteSkill('skill_1')).resolves.toBeUndefined();
-    expect(host.received).toHaveLength(2);
+    expect([host.received.length, seam.slept]).toEqual([2, [500]]);
   });
+});
+
+it('a delete answered 204 is done, whatever encoding its missing body is given', async () => {
+  await expect(client((_request, response) => response.writeHead(204, { 'content-encoding': 'gzip' }).end()).deleteSkill('skill_1')).resolves.toBeUndefined();
+  expect(host.received).toHaveLength(1);
 });
 
 it('a certificate nobody vouches for is given neither key nor content', async () => {

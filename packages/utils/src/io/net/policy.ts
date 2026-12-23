@@ -35,7 +35,7 @@ export type NetErrorCode =
   | 'NET_TOO_LARGE';
 
 /** How far the last request a call made had got when it failed. */
-interface Progress {
+export interface Progress {
   /**
    * How many bytes of its content were handed over to be sent; `null` when nothing of the request was,
    * its headers included. Never too few: only `null` says the server cannot have acted on it.
@@ -45,14 +45,16 @@ interface Progress {
   readonly status: number | null;
 }
 
+/** Of a failure no request came before. Whoever makes one adds how far it got to every failure raised meanwhile. */
+export const NO_REQUEST_MADE: Progress = { contentSent: null, status: null };
+
 /** Every failure of a request. Its message names a code, a host and a port, and never a URL, a header or a login. */
 export class NetError extends VatError implements Progress {
   override readonly code: NetErrorCode;
   readonly contentSent: number | null;
   readonly status: number | null;
 
-  /** @param progress - Omitted where no request was made: whoever makes one adds how far it got to every failure of it */
-  constructor(code: NetErrorCode, message: string, progress: Progress = { contentSent: null, status: null }) {
+  constructor(code: NetErrorCode, message: string, progress: Progress) {
     super(code, message);
     this.code = code;
     this.contentSent = progress.contentSent;
@@ -148,7 +150,7 @@ const REFUSED_WITH_CONTENT: Readonly<Record<string, string>> = { 'content-length
 /** @throws NetError `NET_FAILED` when `headers`, named in lower case, hold one of `refused` */
 function refuseHeaders(url: URL, headers: Readonly<Record<string, string>>, refused: Readonly<Record<string, string>>): void {
   const named = Object.entries(refused).find(([name]) => Object.hasOwn(headers, name));
-  if (named !== undefined) throw new NetError('NET_FAILED', `request to ${endpointOf(url)} not sent: ${named[1]} header cannot be set`);
+  if (named !== undefined) throw new NetError('NET_FAILED', `request to ${endpointOf(url)} not sent: ${named[1]} header cannot be set`, NO_REQUEST_MADE);
 }
 
 /**
@@ -160,8 +162,8 @@ function refuseHeaders(url: URL, headers: Readonly<Record<string, string>>, refu
  */
 export function firstHop(url: string, headers: Readonly<Record<string, string>>): Hop {
   const written = URL.parse(url);
-  if (written === null) throw new NetError('NET_BAD_URL', 'not a valid URL');
-  if (!isHttp(written)) throw new NetError('NET_BAD_URL', 'not an http or https URL');
+  if (written === null) throw new NetError('NET_BAD_URL', 'not a valid URL', NO_REQUEST_MADE);
+  if (!isHttp(written)) throw new NetError('NET_BAD_URL', 'not an http or https URL', NO_REQUEST_MADE);
   const own = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
   refuseHeaders(written, own, REFUSED_HEADERS);
   return {
@@ -201,13 +203,19 @@ const MIN_RETRY_MS = 250;
 /** The longest wait: a server that asks for more has given its answer. */
 const MAX_RETRY_MS = 60_000;
 
-/** What a `Retry-After` asks for in ms, as seconds or as a date; `null` when it says nothing usable. */
-function retryAfterMs(value: string | undefined, nowMs: number): number | null {
+/**
+ * How long a `Retry-After` asks to wait, given as seconds or as a date.
+ *
+ * @param value - The header
+ * @param nowMs - The time a date is read against
+ * @returns Milliseconds, never fewer than {@link MIN_RETRY_MS} and with no upper bound; `null` when it says nothing usable
+ */
+export function retryAfterMs(value: string | undefined, nowMs: number): number | null {
   const text = value?.trim() ?? '';
-  if (/^\d+$/u.test(text)) return Number(text) * 1000;
+  if (/^\d+$/u.test(text)) return Math.max(MIN_RETRY_MS, Number(text) * 1000);
   // `Date.parse` reads `-5` as a year: a real HTTP date names its month.
   const at = /[a-z]/iu.test(text) ? Date.parse(text) : Number.NaN;
-  return Number.isNaN(at) ? null : Math.max(0, at - nowMs);
+  return Number.isNaN(at) ? null : Math.max(MIN_RETRY_MS, at - nowMs);
 }
 
 /** How long to wait before asking again after a 429, or `null` when it is the answer. */
@@ -215,7 +223,7 @@ function retryWaitMs(hop: Hop, answer: Answer, retry: Retry429 | undefined, nowM
   if (answer.status !== 429 || retry === undefined || hop.retries >= retry.times) return null;
   const asked = retryAfterMs(answer.headers['retry-after'], nowMs);
   if (asked === null) return retry.withoutHeaderMs ?? null;
-  return asked > MAX_RETRY_MS ? null : Math.max(MIN_RETRY_MS, asked);
+  return asked > MAX_RETRY_MS ? null : asked;
 }
 
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
@@ -227,12 +235,12 @@ const OFFERS_BASIC = /(?:^|,)\s*basic(?:[\s,]|$)/iu;
 function redirectedHop(hop: Hop, answer: Answer, maxRedirects: number): Hop | null {
   const location = answer.headers['location'];
   if (!REDIRECTS.has(answer.status) || location === undefined || location === '' || location === hop.url.href) return null;
-  if (hop.redirects >= maxRedirects) throw new NetError('NET_REDIRECT', `too many redirects (more than ${maxRedirects})`);
+  if (hop.redirects >= maxRedirects) throw new NetError('NET_REDIRECT', `too many redirects (more than ${maxRedirects})`, NO_REQUEST_MADE);
   // Node hands header bytes over as one character each. Escaped, they reach the server as it wrote them, in UTF-8 or not.
   const written = location.replaceAll(/[\u0080-\u00FF]/gu, (byte) => `%${Buffer.from(byte, 'latin1').toString('hex').toUpperCase()}`);
   const target = URL.parse(written, hop.url.href);
-  if (target === null) throw new NetError('NET_REDIRECT', 'redirected to something that is not a URL');
-  if (!isHttp(target)) throw new NetError('NET_REDIRECT', 'redirected to a URL that is not http or https');
+  if (target === null) throw new NetError('NET_REDIRECT', 'redirected to something that is not a URL', NO_REQUEST_MADE);
+  if (!isHttp(target)) throw new NetError('NET_REDIRECT', 'redirected to a URL that is not http or https', NO_REQUEST_MADE);
   const kept = target.origin === hop.url.origin ? hop : { headers: {}, login: null, challenged: false };
   return { url: bare(target), headers: kept.headers, login: kept.login, challenged: kept.challenged, redirects: hop.redirects + 1, retries: hop.retries };
 }
@@ -278,7 +286,7 @@ export function encodedBody(headers: Answer['headers'], url: URL): NetError | nu
     .filter((coding) => coding !== '' && coding !== 'identity');
   if (codings.length === 0) return null;
   const named = codings.every((coding) => CONTENT_CODINGS.has(coding)) ? ` (${codings.join(', ')})` : '';
-  return new NetError('NET_ENCODED', `the body from ${endpointOf(url)} is encoded${named}`);
+  return new NetError('NET_ENCODED', `the body from ${endpointOf(url)} is encoded${named}`, NO_REQUEST_MADE);
 }
 
 /** The proxy one hop goes through. */
@@ -306,9 +314,9 @@ const UNNAMED_PROXY = 'the configured proxy';
  */
 export function proxyRouteOf(setting: string, schemes: readonly string[]): ProxyRoute {
   const proxy = URL.parse(setting);
-  if (proxy === null) throw new NetError('NET_PROXY', 'proxy failed: the proxy setting is not a URL');
+  if (proxy === null) throw new NetError('NET_PROXY', 'proxy failed: the proxy setting is not a URL', NO_REQUEST_MADE);
   const scheme = proxy.protocol.slice(0, -1);
-  if (!schemes.includes(scheme)) throw new NetError('NET_PROXY', "proxy failed: the proxy setting's scheme is not supported");
+  if (!schemes.includes(scheme)) throw new NetError('NET_PROXY', "proxy failed: the proxy setting's scheme is not supported", NO_REQUEST_MADE);
   const ends = !scheme.startsWith('pac+') && ['', '/'].includes(proxy.pathname) && proxy.search === '' && proxy.hash === '' && !setting.includes('#') && !setting.includes('?');
   return {
     name: ends && proxy.hostname !== '' ? endpointOf(proxy) : UNNAMED_PROXY,
@@ -319,8 +327,8 @@ export function proxyRouteOf(setting: string, schemes: readonly string[]): Proxy
 
 /** The refusal of a proxy that answered `status` for itself; what is no status came from a server that does not speak HTTP. */
 export function proxyRefused(proxy: ProxyRoute, status: number): NetError {
-  if (!(status >= 100 && status <= 999)) return new NetError('NET_PROXY', `proxy failed: ${proxy.name} did not answer with HTTP`);
-  return new NetError('NET_PROXY', `proxy failed: ${proxy.name} refused with status ${status}`);
+  if (!(status >= 100 && status <= 999)) return new NetError('NET_PROXY', `proxy failed: ${proxy.name} did not answer with HTTP`, NO_REQUEST_MADE);
+  return new NetError('NET_PROXY', `proxy failed: ${proxy.name} refused with status ${status}`, NO_REQUEST_MADE);
 }
 
 /** How far a hop had got when it failed. */
@@ -334,11 +342,11 @@ export interface Reached {
 
 /** The failure of a wait that ran out. */
 export function timedOut(waitedFor: 'connection' | 'answer' | 'body' | 'whole body', ms: number, { target, proxy }: Reached): NetError {
-  if (waitedFor === 'whole body') return new NetError('NET_TIMEOUT', `the whole body did not come within ${ms} ms from ${endpointOf(target)}`);
+  if (waitedFor === 'whole body') return new NetError('NET_TIMEOUT', `the whole body did not come within ${ms} ms from ${endpointOf(target)}`, NO_REQUEST_MADE);
   const wait = `no ${waitedFor} within ${ms} ms`;
   // A proxy that connected and then went quiet is waiting for the target.
-  if (proxy !== null && waitedFor === 'connection') return new NetError('NET_PROXY', `proxy failed: ${wait} from ${proxy.name}`);
-  return new NetError('NET_TIMEOUT', `${wait} from ${endpointOf(target)}`);
+  if (proxy !== null && waitedFor === 'connection') return new NetError('NET_PROXY', `proxy failed: ${wait} from ${proxy.name}`, NO_REQUEST_MADE);
+  return new NetError('NET_TIMEOUT', `${wait} from ${endpointOf(target)}`, NO_REQUEST_MADE);
 }
 
 /** A system error's name (`ECONNREFUSED`) or a Node one (`ERR_TLS_CERT_ALTNAME_INVALID`). */
@@ -378,10 +386,10 @@ export function connectionFailure(error: unknown, reached: Reached): NetError {
   const said = (name: string): string => (code === null ? `connection to ${name} failed` : [syscall, code, name].filter((part) => part !== null).join(' '));
   // A SOCKS agent gives its proxy's own failures no code: a lookup that failed is the target's.
   const lookedUp = reached.proxy?.looksUpTarget === true && syscall === 'getaddrinfo';
-  if (reached.proxy !== null && !lookedUp) return new NetError('NET_PROXY', `proxy failed: ${said(reached.proxy.name)}`);
-  if (code !== null && TIMED_OUT.test(code)) return new NetError('NET_TIMEOUT', said(endpointOf(reached.target)));
-  if (code !== null && isTlsCode(code, reached)) return new NetError('NET_TLS', `TLS failed (${code})`);
-  return new NetError('NET_FAILED', said(endpointOf(reached.target)));
+  if (reached.proxy !== null && !lookedUp) return new NetError('NET_PROXY', `proxy failed: ${said(reached.proxy.name)}`, NO_REQUEST_MADE);
+  if (code !== null && TIMED_OUT.test(code)) return new NetError('NET_TIMEOUT', said(endpointOf(reached.target)), NO_REQUEST_MADE);
+  if (code !== null && isTlsCode(code, reached)) return new NetError('NET_TLS', `TLS failed (${code})`, NO_REQUEST_MADE);
+  return new NetError('NET_FAILED', said(endpointOf(reached.target)), NO_REQUEST_MADE);
 }
 
 /** What Node says of a header whose name or value HTTP cannot carry. */
@@ -392,20 +400,20 @@ export function notSent(error: unknown, target: URL): NetError {
   const { code } = systemFieldsOf(error);
   const which = code !== null && BAD_HEADER.test(code) ? ': a header could not be sent' : '';
   const why = code === null ? '' : `${which} (${code})`;
-  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent${why}`);
+  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent${why}`, NO_REQUEST_MADE);
 }
 
 /** The failure of a request whose text was fixed while it still asked for something other than the page. */
 export function writtenEarly(target: URL): NetError {
-  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent: it was written before its route was known`);
+  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent: it was written before its route was known`, NO_REQUEST_MADE);
 }
 
 /** The failure of a request answered with 101: what follows on the connection is not HTTP, and no answer comes. */
 export function switchedProtocol(target: URL): NetError {
-  return new NetError('NET_FAILED', `${endpointOf(target)} switched to another protocol (status 101)`);
+  return new NetError('NET_FAILED', `${endpointOf(target)} switched to another protocol (status 101)`, NO_REQUEST_MADE);
 }
 
 /** The failure of a request the proxy library was about to send somewhere other than `target`. */
 export function misread(target: URL): NetError {
-  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent: the proxy library read another address from it`);
+  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent: the proxy library read another address from it`, NO_REQUEST_MADE);
 }

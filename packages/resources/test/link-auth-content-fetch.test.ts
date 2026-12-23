@@ -5,7 +5,7 @@
  */
 
 import { ARCHIVE_DOWNLOAD_MAX_BYTES } from '@vibe-agent-toolkit/utils/archive';
-import { fetch, NetError, type NetResponse } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, NO_REQUEST_MADE, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Provider } from '../src/link-auth/resolve.js';
@@ -136,7 +136,7 @@ describe('what fetchAuthenticated makes of an answer', () => {
   });
 
   it('is the network failure itself, its code kept, when there was no answer', async () => {
-    const failure = new NetError('NET_FAILED', 'connect ECONNREFUSED 127.0.0.1:1');
+    const failure = new NetError('NET_FAILED', 'connect ECONNREFUSED 127.0.0.1:1', NO_REQUEST_MADE);
     requested.mockRejectedValue(failure);
     await expect(fetchDocument()).rejects.toBe(failure);
   });

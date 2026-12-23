@@ -6,4 +6,4 @@
  */
 
 export { fetch, type NetReadRequest, type NetRequest, type NetResponse } from './io/net/primitives.js';
-export { NetError, type NetErrorCode } from './io/net/policy.js';
+export { NetError, type NetErrorCode, NO_REQUEST_MADE, retryAfterMs } from './io/net/policy.js';

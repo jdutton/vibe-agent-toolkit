@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetch, type NetError, type NetResponse } from '../../src/net.js';
 import { readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
-import { type Listening, LocalServers, READ, resolveNoNames, stubProxyEnv, trust, type WriteRequest } from '../helpers/net-servers.js';
+import { type Listening, LocalServers, over, READ, resolveNoNames, stubProxyEnv, trust, type WriteRequest } from '../helpers/net-servers.js';
 
 const KEY = 'made-up-key';
 /** Every byte value, over several pieces and not a whole number of them. */
@@ -128,6 +128,14 @@ describe('a write', () => {
   });
 });
 
+it.each([
+  ['a 204', 'HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\n\r\n', 204],
+  ['a length of 0', 'HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n', 200],
+])('an answer with no body is an answer, though %s calls it encoded', async (_what, said, status) => {
+  const server = await saying(said, (socket) => socket.end());
+  expect(await write(server.origin, DELETE)).toMatchObject({ status, body: new Uint8Array() });
+});
+
 describe('a write that fails says', () => {
   const nothingSent = { contentSent: null, status: null };
 
@@ -175,6 +183,12 @@ describe('a write that fails says', () => {
     expect(server.received).toHaveLength(1);
   });
 
+  it('it went, when a proxy that forwards it refused it: only the proxy knows how far', async () => {
+    const proxy = await servers.http(reading((response) => response.writeHead(407).end()));
+    stubProxyEnv({ HTTP_PROXY: proxy.origin });
+    expect(await failing(over('http', 'a.invalid/'))).toMatchObject({ code: 'NET_PROXY', contentSent: CONTENT.byteLength, status: 407 });
+  });
+
   it('it went, when no answer came', async () => {
     const server = await servers.http(reading(() => undefined));
     expect(await failing(server.origin, { ...DELETE, responseTimeoutMs: SOON_MS })).toMatchObject({ code: 'NET_TIMEOUT', contentSent: 0, status: null });
@@ -183,7 +197,7 @@ describe('a write that fails says', () => {
   it('how much was handed over, when the server stops reading', async () => {
     const server = await servers.raw((socket) => socket.pause());
     const content = new Uint8Array(50_000_000);
-    const { code, contentSent } = await failing(server.origin, { ...POST, content, responseTimeoutMs: 500 });
+    const { code, contentSent } = await failing(server.origin, { ...POST, content, responseTimeoutMs: SOON_MS });
     expect(code).toBe('NET_TIMEOUT');
     expect(contentSent).toBeGreaterThan(0);
     expect(contentSent).toBeLessThan(content.byteLength);

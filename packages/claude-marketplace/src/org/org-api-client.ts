@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { VatError } from '@vibe-agent-toolkit/utils';
+import { VatError, visibleText } from '@vibe-agent-toolkit/utils';
 import { readEnv } from '@vibe-agent-toolkit/utils/io';
-import { fetch, NetError, type NetRequest } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, type NetRequest, retryAfterMs } from '@vibe-agent-toolkit/utils/net';
 
 const ANTHROPIC_API_BASE = 'https://api.anthropic.com';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -100,17 +100,19 @@ export function buildMultipartFormData(
  */
 export function skillVersionsPath(skillId: string, version?: string): string {
   const base = `${skillPath(skillId)}/versions`;
-  return version === undefined ? base : `${base}/${idSegment(version)}`;
+  return version === undefined ? base : `${base}/${apiIdSegment(version)}`;
 }
 
 /** Path to one skill. */
-const skillPath = (skillId: string): string => `/v1/skills/${idSegment(skillId)}`;
+const skillPath = (skillId: string): string => `/v1/skills/${apiIdSegment(skillId)}`;
 
 /**
- * An id as one segment of a path. Encoding leaves an empty one, `.` and `..` as they are, and a URL
+ * An id as one segment of a path of the API: the one way any id gets into one. Encoding leaves an empty one, `.` and `..` as they are, and a URL
  * drops those: deleting version `..` of a skill would delete the skill.
+ *
+ * @throws VatError {@link ORG_API_REQUEST_REFUSED_CODE} for those three
  */
-function idSegment(id: string): string {
+export function apiIdSegment(id: string): string {
   if (id === '' || id === '.' || id === '..') throw new VatError(ORG_API_REQUEST_REFUSED_CODE, `Not an id: ${JSON.stringify(id)}. Nothing was sent.`);
   return encodeURIComponent(id);
 }
@@ -129,19 +131,19 @@ const RETRY_MAX_DELAY_MS = 60_000;
 const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 /**
- * The statuses that say the origin left the request undone, of those that could be read otherwise.
+ * The statuses outside 4xx that say the origin left the request undone: a 307 or 308 asks
+ * for it to be made elsewhere.
  *
- * A 429 (RFC 6585 §4) and a 503 (RFC 9110 §15.6.4) are the server declining to handle
- * the request, and a 307 or 308 asks for it to be made elsewhere. The rest of the 3xx
- * and 5xx are no verdict on whether the origin acted: a 303 is how a server answers a
- * request it carried out, a 500 can follow the work, and a gateway answers 502 and 504
+ * The rest of the 3xx and 5xx are no verdict on whether the origin acted: a 303 is how a
+ * server answers a request it carried out, a 500 can follow the work, a proxy can answer
+ * 503 for itself after passing the request on, and a gateway answers 502 and 504
  * on the origin's behalf. RFC 9110 §15.6.5: a 504 means the gateway "did
  * not receive a timely response from an upstream server" — the origin may have
  * performed the request and answered too late. §15.6.3: a 502 means it
  * "received an invalid response" from upstream, which the origin may have sent
  * AFTER acting.
  */
-const NOT_ACTED_STATUSES = new Set([307, 308, 503]);
+const NOT_ACTED_STATUSES = new Set([307, 308]);
 
 /** The code of a call this client will not make, such as one whose path leads off the API's host: nothing was sent. */
 export const ORG_API_REQUEST_REFUSED_CODE = 'ORG_API_REQUEST_REFUSED';
@@ -180,14 +182,16 @@ export class ApiRequestError extends VatError {
   }
 }
 
-/** How far a request got that has no answer that could be read. */
+/** What is known of a request that has no answer that could be read. */
 interface ApiTransportFacts {
-  /** Bytes of its content that were handed over to be sent; `null` when nothing of the request was, its headers included. */
+  /**
+   * Bytes of its content that the last attempt handed over to be sent; `null` when nothing of that
+   * request was, its headers included. What a call may have done is `outcome`, never this: an attempt
+   * before the last may have got further.
+   */
   readonly contentSent: number | null;
-  /** The status of the answer whose rest could not be read. */
+  /** The status of the last attempt's answer, whose rest could not be read. */
   readonly status: number | null;
-  /** Whether the connection failed. A time that ran out was waited in full already, and a limit or a refusal stays one. */
-  readonly repeatable: boolean;
   readonly outcome: ApiOutcome;
 }
 
@@ -195,20 +199,18 @@ interface ApiTransportFacts {
  * A request with no answer that could be read.
  *
  * An error's CLASS is no evidence of how far the work got, so this one carries the
- * evidence: the network module records it as it sends. A call that never got as far as
+ * evidence: the network module records it as it sends, and is the `cause`. A call that never got as far as
  * the network, for want of a key say, is not one of these.
  */
 export class ApiTransportError extends VatError implements ApiTransportFacts {
   readonly contentSent: number | null;
   readonly status: number | null;
-  readonly repeatable: boolean;
   readonly outcome: ApiOutcome;
 
   constructor(message: string, facts: ApiTransportFacts, options?: { cause?: unknown }) {
     super(API_TRANSPORT_CODE, message, options);
     this.contentSent = facts.contentSent;
     this.status = facts.status;
-    this.repeatable = facts.repeatable;
     this.outcome = facts.outcome;
   }
 }
@@ -220,11 +222,14 @@ export type ApiResponseOutcome<T> =
 /** Cap on raw body text quoted into an error, so a full HTML page misses the terminal. */
 const MAX_QUOTED_BODY_CHARS = 300;
 
+/** The server's own words as a message shows them: on one line, with nothing a terminal would act on. */
+const shown = (text: string): string => visibleText(text.replaceAll(/\s+/gu, ' '));
+
 function quoteBody(responseText: string): string {
   const trimmed = responseText.trim();
   if (trimmed === '') return '(empty body)';
-  if (trimmed.length <= MAX_QUOTED_BODY_CHARS) return trimmed;
-  return `${trimmed.slice(0, MAX_QUOTED_BODY_CHARS)}… (truncated, ${String(trimmed.length)} characters)`;
+  if (trimmed.length <= MAX_QUOTED_BODY_CHARS) return shown(trimmed);
+  return `${shown(trimmed.slice(0, MAX_QUOTED_BODY_CHARS))}… (truncated, ${String(trimmed.length)} characters)`;
 }
 
 /**
@@ -246,8 +251,14 @@ function parseJsonOrUndefined(text: string): { parsed: unknown } | undefined {
 function errorDetail(responseText: string): string {
   const body = parseJsonOrUndefined(responseText);
   const message = (body?.parsed as { error?: { message?: unknown } } | null | undefined)?.error?.message;
-  if (typeof message === 'string' && message !== '') return message;
+  if (typeof message === 'string' && message !== '') return shown(message);
   return quoteBody(responseText);
+}
+
+/** What a status outside 2xx is reported as; `detail` is dropped for a redirect, which is its own reason. */
+function statusError(statusCode: number | undefined, detail: string): string {
+  const redirected = statusCode !== undefined && statusCode >= 300 && statusCode < 400;
+  return `API error ${String(statusCode ?? 'no status')}: ${redirected ? 'a redirect, and a request that carries an API key follows none' : detail}`;
 }
 
 /**
@@ -272,11 +283,7 @@ export function interpretApiResponse<T>(
   responseText: string,
 ): ApiResponseOutcome<T> {
   if (statusCode === undefined || statusCode < 200 || statusCode >= 300) {
-    const label = statusCode === undefined ? 'no status' : String(statusCode);
-    if (statusCode !== undefined && statusCode >= 300 && statusCode < 400) {
-      return { ok: false, message: `API error ${label}: a redirect, and a request that carries an API key follows none` };
-    }
-    return { ok: false, message: `API error ${label}: ${errorDetail(responseText)}` };
+    return { ok: false, message: statusError(statusCode, errorDetail(responseText)) };
   }
   if (responseText.trim() === '') {
     return { ok: true, value: undefined as T };
@@ -289,15 +296,6 @@ export function interpretApiResponse<T>(
     };
   }
   return { ok: true, value: body.parsed as T };
-}
-
-/** Read a `Retry-After` value as a delay in ms: delta-seconds or an HTTP-date. */
-export function parseRetryAfterMs(header: string | undefined, nowMs: number): number | undefined {
-  const trimmed = header?.trim();
-  if (trimmed === undefined || trimmed === '') return undefined;
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  const at = Date.parse(trimmed);
-  return Number.isNaN(at) ? undefined : Math.max(0, at - nowMs);
 }
 
 /**
@@ -317,7 +315,8 @@ export function isRetryableFailure(method: string, statusCode: number | undefine
 }
 
 /**
- * Whether a failure that never earned a status should be tried again.
+ * Whether a failure that never earned a status should be tried again: only one of the connection.
+ * A time that ran out was waited in full already, and a limit or a refusal stays one.
  *
  * A transport failure says nothing about whether the origin acted, so the METHOD
  * has to: replaying a DELETE that may or may not have landed reaches the same end
@@ -326,18 +325,32 @@ export function isRetryableFailure(method: string, statusCode: number | undefine
  * removes every version in a loop, and a dropped connection part-way through
  * aborted it exactly as a 429 did, leaving the skill half-deleted.
  */
-export function isRetryableTransportFailure(method: string, attempt: number): boolean {
+function isRetryableTransportFailure(method: string, error: ApiTransportError, attempt: number): boolean {
+  if (!(error.cause instanceof NetError && error.cause.code === 'NET_FAILED')) return false;
   if (attempt + 1 >= MAX_RETRY_ATTEMPTS) return false;
   return IDEMPOTENT_METHODS.has(method.toUpperCase());
 }
 
-/**
- * Whether a failed attempt may have been carried out before its answer was lost,
- * which decides what a later 404 means. A request that was never sent was not.
- */
+/** Whether a failed call, or one attempt of it, may have been carried out all the same: what a caller must say of a write. */
 export function attemptMayHaveActed(error: unknown): boolean {
   if (!(error instanceof ApiTransportError || error instanceof ApiRequestError)) return false;
   return error.outcome === 'unknown' || error.outcome === 'accepted';
+}
+
+/**
+ * Whether a later 404 means that this attempt deleted the thing. Narrower than
+ * {@link attemptMayHaveActed}: a 503 is the server declining the request (RFC 9110, section 15.6.4), or
+ * a proxy saying so for itself. It may have acted, which a caller is told, but that is no
+ * ground to call a resource deleted which may never have been there.
+ */
+const attemptMayHaveDeleted = (error: unknown): boolean => attemptMayHaveActed(error) && !(error instanceof ApiRequestError && error.statusCode === 503);
+
+/** What the attempts of a call so far may have done. Once true, either stays true: a later rate limit takes nothing back. */
+interface PriorAttempts {
+  /** {@link attemptMayHaveActed} */
+  readonly mayHaveActed: boolean;
+  /** {@link attemptMayHaveDeleted} */
+  readonly mayHaveDeleted: boolean;
 }
 
 /**
@@ -358,7 +371,7 @@ export function attemptMayHaveActed(error: unknown): boolean {
  * that another actor removed — and it resolved as "deleted".
  * `deleteSkillVersion('skill', 'typo')` under rate limiting resolved, and
  * `delete --all` recorded the version as deleted. Only a replay owed to a LOST
- * RESPONSE ({@link attemptMayHaveActed} — a transport loss, or a gateway 502/504
+ * RESPONSE ({@link attemptMayHaveDeleted} — a transport loss, or a gateway 502/504
  * standing in for one) can be reading its own effect; a 404 after nothing but
  * did-not-act failures (429, 503) is a genuine 404 and stays an error.
  *
@@ -369,15 +382,15 @@ export function attemptMayHaveActed(error: unknown): boolean {
 function isReplayedDeleteOfAbsentResource(
   method: string,
   statusCode: number | undefined,
-  priorAttemptMayHaveActed: boolean,
+  prior: PriorAttempts,
 ): boolean {
-  return method.toUpperCase() === 'DELETE' && priorAttemptMayHaveActed && statusCode === 404;
+  return method.toUpperCase() === 'DELETE' && prior.mayHaveDeleted && statusCode === 404;
 }
 
 /** Delay before the next attempt: the server's `Retry-After` if it sent one, else backoff. */
-export function nextRetryDelayMs(attempt: number, retryAfterMs?: number): number {
-  const requested = retryAfterMs ?? RETRY_BASE_DELAY_MS * 2 ** attempt;
-  return Math.min(Math.max(0, requested), RETRY_MAX_DELAY_MS);
+export function nextRetryDelayMs(attempt: number, askedMs: number | null = null): number {
+  const requested = askedMs ?? RETRY_BASE_DELAY_MS * 2 ** attempt;
+  return Math.min(requested, RETRY_MAX_DELAY_MS);
 }
 
 /**
@@ -388,7 +401,7 @@ function notRetriedNote(method: string, statusCode: number | undefined, attempts
   if (statusCode === undefined || !RETRYABLE_STATUSES.has(statusCode)) return '';
   if (!IDEMPOTENT_METHODS.has(method.toUpperCase())) {
     const note = `\nNot retried: ${method} is not idempotent, so replaying it could create a duplicate.`;
-    // Only where the server turned it down: after a 502 or 504, running it again could create one too.
+    // Only where the server turned it down: after a 502, 503 or 504, running it again could create one too.
     return outcomeOfStatus(statusCode) === 'refused' ? `${note} Wait for the limit to clear and re-run the command.` : note;
   }
   return `\nGave up after ${String(attempts)} attempt(s).`;
@@ -410,12 +423,12 @@ function outcomeNote(method: string, outcome: ApiOutcome, status: number | null 
 }
 
 /** The error a call ends with: the last attempt's, saying what is known of all of them. */
-function finalError(method: string, attempts: number, error: ApiRequestError | ApiTransportError, priorAttemptMayHaveActed: boolean): VatError {
-  const outcome = priorAttemptMayHaveActed && error.outcome !== 'accepted' ? 'unknown' : error.outcome;
+function finalError(method: string, attempts: number, error: ApiRequestError | ApiTransportError, prior: PriorAttempts): VatError {
+  const outcome = prior.mayHaveActed && error.outcome !== 'accepted' ? 'unknown' : error.outcome;
   // The rebuild keeps the original as its cause, for the stack that says where the exchange failed.
   if (error instanceof ApiTransportError) {
-    const { contentSent, status, repeatable } = error;
-    return new ApiTransportError(error.message + outcomeNote(method, outcome, status), { contentSent, status, repeatable, outcome }, { cause: error });
+    const { contentSent, status } = error;
+    return new ApiTransportError(error.message + outcomeNote(method, outcome, status), { contentSent, status, outcome }, { cause: error });
   }
   return new ApiRequestError(
     error.message + notRetriedNote(method, error.statusCode, attempts) + outcomeNote(method, outcome, error.statusCode),
@@ -470,7 +483,7 @@ export type RetryDecision =
  * effect of its own earlier attempt. See {@link isReplayedDeleteOfAbsentResource}
  * — checked before the retry question, because 404 is not a retryable status
  * and would otherwise fall straight through to the rethrow. The loop carries
- * `priorAttemptMayHaveActed` across attempts ({@link attemptMayHaveActed}); it
+ * `prior` across attempts ({@link PriorAttempts}); it
  * is a REQUIRED argument with no default, because the default would be the
  * old attempt-number reading.
  */
@@ -478,31 +491,51 @@ export function decideRetry(
   method: string,
   attempt: number,
   error: unknown,
-  priorAttemptMayHaveActed: boolean,
+  prior: PriorAttempts,
 ): RetryDecision {
   if (error instanceof ApiTransportError) {
-    if (error.repeatable && isRetryableTransportFailure(method, attempt)) return { delayMs: nextRetryDelayMs(attempt) };
-    return { rethrow: finalError(method, attempt + 1, error, priorAttemptMayHaveActed) };
+    if (isRetryableTransportFailure(method, error, attempt)) return { delayMs: nextRetryDelayMs(attempt) };
+    return { rethrow: finalError(method, attempt + 1, error, prior) };
   }
   if (!(error instanceof ApiRequestError)) return { rethrow: error };
-  if (isReplayedDeleteOfAbsentResource(method, error.statusCode, priorAttemptMayHaveActed)) {
+  if (isReplayedDeleteOfAbsentResource(method, error.statusCode, prior)) {
     return { alreadyGone: true };
   }
   if (isRetryableFailure(method, error.statusCode, attempt)) {
-    return { delayMs: nextRetryDelayMs(attempt, parseRetryAfterMs(error.retryAfterHeader, Date.now())) };
+    return { delayMs: nextRetryDelayMs(attempt, retryAfterMs(error.retryAfterHeader, Date.now())) };
   }
-  return { rethrow: finalError(method, attempt + 1, error, priorAttemptMayHaveActed) };
+  return { rethrow: finalError(method, attempt + 1, error, prior) };
 }
 
 /** What a request that got no readable answer comes to: a refusal by its status, when it had one, or a transport failure. */
 function failureOf(asked: string, error: NetError): ApiRequestError | ApiTransportError {
   const { contentSent, status } = error;
   if (status !== null && (status < 200 || status >= 300)) {
-    const refused = interpretApiResponse(status, error.message);
-    return new ApiRequestError(refused.ok ? error.message : refused.message, status, undefined, outcomeOfStatus(status), { cause: error });
+    return new ApiRequestError(statusError(status, error.message), status, undefined, outcomeOfStatus(status), { cause: error });
   }
   const outcome = contentSent === null ? 'not-sent' : outcomeOfStatus(status ?? undefined);
-  return new ApiTransportError(`${asked}: ${error.message}`, { contentSent, status, repeatable: error.code === 'NET_FAILED', outcome }, { cause: error });
+  return new ApiTransportError(`${asked}: ${error.message}`, { contentSent, status, outcome }, { cause: error });
+}
+
+/** The characters an API key is made of: those of a bearer token (RFC 6750, section 2.1). None is written another way in JSON. */
+const KEY_CHARACTERS = /^[\w.~+/=-]+$/u;
+
+/**
+ * `key`, when it can be one. Refused here, as Node refuses a header it cannot send with an error like
+ * a lost connection's, which would be tried again.
+ *
+ * @param variable - Where it comes from; the key itself is never quoted
+ */
+function usableKey(key: string, variable: string): string {
+  if (KEY_CHARACTERS.test(key)) return key;
+  throw new VatError(ORG_API_REQUEST_REFUSED_CODE, `${variable} looks malformed: it holds a character no API key has, such as a line break or a quote. Nothing was sent.`);
+}
+
+/** `text` without `key`, which a server or a proxy can send back, and an answer is quoted in errors and printed. JSON is written anew first: it can spell a character as an escape. */
+function withoutKey(text: string, key: string | undefined): string {
+  if (key === undefined) return text;
+  const json = parseJsonOrUndefined(text);
+  return (json === undefined ? text : JSON.stringify(json.parsed)).replaceAll(key, '(the API key)');
 }
 
 /** What a request's body says; one that was compressed against what was asked for is not read. */
@@ -530,8 +563,9 @@ export class OrgApiClient {
    * Each key is therefore required at the point it is actually sent.
    */
   constructor(opts: OrgApiClientOptions) {
-    this.adminApiKey = opts.adminApiKey;
-    this.apiKey = opts.apiKey;
+    // A header is sent without the spaces around it: with them, the key would not be known again in an answer.
+    this.adminApiKey = opts.adminApiKey?.trim();
+    this.apiKey = opts.apiKey?.trim();
   }
 
   buildUrl(path: string): string {
@@ -547,7 +581,7 @@ export class OrgApiClient {
       );
     }
     return {
-      'x-api-key': this.adminApiKey,
+      'x-api-key': usableKey(this.adminApiKey, 'ANTHROPIC_ADMIN_API_KEY'),
       'anthropic-version': ANTHROPIC_VERSION,
       'content-type': 'application/json',
     };
@@ -562,7 +596,7 @@ export class OrgApiClient {
       );
     }
     return {
-      'x-api-key': this.apiKey,
+      'x-api-key': usableKey(this.apiKey, 'ANTHROPIC_API_KEY'),
       'anthropic-version': ANTHROPIC_VERSION,
       'anthropic-beta': SKILLS_BETA_HEADER,
       'content-type': 'application/json',
@@ -662,25 +696,25 @@ export class OrgApiClient {
     headers: Record<string, string>,
     body?: Buffer,
   ): Promise<T> {
-    // Each attempt depends on the one before it, so attempts recurse. The flag
-    // is whether any attempt so far may have reached the origin and acted. Once
-    // true it stays true: the fact does not expire on a later rate limit.
-    const attemptFrom = async (attempt: number, priorAttemptMayHaveActed: boolean): Promise<T> => {
+    // Each attempt depends on the one before it, so attempts recurse.
+    const attemptFrom = async (attempt: number, prior: PriorAttempts): Promise<T> => {
       try {
         return await this.request<T>(method, url, headers, body);
       } catch (error) {
-        const decision = decideRetry(method, attempt, error, priorAttemptMayHaveActed);
+        const decision = decideRetry(method, attempt, error, prior);
         if ('rethrow' in decision) throw decision.rethrow;
         // The resource is gone because the attempt whose response was lost
         // removed it. Same body a 204 resolves — the API sends none either way,
         // and the caller's report is built from the request, not from an echo.
         if ('alreadyGone' in decision) return undefined as T;
-        const mayHaveActed = priorAttemptMayHaveActed || attemptMayHaveActed(error);
         await sleep(decision.delayMs);
-        return attemptFrom(attempt + 1, mayHaveActed);
+        return attemptFrom(attempt + 1, {
+          mayHaveActed: prior.mayHaveActed || attemptMayHaveActed(error),
+          mayHaveDeleted: prior.mayHaveDeleted || attemptMayHaveDeleted(error),
+        });
       }
     };
-    return attemptFrom(0, false);
+    return attemptFrom(0, { mayHaveActed: false, mayHaveDeleted: false });
   }
 
   /** One attempt, resolving the parsed body or rejecting with the error that says what happened. */
@@ -695,11 +729,10 @@ export class OrgApiClient {
     const answer = await fetch('serviceApi', url, request).catch((error: unknown) => {
       throw error instanceof NetError ? failureOf(`${method} ${target.origin}${target.pathname}`, error) : error;
     });
-    // A server or a proxy can send back what it was sent, and an answer is quoted in errors and printed.
-    const withoutKey = (text: string): string => (headers['x-api-key'] === undefined ? text : text.replaceAll(headers['x-api-key'], '(the API key)'));
-    const outcome = interpretApiResponse<T>(answer.status, withoutKey(textOf(answer.body)));
+    const key = headers['x-api-key'];
+    const outcome = interpretApiResponse<T>(answer.status, withoutKey(textOf(answer.body), key));
     if (outcome.ok) return outcome.value;
-    throw new ApiRequestError(outcome.message, answer.status, withoutKey(answer.headers['retry-after'] ?? '') || undefined, outcomeOfStatus(answer.status));
+    throw new ApiRequestError(outcome.message, answer.status, withoutKey(answer.headers['retry-after'] ?? '', key) || undefined, outcomeOfStatus(answer.status));
   }
 }
 

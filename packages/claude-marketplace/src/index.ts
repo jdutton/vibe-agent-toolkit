@@ -123,6 +123,10 @@ export {
   // the only fact a caller may build a claim about the request on.
   API_TRANSPORT_CODE,
   ApiTransportError,
+  // Whether a failed write may have been carried out: the one rule, for every caller that reports one.
+  attemptMayHaveActed,
+  // The one way an id gets into a path of the API, for the paths a caller spells itself.
+  apiIdSegment,
   buildMultipartFormData,
   createOrgApiClientFromEnv,
   OrgApiClient,

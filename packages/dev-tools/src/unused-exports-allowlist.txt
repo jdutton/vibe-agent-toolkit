@@ -52,7 +52,6 @@ packages/agent-skills/src/validators/rule-engine/index.ts RulePhase dead
 packages/agent-skills/src/validators/rule-engine/index.ts RuleScope dead
 packages/agent-skills/src/validators/rule-engine/index.ts RuleSubject dead
 packages/claude-marketplace/src/org/org-api-client.ts ApiResponseOutcome dead
-packages/claude-marketplace/src/org/org-api-client.ts isRetryableTransportFailure dead
 packages/claude-marketplace/src/org/org-api-client.ts RetryDecision dead
 packages/claude-marketplace/src/runtime-profiles.ts CapabilityYesNo dead
 packages/claude-marketplace/src/runtime-profiles.ts NetworkLevel dead

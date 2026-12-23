@@ -47,8 +47,10 @@ import {
   NetError,
   type NextHop,
   nextHop,
+  NO_REQUEST_MADE,
   notSent,
   onlyHop,
+  type Progress,
   type ProxyRoute,
   proxyRefused,
   proxyRouteOf,
@@ -128,9 +130,9 @@ export interface NetResponse extends Answer {
 }
 
 /** One request's end: what to ask next, or the answer. */
-type Exchanged = { readonly next: NextHop; readonly forwarded: boolean } | { readonly next: null; readonly response: NetResponse };
+type Exchanged = { readonly next: NextHop; readonly status: number; readonly forwarded: boolean } | { readonly next: null; readonly response: NetResponse };
 
-const aborted = (): NetError => new NetError('NET_ABORTED', 'the request was aborted');
+const aborted = (progress: Progress): NetError => new NetError('NET_ABORTED', 'the request was aborted', progress);
 
 const isSuccess = (status: number): boolean => status >= 200 && status < 300;
 
@@ -188,7 +190,7 @@ class Exchange {
 
   async run(library: typeof ProxyLibrary): Promise<Exchanged> {
     const { signal } = this.#request;
-    const cancel = (): void => this.#ended.reject(aborted());
+    const cancel = (): void => this.#ended.reject(aborted(NO_REQUEST_MADE));
     signal?.addEventListener('abort', cancel, { once: true });
     const agent = this.#agent(library);
     let sent: ClientRequest | undefined;
@@ -346,7 +348,7 @@ class Exchange {
     });
     sent.on('proxy', ({ proxy, socket, error }: { readonly proxy: string; readonly socket?: Socket; readonly error?: unknown }) => {
       // Thrown into the library's walk through a PAC file's answers, which would otherwise go on to the next.
-      if (error !== undefined && this.#connections.signal.aborted) throw aborted();
+      if (error !== undefined && this.#connections.signal.aborted) throw aborted(NO_REQUEST_MADE);
       // Without a connection, it is one of a PAC file's answers that failed, and the next is tried.
       this.#direct = socket === undefined && proxy === 'DIRECT' ? { error } : null;
       if (socket === undefined) return;
@@ -392,7 +394,7 @@ class Exchange {
     if (this.#proxy !== null && this.#forwarding && answer.status === 407) throw proxyRefused(this.#proxy, answer.status);
     const next = isWrite(this.#request) ? null : nextHop(this.#hop, answer, this.#request, Date.now());
     if (next !== null) {
-      this.#ended.resolve({ next, forwarded: this.#forwarding });
+      this.#ended.resolve({ next, status: answer.status, forwarded: this.#forwarding });
       return;
     }
     const end = (body: Uint8Array | null): void => this.#ended.resolve({ next, response: { ...answer, forwarded: this.#forwarding, body } });
@@ -405,7 +407,9 @@ class Exchange {
   #boundsFor(answer: Answer): BodyBounds | null {
     const { body, method } = this.#request;
     if (body === 'discard') return null;
-    const encoded = method === 'HEAD' ? null : encodedBody(answer.headers, this.#hop.url);
+    // Nothing is encoded in a body that is not there.
+    const bodyless = method === 'HEAD' || answer.status === 204 || answer.headers['content-length'] === '0';
+    const encoded = bodyless ? null : encodedBody(answer.headers, this.#hop.url);
     if (encoded === null) return body;
     // A failure's status matters more than its text, so it is not lost to the refusal.
     if (isSuccess(answer.status)) throw encoded;
@@ -413,7 +417,7 @@ class Exchange {
   }
 
   #read(message: IncomingMessage, { maxBytes, idleMs, totalMs }: BodyBounds, end: (body: Uint8Array) => void): void {
-    const tooLarge = (): NetError => new NetError('NET_TOO_LARGE', `the body from ${endpointOf(this.#hop.url)} is larger than ${maxBytes} bytes`);
+    const tooLarge = (): NetError => new NetError('NET_TOO_LARGE', `the body from ${endpointOf(this.#hop.url)} is larger than ${maxBytes} bytes`, NO_REQUEST_MADE);
     // An answer to HEAD declares the length of the body it leaves out.
     if (this.#request.method !== 'HEAD' && Number(message.headers['content-length']) > maxBytes) throw tooLarge();
     const chunks: Uint8Array[] = [];
@@ -435,13 +439,13 @@ class Exchange {
   }
 }
 
-/** Wait `ms`, or until `signal` aborts. */
-async function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+/** Wait `ms`, or until `signal` aborts: then the request before the wait is the last one, and `progress` is how far it got. */
+async function pause(ms: number, signal: AbortSignal | undefined, progress: Progress): Promise<void> {
   // A signal that has already aborted raises no event.
-  if (signal?.aborted === true) throw aborted();
+  if (signal?.aborted === true) throw aborted(progress);
   if (ms === 0) return;
   const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const cancel = (): void => reject(aborted());
+  const cancel = (): void => reject(aborted(progress));
   const timer = setTimeout(resolve, ms);
   signal?.addEventListener('abort', cancel, { once: true });
   try {
@@ -452,18 +456,24 @@ async function pause(ms: number, signal: AbortSignal | undefined): Promise<void>
   }
 }
 
-/**
- * Make `hop`, then what its answer asks for. Each hop uses up a redirect, a retry or the one login, so it ends.
- *
- * @param forwarded - Whether a proxy answered a hop before this one in its target's place
- */
-async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library: typeof ProxyLibrary, forwarded: boolean): Promise<NetResponse> {
-  if (request.signal?.aborted === true) throw aborted();
+/** What the hops before one leave behind. */
+interface Before {
+  /** Whether a proxy answered one of them in its target's place. */
+  readonly forwarded: boolean;
+  /** How far the last of them got: what an abort before the next one says. */
+  readonly progress: Progress;
+}
+
+/** Make `hop`, then what its answer asks for. Each hop uses up a redirect, a retry or the one login, so it ends. */
+async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library: typeof ProxyLibrary, before: Before): Promise<NetResponse> {
+  if (request.signal?.aborted === true) throw aborted(before.progress);
   const exchanged = await performAtNetwork('fetch', purpose, hostClassOf(hop.url), async () => await new Exchange(hop, request).run(library));
-  if (exchanged.next === null) return { ...exchanged.response, forwarded: forwarded || exchanged.response.forwarded };
+  if (exchanged.next === null) return { ...exchanged.response, forwarded: before.forwarded || exchanged.response.forwarded };
   if (exchanged.next.redirected) countIo('io.net.redirects', 1);
-  await pause(exchanged.next.waitMs, request.signal);
-  return await follow(purpose, exchanged.next.hop, request, library, forwarded || exchanged.forwarded);
+  // Only a read is asked again, and it has no content.
+  const progress = { contentSent: 0, status: exchanged.status };
+  await pause(exchanged.next.waitMs, request.signal, progress);
+  return await follow(purpose, exchanged.next.hop, request, library, { forwarded: before.forwarded || exchanged.forwarded, progress });
 }
 
 /**
@@ -482,5 +492,5 @@ async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library
  */
 export async function fetch(purpose: IoPurpose, url: string, request: NetRequest): Promise<NetResponse> {
   const hop = (isWrite(request) ? onlyHop : firstHop)(url, request.headers ?? {});
-  return await follow(purpose, hop, request, await import('proxy-agent'), false);
+  return await follow(purpose, hop, request, await import('proxy-agent'), { forwarded: false, progress: NO_REQUEST_MADE });
 }

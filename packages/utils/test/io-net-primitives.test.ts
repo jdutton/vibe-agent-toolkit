@@ -169,8 +169,8 @@ const writeOf = (bytes: number): NetRequest => {
 };
 
 /** A write of `bytes`, whose first piece was handed over. */
-async function writing(bytes: number): Promise<{ readonly answer: Promise<NetResponse>; readonly made: FakeRequest }> {
-  const answer = fetch('serviceApi', URL_ASKED, writeOf(bytes));
+async function writing(bytes: number, signal?: AbortSignal): Promise<{ readonly answer: Promise<NetResponse>; readonly made: FakeRequest }> {
+  const answer = fetch('serviceApi', URL_ASKED, { ...writeOf(bytes), ...(signal === undefined ? {} : { signal }) });
   answer.catch(() => undefined);
   const made = await request();
   made.connect();
@@ -228,6 +228,13 @@ describe('content', () => {
     expect((await refused.answer).status).toBe(413);
   });
 
+  it('that is aborted ends it, and the piece on its way counts as sent', async () => {
+    const stop = new AbortController();
+    const { answer } = await writing(3 * PIECE, stop.signal);
+    stop.abort();
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: PIECE, status: null });
+  });
+
   it('is not handed over after a piece that failed', async () => {
     const { answer, made } = await writing(3 * PIECE);
     accept(made, new Error('secret'));
@@ -264,7 +271,7 @@ describe('between requests', () => {
     await (await request()).answer(429);
     await vi.advanceTimersByTimeAsync(1);
     stop.abort();
-    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: 0, status: 429 });
   });
 
   it('an abort made before the wait begins ends it at once', async () => {
@@ -275,7 +282,20 @@ describe('between requests', () => {
     first.destroy.mockImplementation(() => stop.abort());
     await first.answer(429);
     expect(vi.getTimerCount()).toBe(0);
-    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: 0, status: 429 });
+  });
+
+  it('an abort made as a redirect is followed says what was answered', async () => {
+    const stop = new AbortController();
+    const answer = start({ signal: stop.signal });
+    const first = await request();
+    first.destroy.mockImplementation(() => stop.abort());
+    await first.answer(302, { location: '/next' });
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: 0, status: 302 });
+  });
+
+  it('an abort made before anything was asked says that nothing was', async () => {
+    await expect(start({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: null, status: null });
   });
 
   it('the signal is listened to by what is going on, and by nothing once it is over', async () => {

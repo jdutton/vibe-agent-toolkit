@@ -8,7 +8,7 @@ import { inspect } from 'node:util';
 import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, NO_REQUEST_MADE } from '@vibe-agent-toolkit/utils/net';
 import { type ArchiveFixtureEntry, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -265,7 +265,7 @@ describe('a url source that cannot be resolved is a coded refusal', () => {
   });
 
   it('a fetch that times out', async () => {
-    vi.mocked(fetch).mockRejectedValueOnce(new NetError('NET_TIMEOUT', 'no answer within 15000 ms from skills.invalid:443'));
+    vi.mocked(fetch).mockRejectedValueOnce(new NetError('NET_TIMEOUT', 'no answer within 15000 ms from skills.invalid:443', NO_REQUEST_MADE));
     const error = await rejectionOf(() => resolveUrlSource('https://skills.invalid/skill.zip', zipSha, ctx));
     expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/Timed out fetching/) });
   });

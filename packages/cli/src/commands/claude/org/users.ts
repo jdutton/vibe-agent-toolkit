@@ -1,6 +1,7 @@
 /**
  * `vat claude org users` — manage organization users via Admin API.
  */
+import { apiIdSegment } from '@vibe-agent-toolkit/claude-marketplace';
 import { Command } from 'commander';
 
 import { endWithRefusal, NOTHING_FINISHED } from '../../../utils/document-writer.js';
@@ -64,7 +65,7 @@ Example:
       await executeOrgCommand('claude org users get', options.debug, ({ client }) => {
         // The id is opaque and comes straight from argv. Encoded, not spliced: one
         // carrying a `/` would otherwise address a different resource entirely.
-        return client.get<OrgUser>(`/v1/organizations/users/${encodeURIComponent(userId)}`);
+        return client.get<OrgUser>(`/v1/organizations/users/${apiIdSegment(userId)}`);
       });
     })
     .addHelpText('after', `

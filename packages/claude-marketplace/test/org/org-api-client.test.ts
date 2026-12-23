@@ -8,6 +8,7 @@ import {
   ApiRequestError,
   ApiTransportError,
   OrgApiClient,
+  apiIdSegment,
   attemptMayHaveActed,
   buildMultipartFormData,
   createOrgApiClientFromEnv,
@@ -15,7 +16,6 @@ import {
   interpretApiResponse,
   isRetryableFailure,
   nextRetryDelayMs,
-  parseRetryAfterMs,
   skillVersionsPath,
 } from '../../src/org/org-api-client.js';
 
@@ -36,6 +36,8 @@ const API_KEY = 'sk-ant-api-test';
 const ENV_ADMIN_KEY = 'sk-ant-admin-env-test';
 const ENV_API_KEY = 'sk-ant-api-env-test';
 const SKILLS_PATH = '/v1/skills';
+/** The key as JSON may spell it. */
+const ESCAPED_KEY = API_KEY.replaceAll('-', String.raw`\u002d`);
 /** The body a rate-limited exchange answers with; scripted by several tests. */
 const RATE_LIMITED_BODY = '{"error":{"message":"rate"}}';
 /** The message an absent resource's 404 carries in these fixtures. */
@@ -458,6 +460,14 @@ describe('a request', () => {
     expect(calls.map(({ request }) => 'maxRedirects' in request && request.maxRedirects)).toEqual([0, 0]);
   });
 
+  it('is bounded: half a minute to connect, two for each wait, and 16 MiB in five minutes for the answer', async () => {
+    const { calls, client } = clientWith([{ statusCode: 200, body: '{}' }, { statusCode: 200, body: '{}' }]);
+    await client.getSkills(SKILLS_PATH);
+    await client.uploadSkill(NOTHING);
+    const bounds = { connectTimeoutMs: 30_000, responseTimeoutMs: 120_000, body: { maxBytes: 16_777_216, idleMs: 120_000, totalMs: 300_000 } };
+    expect(calls.map(({ request }) => request)).toEqual([expect.objectContaining(bounds), expect.objectContaining(bounds)]);
+  });
+
   it.each(['@elsewhere.invalid/v1', '.elsewhere.invalid/v1', ':8443/v1', ':pw@elsewhere.invalid/'])('whose path is %j is not made, so its key goes nowhere', async (path) => {
     const { calls, client } = clientWith([]);
     const failure = await failureOf(client.get(path));
@@ -471,6 +481,7 @@ describe('a request', () => {
     for (const ask of [() => client.deleteSkill(id), () => client.deleteSkillVersion('skill_1', id), () => client.uploadSkillVersion(id, NOTHING)]) {
       expect(await failureOf(ask())).toMatchObject({ code: 'ORG_API_REQUEST_REFUSED' });
     }
+    expect(() => apiIdSegment(id)).toThrow('Not an id');
     expect(calls).toEqual([]);
   });
 
@@ -488,37 +499,48 @@ describe('the key', () => {
     ['an error page', { statusCode: 502, body: `<pre>x-api-key: ${API_KEY}</pre>` }],
     ['a page that is not JSON', { statusCode: 200, body: `x-api-key: ${API_KEY}` }],
     ['a header', { statusCode: 429, headers: { 'retry-after': API_KEY } }],
+    ['one answer twice', { statusCode: 400, body: `${API_KEY} and ${API_KEY}` }],
+    ['an escaped error message', { statusCode: 400, body: `{"error":{"message":"bad key ${ESCAPED_KEY}"}}` }],
+    ['an escaped part of an error', { statusCode: 400, body: `{"detail":"${ESCAPED_KEY}"}` }],
   ])('sent back in %s is not in the error', async (_where, exchange) => {
     const { client } = clientWith([exchange]);
-    expect(inspect(await failureOf(client.uploadSkill(NOTHING)), { depth: Infinity, showHidden: true })).not.toContain(API_KEY);
+    const said = inspect(await failureOf(client.uploadSkill(NOTHING)), { depth: Infinity, showHidden: true });
+    expect(said).not.toContain(API_KEY);
+    expect(said).not.toContain('u002d');
   });
 
-  it('sent back in a success is not in the result', async () => {
-    const { client } = clientWith([{ statusCode: 200, body: `{"id":"x","echo":"${API_KEY}"}` }]);
+  it.each([`\t${API_KEY}`, `${API_KEY} `, `${API_KEY}\n`])('set as %j is sent, and hidden, without what surrounds it', async (apiKey) => {
+    const { calls } = clientWith([{ statusCode: 400, body: `bad key ${API_KEY}` }, { statusCode: 400, body: `bad key ${ADMIN_KEY}` }]);
+    const client = new OrgApiClient({ apiKey, adminApiKey: apiKey.replace(API_KEY, ADMIN_KEY) });
+    expect((await failureOf(client.uploadSkill(NOTHING))).message).toBe('API error 400: bad key (the API key)');
+    expect((await failureOf(client.get('/v1/organizations/me'))).message).toBe('API error 400: bad key (the API key)');
+    expect(calls.map(({ request }) => request.headers?.['x-api-key'])).toEqual([API_KEY, ADMIN_KEY]);
+  });
+
+  it('of nothing but spaces is a key that is not set', async () => {
+    const client = new OrgApiClient({ apiKey: ' ', adminApiKey: '\t' });
+    expect(await failureOf(client.deleteSkill('skill_1'))).toMatchObject({ code: 'ORG_API_KEY_MISSING' });
+    expect(await failureOf(client.get('/v1/organizations/me'))).toMatchObject({ code: 'ORG_API_KEY_MISSING' });
+  });
+
+  it.each(['MARK\nkey', 'MARK key', 'MARK\u2019key', 'MARK"key'])('that is malformed (%j) is never sent, and the refusal names its variable and not it', async (key) => {
+    const { calls } = clientWith([]);
+    const client = new OrgApiClient({ apiKey: key, adminApiKey: key });
+    const failures = [await failureOf(client.deleteSkill('skill_1')), await failureOf(client.get('/v1/organizations/me'))];
+    expect(failures.map(({ message }) => message)).toEqual(
+      ['ANTHROPIC_API_KEY', 'ANTHROPIC_ADMIN_API_KEY'].map((name) => `${name} looks malformed: it holds a character no API key has, such as a line break or a quote. Nothing was sent.`),
+    );
+    for (const failure of failures) expect(failure).toMatchObject({ code: 'ORG_API_REQUEST_REFUSED' });
+    expect([calls, seam.slept]).toEqual([[], []]);
+  });
+
+  it.each([API_KEY, ESCAPED_KEY])('sent back in a success as %s is not in the result', async (echo) => {
+    const { client } = clientWith([{ statusCode: 200, body: `{"id":"x","echo":"${echo}"}` }]);
     expect(await client.getSkills(SKILLS_PATH)).toEqual({ id: 'x', echo: '(the API key)' });
   });
 });
 
 // ── D3: retry policy ───────────────────────────────────────────────────
-
-describe('parseRetryAfterMs', () => {
-  const NOW = Date.parse('2026-09-06T12:00:00Z');
-
-  it('reads delta-seconds', () => {
-    expect(parseRetryAfterMs('3', NOW)).toBe(3000);
-  });
-  it('reads an HTTP-date as a delay from now', () => {
-    expect(parseRetryAfterMs('Sun, 06 Sep 2026 12:00:05 GMT', NOW)).toBe(5000);
-  });
-  it('never returns a negative delay for a date already past', () => {
-    expect(parseRetryAfterMs('Sun, 06 Sep 2026 11:59:00 GMT', NOW)).toBe(0);
-  });
-  it('returns undefined for a missing or unparseable value', () => {
-    expect(parseRetryAfterMs(undefined, NOW)).toBeUndefined();
-    expect(parseRetryAfterMs('soon', NOW)).toBeUndefined();
-    expect(parseRetryAfterMs('   ', NOW)).toBeUndefined();
-  });
-});
 
 describe('isRetryableFailure', () => {
   it('retries a rate-limited DELETE, which is idempotent', () => {
@@ -555,6 +577,18 @@ describe('nextRetryDelayMs', () => {
 });
 
 describe('retry, end to end through the transport', () => {
+  it.each([
+    ['7', 7000],
+    ['0', 250],
+    ['-5', 500],
+    ['3600', 60_000],
+    ['soon', 500],
+  ])('waits what a Retry-After of %s asks for, within bounds', async (retryAfter, ms) => {
+    const { client } = clientWith([{ statusCode: 429, headers: { 'retry-after': retryAfter } }, { statusCode: 204 }]);
+    await client.deleteSkill('skill_1');
+    expect(seam.slept).toEqual([ms]);
+  });
+
   it('retries a rate-limited DELETE so `delete --all` does not stop half-deleted', async () => {
     const { calls, client } = clientWith([
       { statusCode: 429, headers: { 'retry-after': '0' }, body: RATE_LIMITED_BODY },
@@ -594,6 +628,7 @@ describe('a write that fails says what is known', () => {
   const DELETE = (client: OrgApiClient): Promise<unknown> => client.deleteSkill('skill_1');
   const GATEWAY: Exchange = { statusCode: 504, body: '' };
   const DECLINED: Exchange = { statusCode: 503, body: '{}' };
+  const LIMITED: Exchange = { statusCode: 429, body: '{}' };
 
   const NOT_SENT = 'Nothing was sent: the API did not get this request, so nothing changed.';
   const UNKNOWN = 'Whether the API carried it out is not known: it may have been applied.';
@@ -620,11 +655,13 @@ describe('a write that fails says what is known', () => {
     ['a POST answered 307', POST, [{ statusCode: 307 }], 'refused'],
     ['a POST answered 400', POST, [{ statusCode: 400, body: '{}' }], 'refused'],
     ['a POST answered 413, then cut', POST, [failed('NET_FAILED', 10, 413)], 'refused'],
-    ['a POST answered 503', POST, [DECLINED], 'refused'],
+    ['a POST answered 503, which a proxy can say after the API acted', POST, [DECLINED], 'unknown'],
+    ['a POST answered 429', POST, [LIMITED], 'refused'],
     ['a DELETE never connected', DELETE, [REFUSED, REFUSED, REFUSED], 'not-sent'],
     ['a DELETE reset, then never connected', DELETE, [RESET, REFUSED, REFUSED], 'unknown'],
     ['a DELETE answered 504, then turned away', DELETE, [GATEWAY, DECLINED, DECLINED], 'unknown'],
-    ['a DELETE never connected, then turned away', DELETE, [REFUSED, DECLINED, DECLINED], 'refused'],
+    ['a DELETE never connected, then rate limited', DELETE, [REFUSED, LIMITED, LIMITED], 'refused'],
+    ['a DELETE answered 503, then not found', DELETE, [DECLINED, { statusCode: 404, body: '{}' }], 'unknown'],
     ['a DELETE cut short after 200 each time', DELETE, [CUT_SHORT, CUT_SHORT, CUT_SHORT], 'accepted'],
   ])('%s', async (_what, write, script, outcome) => {
     const { calls, client } = clientWith(script);
@@ -643,16 +680,16 @@ describe('a write that fails says what is known', () => {
     const { client } = clientWith([failed('NET_FAILED', 10, status)]);
     const failure = await failureOf(POST(client));
     expect(failure).toBeInstanceOf(ApiRequestError);
-    expect(failure).toMatchObject({ statusCode: status, message: expect.stringContaining(`API error ${status}`) });
+    expect(failure).toMatchObject({ statusCode: status, message: expect.stringContaining(`API error ${status}: socket hang up`) });
   });
 
   it('with the facts it rests on', async () => {
     const { client } = clientWith([failed('NET_TIMEOUT', 10)]);
-    expect(await failureOf(POST(client))).toMatchObject({ contentSent: 10, status: null, repeatable: false });
+    expect(await failureOf(POST(client))).toMatchObject({ contentSent: 10, status: null });
   });
 
-  it('does not tell anyone to run a POST again that a gateway may have passed on', async () => {
-    const { client } = clientWith([GATEWAY]);
+  it.each([['timed out', GATEWAY], ['declined', DECLINED]])('does not tell anyone to run a POST again when a gateway %s, as it may have passed it on', async (_how, answered) => {
+    const { client } = clientWith([answered]);
     const { message } = await failureOf(POST(client));
     expect(message).toContain('Not retried');
     expect(message).not.toMatch(/re-?run/iu);
@@ -854,19 +891,20 @@ describe('a DELETE replayed after a lost response', () => {
 });
 
 describe('decideRetry', () => {
-  const reset = (): ApiTransportError =>
-    new ApiTransportError('socket hang up', { contentSent: 1024, status: null, repeatable: true, outcome: 'unknown' });
-  const deadline = (): ApiTransportError =>
-    new ApiTransportError('timed out', { contentSent: 1024, status: null, repeatable: false, outcome: 'unknown' });
-  const neverSent = (): ApiTransportError =>
-    new ApiTransportError('refused', { contentSent: null, status: null, repeatable: true, outcome: 'not-sent' });
+  const lost = (code: Net.NetErrorCode, contentSent: number | null, outcome: ApiOutcome): ApiTransportError =>
+    new ApiTransportError('cut', { contentSent, status: null, outcome }, { cause: failed(code, contentSent) });
+  const reset = (): ApiTransportError => lost('NET_FAILED', 1024, 'unknown');
+  const deadline = (): ApiTransportError => lost('NET_TIMEOUT', 1024, 'unknown');
+  const neverSent = (): ApiTransportError => lost('NET_FAILED', null, 'not-sent');
+  const NONE = { mayHaveActed: false, mayHaveDeleted: false };
+  const ACTED = { mayHaveActed: true, mayHaveDeleted: true };
 
   it('replays a dropped connection on an idempotent method', () => {
-    expect(decideRetry('DELETE', 0, reset(), false)).toEqual({ delayMs: expect.any(Number) });
+    expect(decideRetry('DELETE', 0, reset(), NONE)).toEqual({ delayMs: expect.any(Number) });
   });
 
   it('never replays a dropped connection on a POST', () => {
-    expect(decideRetry('POST', 0, reset(), false)).toEqual({ rethrow: expect.any(ApiTransportError) });
+    expect(decideRetry('POST', 0, reset(), NONE)).toEqual({ rethrow: expect.any(ApiTransportError) });
   });
 
   /**
@@ -876,16 +914,16 @@ describe('decideRetry', () => {
    * timeout was added for.
    */
   it('never replays a deadline, even on an idempotent method', () => {
-    expect(decideRetry('DELETE', 0, deadline(), false)).toEqual({ rethrow: expect.any(ApiTransportError) });
+    expect(decideRetry('DELETE', 0, deadline(), NONE)).toEqual({ rethrow: expect.any(ApiTransportError) });
   });
 
   it('passes through an error that never reached the transport', () => {
     const noKey = new Error('ANTHROPIC_API_KEY is required');
-    expect(decideRetry('GET', 0, noKey, false)).toEqual({ rethrow: noKey });
+    expect(decideRetry('GET', 0, noKey, NONE)).toEqual({ rethrow: noKey });
   });
 
   it('stops replaying once the attempt budget is spent', () => {
-    expect(decideRetry('DELETE', 99, reset(), true)).toEqual({ rethrow: expect.any(ApiTransportError) });
+    expect(decideRetry('DELETE', 99, reset(), ACTED)).toEqual({ rethrow: expect.any(ApiTransportError) });
   });
 
   /**
@@ -897,22 +935,22 @@ describe('decideRetry', () => {
    */
   it('resolves a 404 that answers a DELETE replayed after a possible act', () => {
     const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
-    expect(decideRetry('DELETE', 1, gone, true)).toEqual({ alreadyGone: true });
+    expect(decideRetry('DELETE', 1, gone, ACTED)).toEqual({ alreadyGone: true });
   });
 
   it('rethrows a 404 on a DELETE replayed after an attempt that did not act', () => {
     const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
-    expect(decideRetry('DELETE', 1, gone, false)).toEqual({ rethrow: expect.any(ApiRequestError) });
+    expect(decideRetry('DELETE', 1, gone, NONE)).toEqual({ rethrow: expect.any(ApiRequestError) });
   });
 
   it('rethrows a 404 on the FIRST delete attempt', () => {
     const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
-    expect(decideRetry('DELETE', 0, gone, false)).toEqual({ rethrow: expect.any(ApiRequestError) });
+    expect(decideRetry('DELETE', 0, gone, NONE)).toEqual({ rethrow: expect.any(ApiRequestError) });
   });
 
   it('rethrows a 404 on a replayed GET, which changed nothing', () => {
     const gone = new ApiRequestError(NOT_FOUND_MESSAGE, 404, undefined, 'refused');
-    expect(decideRetry('GET', 1, gone, true)).toEqual({ rethrow: expect.any(ApiRequestError) });
+    expect(decideRetry('GET', 1, gone, ACTED)).toEqual({ rethrow: expect.any(ApiRequestError) });
   });
 
   /** The fact the loop carries. */
@@ -930,13 +968,27 @@ describe('decideRetry', () => {
    */
   it('keeps the original error as the cause when it rebuilds one to add a note', () => {
     const original = new ApiRequestError('API error 429: rate', 429, '1', 'refused');
-    const decision = decideRetry('POST', 0, original, false) as { rethrow: ApiRequestError };
+    const decision = decideRetry('POST', 0, original, NONE) as { rethrow: ApiRequestError };
 
     expect(decision.rethrow).not.toBe(original);
     expect(decision.rethrow.message).toContain('Not retried');
     expect(decision.rethrow.cause).toBe(original);
     expect(decision.rethrow.statusCode).toBe(429);
     expect(decision.rethrow.retryAfterHeader).toBe('1');
+  });
+});
+
+/** A terminal acts on what a server sends it as readily as on what this command says. */
+describe('what a server says', () => {
+  const ESC = String.fromCodePoint(27);
+  const CSI = String.fromCodePoint(155);
+
+  it.each([
+    ['as its error', JSON.stringify({ error: { message: `no${ESC}[2J\r\nway${CSI}1m` } })],
+    ['as a page', `no${ESC}[2J\r\nway${CSI}1m`],
+  ])('%s reaches the message with nothing a terminal would act on', async (_how, body) => {
+    const { client } = clientWith([{ statusCode: 400, body }]);
+    expect((await failureOf(client.getSkills(SKILLS_PATH))).message).toBe(String.raw`API error 400: no\u001b[2J way\u009b1m`);
   });
 });
 

@@ -20,6 +20,7 @@ import {
 import {
   ApiRequestError,
   ApiTransportError,
+  attemptMayHaveActed,
   buildMultipartFormData,
   skillVersionsPath,
 } from '@vibe-agent-toolkit/claude-marketplace';
@@ -31,7 +32,7 @@ import type {
 import { parseInputRefusal, SKILL_TEXT_DECLARATION, skillTextFactsOf, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { createAllowUsageLedger, runValidationFramework } from '@vibe-agent-toolkit/schema';
 import type { RefusalCode, ValidationConfig, ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
+import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll, visibleText } from '@vibe-agent-toolkit/utils';
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
@@ -73,9 +74,7 @@ class UnconfirmedWriteError extends CommandRefusalError {
 
 /** `error` as an {@link UnconfirmedWriteError} saying `advice`, when the API may have carried the request out; `error` itself otherwise. */
 function explainUnconfirmed(error: unknown, advice: string): unknown {
-	const mayHaveLanded = (error instanceof ApiRequestError || error instanceof ApiTransportError)
-		&& (error.outcome === 'unknown' || error.outcome === 'accepted');
-	return mayHaveLanded ? new UnconfirmedWriteError(`${error.message}\n${advice}`, { cause: error }) : error;
+	return attemptMayHaveActed(error) ? new UnconfirmedWriteError(`${errorMessageOf(error)}\n${advice}`, { cause: error }) : error;
 }
 
 export interface SkillUploadResult {
@@ -138,7 +137,7 @@ function readSkillUploadResponse(
 			[fields.id, id], [fields.displayTitle, displayTitle],
 			[fields.version, version], [fields.createdAt, createdAt],
 		].filter(([, value]) => value === undefined).map(([key]) => String(key));
-		const present = Object.keys(body).join(', ') || '(none)';
+		const present = visibleText(Object.keys(body).join(', ')) || '(none)';
 		throw new UnconfirmedWriteError(
 			`${endpoint} returned a body with no usable ${missing.join(', ')}. Keys present: ${present}. `
 			+ 'Refusing to report success for an upload whose identifiers cannot be read. The API accepted it, '
@@ -1371,6 +1370,28 @@ export function summarizeNpmInstall(
 		: { kind: 'failed', cause: `no skill from ${source} uploaded` });
 }
 
+/** Upload each of `skillNames` from `skillsDir`, going on after one that fails. Exported for testing. */
+export async function uploadEachSkill(
+	skillNames: readonly string[],
+	skillsDir: string,
+	client: OrgApiClient,
+	logger: UploadLogger,
+): Promise<{ readonly results: readonly SkillUploadResult[]; readonly errors: readonly SkillUploadFailure[] }> {
+	const results: SkillUploadResult[] = [];
+	const errors: SkillUploadFailure[] = [];
+	// In order: one rate-limited API, and the result and failure lists follow `skillNames`.
+	await forEachInOrder(skillNames, async (skillName) => {
+		try {
+			results.push(await uploadSkillDir(client, safePath.join(skillsDir, skillName), undefined, logger));
+		} catch (error) {
+			const failure = skillUploadFailure(skillName, error);
+			logger.info(`   ⚠ ${skillName}: ${failure.error.message}`);
+			errors.push(failure);
+		}
+	});
+	return { results, errors };
+}
+
 /**
  * Upload skills from an npm package. Exported for testing.
  */
@@ -1411,23 +1432,7 @@ export async function installFromNpm(
 
 		logger.info(`Found ${toUpload.length} skill(s) to upload from ${npmPackage}`);
 
-		const results: SkillUploadResult[] = [];
-		const errors: SkillUploadFailure[] = [];
-
-		// In order: one rate-limited API, and the result and failure lists follow `toUpload`.
-		await forEachInOrder(toUpload, async (skillName) => {
-			const skillDir = safePath.join(skillsDir, skillName);
-			try {
-				const result = await uploadSkillDir(client, skillDir, undefined, logger);
-				results.push(result);
-			} catch (error) {
-				const failure = skillUploadFailure(skillName, error);
-				logger.info(`   ⚠ ${skillName}: ${failure.error.message}`);
-				errors.push(failure);
-			}
-		});
-
-		return { results, errors };
+		return await uploadEachSkill(toUpload, skillsDir, client, logger);
 	});
 	return summarizeNpmInstall(npmPackage, value.results, value.errors, leftover);
 }
@@ -1641,14 +1646,33 @@ export function describeVersionSweepFailures(failures: readonly VersionDeleteFai
 	return failures.map(failure => `${failure.version}: ${failure.reason}`).join('; ');
 }
 
+/**
+ * What a `--all` run that did not finish knows of the skill itself. `not-known`: its own delete was
+ * sent, and the answer lost. `not-found`: the API answered that delete with 404.
+ */
+type SkillState = 'still-there' | 'not-known' | 'not-found';
+
+/** What the failure that ended a `--all` run says of the skill. Any but its own delete's leaves it there. */
+function skillStateAfter(error: unknown): SkillState {
+	if (error instanceof UnconfirmedWriteError) return 'not-known';
+	return error instanceof ApiRequestError && error.statusCode === 404 ? 'not-found' : 'still-there';
+}
+
+/** What an operator is told of the skill in each state. */
+const SKILL_STATE_NOTES: Readonly<Record<SkillState, (skillId: string) => string>> = {
+	'still-there': () => 'The skill itself still exists. Re-run `--all` once the cause is cleared: it will attempt only what is left.',
+	'not-known': () => 'Whether the skill itself still exists is not known: check with `vat claude org skills list`.',
+	'not-found': (skillId) => `The API knows no skill ${skillId}, so there may be nothing left to delete: check with \`vat claude org skills list\`.`,
+};
+
 /** What {@link reportHalfDeleted} needs to describe a run that destroyed some of what it was asked to. */
 export interface HalfDeletedReport {
 	readonly skillId: string;
 	readonly deletedVersions: readonly string[];
 	/** The versions the sweep did not delete. Empty when it completed and the SKILL delete is what failed. */
 	readonly failures: readonly VersionDeleteFailure[];
-	/** Whether the skill itself may be gone: its own delete was sent, and the answer lost. */
-	readonly skillUnconfirmed: boolean;
+	/** What is known of the skill itself: see {@link SkillState}. */
+	readonly skill: SkillState;
 	/** Why the run stopped. Not `error`: on this verb `error` is the refusal's `{ code, message }`. */
 	readonly reason: string;
 }
@@ -1664,7 +1688,7 @@ export interface HalfDeletedReport {
  * `unconfirmed` is whether the skill itself may be gone.
  */
 export function reportHalfDeleted(report: HalfDeletedReport): OrgCommandFailure {
-	const { skillId, deletedVersions, failures, skillUnconfirmed } = report;
+	const { skillId, deletedVersions, failures, skill } = report;
 	const named = (unconfirmed: boolean): string[] => failures.filter((failure) => failure.unconfirmed === unconfirmed).map(({ version }) => version);
 	const failedVersions = named(false);
 	const unconfirmedVersions = named(true);
@@ -1673,7 +1697,7 @@ export function reportHalfDeleted(report: HalfDeletedReport): OrgCommandFailure 
 	return orgCommandFailure({
 		id: skillId,
 		deleted: false,
-		unconfirmed: skillUnconfirmed,
+		unconfirmed: skill === 'not-known',
 		deletedVersions,
 		failedVersions,
 		unconfirmedVersions,
@@ -1682,9 +1706,7 @@ export function reportHalfDeleted(report: HalfDeletedReport): OrgCommandFailure 
 			`${String(deletedVersions.length)} version(s) of ${skillId} were deleted and cannot be `
 			+ `restored; ${String(failedVersions.length)} could not be deleted and are still there; `
 			+ `${String(unconfirmedVersions.length)} may or may not have been deleted. `
-			+ (skillUnconfirmed
-				? 'Whether the skill itself still exists is not known: check with `vat claude org skills list`.'
-				: 'The skill itself still exists. Re-run `--all` once the cause is cleared: it will attempt only what is left.'),
+			+ SKILL_STATE_NOTES[skill](skillId),
 	}, outcome);
 }
 
@@ -1866,7 +1888,7 @@ Examples:
 						skillId,
 						deletedVersions,
 						failures,
-						skillUnconfirmed: error instanceof UnconfirmedWriteError,
+						skill: skillStateAfter(error),
 						reason: errorMessageOf(error),
 					});
 

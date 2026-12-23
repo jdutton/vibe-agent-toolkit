@@ -301,12 +301,13 @@ A `POST` or `DELETE` carries `content` (its bytes, or `null` for none), takes no
 - It is sent once. A redirect, a 401 or a 429 is the answer, and nothing repeats it after a lost connection
 - `responseTimeoutMs` runs from the last piece of `content` the connection took, so a long upload that keeps moving is not cut off
 - Its length is that of `content`: a `Content-Length` or `Transfer-Encoding` among `headers` is refused
-- A status outside 2xx that arrives before all of `content` was sent ends the sending, and is the answer
+- A status outside 2xx that arrives before all of `content` was sent ends the sending, and is the answer. So is a 2xx that arrives early, once its body is complete: what was not sent by then never is, and `contentSent` is not told
 - A login in the URL is not sent
 
 What comes back:
 
-- `NetError` - every failure, by `code`: `NET_ABORTED`, `NET_BAD_URL`, `NET_ENCODED`, `NET_FAILED`, `NET_PROXY`, `NET_REDIRECT`, `NET_TIMEOUT`, `NET_TLS`, `NET_TOO_LARGE`. `NET_PROXY` says nothing about the target, a refused tunnel included. The message names a system code, a host and a port, and never a URL, a header, a login or another library's error, which is not attached either. `contentSent` is `null` when nothing of the last request was sent, so the server cannot have acted on it, and otherwise the bytes of `content` handed over; `status` is the status that had arrived, or `null`
+- `NetError` - every failure, by `code`: `NET_ABORTED`, `NET_BAD_URL`, `NET_ENCODED`, `NET_FAILED`, `NET_PROXY`, `NET_REDIRECT`, `NET_TIMEOUT`, `NET_TLS`, `NET_TOO_LARGE`. `NET_PROXY` says nothing about the target, a refused tunnel included. The message names a system code, a host and a port, and never a URL, a header, a login or another library's error, which is not attached either. `contentSent` is `null` when nothing of the last request was sent, so the server cannot have acted on it, and otherwise the bytes of `content` handed over; `status` is the status that had arrived, or `null`. Both are required where one is made: `NO_REQUEST_MADE` is for a failure no request came before
+- `retryAfterMs(value, nowMs)` - what a `Retry-After` asks to wait in ms, at least 250, or `null` when it says nothing usable
 - Counted per request in `io.net.requests`, by `io.net.requests.loopback` / `io.net.requests.remote` and `io.net.redirects`, with `io.net.bytes` for bodies read
 
 ### Test helpers — `@vibe-agent-toolkit/utils/testing`

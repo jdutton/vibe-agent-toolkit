@@ -121,7 +121,7 @@ describe('reportHalfDeleted', () => {
       skillId: 'skill_abc',
       deletedVersions: ['v1', 'v3'],
       failures: [{ version: 'v2', reason: RATE_LIMITED, unconfirmed: false }],
-      skillUnconfirmed: false,
+      skill: 'still-there',
       reason: 'v2: API error 429: rate limited',
     }));
     const document = ending.document as Record<string, unknown>;
@@ -148,15 +148,22 @@ describe('reportHalfDeleted', () => {
       skillId: 'skill_abc',
       deletedVersions: [],
       failures: [{ version: 'v1', reason: 'cut', unconfirmed: true }],
-      skillUnconfirmed: false,
+      skill: 'still-there',
       reason: 'cut',
     }));
     expect(document).toMatchObject({ failedVersions: [], unconfirmedVersions: ['v1'], unconfirmed: false });
     expect(outcome).toStrictEqual({ kind: 'partial', failed: 2 });
 
-    const skill = buildOrgCommandEnding(reportHalfDeleted({ skillId: 'skill_abc', deletedVersions: ['v1'], failures: [], skillUnconfirmed: true, reason: 'cut' }));
+    const skill = buildOrgCommandEnding(reportHalfDeleted({ skillId: 'skill_abc', deletedVersions: ['v1'], failures: [], skill: 'not-known', reason: 'cut' }));
     expect(skill.document).toMatchObject({ unconfirmed: true, note: expect.stringContaining('not known') });
     expect(String((skill.document as Record<string, unknown>)['note'])).not.toContain('The skill itself still exists');
+  });
+
+  it('says a skill the API does not know is not there, and does not send anyone to delete it again', () => {
+    const { document, outcome } = buildOrgCommandEnding(reportHalfDeleted({ skillId: 'skill_abc', deletedVersions: ['v1'], failures: [], skill: 'not-found', reason: 'API error 404: x' }));
+    expect(document).toMatchObject({ deleted: false, unconfirmed: false, note: expect.stringContaining('The API knows no skill skill_abc') });
+    expect(String((document as Record<string, unknown>)['note'])).not.toMatch(/still exists|re-run/iu);
+    expect(exitCodeForExternal('claude org skills delete', outcome)).toBe(2);
   });
 
   it('keeps the failure tag out of the published document', () => {
@@ -164,7 +171,7 @@ describe('reportHalfDeleted', () => {
       skillId: 'skill_abc',
       deletedVersions: ['v1'],
       failures: [],
-      skillUnconfirmed: false,
+      skill: 'still-there',
       reason: 'API error 400: cannot delete',
     }));
 

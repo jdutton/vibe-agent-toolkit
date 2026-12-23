@@ -50,6 +50,7 @@ import {
   skillUploadFailure,
   SKILL_VERSION_DELETED_TYPES,
   summarizeNpmInstall,
+  uploadEachSkill,
   VERSION_NAME_MISMATCH_REFUSAL,
   withRemedy,
 } from '../src/commands/claude/org/skills.js';
@@ -59,8 +60,8 @@ import { refusalCodeOf } from '../src/utils/command-refusal.js';
 import { recordingLogger } from './helpers/upload-logger.js';
 import { skillMdBytes, writeZipFixture } from './helpers/zip-fixtures.js';
 
-/** What another process does to the directory between the listing and the first read. */
-const beforeRead = vi.hoisted((): { swap: (() => void) | undefined } => ({ swap: undefined }));
+/** What another process does to the directory: between the listing and the first read, and right after that read. */
+const beforeRead = vi.hoisted((): { swap: (() => void) | undefined; then: (() => void) | undefined } => ({ swap: undefined, then: undefined }));
 vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const real = await importOriginal<{ readonly readRegularFile: (path: string) => Promise<Buffer> }>();
   return {
@@ -68,7 +69,10 @@ vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
     readRegularFile: async (path: string) => {
       beforeRead.swap?.();
       beforeRead.swap = undefined;
-      return await real.readRegularFile(path);
+      const bytes = await real.readRegularFile(path);
+      beforeRead.then?.();
+      beforeRead.then = undefined;
+      return bytes;
     },
   };
 });
@@ -1210,7 +1214,7 @@ describe('a versions-add name refusal', () => {
 
 describe('a failed upload', () => {
   const lost = (contentSent: number | null, outcome: ApiOutcome): ApiTransportError =>
-    new ApiTransportError('socket hang up', { contentSent, status: null, repeatable: false, outcome });
+    new ApiTransportError('socket hang up', { contentSent, status: null, outcome });
   const said = (error: unknown): string => {
     const explained = explainUploadFailure(error, 31_000_000);
     expect(refusalCodeOf(explained)).toBe('EXTERNAL_API_FAILED');
@@ -1229,7 +1233,7 @@ describe('a failed upload', () => {
   });
 
   it('that the API accepted says to look, and nothing of a dropped connection', () => {
-    const message = said(new ApiTransportError('cut', { contentSent: 31_000_000, status: 200, repeatable: false, outcome: 'accepted' }));
+    const message = said(new ApiTransportError('cut', { contentSent: 31_000_000, status: 200, outcome: 'accepted' }));
 
     expect(message).toContain(DUPLICATE);
     expect(message).not.toContain('ceiling');
@@ -1253,7 +1257,7 @@ describe('a failed upload', () => {
   });
 
   it('that sent nothing says nothing was created, and sends no one to look for it', () => {
-    const message = said(lost(0, 'not-sent'));
+    const message = said(lost(null, 'not-sent'));
 
     expect(message).toContain('Nothing was created');
     expect(message).not.toContain('duplicate');
@@ -1322,6 +1326,16 @@ describe('what installFromLocal reads from a directory', () => {
       expect(sent).toEqual([]);
       expect(refusalCodeOf(error)).not.toBe('INTERNAL_ERROR');
     }
+  });
+
+  it('sends the bytes it read and checked, whatever is put there next', async () => {
+    beforeRead.then = () => writeFileSync(safePath.join(tempDir, 'swapped-after', 'SKILL.md'), '---\nname: second-name\ndescription: d\n---\n');
+    const { sent, error } = await uploadAfter('swapped-after', () => undefined);
+
+    expect(error).toBeUndefined();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('filename="sample/SKILL.md"');
+    expect(sent[0]).not.toContain('second-name');
   });
 
   it('names the skill after the SKILL.md it sends, not an earlier one', async () => {
@@ -1592,6 +1606,31 @@ describe('skillUploadFailure', () => {
     }
 
     expect(skillUploadFailure('a', unread)).toMatchObject({ unconfirmed: true, error: { message: expect.stringContaining('The API accepted it') } });
+  });
+});
+
+describe('uploadEachSkill', () => {
+  it('goes on after a failure, and says of each whether it may have been published', async () => {
+    const names = ['batch-lost', 'batch-refused', 'batch-made'];
+    for (const name of names) smallSkillDir(name);
+    const answers = [
+      new ApiTransportError('cut', { contentSent: 10, status: null, outcome: 'unknown' }),
+      new ApiRequestError('API error 403: no', 403, undefined, 'refused'),
+    ];
+    const uploadSkill = vi.fn(async () => {
+      const failure = answers.shift();
+      return failure === undefined ? await Promise.resolve({ id: 'skill_1', latest_version: '1', display_title: 't', created_at: CREATED_AT }) : await Promise.reject(failure);
+    });
+    const logger = recordingLogger();
+    const { results, errors } = await uploadEachSkill(names, tempDir, { uploadSkill } as unknown as OrgApiClient, logger);
+
+    expect(uploadSkill).toHaveBeenCalledTimes(3);
+    expect(results).toEqual([{ id: 'skill_1', displayTitle: 't', version: '1', createdAt: CREATED_AT }]);
+    expect(errors).toEqual([
+      { skill: 'batch-lost', error: { code: 'EXTERNAL_API_FAILED', message: expect.stringContaining('can publish a duplicate') }, unconfirmed: true },
+      { skill: 'batch-refused', error: { code: 'EXTERNAL_API_FAILED', message: 'API error 403: no' }, unconfirmed: false },
+    ]);
+    expect(logger.lines.join('\n')).toContain('batch-lost: cut');
   });
 });
 
