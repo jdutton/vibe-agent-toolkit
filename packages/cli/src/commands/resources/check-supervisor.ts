@@ -71,9 +71,9 @@
  * supervisor and its child together (they share the terminal's group), and `fg` sends SIGCONT
  * to both. SIGTSTP keeps its default disposition: this process never intercepts it and never
  * stops itself, so the kernel's job-control rules (an orphaned group, PID 1) apply unchanged. It
- * listens only for SIGCONT, which is the evidence that it was stopped: a poll that is late is not
- * judged, the next one is, and the time since the last judged poll is excluded from the silence
- * when a SIGCONT came in it.
+ * listens only for SIGCONT, which is the evidence that it was stopped: a late poll that finds
+ * silence and no SIGCONT is not judged, and the time since the last judged poll is excluded from
+ * the silence when a SIGCONT came in it.
  *
  * The wait has to be real time, not a turn of the event loop. The listener can run after the late
  * poll and after that poll's `setImmediate`: SIGCONT wakes every thread of the process, and the
@@ -83,13 +83,18 @@
  * running, and may have polled before the write. A poll interval is far longer than that write
  * takes; no wait makes it a guarantee.
  *
- * The next poll can be late as well: the run was stopped again, and a stop discards a SIGCONT still
- * pending. So up to {@link LATE_POLLS_WAITED} late polls in a row are waited out. The bound is for
- * a machine so busy that every poll is late: a late gap with no SIGCONT counts in full, and a
- * silent child is still killed there, that many polls after the budget at most.
+ * The next poll can be late as well: the run was stopped again (a stop discards a SIGCONT still
+ * pending), or the machine is busy. So up to {@link LATE_BREACHES_WAITED} late polls in a row that
+ * would kill are waited out, and no more, or a machine on which every poll is late would never kill.
+ * A late poll within the budget uses up none of that, so a run already polling late when it is
+ * stopped keeps the whole wait. Growth of the log is read at every poll, late or not.
  *
- * ⚠️ **Known, bounded limits.** A SIGCONT sent to a process that was not stopped excludes the
- * time between the two judged polls it lands between, never more. A stop shorter than about two poll
+ * So, with no SIGCONT, a silent child is killed at the first poll that finds a whole budget gone
+ * since the poll that saw its last line, or at most {@link LATE_BREACHES_WAITED} polls after it.
+ *
+ * ⚠️ **Known, bounded limits.** A SIGCONT sent to a process that was not stopped excludes, once,
+ * the time since the last judged poll: one interval when polls are on time, up to all the silence
+ * so far when every poll has been late. A stop shorter than about two poll
  * intervals is not late, so its first poll is judged at once, before the SIGCONT is handled, and
  * counts that much of the stop as silence: at most two intervals. A stop that ends without a SIGCONT this
  * process sees cannot happen (only SIGCONT continues a stopped process). A plain `kill -STOP`
@@ -229,8 +234,11 @@ phase, vat resources query --budget):
   POSIX, Ctrl-Z (SIGTSTP) stops this process and the child together, and
   fg (SIGCONT) continues both; SIGTSTP keeps its default action. The time
   stopped does not count against --budget: a check of the bound that falls
-  after a SIGCONT leaves out the time since the check before it. A SIGCONT
-  sent to a run that was not stopped leaves out that same time, once.
+  after a SIGCONT leaves out the time since the last check that counted. A
+  check made late that finds no progress and no SIGCONT does not count: the
+  next one decides, so on a busy machine a kill can come up to two checks
+  after the budget is found spent. A SIGCONT sent to a run that was not
+  stopped leaves out that same time, once.
   A stop shorter than about two poll intervals may be partly counted as
   silence: a check that runs before the SIGCONT is handled counts it.
   Windows: a console Ctrl-C, Ctrl-Break or window close reaches every process
@@ -294,12 +302,12 @@ const KILL_POLLS_BEFORE_REPORTING_UNREAPED = 20;
 
 /**
  * A poll whose gap since the previous one exceeds this many poll intervals is late: this process
- * may have been stopped, so the judgment waits for the next poll, and the SIGCONT that says so.
+ * may have been stopped, so its silence waits for the next poll, and the SIGCONT that says so.
  */
 const LATE_POLL_INTERVALS = 2;
 
-/** How many late polls in a row go unjudged: a stop, and a second stop while waiting on the first. */
-const LATE_POLLS_WAITED = 2;
+/** How many late polls in a row that would kill are waited out: a stop, and a second one in that wait. */
+const LATE_BREACHES_WAITED = 2;
 
 /** What the watchdog remembers between polls. */
 export interface WatchdogState {
@@ -970,9 +978,9 @@ export async function superviseRun(options: {
   const stopObservingContinues = observeContinueSignal(() => {
     continues += 1;
   });
-  // The previous poll, judged or not, and how many polls in a row have been late.
+  // The previous poll, judged or not, and the late polls in a row that would have killed.
   let previousPollAt = startedAt;
-  let latePolls = 0;
+  let lateBreaches = 0;
   // 🪤 Declared out here and started INSIDE the promise, so the watchdog can
   // settle the run itself when it runs out of kills. Starting it outside would
   // put the escalation out of the timer's reach and force the `error` handler
@@ -1035,31 +1043,30 @@ export async function superviseRun(options: {
       const unended = unendedKill(killAttempts, killFailure, child.pid);
       if (unended !== undefined) resolve(resolveChildEnding({ code: null, signal: null, killed, killFailure: unended }));
     };
-    const judge = (): void => {
-      const continuedSincePoll = continues !== continuesJudged;
-      continuesJudged = continues;
-      const reading = pollWatchdog(state, {
-        bytes: logSize(logPath),
-        now: performance.now(),
-        continuedSincePoll,
-        budgetMs: options.budgetMs,
-      });
-      state = reading.state;
-      if (reading.breach) kill();
-    };
     // 🚨 Only a child still running: one that has exited may be reaped, and its pid reused.
     if (options.stderr !== 'inherit') options.stderr.abandoned.then(guarded(() => {
       if (!exited) kill();
     }), () => undefined);
-    // 🔑 A late poll — this process may have been stopped — leaves the judgment to the next one: a
-    // real wait, never a turn of the loop, for a SIGCONT another thread may still be handling. See
-    // this module's header.
+    // 🔑 A late poll that finds silence and no SIGCONT leaves the time since the last judged poll
+    // open: a real wait, never a turn of the loop, for a SIGCONT another thread may still be
+    // handling. Only one that would kill uses up the wait. See this module's header.
     const poll = (): void => {
       if (exited) return;
       const now = performance.now();
-      latePolls = pollIsLate(previousPollAt, now, options.budgetMs) ? latePolls + 1 : 0;
+      const late = pollIsLate(previousPollAt, now, options.budgetMs);
       previousPollAt = now;
-      if (latePolls === 0 || latePolls > LATE_POLLS_WAITED) judge();
+      const bytes = logSize(logPath);
+      const continuedSincePoll = continues !== continuesJudged;
+      const reading = pollWatchdog(state, { bytes, now, continuedSincePoll, budgetMs: options.budgetMs });
+      if (late && !continuedSincePoll && bytes === state.bytesSeen) {
+        if (reading.breach) lateBreaches += 1;
+        if (!reading.breach || lateBreaches <= LATE_BREACHES_WAITED) return;
+      } else {
+        lateBreaches = 0;
+      }
+      continuesJudged = continues;
+      state = reading.state;
+      if (reading.breach) kill();
     };
     timer = setInterval(guarded(poll), pollIntervalMs(options.budgetMs));
   });

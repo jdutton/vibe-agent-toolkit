@@ -380,6 +380,9 @@ interface DrivenRun {
 /** The poll interval of a 1 s budget. */
 const ON_TIME_MS = 100;
 
+/** A gap past two of those intervals: a late poll, well inside the budget. */
+const LATE_MS = 210;
+
 /**
  * Supervise a silent stand-in with every poll and the monotonic clock driven by hand.
  *
@@ -437,6 +440,40 @@ describe('a late poll waits for the SIGCONT that says why it is late', () => {
     });
   });
 
+  it.skipIf(process.platform === 'win32')('a run already polling late when it is stopped is not killed', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      // Late, and within the budget: none of these uses up the wait the stop needs.
+      for (let polls = 0; polls < 3; polls += 1) await poll(LATE_MS);
+      await poll(5000);
+      process.emit('SIGCONT', 'SIGCONT');
+      await poll(LATE_MS);
+      expect(child.kill).not.toHaveBeenCalled();
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('a stop shorter than the budget is left out too, when its SIGCONT is handled after the late poll', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      await poll(900);
+      process.emit('SIGCONT', 'SIGCONT');
+      for (let polls = 0; polls < 10; polls += 1) await poll(ON_TIME_MS);
+      expect(child.kill).not.toHaveBeenCalled();
+      await poll(ON_TIME_MS);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('a line written before a late poll starts the silence at that poll, not at a later one', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      await poll(ON_TIME_MS);
+      statMock.mockImplementation(() => ({ size: 5 }));
+      // Read at 500, so the budget of 1000 is gone at 1500: an on-time poll, and the kill.
+      for (const gapMs of [400, 400, 400, ON_TIME_MS]) await poll(gapMs);
+      expect(child.kill).not.toHaveBeenCalled();
+      await poll(ON_TIME_MS);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('a silent child is killed one poll after a late one when no SIGCONT comes', async () => {
     await withDrivenRun(async ({ child, poll }) => {
       await poll(5000);
@@ -466,6 +503,18 @@ describe('a late poll waits for the SIGCONT that says why it is late', () => {
       expect(vi.getTimerCount()).toBe(0);
     });
     expect(process.listenerCount('SIGCONT')).toBe(listening);
+  });
+
+  // 🚨 An exited child may be reaped and its pid reused: a kill then reaches a stranger. The polls
+  // go on until the stdout grace ends, so only the poll's own check stands in the way.
+  it('a child that has exited but not closed is never killed, however long the polls go on', async () => {
+    await withDrivenRun(async ({ child, poll }) => {
+      child.exitCode = 3;
+      child.emit('exit', 3, null);
+      for (let polls = 0; polls < 15; polls += 1) await poll(ON_TIME_MS);
+      expect(child.kill).not.toHaveBeenCalled();
+      child.emit('close', 3, null);
+    });
   });
 });
 

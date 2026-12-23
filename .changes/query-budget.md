@@ -8,7 +8,9 @@
   `vat resources check` refuses (blank, negative, not a number, a zero not written `0`) is refused
   here too. For both verbs on POSIX, time the run spends stopped (Ctrl-Z or any stop signal,
   then `fg` or any SIGCONT) does not count against the bound: a check of the bound that falls
-  after a SIGCONT leaves out the time since the check before it. A SIGCONT sent to a run that was
+  after a SIGCONT leaves out the time since the last check that counted. A check made late that
+  finds no progress and no SIGCONT does not count, so on a busy machine a kill can come up to two
+  checks after the budget is found spent. A SIGCONT sent to a run that was
   not stopped leaves out that same time, once; a stop shorter than about two poll intervals may be
   partly counted. Ctrl-Z keeps its default action. On Windows the
   bound is plain elapsed time.

@@ -5,9 +5,9 @@
  * The supervisor and its child share the terminal's process group (the child is never `detached`),
  * so Ctrl-Z's SIGTSTP stops both by its default action and `fg`'s SIGCONT continues both. The
  * supervisor never intercepts SIGTSTP; it only observes SIGCONT, and a late poll leaves the
- * judgment to the next one, by when the SIGCONT has been handled, so the gap the stop lay in is
- * left out of the silence. A SIGCONT handled later than the late poll is pinned on a hand-driven
- * clock in `check-supervisor-guard.test.ts`: which thread the kernel gives it to is not ours to
+ * judgment to the next one, a real wait in which the SIGCONT is normally handled (nothing guarantees
+ * it), so the gap the stop lay in is left out of the silence. A SIGCONT handled later than the late
+ * poll is pinned on a hand-driven clock in `check-supervisor-guard.test.ts`: which thread the kernel gives it to is not ours to
  * set. `check` and `query` share the one supervisor; this drives `query`, the cheaper of the two.
  *
  * The cases send signals to the group, as a terminal does. The group is a job in this session
