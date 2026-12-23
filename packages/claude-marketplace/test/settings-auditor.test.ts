@@ -313,6 +313,12 @@ describe('settings auditor answer shapes', () => {
       }
     });
 
+    it('answers "there, not readable" for a directory, which opens and cannot be read', async () => {
+      const directory = safePath.join(dir, 'directory.json');
+      await fs.mkdir(directory);
+      expect(await probePathAccess(directory, 'claudeSettings')).toEqual({ exists: true, readable: false, accessError: 'EISDIR' });
+    });
+
     // Opening one could wait for ever, so it is refused before a byte is read.
     it.skipIf(process.platform === 'win32')('never calls a device a readable settings file', async () => {
       expect(await probePathAccess('/dev/null', 'claudeSettings')).toEqual({ exists: true, readable: 'undetermined', accessError: 'EFTYPE' });

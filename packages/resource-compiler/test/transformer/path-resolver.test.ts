@@ -2,8 +2,7 @@
  * Tests for path resolver
  */
 
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { normalizePath } from '@vibe-agent-toolkit/utils/io';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { ioBesideProject, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, it, expect } from 'vitest';
 
@@ -87,31 +86,51 @@ describe('resolveMarkdownPath', () => {
     afterEach(suite.cleanupAll);
 
     it('finds the document, not the declaration file shipped beside it', () => {
-      const { root, importer } = projectWith('node_modules/@acme/prompts/package.json', 'node_modules/@acme/prompts/core.md', 'node_modules/@acme/prompts/core.md.d.ts');
+      const { root, importer } = projectWith('node_modules/@acme/prompts/core.md', 'node_modules/@acme/prompts/core.md.d.ts');
       expect(resolveMarkdownPath('@acme/prompts/core.md', importer)).toBe(safePath.join(root, 'node_modules/@acme/prompts/core.md'));
     });
 
-    it('takes the nearest package that has it', () => {
-      const { root, importer } = projectWith('node_modules/prompts/core.md', 'src/node_modules/prompts/core.md', 'src/deep/node_modules/prompts/other.md');
-      expect(resolveMarkdownPath('prompts/core.md', importer)).toBe(safePath.join(root, 'src/node_modules/prompts/core.md'));
+    it.each(['prompts', '@acme/prompts'])('takes the nearest %s, and never looks past it', (name) => {
+      const { root, importer } = projectWith(`node_modules/${name}/core.md`, `node_modules/${name}/old.md`, `src/node_modules/${name}/core.md`, 'src/deep/node_modules/@acme/other/core.md');
+      expect(resolveMarkdownPath(`${name}/core.md`, importer)).toBe(safePath.join(root, 'src/node_modules', name, 'core.md'));
+      expect(resolveMarkdownPath(`${name}/old.md`, importer)).toBeNull();
+    });
+
+    it('takes the document the nearest package exports, not one an older copy above it keeps at the path', () => {
+      const root = suite.create();
+      plantFiles(root, {
+        'node_modules/prompts/package.json': '{ "version": "1.0.0" }',
+        'node_modules/prompts/core.md': '# Old',
+        'src/node_modules/prompts/package.json': '{ "version": "2.0.0", "exports": { "./core.md": "./dist/core.md" } }',
+        'src/node_modules/prompts/dist/core.md': '# New',
+      });
+      expect(resolveMarkdownPath('prompts/core.md', safePath.join(root, 'src/index.ts'))).toBe(safePath.join(root, 'src/node_modules/prompts/dist/core.md'));
     });
 
     it.each(['prompts', '@acme/prompts'])('finds the document the exports of %s map the path to, and nothing for one that is not there', (name) => {
       const { root, importer } = projectWithExports();
-      expect(resolveMarkdownPath(`${name}/docs/core.md`, importer)).toBe(toForwardSlash(normalizePath(safePath.join(root, 'node_modules', name, 'dist/docs/core.md'), { within: root })));
+      expect(resolveMarkdownPath(`${name}/docs/core.md`, importer)).toBe(safePath.join(root, 'node_modules', name, 'dist/docs/core.md'));
       expect(resolveMarkdownPath(`${name}/docs/gone.md`, importer)).toBeNull();
       expect(resolveMarkdownPath(`${name}/hidden/core.md`, importer)).toBeNull();
     });
 
-    it('takes the file that is at the path before what the exports say', () => {
+    it('takes what the exports say before the file at the path, and that file where they say nothing', () => {
       const { root, importer } = projectWithExports();
-      plantFiles(root, { 'node_modules/prompts/docs/core.md': '# Plain' });
-      expect(resolveMarkdownPath('prompts/docs/core.md', importer)).toBe(safePath.join(root, 'node_modules/prompts/docs/core.md'));
+      plantFiles(root, { 'node_modules/prompts/docs/core.md': '# Plain', 'node_modules/prompts/docs/gone.md': '# Plain', 'node_modules/prompts/plain.md': '# Plain' });
+      expect(resolveMarkdownPath('prompts/docs/core.md', importer)).toBe(safePath.join(root, 'node_modules/prompts/dist/docs/core.md'));
+      expect(resolveMarkdownPath('prompts/docs/gone.md', importer)).toBeNull();
+      expect(resolveMarkdownPath('prompts/plain.md', importer)).toBe(safePath.join(root, 'node_modules/prompts/plain.md'));
     });
 
     it('says a package is broken, not that the document is missing', () => {
       const { importer } = projectWith('node_modules/prompts/package.json');
       expect(() => resolveMarkdownPath('prompts/docs/core.md', importer)).toThrow(expect.objectContaining({ code: 'ASSET_REFERENCE_UNREADABLE' }));
+    });
+
+    it('refuses exports that lead out of the package', () => {
+      const root = suite.create();
+      plantFiles(root, { 'secret.md': '# Secret', 'node_modules/prompts/package.json': JSON.stringify({ exports: { './core.md': './../../secret.md' } }) });
+      expect(() => resolveMarkdownPath('prompts/core.md', safePath.join(root, 'index.ts'))).toThrow(expect.objectContaining({ code: 'PATH_ESCAPES_ROOT' }));
     });
 
     it('looks outside the project on purpose', async () => {

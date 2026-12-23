@@ -10,7 +10,7 @@
 
 import { AsyncResource } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
-import nodeFs, { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import nodeFs, { type BigIntStats, chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,6 +25,20 @@ import { safePath } from '../../src/path-core.js';
 import { CANNOT_DENY_READS } from '../../src/testing/platform-gates.js';
 import { tempDirTracker } from '../../src/testing/temp-dir.js';
 import { ioDeltaOf } from '../helpers/io-delta.js';
+
+const capability = symlinkCapability();
+
+/** A root reached through `link`, which leads to `target`; `below` is what follows the link in its path. */
+interface LinkedRoot {
+  readonly link: string;
+  readonly target: string;
+  readonly below: string;
+}
+
+const LINKED_ROOTS: [string, LinkedRoot][] = [
+  ['through a linked directory', { link: 'current', target: 'rel', below: 'docs' }],
+  ['by a link', { link: 'docs', target: 'build', below: '' }],
+];
 
 const scratch = tempDirTracker('watch-directories-');
 const running: DirectoriesWatch[] = [];
@@ -122,6 +136,13 @@ async function seenAfter(looks: Looks, change: () => void, path: string, text: s
   }
 }
 
+/** Delete `directory`, up to the end of the look that follows the watch now made above it: the next needs an event. */
+async function goneAfter(looks: Looks, directory: string, path: string): Promise<void> {
+  await seenAfter(looks, () => rmSync(directory, { recursive: true, force: true }), path, undefined);
+  await looks.until(() => true);
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
 const REAL_WAYS: readonly NodeJS.Platform[] = process.platform === 'darwin' ? ['darwin', 'linux'] : [process.platform];
 
 describe.each(REAL_WAYS)('watchDirectories over a real tree, as on %s', (system) => {
@@ -160,7 +181,7 @@ describe.each(REAL_WAYS)('watchDirectories over a real tree, as on %s', (system)
   it('waits for a root that is deleted, then made again', async () => {
     writeFileSync(at('a.md'), 'one');
     const looks = await restingLooksAt();
-    await seenAfter(looks, () => rmSync(root, { recursive: true, force: true }), at('a.md'), undefined);
+    await goneAfter(looks, root, at('a.md'));
     for (const text of ['two', 'three']) {
       await seenAfter(looks, () => {
         mkdirSyncReal(root, { recursive: true });
@@ -182,7 +203,35 @@ describe.each(REAL_WAYS)('watchDirectories over a real tree, as on %s', (system)
     }
     expect(looks.unwatched).toEqual([]);
   });
+
+  it.skipIf(capability === null).each(LINKED_ROOTS)('sees a root reached %s deleted, made again, then changed', async (_what, linked) => {
+    const real = safePath.join(at(linked.target), linked.below);
+    mkdirSyncReal(real, { recursive: true });
+    const given = linkedRoot(linked);
+    const looks = await restingLooksAt(given);
+    const file = safePath.join(given, 'a.md');
+    await seenAfter(looks, () => writeFileSync(file, 'one'), file, 'one');
+    await goneAfter(looks, real, file);
+    for (const text of ['two', 'three']) {
+      await seenAfter(looks, () => {
+        mkdirSyncReal(real, { recursive: true });
+        writeFileSync(file, text);
+      }, file, text);
+    }
+    expect(looks.unwatched).toEqual([]);
+  });
 });
+
+function linkTo(target: string, link: string): void {
+  if (capability === null) throw new Error('this host makes no links: skip the test');
+  createSymlink(capability, at(target), at(link), 'junction');
+}
+
+/** Make the link, and answer the path through it. */
+function linkedRoot({ link, target, below }: LinkedRoot): string {
+  linkTo(target, link);
+  return safePath.join(at(link), below);
+}
 
 interface StandInWatches {
   /** The directory of each watch made, in order, `/**` after one that is recursive. */
@@ -316,7 +365,6 @@ describe('watchDirectories, event by event', () => {
   });
 
   it('does not enter a linked directory', async (ctx) => {
-    const capability = symlinkCapability();
     if (capability === null) return ctx.skip('this process may not make a link');
     watchAs('linux');
     createSymlink(capability, scratch.create(), at('linked'), 'dir');
@@ -436,6 +484,86 @@ describe('watchDirectories, event by event', () => {
     const looks = await looksAt();
     expect(watches.open()).toEqual([realOf(safePath.join(root, '..'))]);
     expect(looks.unwatched).toEqual([]);
+  });
+
+  it.skipIf(capability === null)('watches a linked root where it really is, and tells of what lies below it', async () => {
+    watchAs('linux');
+    mkdirSyncReal(at('build', 'sub'), { recursive: true });
+    const asked = new Set<string>();
+    const looks = await settledLooksAt(linkedRoot({ link: 'docs', target: 'build', below: '' }), undefined, (path) => {
+      asked.add(path);
+      return true;
+    });
+    expect(watches.made).toEqual([`${here}/build`, `${here}/build/sub`]);
+    watches.send(`${here}/build/sub`, 'a.md');
+    await settle();
+    expect(looks.count()).toBe(3);
+    expect([...asked]).toEqual(['sub', 'sub/a.md']);
+  });
+
+  it.skipIf(capability === null).each(LINKED_ROOTS)('waits for a root reached %s where it will really be', async (_what, linked) => {
+    if (linked.below !== '') mkdirSyncReal(at(linked.target));
+    const above = linked.below === '' ? here : `${here}/${linked.target}`;
+    const looks = await settledLooksAt(linkedRoot(linked));
+    expect(watches.open()).toEqual([above]);
+    const real = safePath.join(at(linked.target), linked.below);
+    mkdirSyncReal(real);
+    watches.send(above, linked.below === '' ? linked.target : linked.below);
+    await settle();
+    expect(watches.open()).toEqual([realOf(real)]);
+    expect(looks.unwatched).toEqual([]);
+  });
+
+  it.skipIf(capability === null)('names a root that is a link to itself, and waits for another', async () => {
+    linkTo('loop', 'loop');
+    const looks = await settledLooksAt(at('loop'));
+    expect(looks.unwatched).toEqual([`${at('loop')} ELOOP`]);
+    expect(watches.open()).toEqual([here]);
+  });
+
+  it('names each directory above a missing root that the system will not watch', async () => {
+    mkdirSyncReal(at('a', 'b'), { recursive: true });
+    watches.refused.set(`${here}/a/b`, watchError('EACCES', -13)).set(`${here}/a`, watchError('EACCES', -13));
+    const looks = await settledLooksAt(at('a', 'b', 'missing'));
+    expect(looks.unwatched).toEqual([`${here}/a/b EACCES`, `${here}/a EACCES`]);
+    expect(watches.open()).toEqual([here]);
+  });
+
+  it('names a directory again when it is refused again', async () => {
+    watchAs('linux');
+    mkdirSyncReal(at('full'));
+    const full = `${here}/full`;
+    const refusal = watchError('ENOSPC', -28);
+    watches.refused.set(full, refusal);
+    const looks = await settledLooksAt();
+    watches.refused.clear();
+    watches.send(here, 'a');
+    await settle();
+    expect(watches.open()).toEqual([here, full]);
+    rmSync(at('full'), { recursive: true });
+    watches.send(here, 'a');
+    await settle();
+    mkdirSyncReal(at('full'));
+    watches.refused.set(full, refusal);
+    watches.send(here, 'a');
+    await settle();
+    expect(looks.unwatched).toEqual([`${full} ENOSPC`, `${full} ENOSPC`]);
+  });
+
+  it('watches a directory made again with the number of the one that is gone', async () => {
+    watchAs('linux');
+    mkdirSyncReal(at('sub'));
+    await settledLooksAt();
+    // Linux gives a new directory the number of one just deleted: only the time it was made differs.
+    const real = nodeFs.lstatSync.bind(nodeFs) as (...args: unknown[]) => BigIntStats;
+    const madeAgain = (path: string, ...rest: unknown[]): BigIntStats => {
+      const stats = real(path, ...rest);
+      return path === `${here}/sub` ? Object.assign(stats, { birthtimeNs: stats.birthtimeNs + 1n }) : stats;
+    };
+    vi.spyOn(nodeFs, 'lstatSync').mockImplementation(madeAgain as unknown as typeof nodeFs.lstatSync);
+    watches.send(here, 'sub');
+    await settle();
+    expect(watches.made).toEqual([here, `${here}/sub`, `${here}/sub`]);
   });
 
   it('names a directory the system will not watch once, watches the rest, and picks it up when it can', async () => {

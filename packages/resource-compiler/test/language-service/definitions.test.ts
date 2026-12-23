@@ -37,4 +37,16 @@ describe('enhanceDefinitions', () => {
     ]);
     expect(moved).toEqual({ 'io.fs.reads': 1 });
   });
+
+  it.each([
+    ["an import's path", '/core.md'],
+    ['a fragment', '.second'],
+  ])("gives TypeScript's own answer for %s when the document is not found", (_what, at) => {
+    const fileName = safePath.join(suite.create(), 'index.ts');
+    const code = CODE.replace('./core.md', '@alias/core.md');
+    const own = [{ fileName: 'core.md.d.ts' }];
+    const program = { getSourceFile: () => ts.createSourceFile(fileName, code, ts.ScriptTarget.ES2024, true) };
+    const info = { languageService: { getProgram: () => program, getDefinitionAtPosition: () => own } };
+    expect(enhanceDefinitions(ts, info, fileName, code.indexOf(at))).toBe(own);
+  });
 });

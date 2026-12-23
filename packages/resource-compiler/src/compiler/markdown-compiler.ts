@@ -6,11 +6,12 @@ import { dirname } from 'node:path';
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern, filePatternReach, type UnreadablePathRuling } from '@vibe-agent-toolkit/utils/expand';
-import { mkdirSyncReal, readFileSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
 import { generateJavaScript } from './javascript-generator.js';
 import { toMarkdownResource } from './markdown-parser.js';
+import { readMarkdownText } from './markdown-text.js';
 import type { CompileOptions, CompileResult } from './types.js';
 
 const DEFAULT_PATTERN = '**/*.md';
@@ -106,7 +107,7 @@ function compileSingleFile(
 
   try {
     // Read markdown file
-    const markdownContent = readFileSync(sourcePath).toString('utf-8');
+    const markdownContent = readMarkdownText(sourcePath);
 
     if (verbose) {
       console.log(`  Processing ${relativeFilePath}...`);

@@ -21,7 +21,7 @@ import {
  * @param info - Plugin create info
  * @param fileName - File being edited
  * @param position - Cursor position
- * @returns Enhanced definition info, or original if no enhancements needed
+ * @returns Enhanced definition info; TypeScript's own where there is no document to go to
  */
 export function enhanceDefinitions(
   ts: any,
@@ -50,21 +50,22 @@ export function enhanceDefinitions(
     // Check if clicking on a markdown import
     const importPath = getMarkdownPathFromImport(ts, ts.isStringLiteral(node) ? node.parent : node);
     if (importPath) {
-      return createMarkdownFileDefinition(importPath, fileName);
+      return createMarkdownFileDefinition(importPath, fileName) ?? info.languageService.getDefinitionAtPosition(fileName, position);
     }
 
     // Check if clicking on a fragment property
     const expressionInfo = getMarkdownPathFromExpression(ts, node, sourceFile);
     if (expressionInfo) {
-      return createMarkdownFragmentDefinition(
+      const definition = createMarkdownFragmentDefinition(
         info,
         expressionInfo.markdownPath,
         expressionInfo.fragmentName,
         fileName,
       );
+      if (definition) return definition;
     }
 
-    // Not a markdown context - return original definitions
+    // Nothing of markdown here, or a document that is not found: TypeScript's own answer
     return info.languageService.getDefinitionAtPosition(fileName, position);
   } catch (error) {
     info.project.projectService.logger.info(

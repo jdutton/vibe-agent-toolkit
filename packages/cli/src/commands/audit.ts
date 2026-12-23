@@ -45,6 +45,7 @@ import {
   validatePlugin,
   type ClaudeMarketplaceInventory,
   type ClaudePluginInventory,
+  type ClaudePluginInventoryOptions,
   type CompatibilityResult,
   type EffectiveSettings,
   type Target,
@@ -154,7 +155,11 @@ import {
  * with them to every lane that validates a skill, so each project root an audit
  * reaches is crawled once per run (see {@link withAuditRun}, which opens the run).
  */
-type AuditRunOptions = AuditOptions & { readonly registries: RunSkillRegistries };
+type AuditRunOptions = AuditOptions & {
+  readonly registries: RunSkillRegistries;
+  /** Whose files the run reads: `claudeSettings` for what Claude installed (`--user`), `operatorPath` for a path it was given. */
+  readonly purpose: ClaudePluginInventoryOptions['purpose'];
+};
 
 /**
  * An audit's options with the `validation:` its caller sets in place of every one the project's
@@ -1029,7 +1034,7 @@ async function auditUserDirectories(
     // In order: the targets share the run and the logger.
     await forEachInOrder(targets, async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
-      appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run), logger, scanRoot));
+      appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run, 'claudeSettings'), logger, scanRoot));
     });
 
     // The `--user` report is assembled here rather than by `buildAuditReport`, so
@@ -1357,7 +1362,7 @@ async function auditReportInRun(
   logger.debug(`Auditing resources at: ${scanPath}`);
 
   const scanRoot = deriveScanRoot(scanPath);
-  const scanned = await auditSubject(scanPath, recursive, inAuditRun(options, run), logger, scanRoot);
+  const scanned = await auditSubject(scanPath, recursive, inAuditRun(options, run, 'operatorPath'), logger, scanRoot);
 
   // Build config-aware context scoped to the single derived config root —
   // used by compat analysis to resolve the plugin-level `targets` union.
@@ -1627,10 +1632,11 @@ async function runInventoryDetectors(
   scanPath: string,
   type: ValidationResult['type'],
   locationRoot: string,
+  purpose: AuditRunOptions['purpose'],
   prebuiltInv?: ClaudePluginInventory | ClaudeMarketplaceInventory,
 ): Promise<ValidationIssue[]> {
   if (type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
-    const inv = prebuiltInv?.kind === 'plugin' ? prebuiltInv : await pluginInventoryAt(scanPath);
+    const inv = prebuiltInv?.kind === 'plugin' ? prebuiltInv : await pluginInventoryAt(scanPath, purpose);
     return [
       ...detectDeclaredButMissing(inv, locationRoot),
       ...detectPresentButUndeclared(inv, locationRoot),
@@ -1639,7 +1645,7 @@ async function runInventoryDetectors(
     ];
   }
   if (type === 'marketplace') {
-    const inv = prebuiltInv?.kind === 'marketplace' ? prebuiltInv : await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot, purpose: 'operatorPath' });
+    const inv = prebuiltInv?.kind === 'marketplace' ? prebuiltInv : await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot, purpose });
     return detectMarketplacePluginSourceMissing(inv, locationRoot);
   }
   return [];
@@ -1691,8 +1697,9 @@ async function appendPluginInventoryToSurfaceResults(
   scanPath: string,
   logger: ReturnType<typeof createLogger>,
   locationRoot: string,
+  purpose: AuditRunOptions['purpose'],
 ): Promise<void> {
-  const inventoryIssues = await runInventoryDetectors(scanPath, RESOURCE_TYPE_CLAUDE_PLUGIN, locationRoot);
+  const inventoryIssues = await runInventoryDetectors(scanPath, RESOURCE_TYPE_CLAUDE_PLUGIN, locationRoot, purpose);
   logger.debug(`Inventory detectors emitted ${inventoryIssues.length.toString()} issues for plugin (multi-surface) at ${scanPath}`);
   for (const r of surfaceResults) {
     if (r.type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
@@ -1791,8 +1798,8 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 }
 
 /** The command's options inside `run`: its skill registries ride with them. */
-function inAuditRun(options: AuditOptions, run: RunContext): AuditRunOptions {
-	return { ...options, registries: runSkillRegistries(run) };
+function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose']): AuditRunOptions {
+	return { ...options, registries: runSkillRegistries(run), purpose };
 }
 
 /**
@@ -2009,7 +2016,7 @@ async function validateAuditSubject(
 					.map((s) => safePath.resolve(s.path)),
 			);
 			appendAll(surfaceResults, (await validatePluginSkillsViaInventory(scanPath, options, logger, locationRoot, alreadyValidated)));
-			await appendPluginInventoryToSurfaceResults(surfaceResults, scanPath, logger, locationRoot);
+			await appendPluginInventoryToSurfaceResults(surfaceResults, scanPath, logger, locationRoot, options.purpose);
 		}
 		return surfaceResults;
 	}
@@ -2022,9 +2029,9 @@ async function validateAuditSubject(
 		const result = await validate(scanPath, { validatePlugin, locationRoot });
 		if (resourceFormat.type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
 			// Build the inventory once; reuse it for both parse-error surfacing and detectors.
-			const inv = await pluginInventoryAt(scanPath);
+			const inv = await pluginInventoryAt(scanPath, options.purpose);
 			appendInventoryParseErrors(result, inv, locationRoot);
-			const pluginInventoryIssues = await runInventoryDetectors(scanPath, RESOURCE_TYPE_CLAUDE_PLUGIN, locationRoot, inv);
+			const pluginInventoryIssues = await runInventoryDetectors(scanPath, RESOURCE_TYPE_CLAUDE_PLUGIN, locationRoot, options.purpose, inv);
 			appendIssues(result, pluginInventoryIssues);
 			logger.debug(`Inventory detectors emitted ${pluginInventoryIssues.length.toString()} issues for plugin at ${scanPath}`);
 			// Also validate every skill the plugin ships via the inventory walker.
@@ -2036,8 +2043,8 @@ async function validateAuditSubject(
 			// recursion into co-located, path-source plugins. discovered.plugins[]
 			// is populated only for path sources that exist on disk (git/npm/unknown
 			// sources are declarations only and stay out of scope).
-			const marketplaceInv = await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot, purpose: 'operatorPath' });
-			const marketplaceInventoryIssues = await runInventoryDetectors(scanPath, 'marketplace', locationRoot, marketplaceInv);
+			const marketplaceInv = await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose });
+			const marketplaceInventoryIssues = await runInventoryDetectors(scanPath, 'marketplace', locationRoot, options.purpose, marketplaceInv);
 			appendIssues(result, marketplaceInventoryIssues);
 			logger.debug(`Inventory detectors emitted ${marketplaceInventoryIssues.length.toString()} issues for marketplace at ${scanPath}`);
 			const pluginResults = await recurseIntoMarketplacePlugins(marketplaceInv, recursive, options, logger, locationRoot);
@@ -2107,7 +2114,7 @@ async function validatePluginSkillsViaInventory(
 	locationRoot: string,
 	excludeSkillPaths: ReadonlySet<string> = new Set(),
 ): Promise<ValidationResult[]> {
-	const inv = await pluginInventoryAt(scanPath);
+	const inv = await pluginInventoryAt(scanPath, options.purpose);
 	const results: ValidationResult[] = [];
 	// In order: the skills share the population cache and the logger.
 	await forEachInOrder(inv.discovered.skills, async (skill) => {
@@ -2962,10 +2969,15 @@ async function handleFileEntry(
  * Validate a directory the population found holding `.claude-plugin/` — a
  * plugin or a marketplace, whichever the unified validator decides.
  */
-async function validatePluginDirectory(dir: string, logger: ReturnType<typeof createLogger>, locationRoot: string): Promise<ValidationResult> {
+async function validatePluginDirectory(
+  dir: string,
+  logger: ReturnType<typeof createLogger>,
+  locationRoot: string,
+  purpose: AuditRunOptions['purpose'],
+): Promise<ValidationResult> {
   logger.debug(`Validating resource directory: ${dir}`);
   const result = await validate(dir, { validatePlugin, locationRoot });
-  const inv = await pluginInventoryAt(dir);
+  const inv = await pluginInventoryAt(dir, purpose);
   appendInventoryParseErrors(result, inv, locationRoot);
   return result;
 }
@@ -3066,14 +3078,14 @@ function getOrCreateInventoryRegistry(
  * answers `undefined` for a root it cannot serve — so there is no "no root, no source"
  * case to encode here.
  */
-function pluginInventoryAt(dir: string): Promise<Awaited<ReturnType<typeof extractClaudePluginInventory>>> {
+function pluginInventoryAt(dir: string, purpose: AuditRunOptions['purpose']): Promise<Awaited<ReturnType<typeof extractClaudePluginInventory>>> {
   const projectRoot = findProjectRoot(dir);
   return extractClaudePluginInventory(dir, {
     ...(projectRoot === null
       ? {}
       : { sharedRegistry: () => getOrCreateInventoryRegistry(projectRoot) }),
     gitTrackerSource: gitTrackerForProjectRoot,
-    purpose: 'operatorPath',
+    purpose,
   });
 }
 
@@ -3202,7 +3214,7 @@ async function validateScanSubject(
   const { locationRoot } = scanCtx;
   try {
     if (subject.kind === 'plugin') {
-      const result = await validatePluginDirectory(subject.dir, logger, locationRoot);
+      const result = await validatePluginDirectory(subject.dir, logger, locationRoot, options.purpose);
       claims.claim(subject.dir);
       return [result];
     }

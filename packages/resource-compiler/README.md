@@ -269,16 +269,19 @@ Compiles everything `compile` would, then again each file that is added or chang
 npx vat-compile-resources watch <input> <output> [options]
 ```
 
-The arguments and options are those of `compile`. An input directory that is not there yet is waited for.
+The arguments and options are those of `compile`. An input directory that is not there is
+waited for, and `watch` says so.
 What was compiled from a file you delete is left in place.
 
 What it cannot see:
 - A change to a matched link's target that lies outside the input directory or the pattern: `watch` names the
   link, and compiles it at the next change it does see.
 - A directory it may not read: `watch` names it once, keeps what it compiled from it, and goes on with the rest.
+- A link on the way to the input directory that is pointed elsewhere.
 - On Linux, a rename of a directory above the input directory.
+- On macOS, a directory above the input directory that is deleted, until the tree is made again.
 - Changes on some network drives and container mounts, where the system reports none.
-- On Linux, a directory past the user's inotify limit (`fs.inotify.max_user_watches`): it is reported.
+- On Linux, a directory past the user's inotify limit (`fs.inotify.max_user_watches`): `watch` counts them in one line.
 
 #### `generate-types` - Generate .md.d.ts Declaration Files
 

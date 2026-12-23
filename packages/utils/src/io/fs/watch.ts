@@ -10,14 +10,18 @@
  * ## What is not promised
  *
  * - Any system: a change made and undone between two looks is never seen. A linked directory is not
- *   entered, and a change to what a link leads to is not seen when it lies outside the tree. The tree
- *   moved away and another put in its place, by renaming it or a directory above it, may go unseen. A
- *   network drive or a container mount may deliver no event at all.
+ *   entered, and a change to what a link leads to is not seen when it lies outside the tree. A root
+ *   reached through a link is watched where the link led at the last look: the link pointed elsewhere
+ *   goes unseen until something changes there. So may the tree moved away and another put in its place,
+ *   by renaming it or a directory above it. A network drive or a container mount may deliver no event at all.
  * - macOS: a watch begins a moment after it is asked for, and events are delivered late. The extra look
  *   after a new watch covers a beginning shorter than the settling time; on a machine too busy for that,
- *   a change in between is seen at the next one.
+ *   a change in between is seen at the next one. A directory above the root deleted, root and all, is
+ *   seen only when the tree is made again.
  * - Linux: a rename of a directory above the tree is never seen. Every directory takes one of the user's
- *   inotify watches (`fs.inotify.max_user_watches`); one past the limit is reported (`ENOSPC`), not watched.
+ *   inotify watches (`fs.inotify.max_user_watches`); one past the limit is reported (`ENOSPC`), not
+ *   watched. Each look lists every watched directory again, since an event does not say whether a
+ *   directory came: about a third of a second at 10,000 of them.
  * - Windows: the tree's root is held open, so deleting it, or renaming a directory above it, may be
  *   refused, or finish only once the watch has let go of it.
  */
@@ -31,7 +35,7 @@ import { safePath, toForwardSlash } from '../../path-core.js';
 import { withGivenRoot } from '../place/root-store.js';
 
 import { realpathNativeSync } from './link-following.js';
-import { lstatSync, readdirSync, type WatchedDirectory, watchDirectory } from './primitives.js';
+import { lstatSync, readdirSync, readlinkSync, type WatchedDirectory, watchDirectory } from './primitives.js';
 
 /** How long a burst of events is gathered into one look, counted from the first of them. */
 const SETTLE_MS = 100;
@@ -154,18 +158,20 @@ class DirectoriesWatcher {
   /** Watch the tree, and nothing else; whether a watch was added. */
   private watchWhatIsThere(): boolean {
     const failures = new Map<string, unknown>();
-    // The real spelling, which Windows needs: events come in long names, never `RUNNER~1`.
-    const root = unlessFailing(this.root, failures, () => realpathNativeSync(this.root, this.root)) ?? safePath.resolve(this.root);
-    const tree = this.treeAt(root, failures);
-    const added = this.watchOnly(tree, failures);
-    for (const [directory, error] of failures) {
-      if (!this.unwatched.has(directory)) this.options.onUnwatched(directory, error);
+    try {
+      const root = realPlaceOf(this.root, failures);
+      const tree = this.treeAt(root, failures);
+      const added = this.watchOnly(tree, failures);
+      if (added !== undefined) return added;
+      // The directory above would tell nothing of what is in a root that is there.
+      if (tree.there.has(root) && this.lost.get(root)?.identity === tree.there.get(root)) throw cannotWatch(root, failures);
+      return this.watchAbove(root, failures);
+    } finally {
+      for (const [directory, error] of failures) {
+        if (!this.unwatched.has(directory)) this.options.onUnwatched(directory, error);
+      }
+      this.unwatched = failures;
     }
-    this.unwatched = failures;
-    if (added !== undefined) return added;
-    // The directory above would tell nothing of what is in a root that is there.
-    if (tree.there.has(root) && this.lost.get(root)?.identity === tree.there.get(root)) throw cannotWatch(root, failures);
-    return this.watchAbove(root, failures);
   }
 
   /** What to watch of the tree at `root`: nothing, when it is not there or cannot be listed. */
@@ -186,19 +192,18 @@ class DirectoriesWatcher {
    *
    * @throws When no directory can be watched
    */
-  private watchAbove(root: string, failures: ReadonlyMap<string, unknown>): boolean {
-    const refused = new Map(failures);
+  private watchAbove(root: string, failures: Map<string, unknown>): boolean {
     let below = root;
     for (let above = dirname(root); above !== below; above = dirname(above)) {
       const directory = above;
       const isNext = sameNameAs(basename(below));
-      const identity = unlessFailing(directory, refused, () => withGivenRoot(directory, () => identityOf(directory)));
+      const identity = unlessFailing(directory, failures, () => withGivenRoot(directory, () => identityOf(directory)));
       const there = new Map(identity === undefined ? [] : [[directory, identity]]);
-      const added = this.watchOnly({ there, recursive: false, matters: (_directory, name) => isNext(name) }, refused);
+      const added = this.watchOnly({ there, recursive: false, matters: (_directory, name) => isNext(name) }, failures);
       if (added !== undefined) return added;
       below = above;
     }
-    throw cannotWatch(root, refused);
+    throw cannotWatch(root, failures);
   }
 
   /**
@@ -270,6 +275,36 @@ function unlessFailing<T>(path: string, failures: Map<string, unknown>, act: () 
     failures.set(path, error);
     return undefined;
   }
+}
+
+/**
+ * Where `path` really is, or will be once it is made: the names that are missing, in the nearest
+ * directory above them that is there, and through a link that leads to nothing. The real spelling: a
+ * directory reached through a link is watched where it lies, and Windows tells of long names, never of
+ * `RUNNER~1`. A name the system will not resolve stays as given, and `failures` says why.
+ */
+function realPlaceOf(path: string, failures: Map<string, unknown>): string {
+  const refused = new Map<string, unknown>();
+  let missing = '';
+  let at = safePath.resolve(path);
+  for (;;) {
+    const here = at;
+    const real = unlessFailing(here, refused, () => realpathNativeSync(here, here));
+    if (real !== undefined || dirname(here) === here) {
+      // A refusal above is the reason for each one below it: the first is enough.
+      const [first] = refused;
+      if (first !== undefined) failures.set(...first);
+      return safePath.join(real ?? here, missing);
+    }
+    const target = refused.has(here) ? undefined : unlessFailing(here, refused, () => withGivenRoot(here, () => linkTextAt(here)));
+    at = safePath.resolve(dirname(here), target ?? '');
+    if (target === undefined) missing = safePath.join(basename(here), missing);
+  }
+}
+
+/** What the link at `path` says; `undefined` for anything but a link. */
+function linkTextAt(path: string): string | undefined {
+  return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
 }
 
 /**

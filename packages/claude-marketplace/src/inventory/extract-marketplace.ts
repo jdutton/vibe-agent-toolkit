@@ -3,7 +3,7 @@ import { MarketplaceManifestSchema } from '@vibe-agent-toolkit/agent-skills';
 import { forEachInOrder, hasParentTraversalSegment, isPathAbsentError, isVatError, PathEscapesRootError, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { requireFollowedStatSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
 
-import { type InputPurpose, readInputText } from '../input-reads.js';
+import { type InputPurpose, readTreeText } from '../input-reads.js';
 
 import { extractClaudePluginInventory } from './extract-plugin.js';
 import type { GitTrackerSource } from './extract-skill.js';
@@ -71,7 +71,7 @@ export async function extractClaudeMarketplaceInventory(
 
 	let raw: unknown;
 	try {
-		raw = JSON.parse(await readInputText(options.purpose, manifestFilePath));
+		raw = JSON.parse(await readTreeText(options.purpose, manifestFilePath));
 	} catch (e) {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return new ClaudeMarketplaceInventory({

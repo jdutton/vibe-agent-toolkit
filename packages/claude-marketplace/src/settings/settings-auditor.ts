@@ -9,9 +9,9 @@ import {
   type IssueSeverity,
   type SeverityCounts,
 } from '@vibe-agent-toolkit/schema';
-import { fsFaultOf, isPathAbsentError } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isNotARegularFileError, isPathAbsentError } from '@vibe-agent-toolkit/utils';
 
-import { inputPresent, type InputPurpose, readInputText, tryOpenInput } from '../input-reads.js';
+import { inputPresent, type InputPurpose, readInputText, tryReadInput } from '../input-reads.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import {
   getManagedSettingsCandidatePaths,
@@ -135,8 +135,9 @@ function undetermined(err: unknown): { exists: 'undetermined'; readable: 'undete
  * (`ENAMETOOLONG`, `wrong-type`) names a path nothing could ever be at, which is
  * reported, never skipped.
  *
- * Readable means it opened: a permission bit can allow what a lock or an ACL refuses. A named pipe,
- * socket or device is there but never waited on: `EFTYPE`.
+ * Readable means a byte could be read: a permission bit can allow what a lock or an ACL refuses, and a
+ * directory opens (`EISDIR`: not readable). A named pipe, socket or device is there but never waited on:
+ * `EFTYPE`.
  *
  * @param filePath - The settings file
  * @param purpose - Whose file it is: `claudeSettings` for a managed or user one, `operatorPath` for a
@@ -152,7 +153,7 @@ export async function probePathAccess(
 }> {
   let refusal: unknown;
   try {
-    await tryOpenInput(purpose, filePath);
+    await tryReadInput(purpose, filePath);
     return { exists: true, readable: true };
   } catch (err) {
     if (fsFaultOf(err)?.faultClass === 'absent') return { exists: false, readable: false };
@@ -167,7 +168,9 @@ export async function probePathAccess(
     return undetermined(err);
   }
   if (fsFaultOf(refusal)?.faultClass === 'refused') return { exists: true, readable: false };
-  return { exists: true, readable: 'undetermined', accessError: errorCode(refusal) };
+  // Of the wrong type, and no pipe or device left unread: a directory.
+  const isDirectory = fsFaultOf(refusal)?.faultClass === 'wrong-type' && !isNotARegularFileError(refusal);
+  return { exists: true, readable: isDirectory ? false : 'undetermined', accessError: errorCode(refusal) };
 }
 
 /**

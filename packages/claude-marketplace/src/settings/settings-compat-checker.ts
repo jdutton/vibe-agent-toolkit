@@ -108,7 +108,7 @@ interface CheckedFiles {
   readonly skillFiles: string[];
   /** Whether the plugin holds a `hooks.json` file at its root, through a link or not. */
   readonly hasHooks: boolean;
-  /** Every path the walk could not list or follow, a refused `hooks.json` link included. */
+  /** Every path the walk could not list or follow, and a root `hooks.json` that is there but no file. */
   readonly unchecked: SettingsUnchecked[];
 }
 
@@ -130,11 +130,11 @@ async function findCheckedFiles(pluginDir: string): Promise<CheckedFiles> {
   } catch (error) {
     return { skillFiles: [], hasHooks: false, unchecked: [{ path: pluginDir, reason: reasonOf(error) }] };
   }
-  return {
-    skillFiles: tree.files.filter((file) => basename(file) === 'SKILL.md'),
-    hasHooks: tree.files.includes(safePath.join(pluginDir, 'hooks.json')),
-    unchecked: tree.unlistable,
-  };
+  const hooks = safePath.join(pluginDir, 'hooks.json');
+  const hasHooks = tree.files.includes(hooks);
+  const unchecked = [...tree.unlistable];
+  if (tree.notFiles.includes(hooks)) unchecked.push({ path: hooks, reason: 'not a regular file, so it cannot say what hooks the plugin has' });
+  return { skillFiles: tree.files.filter((file) => basename(file) === 'SKILL.md'), hasHooks, unchecked };
 }
 
 /**

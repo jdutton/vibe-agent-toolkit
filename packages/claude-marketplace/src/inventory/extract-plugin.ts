@@ -10,7 +10,7 @@ import type {
 import { type ResourceRegistry, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, memoized, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 
-import { type InputPurpose, listInput, readInputText } from '../input-reads.js';
+import { type InputPurpose, listInput, readTreeText } from '../input-reads.js';
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
 
 import {
@@ -152,7 +152,7 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 		return { rawManifest: undefined, manifest: {} };
 	}
 
-	const raw = await readInputText(purpose, manifestFilePath).catch((e: unknown) => {
+	const raw = await readTreeText(purpose, manifestFilePath).catch((e: unknown) => {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return null;
 	});
@@ -567,7 +567,7 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 		if (presenceOrRecord(path, absolute, parseErrors) !== 'present') return;
 		let raw: string;
 		try {
-			raw = await readInputText(purpose, path);
+			raw = await readTreeText(purpose, path);
 		} catch (e) {
 			parseErrors.push(recordedFailure(path, `${label} could not be read: ${(e as Error).message}`, e));
 			return;

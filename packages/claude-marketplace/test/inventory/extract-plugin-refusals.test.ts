@@ -12,7 +12,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { ioBesideProject, refuseAsyncFs, setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -49,7 +49,7 @@ const suite = setupAsyncTempDirSuite('vat-plugin-refusal-');
  */
 async function extractWithRefusal(
 	name: string,
-	method: 'readdir' | 'readFile',
+	method: 'readdir' | 'open',
 	refusedRel: string[],
 ): Promise<{ inv: ClaudePluginInventory; refused: string }> {
 	const root = safePath.join(suite.getTempDir(), name);
@@ -87,8 +87,24 @@ describe('extractClaudePluginInventory — a refused path is a parse error, not 
 	});
 
 	it('records a hooks/hooks.json it could not read, rather than passing it as valid JSON', async () => {
-		const { inv, refused } = await extractWithRefusal('hooks-refused', 'readFile', ['hooks', 'hooks.json']);
+		const { inv, refused } = await extractWithRefusal('hooks-refused', 'open', ['hooks', 'hooks.json']);
 		expect(recordedAgainst(inv, refused)).toEqual([expect.stringMatching(/hooks\/hooks\.json could not be read: .*EACCES/)]);
+	});
+
+	// A device stands for a named pipe: neither is a file, and a pipe nobody writes to would be read for ever.
+	it.skipIf(process.platform === 'win32').each([
+		['.claude-plugin', 'plugin.json'],
+		['hooks', 'hooks.json'],
+	])('refuses a %s/%s that is no file, unread', async (...names) => {
+		const capability = symlinkCapability();
+		if (capability === null) throw new Error('a POSIX host makes links');
+		const root = safePath.join(suite.getTempDir(), `device-${names[1]}`);
+		buildPlugin(root);
+		const path = safePath.join(root, ...names);
+		rmSync(path);
+		createSymlink(capability, '/dev/null', path, 'file');
+		const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+		expect(inv.parseErrors).toEqual([expect.objectContaining({ path, unreadable: true, message: expect.stringContaining('EFTYPE') })]);
 	});
 
 	it.each(['claudeSettings', 'operatorPath'] as const)('lists and reads a plugin outside the project on purpose (%s)', async (purpose) => {
@@ -97,7 +113,7 @@ describe('extractClaudePluginInventory — a refused path is a parse error, not 
 		rmSync(safePath.join(root, 'skills'), { recursive: true });
 		const moved = await ioBesideProject(suite.getTempDir(), () => extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose }));
 		expect(moved['io.fs.readdir']).toBe(6);
-		expect(moved['io.fs.reads']).toBe(2);
+		expect(moved['io.fs.open']).toBe(2);
 		expect(moved['io.place.unintended']).toBeUndefined();
 	});
 

@@ -437,6 +437,28 @@ describe('filePatternReach', () => {
     expect(paths.filter(reach(pattern))).toEqual(reached);
   });
 
+  it.each([
+    'docs/caf\u00E9/*.md',
+    'docs/cafe\u0301/*.md',
+    'DOCS/*.MD',
+    'docs/CAF\u00C9/a.md',
+    '{docs,Lib}/A.md',
+    'docs/\uFB01le/a.md',
+    'docs/file/a.md',
+  ])('admits exactly the files the pattern names, however this system spells them: %s', async (pattern) => {
+    const directory = scratch.create();
+    const files = ['docs/cafe\u0301/a.md', 'docs/b.md', 'docs/\uFB01le/a.md', 'lib/a.md', 'lib/b.txt'];
+    plantFiles(directory, Object.fromEntries(files.map((file) => [file, ''])));
+    // The pattern's own spelling comes back for a name it says in full.
+    const spelled = (file: string): string => file.normalize('NFKD').toLowerCase();
+    const named = new Set((await expandFilePattern(pattern, { directory, dotFiles: false, unreadable: 'refuse' })).map(spelled));
+    const admits = filePatternReach(pattern, { directory, dotFiles: false });
+    expect(files.filter(admits)).toEqual(files.filter((file) => named.has(spelled(file))));
+    // And every directory on the way to one.
+    const above = [...named].flatMap((file) => [...file.matchAll(/\//g)].map(({ index }) => file.slice(0, index)));
+    expect(above.filter((directoryName) => !admits(directoryName))).toEqual([]);
+  });
+
   it('takes a name that starts with a dot when the files do', () => {
     expect(reach('**/*.md', true)('.a/.b.md')).toBe(true);
   });

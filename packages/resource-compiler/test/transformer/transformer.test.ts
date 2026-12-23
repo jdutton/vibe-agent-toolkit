@@ -4,6 +4,7 @@
 
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import ts from 'typescript';
 import { describe, it, expect } from 'vitest';
 
@@ -42,6 +43,17 @@ function transformCode(sourceCode: string, fileName: string): string {
 }
 
 describe('createTransformer', () => {
+  it('throws, naming it, on an import from a package whose package.json is broken', () => {
+    const scratch = tempDirTracker('transformer-');
+    try {
+      const root = scratch.create();
+      plantFiles(root, { 'node_modules/prompts/package.json': '{', 'node_modules/prompts/core.md': '# Core' });
+      expect(() => transformCode("import * as Core from 'prompts/core.md';", safePath.join(root, 'index.ts'))).toThrow(`${root}/node_modules/prompts/package.json cannot be read`);
+    } finally {
+      scratch.cleanupAll();
+    }
+  });
+
   describe('namespace imports', () => {
     it('should transform namespace import to const declaration', () => {
       const fileName = safePath.join(FIXTURES_DIR, TEST_TS_FILE);

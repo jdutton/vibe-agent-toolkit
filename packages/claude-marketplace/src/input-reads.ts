@@ -6,15 +6,29 @@
 import type { Dirent } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import { entryPresentIn, type IoPurpose, outside } from '@vibe-agent-toolkit/utils/io';
+import { type CountedReader, entryPresentIn, type IoPurpose, outside } from '@vibe-agent-toolkit/utils/io';
 
 /** `claudeSettings`: Claude's own state, managed or under `~/.claude`. `operatorPath`: a project's, or one the operator named. */
 export type InputPurpose = Extract<IoPurpose, 'claudeSettings' | 'operatorPath'>;
 
-/** The file's text. */
+/** The file's text. A pipe is read to its end: the operator may name one. */
 export async function readInputText(purpose: InputPurpose, path: string): Promise<string> {
   const bytes = purpose === 'claudeSettings' ? outside.readFile('claudeSettings', path) : outside.readFile('operatorPath', path);
   return (await bytes).toString('utf-8');
+}
+
+/**
+ * The text of a file met in a plugin's tree.
+ *
+ * @throws an `EFTYPE` errno for a named pipe, socket or device, unread: it could be waited on for ever
+ */
+export async function readTreeText(purpose: InputPurpose, path: string): Promise<string> {
+  const reader = await openInput(purpose, path);
+  try {
+    return (await reader.readAll()).toString('utf-8');
+  } finally {
+    await reader.close();
+  }
 }
 
 /** The directory's entries, no link followed. */
@@ -24,10 +38,18 @@ export function listInput(purpose: InputPurpose, path: string): Promise<Dirent<s
     : outside.readdir('operatorPath', path, { withFileTypes: true });
 }
 
-/** Opens the file for reading and closes it: the only true test of whether it can be read. */
-export async function tryOpenInput(purpose: InputPurpose, path: string): Promise<void> {
-  const open = purpose === 'claudeSettings' ? outside.openForReading('claudeSettings', path) : outside.openForReading('operatorPath', path);
-  await (await open).close();
+/** Opens the file and reads a byte: the only true test of whether it can be read. A directory opens, and refuses the read. */
+export async function tryReadInput(purpose: InputPurpose, path: string): Promise<void> {
+  const reader = await openInput(purpose, path);
+  try {
+    await reader.read(Buffer.alloc(1), 0);
+  } finally {
+    await reader.close();
+  }
+}
+
+function openInput(purpose: InputPurpose, path: string): Promise<CountedReader> {
+  return purpose === 'claudeSettings' ? outside.openForReading('claudeSettings', path) : outside.openForReading('operatorPath', path);
 }
 
 /**

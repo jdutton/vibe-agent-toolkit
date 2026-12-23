@@ -75,6 +75,9 @@ class ChangeCompiler {
   /** What is not watched, and why: told after the listing, which may say more of the same directory. */
   private readonly notWatched = new Map<string, unknown>();
 
+  /** Whether the input directory was there at the last look. */
+  private there = true;
+
   private readonly directory: string;
 
   constructor(private readonly options: CompileOptions) {
@@ -84,6 +87,7 @@ class ChangeCompiler {
 
   async look(): Promise<void> {
     const { last } = this;
+    await this.sayWhenNotThere();
     const { files, unreadable } = await this.listed(last === undefined);
     this.sayWhatIsMissing(unreadable);
     const now = new Map(await mapWithConcurrency(files, async (file) => [file, await stateOf(this.pathOf(file), this.directory)] as const));
@@ -101,6 +105,13 @@ class ChangeCompiler {
     this.notWatched.set(this.inInput(directory), error);
   }
 
+  /** The input may be a mistyped one, and nothing else would tell it from an empty one. Said again when it goes again. */
+  private async sayWhenNotThere(): Promise<void> {
+    const there = (await stateOf(this.directory, this.directory)) !== 'absent';
+    if (!there && this.there) console.log(`Note: ${this.options.inputDir} is not there: waiting for it`);
+    this.there = there;
+  }
+
   /** The files matched, and each path the system would not show, with why: what is beneath it is left out. */
   private async listed(first: boolean): Promise<{ files: string[]; unreadable: ReadonlyMap<string, unknown> }> {
     const unreadable = new Map<string, unknown>();
@@ -111,13 +122,25 @@ class ChangeCompiler {
     return { files, unreadable };
   }
 
-  /** Name, once while it lasts, each path that cannot be read, and each directory that is not watched. */
+  /**
+   * Name, once while it lasts, each path that cannot be read, and each directory that is not watched. Past
+   * the system's limit that is every directory left, so those are counted.
+   */
   private sayWhatIsMissing(unreadable: ReadonlyMap<string, unknown>): void {
     for (const [path, error] of unreadable) {
       if (!this.unreadable.has(path)) console.error(`Watcher error: ${this.shown(path)} is left out until it can be read: ${messageOf(error)}`);
     }
+    const pastLimit: [path: string, error: unknown][] = [];
     for (const [path, error] of this.notWatched) {
-      if (!unreadable.has(path)) console.error(`Watcher error: changes in ${this.shown(path)} are not seen: ${messageOf(error)}`);
+      if (unreadable.has(path)) continue;
+      if (fsFaultOf(error)?.faultClass === 'exhausted') pastLimit.push([path, error]);
+      else console.error(`Watcher error: changes in ${this.shown(path)} are not seen: ${messageOf(error)}`);
+    }
+    const [first] = pastLimit;
+    if (first !== undefined) {
+      const what = pastLimit.length === 1 ? '' : `${pastLimit.length} directories, the first of them `;
+      const end = pastLimit.length === 1 ? '' : ',';
+      console.error(`Watcher error: changes in ${what}${this.shown(first[0])}${end} are not seen: ${messageOf(first[1])}`);
     }
     this.unreadable = new Set(unreadable.keys());
     this.notWatched.clear();

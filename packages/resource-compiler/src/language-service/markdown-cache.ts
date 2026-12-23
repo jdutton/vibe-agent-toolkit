@@ -3,9 +3,10 @@
  * Prevents re-parsing markdown files on every IDE operation
  */
 
-import { followedStatSync, readFileSync } from '@vibe-agent-toolkit/utils/io';
+import { followedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { toMarkdownResource } from '../compiler/markdown-parser.js';
+import { readMarkdownText } from '../compiler/markdown-text.js';
 import type { MarkdownResource } from '../compiler/types.js';
 
 /** A parsed markdown file with the text it was parsed from. */
@@ -36,7 +37,7 @@ export function getMarkdownResource(filePath: string, within: string): SourcedMa
   const cached = cache.get(filePath);
   if (cached !== undefined && cached.mtime === mtime) return cached.resource;
 
-  const source = readFileSync(filePath).toString('utf-8');
+  const source = readMarkdownText(filePath);
   const resource = { ...toMarkdownResource(source), source };
   if (mtime !== undefined) cache.set(filePath, { resource, mtime });
   return resource;

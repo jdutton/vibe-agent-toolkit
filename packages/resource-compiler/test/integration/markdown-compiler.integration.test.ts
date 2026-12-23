@@ -4,6 +4,7 @@
 
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
@@ -61,6 +62,14 @@ describe('compileMarkdownResources', () => {
       createMultipleMarkdownFiles(inputDir, ['a.md', '.hidden.md', '.shut/b.md']);
       const results = await compileMarkdownResources({ inputDir, outputDir });
       expect(results.map((result) => result.sourcePath)).toEqual([safePath.join(inputDir, 'a.md')]);
+    });
+
+    it('keep their frontmatter behind a byte-order mark, which is no part of the text', async () => {
+      const [result] = await compileAndVerifyFile(inputDir, outputDir, 'marked.md', '\uFEFF---\ntitle: Marked\n---\n\n## One\n');
+      expect(result?.success).toBe(true);
+      const { meta, text } = await import(pathToFileURL(safePath.join(outputDir, 'marked.js')).href) as { meta: unknown; text: string };
+      expect(meta).toEqual({ title: 'Marked' });
+      expect(text.trimStart()).toMatch(/^## One/);
     });
 
     it('are found in an input directory given relative to the working one', async () => {

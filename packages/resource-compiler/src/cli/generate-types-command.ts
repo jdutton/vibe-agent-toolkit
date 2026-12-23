@@ -5,10 +5,11 @@
 import { ExitCode } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
-import { readFileSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
+import { writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import type { Command } from 'commander';
 
 import { toMarkdownResource } from '../compiler/markdown-parser.js';
+import { readMarkdownText } from '../compiler/markdown-text.js';
 import { generateMarkdownDeclarationFile, getDeclarationPath } from '../transformer/declaration-generator.js';
 
 import { exitWithResults, printOperationSummary } from './compile-utils.js';
@@ -47,7 +48,7 @@ function processMarkdownFile(
     }
 
     // Read and parse markdown
-    const content = readFileSync(filePath).toString('utf-8');
+    const content = readMarkdownText(filePath);
     const resource = toMarkdownResource(content);
 
     // Generate declaration

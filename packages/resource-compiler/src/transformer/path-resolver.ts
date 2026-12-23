@@ -6,8 +6,10 @@
 
 import { dirname, isAbsolute } from 'node:path';
 
-import { isVatError, nodeModulesAbove, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { ASSET_REFERENCE_UNRESOLVED_CODE, entryPresentIn, followedKindSync, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
+import { nodeModulesAbove, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
+import { ASSET_REFERENCE_UNREADABLE_CODE, entryPresentIn, followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
+
+import { exportedPath } from './package-exports.js';
 
 /** Whether `candidate` resolves, its link chain read beneath the importing file's directory (a refusal throws). */
 function markdownPathPresent(candidate: string, containingFile: string): boolean {
@@ -59,21 +61,29 @@ function resolveRelativePath(modulePath: string, containingFile: string): string
 }
 
 /**
- * {@link resolveMarkdownPath} for a package's path: the file in the nearest package that has it there,
- * and only then the one a package's `exports` maps the path to.
+ * {@link resolveMarkdownPath} for a package's path. The package first, as Node picks it: the one in the
+ * nearest `node_modules` that has it, and no other. In it, the file its `exports` map the path to. Of a
+ * path they say nothing of, the file that is there: Node would refuse it, but nothing here is loaded.
  */
 function resolvePackagePath(modulePath: string, containingDir: string): string | null {
-  const holder = nodeModulesAbove(containingDir).find((directory) => entryPresentIn(directory, modulePath, 'packageResolution'));
-  return holder === undefined ? resolveExportedPath(modulePath, containingDir) : safePath.join(holder, modulePath);
+  const [name] = /^@[^/]*\/[^/]*/.exec(modulePath) ?? /^[^/]*/.exec(modulePath) ?? [''];
+  const holder = nodeModulesAbove(containingDir).find((directory) => entryPresentIn(directory, name, 'packageResolution'));
+  if (holder === undefined) return null;
+
+  const directory = safePath.join(holder, name);
+  const subpath = modulePath.slice(name.length + 1);
+  const exported = exportedPath(exportsOf(directory, modulePath), `./${subpath}`);
+  if (exported === null || !entryPresentIn(directory, exported ?? subpath, 'packageResolution')) return null;
+  return exported === undefined ? safePath.join(directory, subpath) : safePath.joinUnderRoot(directory, exported);
 }
 
-function resolveExportedPath(modulePath: string, containingDir: string): string | null {
+/** The `exports` of the package in `directory`; `undefined` when it has none, or no manifest. */
+function exportsOf(directory: string, modulePath: string): unknown {
+  if (!entryPresentIn(directory, 'package.json', 'packageResolution')) return undefined;
+  const manifest = safePath.join(directory, 'package.json');
   try {
-    const resolved = toForwardSlash(resolveAssetReference(modulePath, containingDir));
-    // What no package has, it takes for a path beside the importer; an import never means that.
-    return resolved === safePath.resolve(containingDir, modulePath) ? null : resolved;
-  } catch (error) {
-    if (isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE)) return null;
-    throw error;
+    return (JSON.parse(outside.readFileSync('packageResolution', manifest).toString('utf-8')) as { exports?: unknown } | null)?.exports;
+  } catch (cause) {
+    throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(cause)}). Fix or reinstall the package.`, { cause });
   }
 }
