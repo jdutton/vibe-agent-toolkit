@@ -6,7 +6,8 @@
  * it, so a clone or a push that works proves git had the login. Nothing leaves the machine.
  */
 
-import { type Dirent, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { chmodSync, type Dirent, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -44,9 +45,22 @@ const RUN = ['skill', 'test', 'run', '--dry-run'];
 
 const EVALS = JSON.stringify({ skill_name: 'repo', evals: [{ id: 1, prompt: 'Say hello.', expected_output: 'hello', expectations: ['Says hello.'] }] });
 
+/**
+ * A `claude` for the checks a dry run makes before it stops: a version, the flags a run passes, and
+ * its login state. The machine may have none. A batch file on Windows, as npm installs it.
+ */
+const CLAUDE = `#!/usr/bin/env node
+const asked = process.argv[2];
+if (asked === 'auth') console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }));
+else if (asked === '--help') console.log('--plugin-dir --setting-sources --output-format --permission-mode --max-budget-usd --no-session-persistence');
+else console.log('2.0.0 (stand-in)');
+`;
+
 /** The bare repository {@link WITH_LOGIN} is sent to, and the directory each run works in. */
 let bare: string;
 let work: string;
+/** A `PATH` whose `claude` is {@link CLAUDE}. */
+let pathWithClaude: string;
 
 beforeAll(() => {
   bare = createTempDir();
@@ -57,6 +71,10 @@ beforeAll(() => {
   writeFileTree(work, { 'x/SKILL.md': createSkillMarkdown('x'), 'x/evals/evals.json': EVALS });
   writeFileTree(source, { 'SKILL.md': createSkillMarkdown('repo'), 'evals/evals.json': EVALS });
   commitAllAndPushMain(source);
+  const bin = createTempDir();
+  writeFileTree(bin, { claude: CLAUDE, 'claude.cmd': '@node "%~dp0claude" %*\r\n' });
+  chmodSync(safePath.join(bin, 'claude'), 0o755);
+  pathWithClaude = `${bin}${delimiter}${process.env['PATH'] ?? ''}`;
 });
 afterAll(cleanupTempDirs);
 
@@ -94,7 +112,7 @@ function holdingSecret(root: string): string[] {
 
 describe('a url with a login, where a url is taken (system)', () => {
   it('vat skill test run names the skill, its harness directory and its records without it', async () => {
-    const run = await vat([...RUN, '--keep', `url:${WITH_LOGIN}`]);
+    const run = await vat([...RUN, '--keep', `url:${WITH_LOGIN}`], work, { env: { PATH: pathWithClaude } });
 
     expect(run.status, run.stderr).toBe(0);
     expect((yaml.parse(run.stdout) as { data: { skill: string } }).data.skill).toBe(`url:${SHOWN}`);
