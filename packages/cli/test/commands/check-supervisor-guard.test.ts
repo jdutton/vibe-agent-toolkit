@@ -94,6 +94,15 @@ function spawnedStandInThatDiesOnKill(): StandInChild {
   return child;
 }
 
+/** Hand out a stand-in that ends well by itself, a turn after the next spawn. */
+function spawnedStandInThatFinishes(): void {
+  const child = new StandInChild();
+  spawnMock.mockImplementationOnce(() => {
+    setImmediate(() => child.end({ code: 0, signal: null }));
+    return child;
+  });
+}
+
 /** Install the guard, watching a stand-in child; returns its release. */
 function guard(child: StandInChild): () => void {
   const installed = __internal.guardSupervision();
@@ -135,7 +144,7 @@ function nextSpawnThrows(): void {
   });
 }
 
-/** How often the supervised process was started, as the io module counted it. */
+/** Every process started so far, as the io module counted it: a Windows tree kill (`taskkill`) is one too. */
 function spawnsCounted(): number {
   return readWorkCounters()['io.process.spawns'];
 }
@@ -413,16 +422,39 @@ describe('a spawn that THROWS synchronously', () => {
 
 describe('what a supervision counts and closes', () => {
   it('counts a started child once, given an open stdin pipe', async () => {
-    spawnedStandInThatDiesOnKill();
+    spawnedStandInThatFinishes();
     statMock.mockImplementation(() => ({ size: 0 }));
     const log = progressLog();
     const before = spawnsCounted();
 
-    await superviseRun({ verb: 'resources check', args: ['--x'], log, budgetMs: 100, format: 'json', stderr: 'inherit' });
+    await superviseRun({ verb: 'resources check', args: ['--x'], log, budgetMs: 60_000, format: 'json', stderr: 'inherit' });
     log.guard.release();
 
     expect(spawnsCounted() - before).toBe(1);
     expect(spawnMock.mock.lastCall).toStrictEqual([process.execPath, ['vat-bin.js', '--x'], { stdio: ['pipe', 'pipe', 'inherit'] }]);
+  });
+
+  it.each([
+    { platform: 'win32', starts: 2, why: 'the child and the taskkill that ends its tree' },
+    { platform: 'linux', starts: 1, why: 'the child alone: the kill is a signal' },
+  ])('counts $starts on $platform when the watchdog kills: $why', async ({ platform, starts }) => {
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    vi.stubEnv('SystemRoot', String.raw`C:\Windows`);
+    Object.defineProperty(process, 'platform', { value: platform });
+    try {
+      spawnedStandInThatDiesOnKill();
+      statMock.mockImplementation(() => ({ size: 0 }));
+      const log = progressLog();
+      const before = spawnsCounted();
+
+      await superviseRun({ verb: 'resources check', args: [], log, budgetMs: 100, format: 'json', stderr: 'inherit' });
+      log.guard.release();
+
+      expect(spawnsCounted() - before).toBe(starts);
+    } finally {
+      Object.defineProperty(process, 'platform', realPlatform);
+      vi.unstubAllEnvs();
+    }
   });
 
   it('ends on an `error` event before any kill as spawn-failed, and kills nothing', async () => {
