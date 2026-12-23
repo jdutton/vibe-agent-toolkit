@@ -5,6 +5,8 @@
  * whether one file is read or a whole tree is.
  */
 
+import { isSocketOpenError } from './errors/errno-table.js';
+
 /** An OS errno (BSD's "inappropriate file type"), not a VAT code: the shape every errno predicate reads. */
 const NOT_A_REGULAR_FILE_ERRNO = 'EFTYPE';
 
@@ -17,10 +19,20 @@ const NOT_A_REGULAR_FILE_ERRNO = 'EFTYPE';
  */
 export function refuseSpecialFile(stats: { isFile(): boolean; isDirectory(): boolean }, filePath: string): void {
   if (stats.isFile() || stats.isDirectory()) return;
-  throw Object.assign(
-    new Error(`${NOT_A_REGULAR_FILE_ERRNO}: not a regular file (a named pipe, socket or device), refused unread: ${filePath}`),
-    { code: NOT_A_REGULAR_FILE_ERRNO, path: filePath, syscall: 'open' },
-  );
+  throw specialFileRefused(filePath);
+}
+
+/** What a failed open says: of a socket, which the system itself refuses, the refusal of {@link refuseSpecialFile}. */
+export function openRefused(filePath: string, error: unknown): unknown {
+  return isSocketOpenError(error) ? specialFileRefused(filePath, error) : error;
+}
+
+function specialFileRefused(filePath: string, cause?: unknown): Error {
+  return Object.assign(new Error(`${NOT_A_REGULAR_FILE_ERRNO}: not a regular file (a named pipe, socket or device), refused unread: ${filePath}`, { cause }), {
+    code: NOT_A_REGULAR_FILE_ERRNO,
+    path: filePath,
+    syscall: 'open',
+  });
 }
 
 /** Refuse a symbolic link, unread, as {@link refuseSpecialFile} refuses a pipe: the same errno, its own words. */
@@ -50,11 +62,13 @@ export function fileSystemId(stats: FileIdentity): string {
 /**
  * Refuse an open file unless `filePath` names that very file, and not through a link. `named` is an
  * `lstat` made AFTER the open: the file was open throughout, so its id cannot have passed to another.
+ * An `ino` of 0 is no id (FAT, some network volumes): where `named` has none, only a link can be told. That
+ * `opened` has none proves nothing, as a link may have led to another volume.
  *
  * @throws an `EFTYPE` errno when a link stands there now, `EBUSY` when another file does
  */
 export function refuseUnlessNamed(opened: FileIdentity, named: FileIdentity & { isSymbolicLink(): boolean }, filePath: string): void {
   if (named.isSymbolicLink()) throw linkRefused(filePath);
-  if (fileSystemId(opened) === fileSystemId(named)) return;
+  if (named.ino === 0n || fileSystemId(opened) === fileSystemId(named)) return;
   throw Object.assign(new Error(`EBUSY: replaced while it was being opened, refused unread: ${filePath}`), { code: 'EBUSY', path: filePath, syscall: 'open' });
 }

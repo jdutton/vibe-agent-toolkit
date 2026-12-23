@@ -507,9 +507,9 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it can
 
   /**
    * Both ways a plugin is reached: named directly (the inventory-driven skill
-   * lane) and found by the walk from its parent (the directory lane). The skip
-   * in `appendInventoryParseErrors` is only honest if BOTH lanes file the
-   * skill's own finding, so both are pinned; the expected locations differ by
+   * lane) and found by the walk from its parent (the directory lane). A SKILL.md
+   * the skill's own validation reported is not filed again on the plugin, in
+   * either lane, so both are pinned; the expected locations differ by
    * one `plug/` segment because each lane anchors at its own scan root.
    */
   const lanes = [

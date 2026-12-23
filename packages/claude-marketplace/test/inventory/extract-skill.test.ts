@@ -329,7 +329,7 @@ describe('extractClaudeSkillInventory tracker-state divergence', () => {
  * directory it could not list is a skill whose linked files are missing from the
  * inventory with nothing saying so. It refuses by name, and the per-skill
  * `walkLinkedFiles` catch turns that into a `link walk failed` parse error on the
- * skill — reported, never a shorter inventory.
+ * directory — reported, never a shorter inventory.
  *
  * No repository here on purpose: inside one, `git ls-files` answers the listing
  * and never enters a directory at all, so only the walk route can meet a refusal.
@@ -369,12 +369,12 @@ describe('crawlSkillLinkRegistry on a directory it cannot list', () => {
 		expect(message).not.toContain('`unreadable`');
 	});
 
-	it('surfaces on the skill as a link-walk parse error, not as a shorter inventory', async () => {
+	it('surfaces as a link-walk parse error on the directory, not as a shorter inventory', async () => {
 		const inv = await withReaddirSyncRefused(locked, 'EACCES', () =>
 			extractClaudeSkillInventory(safePath.join(root, SKILL_FILENAME), { dispatcher: undefined, gitTrackerSource: NO_GIT_TRACKER }),
 		);
 		expect(inv.parseErrors).toEqual([{
-			path: safePath.join(root, SKILL_FILENAME),
+			path: locked,
 			message: expect.stringMatching(/^link walk failed: Listing the directory 'locked' was refused \(EACCES\)/),
 			unreadable: true,
 		}]);

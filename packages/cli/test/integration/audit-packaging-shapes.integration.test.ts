@@ -61,14 +61,9 @@ describe('audit: packaging shapes (integration)', () => {
     expectNoMismatchOnPlugin(results);
   });
 
-  it('colocated-plugin-marketplace fixture produces one marketplace result (collapse preserved)', async () => {
-    // Regression: enumerateSurfaces must honor detectResourceFormat's
-    // co-located collapse — a marketplace that points at the current
-    // directory via `source: "./"` must not produce a parallel claude-plugin
-    // result even though .claude-plugin/plugin.json also exists.
+  it('colocated-plugin-marketplace fixture produces one marketplace result and one for the plugin it is', async () => {
     const dir = safePath.join(fixturesBase, 'colocated-plugin-marketplace');
     const results = await runAudit(dir, { recursive: false });
-    expect(results).toHaveLength(1);
-    expect(results[0]?.type).toBe('marketplace');
+    expect(results.map(({ type }) => type)).toEqual(['marketplace', SURFACE_TYPE_CLAUDE_PLUGIN]);
   });
 });

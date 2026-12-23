@@ -4,10 +4,14 @@
  * for `pkg/core.md` is the declaration beside it, `core.md.d.ts`.
  */
 
-import { dirname, isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute } from 'node:path';
 
-import { nodeModulesAbove, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { nodeModulesAbove, relativeEscapesRoot, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
+import { ASSET_REFERENCE_UNREADABLE_CODE, entryPresentIn, followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
+
+import { exportedPath } from './package-exports.js';
+
+const PACKAGE_JSON = 'package.json';
 
 /** Whether `candidate` resolves, its link chain read beneath the importing file's directory (a refusal throws). */
 function markdownPathPresent(candidate: string, containingFile: string): boolean {
@@ -19,7 +23,9 @@ function markdownPathPresent(candidate: string, containingFile: string): boolean
  *
  * @param modulePath - The import path (e.g., "./core.md", "@pkg/prompts/core.md")
  * @param containingFile - The absolute path of the file doing the import
- * @returns Absolute path to the markdown file, or null if not found
+ * @returns Absolute path to the file, or null if not found. A package may map the path to a file that is no
+ *   document: see {@link isMarkdownPath}
+ * @throws When the system refuses a look, a link leads to the network, or a package's own manifest is broken
  *
  * @example
  * ```typescript
@@ -46,7 +52,12 @@ export function resolveMarkdownPath(modulePath: string, containingFile: string):
   }
 
   // Handle node_modules paths
-  return resolveNodeModulesPath(modulePath, containingFile);
+  return resolvePackagePath(modulePath, dirname(containingFile));
+}
+
+/** Whether a path, as an import writes it or as it resolves, is a markdown file's. Anything else is for Node to load. */
+export function isMarkdownPath(path: string): boolean {
+  return path.endsWith('.md');
 }
 
 /** {@link resolveMarkdownPath} for a relative path. */
@@ -57,8 +68,61 @@ function resolveRelativePath(modulePath: string, containingFile: string): string
   return markdownPathPresent(absolutePath, containingFile) ? absolutePath : null;
 }
 
-/** {@link resolveMarkdownPath} for a package's path: the file in the nearest package that has it. */
-function resolveNodeModulesPath(modulePath: string, containingFile: string): string | null {
-  const candidates = nodeModulesAbove(dirname(containingFile)).map((directory) => safePath.join(directory, modulePath));
-  return candidates.find((candidate) => markdownPathPresent(candidate, containingFile)) ?? null;
+/**
+ * {@link resolveMarkdownPath} for a package's path. The package first, as Node picks it: the one the
+ * importer is in, when it has that name and says what it exports; else the one in the nearest
+ * `node_modules` that has it, and no other. In it, the file its `exports` map the path to. Of a path an
+ * installed one says nothing of, the file that is there: Node would refuse it, but nothing here is loaded.
+ */
+function resolvePackagePath(modulePath: string, containingDir: string): string | null {
+  const [name] = /^@[^/]*\/[^/]*/.exec(modulePath) ?? /^[^/]*/.exec(modulePath) ?? [''];
+  const subpath = modulePath.slice(name.length + 1);
+  const plainSubpath = safePath.join('.', subpath);
+  if (relativeEscapesRoot(plainSubpath)) return null;
+  const own = packageAround(containingDir);
+  const ownManifest = own === undefined ? undefined : manifestOf(own, modulePath);
+  if (own !== undefined && ownManifest?.name === name && ownManifest.exports !== undefined && ownManifest.exports !== null) {
+    return presentIn(own, exportedPath(ownManifest.exports, `./${subpath}`) ?? null);
+  }
+
+  const holder = nodeModulesAbove(containingDir).find((directory) => entryPresentIn(directory, name, 'packageResolution'));
+  if (holder === undefined) return null;
+  const directory = safePath.join(holder, name);
+  const exported = exportedPath(manifestOf(directory, modulePath)?.exports, `./${subpath}`);
+  return presentIn(directory, exported === undefined ? plainSubpath : exported);
+}
+
+/** The path of the package's file `inPackage`; `null` when it has none, or the package closes it (`null`). */
+function presentIn(directory: string, inPackage: string | null): string | null {
+  return inPackage !== null && entryPresentIn(directory, inPackage, 'packageResolution') ? safePath.joinUnderRoot(directory, inPackage) : null;
+}
+
+/** The directory of the package `directory` is in, as Node finds it: the nearest with a `package.json`, not past a `node_modules`. */
+function packageAround(directory: string): string | undefined {
+  for (let at = directory; basename(at) !== 'node_modules'; at = dirname(at)) {
+    if (entryPresentIn(at, PACKAGE_JSON, 'packageResolution')) return at;
+    if (dirname(at) === at) return undefined;
+  }
+  return undefined;
+}
+
+/** The text of a `package.json`: a named pipe is refused, not waited on, and a byte-order mark is no part of it. */
+function textOf(manifest: string): string {
+  const reader = outside.openForReadingSync('packageResolution', manifest);
+  try {
+    return new TextDecoder('utf-8').decode(reader.readAll());
+  } finally {
+    reader.close();
+  }
+}
+
+/** What the `package.json` in `directory` says; `undefined` when there is none. */
+function manifestOf(directory: string, modulePath: string): { name?: unknown; exports?: unknown } | undefined {
+  if (!entryPresentIn(directory, PACKAGE_JSON, 'packageResolution')) return undefined;
+  const manifest = safePath.join(directory, PACKAGE_JSON);
+  try {
+    return (JSON.parse(textOf(manifest)) as { name?: unknown; exports?: unknown } | null) ?? undefined;
+  } catch (cause) {
+    throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(cause)}). Fix or reinstall the package.`, { cause });
+  }
 }

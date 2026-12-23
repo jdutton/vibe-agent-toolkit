@@ -7,8 +7,10 @@ import { countersMoved, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/u
 import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { enhanceDefinitions } from '../../src/language-service/definitions.js';
+import { markdownDefinition } from '../../src/language-service/definitions.js';
 import { clearCache } from '../../src/language-service/markdown-cache.js';
+
+import { programOf } from './program-of.js';
 
 const CODE = "import Core from './core.md';\nCore.fragments.second;\n";
 const MARKDOWN = '---\ntitle: Core\n---\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n';
@@ -19,22 +21,33 @@ afterEach(() => {
   suite.cleanupAll();
 });
 
-describe('enhanceDefinitions', () => {
+describe('markdownDefinition', () => {
   it("answers a fragment's heading in the file, frontmatter counted, reading the file once", async () => {
     const root = suite.create();
     plantFiles(root, { 'core.md': MARKDOWN });
     const fileName = safePath.join(root, 'index.ts');
-    const program = { getSourceFile: () => ts.createSourceFile(fileName, CODE, ts.ScriptTarget.ES2024, true) };
-    const info = { languageService: { getProgram: () => program, getDefinitionAtPosition: () => [] } };
+    const program = programOf(fileName, CODE);
+    const info = { languageService: { getProgram: () => program } };
 
     let answer: unknown;
-    const moved = await countersMoved(['io.fs.reads'], () => {
-      answer = enhanceDefinitions(ts, info, fileName, CODE.indexOf('.second'));
+    const moved = await countersMoved(['io.fs.open'], () => {
+      answer = markdownDefinition(ts, info, fileName, CODE.indexOf('.second') + 1);
     });
 
-    expect(answer).toMatchObject([
+    expect(answer).toMatchObject({ textSpan: { start: CODE.indexOf('second'), length: 'second'.length }, definitions: [
       { fileName: safePath.join(root, 'core.md'), name: 'Second', textSpan: { start: MARKDOWN.indexOf('## Second'), length: '## Second'.length } },
-    ]);
-    expect(moved).toEqual({ 'io.fs.reads': 1 });
+    ] });
+    expect(moved).toEqual({ 'io.fs.open': 1 });
+  });
+
+  it.each([
+    ["an import's path", '/core.md'],
+    ['a fragment', '.second'],
+  ])("has no answer for %s when the document is not found", (_what, at) => {
+    const fileName = safePath.join(suite.create(), 'index.ts');
+    const code = CODE.replace('./core.md', '@alias/core.md');
+    const program = programOf(fileName, code);
+    const info = { languageService: { getProgram: () => program } };
+    expect(markdownDefinition(ts, info, fileName, code.indexOf(at))).toBeUndefined();
   });
 });

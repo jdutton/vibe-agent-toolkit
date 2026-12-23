@@ -81,8 +81,8 @@ vi.mock('glob', async (importOriginal) => {
 const NO_LINKS = 'this process may not make links (Windows without Developer Mode)';
 
 /** The answer for a caller that cannot use a short one. */
-const expandOrThrow = (pattern: string, where: { readonly directory: string; readonly dotFiles: boolean }): Promise<string[]> =>
-  expandFilePattern(pattern, { ...where, unreadable: 'refuse' });
+const expandOrThrow = (pattern: string, where: { readonly directory: string; readonly dotFiles: boolean; readonly throughLink?: boolean }): Promise<string[]> =>
+  expandFilePattern(pattern, { throughLink: false, ...where, unreadable: 'refuse' });
 
 const scratch = tempDirTracker('expand-file-pattern-');
 let session: FaultFsSession | undefined;
@@ -238,9 +238,27 @@ describe('what it finds, stated', () => {
     expect(await expandOrThrow('{dangling.md,self}/*', { directory, dotFiles: true })).toEqual([]);
   });
 
-  it('nothing in a directory that is absent, or that is a file', async () => {
-    expect(await expandOrThrow('**/*', { directory: safePath.join(plain, 'absent'), dotFiles: true })).toEqual([]);
-    expect(await expandOrThrow('**/*', { directory: safePath.join(plain, 'top.md'), dotFiles: true })).toEqual([]);
+  it.each([true, false])('nothing in a directory that is absent, or that is a file (throughLink: %s)', async (throughLink) => {
+    expect(await expandOrThrow('**/*', { directory: safePath.join(plain, 'absent'), dotFiles: true, throughLink })).toEqual([]);
+    expect(await expandOrThrow('**/*', { directory: safePath.join(plain, 'top.md'), dotFiles: true, throughLink })).toEqual([]);
+  });
+
+  it('an absolute path for a file far from the directory, which still resolves against it', async () => {
+    const far = `${toForwardSlash(plain)}/docs/*.md`;
+    const directory = process.platform === 'win32' ? 'C:/Windows' : '/usr';
+    const found = await expandOrThrow(far, { directory, dotFiles: false });
+    expect(found.map((path) => toForwardSlash(safePath.resolve(directory, path)))).toEqual(['docs/B.md', 'docs/a.md'].map((name) => toForwardSlash(safePath.join(plain, name))));
+  });
+
+  it('a directory that is itself a link, entered by ** only when asked', async ({ skip }) => {
+    const linkedDirectory = safePath.join(linkedTree(skip), 'pk', 'two');
+    const found = (pattern: string, throughLink: boolean, directory = linkedDirectory): Promise<string[]> => expandOrThrow(pattern, { directory, dotFiles: true, throughLink });
+    expect(await found('**/*.md', false)).toEqual([]);
+    expect(await found('**/*.md', true)).toEqual(['dist/deep/y.md', 'dist/z.md']);
+    expect(await found('**/*.md', true, safePath.join(linkedDirectory, '..', '..', 'self'))).toEqual([]);
+    for (const pattern of ['*/*.md', '../one/**/*.md', '../**/*.md', '../two/**/*.md', `${linkedDirectory}/**/*.md`]) {
+      expect(await found(pattern, true), pattern).toEqual(await found(pattern, false));
+    }
   });
 });
 
@@ -397,7 +415,7 @@ describe('a directory it must read but cannot is thrown', () => {
     const refusedAt = (name: string): FaultRule => ({ family: 'list', path: (path) => path === toForwardSlash(safePath.join(directory, name)), errno: 'EACCES' });
     session = installFaultFs({ within: directory, faults: [refusedAt('aB'), refusedAt('a/in')] });
     const refused: string[] = [];
-    await expandFilePattern('**/*', { directory, dotFiles: true, unreadable: { degrade: (error) => refused.push(toForwardSlash(fsFaultOf(error)?.path ?? '')) } });
+    await expandFilePattern('**/*', { directory, dotFiles: true, throughLink: false, unreadable: { degrade: (error) => refused.push(toForwardSlash(fsFaultOf(error)?.path ?? '')) } });
     expect(refused).toEqual(['a/in', 'aB'].map((name) => toForwardSlash(safePath.join(directory, name))));
   });
 
@@ -409,7 +427,7 @@ describe('a directory it must read but cannot is thrown', () => {
   it('a caller that reports gets every file it could reach, and each refusal once, in path order', async () => {
     refuse({ family: 'list', path: at('pk'), errno: 'EACCES' }, { family: 'list', path: at('docs/deep'), errno: 'EIO' });
     const refused: unknown[] = [];
-    const found = await expandFilePattern('{docs,pk,dist}/**', { directory: plain, dotFiles: true, unreadable: { degrade: (error) => refused.push(error) } });
+    const found = await expandFilePattern('{docs,pk,dist}/**', { directory: plain, dotFiles: true, throughLink: false, unreadable: { degrade: (error) => refused.push(error) } });
 
     expect(found).toEqual(['dist/out.md', 'docs/B.md', 'docs/a.md', 'docs/note.txt']);
     expect(refused.map((error) => fsFaultOf(error)?.errno)).toEqual(['EIO', 'EACCES']);

@@ -119,19 +119,23 @@ describe('hideUrlSecrets', () => {
     expect(hideUrlSecrets(`no ${spelled} here`, ['https://operator:s3cret#more@host.example/a//b/'])).not.toMatch(/s3cret|operator|more|host/);
   });
 
-  // The cost of a text 16 times as long is compared with the short one's, in one process: 16 times it
-  // when each character is read a fixed number of times, 256 times when each url start reads to the end.
+  // A text 16 times as long costs 16 times as much when each character is read a fixed number of times,
+  // and 256 times when each url start reads to the end. Other work on the machine only ever adds to a
+  // time, so the least of each length counts, and both are timed in turn until one quiet moment has
+  // shown the ratio; only code that is slow in itself never shows it.
   it.each(['://', 'https:', 'https:/', String.raw`https:\a`, 'https://a?', 'https://a?).', 'ssh://a:'])('takes time in proportion to a text of %s', (part) => {
-    const costOf = (length: number): number => {
+    const least = { short: Infinity, long: Infinity };
+    const time = (which: keyof typeof least, length: number): void => {
       const text = part.repeat(length / part.length);
-      const once = (): number => {
-        const start = performance.now();
-        hideUrlSecrets(text, []);
-        return performance.now() - start;
-      };
-      return Math.min(...Array.from({ length: 7 }, once));
+      const start = performance.now();
+      hideUrlSecrets(text, []);
+      least[which] = Math.min(least[which], performance.now() - start);
     };
-    costOf(4000);
-    expect(costOf(64_000) / costOf(4000)).toBeLessThan(80);
+    const giveUp = performance.now() + 2000;
+    do {
+      for (let i = 0; i < 7; i++) time('short', 4000);
+      time('long', 64_000);
+    } while (least.long / least.short >= 80 && performance.now() < giveUp);
+    expect(least.long / least.short).toBeLessThan(80);
   });
 });

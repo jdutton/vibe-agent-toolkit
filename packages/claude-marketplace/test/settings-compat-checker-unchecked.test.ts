@@ -189,6 +189,44 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     expect(check.conflicts).toEqual([]);
   });
 
+  it.for(['directory', 'device'])('says that a hooks.json that is a %s was not checked, and takes it for no hooks', async (what, ctx) => {
+    if (what === 'device' && (cap === null || process.platform === 'win32')) ctx.skip();
+    const plugin = safePath.join(getFixture().root, `hooks-${what}-plugin`);
+    await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
+    const hooks = safePath.join(plugin, 'hooks.json');
+    if (what === 'device' && cap !== null) createSymlink(cap, '/dev/null', hooks, 'file');
+    else await fs.mkdir(hooks);
+
+    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    expect(check).toEqual({ conflicts: [], unchecked: [{ path: hooks, reason: expect.stringContaining('not a regular file') }] });
+  });
+
+  it('says that a SKILL.md that is a directory was not checked', async () => {
+    const plugin = safePath.join(getFixture().root, 'skill-directory-plugin');
+    const skill = safePath.join(plugin, SKILLS, 'a', 'SKILL.md');
+    await fs.mkdir(skill, { recursive: true });
+    expect(await checkSettingsCompatibility(plugin, DENY_BASH, parseDispatcher())).toEqual({ conflicts: [], unchecked: [{ path: skill, reason: expect.stringContaining('not a regular file') }] });
+  });
+
+  it('takes a Hooks.json for no hooks, whatever the disk thinks of case', async () => {
+    const plugin = safePath.join(getFixture().root, 'hooks-other-case-plugin');
+    await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
+    await fs.writeFile(safePath.join(plugin, 'Hooks.json'), '{}', 'utf-8');
+    expect(await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher())).toEqual({ conflicts: [], unchecked: [] });
+  });
+
+  it('says the plugin was not checked, and claims no hook conflict, when its directory cannot be listed', async () => {
+    const plugin = safePath.join(getFixture().root, 'hooks-unlistable-plugin');
+    await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
+    await fs.writeFile(safePath.join(plugin, 'hooks.json'), '{}', 'utf-8');
+    const restore = refuseAsyncFs('readdir', plugin, 'EACCES');
+    try {
+      expect(await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher())).toEqual({ conflicts: [], unchecked: [{ path: plugin, reason: expect.stringContaining('EACCES') }] });
+    } finally {
+      restore();
+    }
+  });
+
   it('reports the hook conflict when hooks.json is there and readable (positive case)', async () => {
     const plugin = safePath.join(getFixture().root, 'hooks-present-plugin');
     await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
