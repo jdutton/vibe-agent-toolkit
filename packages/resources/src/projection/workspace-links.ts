@@ -145,24 +145,34 @@ function throughLink(link: WorkspaceLink, rest: string): string | undefined {
   return link.target === '.' ? rest : `${link.target}/${rest}`;
 }
 
+const NO_DIRECTORIES: readonly string[] = Object.freeze([]);
+
 /**
- * The entry names links create directly under `dir`: the link names under a `<D>/node_modules`
- * (an `@scope` directory counted once) and the scoped names under `<D>/node_modules/@scope`.
- * Sorted, spelled as declared; empty when `dir` holds no link directory.
+ * The entry names links create directly under a directory: the link names under a
+ * `<D>/node_modules` (an `@scope` directory counted once) and the scoped names under
+ * `<D>/node_modules/@scope`. Sorted, spelled as declared; empty when the directory holds no link
+ * directory.
+ *
+ * The links are read once, here, and never by the answer: a resolution asks this of a directory
+ * per lookup, so a scan of every link per question costs questions times links.
+ *
+ * @param table - A link table
+ * @returns The answer for a root-relative directory, under the table's case rule
  */
-export function linkDirectoriesUnder(table: WorkspaceLinkTable, dir: string): string[] {
-  const wanted = fold(table, dir);
-  const names = new Set<string>();
+export function linkDirectoriesOf(table: WorkspaceLinkTable): (dir: string) => readonly string[] {
+  const unsorted = new Map<string, Set<string>>();
+  const add = (dir: string, name: string): void => {
+    const key = fold(table, dir);
+    const names = unsorted.get(key);
+    if (names === undefined) unsorted.set(key, new Set([name]));
+    else names.add(name);
+  };
   for (const link of Object.values(table.links)) {
-    if (link.scope === undefined) {
-      if (fold(table, link.nodeModules) === wanted) names.add(link.name);
-    } else if (fold(table, link.nodeModules) === wanted) {
-      names.add(link.scope);
-    } else if (fold(table, `${link.nodeModules}/${link.scope}`) === wanted) {
-      names.add(link.name);
-    }
+    add(link.nodeModules, link.scope ?? link.name);
+    if (link.scope !== undefined) add(`${link.nodeModules}/${link.scope}`, link.name);
   }
-  return [...names].sort(compareCodeUnits);
+  const byDirectory = new Map([...unsorted].map(([dir, names]) => [dir, [...names].sort(compareCodeUnits)]));
+  return (dir) => byDirectory.get(fold(table, dir)) ?? NO_DIRECTORIES;
 }
 
 /**

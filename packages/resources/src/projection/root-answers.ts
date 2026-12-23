@@ -27,7 +27,7 @@ import { callsDigest, type CallAnswers } from '@vibe-agent-toolkit/utils/recorde
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 
 import { foldedBy, joinedWithoutTypeScript, parentDirectoryWithoutTypeScript } from './synthetic-root.js';
-import { inNodeModules, linkDirectoriesUnder, linkedPath, withCaseRule, type WorkspaceLinkTable } from './workspace-links.js';
+import { inNodeModules, linkDirectoriesOf, linkedPath, withCaseRule, type WorkspaceLinkTable } from './workspace-links.js';
 
 /** What a tree answers from. Structured-clone safe; holds no real path, so the worker never sees the root. */
 export interface RootFacts {
@@ -72,6 +72,7 @@ export function rootTreeOf(facts: RootFacts): RootTree {
   const links = withCaseRule(facts.links, facts.foldsCase);
   const files = new Map<string, string>();
   const directories = new Map<string, DirectoryNames>();
+  const directoriesOfLinks = linkDirectoriesOf(links);
   const linkParents = new Set(Object.values(links.links).map((link) => fold(parentDirectoryWithoutTypeScript(link.nodeModules))));
 
   const directoryAt = (directory: string): DirectoryNames => {
@@ -106,7 +107,7 @@ export function rootTreeOf(facts: RootFacts): RootTree {
     const linked = linkedPath(links, path);
     return linked === undefined ? path : targetPath(linked);
   };
-  const linkDirectories = (directory: string): string[] => (holdsLinks(directory) ? linkDirectoriesUnder(links, directory) : []);
+  const linkDirectories = (directory: string): readonly string[] => (holdsLinks(directory) ? directoriesOfLinks(directory) : []);
   const names = (directory: string): { readonly files: readonly string[]; readonly directories: readonly string[] } => {
     const target = real(directory);
     const key = fold(target);
