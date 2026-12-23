@@ -775,10 +775,11 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** `data.counts.pathsUnreadable` counts only results of type `unknown` whose every
   issue is `SCAN_PATH_UNREADABLE`. Several validators file that code as one issue on a host result
   instead: a plugin, marketplace or registry manifest the OS refused, the agent-instruction
-  presence check, and the packaged-size check. The document then publishes a
+  presence check, the packaged-size check, and the search of a skill for bundled resources nothing links to,
+  when the skill is met by an audit of the root, the plugin or the built skill that holds it. The document then publishes a
   `SCAN_PATH_UNREADABLE` finding while `pathsUnreadable` stays 0, and the refused path is counted
   as a scanned file. Traced.
-- **Where:** [`audit.ts:3219, 3234`](../../packages/cli/src/commands/audit.ts)
+- **Where:** [`audit.ts:3246, 3258`](../../packages/cli/src/commands/audit.ts)
   (`isUnreadablePathResult`, `countFilesByStatus`)
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
