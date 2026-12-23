@@ -252,17 +252,24 @@ describe('extractClaudePluginInventory', () => {
 			expect(inv.parseErrors[0]?.path).toContain('plugin.json');
 		});
 
-		it.each([
-			[safePath.join(CLAUDE_PLUGIN_DIR, PLUGIN_JSON), 'which VAT does not accept'],
-			[safePath.join('hooks', 'hooks.json'), 'which Claude does not load'],
-		])('names the encoding of a %s with a byte-order mark', async (file, reason) => {
-			const root = makePluginWithManifest(safePath.join(tempDir, `marked-${file.endsWith(PLUGIN_JSON) ? 'manifest' : 'hooks'}`), '{"name":"p"}');
-			mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
-			writeFileSync(safePath.join(root, file), '\uFEFF{"name":"p"}');
+		it('reads a plugin.json with a byte-order mark, which Claude loads', async () => {
+			const root = makePluginWithManifest(safePath.join(tempDir, 'marked-manifest'), '\uFEFF{"name":"p"}');
 
 			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
-			expect(inv.parseErrors).toEqual([{ path: safePath.join(root, file), message: expect.stringContaining(`it is written as UTF-8 with a byte-order mark, ${reason}`) }]);
+			expect(inv.parseErrors).toEqual([]);
+			expect(inv.manifest.name).toBe('p');
+		});
+
+		it('names the encoding of a hooks.json with a byte-order mark, which Claude does not load', async () => {
+			const root = makePluginWithManifest(safePath.join(tempDir, 'marked-hooks'), '{"name":"p"}');
+			const file = safePath.join(root, 'hooks', 'hooks.json');
+			mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
+			writeFileSync(file, '\uFEFF{"hooks":{}}');
+
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+
+			expect(inv.parseErrors).toEqual([{ path: file, message: expect.stringContaining('it is written as UTF-8 with a byte-order mark, which Claude does not load') }]);
 		});
 
 		it('records a plugin.json that is null as one of the wrong shape', async () => {

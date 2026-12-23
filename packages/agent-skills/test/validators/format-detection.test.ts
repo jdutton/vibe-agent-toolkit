@@ -360,6 +360,15 @@ describe('enumerateSurfaces', () => {
 		});
 	});
 
+	it('reads a marketplace.json with a byte-order mark, which Claude loads, as co-located', async () => {
+		const dir = createAmbiguousDirectory(getTempDir(), { id: 'p' }, { plugins: [{ source: './' }] }, 'marked-marketplace');
+		const marketplaceJson = safePath.join(dir, '.claude-plugin', MARKETPLACE_JSON);
+		fs.writeFileSync(marketplaceJson, `\uFEFF${fs.readFileSync(marketplaceJson, 'utf-8')}`);
+
+		expect((await enumerateSurfaces(dir)).map((s) => s.type)).toEqual(['marketplace']);
+		expect((await detectResourceFormat(dir)).type).toBe('marketplace');
+	});
+
 	it('treats a marketplace.json holding null as not co-located', async () => {
 		const dir = createAmbiguousDirectory(getTempDir(), { id: 'p' }, { plugins: [] }, 'null-marketplace');
 		fs.writeFileSync(safePath.join(dir, '.claude-plugin', MARKETPLACE_JSON), 'null');

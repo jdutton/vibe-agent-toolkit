@@ -146,13 +146,13 @@ describe('extractClaudeMarketplaceInventory', () => {
 			expect(inv.parseErrors[0]?.path).toContain('marketplace.json');
 		});
 
-		it('names the encoding of a marketplace.json with a byte-order mark', async () => {
+		it('reads a marketplace.json with a byte-order mark, which Claude loads', async () => {
 			const root = writeMarketplaceJson(safePath.join(tempDir, 'marked'), '\uFEFF{"name":"m","plugins":[],"owner":{"name":"X"}}');
 
 			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
-			expect(inv.parseErrors).toHaveLength(1);
-			expect(inv.parseErrors[0]?.message).toContain('it is written as UTF-8 with a byte-order mark, which VAT does not accept');
+			expect(inv.parseErrors).toEqual([]);
+			expect(inv.manifest.name).toBe('m');
 		});
 
 		it('records schema validation error but still extracts data when manifest violates schema', async () => {
