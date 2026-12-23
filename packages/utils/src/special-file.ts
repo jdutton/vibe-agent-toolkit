@@ -50,11 +50,13 @@ export function fileSystemId(stats: FileIdentity): string {
 /**
  * Refuse an open file unless `filePath` names that very file, and not through a link. `named` is an
  * `lstat` made AFTER the open: the file was open throughout, so its id cannot have passed to another.
+ * An `ino` of 0 is no id (FAT, some network volumes): where `named` has none, only a link can be told. That
+ * `opened` has none proves nothing, as a link may have led to another volume.
  *
  * @throws an `EFTYPE` errno when a link stands there now, `EBUSY` when another file does
  */
 export function refuseUnlessNamed(opened: FileIdentity, named: FileIdentity & { isSymbolicLink(): boolean }, filePath: string): void {
   if (named.isSymbolicLink()) throw linkRefused(filePath);
-  if (fileSystemId(opened) === fileSystemId(named)) return;
+  if (named.ino === 0n || fileSystemId(opened) === fileSystemId(named)) return;
   throw Object.assign(new Error(`EBUSY: replaced while it was being opened, refused unread: ${filePath}`), { code: 'EBUSY', path: filePath, syscall: 'open' });
 }
