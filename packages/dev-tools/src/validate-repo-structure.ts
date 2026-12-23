@@ -1,8 +1,15 @@
 #!/usr/bin/env bun
 /**
- * Repository structure validator: `bun run validate-structure`. Each rule says at its own function
- * what it refuses and why; `collectDerivedArtifactFindings` and `collectLintConfigFindings` hold the
- * generated files.
+ * Repository structure validator (`bun run validate-structure`): conventions that agentic
+ * development erodes. Each rule says more at its own function.
+ *
+ * - Confidentiality: no credential files; no proprietary adopter names in any file this commit could
+ *   publish, tracked or untracked-not-ignored (`contraband-scan.ts`).
+ * - Location: `package.json` only at the root and in packages; sources under a package's `src` or
+ *   `test`; tests named `.test.ts`, not `.spec.ts`; `/scripts` only where `validateScriptsLocation`
+ *   allows it; no `/staging` in test fixtures; no shell scripts; large fixtures compressed.
+ * - Claims that rot: no citation of a gitignored file; `@vendor-claim` re-verified every 90 days; a
+ *   lane that reports findings publishes per-severity counts beside its status.
  */
 
 import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';

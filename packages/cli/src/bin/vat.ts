@@ -251,22 +251,20 @@ function isResolutionNotFound(error: unknown): boolean {
 
 /**
  * The version a package.json names, for the debug lines only: a command that runs another install
- * needs nothing from this one's manifest.
+ * needs nothing from this one's manifest, so a fault is a line of the output and never ends the run.
  *
  * @param packageJsonPath - Path to package.json file
- * @returns Version string or null if not found
+ * @returns The version, why it cannot be read, or null if not found
  */
-function readVersion(packageJsonPath: string): string | null {
+function versionLine(packageJsonPath: string): string | null {
   try {
     const content = outside.readFileSync('vatAsset', packageJsonPath);
     const pkg = JSON.parse(content.toString('utf8')) as { version?: string };
     return pkg.version ?? null;
   } catch (error) {
-    // No existence probe: the read's own absence is "not found". A manifest the
-    // OS refuses, or one that is not JSON, is not: someone asked what is
-    // resolved, and a broken manifest is the first fact worth seeing.
+    // No existence probe: the read's own absence is "not found".
     if (isPathAbsentError(error)) return null;
-    throw error;
+    return `unreadable: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -329,8 +327,8 @@ function main(): void {
 
   if (debug) {
     // Each manifest is two levels above the entry it belongs to: dist/bin.js, or this file's dist/bin.
-    const globalVersion = readVersion(safePath.join(dirname(dirname(__dirname)), 'package.json'));
-    const localVersion = context === 'local' ? readVersion(safePath.join(dirname(dirname(binPath)), 'package.json')) : null;
+    const globalVersion = versionLine(safePath.join(dirname(dirname(__dirname)), 'package.json'));
+    const localVersion = context === 'local' ? versionLine(safePath.join(dirname(dirname(binPath)), 'package.json')) : null;
     console.error(`[vat debug] CWD: ${cwd}`);
     console.error(`[vat debug] Project root: ${projectRoot}`);
     console.error(`[vat debug] Context: ${context}`);

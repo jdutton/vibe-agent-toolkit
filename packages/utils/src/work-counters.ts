@@ -36,14 +36,14 @@
  * an io name at compile time and at run time.
  *
  * - Per operation: `io.fs.*` (the filesystem), `io.process.spawns`, `io.process.threads` (started),
- *   `io.process.outputs` (documents handed whole to standard output), `io.net.requests`,
+ *   `io.process.outputs` (calls of `writeOutput`), `io.net.requests`,
  *   `io.resolve.calls`, `io.import.dynamic`.
  * - Beside a request, no operation of its own: `io.net.requests.loopback` or
  *   `io.net.requests.remote`, by the host as written, and `io.net.redirects`, one per redirect
  *   followed. `io.net.requests` counts every request made: each redirect, retry and answer to a login challenge.
  * - Per place: `io.place.*`, one per operation, by the place the operation touched: the place
  *   classifier's answer (`io/place/classify.ts`), or `io.place.git` by construction for the git
- *   primitives. A thread start and a document written touch no place, and count none.
+ *   primitives. A thread start and a `writeOutput` touch no place, and count none.
  * - Intent: `io.place.unintended` (an ordinary call outside the root) and
  *   `io.place.purposeMismatch` (a purpose call outside its purpose's places), counted by
  *   {@link noteIntent}, which also keeps, while the counts are observed, a count and the first
@@ -64,8 +64,8 @@
  *   `cat-file` child add no io counter.
  * - Environment reads and writes, `os.homedir()` and the temp root's name read process state and
  *   are not counted; a path built from them is classified when a later primitive acts on it.
- * - stderr, the console and what is streamed to stdout are the run's answer, not an input, and are
- *   not counted; a document written whole is (`io.process.outputs`), for its time.
+ * - stderr, the console and `process.stdout`, which most documents go through, are the run's answer,
+ *   not an input, and are not counted; a `writeOutput` is, for its time.
  * - The io family counts beside, never instead of, the purpose counters (`fs.stat`, `fs.lstat`,
  *   `content.read`, `schema.files.read`, `parse.refused.inputCap.read`): those answer "which
  *   layer read", `io.*` "how much I/O".

@@ -28,7 +28,7 @@ To make that cadence budgetable, the run's summary line reports the actual spend
 
 **Cost-tier fail-fast (see below) helps at the margin, not the order of magnitude.** Gating expensive tiers behind cheap ones stops a broken foundation from burning tokens on hard cases, but a full green run through every declared tier is still tens of sessions and minutes — tiering changes *when you stop spending on a bad run*, not how much a good run costs.
 
-**`--dry-run` is the underused, zero-token way to validate plumbing.** It assembles the executor command — staging, model resolution, `evals.json` parsing, `toolExpectations`/`declaredExecutables` resolution — **without spawning `claude`**, so it catches config typos and broken wiring before you spend anything:
+**`--dry-run` is the underused, zero-token way to validate plumbing.** It assembles the executor command — staging, model resolution, `evals.json` parsing, `toolExpectations`/`declaredExecutables` resolution — **without a model session** (it runs `claude` only for `--version`, `--help` and `auth status`), so it catches config typos and broken wiring before you spend anything:
 
 ```bash
 # No --i-understand-this-runs-skill-code needed — a dry-run never executes skill code

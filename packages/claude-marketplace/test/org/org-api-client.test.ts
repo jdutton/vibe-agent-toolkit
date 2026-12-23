@@ -536,15 +536,37 @@ describe('the key', () => {
 
   it.each([
     ['a number JSON would round', '{"detail":12345678901234567890}', 'API error 400: {"detail":12345678901234567890}'],
+    ['a number JSON would round, beside an escape', String.raw`{"detail":12345678901234567890,"n":"\n"}`, String.raw`{"detail":12345678901234567890,"n":"\n"}`],
     ['nesting too deep to write anew', '['.repeat(200_000) + ']'.repeat(200_000), '(truncated, 400000 characters)'],
-  ])('is looked for in an answer with no escape as it was sent: %s', async (_what, body, said) => {
+    // Only an older Node (22, 24) overflows its stack writing this one anew.
+    ['the same nesting around an escape', String.raw`${'['.repeat(200_000)}"\n"${']'.repeat(200_000)}`, '(truncated, 400004 characters)'],
+    ['an escape of a character no key has', String.raw`{"detail":"\u0022\/"}`, String.raw`{"detail":"\u0022\/"}`],
+  ])('is looked for in an answer without it, which is quoted as it was sent: %s', async (_what, body, said) => {
     const { client } = clientWith([{ statusCode: 400, body }]);
     expect((await failureOf(client.uploadSkill(NOTHING))).message).toContain(said);
   });
 
-  it.each([API_KEY, ESCAPED_KEY])('sent back in a success as %s is not in the result', async (echo) => {
-    const { client } = clientWith([{ statusCode: 200, body: `{"id":"x","echo":"${echo}"}` }]);
-    expect(await client.getSkills(SKILLS_PATH)).toEqual({ id: 'x', echo: '(the API key)' });
+  it.each([
+    API_KEY,
+    ESCAPED_KEY,
+    API_KEY.replace('k', String.raw`\u006B`),
+  ])('sent back in a success as %s is not in the result, which is otherwise whole', async (echo) => {
+    const { client } = clientWith([{ statusCode: 200, body: String.raw`{"id":"\u0022\\n","echo":"${echo}"}` }]);
+    expect(await client.getSkills(SKILLS_PATH)).toEqual({ id: String.raw`"\n`, echo: '(the API key)' });
+  });
+
+  it('with a slash in it is hidden as JSON may write that', async () => {
+    seam.fetch.mockReset();
+    clientWith([{ statusCode: 400, body: String.raw`{"detail":"a\/b\u002Bc"}` }]);
+    const client = new OrgApiClient({ apiKey: 'a/b+c' });
+    expect((await failureOf(client.uploadSkill(NOTHING))).message).toBe('API error 400: {"detail":"(the API key)"}');
+  });
+
+  it('is hidden in JSON held in a string of JSON', async () => {
+    const { client } = clientWith([{ statusCode: 400, body: JSON.stringify({ detail: `{"key":"${ESCAPED_KEY}"}` }) }]);
+    const { message } = await failureOf(client.uploadSkill(NOTHING));
+    expect(message).toContain('(the API key)');
+    expect(message).not.toContain('u002d');
   });
 });
 
@@ -827,11 +849,11 @@ describe('a DELETE replayed after a lost response', () => {
   });
 
   /**
-   * The control on the other side: a 503 (§15.6.4) is the server declining to
-   * handle the request at all, so it sits with the 429 — the origin did not act
-   * and the 404 answering its replay is a genuine one.
+   * The control on the other side: a 503 (section 15.6.4) is the server declining, or a proxy
+   * answering for itself after passing the request on. The attempt may have acted, but that is no
+   * evidence of a delete, so the 404 answering its replay is a genuine one.
    */
-  it('still refuses a 404 after a 503 replay, because the 503 attempt did not act', async () => {
+  it('still refuses a 404 after a 503 replay, because a 503 is no evidence of a delete', async () => {
     const { calls, client } = clientWith([
       { statusCode: 503, body: '{}' },
       GONE,

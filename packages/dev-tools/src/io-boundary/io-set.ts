@@ -64,7 +64,7 @@ export const IO_SET: IoSet = {
     perMember: {
       os: { io: ['tmpdir', 'homedir', 'userInfo'] },
       module: { pure: ['isBuiltin', 'builtinModules'] },
-      // Values the thread was given and the port to its parent; `Worker` starts one, and a channel leaves it.
+      // Values the thread was given, and the port to its parent.
       worker_threads: { pure: ['isMainThread', 'parentPort', 'resourceLimits', 'threadId', 'workerData'] },
       // Heap statistics and engine flags touch no file; the heap-snapshot writers do.
       v8: { pure: ['getHeapStatistics', 'setFlagsFromString'] },

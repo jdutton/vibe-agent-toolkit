@@ -5,12 +5,16 @@
 
 ### Added
 
-- **`@vibe-agent-toolkit/utils/io`: `changeDirectory` and `resolvePackage`** (library only).
+- **`@vibe-agent-toolkit/utils/io`: `changeDirectory` and `resolvePackage`** (library only); `outside` has
+  `accessSync` and `openForReadingNoFollowSync`.
 - **`@vibe-agent-toolkit/utils/process`: `startWorker`, `whenStandardInputEnds` and `writeOutput`**
-  (library only). `writeOutput` returns once every byte has been handed over, so a `process.exit` after it cuts nothing off.
+  (library only). `writeOutput` returns once every byte has been handed over, so a `process.exit`
+  after it cuts nothing off.
+- **`@vibe-agent-toolkit/cli/vat`: the `vat` command as a module.** Importing it runs the command.
 - **Two work counters: `io.process.threads`** (worker threads started) **and `io.process.outputs`**
-  (documents `writeOutput` wrote).
+  (calls of `writeOutput`; what goes through `process.stdout` is not counted).
 
 ### Fixed
 
-- **`vat` ends with 2, not 1, when its own `package.json` cannot be read.**
+- **`vat` ends with 2, not 1, when its own `package.json` cannot be read** and Node still starts it
+  (Node 24 itself refuses one it has no permission to read, and still ends with 1).

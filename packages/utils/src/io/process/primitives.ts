@@ -249,12 +249,13 @@ export function kill(pid: number, signal: NodeJS.Signals | number): true {
  * Start a worker thread: `new Worker(entry, options)`. The caller owns the thread. What the thread
  * itself does is counted by the thread, not here.
  *
- * @param entry - The thread's module: an absolute path
+ * @param entry - The thread's module: an absolute path, never source text, whose I/O no scan would see
  * @param options - Passed through
  * @returns The thread
- * @throws What Node throws when it cannot construct one
+ * @throws A `TypeError` when `options` ask for `eval` all the same, and what Node throws when it cannot construct one
  */
-export function startWorker(entry: string, options: WorkerOptions): Worker {
+export function startWorker(entry: string, options: Omit<WorkerOptions, 'eval'>): Worker {
+  if ('eval' in options && Boolean(options.eval)) throw new TypeError('startWorker takes the path of a module: `eval` is refused');
   return performNowhere('io.process.threads', () => new nodeWorkerThreads.Worker(entry, options));
 }
 
@@ -262,12 +263,14 @@ export function startWorker(entry: string, options: WorkerOptions): Worker {
 const STANDARD_OUTPUT = 1;
 
 /**
- * Write one whole document to standard output, and return only once the OS has taken every byte: a
- * `process.exit` right after it loses nothing, as it does with `process.stdout.write` into a pipe.
- * Counts one document however many writes it took; its time includes waiting for a slow reader.
+ * Write `bytes` to standard output, and return only once the OS has taken every one: a `process.exit`
+ * right after it loses nothing, as it does with `process.stdout.write` into a pipe. Counts one output
+ * however many writes it took; its time includes waiting for a slow reader. What a command writes
+ * through `process.stdout` is not counted.
  *
- * @param bytes - The document
- * @throws What `writeSync` throws, and an `Error` when the reader stops taking bytes ({@link writeAllSync})
+ * @param bytes - What to write
+ * @throws What `writeSync` throws, and, on a pipe that does not block, an `Error` when the reader stops
+ *   taking bytes ({@link writeAllSync}). One that blocks (`makeStdioBlocking`) waits as long as the reader does
  */
 export function writeOutput(bytes: Uint8Array): void {
   performNowhere('io.process.outputs', () => writeAllSync((buffer, offset, length) => nodeFs.writeSync(STANDARD_OUTPUT, buffer, offset, length), bytes));
@@ -275,7 +278,8 @@ export function writeOutput(bytes: Uint8Array): void {
 
 /**
  * Call `end` once, the first time standard input ends, closes or cannot be read. What arrives until
- * then is discarded, or its end would never be reached. Waiting for it never keeps the process alive.
+ * then is discarded, or its end would never be reached. Waiting on a terminal, a pipe or a socket does
+ * not keep the process alive; a file does until it is read to its end, which `/dev/zero` never reaches.
  *
  * @param end - What to do; it runs on a later turn of the event loop, never inside this call
  */
@@ -289,6 +293,6 @@ export function whenStandardInputEnds(end: () => void): void {
   };
   for (const event of ['end', 'close', 'error']) stdin.on(event, once);
   stdin.resume();
-  // A terminal or a pipe can be let go of; a file cannot, and ends by itself.
+  // A file's stream has none.
   stdin.unref?.();
 }

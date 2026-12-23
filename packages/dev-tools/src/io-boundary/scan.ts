@@ -10,16 +10,14 @@
  *   name or the whole object;
  * - `value`: `process` or `globalThis` passed, assigned, defaulted, cast or read by a computed
  *   member, so holding it is the use. A member of `globalThis` used in place, even through a cast,
- *   is judged by its name; one named by a `const` made with `Symbol.for('...')` is no use;
+ *   is judged by its name; one named by a `const` made with `Symbol.for('vat....')` is no use;
  * - `load`: a module that cannot be named (`import()`, `require()`, `process.getBuiltinModule()`
  *   with a computed argument, or `require` handed on), `import.meta.resolve()` or
  *   `require.resolve()`, which search the disk, and `utils`' test support, which does raw I/O.
  *
  * A module judged by member (`node:os`, `node:module`, `node:process`, `typescript`) is followed
- * through its import, its `require`, a `const` and a destructuring to the members used; handed on
- * whole, it is `#*`. A `require` made by `createRequire` is followed the same way; its own
- * `.resolve()` is covered by the file's `node:module#createRequire`. A local that shares a global's
- * name is not the global.
+ * through its import, its `require` (one made by `createRequire` too), a `const` and a destructuring
+ * to the members used; handed on whole, it is `#*`. A local that shares a global's name is not it.
  *
  * Types are erased and are never uses, with one exception: the type of the whole TypeScript module.
  * VAT's code holds the vendored copy (`resources/src/vendor/typescript.cjs`) as `VendoredTypeScript`,
@@ -40,12 +38,10 @@
  *   function is reported where it is named, and `process` as a `value`;
  * - I/O inside a package listed as pure in `io-set.ts`, or through a method of an object an
  *   approved module returned;
- * - the vendored TypeScript widened without naming its type: a cast to `any`, to a record, or to a
- *   type written by hand that declares `sys`, and a member read by reflection. ESLint refuses an
- *   explicit `any` in `src`; nothing refuses the others;
- * - what is read off the vendored TypeScript in the file that imports it. Only its loader,
- *   `resources/src/vendored-typescript.ts`, may (`parser-import-boundary.test.ts`), and that file may
- *   also name the whole type and export it;
+ * - the vendored TypeScript widened without naming its type: a cast to `any` (which ESLint refuses),
+ *   to a record or a hand-written type that declares `sys`, and a member read by reflection;
+ * - what is read off the vendored TypeScript in the one file that may import it, its loader
+ *   (`parser-import-boundary.test.ts`), which may also name the whole type and export it;
  * - TypeScript by a specifier it does not know: the vendored declarations as
  *   `../vendor/typescript.d.cjs`, or a relative path into `node_modules/typescript`;
  * - the whole module inside another of TypeScript's own types, such as
@@ -439,7 +435,7 @@ class FileScan {
     return this.originOf(uncast(node.expression), scope) === GLOBAL_THIS ? GLOBAL_THIS : undefined;
   }
 
-  /** Whether `node` is a `const` made with `Symbol.for('...')`. */
+  /** Whether `node` is a `const` made with `Symbol.for('vat....')`: another key can name a library's own I/O object. */
   private isOwnSymbol(node: ts.Expression, scope: Scope): boolean {
     const declaration = isIdentifier(node) ? scope.lookup(node.text) : undefined;
     if (declaration?.isConst !== true || !isVariableDeclaration(declaration.node)) return false;
@@ -448,7 +444,7 @@ class FileScan {
     const { expression: owner, name } = initializer.expression;
     const [key] = initializer.arguments;
     return isIdentifier(owner) && owner.text === 'Symbol' && declaration.scope.lookup('Symbol') === undefined
-      && name.text === 'for' && key !== undefined && isStringLiteralLike(key);
+      && name.text === 'for' && key !== undefined && isStringLiteralLike(key) && key.text.startsWith('vat.');
   }
 
   /** What `await import('x')` gives. */
