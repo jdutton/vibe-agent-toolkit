@@ -382,7 +382,7 @@ describe('plugin build — what each phase produces under skills/ (integration)'
     const lines: string[] = [];
     await runClaudePluginBuild(tempDir, { runOutputs: [], logger: { ...silentLogger, info: (m: string) => lines.push(m) } });
 
-    expect(lines.filter((line) => line.includes('not tracked by git') && line.includes('half'))).toEqual([expect.stringContaining('skills/half/SKILL.md exists')]);
+    expect(lines.filter((line) => line.includes('not tracked by git') && line.includes('half'))).toEqual([expect.stringContaining('"skills/half/SKILL.md" exists')]);
   });
 
   it.skipIf(process.platform === 'win32')('shows the control characters of an untracked name, and sends none to the terminal', async () => {
