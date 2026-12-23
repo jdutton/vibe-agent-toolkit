@@ -43,6 +43,29 @@ function transformCode(sourceCode: string, fileName: string): string {
 }
 
 describe('createTransformer', () => {
+  it('leaves a type-only import as written and says nothing of one that is not there', () => {
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const code = "import type Gone from './gone.md';";
+    expect(transformCode(code, safePath.join(FIXTURES_DIR, TEST_TS_FILE)).trim()).toBe(code);
+    expect(told).not.toHaveBeenCalled();
+    told.mockRestore();
+  });
+
+  it('leaves an import as written, and says nothing, when its package maps the path to a module', () => {
+    const scratch = tempDirTracker('transformer-');
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const root = scratch.create();
+      const code = 'import * as Core from "prompts/core.md";';
+      plantFiles(root, { 'node_modules/prompts/package.json': '{"exports":{"./core.md":"./dist/core.md.js"}}', 'node_modules/prompts/dist/core.md.js': 'export const text = "# Core";' });
+      expect(transformCode(code, safePath.join(root, 'index.ts')).trim()).toBe(code);
+      expect(told).not.toHaveBeenCalled();
+    } finally {
+      told.mockRestore();
+      scratch.cleanupAll();
+    }
+  });
+
   it('throws, naming it, on an import from a package whose package.json is broken', () => {
     const scratch = tempDirTracker('transformer-');
     try {

@@ -6,7 +6,7 @@
 
 import { dirname } from 'node:path';
 
-import { resolveMarkdownPath } from '../transformer/path-resolver.js';
+import { isMarkdownPath, resolveMarkdownPath } from '../transformer/path-resolver.js';
 
 import { getMarkdownResource, type SourcedMarkdown } from './markdown-cache.js';
 
@@ -59,7 +59,7 @@ export function getMarkdownPathFromImport(
   // Check if it's an import declaration
   if (ts.isImportDeclaration(node)) {
     const moduleSpecifier = node.moduleSpecifier;
-    if (ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text.endsWith('.md')) {
+    if (ts.isStringLiteral(moduleSpecifier) && isMarkdownPath(moduleSpecifier.text)) {
       return moduleSpecifier.text;
     }
   }
@@ -67,7 +67,7 @@ export function getMarkdownPathFromImport(
   // Check if it's a dynamic import
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     const argument = node.arguments[0];
-    if (argument && ts.isStringLiteral(argument) && argument.text.endsWith('.md')) {
+    if (argument && ts.isStringLiteral(argument) && isMarkdownPath(argument.text)) {
       return argument.text;
     }
   }
@@ -121,7 +121,7 @@ export function getMarkdownPathFromExpression(
 
   // Find the import declaration for this identifier
   const importPath = findImportPathForIdentifier(ts, identifier.text, sourceFile);
-  if (!importPath?.endsWith('.md')) {
+  if (!importPath || !isMarkdownPath(importPath)) {
     return null;
   }
 
@@ -167,8 +167,12 @@ function findImportPathForIdentifier(
         return;
       }
 
-      // Check named imports
+      // Check namespace and named imports
       const namedBindings = clause.namedBindings;
+      if (namedBindings?.kind === ts.SyntaxKind.NamespaceImport && namedBindings.name.text === identifierName) {
+        importPath = moduleSpecifier.text;
+        return;
+      }
       if (namedBindings?.kind === ts.SyntaxKind.NamedImports) {
         for (const element of namedBindings.elements) {
           if (element.name.text === identifierName) {
@@ -267,7 +271,7 @@ export function resolveAndLoadMarkdown(
 ): { absolutePath: string; resource: SourcedMarkdown } | null {
   const absolutePath = resolveMarkdownPath(markdownPath, containingFile);
 
-  if (!absolutePath) {
+  if (!absolutePath || !isMarkdownPath(absolutePath)) {
     return null;
   }
 

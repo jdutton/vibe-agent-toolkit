@@ -9,7 +9,7 @@ import ts from 'typescript';
 
 import { findMarkdownImports } from './import-detector.js';
 import { generateModuleReplacement, replaceImportWithConst } from './module-generator.js';
-import { resolveMarkdownPath } from './path-resolver.js';
+import { isMarkdownPath, resolveMarkdownPath } from './path-resolver.js';
 
 /**
  * Options for the markdown import transformer
@@ -83,6 +83,7 @@ export function createTransformer(
               // Return the original node (transformation failed)
               return node;
             }
+            if (!isMarkdownPath(resolvedPath)) return node;
 
             if (verbose) {
               console.log(

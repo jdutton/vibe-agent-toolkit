@@ -4,7 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types -- TypeScript Language Service plugin API requires any */
 
-import { resolveMarkdownPath } from '../transformer/path-resolver.js';
+import { isMarkdownPath, resolveMarkdownPath } from '../transformer/path-resolver.js';
 
 import {
   findNodeAtPosition,
@@ -57,7 +57,7 @@ function createMarkdownFileDefinition(
 ): any[] | undefined {
   const absolutePath = resolveMarkdownPath(markdownPath, containingFile);
 
-  if (!absolutePath) {
+  if (!absolutePath || !isMarkdownPath(absolutePath)) {
     return undefined;
   }
 

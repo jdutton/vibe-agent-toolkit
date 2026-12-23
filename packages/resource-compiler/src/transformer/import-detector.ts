@@ -5,6 +5,8 @@
 
 import ts from 'typescript';
 
+import { isMarkdownPath } from './path-resolver.js';
+
 /**
  * Information about a detected .md import
  */
@@ -38,8 +40,7 @@ export function isMarkdownImport(node: ts.ImportDeclaration): boolean {
     return false;
   }
 
-  const modulePath = moduleSpecifier.text;
-  return modulePath.endsWith('.md');
+  return isMarkdownPath(moduleSpecifier.text);
 }
 
 /**
@@ -65,8 +66,9 @@ export function extractImportInfo(node: ts.ImportDeclaration): MarkdownImportInf
   const moduleSpecifier = node.moduleSpecifier as ts.StringLiteral;
   const modulePath = moduleSpecifier.text;
 
+  // An import of a type is gone when the program runs: there is nothing to put in its place.
   const importClause = node.importClause;
-  if (!importClause) {
+  if (!importClause || importClause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
     return null;
   }
 

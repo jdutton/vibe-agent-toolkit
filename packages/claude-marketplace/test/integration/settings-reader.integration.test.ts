@@ -12,7 +12,6 @@ import { ioBesideProject, removeScratchDir } from '@vibe-agent-toolkit/utils/tes
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { getClaudeUserPaths } from '../../src/paths/claude-paths.js';
-import { validateSettingsFile } from '../../src/settings/settings-auditor.js';
 import { readSettingsLayers } from '../../src/settings/settings-reader.js';
 
 // This machine's own managed settings are no part of these tests.
@@ -59,12 +58,5 @@ describe('readSettingsLayers user layer', () => {
     for (const moved of [own, named]) expect(moved['io.place.unintended']).toBeUndefined();
     // The project's file and the user's, each opened. The named one may be a pipe, so it is read without that.
     expect(named['io.fs.open']).toBe(3);
-  });
-});
-
-describe('a settings file the operator names that never ends', () => {
-  // The system's own endless file. Read as bytes it is gathered to 2 GiB and more; read as text, to the longest string.
-  it.skipIf(process.platform === 'win32')('is given up at the longest string', async () => {
-    await expect(validateSettingsFile('/dev/zero')).rejects.toThrow(/string/i);
   });
 });

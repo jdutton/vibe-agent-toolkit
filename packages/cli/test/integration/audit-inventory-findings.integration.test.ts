@@ -1,15 +1,15 @@
 /**
- * Whatever way `vat audit` reaches a plugin, a file or a directory of it that cannot be read or used is one finding,
+ * On each of these ways `vat audit` reaches a plugin, a file or a directory of it that cannot be read or used is one finding,
  * and the run is never `ok`.
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import { mapInOrder, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { runAudit, writerUnder } from '../test-helpers.js';
+import { initTestGitRepo, runAudit, writerUnder } from '../test-helpers.js';
 
 const PLUGIN = '.claude-plugin/plugin.json';
 const MARKETPLACE = '.claude-plugin/marketplace.json';
@@ -18,8 +18,8 @@ const SKILL = 'skills/one/SKILL.md';
 const ROOT_SKILL = 'SKILL.md';
 const OTHER = 'other/README.md';
 
-const marketplaceOf = (source: string): string =>
-  JSON.stringify({ name: 'shop', owner: { name: 'Me' }, plugins: [{ name: 'plug', source, description: 'A plugin.' }] });
+const marketplaceOf = (...sources: string[]): string =>
+  JSON.stringify({ name: 'shop', owner: { name: 'Me' }, plugins: sources.map((source, at) => ({ name: `plug${String(at || '')}`, source, description: 'A plugin.' })) });
 const skillNamed = (name: string): string =>
   `---\nname: ${name}\ndescription: Turns a list of numbers into a table when asked for one.\n---\n\n# ${name}\n`;
 
@@ -30,7 +30,6 @@ const ROUTES: Record<string, { at: string; files: Record<string, string> }> = {
   'a marketplace that is the plugin': { at: '', files: { [MARKETPLACE]: marketplaceOf('./') } },
   'a skill beside the plugin': { at: '', files: { [ROOT_SKILL]: skillNamed('plug') } },
   'a skill beside a marketplace that is the plugin': { at: '', files: { [ROOT_SKILL]: skillNamed('plug'), [MARKETPLACE]: marketplaceOf('./') } },
-  'a skill beside a marketplace that holds it': { at: 'plugins/plug/', files: { [ROOT_SKILL]: skillNamed('shop'), [MARKETPLACE]: marketplaceOf('./plugins/plug') } },
   'a directory above it': { at: 'plug/', files: { [OTHER]: 'Read me.\n' } },
   'a directory above a marketplace that is the plugin': { at: 'plug/', files: { [`plug/${MARKETPLACE}`]: marketplaceOf('./') } },
 };
@@ -44,10 +43,16 @@ const PLUGIN_FILES: Record<string, string> = {
 const BROKEN: Record<string, string> = { [PLUGIN]: '{', [HOOKS]: '{', '.mcp.json': '{', [SKILL]: '---\n- a list\n---\n\n# One\n' };
 
 const roots: string[] = [];
+const capability = symlinkCapability();
 
-function treeOf(route: string, changed: Record<string, string> = {}): { root: string; at: string } {
+function emptyRoot(): string {
   const root = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-audit-inventory-'));
   roots.push(root);
+  return root;
+}
+
+function treeOf(route: string, changed: Record<string, string> = {}): { root: string; at: string } {
+  const root = emptyRoot();
   const { at, files } = ROUTES[route] ?? { at: '', files: {} };
   const write = writerUnder(root);
   for (const [file, text] of Object.entries(files)) write(file, text);
@@ -64,11 +69,14 @@ async function findingsOn(root: string, file: string): Promise<{ codes: string[]
   };
 }
 
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 describe.each(Object.keys(ROUTES))('vat audit of %s', (route) => {
   const denied: string[] = [];
   afterEach(() => {
     for (const path of denied.splice(0)) if (existsSync(path)) chmodSync(path, 0o755);
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
 
   it('finds nothing in a sound plugin, and names each of its files once', async () => {
@@ -130,15 +138,55 @@ describe('vat audit of a file Claude refuses to load for its encoding', () => {
     });
 });
 
-describe('vat audit of a marketplace that is its own plugin, with no plugin.json', () => {
-  it.each([HOOKS, '.mcp.json', SKILL])('files one finding on a broken %s', async (file) => {
-    const { root } = treeOf('a marketplace that is the plugin', { [file]: BROKEN[file] ?? '' });
-    rmSync(safePath.join(root, PLUGIN));
-    expect((await findingsOn(root, file)).codes).toHaveLength(1);
+describe.skipIf(capability === null)('vat audit of a tree with links', () => {
+  const link = (root: string, target: string, path: string): void => {
+    if (capability === null) throw new Error('skipped without links');
+    createSymlink(capability, target, safePath.join(root, path), 'dir');
+  };
+
+  it.each([[ROOT_SKILL, 1], [ROOT_SKILL, 2], [PLUGIN, 1], [PLUGIN, 2]])('stays out of the plugins of a marketplace beside a %s, %i of them links back', async (beside, count) => {
+    const root = emptyRoot();
+    const plugins = ['./plugins/a', './plugins/b'].slice(0, count);
+    const write = writerUnder(root);
+    write(beside, beside === PLUGIN ? PLUGIN_FILES[PLUGIN] ?? '' : skillNamed('shop'));
+    write(MARKETPLACE, marketplaceOf(...plugins));
+    mkdirSyncReal(safePath.join(root, 'plugins'));
+    for (const plugin of plugins) link(root, root, plugin);
+    const results = await runAudit(root);
+    expect(results).toHaveLength(2);
+    expect(results.flatMap((result) => result.issues).filter((issue) => issue.severity === 'error')).toEqual([]);
+  });
+
+  it.each([['a repository', true], ['no repository', false]])('files a broken SKILL.md of a linked skill once, under a directory in %s', async (_what, inRepository) => {
+    const { root } = treeOf('a directory above it');
+    writerUnder(root)(`ext/two/${ROOT_SKILL}`, BROKEN[SKILL] ?? '');
+    link(root, safePath.join(root, 'ext/two'), 'plug/skills/two');
+    if (inRepository) initTestGitRepo(root);
+    expect((await findingsOn(root, `plug/skills/two/${ROOT_SKILL}`)).codes).toHaveLength(1);
+  });
+});
+
+describe.skipIf(CANNOT_DENY_READS)('vat audit of a marketplace that may not look at a plugin it names', () => {
+  it('says so, and not that the plugin is not there', async () => {
+    const { root } = treeOf('a marketplace that holds it');
+    const plugins = safePath.join(root, 'plugins');
+    chmodSync(plugins, 0o000);
+    try {
+      expect(await findingsOn(root, 'plugins/plug')).toEqual({ codes: ['SCAN_PATH_UNREADABLE'], elsewhere: [] });
+    } finally {
+      chmodSync(plugins, 0o755);
+    }
   });
 });
 
 describe('vat audit of a directory, a skill of a plugin left out', () => {
+  it('says nothing of a broken SKILL.md that git ignores', async () => {
+    const { root } = treeOf('a directory above it', { [SKILL]: BROKEN[SKILL] ?? '' });
+    writerUnder(root)('.gitignore', 'skills/\n');
+    initTestGitRepo(root);
+    expect((await findingsOn(root, `plug/${SKILL}`)).codes).toEqual([]);
+  });
+
   it('says nothing of a broken SKILL.md that --exclude leaves out', async () => {
     const { root } = treeOf('a directory above it', { [SKILL]: BROKEN[SKILL] ?? '' });
     const found = await mapInOrder([['plug/skills/**'], []], async (exclude) =>

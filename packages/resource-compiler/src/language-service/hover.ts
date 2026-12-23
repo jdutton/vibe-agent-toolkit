@@ -45,8 +45,8 @@ export function enhanceHover(
       return prior;
     }
 
-    // Check if hovering over a fragment property
-    const expressionInfo = getMarkdownPathFromExpression(ts, node, sourceFile);
+    // The cursor is on the fragment's name, a part of the expression.
+    const expressionInfo = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, sourceFile);
     if (expressionInfo) {
       return createMarkdownFragmentHover(
         ts,
@@ -55,7 +55,7 @@ export function enhanceHover(
         expressionInfo.fragmentName,
         fileName,
         node,
-      );
+      ) ?? prior;
     }
 
     // Not a markdown context - return original hover info

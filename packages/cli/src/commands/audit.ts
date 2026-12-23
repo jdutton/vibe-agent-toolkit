@@ -1584,15 +1584,16 @@ interface SubjectScan {
 }
 
 /**
- * Validate every surface at a directory root that has more than one (a SKILL.md beside a plugin or a marketplace).
+ * Validate every surface at a directory root that has more than one (a SKILL.md beside a plugin or a marketplace). The
+ * other plugins of a marketplace among them are not entered.
  *
  * No crawl for the skill: the plugin surface crawls that same directory at any depth, so crawling here would report
  * every agent-instruction file in it a second time.
  */
 async function auditSurfaces(surfaces: readonly Surface[], scan: SubjectScan): Promise<ValidationResult[]> {
   const { options, logger, locationRoot } = scan;
-  // What is a surface here is not validated again as a part of the plugin or the marketplace beside it.
-  const validated = new Set(surfaces.filter((surface) => surface.type !== 'marketplace').map((surface) => safePath.resolve(surface.path)));
+  // A skill that is a surface here is not validated again as a part of the plugin beside it.
+  const validated = new Set(surfaces.filter((surface) => surface.type === RESOURCE_TYPE_AGENT_SKILL).map((surface) => safePath.resolve(surface.path)));
   const results: ValidationResult[] = [];
   // In order: the surfaces share the population cache and the logger.
   await forEachInOrder(surfaces, async ({ type, path }) => {
@@ -1601,7 +1602,8 @@ async function auditSurfaces(surfaces: readonly Surface[], scan: SubjectScan): P
     } else if (type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
       appendAll(results, await auditPlugin(path, await validatePlugin(path, { locationRoot }), scan, validated));
     } else {
-      appendAll(results, await auditMarketplace(path, await validateMarketplace(path, { locationRoot }), scan, validated));
+      results.push(await validateMarketplace(path, { locationRoot }));
+      if (!surfaces.some((surface) => surface.type === RESOURCE_TYPE_CLAUDE_PLUGIN)) appendAll(results, await auditOwnPlugin(path, scan, validated));
     }
   });
   return results;
@@ -1616,31 +1618,30 @@ async function auditPlugin(dir: string, result: ValidationResult, scan: SubjectS
 }
 
 /**
- * The marketplace at `dir`, whose manifest's findings are on `result`, and each plugin it holds on this disk, audited
- * once and as if it were named itself. Its remote plugins (git, npm) are declarations: they are not fetched.
+ * The marketplace at `dir`, whose manifest's findings are on `result`, the plugin it is itself, and each other plugin it
+ * holds on this disk as if it were named. Its remote plugins (git, npm) are declarations: they are not fetched.
  */
-async function auditMarketplace(dir: string, result: ValidationResult, scan: SubjectScan, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
+async function auditMarketplace(dir: string, result: ValidationResult, scan: SubjectScan): Promise<ValidationResult[]> {
   const { recursive, options, logger, locationRoot } = scan;
   const inv = await extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose });
-  const results = [result];
-  fileInventoryFindings(result, inv, { results, locationRoot, isLeftOut: () => false });
-  const seen = new Set<string>(validated);
+  fileInventoryFindings(result, inv, { results: [result], locationRoot, isLeftOut: () => false });
+  const results = [result, ...await auditOwnPlugin(dir, scan, new Set())];
+  const seen = new Set<string>([safePath.resolve(dir)]);
   // In order: the `seen` dedupe must see each plugin before the next one starts.
   await forEachInOrder(inv.discovered.plugins, async (plugin) => {
     const pluginPath = safePath.resolve(plugin.path);
     if (seen.has(pluginPath)) return;
     seen.add(pluginPath);
     logger.debug(`  Recursing into marketplace path-source plugin: ${pluginPath}`);
-    if (pluginPath === safePath.resolve(dir)) {
-      // The marketplace is the plugin. One with no plugin.json is described by its marketplace entry.
-      const own = hasPluginManifest(dir) ? await validatePlugin(dir, { locationRoot }) : result;
-      appendAll(results, (await auditPlugin(dir, own, scan, validated)).filter((found) => found !== result));
-      return;
-    }
     // Same run root: a plugin of the marketplace is not re-anchored.
     appendAll(results, await auditSubject(pluginPath, recursive, options, logger, locationRoot));
   });
   return results;
+}
+
+/** The plugin a marketplace is itself: `enumerateSurfaces` names only the marketplace when it holds its own directory (`"./"`). */
+async function auditOwnPlugin(dir: string, scan: SubjectScan, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
+  return hasPluginManifest(dir) ? auditPlugin(dir, await validatePlugin(dir, { locationRoot: scan.locationRoot }), scan, validated) : [];
 }
 
 /** Whether a marketplace's own directory has a plugin.json, readable or not. */
@@ -1669,11 +1670,12 @@ function fileInventoryFindings(
   inv: ClaudePluginInventory | ClaudeMarketplaceInventory,
   { results, locationRoot, isLeftOut }: InventoryFiling,
 ): void {
-  appendIssues(result, detectorFindings(inv, locationRoot));
-  const filed = new Set(results.flatMap(({ issues }) => issues.map(({ location }) => location)));
   const refused = inv.parseErrors.filter(({ unreadable }) => unreadable === true).map(({ path }) => path);
+  // What the system refused to show is not known to be missing.
+  const refusedLocations = new Set(refused.map((path) => issueLocation(path, locationRoot)));
+  appendIssues(result, detectorFindings(inv, locationRoot).filter(({ location }) => location === undefined || !refusedLocations.has(location)));
+  const filed = new Set(results.flatMap(({ issues }) => issues.map(({ location }) => location)));
   const isBeneathRefused = (path: string): boolean => refused.some((directory) => directory !== path && isWithin(directory, path));
-  const isRepeat = repeats();
   const failures = inv.parseErrors.flatMap((row): ValidationIssue[] => {
     const location = issueLocation(row.path, locationRoot);
     if (filed.has(location) || isLeftOut(row.path)) return [];
@@ -1687,7 +1689,7 @@ function fileInventoryFindings(
     const message = withRelativePath(row.message, row.path, locationRoot);
     if (row.unreadable !== true) return [{ severity: 'error', code: 'PLUGIN_INVALID_JSON', message, location }];
     // A path the system refused was not examined: the run degrades, and the plugin is not at fault.
-    if (isBeneathRefused(row.path) || isRepeat(location)) return [];
+    if (isBeneathRefused(row.path)) return [];
     return [materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${message}` })];
   });
   appendIssues(result, failures);
@@ -1943,7 +1945,7 @@ async function validateAuditSubject(
 		logger.debug(`Detected ${resourceFormat.type} at: ${scanPath}`);
 		const result = await validate(scanPath, { validatePlugin, locationRoot });
 		if (resourceFormat.type === RESOURCE_TYPE_CLAUDE_PLUGIN) return auditPlugin(scanPath, result, scan, new Set());
-		if (resourceFormat.type === 'marketplace') return auditMarketplace(scanPath, result, scan, new Set());
+		if (resourceFormat.type === 'marketplace') return auditMarketplace(scanPath, result, scan);
 		return [result];
 	}
 
@@ -3158,12 +3160,13 @@ async function scanDirectory(
   // walk-up below lands on a cached ancestor instead of re-walking to `/`.
   findProjectRoot(dirPath);
 
+  // No tracker means no git root, or a scan root that is itself gitignored
+  // (the operator's explicit intent wins); either way ignored files are in.
+  const respectGitignore = scanCtx.gitTracker !== null && !(options.includeArtifacts ?? false);
   const population = await enumerateAuditPopulation({
     scanDir: dirPath,
     recursive,
-    // No tracker means no git root, or a scan root that is itself gitignored
-    // (the operator's explicit intent wins); either way ignored files are in.
-    respectGitignore: scanCtx.gitTracker !== null && !(options.includeArtifacts ?? false),
+    respectGitignore,
     userExcludes: options.exclude ?? [],
     projectExcludes: scanCtx.projectExcludes,
   });
@@ -3191,23 +3194,13 @@ async function scanDirectory(
   await forEachInOrder(population.subjects, async (subject) => {
     appendAll(results, await validateScanSubject(subject, options, logger, scanCtx, claims, inventories));
   });
-  // Last: a skill's own finding is filed by then. A SKILL.md that is a file and was not taken is excluded or ignored.
-  const taken = new Set(population.subjects.flatMap((subject) => (subject.kind === 'skill' ? [safePath.resolve(subject.path)] : [])));
-  const isLeftOut = (path: string): boolean => basename(path) === 'SKILL.md' && !taken.has(path) && isFileWithin(path, dirPath);
+  // Last: a skill's own finding is filed by then.
+  const isLeftOut = (path: string): boolean =>
+    basename(path) === 'SKILL.md' && (population.isExcluded(path) || (respectGitignore && scanCtx.gitTracker?.isIgnored(path) === true));
   for (const { result, inv } of inventories) {
     fileInventoryFindings(result, inv, { results, locationRoot: scanCtx.locationRoot, isLeftOut });
   }
   return results;
-}
-
-/** Whether `path` is a regular file, its links followed. One the system refuses to look at is not known to be. */
-function isFileWithin(path: string, within: string): boolean {
-  try {
-    return followedKindSync(path, within) === 'file';
-  } catch (error) {
-    if (fsFaultOf(error) === undefined) throw error;
-    return false;
-  }
 }
 
 /**

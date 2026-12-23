@@ -23,7 +23,8 @@ function markdownPathPresent(candidate: string, containingFile: string): boolean
  *
  * @param modulePath - The import path (e.g., "./core.md", "@pkg/prompts/core.md")
  * @param containingFile - The absolute path of the file doing the import
- * @returns Absolute path to the markdown file, or null if not found
+ * @returns Absolute path to the file, or null if not found. A package may map the path to a file that is no
+ *   document: see {@link isMarkdownPath}
  * @throws When the system refuses a look, a link leads to the network, or a package's own manifest is broken
  *
  * @example
@@ -52,6 +53,11 @@ export function resolveMarkdownPath(modulePath: string, containingFile: string):
 
   // Handle node_modules paths
   return resolvePackagePath(modulePath, dirname(containingFile));
+}
+
+/** Whether a path, as an import writes it or as it resolves, is a markdown file's. Anything else is for Node to load. */
+export function isMarkdownPath(path: string): boolean {
+  return path.endsWith('.md');
 }
 
 /** {@link resolveMarkdownPath} for a relative path. */

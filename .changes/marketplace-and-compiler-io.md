@@ -3,8 +3,6 @@
 - **`vat-compile-resources watch` is removed**: run `compile` from a file watcher.
 - **`vat-compile-resources compile` and `generate-types` fail on a directory they cannot list**, naming it. Its
   files were left out without a word. Make it readable, or narrow the pattern.
-- **An import of a markdown file through a tsconfig `paths` alias or `baseUrl` is no longer resolved** by the
-  compiler's transformer and editor plugin. Import it by a relative path or from its package.
 - **A package's document that its `exports` close, or map to another path, is no longer inlined from the path you wrote.**
   Import it by a path the package exports.
 - **An import of a package's markdown is looked for in the nearest installed copy of that package only.** One further
@@ -15,7 +13,8 @@
   only). It returns `{ definitions, textSpan }`, or `undefined` where TypeScript's own answer stands.
 - **`createDefaultCompilerOptions`, `TransformerOptions.compilerOptions` and `CompileOptions.watch`
   (`@vibe-agent-toolkit/resource-compiler`) are removed**, and `resolveMarkdownPath` takes no compiler options
-  (library only). Drop the argument.
+  (library only). Drop the argument. A `paths` alias or `baseUrl` given in them no longer resolves a markdown import:
+  import it by a relative path or from its package.
 - **`getMarkdownResource(filePath, within)` (`@vibe-agent-toolkit/resource-compiler/language-service`) reads the file
   itself** (library only): drop the loader, and pass the directory of the file that imports it. It throws for a file
   that is not there. `loadMarkdownResource` is removed, being the same thing; import `resolveMarkdownPath` from
@@ -35,7 +34,8 @@
   importing file's own is, naming it. The document was inlined all the same. Fix or reinstall the package.
 - **`vat-compile-resources compile` and `generate-types` list files in the same order on every system.**
 - **The compiler's transformer always prints a markdown import it cannot find**, with the file it is in. It did so only
-  with `verbose`. The import stays as you wrote it, so the program fails when it runs: correct the path.
+  with `verbose`. The import stays as you wrote it, so the program fails when it runs: correct the path. An
+  `import type` of a markdown file is now left alone, since nothing of it runs.
 - **`vat audit settings --show-paths` calls a settings file readable only when it can be read.** One that Windows
   denies or another program locks was reported as readable, and so was a directory (`EISDIR`). A named pipe is opened
   without waiting, then refused: `readable` is `undetermined`, with `EFTYPE`.
@@ -45,8 +45,10 @@
   directory**, nor a `Hooks.json` on a disk that ignores case.
 - **`vat audit` of a directory with several plugins reports the files a plugin declares that are not there**, and what else
   an audit of that plugin alone reports. It may report more than before: correct the plugin's `plugin.json`.
-- **`vat audit` of a marketplace that is also a skill or a plugin audits the other plugins it holds too**, and one whose
-  plugin is itself (`"./"`) audits that plugin's files with or without a `plugin.json`.
+- **`vat audit` of a marketplace that is its own plugin (`"./"`, with a `plugin.json`) audits that plugin too**: its
+  manifest, its skills and the files it declares.
+- **`vat audit` of a marketplace no longer says that a plugin's directory does not exist when the system refuses to show
+  it** (`MARKETPLACE_PLUGIN_SOURCE_MISSING`, an error). It says it could not look (`SCAN_PATH_UNREADABLE`, a warning).
 - **`@vibe-agent-toolkit/resource-compiler` no longer depends on `chokidar` and `glob`.** Install them yourself if
   you relied on getting them from it.
 
@@ -62,21 +64,26 @@
   loads.
 - **An import of a package's markdown (`import * as Doc from 'pkg/doc.md'`) inlined the text of `doc.md.d.ts` when the
   package ships one.** It now inlines the document: the one the package's `exports` map the path to (`import` before
-  `require`), or the file at that path when they do not map it. Compile again.
+  `require`), or the file at that path when they do not map it. An import they map to anything but a `.md` file stays as
+  you wrote it. Compile again.
 - **`vat-compile-resources compile` and `generate-types` found nothing in an input directory that is itself a
   link, and reported success**, unless the pattern named its files without a leading `**`. They take its files.
 - **An import of a package's own markdown by its own name was not taken from the package's `exports`.** As in Node, the
   `exports` of the package the importing file is in now answer first, before an installed copy of that name.
 - **`vat audit` waited for ever on a named pipe in place of a plugin's `plugin.json`, `marketplace.json`,
   `hooks/hooks.json` or `.mcp.json`**, and `vat audit --compat` on one in place of a `marketplace.json` in a directory
-  above the plugin. It reports a file it could not read (`EFTYPE`). In a directory with both manifests, a
-  `marketplace.json` it cannot read leaves the plugin there unchecked, and the audit fails.
+  above the plugin. It reports a file it could not read (`EFTYPE`). A piped `plugin.json` or `marketplace.json` is
+  reported where you audit its own directory, or the marketplace that names the plugin; an audit of a directory further
+  up passes over it. In a directory with both manifests, a `marketplace.json` it cannot read leaves the plugin there
+  unchecked, and is an error.
 - **`vat audit settings` and `vat audit --compat --settings` waited for ever on a named pipe in place of a settings file
   of the project or the user.** They fail, naming it (`EFTYPE`).
 - **`vat-compile-resources compile` and `generate-types` waited for ever on a markdown file that is a named pipe.** They
   fail, naming it (`EFTYPE`), and take the other files.
-- **`vat audit` ended in an internal error on a `plugin.json` or `marketplace.json` that holds only `null`**, and
-  `vat audit --compat` on such a `hooks/hooks.json` or `.mcp.json`. It says the file has the wrong shape.
+- **`vat audit` ended in an internal error on a `plugin.json` or `marketplace.json` that holds only `null`.** It says the
+  file has the wrong shape.
+- **`vat audit --compat` left out the plugin's compatibility block, without a word, for a `hooks/hooks.json` or `.mcp.json`
+  that holds only `null`.** It reports the file as unchecked (`COMPAT_NOT_CHECKED`).
 - **`vat-compile-resources compile` failed (`ENOENT`) on every file of an absolute pattern that leads outside the input's
   top-level folder.** It compiles them, each into its whole path beneath the output directory. Windows still
   refuses that path, with its drive letter in the middle.

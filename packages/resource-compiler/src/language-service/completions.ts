@@ -103,10 +103,11 @@ function addMarkdownFragmentCompletions(
       kindModifiers: 'declare',
     }));
 
-    // Merge with original completions
+    // One entry a name: the declaration beside the document has its fragments too
+    const named = new Map(fragmentEntries.map((entry) => [entry.name, entry]));
     return {
       ...prior,
-      entries: [...fragmentEntries, ...prior.entries],
+      entries: [...named.values(), ...prior.entries.filter((entry: any) => !named.has(entry.name))],
     };
   } catch (error) {
     // Log error and return original completions
