@@ -20,8 +20,6 @@
  */
 
 
-import { basename, dirname } from 'node:path';
-
 import { AGENT_INSTRUCTION_FILE_PATTERNS, toAnyDepthGlobs } from '@vibe-agent-toolkit/agent-skills';
 import { assertUnresolvableLink, everywhere, forEachInOrder, type FsFaultContext, isGlob, mapConcurrentFailingInOrder, safePath, toForwardSlash, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, crawlPathFilter } from '@vibe-agent-toolkit/utils/crawl';
@@ -108,8 +106,7 @@ export interface TreeCopyResult {
   symlinksCopied: string[];
   /**
    * Root-relative paths, sorted, of the files this copy left out only because git does not track
-   * them: never an ignored file, one `exclude:` names, or one in an untracked skill directory,
-   * which the build names on its own.
+   * them: never an ignored file, or one `exclude:` names.
    */
   untrackedLeftOut: string[];
 }
@@ -459,9 +456,8 @@ async function judgeSymlinks(
 function untrackedLeftOut(sourceDir: string, tracked: readonly string[], onDisk: readonly string[], matchers: ExcludeMatcher[]): string[] {
   const known = new Set(tracked);
   const untracked = onDisk.filter((file) => !known.has(file)).map((file) => toForwardSlash(safePath.relative(sourceDir, file)));
-  const skillDirs = untracked.filter((rel) => basename(rel) === 'SKILL.md').map((rel) => `${dirname(rel)}/`).filter((dir) => /^skills\/./.test(dir));
   return untracked
-    .filter((rel) => !skillDirs.some((dir) => rel.startsWith(dir)) && !isExcludedByCaller(rel, matchers))
+    .filter((rel) => !isExcludedByCaller(rel, matchers))
     .sort((a, b) => a.localeCompare(b));
 }
 

@@ -193,7 +193,7 @@ describe('vat claude plugin build (negative paths)', () => {
 
     const result = await runSkillsThenPluginBuild(tempDir);
     expectRefusal(result, 'INPUT_UNREADABLE');
-    expect(result.stderr).toContain('hooks/hooks.json is not valid JSON');
+    expect(result.stderr).toContain("hooks/hooks.json of plugin 'p1', mapped from generated-hooks.json by `files:`, is not valid JSON");
   });
 
   it('errors when files[].source is missing', async () => {

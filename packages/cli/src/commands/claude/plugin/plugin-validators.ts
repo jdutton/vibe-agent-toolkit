@@ -13,7 +13,8 @@
  * refuses `INPUT_UNREADABLE`.
  */
 
-import { classifyFsFault, type FsSide, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
+import { SHIPPED_JSON_FILES } from '@vibe-agent-toolkit/claude-marketplace';
+import { classifyFsFault, forEachInOrder, type FsSide, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
 import { direntKindFollowing, readdir, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
@@ -103,12 +104,6 @@ export function verifyNoCaseCollidingPluginNames(names: readonly string[]): void
   }
 }
 
-/** Refuse the file at `path`, which the build copies as it is, unless Claude can load it as JSON. */
-async function parseJsonFileIfPresent(path: string, label: string, side: FsSide): Promise<void> {
-  const raw = await unlessAbsent(path, side, () => readShippedText(path));
-  if (raw !== undefined) parseJsonInput(raw, label, (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
-}
-
 /**
  * The author-supplied `.claude-plugin/plugin.json` in a plugin source dir, or
  * `undefined` when there is none. In any encoding: the build writes the merged one itself.
@@ -129,12 +124,12 @@ export function readAuthorPluginJson(
  * Refuse a plugin whose `hooks/hooks.json` or `.mcp.json` Claude would not load.
  *
  * @param side - `source` for the plugin as authored, `destination` for the one this run built
+ * @param labelOf - What the refusal calls the file
  */
-export async function parsePluginJsonFiles(pluginDir: string, side: FsSide): Promise<void> {
-  await parseJsonFileIfPresent(
-    safePath.join(pluginDir, 'hooks', 'hooks.json'),
-    'hooks/hooks.json',
-    side,
-  );
-  await parseJsonFileIfPresent(safePath.join(pluginDir, '.mcp.json'), '.mcp.json', side);
+export async function parsePluginJsonFiles(pluginDir: string, side: FsSide, labelOf: (file: string) => string): Promise<void> {
+  await forEachInOrder(SHIPPED_JSON_FILES, async (file) => {
+    const path = safePath.join(pluginDir, file);
+    const raw = await unlessAbsent(path, side, () => readShippedText(path));
+    if (raw !== undefined) parseJsonInput(raw, labelOf(file), (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
+  });
 }

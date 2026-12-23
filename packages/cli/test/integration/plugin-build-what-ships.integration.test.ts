@@ -364,10 +364,39 @@ describe('plugin build — what each phase produces under skills/ (integration)'
     expect(existsSync(safePath.join(outDir, '.mcp.json'))).toBe(false);
     expect(warnings).toHaveLength(2);
     expect(warnings[0]).toContain('skills/brand-new/SKILL.md');
-    expect(warnings[1]).toContain('.mcp.json, hooks/hooks.json: not tracked by git');
+    expect(warnings[1]).toContain('".mcp.json", "hooks/hooks.json": not tracked by git');
     for (const quiet of ['brand-new', 'plugin.json', 'CHANGELOG.md', 'CLAUDE.md', GITIGNORED_SKILL]) {
       expect(warnings[1]).not.toContain(quiet);
     }
+  });
+
+  it('names a skill directory once when git ignores its SKILL.md alone', async () => {
+    tempDir = createTestTempDir('vat-plugin-skill-md-ignored-');
+    writeFixture(tempDir);
+    const plugin = safePath.join(tempDir, 'plugins', PLUGIN);
+    writeTestFile(safePath.join(plugin, '.gitignore'), 'skills/half/SKILL.md\n');
+    mkdirSyncReal(safePath.join(plugin, SKILLS_DIR, 'half'));
+    writeTestFile(safePath.join(plugin, SKILLS_DIR, 'half', SKILL_FILE), skillMd('half'));
+    writeTestFile(safePath.join(plugin, SKILLS_DIR, 'half', 'reference.md'), '# Reference');
+
+    const lines: string[] = [];
+    await runClaudePluginBuild(tempDir, { runOutputs: [], logger: { ...silentLogger, info: (m: string) => lines.push(m) } });
+
+    expect(lines.filter((line) => line.includes('not tracked by git') && line.includes('half'))).toEqual([expect.stringContaining('skills/half/SKILL.md exists')]);
+  });
+
+  it.skipIf(process.platform === 'win32')('shows the control characters of an untracked name, and sends none to the terminal', async () => {
+    tempDir = createTestTempDir('vat-plugin-untracked-name-');
+    writeFixture(tempDir);
+    writeTestFile(safePath.join(tempDir, 'plugins', PLUGIN, 'a\u001B[31m\nb.md'), 'x');
+
+    const lines: string[] = [];
+    await runClaudePluginBuild(tempDir, { runOutputs: [], logger: { ...silentLogger, info: (m: string) => lines.push(m) } });
+
+    const warning = lines.find((line) => line.includes('not tracked by git'));
+    expect(warning).toContain('b.md"');
+    expect(warning).not.toContain('\u001B');
+    expect(warning).not.toContain('\n');
   });
 });
 
