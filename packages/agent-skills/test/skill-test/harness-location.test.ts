@@ -97,7 +97,7 @@ describe('assertSafeHarnessRoot', () => {
   });
 
   it('throws when the harness root is a symlink', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const { target, link } = createSymlinkedDir(tmpBase, cap);
     expect(() => assertSafeHarnessRoot(link, dirUid(target))).toThrow(HarnessLocationError);
   });
@@ -124,7 +124,7 @@ describe('assertSafeHarnessRoot', () => {
   );
 
   it('throws when an INTERMEDIATE path component (not just the leaf) is a symlink', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     // link -> target; the real leaf lives under target, reached via the symlink.
     const { target, link } = createSymlinkedDir(tmpBase, cap);
     const realLeaf = safePath.join(target, 'child');

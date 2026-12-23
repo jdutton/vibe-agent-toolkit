@@ -237,7 +237,7 @@ describe('cloneGitSource refuses a committed link by its text before checkout, o
 
 describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out of the clone', () => {
   it('refuses a subpath that is itself a committed link to a directory outside the clone', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => createSymlink(cap, outside, safePath.join(work, 'skills'), 'dir'), 'skills');
     expect(clone).toThrow(expect.objectContaining({
       code: GIT_SUBPATH_INVALID_CODE,
@@ -246,7 +246,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   });
 
   it('refuses a link inside the selected subtree whose target is outside the clone', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => createSymlink(cap, outside, safePath.join(work, 'plugins/foo/evil'), 'dir'), 'plugins/foo');
     expect(clone).toThrow(expect.objectContaining({
       code: COPY_LINK_ESCAPES_SOURCE_CODE,
@@ -255,7 +255,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   });
 
   it('refuses a second-hop escape: an inside link into a sibling that holds a link out', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => {
       mkdirSyncReal(safePath.join(work, 'shared'));
       createSymlink(cap, outside, safePath.join(work, 'shared', 'out'), 'dir');
@@ -265,7 +265,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   });
 
   it('refuses a dangling link aimed outside the clone', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped(
       (work) => createSymlink(cap, safePath.join(outside, 'not-there'), safePath.join(work, 'plugins/foo/later'), 'file'),
       'plugins/foo',
@@ -279,7 +279,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
     ['aimed outside the clone', (): string => safePath.join(outside, 'not-there'), /escapes the cloned repository: skills\/esc/],
     ['aimed inside the clone', (): string => 'nowhere', /not found in cloned repo: skills\/esc/],
   ] as const)('refuses a subpath that is itself a dangling link %s, as the subpath', ([, target, message], { skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => {
       mkdirSyncReal(safePath.join(work, 'skills'));
       createSymlink(cap, target(), safePath.join(work, 'skills', 'esc'), 'file');
@@ -288,13 +288,13 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   });
 
   it('classifies a refused readlink of a link under the subpath as a fault on the source side', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const { clone, tempdir } = cloneShapedInto((work) => createSymlink(cap, 'SKILL.md', safePath.join(work, 'plugins/foo/l'), 'file'), 'plugins/foo');
     expectSourceSideRefusal(clone, tempdir, 'readlink', '/plugins/foo/l');
   });
 
   it('accepts links that stay inside the clone, including a link to its own directory', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => {
       mkdirSyncReal(safePath.join(work, 'docs'));
       writeFileSync(safePath.join(work, 'docs', 'guide.md'), '# guide\n');
@@ -308,7 +308,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   // nothing, in every lane — under the subpath it reads nothing, as a dangle does; as the subpath it
   // names nothing. Never an `environment` fault, never a raw ELOOP.
   it('accepts a real link cycle under the subpath, as a link that leads to nothing', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => {
       createSymlink(cap, 'b', safePath.join(work, 'plugins/foo/a'), 'file');
       createSymlink(cap, 'a', safePath.join(work, 'plugins/foo/b'), 'file');
@@ -317,7 +317,7 @@ describe.skipIf(process.platform === 'win32')('cloneGitSource refuses links out 
   });
 
   it('refuses a subpath that is a real link cycle as a subpath the clone does not hold', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const clone = cloneShaped((work) => {
       createSymlink(cap, 'loop2', safePath.join(work, 'loop'), 'dir');
       createSymlink(cap, 'loop', safePath.join(work, 'loop2'), 'dir');

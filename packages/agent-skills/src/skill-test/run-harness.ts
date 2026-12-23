@@ -31,7 +31,7 @@ import {
   type ResolvedAuth,
 } from '@vibe-agent-toolkit/utils/process';
 
-import { resolveSkillSource } from '../skill-source/resolve-skill-source.js';
+import { locateSkillSource, resolveSkillSource } from '../skill-source/resolve-skill-source.js';
 import type { ResolvedSkillSource, ResolveSkillSourceContext, SkillSource } from '../skill-source/types.js';
 
 import {
@@ -78,6 +78,7 @@ import {
   BootstrapNeededError,
   DuplicateStagedSkillError,
   EvalsReferenceUnresolvedError,
+  EvalsRequiredError,
   InternalHarnessError,
   SKILL_TEST_REFUSAL_BY_ERROR_CODE,
   type SkillTestFailureReason,
@@ -478,15 +479,16 @@ function detectItemPluginLayout(
   repoRoot: string,
 ): StageItem['pluginLayout'] | undefined {
   if (!('path' in source)) return undefined;
-  let sourceDir: string;
+  let sourceDir: string | undefined;
   try {
-    sourceDir = resolveAssetReference(source.path, repoRoot);
+    sourceDir = locateSkillSource(source, repoRoot);
   } catch (error) {
     // A path naming nothing has no layout to detect. Staging resolves it again and
     // fails there, where an optional companion is skipped rather than refused.
     if (!isVatError(error, ASSET_REFERENCE_UNRESOLVED_CODE)) throw error;
     return undefined;
   }
+  if (sourceDir === undefined) return undefined;
   return detectPluginLayout(sourceDir, (marker, within) => pathPresent(marker, { follow: within }, everywhere('source'), 'probe')) ?? undefined;
 }
 
@@ -863,6 +865,7 @@ function resolveScaffoldEvalsPath(
   if (opts.subjectScaffoldDir !== undefined) {
     return resolveFrom(opts.subjectScaffoldDir);
   }
+  if (subjectQueryHidden(opts)) return resolveFrom(repoRoot);
   const subjectName = opts.subject;
   const override = opts.withSources?.[subjectName];
   const overridePath = override && 'path' in override ? override.path : undefined;
@@ -873,15 +876,27 @@ function resolveScaffoldEvalsPath(
   return resolveFrom(sourceDir);
 }
 
+/** Whether the subject is a url shown without its query: its name is then every such url's, not its own. */
+function subjectQueryHidden(opts: Pick<RunHarnessOptions, 'subject' | 'subjectSource'>): boolean {
+  return opts.subjectSource !== undefined && 'url' in opts.subjectSource && /[?*]/.test(opts.subject);
+}
+
+/** {@link resolveScaffoldEvalsPath}, or `undefined` for a subject whose name can keep no suite ({@link EvalsRequiredError}). */
+function authoredEvalsPath(opts: RunHarnessOptions, repoRoot: string, evalsRef: string | undefined): string | undefined {
+  if (evalsRef === undefined && opts.subjectScaffoldDir === undefined && subjectQueryHidden(opts)) return undefined;
+  return resolveScaffoldEvalsPath(opts, repoRoot, evalsRef);
+}
+
 /**
  * Bootstrap (exit 2, `Reason: bootstrap`) — called when the eval suite is absent everywhere. A real run
  * writes a persistent template at the source scaffold location and reports it; a dry
  * run must never touch the filesystem, so it reports where a real run *would*
- * scaffold and writes nothing. Both surface the same exit-3 BootstrapNeededError.
+ * scaffold and writes nothing. Both surface the same BootstrapNeededError.
  * Always throws.
  */
 function bootstrapEvalSuite(opts: RunHarnessOptions, repoRoot: string, evalsRef: string | undefined): never {
-  const scaffoldPath = resolveScaffoldEvalsPath(opts, repoRoot, evalsRef);
+  const scaffoldPath = authoredEvalsPath(opts, repoRoot, evalsRef);
+  if (scaffoldPath === undefined) throw new EvalsRequiredError(opts.subject);
   if (opts.dryRun === true) {
     throw new BootstrapNeededError(scaffoldPath, { dryRun: true });
   }
@@ -925,7 +940,7 @@ function resolveEvalSuitePath(input: {
   holdDir: string;
   subjectEvalSuiteHeld: boolean;
 }): string | undefined {
-  const authored = resolveScaffoldEvalsPath(input.opts, input.repoRoot, input.evalsRef);
+  const authored = authoredEvalsPath(input.opts, input.repoRoot, input.evalsRef);
   if (authoredSuitePresent(authored)) return authored;
   if (!input.subjectEvalSuiteHeld) return undefined;
   return safePath.join(input.holdDir, basename(input.evalsSubpath));
@@ -937,8 +952,8 @@ function resolveEvalSuitePath(input: {
  * its own directory (the operator's source): the entry's link chain is read by text before the
  * kernel follows it, and a refused probe is the source's fault — never "no authored suite".
  */
-function authoredSuitePresent(authored: string): boolean {
-  return pathPresent(authored, { follow: dirname(authored) }, everywhere('source'), 'probe');
+function authoredSuitePresent(authored: string | undefined): authored is string {
+  return authored !== undefined && pathPresent(authored, { follow: dirname(authored) }, everywhere('source'), 'probe');
 }
 
 /**
@@ -2914,7 +2929,7 @@ async function assertVatWroteArtifacts(paths: ArtifactPaths, baselineRun: boolea
  * `--out` or `--workdir` is a location the user owns and is never auto-removed.
  */
 function resolveHarnessLocation(
-  opts: Pick<RunHarnessOptions, 'out' | 'workdir' | 'subject'>,
+  opts: Pick<RunHarnessOptions, 'out' | 'workdir' | 'subject' | 'subjectSource'>,
 ): { harnessRoot: string; harnessCreated: boolean; rootOwner: 'vat' | 'operator' } {
   if (opts.out !== undefined && opts.workdir !== undefined) {
     throw new HarnessLocationError(
@@ -2944,11 +2959,14 @@ function resolveHarnessLocation(
     assertSafeWorkdir(opts.workdir, homeDirectory());
   }
 
+  // Two urls that differ only in a hidden query have one name, so a run of one takes a directory of its own.
+  const names = subjectQueryHidden(opts) ? [opts.subject, randomBytes(8).toString('hex')] : [opts.subject];
+
   return {
     // `--out` is RESOLVED to an absolute path, not taken verbatim: it is a
     // contamination needle, and `./h` would match almost any transcript.
     harnessRoot: opts.out === undefined
-      ? resolveHarnessRoot([opts.subject], opts.workdir)
+      ? resolveHarnessRoot(names, opts.workdir)
       : safePath.resolve(opts.out),
     harnessCreated: opts.out === undefined && opts.workdir === undefined,
     // `--out` names the root exactly, and the operator made it: VAT never re-modes it.
@@ -3143,7 +3161,7 @@ async function runHarnessCollecting(given: RunHarnessOptions, leftovers: unknown
     // "can the executor reach the answer key" is not to write it there.
     // Same predicate as `resolveEvalSuitePath`'s rule 1, so the two cannot disagree
     // about which copy this run uses.
-    const authoredSuiteExists = authoredSuitePresent(resolveScaffoldEvalsPath(opts, repoRoot, evalsRef));
+    const authoredSuiteExists = authoredSuitePresent(authoredEvalsPath(opts, repoRoot, evalsRef));
 
     const stageResult = await stageHarness({
       harnessRoot,

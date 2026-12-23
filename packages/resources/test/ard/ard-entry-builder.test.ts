@@ -391,6 +391,16 @@ describe('buildArdEntry — url is RESOLVED, not concatenated', () => {
     }
   });
 
+  it('refuses a baseUrl carrying a login, and does not repeat it', () => {
+    const build = (): unknown =>
+      buildArdEntry(
+        { ...MINIMAL_SKILL_SURFACE, urlPath: EXPENSES_PATH },
+        { ...MINIMAL_ARD_CONFIG, baseUrl: 'https://operator:s3cret@example.com/catalog' }
+      );
+    expect(build).toThrow(/no login/);
+    expect(build).not.toThrow(/s3cret|operator/);
+  });
+
   it('refuses a non-http(s) baseUrl', () => {
     expect(() =>
       buildArdEntry(

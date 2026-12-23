@@ -243,7 +243,8 @@ export function isArdBindableIdentity(value: string): boolean {
  * same address. Those are not wrong-but-well-formed paths (the ruled-out
  * baseUrl-doubling case is that); they address nothing and are mutually
  * indistinguishable, which is the failure mode a discovery document must not
- * have.
+ * have. A login is refused because it DOES survive: it would be published in
+ * every entry.
  *
  * Checked with the URL parser rather than a pattern: the parser is the thing
  * that will do the resolving, so asking it is the only check that cannot
@@ -258,7 +259,8 @@ export function isArdBaseUrl(value: string): boolean {
     return false;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-  return parsed.search === '' && parsed.hash === '';
+  const hasLogin = parsed.username !== '' || parsed.password !== '';
+  return !hasLogin && parsed.search === '' && parsed.hash === '';
 }
 
 /**

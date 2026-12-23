@@ -503,6 +503,7 @@ with a regression test.
 - **`vat ard emit`** — writes a `.well-known/ard.json` discovery manifest from `ard.publisher` and
   `ard.baseUrl`; published skills become entries automatically, while marketplaces, OKF bundles and
   MCP servers need an `ard.entries.<name>.type` because the ARD spec names no media type for them.
+  An `ard.baseUrl` with a login is refused, since every entry would publish it.
   Exit 1 means VAT read the project and produced no manifest by its own rules (no `ard:` block, or
   nothing derivable; `--strict` adds "advertises nothing"); exit 2 means it never got that far —
   **branch on that split, not on "non-zero"**.

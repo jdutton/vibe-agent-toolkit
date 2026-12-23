@@ -1213,7 +1213,7 @@ export const ArdConfigSchema = z.object({
   // well-formed and legible). Same predicate as the emitter's last gate.
   baseUrl: z.string().refine(
     isArdBaseUrl,
-    'ard.baseUrl must be an http(s) URL with no query and no fragment — e.g. "https://example.com/catalog". Entry paths are RESOLVED against it, and a base\'s query and fragment do not survive resolution, so every entry would resolve to the same address.',
+    'ard.baseUrl must be an http(s) URL with no login, no query and no fragment — e.g. "https://example.com/catalog". A login would be published in every catalogue entry. Entry paths are RESOLVED against it, and a base\'s query and fragment do not survive resolution, so every entry would resolve to the same address.',
   ).optional()
     .describe('Base URL that entry `url` values resolve against. Required in practice: ARD demands `url` XOR `data`, and VAT has no inline artifact document to emit as `data`, so emission fails without it.'),
   trustManifest: ArdTrustManifestConfigSchema.optional()

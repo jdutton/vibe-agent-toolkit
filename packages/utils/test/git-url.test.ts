@@ -67,6 +67,16 @@ describe('parseGitUrl — GitHub web URL form', () => {
   });
 });
 
+describe('parseGitUrl — GitHub web URL with a query', () => {
+  it.each([
+    ['after the ref', 'https://github.com/foo/bar/tree/main?token=s3cret', { ref: 'main' }],
+    ['with a slash in it', 'https://github.com/foo/bar/tree/main?token=s3/cret', { ref: 'main' }],
+    ['after the subpath', `https://github.com/foo/bar/tree/main/${SUBPATH_BAZ}?token=s3cret`, { ref: 'main', subpath: SUBPATH_BAZ }],
+  ])('leaves out a query %s', (_where, url, named) => {
+    expect(parseGitUrl(url)).toEqual({ cloneUrl: HTTPS_CLONE_URL, inferredFromShorthand: false, ...named });
+  });
+});
+
 describe('parseGitUrl — GitHub shorthand', () => {
   it('expands `owner/repo` to a full HTTPS clone URL', () => {
     expect(parseGitUrl('foo/bar')).toEqual({
@@ -225,6 +235,7 @@ describe('parseGitUrl — malformed inputs throw with helpful message', () => {
   it.each([
     ['a page', 'https://operator:s3cret@host.example/page?sig=s3cret', /^Invalid git URL or path: https:\/\/host\.example\/page\?\*\*\*\. Accepted/],
     ['a login that cannot be placed', 'https://operator:s3cret#more@host.example/repo.git', /Percent-encode/],
+    ['a login with a backslash', String.raw`https://corp\operator:s3cret@host.example/repo.git`, /%5C/],
   ])('refuses %s without its login or query', (_what, url, said) => {
     expect(() => parseGitUrl(url)).toThrow(said);
     expect(() => parseGitUrl(url)).not.toThrow(/s3cret|operator|more/);

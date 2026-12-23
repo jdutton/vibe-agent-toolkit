@@ -454,10 +454,11 @@ Glob *pattern inspection* is a separate entry, `./glob`, and stays that way: `./
 
 ### Pattern expansion — `@vibe-agent-toolkit/utils/expand`
 
-- `expandFilePattern(pattern, { directory, dotFiles })` - the files in `directory` that a `glob` pattern names,
+- `expandFilePattern(pattern, { directory, dotFiles, unreadable })` - the files in `directory` that a `glob` pattern names,
   relative to it, forward-slashed and in one order on every machine. It applies no ignore rules, so a build's output
-  counts; for the files that belong to a project use `crawlDirectory`. An absent directory gives nothing. A directory
-  the pattern needs and the system refuses to list is thrown, where the `glob` library leaves its files out in silence.
+  counts; for the files that belong to a project use `crawlDirectory`. An absent directory gives nothing. The
+  `glob` library leaves out, in silence, the files of a directory the system refuses to list. Here the caller decides:
+  `unreadable: 'refuse'` throws, `{ degrade }` is handed each error and gets the files that could be reached.
 
 ### ESLint rules — `@vibe-agent-toolkit/utils/eslint`
 

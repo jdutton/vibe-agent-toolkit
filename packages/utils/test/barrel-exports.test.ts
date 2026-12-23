@@ -106,6 +106,7 @@ const BARREL_EXPORTS = [
   'isZodType',
   'issueLocation',
   'linkResolutionFault',
+  'loginCannotBePlaced',
   'mapConcurrentFailingInOrder',
   'mapInOrder',
   'mapWithConcurrency',

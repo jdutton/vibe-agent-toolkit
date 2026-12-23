@@ -1,4 +1,4 @@
-
+import { hideUrlSecrets } from '@vibe-agent-toolkit/utils';
 import { resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import { locateNpmSource, resolveNpmSource } from './sources/npm-source.js';
@@ -21,6 +21,25 @@ export interface ResolveSkillSourceOptions {
 }
 
 /**
+ * `error`, saying nothing secret of the url in `source`. A url given for a path or a package is
+ * quoted as what it was taken for, so the source is named; the error stays the one thrown, since its
+ * callers go by its code.
+ */
+function withoutUrlSecrets(error: unknown, source: SkillSource): unknown {
+  const known = Object.values(source).filter((value): value is string => typeof value === 'string');
+  const seen = new Set<unknown>();
+  for (let cause = error; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
+    seen.add(cause);
+    for (const key of ['message', 'stack'] as const) {
+      const said = cause[key];
+      // Defined, not assigned: a DOMException (a request timed out) has a message that cannot be assigned.
+      if (said !== undefined) Object.defineProperty(cause, key, { value: hideUrlSecrets(said, known), configurable: true, writable: true });
+    }
+  }
+  return error;
+}
+
+/**
  * Where a `{ path }` or `{ npm }` source sits on disk, without staging it — or
  * `undefined` for a source that has no local location to find until it is
  * fetched or built.
@@ -35,21 +54,33 @@ export interface ResolveSkillSourceOptions {
  *   or a subpath that climbs out of the package
  */
 export function locateSkillSource(source: SkillSource, repoRoot: string): string | undefined {
-  if ('path' in source) return resolveAssetReference(source.path, repoRoot);
-  if ('npm' in source) return locateNpmSource(source.npm, repoRoot);
-  return undefined;
+  try {
+    if ('path' in source) return resolveAssetReference(source.path, repoRoot);
+    if ('npm' in source) return locateNpmSource(source.npm, repoRoot);
+    return undefined;
+  } catch (error) {
+    throw withoutUrlSecrets(error, source);
+  }
 }
 
 /**
  * Unified entry point: materialize any typed SkillSource to a staged directory and
  * return a stable reconciliation identity (spec §11c). Composes existing primitives —
- * it never reimplements a resolver.
+ * it never reimplements a resolver. What it rejects with holds no secret of the source's url.
  */
 export async function resolveSkillSource(
   source: SkillSource,
   ctx: ResolveSkillSourceContext,
   opts: ResolveSkillSourceOptions = {},
 ): Promise<ResolvedSkillSource> {
+  try {
+    return await resolveByKind(source, ctx, opts);
+  } catch (error) {
+    throw withoutUrlSecrets(error, source);
+  }
+}
+
+async function resolveByKind(source: SkillSource, ctx: ResolveSkillSourceContext, opts: ResolveSkillSourceOptions): Promise<ResolvedSkillSource> {
   if ('path' in source) {
     return resolvePathSource(source.path, ctx);
   }

@@ -118,13 +118,13 @@ function gitStep(args: string[], options: GitStepOptions, env: Readonly<Record<s
   // symptom is a confident "exit 1" with empty stderr.
   const refusal = options.refusal ?? 'RUN_INCOMPLETE';
   if (result.error && !options.allowFailure) {
-    throw new CommandRefusalError(refusal, `git ${label} could not run: ${hideUrlSecrets(result.error.message, ...urls)}`, { cause: result.error });
+    throw new CommandRefusalError(refusal, `git ${label} could not run: ${hideUrlSecrets(result.error.message, urls)}`, { cause: result.error });
   }
 
   const status = result.status === -1 ? 1 : result.status;
   if (status !== 0 && !options.allowFailure) {
     // git's stderr echoes the remote URL as given — credentials written into publish.remote included.
-    throw new CommandRefusalError(refusal, `git ${label} failed (exit ${status}):\n${hideUrlSecrets(result.stderr, ...urls)}`);
+    throw new CommandRefusalError(refusal, `git ${label} failed (exit ${status}):\n${hideUrlSecrets(result.stderr, urls)}`);
   }
 
   return { stdout: result.stdout, stderr: result.stderr, status, ...(result.error === undefined ? {} : { error: result.error }) };
@@ -354,9 +354,9 @@ export async function publishToGitBranch(options: PublishGitOptions): Promise<un
  */
 function probeFailure(probe: GitStepResult, url: string): string {
   if (probe.error !== undefined) {
-    return isTimedOutError(probe.error) ? '(timed out)' : `(could not run: ${hideUrlSecrets(probe.error.message, url)})`;
+    return isTimedOutError(probe.error) ? '(timed out)' : `(could not run: ${hideUrlSecrets(probe.error.message, [url])})`;
   }
-  return `(exit ${probe.status}):\n${hideUrlSecrets(probe.stderr, url)}`;
+  return `(exit ${probe.status}):\n${hideUrlSecrets(probe.stderr, [url])}`;
 }
 
 /** `git ls-remote --exit-code` exits 2 when the remote holds no matching ref. */

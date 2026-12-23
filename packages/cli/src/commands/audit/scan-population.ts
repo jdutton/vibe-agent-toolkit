@@ -145,6 +145,11 @@ export function resolveProjectExcludes(scanDir: string, logger: ScanLogger): Exc
   return { isMatch, base: projectRoot };
 }
 
+/** The operator's `--exclude` patterns, compiled. `dot: true` for the reason above: a pattern must reach dot directories. */
+export function userExcludeMatch(patterns: readonly string[]): ExcludeMatcher['isMatch'] {
+  return picomatch([...patterns], { dot: true });
+}
+
 export interface AuditScanPopulation {
   /**
    * Every subject, in the order the recursive walk used to produce them: a
@@ -377,7 +382,7 @@ export async function enumerateAuditPopulation(options: AuditScanOptions): Promi
     // Re-applied with the ancestor rule: on the git route the lane filters
     // FILES only, so a bare directory pattern that pruned the walk would
     // otherwise stop excluding what is inside that directory.
-    matchers.push({ isMatch: picomatch([...userExcludes], { dot: true }), base: resolvedScanDir });
+    matchers.push({ isMatch: userExcludeMatch(userExcludes), base: resolvedScanDir });
   }
   if (projectExcludes !== null) matchers.push(projectExcludes);
 

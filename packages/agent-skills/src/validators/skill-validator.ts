@@ -16,11 +16,12 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, compareCodeUnits, everywhere, forEachInOrder, type FsFaultFacts, type FsSide, isFsFaultError, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, everywhere, forEachInOrder, type FsFaultFacts, type FsSide, isFsFaultError, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord } from '../evidence/index.js';
+import { isMachineFault } from '../packaging-errors.js';
 import { parseRefusalIssue } from '../parse-refusal-issues.js';
 import { frontmatterVerdictOf } from '../parsers/frontmatter-parser.js';
 import { linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
@@ -32,7 +33,6 @@ import { describeIssues } from './describe-issues.js';
 import { validateFrontmatterRules, validateFrontmatterSchema } from './frontmatter-validation.js';
 import { detectNonImperativeBody } from './imperative-body-detection.js';
 import { detectKebabCaseViolation } from './kebab-case-detection.js';
-import { isMachineFault } from './marketplace-validator.js';
 import { collectUnqualifiedMcpToolIssues } from './mcp-tool-qualification.js';
 import { materializeIssue } from './rule-engine/index.js';
 import type { LinkedFileValidationResult, ValidateOptions, ValidationResult } from './types.js';
@@ -523,45 +523,27 @@ async function traverseLinks(
 }
 
 /**
- * The order unreferenced files are reported in: a directory's own files by name, then its
- * subdirectories, last name first.
- */
-function byReportOrder(a: string, b: string): number {
-  const left = toForwardSlash(a).split('/');
-  const right = toForwardSlash(b).split('/');
-  const shared = left.findIndex((name, index) => name !== right[index]);
-  const leftIsFile = shared === left.length - 1;
-  const rightIsFile = shared === right.length - 1;
-  if (leftIsFile !== rightIsFile) return leftIsFile ? -1 : 1;
-  const byName = compareCodeUnits(left[shared] ?? '', right[shared] ?? '');
-  return leftIsFile ? byName : -byName;
-}
-
-/**
- * Every markdown file under the skill directory, dot files left out, or the one finding that
- * replaces the list when the OS will not show part of the tree: a shorter list would read as
- * "nothing else is unreferenced".
+ * Every markdown file under the skill directory that can be seen, dot files left out. Each path the
+ * OS will not show is a finding in `issues`: without it the shorter list would read as "nothing else
+ * is unreferenced".
  *
  * @throws The classified fault when the machine ran out: that says nothing about the skill
  */
-async function listMarkdownFiles(
+function listMarkdownFiles(
   skillDir: string,
   { locationRoot, side }: { readonly locationRoot: string; readonly side: FsSide },
-): Promise<{ readonly files: readonly string[] } | { readonly refused: ValidationIssue }> {
-  try {
-    const files = await expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false });
-    return { files: files.toSorted(byReportOrder) };
-  } catch (error) {
+  issues: ValidationIssue[],
+): Promise<string[]> {
+  const degrade = (error: unknown): void => {
     const fault = classifyFsFault(error, { side, origin: 'content', action: 'look for unreferenced files', path: skillDir });
     if (!isFsFaultError(fault) || isMachineFault(fault)) throw fault;
     const location = issueLocation(fault.path ?? skillDir, locationRoot) || '.';
-    return {
-      refused: materializeIssue('SCAN_PATH_UNREADABLE', {
-        location,
-        detail: `${location}: listing refused with ${fault.errno}; no unreferenced file of this skill is reported`,
-      }),
-    };
-  }
+    issues.push(materializeIssue('SCAN_PATH_UNREADABLE', {
+      location,
+      detail: `${location}: listing refused with ${fault.errno}; an unreferenced file beneath it is not reported`,
+    }));
+  };
+  return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, unreadable: { degrade } });
 }
 
 /**
@@ -578,11 +560,7 @@ async function detectUnreferencedFiles(
   content: RunContentCache,
 ): Promise<void> {
   const { locationRoot } = where;
-  const listed = await listMarkdownFiles(skillDir, where);
-  if ('refused' in listed) {
-    issues.push(listed.refused);
-    return;
-  }
+  const listed = await listMarkdownFiles(skillDir, where, issues);
 
   // Collect all visited paths (SKILL.md + linked files)
   const visitedPaths = new Set<string>([safePath.resolve(skillPath)]);
@@ -592,7 +570,7 @@ async function detectUnreferencedFiles(
 
   const unreferencedFiles: string[] = [];
 
-  for (const relPath of listed.files) {
+  for (const relPath of listed) {
     const absPath = safePath.resolve(skillDir, relPath);
     const fileName = basename(relPath);
 

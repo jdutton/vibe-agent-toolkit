@@ -137,7 +137,9 @@ import {
   type AuditScanSubject,
   enumerateAuditPopulation,
   type ExcludeMatcher,
+  isExcludedByMatcher,
   resolveProjectExcludes,
+  userExcludeMatch,
   VAT_CONFIG_FILENAME,
 } from './audit/scan-population.js';
 import { createAuditSettingsCommand } from './audit-settings.js';
@@ -347,6 +349,7 @@ function packagingResultToValidationResult(
   if (result.evidence.length > 0) {
     out.evidence = result.evidence;
   }
+  if (result.refusedPaths.length > 0) refusedPathsOfSkills.set(skillPath, result.refusedPaths);
   return out;
 }
 
@@ -435,6 +438,14 @@ function undeclaredSkillValidation({ validation }: AuditRunOptions): ValidationC
  * `YAMLParseError.message` carries no filename at all.
  */
 const unloadableConfigResults: Map<string, ValidationResult> = new Map();
+
+/**
+ * The paths each skill's `files:` patterns could not read, by the `path` of the skill's result. An issue
+ * on one outside the scan root has no `location`, so only this says which path it is about
+ * ({@link refusedPathOf}). Module-scoped and cleared by {@link resetAuditCaches}, as
+ * `unloadableConfigResults` above is.
+ */
+const refusedPathsOfSkills: Map<string, PackagingValidationResult['refusedPaths']> = new Map();
 
 /**
  * The RUN's conventional-suite probe — the memo behind "does
@@ -543,8 +554,9 @@ function degradingDiscovery(
  * only THIS crawl meets (the link graph covers the whole root, discovery only
  * `skills.include`'s bases) gets its own sentence, naming the crawl that
  * skipped it. The finding carries the projection's remedy — the same sentence
- * the refuse ruling throws — because `--exclude` governs audit's own walk, not
- * this crawl, and an ignore rule is the one knob that does.
+ * the refuse ruling throws — because an ignore rule is the one knob that keeps
+ * this crawl out of the directory. `--exclude` does not: it only takes the finding
+ * out of the report ({@link withoutExcludedRefusals}).
  *
  * @param projectRoot - The root the link graph is crawled from
  * @param logger - Warnings go to stderr; the finding goes to the report
@@ -628,21 +640,19 @@ function unloadableConfigFindings(): ValidationResult[] {
 }
 
 /**
- * A run's results plus the findings for every config it degraded past, with each
- * refused path reported once.
+ * A run's results plus the findings for every config it degraded past.
  *
  * Appended, not merged into a neighbour: a config the scan could not load, or a
  * directory its discovery could not list, has no host result to hang off, and
  * attributing it to a skill would name a file that was read fine. Without the
  * append the ONLY record was a stderr warning, so a run that downgraded every
  * skill under that config to the weaker config-free validator exited 0 with a
- * report that said nothing about it. Deduped AFTER the append, because the
- * directory lane's walk files its own `SCAN_PATH_UNREADABLE` on the very
- * directory a refused discovery names — one fact, one finding, whichever lane
- * met it first.
+ * report that said nothing about it. The directory lane's walk files its own
+ * `SCAN_PATH_UNREADABLE` on the very directory a refused discovery names: the
+ * two become one at the end ({@link dedupeUnreadablePathResults}).
  */
 function withDegradedConfigFindings(results: ValidationResult[]): ValidationResult[] {
-  return dedupeUnreadablePathResults([...results, ...unloadableConfigFindings()]);
+  return [...results, ...unloadableConfigFindings()];
 }
 
 async function validateSingleSkill(
@@ -1015,8 +1025,9 @@ async function auditUserDirectories(
   ];
   const { results, compatMap } = await withAuditRun(scanRoot, async (run) => {
     const scanned: ValidationResult[] = [];
+    const targets = userScanTargets(present, recursive);
     // In order: the targets share the run and the logger.
-    await forEachInOrder(userScanTargets(present, recursive), async (target) => {
+    await forEachInOrder(targets, async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
       appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run), logger, scanRoot));
     });
@@ -1025,7 +1036,8 @@ async function auditUserDirectories(
     // it needs its own append or the config findings would reach stderr and not the
     // document — see the same call in `buildAuditReport`. The misconfiguration
     // findings join the RESULTS, not only the hierarchy, so the envelope counts them.
-    const userResults = addMisconfigurationIssues(withDegradedConfigFindings(scanned), scanRoot, pluginsDir);
+    const filed = dedupeUnreadablePathResults(withoutExcludedRefusals(withDegradedConfigFindings(scanned), options.exclude ?? [], targets, scanRoot));
+    const userResults = addMisconfigurationIssues(filed, scanRoot, pluginsDir);
     // Run compatibility analysis if --compat flag is set; --settings is refused under --user.
     const userCompat = options.compat ? await runCompatAnalysis(userResults, logger, scanRoot, run.dispatcher) : undefined;
     return { results: userResults, compatMap: userCompat };
@@ -1359,13 +1371,14 @@ async function auditReportInRun(
   const vatContextForCompat = await buildVATProjectContext(configRoot, logger, scanRoot, run.population);
 
   // See {@link withDegradedConfigFindings} for why these are appended, not merged.
-  const rawResults = withDegradedConfigFindings(scanned);
+  const rawResults = withoutExcludedRefusals(withDegradedConfigFindings(scanned), options.exclude ?? [], [scanRoot], scanRoot);
 
   // Apply severity filtering: hide codes whose effective severity is 'ignore'.
   // Allow is deliberately NOT applied — audit shows every finding — except to a
   // file it could not read or parse, which the project's allow list excuses as
   // every other verb does (see `applySeverityFilter`).
-  const results = applySeverityFilter(rawResults, auditedValidation(configRoot, options.validation, logger), { locationRoot: scanRoot, projectRoot: configRoot });
+  const rated = applySeverityFilter(rawResults, auditedValidation(configRoot, options.validation, logger), { locationRoot: scanRoot, projectRoot: configRoot });
+  const results = dedupeUnreadablePathResults(rated);
 
   // Run compatibility analysis if --compat flag is set
   const compatMap = options.compat
@@ -1819,7 +1832,7 @@ async function auditSubject(
 	locationRoot: string,
 ): Promise<ValidationResult[]> {
 	try {
-		return dedupeUnreadablePathResults(await validateAuditSubject(scanPath, recursive, options, logger, locationRoot));
+		return await validateAuditSubject(scanPath, recursive, options, logger, locationRoot);
 	} catch (error) {
 		// Only the filesystem refusing the subject degrades; a defect in a validator
 		// must still fail loudly rather than be reported as a permissions problem.
@@ -1830,7 +1843,11 @@ async function auditSubject(
 }
 
 /**
- * One refused path, one `SCAN_PATH_UNREADABLE` — however many lanes met it.
+ * One `SCAN_PATH_UNREADABLE` per refused path and RESULT, however many lanes met it.
+ *
+ * The finding belongs to a skill and a path: two skills that need one directory are both short of it,
+ * each at its own severity, so no result ever loses its finding to another. What goes is the repeat
+ * within one result, and the walk's own result when any other already names the path.
  *
  * Several lanes can reach the same unreadable directory in one run: the directory
  * walk (`scanDirectory`, which files the synthetic {@link unreadablePathResult}),
@@ -1846,7 +1863,11 @@ async function auditSubject(
  * silenced one lane by geography would drop the refusal in exactly the cases
  * where it is the only report. The rule is instead keyed on the FACT: the
  * code and the location, which both lanes derive from the same directory and
- * the same anchor root.
+ * the same anchor root, or the path itself where it has no location
+ * ({@link refusedPathOf}).
+ *
+ * LAST, once `--exclude` ({@link withoutExcludedRefusals}) and the severities have taken out what
+ * they take out: a finding is dropped only for one that is still in the report.
  *
  * The hosted issue wins and the synthetic result is dropped, not the reverse:
  * the detector's copy says which SKILL's crawl was cut short, which the
@@ -1856,8 +1877,7 @@ async function auditSubject(
  * that somehow carried more keeps its other issues (it cannot today, but the
  * filter says what it means rather than assuming).
  *
- * Among hosted issues the FIRST wins, across results as within one: the remedy is
- * the same whichever skill needed the directory.
+ * Within one result the FIRST wins: the remedy is the same whichever check needed the directory.
  *
  * Skill discovery under a governing config files synthetic results too: it
  * refuses a directory its `skills.include` cannot list and is
@@ -1869,26 +1889,91 @@ async function auditSubject(
  * warning carries the latter either way.
  */
 function dedupeUnreadablePathResults(results: ValidationResult[]): ValidationResult[] {
-	const reported = new Set<string>();
-	// Every hosted issue is seen before any synthetic one, wherever it stands in the run.
-	const hosted = results.map((result) => (result.type === 'unknown' ? result : withFirstRefusals(result, reported)));
+	const filed = new Set<string>();
+	const pathsOnSkills: string[] = [];
+	const hosted = results.map((result) => {
+		if (result.type === 'unknown') return result;
+		const isRepeat = repeats();
+		const kept = withoutRefusals(result, ({ location }) => isRepeat(location));
+		for (const issue of kept.issues) {
+			if (issue.code !== 'SCAN_PATH_UNREADABLE') continue;
+			if (issue.location !== undefined) filed.add(issue.location);
+			const path = refusedPathOf(result, issue);
+			if (path !== undefined) pathsOnSkills.push(path);
+		}
+		return kept;
+	});
+	const isFiled = repeats(filed);
 	return hosted.flatMap((result) => {
 		if (result.type !== 'unknown') return [result];
-		const kept = withFirstRefusals(result, reported);
+		// By `relative`: on Windows two spellings of one path can differ in the case of the drive letter.
+		const isOnSkill = pathsOnSkills.some((path) => safePath.relative(path, result.path) === '');
+		const kept = withoutRefusals(result, ({ location }) => isOnSkill || isFiled(location));
 		return kept.issues.length === 0 ? [] : [kept];
 	});
 }
 
-/** `result` minus the refusals of a path in `reported`, to which it adds the ones it keeps. */
-function withFirstRefusals(result: ValidationResult, reported: Set<string>): ValidationResult {
-	const issues = result.issues.filter(({ code, location }) => {
-		if (code !== 'SCAN_PATH_UNREADABLE' || location === undefined) return true;
-		if (reported.has(location)) return false;
-		reported.add(location);
-		return true;
-	});
+/** The absolute path a skill's `SCAN_PATH_UNREADABLE` is about, when a `files:` pattern needed it. */
+function refusedPathOf(result: ValidationResult, { message }: ValidationIssue): string | undefined {
+	return refusedPathsOfSkills.get(result.path)?.find((refused) => refused.message === message)?.absPath;
+}
+
+/** Whether a location was asked about before, or is in `seen`. An issue with none is never a repeat: nothing says of what. */
+function repeats(seen: Set<string> = new Set()): (location: string | undefined) => boolean {
+	return (location) => {
+		if (location === undefined) return false;
+		if (seen.has(location)) return true;
+		seen.add(location);
+		return false;
+	};
+}
+
+/** `result` minus each `SCAN_PATH_UNREADABLE` that `isDropped`. */
+function withoutRefusals(result: ValidationResult, isDropped: (issue: ValidationIssue) => boolean): ValidationResult {
+	const issues = result.issues.filter((issue) => issue.code !== 'SCAN_PATH_UNREADABLE' || !isDropped(issue));
 	if (issues.length === result.issues.length) return result;
 	return { ...result, ...describeIssues(issues, result.type), issues };
+}
+
+/**
+ * `results` minus the refusals of a path the operator left out with `--exclude`, whichever lane met
+ * it: they asked not to hear of it. Only the operator's own patterns count. A project's
+ * `resources.exclude` says nothing about what its skills ship, so a `files:` pattern over an
+ * excluded `dist/` still reports what it could not read.
+ *
+ * A `files:` pattern can need a path outside what is scanned. A pattern of the operator's matches it as
+ * it is spelled from the scanned directory (`../dist/**`), or from the nearest directory that holds both
+ * (`dist/**`): never by a directory the scan is itself in, which would match everything outside.
+ *
+ * @param bases - The directories the patterns are relative to: what the operator had scanned
+ */
+function withoutExcludedRefusals(results: ValidationResult[], patterns: readonly string[], bases: readonly string[], locationRoot: string): ValidationResult[] {
+	if (patterns.length === 0) return results;
+	const isMatch = userExcludeMatch(patterns);
+	const isExcluded = (path: string): boolean => bases.some((base) => isExcludedByMatcher({ isMatch, base }, base, path));
+	const isOutsideExcluded = (path: string): boolean => bases.some((base) => {
+		const shared = nearestHolding(base, path);
+		return isExcludedByMatcher({ isMatch, base }, shared, path) || isExcludedByMatcher({ isMatch, base: shared }, shared, path);
+	});
+	return results.flatMap((result) => {
+		const kept = withoutRefusals(result, (issue) => {
+			if (issue.location !== undefined) return isExcluded(safePath.resolve(locationRoot, issue.location));
+			const outside = pathWithoutLocation(result, issue);
+			return outside !== undefined && isOutsideExcluded(outside);
+		});
+		return isUnreadablePathResult(result) && kept.issues.length === 0 ? [] : [kept];
+	});
+}
+
+/** The path a refusal with no `location` is about: a skill's result says which, and a refused path's own result is that path. */
+function pathWithoutLocation(result: ValidationResult, issue: ValidationIssue): string | undefined {
+	return isUnreadablePathResult(result) ? result.path : refusedPathOf(result, issue);
+}
+
+/** The directory nearest to `directory`, itself or one above it, that `path` is in; the topmost when none is (another drive). */
+function nearestHolding(directory: string, path: string): string {
+	const above = safePath.resolve(directory, '..');
+	return above === directory || !relativeEscapesRoot(safePath.relative(directory, path)) ? directory : nearestHolding(above, path);
 }
 
 async function validateAuditSubject(
@@ -3001,6 +3086,7 @@ export function resetAuditCaches(): void {
   resetGitTrackerCache();
   inventoryRegistryCache.clear();
   unloadableConfigResults.clear();
+  refusedPathsOfSkills.clear();
   runSuiteProbe = undefined;
   resetProjectRootCaches();
   resetLoadedConfigCache();
