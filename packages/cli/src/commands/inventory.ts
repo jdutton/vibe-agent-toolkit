@@ -16,7 +16,7 @@ import {
 	projectionCrawlSelected,
 	type SharedPopulationSource,
 } from '@vibe-agent-toolkit/claude-marketplace';
-import { keyContent, MARKDOWN_BY_CONTRACT, type ParsePoolPolicy, type PopulationCache, withParseDispatcher, withPopulationRun } from '@vibe-agent-toolkit/resources';
+import { keyContent, type ParsePoolPolicy, type PopulationCache, withParseDispatcher, withPopulationRun } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { findProjectRoot, pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -193,8 +193,8 @@ function routeInventoryNow(
 	if (absolute.endsWith('SKILL.md') || absolute.endsWith('skill.md')) {
 		// Read here: a SKILL.md the OS will not open is the subject unread, and a pipe gives its content
 		// once, so the extractor is answered from this read.
-		const skillMd = keyContent(readOperatorFile(absolute, absentSkillMd(absolute)), MARKDOWN_BY_CONTRACT);
-		const content: ParsePoolPolicy['content'] = { read: () => Promise.resolve(skillMd) };
+		const skillMd = readOperatorFile(absolute, absentSkillMd(absolute));
+		const content: ParsePoolPolicy['content'] = { read: (_path, parserKind) => Promise.resolve(keyContent(skillMd, parserKind)) };
 		// No shared registry: there is nothing to share it WITH. The extractor derives the
 		// same root from the same skill path and crawls it exactly once, so handing it a
 		// registry here would only duplicate that derivation — and get it wrong the moment
