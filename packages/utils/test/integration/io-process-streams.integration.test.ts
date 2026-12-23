@@ -5,6 +5,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
@@ -41,7 +42,7 @@ interface Started {
 }
 
 function run(script: string): Started {
-  const started = spawn(process.execPath, ['--input-type=module', '-e', `${IMPORTS}\n${script}`], { stdio: 'pipe' });
+  const started = spawn(process.execPath, ['--input-type=module', '-e', `${IMPORTS}\n${script}`], { stdio: 'pipe', timeout: 20_000 });
   child = started;
   return { stdin: started.stdin, stdout: started.stdout, stderr: started.stderr, ended: once(started, 'exit').then(([code]) => code as unknown) };
 }
@@ -91,9 +92,22 @@ describe('writeOutput', () => {
 });
 
 describe('startWorker', () => {
+  const threadModule = (): string => {
+    const path = safePath.join(scratch.create(), 'thread.mjs');
+    writeFileSync(path, "import { parentPort, workerData } from 'node:worker_threads'; parentPort.postMessage(workerData + 1);");
+    return path;
+  };
+
+  it('refuses source text, which would run uncounted, and starts nothing', async () => {
+    const { stdout, ended } = run(`
+      try { startWorker('process.exit(3)', { eval: true }); } catch (error) { console.log(JSON.stringify([error.name, error.message, moved()])); }`);
+    expect(JSON.parse(await text(stdout))).toEqual(['TypeError', expect.stringContaining('eval'), {}]);
+    expect(await ended).toBe(0);
+  });
+
   it('starts a thread with its data, and counts it at no place', async () => {
     const { stdout, ended } = run(`
-      const worker = startWorker('const w = require("node:worker_threads"); w.parentPort.postMessage(w.workerData + 1)', { eval: true, execArgv: [], workerData: 41 });
+      const worker = startWorker(${JSON.stringify(threadModule())}, { execArgv: [], workerData: 41 });
       worker.on('message', (answer) => console.log(JSON.stringify([answer, moved()])));`);
     expect(JSON.parse(await text(stdout))).toEqual([42, { 'io.process.threads': 1 }]);
     expect(await ended).toBe(0);

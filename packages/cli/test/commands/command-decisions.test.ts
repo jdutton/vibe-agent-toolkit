@@ -51,7 +51,7 @@ describe('install source strings', () => {
 
 describe('isGlobalNpmInstall', () => {
   const npmEnv = (global: string, event: string, command: string): void => {
-    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_lifecycle_event', 'npm_command']) vi.stubEnv(name, undefined as never);
+    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_lifecycle_event', 'NPM_LIFECYCLE_EVENT', 'npm_command', 'NPM_COMMAND']) vi.stubEnv(name, undefined as never);
     vi.stubEnv('npm_config_global', global);
     vi.stubEnv('npm_lifecycle_event', event);
     vi.stubEnv('npm_command', command);
@@ -71,11 +71,11 @@ describe('isGlobalNpmInstall', () => {
     expect(isGlobalNpmInstall()).toBe(false);
   });
 
-  it('finds the global flag under the upper-case spelling a Windows child may receive', () => {
+  it('finds each setting under the upper-case spelling a Windows child may receive', () => {
     for (const name of ['npm_config_global', 'npm_lifecycle_event', 'npm_command']) vi.stubEnv(name, undefined as never);
     vi.stubEnv('NPM_CONFIG_GLOBAL', 'true');
-    vi.stubEnv('npm_lifecycle_event', 'postinstall');
-    vi.stubEnv('npm_command', 'install');
+    vi.stubEnv('NPM_LIFECYCLE_EVENT', 'postinstall');
+    vi.stubEnv('NPM_COMMAND', 'install');
     expect(isGlobalNpmInstall()).toBe(true);
   });
 });

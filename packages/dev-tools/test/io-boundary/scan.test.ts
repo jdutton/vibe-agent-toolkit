@@ -51,6 +51,7 @@ describe('scanSources: loading a module', () => {
     ['a relative module', "import { x } from './fs.js'; await import('./fs.js');", []],
     ["worker_threads' values and the message port", "import { isMainThread, parentPort, resourceLimits, threadId, workerData } from 'node:worker_threads';", []],
     ['a thread started', "import { threadId, Worker } from 'node:worker_threads';", ['builtin node:worker_threads#Worker']],
+    ['a channel by name, or a pair of ports', "import { BroadcastChannel, MessageChannel } from 'node:worker_threads';", ['builtin node:worker_threads#BroadcastChannel', 'builtin node:worker_threads#MessageChannel']],
   ])('%s', (_form, body, expected) => {
     expect(usesIn(body)).toEqual(expected);
   });
@@ -154,6 +155,8 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     ['an alias of it', `${TS} type Compiler = typeof ts;`, [WHOLE]],
     ['a field', `${TS} interface Input { readonly typescript?: typeof ts }`, [WHOLE]],
     ['a type predicate', `${TS} function f(a: unknown): a is typeof ts { return true; }`, [WHOLE]],
+    ['a cast around globalThis', `${TS} (globalThis as { t: typeof ts }).t;`, [WHOLE]],
+    ['a cast around globalThis, by its import', "(globalThis as { t: typeof import('typescript') }).t.sys;", [WHOLE]],
     ['a pick of an I/O member', `${TS} type Host = Pick<typeof ts, 'sys'>;`, [WHOLE]],
     ['its namespace', "import type * as ts from '../vendor/typescript.cjs'; let a: typeof ts.default;", [WHOLE]],
     ['its default by name', "import { type default as compiler } from '../vendor/typescript.cjs'; let a: typeof compiler;", [WHOLE]],
@@ -280,6 +283,7 @@ describe('scanSources: globals and whole objects', () => {
     ['globalThis cast, for an I/O name', '(globalThis as Held).fetch(u); (globalThis as Held).process.cwd();', ['global fetch', 'process cwd']],
     ['globalThis assigned an I/O name', '(globalThis as Held).fetch = stub; globalThis.process = other;', ['global fetch', 'value process']],
     ['a symbol of its own', "const KEY = Symbol.for('vat.x'); (globalThis as Held)[KEY] ??= 1; globalThis[KEY] = 2;", []],
+    ["a symbol of someone else's", "const KEY = Symbol.for('undici.globalDispatcher.1'); (globalThis as Held)[KEY];", ['value globalThis']],
     ['a symbol made otherwise', 'const KEY = Symbol.for(name); globalThis[KEY];', ['value globalThis']],
     ['a symbol from a Symbol of its own', "function f(Symbol) { const KEY = Symbol.for('vat.x'); return globalThis[KEY]; }", ['value globalThis']],
     ['a symbol that can change', "let KEY = Symbol.for('vat.x'); globalThis[KEY];", ['value globalThis']],

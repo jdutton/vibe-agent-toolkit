@@ -518,7 +518,7 @@ function failureOf(asked: string, error: NetError): ApiRequestError | ApiTranspo
   return new ApiTransportError(`${asked}: ${error.message}`, { contentSent, status, outcome }, { cause: error });
 }
 
-/** The characters an API key is made of: those of a bearer token (RFC 6750, section 2.1). None is written another way in JSON. */
+/** The characters an API key is made of: those of a bearer token (RFC 6750, section 2.1). */
 const KEY_CHARACTERS = /^[\w.~+/=-]+$/u;
 
 /**
@@ -532,15 +532,22 @@ function usableKey(key: string, variable: string): string {
   throw new VatError(ORG_API_REQUEST_REFUSED_CODE, `${variable} looks malformed: it holds a character no API key has, such as a line break or a quote. Nothing was sent.`);
 }
 
+/** An ASCII character or a slash as JSON may escape it, also inside a string of JSON, where each backslash is doubled. */
+const JSON_ESCAPE = /\\{1,8}(?:u00([2-7][\dA-Fa-f])|\/)/gu;
+
 /**
  * `text` without `key`, which a server or a proxy can send back, and an answer is quoted in errors and
- * printed. JSON that holds a backslash is written anew first: it can spell a character of the key as an
- * escape. Any other text is searched as it was sent.
+ * printed. JSON can spell a character of the key as an escape, so it is looked for with those undone.
+ * Never by parsing: writing deeply nested JSON anew overflows the stack. Text without the key is
+ * returned as it was sent.
  */
 function withoutKey(text: string, key: string | undefined): string {
   if (key === undefined) return text;
-  const json = text.includes('\\') ? parseJsonOrUndefined(text) : undefined;
-  return (json === undefined ? text : JSON.stringify(json.parsed)).replaceAll(key, '(the API key)');
+  const plain = text.replaceAll(JSON_ESCAPE, (escape, hex?: string) => {
+    const character = hex === undefined ? '/' : String.fromCodePoint(Number.parseInt(hex, 16));
+    return KEY_CHARACTERS.test(character) ? character : escape;
+  });
+  return plain.includes(key) ? plain.replaceAll(key, '(the API key)') : text;
 }
 
 /** What a request's body says; one that was compressed against what was asked for is not read. */

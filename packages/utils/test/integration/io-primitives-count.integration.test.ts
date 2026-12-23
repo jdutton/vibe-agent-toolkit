@@ -281,7 +281,11 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     }),
     // Signal 0 to this process: a probe that sends nothing.
     kill: op(() => processPrimitives.kill(process.pid, 0)),
-    startWorker: op(async () => await new Promise((resolve) => processPrimitives.startWorker('0', { eval: true }).on('exit', resolve))),
+    startWorker: op(async (t) => {
+      const entry = fresh(t, 'thread.mjs');
+      writeFileSync(entry, '');
+      await new Promise((resolve) => processPrimitives.startWorker(entry, {}).on('exit', resolve));
+    }),
     // No bytes: this process's own standard output is the runner's.
     writeOutput: op(() => processPrimitives.writeOutput(new Uint8Array())),
     whenStandardInputEnds: op(() => {
@@ -476,6 +480,7 @@ function surfaceOf(object: object): string[] {
 const NEEDS_OWN_TREE: ReadonlySet<string> = new Set([
   ...['writeFileSync', 'writeFile', 'mkdirSync', 'mkdir', 'mkdtemp', 'rmSync', 'rm', 'rmdir', 'unlink', 'unlinkSync', 'rename', 'symlinkSync', 'symlink', 'chmod', 'openFile'].map((name) => `fs ${name}`),
   'process openChildOutput',
+  'process startWorker',
   ...['tempRootSpellings', 'resolvedTempRootSpellings', 'cacheRootIfDecided', 'vatStateSpellings'].map((name) => `place ${name}`),
 ]);
 

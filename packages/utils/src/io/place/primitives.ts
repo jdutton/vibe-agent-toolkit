@@ -333,8 +333,8 @@ export function performAtGit<T>(op: IoOperation, call: () => T): T {
   return ioTimer.sync(op, countAt(op, 'git'), call);
 }
 
-/** {@link performSync} for an operation that touches no place: counts `op` alone, and is timed at place `none`. */
-export function performNowhere<T>(op: IoOperation, call: () => T): T {
+/** {@link performSync} for the two operations that touch no place: counts `op` alone, and is timed at place `none`. */
+export function performNowhere<T>(op: 'io.process.threads' | 'io.process.outputs', call: () => T): T {
   countIo(op, 1);
   return ioTimer.sync(op, 'none', call);
 }

@@ -66,10 +66,12 @@ describe('manifests at start-up (system test)', () => {
     expect(result.status).toBe(0);
   });
 
-  it('says so when VAT_DEBUG asks for the versions and that manifest cannot be read', () => {
+  it('says so when VAT_DEBUG asks for the versions and that manifest cannot be read, and runs it all the same', () => {
     const result = run(safePath.join(cli, 'dist/bin/vat.js'), project, { VAT_DEBUG: '1' });
-    expect(result.stderr).toContain('EISDIR');
-    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/Global version: unreadable: .*EISDIR/);
+    expect(result.stderr).toContain('Local version: 0.0.1');
+    expect(result.stdout).toContain(LOCAL_RAN);
+    expect(result.status).toBe(0);
   });
 
   // Windows spells the variable `Path`: a copy that lost it would leave the child finding no program.
