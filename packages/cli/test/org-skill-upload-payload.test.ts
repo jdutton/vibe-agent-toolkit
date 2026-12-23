@@ -62,7 +62,7 @@ import { ENCODINGS_REFUSED_AS_SHIPPED } from './helpers/encoded-json.js';
 import { recordingLogger } from './helpers/upload-logger.js';
 import { skillMdBytes, writeZipFixture } from './helpers/zip-fixtures.js';
 
-/** What another process does to the directory: between the listing and the first read, and right after that read. */
+/** What another process does to the directory: between the listing and the first read, and right after SKILL.md is read. */
 const beforeRead = vi.hoisted((): { swap: (() => void) | undefined; then: (() => void) | undefined } => ({ swap: undefined, then: undefined }));
 vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const real = await importOriginal<{ readonly readRegularFile: (path: string) => Promise<Buffer> }>();
@@ -72,8 +72,11 @@ vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
       beforeRead.swap?.();
       beforeRead.swap = undefined;
       const bytes = await real.readRegularFile(path);
-      beforeRead.then?.();
-      beforeRead.then = undefined;
+      // Which file is read first is the disk's order: Windows lists `resources` before `SKILL.md`.
+      if (path.endsWith('SKILL.md')) {
+        beforeRead.then?.();
+        beforeRead.then = undefined;
+      }
       return bytes;
     },
   };
