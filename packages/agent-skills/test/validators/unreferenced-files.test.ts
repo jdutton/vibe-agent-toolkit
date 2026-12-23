@@ -29,19 +29,19 @@ function plant(root: string, body: string, files: readonly string[]): string {
   return skillPath;
 }
 
-function validated(skillPath: string): Promise<ValidationResult> {
-  return validateSkillWithUnreferencedFileCheck(skillPath, dirname(skillPath));
+function validated(skillPath: string, unreadable?: 'refuse' | 'report'): Promise<ValidationResult> {
+  return validateSkillWithUnreferencedFileCheck(skillPath, dirname(skillPath), unreadable);
 }
 
 /** The result while listing each of `directories` is refused with `errno`. */
-async function validatedWhileRefused(skillPath: string, directories: readonly string[], errno: InjectedErrno): Promise<ValidationResult> {
+async function validatedWhileRefused(skillPath: string, directories: readonly string[], errno: InjectedErrno, unreadable?: 'refuse' | 'report'): Promise<ValidationResult> {
   const session = installFaultFs({
     within: dirname(skillPath),
     // One fault per directory: a fault answers one call.
     faults: directories.map((directory) => ({ family: 'list', op: 'readdir', path: (path) => path === directory, errno })),
   });
   try {
-    return await validated(skillPath);
+    return await validated(skillPath, unreadable);
   } finally {
     session.restore();
   }
@@ -96,6 +96,12 @@ describe('markdown files nothing in the skill links to', () => {
 
     expect(result.issues.map(({ code, location }) => ({ code, location }))).toEqual([{ code: UNREADABLE_CODE, location: undefined }]);
     expect(messagesOf(result)[0]).toContain('.: listing refused with EACCES');
+  });
+
+  it('throws the refusal for a caller that must see the whole skill', async () => {
+    const skillPath = plant(getTempDir(), '\n# Notes\n', [LOCKED_NOTE]);
+
+    await expect(validatedWhileRefused(skillPath, [safePath.join(dirname(skillPath), 'locked')], 'EACCES', 'refuse')).rejects.toThrow('EACCES');
   });
 
   it('throws when the machine ran out: that says nothing about the skill', async () => {

@@ -81,7 +81,7 @@ describe('compileMarkdownResources', () => {
       const handWritten = safePath.join(root, 'other/sub/o.js');
       writeFileSync(handWritten, 'mine');
       const results = await compileMarkdownResources({ inputDir, outputDir, pattern: patternIn(root) });
-      expect(results).toEqual([expect.objectContaining({ success: false, error: expect.stringContaining('escapes root') })]);
+      expect(results).toEqual([expect.objectContaining({ success: false, error: expect.stringMatching(/^it is outside the input directory .*input, so it is not compiled$/) })]);
       expect(readFileSync(handWritten, 'utf-8')).toBe('mine');
       expect(existsSync(safePath.join(root, 'other/sub/o.d.ts'))).toBe(false);
     });

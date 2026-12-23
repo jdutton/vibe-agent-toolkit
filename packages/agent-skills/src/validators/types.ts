@@ -123,8 +123,8 @@ export interface ValidateOptions {
   side: FsSide;
 
   /**
-   * What a directory of the skill's bundled resources that the system will not show does: `refuse` throws the
-   * fault, `report` files `SCAN_PATH_UNREADABLE` and goes on. REQUIRED: a verb that ships or passes the skill
+   * What a directory of the skill that the system will not show does, when the check for bundled resources
+   * nothing links to or for unreferenced files lists it: `refuse` throws the fault, `report` files `SCAN_PATH_UNREADABLE` and goes on. REQUIRED: a verb that ships or passes the skill
    * must refuse one it did not see whole, and one that reports on it must not lose what it did see.
    */
   unreadable: 'refuse' | 'report';

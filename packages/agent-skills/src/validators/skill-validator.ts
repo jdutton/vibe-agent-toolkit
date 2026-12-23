@@ -16,7 +16,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, type FsFaultFacts, type FsSide, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
@@ -203,7 +203,7 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
 
   // Unreferenced file detection
   if (options.checkUnreferencedFiles) {
-    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side }, linkedFiles, issues, runContentOf(run.dispatcher));
+    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side, unreadable: options.unreadable }, linkedFiles, issues, runContentOf(run.dispatcher));
   }
 
   // Build metadata
@@ -522,18 +522,19 @@ async function traverseLinks(
 }
 
 /**
- * Every markdown file under the skill directory that can be seen, dot files left out. Each path the
- * OS will not show is a finding in `issues`: without it the shorter list would read as "nothing else
- * is unreferenced".
+ * Every markdown file under the skill directory that can be seen, dot files left out. Under `report`, each
+ * path the OS will not show is a finding in `issues`: without it the shorter list would read as "nothing
+ * else is unreferenced".
  *
- * @throws The classified fault when the machine ran out: that says nothing about the skill
+ * @throws The refusal under `refuse`, and the classified fault when the machine ran out: that says nothing about the skill
  */
 function listMarkdownFiles(
   skillDir: string,
-  { locationRoot, side }: { readonly locationRoot: string; readonly side: FsSide },
+  { locationRoot, side, unreadable }: { readonly locationRoot: string } & Pick<ValidateOptions, 'side' | 'unreadable'>,
   issues: ValidationIssue[],
 ): Promise<string[]> {
   const degrade = (error: unknown): void => {
+    if (unreadable === 'refuse') throw error;
     issues.push(unreadablePathIssue(error, {
       side, action: 'look for unreferenced files', path: skillDir, lacks: 'an unreferenced file beneath it is not reported', locationRoot,
     }));
@@ -549,7 +550,7 @@ function listMarkdownFiles(
 async function detectUnreferencedFiles(
   skillPath: string,
   skillDir: string,
-  where: { readonly locationRoot: string; readonly side: FsSide },
+  where: Parameters<typeof listMarkdownFiles>[1],
   linkedFiles: readonly LinkedFileWalkRecord[],
   issues: ValidationIssue[],
   content: RunContentCache,

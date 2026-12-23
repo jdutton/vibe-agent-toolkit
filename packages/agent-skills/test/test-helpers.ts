@@ -335,14 +335,16 @@ export function validateSkillWithTransitiveChecking(
  *
  * @param skillPath - Path to SKILL.md
  * @param rootDir - Root directory for scanning files
+ * @param unreadable - What a directory that cannot be listed does
  * @returns Validation result
  */
 export function validateSkillWithUnreferencedFileCheck(
   skillPath: string,
   rootDir: string,
+  unreadable: 'refuse' | 'report' = 'report',
 ): Promise<ValidationResult> {
   return validateSkill({ run: undefined, resourcesValidation: {},
-    side: 'source', unreadable: 'refuse',
+    side: 'source', unreadable,
     skillPath,
     rootDir,
     checkUnreferencedFiles: true,
