@@ -20,6 +20,17 @@ const { isBuiltin } = require('node:module');
 
 const { packageNameOf } = require('../typescript-ast.cjs');
 
+/**
+ * Every script the published packages ship as written, bins without an extension aside: what the lint
+ * rule, the scan and `package-sources.ts` read. A private package and `utils`' test support are taken
+ * out by each reader.
+ */
+const SHIPPING_SCRIPTS = [
+  'packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}',
+  'packages/utils/eslint/**/*.{ts,cts,mts,js,cjs,mjs}',
+  'packages/resource-compiler/language-service.js',
+];
+
 /** What reaches the network directly. A use of one is told to go through `fetch` of `utils/net`. */
 const NETWORK = {
   builtins: ['http', 'https', 'http2', 'net', 'tls', 'dgram', 'dns', 'dns/promises'],
@@ -159,4 +170,4 @@ function memberDoesIo(rule, member) {
   return 'io' in rule ? rule.io.includes(member) : !rule.pure.includes(member);
 }
 
-module.exports = { classifyModule, IO_FILES, IO_SET, memberDoesIo, NETWORK, TEST_SUPPORT_LOAD, TYPESCRIPT_IO };
+module.exports = { classifyModule, IO_FILES, IO_SET, memberDoesIo, NETWORK, SHIPPING_SCRIPTS, TEST_SUPPORT_LOAD, TYPESCRIPT_IO };

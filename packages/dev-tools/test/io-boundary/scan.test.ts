@@ -15,7 +15,7 @@ import { PROJECT_ROOT } from '../../src/common.js';
 import { NETWORK, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
 import type * as LexicalScope from '../../src/io-boundary/lexical-scope.cjs';
 import { rule } from '../../src/io-boundary/only-in-io-files.cjs';
-import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
+import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources, shippedOutOfScope } from '../../src/io-boundary/scan.js';
 
 // The class the scanner itself holds: an import would load the test runner's own copy of the module.
 const { Scope } = createRequire(import.meta.url)('../../src/io-boundary/lexical-scope.cjs') as typeof LexicalScope;
@@ -425,6 +425,7 @@ describe('the scan scope', () => {
     { dir: 'single', isPrivate: false, manifest: { bin: './bin/single' } },
     { dir: 'utils', isPrivate: false, manifest: {} },
     { dir: 'tools', isPrivate: true, manifest: { bin: './bin/tools' } },
+    { dir: 'resource-compiler', isPrivate: false, manifest: {} },
   ];
 
   it('takes a published package bin that is not build output', () => {
@@ -436,6 +437,16 @@ describe('the scan scope', () => {
     expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/src/a.tsx', 'packages/planted/src/deep/b.jsx'], packages)).toBe(
       'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.cjs to read them',
     );
+  });
+
+  it('red: a script a manifest ships as written that no scope takes', () => {
+    const manifest = { files: ['dist', 'src', 'extra.js', 'lib/', '!lib/left-out.js'], bin: './bin/a.js' };
+    const files = ['dist/a.js', 'src/a.ts', 'bin/a.js', 'extra.js', 'lib/deep/b.cjs', 'lib/c.d.ts', 'lib/data.json', 'lib/left-out.js', 'test/a.ts'].map((file) => `packages/planted/${file}`);
+    const missed = ['packages/planted/extra.js', 'packages/planted/lib/deep/b.cjs'];
+    expect(shippedOutOfScope(files, [{ dir: 'planted', isPrivate: false, manifest }])).toEqual(missed);
+    expect(shippedOutOfScope(files, [{ dir: 'planted', isPrivate: true, manifest }])).toEqual([]);
+    // With no `files`, npm ships the whole directory.
+    expect(shippedOutOfScope(files, [{ dir: 'planted', isPrivate: false, manifest: {} }])).toEqual(expect.arrayContaining([...missed, 'packages/planted/test/a.ts']));
   });
 
   it.each([
@@ -462,6 +473,8 @@ describe('the scan scope', () => {
     ['packages/utils/eslint/index.d.cts', false],
     ['packages/utils/test/eslint/a.ts', false],
     ['packages/planted/eslint/a.cjs', false],
+    ['packages/resource-compiler/language-service.js', true],
+    ['packages/resource-compiler/other.js', false],
   ])('%s: %s', (file, expected) => {
     expect(inScope(file, packages)).toBe(expected);
   });

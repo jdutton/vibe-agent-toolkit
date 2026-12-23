@@ -53,6 +53,13 @@ describe('ioSetFindings', () => {
     ]);
   });
 
+  it('red: a published package that needs a private one, which no user can install', () => {
+    const packages = [...CLOSED.packages, { name: '@planted/c', isPrivate: false, manifest: { dependencies: { '@planted/tools': 'workspace:*' } } }];
+    const specifiers = new Map([...CLOSED.specifiers, ['@planted/tools/sub', FILE]]);
+    const why = 'which is private, so no user can install it; move what is needed into a published package';
+    expect(ioSetFindings({ ...CLOSED, packages, specifiers })).toEqual([`@planted/c: depends on '@planted/tools', ${why}`, `${FILE}: loads '@planted/tools/sub', ${why}`]);
+  });
+
   it.each([
     ['io and pure', { ...PLANTED_SET, packages: { ...PLANTED_SET.packages, pure: ['zod', 'which'] } }, 'which', 'packages'],
     ['io and perMember', { ...PLANTED_SET, builtins: { ...PLANTED_SET.builtins, io: ['fs', 'os'] } }, 'os', 'builtins'],

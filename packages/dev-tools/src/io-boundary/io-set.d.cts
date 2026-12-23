@@ -29,6 +29,9 @@ export declare const TYPESCRIPT_IO: readonly [
   'findConfigFile', 'readConfigFile', 'readJsonConfigFile', 'getParsedCommandLineOfConfigFile',
 ];
 
+/** Every script the published packages ship as written, as globs from the root; extensionless bins aside. */
+export declare const SHIPPING_SCRIPTS: readonly string[];
+
 /** Every name that reaches the network directly. */
 export declare const NETWORK: {
   /** Node built-ins, spelled without `node:`. */

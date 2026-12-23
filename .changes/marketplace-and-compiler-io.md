@@ -26,9 +26,9 @@
 - **`extractClaudePluginInventory` and `extractClaudeMarketplaceInventory` (`@vibe-agent-toolkit/claude-marketplace`)
   require the option `purpose`** (library only): `'claudeSettings'` for what Claude installed, `'operatorPath'` for any
   other directory.
-- **`matchesPathRule`, `matchesPermissionRule`, `matchesAllowRule`, `matchesDenyRule` and
-  `ruleConstrainsDeclaration` (`@vibe-agent-toolkit/claude-marketplace`) require `cwd`** (library only). Pass
-  `process.cwd()` for what they did without it.
+- **`matchesPathRule` and `matchesPermissionRule` (`@vibe-agent-toolkit/claude-marketplace`) require `cwd`**
+  (library only). Pass `process.cwd()` for what they did without it. The new `matchesAllowRule`, `matchesDenyRule` and
+  `ruleConstrainsDeclaration` take it too.
 
 ### Changed
 

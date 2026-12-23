@@ -11,7 +11,7 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import unicorn from 'eslint-plugin-unicorn';
 
 import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefusal, workspacePackages } from './eslint-config-support.js';
-import { IO_FILES } from './packages/dev-tools/src/io-boundary/io-set.cjs';
+import { IO_FILES, SHIPPING_SCRIPTS } from './packages/dev-tools/src/io-boundary/io-set.cjs';
 import { rule as onlyInIoFiles } from './packages/dev-tools/src/io-boundary/only-in-io-files.cjs';
 import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
@@ -1085,7 +1085,7 @@ export default [
   // sets it to `off`, or one that disables the refusal first; `io-boundary.integration.test.ts` reads
   // the source, so it sees the use whatever a comment says, and the extensionless bins as well.
   {
-    files: [PACKAGE_SOURCE_SCRIPTS, 'packages/utils/eslint/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    files: SHIPPING_SCRIPTS,
     ignores: NOT_SHIPPED,
     plugins: { io: { rules: { 'only-in-io-files': onlyInIoFiles } }, 'eslint-comments': eslintComments },
     rules: {

@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../../src/common.js';
 import { type IoFile, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
-import { ioFileFindings, networkNameIn, rule } from '../../src/io-boundary/only-in-io-files.cjs';
+import { ioFileFindings, networkNameIn, rule, spelled } from '../../src/io-boundary/only-in-io-files.cjs';
 import type { Use } from '../../src/io-boundary/scan-file.cjs';
 
 const FILE = 'packages/cli/src/a.ts';
@@ -66,13 +66,36 @@ describe('networkNameIn', () => {
   });
 });
 
+describe('spelled', () => {
+  it.each([
+    [String.raw`d:\a\b.ts`, '/D:/a/b.ts'],
+    ['D:/a/b.ts', '/D:/a/b.ts'],
+    [String.raw`D:\my repo\b.ts`, '/D:/my repo/b.ts'],
+    [String.raw`D:\100%\%20.ts`, '/D:/100%/%20.ts'],
+  ])('names the Windows file %s as %s', (path, name) => {
+    expect(spelled(path, { windows: true })).toBe(name);
+  });
+});
+
+/** What the rule says of `code` in `file` when ESLint runs in `cwd` and no file may use anything. */
+function messagesIn(cwd: string, file: string, code: string): string[] {
+  const config: Linter.Config = {
+    plugins: { io: { rules: { 'only-in-io-files': rule } } },
+    rules: { 'io/only-in-io-files': ['error', { files: [] }] },
+  };
+  return new Linter({ cwd }).verify(code, config, { filename: file }).map(({ message }) => message);
+}
+
 describe('the rule', () => {
   it('refuses a file it cannot place in the repository, which it would otherwise let through', () => {
-    const config: Linter.Config = {
-      plugins: { io: { rules: { 'only-in-io-files': rule } } },
-      rules: { 'io/only-in-io-files': ['error', { files: [] }] },
-    };
-    const messages = new Linter({ cwd: PROJECT_ROOT }).verify('export {};', config, { filename: safePath.join(PROJECT_ROOT, 'elsewhere/a.js') });
-    expect(messages.map(({ message }) => message)).toEqual([expect.stringMatching(/cannot place \S+\/elsewhere\/a\.js/)]);
+    expect(messagesIn(PROJECT_ROOT, safePath.join(PROJECT_ROOT, 'elsewhere/a.js'), 'export {};')).toEqual([expect.stringMatching(/cannot place \S+\/elsewhere\/a\.js/)]);
+  });
+
+  // `import.meta` and `__dirname` are real paths, so a link's own path is under neither.
+  it.each(['', 'packages/cli'])('judges a file of a checkout opened through a link, from its directory "%s"', (dir) => {
+    const link = safePath.resolve('/linked checkout');
+    const file = safePath.join(link, 'packages/cli/src/a.js');
+    expect(messagesIn(safePath.join(link, dir), file, 'export {};')).toEqual([]);
+    expect(messagesIn(safePath.join(link, dir), file, 'process.cwd();')).toEqual([expect.stringContaining('`process cwd` is direct I/O')]);
   });
 });

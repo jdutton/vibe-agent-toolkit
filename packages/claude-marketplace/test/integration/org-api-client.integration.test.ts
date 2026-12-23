@@ -77,7 +77,7 @@ describe('what the API is sent', () => {
       'accept-encoding': 'identity',
       'anthropic-beta': 'skills-2025-10-02',
       'anthropic-version': '2023-06-01',
-      connection: 'close',
+      connection: 'keep-alive',
       'content-length': String(UPLOAD.body.length),
       'content-type': `multipart/form-data; boundary=${UPLOAD.boundary}`,
       host: HOST,
@@ -114,7 +114,7 @@ describe('what the API is sent', () => {
 
   it('is not shown to the proxy, which is told only the host', async () => {
     await client(sayJson({})).uploadSkill(UPLOAD);
-    expect(host.asked).toEqual([{ target: `${HOST}:443`, headers: { host: `${HOST}:443`, 'proxy-connection': 'close' } }]);
+    expect(host.asked).toEqual([{ target: `${HOST}:443`, headers: { host: `${HOST}:443`, 'proxy-connection': 'Keep-Alive' } }]);
   });
 });
 

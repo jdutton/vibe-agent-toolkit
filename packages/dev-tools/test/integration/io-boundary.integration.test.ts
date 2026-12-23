@@ -8,6 +8,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
@@ -19,15 +20,14 @@ import { envNameFindings } from '../../src/io-boundary/env-names.js';
 import { ioFilesFindings } from '../../src/io-boundary/io-files.js';
 import { ioSetFindings } from '../../src/io-boundary/io-set-findings.js';
 import { IO_FILES, IO_SET } from '../../src/io-boundary/io-set.cjs';
-import { labelOf } from '../../src/io-boundary/only-in-io-files.cjs';
 import { PURPOSE_CALLERS } from '../../src/io-boundary/purpose-callers.generated.js';
 import { purposeFindings } from '../../src/io-boundary/purposes.js';
 import { REDUCE_SUBJECTS } from '../../src/io-boundary/reduce-subjects.cjs';
-import { readScanSources, type Scan, scanSources } from '../../src/io-boundary/scan.js';
+import { readScanSources, type Scan, scanSources, shippedOutOfScope } from '../../src/io-boundary/scan.js';
 import { REDUCE_ZONES, zoneFindings, type ZoneInputs } from '../../src/io-boundary/zones.js';
 import { shippingCodeSources } from '../../src/package-sources.js';
 import { readWorkspaceGraph, type WorkspacePackage } from '../../src/workspace-graph.js';
-import { importRootEslintConfig, NO_TYPED_PROGRAM } from '../eslint-clean-files.js';
+import { NO_TYPED_PROGRAM, treeFiles } from '../eslint-clean-files.js';
 
 const STAND_INS = 'packages/resources/src/projection/ts-stand-ins.ts';
 const RECORDED_CALLS = 'packages/utils/src/recorded-calls.ts';
@@ -41,14 +41,8 @@ const RULE = 'io/only-in-io-files';
 const PLANTED = '\n;globalThis.fetch;\n';
 const PLANTED_USE = 'global fetch';
 
-/** The repository's own ESLint config with only the I/O rule run, and an empty list where the config gives it `IO_FILES`. */
-async function linterAllowingNothing(): Promise<ESLint> {
-  const { default: blocks } = await importRootEslintConfig<{ default: readonly Linter.Config[] }>();
-  const setting = blocks.filter((block) => block.rules?.[RULE] !== undefined);
-  expect(setting.map((block) => block.rules?.[RULE])).toEqual([['error', { files: IO_FILES }]]);
-  const emptied = blocks.map((block): Linter.Config => (setting.includes(block) ? { ...block, rules: { ...block.rules, [RULE]: ['error', { files: [] }] } } : block));
-  return new ESLint({ cwd: PROJECT_ROOT, overrideConfigFile: true, overrideConfig: [...emptied, NO_TYPED_PROGRAM], ruleFilter: ({ ruleId }) => ruleId === RULE });
-}
+/** A comment that can turn a rule off for a file whose config has it on. */
+const ESLINT_COMMENT = /\/[/*]\s*eslint\b/;
 
 let packages: readonly WorkspacePackage[];
 let debt: string;
@@ -90,21 +84,28 @@ describe('the I/O of the code VAT ships', () => {
     expect(findings[0]?.startsWith(`${bin}:`)).toBe(true);
   });
 
-  // One scanner cannot disagree with itself on what a use is. This fails when a config block, an ignore, a
-  // file type or a comment keeps the rule off a file, so every file is given a use to find. What is expected
-  // is written in IO_FILES by hand: a name lost from the I/O set is lost to both sides and still fails here.
-  it('is what the lint rule reports with no file allowed, in every shipping file but the bins', async () => {
-    const files = [...sources.keys()].filter((file) => !HAND_WRITTEN_BINS.includes(file));
-    const eslint = await linterAllowingNothing();
-    const reported = await Promise.all(files.map(async (file) => {
-      const [result] = await eslint.lintText(`${sources.get(file) ?? ''}${PLANTED}`, { filePath: safePath.join(PROJECT_ROOT, file) });
-      return (result?.messages ?? []).map(({ message }) => `${file} ${/^`([^`]+)`/.exec(message)?.[1] ?? message}`);
-    }));
-    const listed = [...IO_FILES.flatMap(({ file, uses }) => uses.map((use) => `${file} ${use}`)), ...files.map((file) => `${file} ${PLANTED_USE}`)];
+  it('is read from every script a published package ships as written', () => {
+    expect(shippedOutOfScope(treeFiles(PROJECT_ROOT, ['packages/**/*.{ts,cts,mts,tsx,js,cjs,mjs,jsx}']), packages)).toEqual([]);
+  });
 
+  // The rule and this scan share one scanner, so what is left to differ is whether the rule runs. The
+  // config says so for every file; one file of each distinct config, and each file with an ESLint comment,
+  // is linted with a use planted in it.
+  it('is judged by the lint rule in every shipping file but the bins', async () => {
+    const eslint = new ESLint({ cwd: PROJECT_ROOT, ruleFilter: ({ ruleId }) => ruleId === RULE, overrideConfig: [NO_TYPED_PROGRAM] });
+    const pathOf = (file: string): string => safePath.join(PROJECT_ROOT, file);
+    const files = [...sources.keys()].filter((file) => !HAND_WRITTEN_BINS.includes(file));
+    const configs = new Map(await Promise.all(files.map(async (file) => [file, (await eslint.calculateConfigForFile(pathOf(file))) as Linter.Config | undefined] as const)));
     expect(files.length).toBeGreaterThan(IO_FILES.length);
-    expect(reported.flat().toSorted(compareCodeUnits)).toEqual(listed.toSorted(compareCodeUnits));
-    expect(scan.uses.map((use) => `${use.file} ${labelOf(use)}`)).toEqual(IO_FILES.flatMap(({ file, uses }) => uses.map((use) => `${file} ${use}`)).toSorted(compareCodeUnits));
+    expect(files.filter((file) => !isDeepStrictEqual(configs.get(file)?.rules?.[RULE], [2, { files: IO_FILES }]))).toEqual([]);
+
+    const onePerConfig = new Map(files.map((file) => [`${file.slice(file.lastIndexOf('.'))} ${JSON.stringify(configs.get(file))}`, file]));
+    const linted = new Set([...onePerConfig.values(), ...files.filter((file) => ESLINT_COMMENT.test(sources.get(file) ?? ''))]);
+    const reported = await Promise.all([...linted].map(async (file) => {
+      const [result] = await eslint.lintText(`${sources.get(file) ?? ''}${PLANTED}`, { filePath: pathOf(file) });
+      return { file, uses: result?.messages.map(({ message }) => /^`([^`]+)`/.exec(message)?.[1] ?? message) };
+    }));
+    expect(reported.filter(({ uses }) => !isDeepStrictEqual(uses, [PLANTED_USE]))).toEqual([]);
   });
 
   it('leaves the root on purpose only where the record says', () => {

@@ -45,7 +45,7 @@ describe('classifyLine', () => {
 });
 
 describe('SOURCE_FILE', () => {
-  it.each(['a.ts', 'io/a.cts', 'a.mts', 'a.cjs'])('measures packages/cli/src/%s', (file) => {
+  it.each(['a.ts', 'io/a.cts', 'a.mts', 'a.js', 'a.cjs', 'a.mjs'])('measures packages/cli/src/%s', (file) => {
     expect(SOURCE_FILE.test(`packages/cli/src/${file}`)).toBe(true);
   });
 });

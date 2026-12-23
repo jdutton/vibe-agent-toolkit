@@ -80,9 +80,10 @@ const nowFailed = (text: string): Partial<Observation> => ({
 });
 const TOO_MANY_REDIRECTS = 'too many redirects (more than 8)';
 const TLS_REFUSED = 'TLS failed (DEPTH_ZERO_SELF_SIGNED_CERT)';
-const SENT_HEADERS =
-  'accept: */*; connection: close; host: <site>; ' +
-  'user-agent: Mozilla/5.0 (compatible; VAT-LinkChecker/1.0; +https://github.com/jdutton/vibe-agent-toolkit)';
+/** The HEAD and the GET of the row that records headers. */
+const headGetSaying = (connection: string): string[] => ['HEAD', 'GET'].map((method) =>
+  `${method} /head-405-get-200 {accept: */*; connection: ${connection}; host: <site>; ` +
+  'user-agent: Mozilla/5.0 (compatible; VAT-LinkChecker/1.0; +https://github.com/jdutton/vibe-agent-toolkit)}');
 /** One HEAD, then the GET and its two retries. */
 const headThenRetries = (target: string): string[] => [`HEAD ${target}`, ...times(3, [`GET ${target}`])];
 
@@ -104,7 +105,8 @@ export const PARITY_DATA: Readonly<Record<string, CapturedRow>> = {
   'status 501': row(dead(501, headGet('/status/501')), saysStatus(501)),
   'status 503': row(dead(503, headGet('/status/503')), saysStatus(503),
     ...differs('V11', { cached: false })),
-  'request headers': row(alive(200, ['HEAD', 'GET'].map((method) => `${method} /head-405-get-200 {${SENT_HEADERS}}`))),
+  'request headers': row(alive(200, headGetSaying('close')),
+    ...differs('V13', { requests: headGetSaying('keep-alive') })),
   'HEAD 405 then GET 200': row(alive(200, headGet('/head-405-get-200'))),
   'HEAD 200 with GET 404': row(alive(200, ['HEAD /head-200-get-404'])),
   '8 redirects': row(alive(200, hops('HEAD', 8, 0))),

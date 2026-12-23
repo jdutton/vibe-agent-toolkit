@@ -49,6 +49,7 @@ const CHANGE_NAMES = {
   V10: 'a proxy that refuses or fails is an error, never stored',
   V11: 'an answer that may pass is never stored',
   V12: 'a dead link says its status',
+  V13: 'a request does not ask the server to close, which made some cut a long body short',
 } as const;
 
 type ChangeName = keyof typeof CHANGE_NAMES;

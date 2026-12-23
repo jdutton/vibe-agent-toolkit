@@ -2,7 +2,8 @@
 
 - **`OpenAIEmbeddingProvider` no longer uses the `openai` package.** Remove it if nothing else of yours needs it.
   `OPENAI_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and, when `apiKey` is `undefined`, `OPENAI_API_KEY`
-  still work; `OPENAI_LOG` and `OPENAI_CUSTOM_HEADERS` do not.
+  still work; `OPENAI_LOG` and `OPENAI_CUSTOM_HEADERS` do not. VAT now sends the requests itself: this has been
+  tested against local stand-in servers only, not yet against OpenAI's own service.
 - **A missing or unusable API key fails the first `embed` or `embedBatch`, not `new OpenAIEmbeddingProvider()`.**
   Move a `try` around `new` to cover it. `indexResources` does not reject, so check its `result.errors`.
   An empty key is refused: for a server that needs none, give any text.
@@ -28,7 +29,7 @@
 
 ### Fixed
 
-- **`OpenAIEmbeddingProvider` always said "OpenAI SDK not installed" under Node, installed or not.** It works now.
+- **`OpenAIEmbeddingProvider` always said "OpenAI SDK not installed" under Node, installed or not.** It now sends the request.
 - **`dispose()` of `OnnxEmbeddingProvider` freed the model under a text that was being embedded.** It now waits
   for the embeds under way.
 - **Any failure to load `onnxruntime-web` was reported as "not installed".** It now names its own cause.

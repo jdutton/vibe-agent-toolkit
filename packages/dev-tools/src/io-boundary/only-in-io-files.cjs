@@ -73,18 +73,23 @@ function ioFileFindings(file, uses, ioFiles) {
 }
 
 /** The native `path` with forward slashes, and a drive letter in one case: an editor may spell it in the other. */
-function spelled(path) {
-  return decodeURIComponent(pathToFileURL(path).pathname).replace(/^\/[a-z]:/, (drive) => drive.toUpperCase());
+function spelled(path, options) {
+  return decodeURIComponent(pathToFileURL(path, options).pathname).replace(/^\/[a-z]:/, (drive) => drive.toUpperCase());
 }
 
 const HERE = '/packages/dev-tools/src/io-boundary';
 const ROOT = spelled(__dirname).slice(0, -HERE.length);
 
-/** `filename` relative to the repository, or undefined when it is not in one of its packages. */
-function placeOf(filename) {
+/**
+ * `filename` relative to the repository, or undefined when it is not in one of its packages. ROOT is a
+ * real path, as Node gives it; a checkout opened through a link is named by where ESLint runs, which is
+ * its root or one package.
+ */
+function placeOf(filename, cwd) {
   const path = spelled(filename);
-  const place = path.slice(ROOT.length + 1);
-  return path === `${ROOT}/${place}` && IN_A_PACKAGE.test(place) ? place : undefined;
+  return [ROOT, spelled(cwd).replace(/\/packages\/[^/]+$/, '')]
+    .map((root) => (path.slice(0, root.length + 1) === `${root}/` ? path.slice(root.length + 1) : ''))
+    .find((place) => IN_A_PACKAGE.test(place));
 }
 
 const rule = {
@@ -103,7 +108,7 @@ const rule = {
     return {
       Program() {
         // Reported, never skipped: a file this cannot place would otherwise be let through.
-        const file = placeOf(context.filename);
+        const file = placeOf(context.filename, context.cwd);
         if (file === undefined) {
           context.report({ loc: { line: 1, column: 0 }, message: `${RULE} cannot place ${spelled(context.filename)} under ${ROOT}/packages/` });
           return;
@@ -115,4 +120,4 @@ const rule = {
   },
 };
 
-module.exports = { ioFileFindings, isInIoModule, labelOf, networkNameIn, rule };
+module.exports = { ioFileFindings, isInIoModule, labelOf, networkNameIn, rule, spelled };

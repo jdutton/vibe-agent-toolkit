@@ -1,5 +1,7 @@
 /** Holds the I/O set of `io-set.cjs` closed over what the published packages declare and load. */
 
+import { appendAll } from '@vibe-agent-toolkit/utils';
+
 import type { WorkspacePackage } from '../workspace-graph.js';
 
 import { classifyModule, type IoSet, type ModuleColumns } from './io-set.cjs';
@@ -40,19 +42,31 @@ function declaredDependencies(packages: IoSetInputs['packages']): Map<string, st
   return declared;
 }
 
+/** Each private workspace package that published code needs. */
+function privateFindings(declared: ReadonlyMap<string, readonly string[]>, { packages, specifiers }: IoSetInputs): string[] {
+  const names = new Set(packages.filter((each) => each.isPrivate).map((each) => each.name));
+  const why = 'which is private, so no user can install it; move what is needed into a published package';
+  return [
+    ...[...declared].filter(([name]) => names.has(name)).map(([name, by]) => `${by.join(', ')}: depends on '${name}', ${why}`),
+    ...[...specifiers].filter(([specifier]) => names.has(classifyModule(specifier).name)).map(([specifier, file]) => `${file}: loads '${specifier}', ${why}`),
+  ];
+}
+
 /**
- * Where the I/O set is not closed, or states a package nothing uses. A workspace package is never
- * a row: its own source is scanned.
+ * Where the I/O set is not closed, or states a package nothing uses. A published workspace package is
+ * never a row: its own source is scanned.
  *
  * @returns One finding per name, each saying where it was met and what to do; empty when closed
  */
-export function ioSetFindings({ ioSet, packages, specifiers }: IoSetInputs): string[] {
+export function ioSetFindings(inputs: IoSetInputs): string[] {
+  const { ioSet, packages, specifiers } = inputs;
   const workspace = new Set(packages.map((each) => each.name));
   const builtinRows = rowsOf(ioSet.builtins);
   const packageRows = rowsOf(ioSet.packages);
   const findings = [...repeated('builtins', builtinRows), ...repeated('packages', packageRows)];
 
   const declared = declaredDependencies(packages);
+  appendAll(findings, privateFindings(declared, inputs));
   if (declared.size === 0) findings.push('io-set: no published package declares a dependency, so nothing was checked; pass the workspace packages');
   if (specifiers.size === 0) findings.push('io-set: the scanned sources load no module, so nothing was checked; pass the scan of the real sources');
 

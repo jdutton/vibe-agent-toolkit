@@ -36,6 +36,7 @@ describe('the I/O rule', () => {
     ['packages/cli/src/planted.cjs', REQUIRES],
     ['packages/utils/eslint/rules/planted.cjs', REQUIRES],
     ['packages/utils/src/planted.ts', READS],
+    ['packages/resource-compiler/language-service.js', READS],
   ])('refuses a read of a file in %s', async (file, code) => {
     expect(await findingsOf(file, code)).toEqual([expect.stringMatching(/^io\/only-in-io-files: `builtin node:fs#(?:readFileSync|\*)` is direct I\/O/)]);
   });

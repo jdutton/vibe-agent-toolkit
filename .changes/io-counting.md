@@ -15,7 +15,7 @@
   `io.fs.readlink`, `io.fs.access`, `io.fs.open`, `io.fs.reads` (one per chunk read),
   `io.fs.readBytes`, `io.fs.writes`, `io.fs.writtenBytes`, `io.fs.mkdir`, `io.fs.remove`,
   `io.fs.rename`, `io.fs.symlink`, `io.fs.chmod`, `io.process.spawns`, `io.resolve.calls`,
-  `io.import.dynamic`; `io.net.requests` and `io.net.bytes` stay zero for now) and per place
+  `io.import.dynamic`, `io.net.requests`, `io.net.bytes`) and per place
   (`io.place.git`, `io.place.root`, `io.place.package`, `io.place.vatInstall`,
   `io.place.vatState`, `io.place.host`, `io.place.network`, `io.place.unclassified`), plus
   `io.place.unintended` and `io.place.purposeMismatch`. Existing counters keep their meaning, and
