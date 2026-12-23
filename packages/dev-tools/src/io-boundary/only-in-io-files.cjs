@@ -11,6 +11,8 @@
 
 'use strict';
 
+const { pathToFileURL } = require('node:url');
+
 const { parse } = require('../typescript-ast.cjs');
 
 const { NETWORK, TEST_SUPPORT_LOAD } = require('./io-set.cjs');
@@ -70,10 +72,9 @@ function ioFileFindings(file, uses, ioFiles) {
   ];
 }
 
-/** `path` with forward slashes, and a drive letter in one case: an editor may spell it in the other. */
+/** The native `path` with forward slashes, and a drive letter in one case: an editor may spell it in the other. */
 function spelled(path) {
-  // eslint-disable-next-line local/no-manual-path-normalize -- loaded with nothing built, so toForwardSlash cannot be imported
-  return path.replaceAll('\\', '/').replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  return decodeURIComponent(pathToFileURL(path).pathname).replace(/^\/[a-z]:/, (drive) => drive.toUpperCase());
 }
 
 const HERE = '/packages/dev-tools/src/io-boundary';
