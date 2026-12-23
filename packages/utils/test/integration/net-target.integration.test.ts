@@ -4,12 +4,13 @@
  * library, and each kind of proxy it speaks to. Here each server says what it was really asked.
  */
 
-import type { ServerResponse } from 'node:http';
+import nodeHttp, { type ClientRequest, type ServerResponse } from 'node:http';
+import nodeHttps from 'node:https';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetch, type NetRequest, type NetResponse } from '../../src/net.js';
-import { CHECK, type Listening, LocalServers, over, pacNaming, pacRunning, resolveNoNames, stubProxyEnv, trust } from '../helpers/net-servers.js';
+import { CHECK, type Listening, LocalServers, over, pacLater, pacNaming, pacRunning, resolveNoNames, stubProxyEnv, trust } from '../helpers/net-servers.js';
 
 const TOKEN = 'Bearer token';
 const WITH_TOKEN: NetRequest = { ...CHECK, headers: { Authorization: TOKEN } };
@@ -230,10 +231,88 @@ describe('a target that is not the one checked', () => {
     expect(proxy.received).toEqual([]);
   });
 
-  it.each(['Host', 'host'])('cannot be named by a caller\'s %s header', async (name) => {
+  it.each([['Host', 'a Host'], ['host', 'a Host'], ['Expect', 'an Expect']])('cannot be named by a caller\'s %s header', async (name, named) => {
     const target = await servers.http(ok);
-    await expect(check(target.origin, { ...CHECK, headers: { [name]: 'evil.invalid' } })).rejects.toMatchObject({ code: 'NET_FAILED', message: `request to ${target.at} not sent: a Host header cannot be set` });
+    await expect(check(target.origin, { ...CHECK, headers: { [name]: 'evil.invalid' } })).rejects.toMatchObject({
+      code: 'NET_FAILED',
+      message: `request to ${target.at} not sent: ${named} header cannot be set`,
+    });
     expect(target.connections()).toBe(0);
+  });
+});
+
+/** Write a request's headers as soon as it is made, as Node does for some reasons of its own. The certificate here is trusted. */
+function writeEarly(module: typeof nodeHttp | typeof nodeHttps): void {
+  const request = module.request.bind(module) as (options: object) => ClientRequest;
+  vi.spyOn(module, 'request').mockImplementation(((options: object) => {
+    const made = request({ ...options, ca: servers.tls.cert });
+    made.flushHeaders();
+    return made;
+  }) as never);
+}
+
+describe('a request whose headers were written before its route was known', () => {
+  it.each([
+    ['directly', async () => undefined],
+    ['through a tunnel', async () => (await servers.tunnel(200)).origin],
+    ['through a SOCKS proxy', async () => `socks5://${(await servers.socks()).at}`],
+    ['directly by a PAC file', async () => await pacFile('DIRECT')],
+  ])('is not sent over https %s: it asks for the origin, not for the page', async (_what, setting) => {
+    const target = await servers.https(ok);
+    stubProxyEnv({ HTTPS_PROXY: (await setting()) ?? '' });
+    writeEarly(nodeHttps);
+    await expect(check(`${target.origin}/page`, WITH_TOKEN)).rejects.toMatchObject({ code: 'NET_FAILED', message: `request to ${target.at} not sent: it was written before its route was known` });
+    await target.allClosed();
+    expect(target.received).toEqual([]);
+  });
+
+  it('is sent over plain http, where it names the whole URL', async () => {
+    const target = await servers.http(ok);
+    writeEarly(nodeHttp);
+    await check(`${target.origin}/page`);
+    expect(target.received.map(({ url }) => url)).toEqual([`${target.origin}/page`]);
+  });
+});
+
+/** Headers that say how a connection is used or how a body is framed. */
+const FRAMING: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'Connection: keep-alive': { Connection: 'keep-alive', 'Keep-Alive': 'timeout=5' },
+  'Connection naming headers': { Connection: 'close, X-Key', 'X-Key': 'v' },
+  'Content-Length': { 'Content-Length': '0' },
+  'Transfer-Encoding': { 'Transfer-Encoding': 'chunked' },
+  'Proxy-Authorization': { 'Proxy-Authorization': BASIC },
+  'Proxy-Connection': { 'Proxy-Connection': 'keep-alive' },
+  'TE and Date': { TE: 'trailers', Date: 'Thu, 01 Jan 2026 00:00:00 GMT' },
+};
+
+describe('a caller\'s header about the connection or the body changes neither the target nor the page', () => {
+  it.each(Object.entries(FRAMING))('%s', async (_what, headers) => {
+    const request = { ...CHECK, headers };
+    const names = Object.keys(headers).map((name) => name.toLowerCase());
+    const sent = ({ received }: Listening): unknown[] => received.map(({ url, headers: got }) => [url, got.host, names.map((name) => got[name])]);
+    const plain = await servers.http(ok);
+    const secure = await targetOver('https');
+    const forwarding = await servers.http(ok);
+    const tunnel = await servers.tunnel(200);
+    const values = Object.values(headers);
+    await check(`${plain.origin}/page`, request);
+    await check(`${secure.origin}/page`, request);
+    stubProxyEnv({ HTTP_PROXY: forwarding.origin, HTTPS_PROXY: tunnel.origin });
+    await check(`${plain.origin}/page`, request);
+    await check(`${secure.origin}/page`, request);
+    expect(sent(plain)).toEqual([['/page', plain.at, values]]);
+    expect(sent(secure)).toEqual([['/page', secure.at, values], ['/page', secure.at, values]]);
+    expect(forwarding.received.map(({ url, headers: got }) => [url, got.host])).toEqual([[`${plain.origin}/page`, plain.at]]);
+    expect(tunnel.received.map(({ url }) => url)).toEqual([secure.at]);
+  });
+
+  it('Upgrade: websocket, which sends plain http through a tunnel as well', async () => {
+    const target = await servers.http(ok);
+    const tunnel = await servers.tunnel(200);
+    stubProxyEnv({ HTTP_PROXY: tunnel.origin });
+    expect(await check(`${target.origin}/page`, { ...CHECK, headers: { Upgrade: 'websocket' } })).toMatchObject({ status: 200, forwarded: false });
+    expect(target.received.map(({ url, headers }) => [url, headers.host])).toEqual([['/page', target.at]]);
+    expect(tunnel.received.map(({ url }) => url)).toEqual([target.at]);
   });
 });
 
@@ -285,12 +364,14 @@ describe('a PAC file', () => {
 
   it('whose first proxy is not there falls back to the next answer', async () => {
     const target = await servers.http(ok);
+    const pac = await pacLater(servers);
+    stubProxyEnv({ ALL_PROXY: pac.setting });
     const gone = `PROXY 127.0.0.1:${await servers.refusedPort()}`;
-    stubProxyEnv({ ALL_PROXY: await pacFile(gone, 'DIRECT') });
+    pac.answer(gone, 'DIRECT');
     expect(await check(target.origin, WITH_TOKEN)).toMatchObject({ status: 200, forwarded: false });
     // The library wrote the request for the first proxy, and nothing public takes that back: every server must accept a whole URL.
     expect(asked(target)).toEqual([[`${target.origin}/`, target.at, TOKEN]]);
-    stubProxyEnv({ ALL_PROXY: await pacFile('DIRECT', gone) });
+    pac.answer('DIRECT', gone);
     await expect(check(over('http', `127.0.0.1:${await servers.refusedPort()}`))).rejects.toMatchObject({ code: 'NET_PROXY' });
   });
 

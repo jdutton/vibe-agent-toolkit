@@ -49,6 +49,13 @@ async function countOnDisk(dir: string): Promise<number> {
 	return total;
 }
 
+/** What a new reader of `dir` finds once {@link EXAMPLE_URL}'s result was taken out and {@link GITHUB_URL}'s stored. */
+async function expectOnlyGithubStored(dir: string): Promise<void> {
+	const reader = new ExternalLinkCache(dir, 24);
+	expect(await reader.get(anonymous(EXAMPLE_URL))).toBeNull();
+	expect(await reader.get(anonymous(GITHUB_URL))).not.toBeNull();
+}
+
 /** A cache that starts from the file can answer for both of the tests' own URLs. */
 async function expectBothStored(dir: string): Promise<void> {
 	const reader = new ExternalLinkCache(dir, 24);
@@ -596,9 +603,7 @@ describe('ExternalLinkCache', () => {
 			await cache.clear();
 			await cache.set(anonymous(GITHUB_URL), 200);
 
-			const reader = new ExternalLinkCache(tempDir, 24);
-			expect(await reader.get(anonymous(EXAMPLE_URL))).toBeNull();
-			expect(await reader.get(anonymous(GITHUB_URL))).not.toBeNull();
+			await expectOnlyGithubStored(tempDir);
 		});
 
 		it('clears a result whose write is still in flight', async () => {
@@ -627,8 +632,111 @@ describe('ExternalLinkCache', () => {
 		});
 	});
 
+	describe('a dropped result', () => {
+		const at = (milliseconds: number): void => { vi.setSystemTime(milliseconds); };
+		const START = Date.UTC(2026, 0, 1);
+		const freshRead = (): ReturnType<ExternalLinkCache['get']> => new ExternalLinkCache(tempDir, 24).get(anonymous(EXAMPLE_URL));
+
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ['Date'] });
+			at(START);
+		});
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it('answers neither this run nor the next, and leaves the others', async () => {
+			await setAll(cache);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
+			at(START + 1);
+
+			await cache.drop(anonymous(EXAMPLE_URL));
+
+			expect(await cache.get(anonymous(EXAMPLE_URL))).toBeNull();
+			expect(await freshRead()).toBeNull();
+			expect(await countOnDisk(tempDir)).toBe(RUN_SIZE);
+		});
+
+		it('is one another instance stored after this one loaded', async () => {
+			await cache.getStats();
+			await new ExternalLinkCache(tempDir, 24).set(anonymous(EXAMPLE_URL), 200);
+			at(START + 1);
+
+			await cache.drop(anonymous(EXAMPLE_URL));
+
+			expect(await freshRead()).toBeNull();
+		});
+
+		it('is not stored again by the instance that stored it', async () => {
+			const other = new ExternalLinkCache(tempDir, 24);
+			await other.set(anonymous(EXAMPLE_URL), 200);
+			at(START + 1);
+			await cache.drop(anonymous(EXAMPLE_URL));
+
+			// Each write adds all its instance has stored, the dropped result included.
+			await other.set(anonymous(GITHUB_URL), 200);
+
+			expect(await freshRead()).toBeNull();
+			expect(await countOnDisk(tempDir)).toBe(1);
+		});
+
+		it('leaves a newer result of another instance, whichever writes last', async () => {
+			await cache.set(anonymous(EXAMPLE_URL), 404);
+			at(START + 1);
+			await cache.drop(anonymous(EXAMPLE_URL));
+			at(START + 2);
+			await new ExternalLinkCache(tempDir, 24).set(anonymous(EXAMPLE_URL), 200);
+
+			await cache.set(anonymous(GITHUB_URL), 200);
+
+			expect((await freshRead())?.statusCode).toBe(200);
+		});
+
+		it('can be stored again, at the same moment too', async () => {
+			await cache.set(anonymous(EXAMPLE_URL), 200);
+			await cache.drop(anonymous(EXAMPLE_URL));
+
+			await cache.set(anonymous(EXAMPLE_URL), 404);
+
+			expect((await freshRead())?.statusCode).toBe(404);
+		});
+
+		it('writes nothing when there is none', async () => {
+			await cache.drop(anonymous(EXAMPLE_URL));
+			expect(await fs.readdir(tempDir)).toEqual([]);
+
+			await cache.set(anonymous(GITHUB_URL), 200);
+			const writeFile = vi.spyOn(fs, 'writeFile');
+			try {
+				await cache.drop(anonymous(EXAMPLE_URL));
+				expect(writeFile).not.toHaveBeenCalled();
+			} finally {
+				writeFile.mockRestore();
+			}
+		});
+	});
+
 	describe('a write that fails', () => {
 		const refusal = (): Error => Object.assign(new Error('refused'), { code: 'ENOSPC', syscall: 'write' });
+
+		it.each([
+			['a clear', (): Promise<void> => cache.clear()],
+			['a drop', (): Promise<void> => cache.drop(anonymous(EXAMPLE_URL))],
+		])('leaves %s to the next write', async (_label, change) => {
+			await cache.set(anonymous(EXAMPLE_URL), 200);
+			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
+			try {
+				await change();
+				expect(writeFile).toHaveBeenCalledTimes(1);
+				expect(await countOnDisk(tempDir)).toBe(1);
+
+				await cache.set(anonymous(GITHUB_URL), 200);
+			} finally {
+				writeFile.mockRestore();
+			}
+
+			await expectOnlyGithubStored(tempDir);
+		});
 
 		it('resolves, and a later write stores its result too', async () => {
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());

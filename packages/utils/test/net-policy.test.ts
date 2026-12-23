@@ -66,8 +66,8 @@ describe('firstHop', () => {
     expect(failureOf(() => firstHop(url, {}))).toMatchObject({ code: 'NET_BAD_URL', message: 'not an http or https URL' });
   });
 
-  it('refuses a Host header, which would name another target', () => {
-    expect(failureOf(() => firstHop(START, { hOsT: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: 'request to a.test:443 not sent: a Host header cannot be set' });
+  it.each([['hOsT', 'a Host'], ['eXpEcT', 'an Expect'], ['tRaIlEr', 'a Trailer']])('refuses %s, which does not go with a request made here', (name, named) => {
+    expect(failureOf(() => firstHop(START, { [name]: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: `request to a.test:443 not sent: ${named} header cannot be set` });
   });
 });
 
@@ -93,7 +93,9 @@ describe('a login in the URL', () => {
   });
 
   it('is taken as bytes, and as written where it is no valid encoding', () => {
-    expect(authorization(after(firstHop('https://b%C3%B6b:100%@a.test/', {}), asksFor('Basic')))).toBe(basic('böb:100%'));
+    for (const login of ['b%C3%B6b:100%', 'b%c3%b6b:100%']) {
+      expect(authorization(after(firstHop(`https://${login}@a.test/`, {}), asksFor('Basic')))).toBe(basic('böb:100%'));
+    }
   });
 
   it('gives way to an Authorization the caller sent', () => {
@@ -153,8 +155,17 @@ describe('redirects', () => {
     expect(nextHop(firstHop(START, {}), reply, LIMITS, NOW)).toBeNull();
   });
 
-  it('reads a raw Location as UTF-8', () => {
-    expect(after(firstHop(START, {}), redirect(Buffer.from('/é').toString('latin1'))).url.pathname).toBe('/%C3%A9');
+  it.each([
+    ['UTF-8', Buffer.from('/é?é'), 'https://a.test/%C3%A9?%C3%A9'],
+    ['another encoding', Buffer.from('/caf\xE9?\xE9', 'latin1'), 'https://a.test/caf%E9?%E9'],
+    ['both', Buffer.concat([Buffer.from('/é'), Buffer.from('\xE9', 'latin1')]), 'https://a.test/%C3%A9%E9'],
+    ['UTF-8 in a host', Buffer.from('https://bücher.test/'), 'https://xn--bcher-kva.test/'],
+  ])('asks for the bytes a raw Location holds: %s', (_what, bytes, href) => {
+    expect(after(firstHop(START, {}), redirect(bytes.toString('latin1'))).url.href).toBe(href);
+  });
+
+  it('refuses a raw Location whose host is no name in UTF-8', () => {
+    expect(failureOf(() => nextHop(firstHop(START, {}), redirect('https://b\xFCcher.test/'), LIMITS, NOW)).code).toBe('NET_REDIRECT');
   });
 
   it('allows as many as it is told, and fails the next', () => {

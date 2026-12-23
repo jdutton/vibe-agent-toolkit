@@ -238,6 +238,34 @@ describe('ExternalLinkValidator', () => {
 			expect(result).toMatchObject({ status: 'ok', statusCode: 200, cached: false });
 		});
 
+		it.each([
+			['a 500', () => netAnswer(500)],
+			['a 429', () => netAnswer(429)],
+			['a 403 that says rate limited', () => netAnswer(403, { 'retry-after': '60' })],
+			['a timeout', refuse('NET_TIMEOUT')],
+			['a refusal by the proxy', refuse('NET_PROXY')],
+		])('does not let an older 200 answer for %s that a run without the cache was given', async (_label, now) => {
+			answerAlways(200);
+			await suite.validator.validateLink(EXAMPLE_URL);
+			answerByMethod({ HEAD: now, GET: now });
+
+			const uncached = await new ExternalLinkValidator(suite.tempDir, { cacheTtlHours: 0 }).validateLink(EXAMPLE_URL);
+			const next = await new ExternalLinkValidator(suite.tempDir).validateLink(EXAMPLE_URL);
+
+			expect(uncached).toMatchObject({ status: 'error', cached: false });
+			expect(next).toEqual(uncached);
+		});
+
+		it('answers the next run with what a run without the cache was told', async () => {
+			answerAlways(200);
+			await suite.validator.validateLink(EXAMPLE_URL);
+			answerAlways(404);
+
+			await new ExternalLinkValidator(suite.tempDir, { cacheTtlHours: 0 }).validateLink(EXAMPLE_URL);
+
+			expect(await new ExternalLinkValidator(suite.tempDir).validateLink(EXAMPLE_URL)).toMatchObject({ statusCode: 404, cached: true });
+		});
+
 		it('asks again once cleared', async () => {
 			answerAlways(200);
 			await suite.validator.validateLink(EXAMPLE_URL);

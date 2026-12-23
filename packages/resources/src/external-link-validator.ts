@@ -249,10 +249,12 @@ class Replies {
 			return { statusCode: stored.statusCode, failure: null, cached: true };
 		}
 		const checked = await ask();
-		if (checked.failure !== null) return checked;
 		// Not stored at all, rather than stored briefly: a second lifetime would be an
-		// expiry rule nobody can see in the file.
-		if (!isTransientRefusal(checked.statusCode, checked.answer)) await this.#cache.set(request, checked.statusCode);
+		// expiry rule nobody can see in the file. What was stored before goes too, or it
+		// would answer the next run in place of what this one was told.
+		if (checked.failure !== null || isTransientRefusal(checked.statusCode, checked.answer)) await this.#cache.drop(request);
+		else await this.#cache.set(request, checked.statusCode);
+		if (checked.failure !== null) return checked;
 		return { statusCode: checked.statusCode, failure: null, cached: false };
 	}
 }

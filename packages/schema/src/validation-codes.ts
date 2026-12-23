@@ -913,7 +913,7 @@ export const CODE_REGISTRY = {
     'finding',
     'warning',
     'A server answered for an external URL with a status that does not count as a working link.',
-    'Read the status in the message. 404 or 410: fix or remove the link. 401 or 403: the page needs a login or refuses automated requests, so open it by hand; then add a `resources.linkAuth` provider for the host, or waive the link with `validation.allow`. 429 or 5xx: the server was busy or failing, so run again later. When a page that was reported works again, run once with `--no-cache`, because most answers are cached for up to 24 hours. Or set `severity.EXTERNAL_URL_DEAD` to `ignore`.',
+    'Read the status in the message. 404 or 410: fix or remove the link. 401 or 403: the page needs a login or refuses automated requests, so open it by hand; then add a `resources.linkAuth` provider for the host, or waive the link with `validation.allow`. 429, or a 5xx other than 501: the server was busy or failing, so run again later. Any other status: open the link, and if the page is right, waive the link with `validation.allow`. When a page that was reported works again, run once with `--no-cache`, because most answers are cached for up to 24 hours. Or set `severity.EXTERNAL_URL_DEAD` to `ignore`.',
     'external_url_dead',
   ),
   EXTERNAL_URL_TIMEOUT: entry(

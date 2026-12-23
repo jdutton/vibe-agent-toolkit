@@ -1076,8 +1076,7 @@ with a regression test.
 - **A network failure was cached as a broken link for 24 hours.** DNS, connect and timeout
   failures, `429`, a `503` with `Retry-After` and a rate-limited `403` were written to the
   external-link cache as durable errors. None are cached now, on either lane, and neither is a `401`, a
-  `408` or any `5xx` except `501`. A plain `403` still is. One of these that an earlier release stored is
-  asked again after upgrading, except a rate-limited `403`, which stays until it expires.
+  `408` or any `5xx` except `501`. A plain `403` still is.
 
 - **`vat audit` printed "Audit failed" while exiting 0.** The line now names the count and says it
   is advisory. **No exit code changed.**

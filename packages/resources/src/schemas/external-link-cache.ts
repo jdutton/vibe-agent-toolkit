@@ -61,14 +61,13 @@ import { z } from 'zod';
 /**
  * One cached external-link check: a status a server gave, and when.
  *
- * `statusCode` admits `0`, no answer, only because older versions stored it. This
- * one never does, and its validator asks again instead of reading one
- * (`isTransientRefusal`).
+ * `statusCode` `0` is no answer: the cache writes it where it dropped a result, and older
+ * versions stored it for a request that failed. Either way the link is asked for again.
  *
  * `.strip()`: another VAT version's extra field is dropped, as the module header says.
  */
 export const ExternalLinkCacheEntrySchema = z.object({
-  statusCode: z.number().int().nonnegative().describe('HTTP status; 0, from an older version, is no answer'),
+  statusCode: z.number().int().nonnegative().describe('HTTP status; 0 is no answer, so the link is asked for again'),
   timestamp: z.number().int().nonnegative().describe('Epoch ms the check was performed; the TTL clock'),
 }).strip().describe('One cached external-link reachability check');
 

@@ -13,6 +13,9 @@
  * is another host to it. So it is given a whole URL as the path, which reads the same against
  * anything; the path a server is asked for is put in once the route is known, just before sending.
  * For https that URL is only the origin: a PAC file's script is shown it, and is no party to the rest.
+ * One request keeps the whole URL though no proxy forwards it: a plain http one whose PAC file named a
+ * forwarding proxy that failed, then another way. The library wrote it for the first, and nothing public
+ * takes that back.
  *
  * `node:http` and `node:https` are looked up at call time on their default objects, so a test's
  * double is seen. TLS checks are Node's own: VAT has no setting that turns them off, and Node's
@@ -50,7 +53,9 @@ import {
   proxyRouteOf,
   type Reached,
   type Retry429,
+  switchedProtocol,
   timedOut,
+  writtenEarly,
 } from './policy.js';
 
 /** The bounds on a body that is read. */
@@ -87,9 +92,9 @@ export interface NetRequest {
 /** The last answer: any status, a 404 or a 500 included. */
 export interface NetResponse extends Answer {
   /**
-   * Whether it came from a proxy that answers in the target's place, as one does for plain http,
-   * whether the environment or a PAC file named it. Then a refusal may be the proxy's own, and nothing
-   * here can tell.
+   * Whether any request of the call was answered by a proxy that answers in the target's place, as one
+   * does for plain http, whether the environment or a PAC file named it. Then a refusal may be the
+   * proxy's own, or that of a page the proxy redirected to, and nothing here can tell.
    */
   readonly forwarded: boolean;
   /**
@@ -100,7 +105,7 @@ export interface NetResponse extends Answer {
 }
 
 /** One request's end: what to ask next, or the answer. */
-type Exchanged = { readonly next: NextHop } | { readonly next: null; readonly response: NetResponse };
+type Exchanged = { readonly next: NextHop; readonly forwarded: boolean } | { readonly next: null; readonly response: NetResponse };
 
 const aborted = (): NetError => new NetError('NET_ABORTED', 'the request was aborted');
 
@@ -229,6 +234,11 @@ class Exchange {
         this.#dispatch(sent);
       });
       sent.once('response', (message) => this.#take(message));
+      // Without a listener Node closes the connection and says nothing.
+      sent.once('upgrade', (_message, socket: Socket) => {
+        socket.destroy();
+        this.#ended.reject(switchedProtocol(url));
+      });
       return sent;
     } catch (error: unknown) {
       throw notSent(error, url);
@@ -237,14 +247,20 @@ class Exchange {
 
   /** Send the request, now that its route is known: a proxy that forwards is asked for the whole URL, any other server for its path. */
   #dispatch(sent: ClientRequest): void {
-    const { href, origin, protocol } = this.#hop.url;
-    if (!this.#forwarding) sent.path = href.slice(origin.length);
-    // Only plain http is ever forwarded: an https request sent this way would show the proxy its headers.
-    else if (protocol === 'https:' || sent.path !== href) {
-      this.#ended.reject(misread(this.#hop.url));
-      return;
+    const { url } = this.#hop;
+    const secure = url.protocol === 'https:';
+    try {
+      // Only plain http is ever forwarded: an https request sent this way would show the proxy its headers.
+      if (this.#forwarding && (secure || sent.path !== url.href)) throw misread(url);
+      // Its request line can no longer change. Plain http's is right as it is, with the whole URL.
+      if (secure && sent.headersSent) throw writtenEarly(url);
+      if (!this.#forwarding) sent.path = url.href.slice(url.origin.length);
+      sent.end();
+    } catch (error: unknown) {
+      this.#ended.reject(error instanceof NetError ? error : notSent(error, url));
+      // At once: Node sends what is already written as soon as this returns.
+      sent.destroy();
     }
-    sent.end();
   }
 
   /** Follow what the proxy library says on the request. Its events carry the proxy's URL, password included: nothing of it is kept. */
@@ -294,11 +310,13 @@ class Exchange {
   /** Decide what the answer asks for, and read its body when it is the last one and wanted. */
   #settle(message: IncomingMessage): void {
     const answer: Answer = { status: message.statusCode ?? 0, headers: plainHeaders(message) };
+    // One that names no protocol is an answer like any other to Node.
+    if (answer.status === 101) throw switchedProtocol(this.#hop.url);
     // A 407 from a proxy that forwards can only be its own.
     if (this.#proxy !== null && this.#forwarding && answer.status === 407) throw proxyRefused(this.#proxy, answer.status);
     const next = nextHop(this.#hop, answer, this.#request, Date.now());
     if (next !== null) {
-      this.#ended.resolve({ next });
+      this.#ended.resolve({ next, forwarded: this.#forwarding });
       return;
     }
     const end = (body: Uint8Array | null): void => this.#ended.resolve({ next, response: { ...answer, forwarded: this.#forwarding, body } });
@@ -358,14 +376,18 @@ async function pause(ms: number, signal: AbortSignal | undefined): Promise<void>
   }
 }
 
-/** Make `hop`, then what its answer asks for. Each hop uses up a redirect, a retry or the one login, so it ends. */
-async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library: typeof ProxyLibrary): Promise<NetResponse> {
+/**
+ * Make `hop`, then what its answer asks for. Each hop uses up a redirect, a retry or the one login, so it ends.
+ *
+ * @param forwarded - Whether a proxy answered a hop before this one in its target's place
+ */
+async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library: typeof ProxyLibrary, forwarded: boolean): Promise<NetResponse> {
   if (request.signal?.aborted === true) throw aborted();
   const exchanged = await performAtNetwork('fetch', purpose, hostClassOf(hop.url), async () => await new Exchange(hop, request).run(library));
-  if (exchanged.next === null) return exchanged.response;
+  if (exchanged.next === null) return { ...exchanged.response, forwarded: forwarded || exchanged.response.forwarded };
   if (exchanged.next.redirected) countIo('io.net.redirects', 1);
   await pause(exchanged.next.waitMs, request.signal);
-  return await follow(purpose, exchanged.next.hop, request, library);
+  return await follow(purpose, exchanged.next.hop, request, library, forwarded || exchanged.forwarded);
 }
 
 /**
@@ -381,5 +403,5 @@ async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library
  */
 export async function fetch(purpose: IoPurpose, url: string, request: NetRequest): Promise<NetResponse> {
   const hop = firstHop(url, request.headers ?? {});
-  return await follow(purpose, hop, request, await import('proxy-agent'));
+  return await follow(purpose, hop, request, await import('proxy-agent'), false);
 }

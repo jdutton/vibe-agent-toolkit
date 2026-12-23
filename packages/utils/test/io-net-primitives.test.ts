@@ -235,6 +235,18 @@ describe('a failure', () => {
     await expect(start()).rejects.toThrow('request to a.test:80 not sent: a header could not be sent (ERR_INVALID_CHAR)');
   });
 
+  it('to send that Node finds only once there is a connection is a failure too, not an uncaught error', async () => {
+    const answer = start();
+    const made = await request();
+    made.end.mockImplementation(() => {
+      throw Object.assign(new Error('secret'), { code: 'ERR_OTHER' });
+    });
+    made.connect();
+    // Before the event returns: Node then sends whatever is already written.
+    expect(made.destroy).toHaveBeenCalled();
+    await expect(answer).rejects.toThrow('request to a.test:80 not sent (ERR_OTHER)');
+  });
+
   it('by abort while waiting for the answer closes the request', async () => {
     const stop = new AbortController();
     const answer = start({ signal: stop.signal });

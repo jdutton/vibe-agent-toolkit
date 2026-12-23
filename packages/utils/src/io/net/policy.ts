@@ -120,19 +120,26 @@ function bare(url: URL): URL {
 }
 
 /**
+ * The headers no caller can set. Only the URL says where a request goes, and Node takes the name TLS
+ * asks for from `Host`, as a proxy may take the target. `Expect` makes Node write the request before
+ * its route is known. `Trailer` announces what follows a body, and no request here has one.
+ */
+const REFUSED_HEADERS: Readonly<Record<string, string>> = { host: 'a Host', expect: 'an Expect', trailer: 'a Trailer' };
+
+/**
  * The first request of a call.
  *
  * @param url - As the caller wrote it
  * @param headers - The caller's; an `Authorization` among them is used instead of a login in the URL
- * @throws NetError `NET_BAD_URL`, or `NET_FAILED` for a `Host` among the headers
+ * @throws NetError `NET_BAD_URL`, or `NET_FAILED` for a `Host`, `Expect` or `Trailer` among the headers
  */
 export function firstHop(url: string, headers: Readonly<Record<string, string>>): Hop {
   const written = URL.parse(url);
   if (written === null) throw new NetError('NET_BAD_URL', 'not a valid URL');
   if (!isHttp(written)) throw new NetError('NET_BAD_URL', 'not an http or https URL');
   const own = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
-  // Node takes the name TLS asks for from it, and a proxy may take the target: only the URL says where a request goes.
-  if (Object.hasOwn(own, 'host')) throw new NetError('NET_FAILED', `request to ${endpointOf(written)} not sent: a Host header cannot be set`);
+  const refused = Object.entries(REFUSED_HEADERS).find(([name]) => Object.hasOwn(own, name));
+  if (refused !== undefined) throw new NetError('NET_FAILED', `request to ${endpointOf(written)} not sent: ${refused[1]} header cannot be set`);
   return {
     url: bare(written),
     headers: own,
@@ -190,8 +197,9 @@ function redirectedHop(hop: Hop, answer: Answer, maxRedirects: number): Hop | nu
   const location = answer.headers['location'];
   if (!REDIRECTS.has(answer.status) || location === undefined || location === '' || location === hop.url.href) return null;
   if (hop.redirects >= maxRedirects) throw new NetError('NET_REDIRECT', `too many redirects (more than ${maxRedirects})`);
-  // Node hands header bytes over as latin1; a Location with raw non-ASCII bytes holds UTF-8.
-  const target = URL.parse(Buffer.from(location, 'latin1').toString(), hop.url.href);
+  // Node hands header bytes over as one character each. Escaped, they reach the server as it wrote them, in UTF-8 or not.
+  const written = location.replaceAll(/[\u0080-\u00FF]/gu, (byte) => `%${Buffer.from(byte, 'latin1').toString('hex').toUpperCase()}`);
+  const target = URL.parse(written, hop.url.href);
   if (target === null) throw new NetError('NET_REDIRECT', 'redirected to something that is not a URL');
   if (!isHttp(target)) throw new NetError('NET_REDIRECT', 'redirected to a URL that is not http or https');
   const kept = target.origin === hop.url.origin ? hop : { headers: {}, login: null, challenged: false };
@@ -354,6 +362,16 @@ export function notSent(error: unknown, target: URL): NetError {
   const which = code !== null && BAD_HEADER.test(code) ? ': a header could not be sent' : '';
   const why = code === null ? '' : `${which} (${code})`;
   return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent${why}`);
+}
+
+/** The failure of a request whose text was fixed while it still asked for something other than the page. */
+export function writtenEarly(target: URL): NetError {
+  return new NetError('NET_FAILED', `request to ${endpointOf(target)} not sent: it was written before its route was known`);
+}
+
+/** The failure of a request answered with 101: what follows on the connection is not HTTP, and no answer comes. */
+export function switchedProtocol(target: URL): NetError {
+  return new NetError('NET_FAILED', `${endpointOf(target)} switched to another protocol (status 101)`);
 }
 
 /** The failure of a request the proxy library was about to send somewhere other than `target`. */

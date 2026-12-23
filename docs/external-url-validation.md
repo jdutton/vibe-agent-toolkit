@@ -97,8 +97,8 @@ Links with a `linkAuth` provider differ in five ways:
 - A 429 with no `Retry-After` is the answer.
 - The provider's headers are dropped when a redirect leaves the first URL's scheme, host or port.
 
-A provider cannot set the `Host` header: its links are not requested, and each is an
-`EXTERNAL_URL_ERROR`.
+A provider cannot set a `Host`, `Expect` or `Trailer` header: its links are not requested, and each is
+an `EXTERNAL_URL_ERROR`.
 
 ## Proxies
 
@@ -114,6 +114,9 @@ neither answer is cached. Only a 407, or a proxy that cannot be reached, is reco
 Link to `https:`, or list the host in `NO_PROXY`. The same goes for a proxy that a PAC file names. A login
 written in the PAC file's own answer is not sent for a plain `http:` link, so a proxy that needs one
 answers 407, which is reported as `proxy failed`.
+
+⚠️ A proxy can read everything sent for a plain `http:` link, the headers of a `linkAuth` provider
+included. Use `https:`, or list the host in `NO_PROXY` to send them to it directly.
 
 A PAC file's script is given only the scheme, host and port of an `https:` link, so a rule in it that
 matches on an https path or query never applies. A plain `http:` link is given whole, without its
@@ -136,7 +139,8 @@ These are never kept, so the next run asks again:
 - any 5xx except 501
 - a 403 that says you are rate limited: one with `Retry-After`, or with a header such as
   `x-ratelimit-remaining` at 0
-- a 403 for a plain `http:` link that went through an HTTP proxy, which may be the proxy's own
+- a 403 after an HTTP proxy answered in the server's place, as it does for a plain `http:` link: it may
+  be the proxy's own, or that of a block page the proxy redirected to
 
 All but the first are still reported by their status. Every other answer is kept, such as a 404, a 410,
 a 501 or any other 403.
@@ -150,9 +154,9 @@ dated in the future, as after a clock change, counts as expired.
 
 To ask again sooner:
 
-- `--no-cache` ignores stored answers for the run and stores the new ones for later runs. Other stored
-  answers stay, and so does the old answer of a link whose new one is never kept. It turns off
-  **every** VAT disk cache, so the run also parses every file again.
+- `--no-cache` ignores stored answers for the run. Each new answer replaces the stored one, or removes
+  it when the new one is never kept. Answers for links outside the run stay. It turns off **every** VAT
+  disk cache, so the run also parses every file again.
 - `vat cache clear` deletes all of VAT's caches, this one included.
 
 ## Troubleshooting
@@ -164,11 +168,7 @@ To ask again sooner:
 link under `validation.allow`.
 
 **A fixed link is still reported.** The dead answer is cached for up to 24 hours. Run once with
-`--no-cache`. If that run ends in a timeout or a 429 for the link, the old answer stays: run it again.
-
-**A link's answer is wrong after an upgrade.** An answer an older version stored is used for up to a day,
-and older versions kept one answer for `/docs` and `/docs/`. So a working link can still be reported, and
-a dead `/docs` can pass on the answer for `/docs/`. Run once with `--no-cache`.
+`--no-cache`.
 
 **The run takes minutes.** A 429 with no `Retry-After` waits 60 seconds before each of two retries. A
 server that never answers takes about 30 seconds.

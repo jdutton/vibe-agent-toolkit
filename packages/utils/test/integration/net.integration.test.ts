@@ -289,6 +289,29 @@ describe('a server that fails', () => {
     await expect(check(talksElse.origin)).rejects.toMatchObject({ code: 'NET_FAILED' });
   });
 
+  it.each(['http', 'https'] as const)('by switching to another protocol over %s is a failure at once', async (scheme) => {
+    trust(servers.tls.cert);
+    const server = await servers[scheme](ok);
+    server.onUpgrade((socket) => socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n'));
+    const asking = { ...CHECK, headers: { Connection: 'Upgrade', Upgrade: 'other' } };
+    await expect(check(server.origin, asking)).rejects.toMatchObject({ code: 'NET_FAILED', message: `${server.at} switched to another protocol (status 101)` });
+    await server.allClosed();
+  });
+
+  it('by switching to another protocol over SOCKS is let go, though no signal reaches that connection', async () => {
+    const proxy = await servers.socks();
+    const server = await servers.raw((socket) => socket.once('data', () => socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n')));
+    stubProxyEnv({ ALL_PROXY: `socks5://${proxy.at}` });
+    await expect(check(server.origin)).rejects.toMatchObject({ code: 'NET_FAILED', message: `${server.at} switched to another protocol (status 101)` });
+    await Promise.all([proxy.allClosed(), server.allClosed()]);
+  });
+
+  it('by switching to another protocol unasked is a failure at once', async () => {
+    const server = await servers.raw((socket) => socket.once('data', () => socket.write('HTTP/1.1 101 Switching Protocols\r\n\r\n')));
+    await expect(check(server.origin)).rejects.toMatchObject({ code: 'NET_FAILED', message: `${server.at} switched to another protocol (status 101)` });
+    await server.allClosed();
+  });
+
   it('by having a certificate nobody vouches for is TLS, never skipped', async () => {
     const server = await servers.https(ok);
     await expect(check(server.origin)).rejects.toMatchObject({ code: 'NET_TLS', message: 'TLS failed (DEPTH_ZERO_SELF_SIGNED_CERT)' });
@@ -442,6 +465,16 @@ describe('a proxy', () => {
     expect(await check(secure.origin)).toMatchObject({ status: 200, forwarded: false });
     stubProxyEnv();
     expect(await check(target.origin)).toMatchObject({ status: 200, forwarded: false });
+  });
+
+  it('that forwards marks the answer of a later hop it had no part in: it may have chosen the way there', async () => {
+    trust(servers.tls.cert);
+    const blockPage = await servers.https((_request, response) => {
+      response.writeHead(403).end();
+    });
+    const proxy = await servers.http(redirectTo(`${blockPage.origin}/blocked`));
+    stubProxyEnv({ HTTP_PROXY: proxy.origin });
+    expect(await check(PLAIN_TARGET)).toMatchObject({ status: 403, forwarded: true });
   });
 
   it('opens a tunnel to an https target, and is told no caller header', async () => {

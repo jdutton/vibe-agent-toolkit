@@ -36,6 +36,8 @@ export interface Listening {
   readonly received: Received[];
   /** How many connections were made to it. */
   readonly connections: () => number;
+  /** Hand over the connection of a request that asks for another protocol. It closes when the client leaves. */
+  readonly onUpgrade: (accept: (socket: Socket) => void) => void;
   /** Close every connection made to it. */
   readonly hangUp: () => void;
   /** Resolves when no connection made to it is open. */
@@ -160,7 +162,19 @@ export class LocalServers {
     });
     const host = address === LOOPBACK_6 ? '[::1]' : address;
     const at = `${host}:${port}`;
-    return { port, at, origin: `${scheme}://${at}`, received, connections: () => accepted.count, hangUp: () => accepted.destroyAll(), allClosed: async () => await accepted.allClosed() };
+    return {
+      port,
+      at,
+      origin: `${scheme}://${at}`,
+      received,
+      connections: () => accepted.count,
+      hangUp: () => accepted.destroyAll(),
+      onUpgrade: (accept) => {
+        // A web server leaves its own half open when the client leaves.
+        server.on('upgrade', (_request, socket: Socket) => accept(socket.resume().once('end', () => socket.destroy())));
+      },
+      allClosed: async () => await accepted.allClosed(),
+    };
   }
 }
 
@@ -198,15 +212,29 @@ export function stubProxyEnv(named: Readonly<Record<string, string>> = {}): void
   }
 }
 
+const pacScript = (body: string): string => `function FindProxyForURL(url, host) { ${body} }`;
+const answering = (answers: readonly string[]): string => `return ${JSON.stringify(answers.join('; '))};`;
+
 /** The proxy setting of a PAC file that `servers` serves, whose every answer is `answers` in turn. */
 export async function pacNaming(servers: LocalServers, answers: readonly string[]): Promise<string> {
-  return await pacRunning(servers, `return ${JSON.stringify(answers.join('; '))};`);
+  return await pacRunning(servers, answering(answers));
+}
+
+/** One whose answers are said once its server listens: a port that must stay closed is picked after that, or the server could take it. */
+export async function pacLater(servers: LocalServers): Promise<{ readonly setting: string; readonly answer: (...answers: readonly string[]) => void }> {
+  let script = '';
+  const { origin } = await servers.http((_request, response) => response.end(pacScript(script)));
+  return {
+    setting: `pac+${origin}/proxy.pac`,
+    answer: (...answers) => {
+      script = answering(answers);
+    },
+  };
 }
 
 /** The proxy setting of a PAC file that `servers` serves, whose function's body is `script`. */
 export async function pacRunning(servers: LocalServers, script: string): Promise<string> {
-  const file = `function FindProxyForURL(url, host) { ${script} }`;
-  const { origin } = await servers.http((_request, response) => response.end(file));
+  const { origin } = await servers.http((_request, response) => response.end(pacScript(script)));
   return `pac+${origin}/proxy.pac`;
 }
 

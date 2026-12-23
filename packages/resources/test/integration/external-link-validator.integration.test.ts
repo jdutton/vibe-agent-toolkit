@@ -175,6 +175,29 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		expect(await validatorIn(suite.tempDir, {}).validateLink(url)).toMatchObject({ status: 'ok', statusCode: 200, cached: false });
 	});
 
+	it('does not remember the block page a proxy redirects a plain http link to', async () => {
+		const blocked = await startLinkTestServer({ '/blocked': (_request, response) => response.writeHead(403).end() });
+		const proxy = await startLinkTestServer({
+			'/page': (_request, response) => response.writeHead(302, { location: blocked.url('/blocked') }).end(),
+		});
+		const url = `${'http'}://site.invalid/page`;
+		try {
+			vi.stubEnv('HTTP_PROXY', proxy.origin);
+			// The block page itself is reached directly, as an https one is through a tunnel.
+			vi.stubEnv('NO_PROXY', '127.0.0.1');
+
+			expect(await suite.validator.validateLink(url)).toMatchObject({ status: 'error', statusCode: 403 });
+
+			expect(blocked.requests('/blocked')).toEqual(['HEAD', 'GET']);
+			expect(proxy.requests('/page')).toEqual(['HEAD', 'GET']);
+			expect(await suite.validator.getCacheStats()).toEqual({ total: 0, expired: 0 });
+		} finally {
+			vi.stubEnv('HTTP_PROXY', undefined);
+			vi.stubEnv('NO_PROXY', undefined);
+			await Promise.all([proxy.close(), blocked.close()]);
+		}
+	});
+
 	it('reports a server that never answers as a timeout, and does not cache it', async () => {
 		const validator = validatorIn(suite.tempDir, { timeout: SHORT_TIMEOUT_MS });
 		await expectNoAnswerNeverCached(validator, server.url('/never-answers'), 'NET_TIMEOUT');

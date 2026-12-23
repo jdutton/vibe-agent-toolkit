@@ -749,7 +749,7 @@ Examples:
     .option('--collection <id>', 'Filter by collection ID')
     .option('--check-external-urls', 'Validate external URLs (default: false, slow operation)')
     .option('--check-html-anchors', 'Strictly validate HTML fragment anchors against element ids (default: false; HTML fragments are often runtime-defined by JS)')
-    .option('--no-cache', 'Disable every disk cache for this run: the parse cache and the external URL cache (parses every file and checks every URL again; the new URL answers are stored)')
+    .option('--no-cache', 'Disable every disk cache for this run: the parse cache and the external URL cache (parses every file and checks every URL again; the stored URL answers are replaced or removed)')
     .option('--no-check-frontmatter-links', 'Skip frontmatter URI-reference link validation across all collections (default: enabled)')
     .action(validateCommand)
     .addHelpText(
@@ -852,15 +852,15 @@ External URL Validation:
   or silence them via resources.validation.severity in your config.
   Answers are kept for 24 hours, working and dead links alike, in the system
   temp directory, for all projects. Answers that may soon change (a timeout,
-  a 401, a 429, most 5xx) are not kept. --no-cache asks every link again and
-  stores the new answers for later runs.
+  a 401, a 429, most 5xx) are not kept. --no-cache asks every link again:
+  the new answer replaces the stored one, or removes it when it is not kept.
 
 Caching:
   Two disk caches: parse results (keyed by file content, so a changed file is
   never served stale) under the cache root (VAT_CACHE_DIR, else
   <tmpdir>/.vat-cache), and external-URL checks under <tmpdir>/.vat-link-cache.
   --no-cache reads NEITHER in this run — it is not external-URL-specific. It
-  still stores the answers of external-URL checks.
+  still updates the stored answers of external-URL checks.
   'vat cache clear' deletes them.
 
 HTML Fragment Anchor Validation:

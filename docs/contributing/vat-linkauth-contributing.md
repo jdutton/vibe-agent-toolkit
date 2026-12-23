@@ -75,8 +75,10 @@ Never store a hash of a token or a header on its own.
 
 An answer that may soon change is not cached: `isTransientRefusal` in `external-link-validator.ts`
 keeps these out of a store whose TTL is 24 hours: no response (`statusCode: 0`), 401, 408, 429, every
-5xx except 501, a 403 with a rate-limit or `Retry-After` signal, and a 403 to a plain `http:` link that
-came through a forwarding proxy, whether the environment or a PAC file named it. A plain 403, a 404, a 410 and a 501 are cached. Both lanes read that
+5xx except 501, a 403 with a rate-limit or `Retry-After` signal, and a 403 when a forwarding proxy
+answered any request of the check, whether the environment or a PAC file named it. Such an answer, or a
+failure, also drops the entry stored before it, which would otherwise answer the next run. The drop is an
+entry with status 0, so that another process cannot write the older one back. A plain 403, a 404, a 410 and a 501 are cached. Both lanes read that
 ONE predicate, on the write side and on the read side. A stored entry has no headers, so on a read only
 its status counts: a rate-limited 403 that an older build stored still answers until it expires.
 
@@ -247,9 +249,10 @@ Every rendered `auth.headers` / `fetch.headers` value is a secret, whatever its 
 Instead, two rules keep them in:
 
 - **Rendered values go to `fetch` from `@vibe-agent-toolkit/utils/net` and nowhere else.** It sends them
-  to the first URL's scheme, host and port only, and refuses a `Host` header (`NET_FAILED`), which would
-  name another target. A redirect anywhere else drops every one, and a
-  redirect back does not restore them.
+  to the first URL's scheme, host and port only, and refuses a `Host`, `Expect` or `Trailer` header
+  (`NET_FAILED`). A redirect anywhere else drops every one, and a redirect back does not restore them.
+  The exception is a proxy: for a plain `http:` URL it reads every header. `NO_PROXY` for that host
+  sends them directly.
 - **A `NetError` never quotes another library's error.** Its message is composed from a system error
   code, a host and a port (`packages/utils/src/io/net/policy.ts`), and no foreign error is rethrown or
   attached as `cause`. This matters because an HTTP client can paste a header value into its own error

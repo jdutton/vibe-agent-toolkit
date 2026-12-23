@@ -43,13 +43,20 @@ type CacheEntries = Map<string, CacheEntry>;
 const FILE_LIFETIME_HOURS = 24;
 
 /**
- * Whether `entry` was not checked within the last `hours`. One dated in the future
- * was not either: a clock was wrong, and its verdict would otherwise answer until
- * that date came.
+ * The status of an entry that says a result was dropped, and when. It stays in the file
+ * in place of the result, because a process that still holds that result adds it to every
+ * write: only something newer in the file keeps it out. It reads as no entry at all.
+ */
+const DROPPED = 0;
+
+/**
+ * Whether `entry` was not checked within the last `hours`: with none, every entry. One
+ * dated in the future was not either: a clock was wrong, and its verdict would otherwise
+ * answer until that date came.
  */
 function isOutside(entry: CacheEntry, hours: number): boolean {
 	const age = Date.now() - entry.timestamp;
-	return age < 0 || age > hours * 60 * 60 * 1000;
+	return age < 0 || age >= hours * 60 * 60 * 1000;
 }
 
 /**
@@ -100,15 +107,27 @@ function readEntries(value: unknown): CacheEntries {
 /**
  * What the file should hold: the newer entry of each key, since another process
  * may have made the same request later than this one did, and none that expired.
+ * A drop with nothing to replace is left out, so a dead host adds nothing to the file.
  */
 function mergeNewest(stored: CacheEntries, own: CacheEntries): CacheEntries {
 	const merged: CacheEntries = new Map();
 	for (const [key, entry] of [...stored, ...own]) {
 		if (isOutside(entry, FILE_LIFETIME_HOURS)) continue;
 		const other = merged.get(key);
-		if (other === undefined || other.timestamp <= entry.timestamp) merged.set(key, entry);
+		const wins = other === undefined ? entry.statusCode !== DROPPED || stored.has(key) : other.timestamp <= entry.timestamp;
+		if (wins) merged.set(key, entry);
 	}
 	return merged;
+}
+
+function areSame(one: CacheEntries, other: CacheEntries): boolean {
+	return (
+		one.size === other.size &&
+		[...one].every(([key, { statusCode, timestamp }]) => {
+			const match = other.get(key);
+			return match?.statusCode === statusCode && match.timestamp === timestamp;
+		})
+	);
 }
 
 /**
@@ -178,10 +197,11 @@ async function removeTempQuietly(path: string): Promise<void> {
  * for it, and each write replaces the file in one step.
  *
  * No lock keeps two processes apart: one that replaces the file between another's
- * read and its replacement has its entries dropped. So every write adds all this
- * process has stored, not only what is new, to what the file holds by then, and
- * the next write puts back what was dropped. Only results no later write follows
- * can stay lost, those of a run's last moments, and each costs one repeated request.
+ * read and its replacement has its changes lost. So every write adds all this
+ * process has stored or dropped, not only what is new, to what the file holds by then,
+ * and the next write puts back what was lost. Only changes no later write follows can
+ * stay lost, those of a run's last moments. A lost result costs one repeated request;
+ * a lost drop leaves the older result, until it expires or a later one replaces it.
  *
  * Example:
  * ```typescript
@@ -204,7 +224,7 @@ export class ExternalLinkCache {
 	private readonly cacheFile: string;
 	private readonly entries: CacheEntries = new Map();
 	private loading: Promise<void> | null = null;
-	/** Everything stored through this instance since the last `clear`, written or not. */
+	/** Everything stored or dropped through this instance since the last `clear`, written or not. */
 	private readonly own: CacheEntries = new Map();
 	/** True after a `clear`: the next write starts from nothing instead of from the file. */
 	private replacesFile = false;
@@ -241,7 +261,9 @@ export class ExternalLinkCache {
 	 */
 	private async fillFromFile(): Promise<void> {
 		try {
-			for (const [key, entry] of await this.readFile()) this.entries.set(key, entry);
+			for (const [key, entry] of await this.readFile()) {
+				if (entry.statusCode !== DROPPED) this.entries.set(key, entry);
+			}
 		} catch (error) {
 			if (fsFaultOf(error) === undefined) throw error;
 		}
@@ -288,11 +310,13 @@ export class ExternalLinkCache {
 		const { replacesFile } = this;
 		this.replacesFile = false;
 		try {
-			await outside.mkdir('vatState', this.cacheDir, { recursive: true, mode: CACHE_DIR_MODE });
 			// A file that cannot be read fails the write: replacing it would drop
 			// entries this process never saw.
 			const stored = replacesFile ? new Map<string, ExternalLinkCacheEntry>() : await this.readFile();
-			await this.replaceFile(JSON.stringify(Object.fromEntries(mergeNewest(stored, this.own)), null, 2));
+			const merged = mergeNewest(stored, this.own);
+			if (!replacesFile && areSame(stored, merged)) return;
+			await outside.mkdir('vatState', this.cacheDir, { recursive: true, mode: CACHE_DIR_MODE });
+			await this.replaceFile(JSON.stringify(Object.fromEntries(merged), null, 2));
 		} catch (error) {
 			this.replacesFile ||= replacesFile;
 			if (fsFaultOf(error) === undefined) throw error;
@@ -376,6 +400,23 @@ export class ExternalLinkCache {
 
 		this.entries.set(key, entry);
 		this.own.set(key, entry);
+
+		await this.save();
+	}
+
+	/**
+	 * Drop the stored result of a request that was made again and whose new answer is not
+	 * to be stored: the older one would otherwise answer the next run. A result another
+	 * process stores later than this is kept.
+	 *
+	 * @param request - The request whose stored result no longer holds
+	 */
+	async drop(request: LinkRequest): Promise<void> {
+		await this.load();
+		const key = requestKey(request);
+
+		this.entries.delete(key);
+		this.own.set(key, { statusCode: DROPPED, timestamp: Date.now() });
 
 		await this.save();
 	}
