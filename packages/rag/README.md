@@ -286,7 +286,7 @@ const embeddings = await provider.embedBatch(['text1', 'text2', 'text3']);
 
 **First run**: Downloads model (~23MB int8-quantized for all-MiniLM-L6-v2)
 
-**Teardown**: implements `dispose()`. The WASM backend has no finalizer, so a
+**Teardown**: implements `dispose()`, which waits for the embeds under way. The WASM backend has no finalizer, so a
 session that is never released leaks for the life of the process. The provider
 reloads transparently if it is used again after disposal.
 

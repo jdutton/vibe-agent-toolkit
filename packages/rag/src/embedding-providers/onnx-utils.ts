@@ -11,9 +11,10 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname } from 'node:path';
 
 import { isPathAbsentError, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { outside, readTextContent, renameFileAtomic, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
+import { readTextContent, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
 import { fetch, type NetRequest } from '@vibe-agent-toolkit/utils/net';
 
+import { modelFileCalls } from './model-files.js';
 import { USER_AGENT } from './user-agent.js';
 
 // ---------------------------------------------------------------------------
@@ -676,8 +677,8 @@ const MODEL_REQUEST = {
  * rename is atomic, so a reader sees either no file or a complete one.
  */
 async function downloadFile(url: string, destination: string, cacheDir: string): Promise<void> {
-  const directory = dirname(destination);
-  await outside.mkdir('vatState', directory, { recursive: true });
+  const files = modelFileCalls(cacheDir);
+  await files.makeDirectory(dirname(destination));
 
   // A body shorter than its declared length is no answer: it is thrown as the connection it was lost with.
   const { status, body } = await fetch('modelDownload', url, MODEL_REQUEST);
@@ -688,21 +689,21 @@ async function downloadFile(url: string, destination: string, cacheDir: string):
   // Sibling temp, so the rename never crosses a filesystem boundary (EXDEV).
   const temporary = `${destination}.${process.pid.toString()}.${randomUUID()}.part`;
   try {
-    await outside.writeFile('vatState', temporary, body);
-    await renameFileAtomic(temporary, destination);
+    await files.write(temporary, body);
+    await files.publish(temporary, destination);
   } catch (cause) {
     // A concurrent downloader may already hold the destination open, which on
     // Windows makes the replace fail. Its copy is just as complete as ours, so
     // losing the race is success, not an error.
-    await removePartial(temporary);
+    await removePartial(temporary, cacheDir);
     if (!(await fileExists(destination, cacheDir))) throw cause;
   }
 }
 
 /** Remove what was written of a download that failed; one that will not go is named, as nothing else ever removes it. */
-async function removePartial(temporary: string): Promise<void> {
+async function removePartial(temporary: string, cacheDir: string): Promise<void> {
   try {
-    await outside.unlink('vatState', temporary);
+    await modelFileCalls(cacheDir).remove(temporary);
   } catch (error) {
     if (!isPathAbsentError(error)) progress(`A partial download was left at ${temporary}: ${String(error)}`);
   }

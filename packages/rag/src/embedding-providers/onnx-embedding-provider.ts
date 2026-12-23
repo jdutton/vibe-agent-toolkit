@@ -18,11 +18,12 @@
  * first use and cached under `~/.cache/vat-onnx-models`.
  */
 
-import { modelCacheDirectory, outside } from '@vibe-agent-toolkit/utils/io';
+import { modelCacheDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { EmbeddingProvider } from '../interfaces/embedding.js';
 import { loadOnnx, type ModelInput, type OnnxModel } from '../onnx-primitives.js';
 
+import { modelFileCalls } from './model-files.js';
 import {
   BertTokenizer,
   DEFAULT_ONNX_MODEL,
@@ -271,7 +272,7 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
     try {
       // The vocabulary first: a session made before one that will not load would never be released.
       const tokenizer = await BertTokenizer.fromVocabFile(vocabPath, this.model);
-      const bytes = await (this.configModelPath ? outside.readFile('operatorPath', modelPath) : outside.readFile('vatState', modelPath));
+      const bytes = await modelFileCalls(this.configModelPath ?? this.cacheDir).read(modelPath);
       const session = await openModel(bytes, this.numThreads);
 
       return { session, tokenizer };
@@ -288,7 +289,7 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
   }
 
   /**
-   * Release the WASM inference session's heap resources.
+   * Release the WASM inference session's heap resources, once the embeds using it have ended.
    *
    * The WASM backend has no finalizer, so a session that is never released
    * leaks for the lifetime of the process. Safe to call when the provider was

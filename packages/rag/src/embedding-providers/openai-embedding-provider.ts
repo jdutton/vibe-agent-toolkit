@@ -69,7 +69,8 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions: number;
   readonly maxInputTokens: number;
 
-  private readonly service: EmbeddingService;
+  /** Private to the engine, so that a provider that is printed does not show the key. */
+  readonly #service: EmbeddingService;
   /** Only a configured size is sent: a model that has one size may refuse to be asked for it. */
   private readonly askedDimensions: number | undefined;
 
@@ -84,12 +85,12 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
     this.dimensions = config.dimensions ?? MODEL_DIMENSIONS[this.model] ?? 1536;
     this.maxInputTokens = MODEL_INPUT_TOKEN_LIMITS[this.model] ?? FALLBACK_INPUT_TOKEN_LIMIT;
     this.askedDimensions = config.dimensions;
-    this.service = embeddingService(config.apiKey);
+    this.#service = embeddingService(config.apiKey);
   }
 
   /** One API call. */
   private async request(input: string | string[]): Promise<number[][]> {
-    return await requestEmbeddings(this.service, { model: this.model, input, dimensions: this.askedDimensions });
+    return await requestEmbeddings(this.#service, { model: this.model, input, dimensions: this.askedDimensions });
   }
 
   /**

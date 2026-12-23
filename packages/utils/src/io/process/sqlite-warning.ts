@@ -1,5 +1,5 @@
 /**
- * Filter for the one `ExperimentalWarning` `node:sqlite` emits as it loads, on every Node VAT supports.
+ * Filter for the one `ExperimentalWarning` `node:sqlite` emits as it loads on the older Nodes VAT supports.
  *
  * The match requires BOTH the `ExperimentalWarning` type and SQLite's own message, and every near miss
  * (another experimental builtin, a `DeprecationWarning` that mentions SQLite, an untyped string) is

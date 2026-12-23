@@ -4,6 +4,7 @@
  */
 
 import type { ServerResponse } from 'node:http';
+import { inspect } from 'node:util';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -127,12 +128,20 @@ describe('the key', () => {
   it.each([
     ['of the environment, when none is given', MISSING, ' sk-environment ', 'sk-environment'],
     ['that is given, whatever the environment has', KEY, 'sk-environment', KEY],
+    // A server of the operator's own takes whatever key it was given.
+    ['with a space in it', 'not needed', '', 'not needed'],
+    ['with other punctuation', 'sk-a!b', '', 'sk-a!b'],
+    ['that is a login', 'user:pass', '', 'user:pass'],
   ])('is the one %s', async (_what, apiKey, inEnvironment, sent) => {
     const { asked } = await serve(good);
     vi.stubEnv('OPENAI_API_KEY', inEnvironment);
     await provider({ apiKey }).embed('hello');
     expect(asked[0]?.headers.authorization).toBe(`Bearer ${sent}`);
   });
+});
+
+it('the key is not in a provider that is printed', () => {
+  expect(`${inspect(provider(), { depth: null, showHidden: true })}${JSON.stringify(provider())}`).not.toContain(KEY);
 });
 
 describe('the way it goes', () => {
@@ -169,7 +178,7 @@ describe('what is not sent at all', () => {
     for (const [name, value] of Object.entries(environment)) vi.stubEnv(name, value);
     const error = await failure(config);
     expect(error.code).toBe(FAILED);
-    if (hidden !== undefined) expect(error.message).not.toContain(hidden);
+    if (hidden !== undefined) expect(inspect(error)).not.toContain(hidden);
     expect(state.requests).toEqual([]);
   });
 
@@ -190,6 +199,14 @@ const status =
   (response) =>
     response.writeHead(code, headers).end(body);
 
+/** An answer whose connection is lost part way through its body. */
+const cutOff =
+  (code: number): Answer =>
+  (response) => {
+    response.writeHead(code, { 'content-length': '9' });
+    response.write('{', () => response.destroy());
+  };
+
 describe('asking again', () => {
   it.each([
     ['408', status(408)],
@@ -199,7 +216,8 @@ describe('asking again', () => {
     ['503', status(503)],
     ['a refusal that says to ask again', status(400, { 'x-should-retry': 'true' })],
     ['a lost connection', ((response) => response.destroy()) satisfies Answer],
-    ['an answer cut off', ((response) => { response.writeHead(200, { 'content-length': '9' }); response.write('{', () => response.destroy()); }) satisfies Answer],
+    ['an answer cut off', cutOff(200)],
+    ['a 500 cut off', cutOff(500)],
   ])('happens after %s', async (_label, first) => {
     const { asked } = await serve(first, good);
     expect(await provider().embed('hello')).toEqual([1, 0.5]);
@@ -218,6 +236,7 @@ describe('asking again', () => {
   it.each([
     ['400', status(400)],
     ['401', status(401)],
+    ['a 401 cut off', cutOff(401)],
     ['404', status(404)],
     ['a redirect', status(307, { location: '/elsewhere' })],
     ['a failure that says not to', status(500, { 'x-should-retry': 'false' })],
@@ -265,6 +284,7 @@ describe('what a failure says', () => {
     await serve(status(401, { 'x-request-id': 'req_1' }, JSON.stringify({ error: { code: 'invalid_api_key', message: `Incorrect key: ${KEY}` } })));
     const error = await failure();
     expect(error).toMatchObject({ code: FAILED, message: 'The embedding request failed: status 401, code invalid_api_key, request req_1' });
+    expect(inspect(error)).not.toContain('Incorrect key');
   });
 
   it('is never the key, wherever the server puts it', async () => {
@@ -272,7 +292,7 @@ describe('what a failure says', () => {
     await serve(status(400, { 'x-request-id': word }, JSON.stringify({ error: { code: word } })));
     const error = await failure({ apiKey: word });
     expect(error.code).toBe(FAILED);
-    expect(`${error.message}${String(error.stack)}${JSON.stringify(error)}`).not.toContain(word);
+    expect(inspect(error, { depth: null, showHidden: true })).not.toContain(word);
   });
 
   it('leaves out a code or an id that is text', async () => {
@@ -290,7 +310,7 @@ describe('what a failure says', () => {
 describe('an answer that is not the vectors asked for', () => {
   it.each([
     ['is plain numbers', (response) => answer(response, [1, 0.5])],
-    ['is not base64', (response) => answer(response, 'not base64!')],
+    ['is not base64', (response) => answer(response, `!${encoded(1)}`)],
     ['ends inside a number', (response) => answer(response, Buffer.alloc(6).toString('base64'))],
     ['holds an empty vector', (response) => answer(response, '')],
     ['is not JSON', (response) => response.end('<html>')],

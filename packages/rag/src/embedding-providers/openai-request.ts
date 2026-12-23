@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { decodeTextContent, VatError } from '@vibe-agent-toolkit/utils';
 import { readEnv } from '@vibe-agent-toolkit/utils/io';
-import { fetch, isKeyText, NetError, type NetResponse, retryAfterMs, withoutKey } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, type NetResponse, retryAfterMs, withoutKey } from '@vibe-agent-toolkit/utils/net';
 import { z } from 'zod';
 
 import { USER_AGENT } from './user-agent.js';
@@ -73,16 +73,19 @@ function targetOf(base: string): URL {
   return url;
 }
 
+/** What Node can send in a header. The key is held to no more: the operator's own server may take any. */
+const HEADER_TEXT = /^[ -~]+$/u;
+
 /** The headers. Node refuses one it cannot send as it reports a lost connection, which would be asked again. */
 function headersOf({ key, organization, project }: EmbeddingService): Record<string, string> {
-  if (!isKeyText(key)) throw notSent('the API key is empty, or holds a character that no key has.');
+  if (!HEADER_TEXT.test(key)) throw notSent('the API key is empty, or holds a character that no header can.');
   const headers: Record<string, string> = { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' };
   for (const [name, header, value] of [
     ['OPENAI_ORG_ID', 'openai-organization', organization],
     ['OPENAI_PROJECT_ID', 'openai-project', project],
   ] as const) {
     if (value === undefined) continue;
-    if (!/^[ -~]+$/u.test(value)) throw notSent(`${name} holds a character that no header can.`);
+    if (!HEADER_TEXT.test(value)) throw notSent(`${name} holds a character that no header can.`);
     headers[header] = value;
   }
   return headers;

@@ -24,7 +24,11 @@ export interface OnnxModel {
    * @returns A copy of that output's numbers, row by row; `undefined` when the model has none of that name
    */
   run(inputs: Readonly<Record<string, ModelInput>>, output: string): Promise<Float32Array | undefined>;
-  /** Free what the model holds in the WebAssembly heap, which nothing else ever does. */
+  /**
+   * Free what the model holds in the WebAssembly heap, which nothing else ever does, once every run
+   * under way has ended: one whose memory is freed can loop for good, and no timer could then end it.
+   * A run that starts later is refused.
+   */
   release(): Promise<void>;
 }
 
@@ -64,13 +68,29 @@ export async function loadOnnx(): Promise<OpenModel> {
   return async (bytes, threads) => {
     env.wasm.numThreads = threads;
     const session = await call(() => InferenceSession.create(bytes));
+    const runs = new Set<Promise<unknown>>();
+    let released = false;
+    const runOnce = async (inputs: Readonly<Record<string, ModelInput>>, output: string): Promise<Float32Array | undefined> => {
+      const feeds = Object.fromEntries(Object.entries(inputs).map(([name, { data, dims }]) => [name, new Tensor('int64', data, dims)]));
+      const result = (await call(() => session.run(feeds)))[output];
+      return result && Float32Array.from(result.data as Float32Array);
+    };
     return {
       run: async (inputs, output) => {
-        const feeds = Object.fromEntries(Object.entries(inputs).map(([name, { data, dims }]) => [name, new Tensor('int64', data, dims)]));
-        const result = (await call(() => session.run(feeds)))[output];
-        return result && Float32Array.from(result.data as Float32Array);
+        if (released) throw new Error('The embedding provider was closed before this text was embedded.');
+        const running = runOnce(inputs, output);
+        runs.add(running);
+        try {
+          return await running;
+        } finally {
+          runs.delete(running);
+        }
       },
-      release: () => call(() => session.release()),
+      release: async () => {
+        released = true;
+        await Promise.allSettled(runs);
+        await call(() => session.release());
+      },
     };
   };
 }

@@ -129,6 +129,26 @@ describe('with timing on', () => {
     expect(statementRows()).toEqual([{ op: 'sqlite statement', place: 'none', mode: 'sync', calls: 8 }]);
   });
 
+  it('every way to read is timed, and so is each step of a read row by row', async () => {
+    /** How often `work` was timed, and how many statements it counted as. */
+    const timed = (work: () => unknown): [number, number] => {
+      const statements = (): number => statementRows().reduce((sum, { calls }) => sum + calls, 0);
+      const [pairsBefore, before] = [ioTimer.clockPairs, statements()];
+      work();
+      return [ioTimer.clockPairs - pairsBefore, statements() - before];
+    };
+    await counted(true, () => {
+      const database = openMemoryDatabase();
+      const select = database.prepare('SELECT 1 AS one UNION ALL SELECT 2');
+      expect(timed(() => select.get())).toEqual([1, 1]);
+      expect(timed(() => select.all())).toEqual([1, 1]);
+      const rows = select.iterate() as Required<ReturnType<typeof select.iterate>>;
+      expect(timed(() => rows.next())).toEqual([1, 0]);
+      expect(timed(() => rows.return())).toEqual([1, 0]);
+      database.close();
+    });
+  });
+
   it('a file\'s statements are timed where the file was opened', async () => {
     await counted(true, () => {
       const database = openDatabase('vatState', safePath.join(hostile.tree().root, 'a.db'));

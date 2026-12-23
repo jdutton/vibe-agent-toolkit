@@ -235,7 +235,9 @@ the median wall whole, one block per vat process:
   can explain, taking every recorded wait as if none overlapped, so the true figure can be higher.
 - **WAITING** rows are awaited operations. They overlap, so `in flight` (at least one open) and
   `summed` are shown and neither is added to the wall. Both include the wait for a busy main thread,
-  so they are upper bounds on what the disk took.
+  so they are upper bounds on what the disk took. A call into a library that does its own io includes what
+  the library does on this thread, which `MAIN THREAD` holds as `UNATTRIBUTED`: LanceDB's rows are part
+  computing, and onnxruntime-web's are nearly all computing the embeddings, not disk.
 - **WORKER THREADS** rows are other threads' time. `worker-job` holds that thread's passes and io. What a
   worker awaited is a row of its own, marked `(awaited)`, apart from the time it was blocked.
 

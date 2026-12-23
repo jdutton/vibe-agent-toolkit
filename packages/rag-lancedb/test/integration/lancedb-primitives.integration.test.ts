@@ -1,7 +1,7 @@
 /** What the one file that calls LanceDB hands back: rows as the library reads them, copied, and every call counted. */
 
 import * as lancedb from '@lancedb/lancedb';
-import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { registerScratchTmpdir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -51,6 +51,7 @@ describe('openRagStore', () => {
     expect(await table.rows({ limit: 1 })).toHaveLength(1);
     const found = await table.search([0, 0, 1, 0], { limit: 5 });
     expect(found.map((row) => [row['id'], typeof row['_distance']])).toEqual([['b', 'number'], ["it's", 'number']]);
+    expect((await table.search([0, 0, 1, 0], { limit: 1 })).map((row) => row['id'])).toEqual(['b']);
     expect(await table.search([0, 0, 1, 0], { limit: 5, where: "id != 'b'" })).toHaveLength(1);
     await store.close();
   });
@@ -75,14 +76,30 @@ describe('openRagStore', () => {
   });
 
   it('counts each call into the library', async () => {
-    const calls = (): number => readWorkCounters()['io.library.calls'];
-    const before = calls();
-    const store = await openRagStore(safePath.join(scratch(), 'db'));
-    const table = await store.createTable('t', ROWS);
-    await table.rows({});
-    await expect(table.rows({ where: 'no such column = 1' })).rejects.toThrow();
-    await table.close();
-    await store.close();
-    expect(calls() - before).toBe(6);
+    const callsOf = async <T>(work: () => Promise<T>): Promise<T> => {
+      const before = readWorkCounters()['io.library.calls'];
+      const result = await work();
+      expect(readWorkCounters()['io.library.calls'] - before, String(work)).toBe(1);
+      return result;
+    };
+    const store = await callsOf(() => openRagStore(safePath.join(scratch(), 'db')));
+    const table = await callsOf(() => store.createTable('t', ROWS));
+    const same = await callsOf(() => store.openTable('t'));
+    await forEachInOrder<() => Promise<unknown>>([
+      () => store.tableNames(),
+      () => table.fields(),
+      () => table.countRows(),
+      () => table.rows({}),
+      () => expect(table.rows({ where: 'no such column = 1' })).rejects.toThrow(),
+      () => table.search([0, 0, 1, 0], {}),
+      () => table.add([{ id: 'c', vector: [1, 1, 1, 1] }]),
+      () => table.addColumns([{ name: 'added', valueSql: '1' }]),
+      () => table.delete("id = 'c'"),
+      () => same.close(),
+      () => table.close(),
+      () => store.close(),
+    ], async (call) => {
+      await callsOf(call);
+    });
   });
 });

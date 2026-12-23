@@ -19,6 +19,7 @@ import {
   ensureModelFiles,
 } from '../../src/embedding-providers/onnx-utils.js';
 import type * as OnnxUtils from '../../src/embedding-providers/onnx-utils.js';
+import { loadOnnx } from '../../src/onnx-primitives.js';
 
 const mockRelease = vi.fn();
 const mockRun = vi.fn();
@@ -27,6 +28,9 @@ const mockEnv = { wasm: { numThreads: 0 } };
 /** What stops the library loading, or nothing. */
 const library = vi.hoisted(() => ({ failure: undefined as Error | undefined, missing: undefined as Error | undefined }));
 
+/** Why each model file was read. */
+const readPurposes = vi.hoisted(() => [] as string[]);
+
 /** What the model file holds: the planted path, as bytes. */
 const modelBytes = (path: string): Uint8Array => new Uint8Array(Buffer.from(path));
 
@@ -34,7 +38,10 @@ vi.mock('@vibe-agent-toolkit/utils/io', async (original) => {
   const actual = await original<typeof UtilsIo>();
   return {
     ...actual,
-    outside: { ...actual.outside, readFile: async (_purpose: string, path: string) => modelBytes(path) },
+    outside: { ...actual.outside, readFile: async (purpose: string, path: string) => {
+      readPurposes.push(purpose);
+      return modelBytes(path);
+    } },
     resolvePackage: (from: string, specifier: string) => {
       if (library.missing !== undefined) throw library.missing;
       return actual.resolvePackage(from, specifier);
@@ -108,6 +115,7 @@ function batchLosing(truncatedTexts: number, droppedTokens: number): () => Token
  */
 function installProviderMocks(firstBatch: () => TokenizedBatch): void {
   vi.clearAllMocks();
+  readPurposes.length = 0;
   library.failure = undefined;
   library.missing = undefined;
   mockEnv.wasm.numThreads = 0;
@@ -225,6 +233,48 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
     await provider.embed('hello');
 
     await expect(provider.dispose()).rejects.toThrow('release refused');
+  });
+
+  it.each([
+    ['settles', (run: PromiseWithResolvers<unknown>) => run.resolve({ last_hidden_state: { data: new Float32Array(SEQ_LEN * EMBEDDING_DIM) } }), 'fulfilled'],
+    ['fails', (run: PromiseWithResolvers<unknown>) => run.reject(new Error('run failed')), 'rejected'],
+  ])('dispose() frees the session only once a run still using it %s', async (_how, end, status) => {
+    const provider = new OnnxEmbeddingProvider();
+    await provider.embed('warm');
+    const run = Promise.withResolvers<unknown>();
+    const started = Promise.withResolvers<void>();
+    mockRun.mockImplementationOnce(async () => {
+      started.resolve();
+      return await run.promise;
+    });
+    const embedding = Promise.allSettled([provider.embed('x')]);
+    const disposed = provider.dispose();
+    await started.promise;
+    await new Promise(setImmediate);
+    expect(mockRelease).not.toHaveBeenCalled();
+
+    end(run);
+    await disposed;
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect((await embedding)[0].status).toBe(status);
+  });
+
+  it('a run that starts after the release began is refused, and never reaches the library', async () => {
+    const model = await (await loadOnnx())(modelBytes('model'), 1);
+    const released = model.release();
+    await expect(model.run({}, 'y')).rejects.toThrow('provider was closed');
+    await released;
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['its own cache as its own state', {}, 'vatState'],
+    ['a cache the operator named as theirs', { cacheDir: '/named/cache' }, 'operatorPath'],
+    ['a model the operator named as theirs', { modelPath: '/named/model' }, 'operatorPath'],
+  ])('reads %s', async (_what, config, purpose) => {
+    await new OnnxEmbeddingProvider(config).embed('hello');
+    expect(readPurposes).toEqual([purpose]);
   });
 
   it('quantized: true (the default) requests the quantized model file', async () => {

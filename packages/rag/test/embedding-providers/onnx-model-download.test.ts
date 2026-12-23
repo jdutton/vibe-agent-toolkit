@@ -23,7 +23,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import type * as Utils from '@vibe-agent-toolkit/utils/io';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { fetch } from '@vibe-agent-toolkit/utils/net';
-import { installFaultFs, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
+import { errnoError, installFaultFs, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureModelFiles, onnxModelFiles } from '../../src/embedding-providers/onnx-utils.js';
@@ -31,18 +31,44 @@ import { ensureModelFiles, onnxModelFiles } from '../../src/embedding-providers/
 
 const fsCalls = vi.hoisted(() => ({
   renamePairs: [] as { from: string; to: string }[],
+  /** Why each call was made. */
+  purposes: new Set<string>(),
+  /** Runs in place of the next rename. */
+  insteadOfRename: undefined as ((to: string) => Promise<void>) | undefined,
+  /** VAT's own cache directory, for these tests. */
+  ownCache: '',
 }));
 
 vi.mock(import('@vibe-agent-toolkit/utils/net'), async (original) => ({ ...(await original()), fetch: vi.fn() }));
 
-// The publish is `renameFileAtomic` (the one file rename, with its Windows retry): recorded at that seam.
+// The publish is `renameFileAtomicAs` (the one file rename, with its Windows retry): recorded at that seam.
 vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   const actual = await importOriginal<typeof Utils>();
   return {
     ...actual,
-    renameFileAtomic: async (from: string, to: string) => {
+    modelCacheDirectory: () => fsCalls.ownCache,
+    outside: {
+      ...actual.outside,
+      mkdir: (...asked: Parameters<typeof actual.outside.mkdir>) => {
+        fsCalls.purposes.add(asked[0]);
+        return actual.outside.mkdir(...asked);
+      },
+      writeFile: (...asked: Parameters<typeof actual.outside.writeFile>) => {
+        fsCalls.purposes.add(asked[0]);
+        return actual.outside.writeFile(...asked);
+      },
+      unlink: (...asked: Parameters<typeof actual.outside.unlink>) => {
+        fsCalls.purposes.add(asked[0]);
+        return actual.outside.unlink(...asked);
+      },
+    },
+    renameFileAtomicAs: async (...asked: Parameters<typeof actual.renameFileAtomicAs>) => {
+      const [purpose, from, to] = asked;
+      fsCalls.purposes.add(purpose);
       fsCalls.renamePairs.push({ from, to });
-      return actual.renameFileAtomic(from, to);
+      const instead = fsCalls.insteadOfRename;
+      fsCalls.insteadOfRename = undefined;
+      await (instead === undefined ? actual.renameFileAtomicAs(...asked) : instead(to));
     },
   };
 });
@@ -70,6 +96,9 @@ describe('ensureModelFiles publication', () => {
   beforeEach(async () => {
     vi.mocked(fetch).mockReset();
     fsCalls.renamePairs.length = 0;
+    fsCalls.purposes.clear();
+    fsCalls.insteadOfRename = undefined;
+    fsCalls.ownCache = '';
     cacheDir = await mkdtemp(safePath.join(normalizedTmpdir(), 'vat-onnx-publish-'));
   });
 
@@ -98,6 +127,42 @@ describe('ensureModelFiles publication', () => {
 
     const published = await readFile(modelPath);
     expect(published.byteLength).toBe(MODEL_BODY.byteLength);
+  });
+
+  it.each([
+    ['its own cache as its own state', true, 'vatState'],
+    ['a cache the operator named as theirs', false, 'operatorPath'],
+  ])('writes %s', async (_what, own, purpose) => {
+    serveModel();
+    if (own) fsCalls.ownCache = cacheDir;
+    // A rename that lost to another process, so that the removal of the temp is seen too.
+    fsCalls.insteadOfRename = async (to) => {
+      await writeFile(to, MODEL_BODY);
+      throw errnoError('EPERM', 'rename', to);
+    };
+    await ensureModelFiles(MODEL_ID, cacheDir, true);
+    expect([...fsCalls.purposes]).toEqual([purpose]);
+  });
+
+  it('takes the copy of another process that published first, and removes its own', async () => {
+    serveModel();
+    fsCalls.insteadOfRename = async (to) => {
+      await writeFile(to, 'theirs');
+      throw errnoError('EPERM', 'rename', to);
+    };
+    const { modelPath } = await ensureModelFiles(MODEL_ID, cacheDir, true);
+    expect(await readFile(modelPath, 'utf8')).toBe('theirs');
+    expect(await readdir(dirname(modelPath))).toHaveLength(2);
+  });
+
+  it('two downloads at once each write a temp of their own, and leave one whole model', async () => {
+    serveModel();
+    const [{ modelPath }] = await Promise.all([ensureModelFiles(MODEL_ID, cacheDir, true), ensureModelFiles(MODEL_ID, cacheDir, true)]);
+    const temps = fsCalls.renamePairs.filter(({ to }) => to === modelPath).map(({ from }) => from);
+    expect(temps).toHaveLength(2);
+    expect(new Set(temps).size).toBe(2);
+    expect((await readFile(modelPath)).equals(MODEL_BODY)).toBe(true);
+    expect(await readdir(dirname(modelPath))).toHaveLength(2);
   });
 
   it('propagates a refusal to stat the cache path instead of downloading over it', async () => {
