@@ -642,8 +642,8 @@ function defaultClaudeHelp(): string | null {
 }
 
 /**
- * ⚠️ KNOWN OPEN — `costEstimate` here is DEAD, in three independent ways, and none
- * of them is fixable from inside this function:
+ * ⚠️ KNOWN OPEN — `costEstimate` here is DEAD, in two independent ways, and neither
+ * is fixable from inside this function:
  *
  * 1. `evalCount: 1` is a placeholder. The suite is not parsed until Step 5.5, which
  *    runs AFTER preflight, so the real count does not exist yet. Making it real means
@@ -653,7 +653,9 @@ function defaultClaudeHelp(): string | null {
  * 2. `renderPreflightSummary` returns only FAILING checks, and it is called only
  *    inside the `if (!preflightResult.passed)` branch — so on a passing run the
  *    estimate never reaches a terminal at all.
- * 3. Preflight runs after the `--dry-run` short-circuit, so a dry run never gets here.
+ *
+ * A `--dry-run` does get here: it stops after preflight, so it needs a `claude` that has the flags
+ * a run passes (and a login, where `--auth subscription` asks for one).
  *
  * The consequence is that {@link buildDryRunSummary}'s spawn-count line is the ONLY
  * pre-spend number an operator ever sees. Fix the count before making the check

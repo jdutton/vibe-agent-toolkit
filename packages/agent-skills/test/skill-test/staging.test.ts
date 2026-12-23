@@ -87,8 +87,8 @@ function fakeResolve(stagedDir: string, identity: string): StageHarnessResolve {
 }
 
 /** Write a minimal source skill dir (SKILL.md + evals/evals.json) and return its path. */
-function writeSourceSkill(base: string): string {
-  const dir = safePath.join(base, 'src-skill');
+function writeSourceSkill(base: string, at = 'src-skill'): string {
+  const dir = safePath.join(base, at);
   mkdirSyncReal(safePath.join(dir, 'evals'), { recursive: true });
   writeFileSync(safePath.join(dir, SKILL_FILE), `---\nname: foo\n---\nsubject body\n`);
   writeFileSync(safePath.join(dir, 'evals', 'evals.json'), '{"cases":[]}\n');
@@ -145,7 +145,8 @@ async function stageWithLink(tmp: string, target: string, kind: 'file' | 'dir', 
   const pluginRoot = writePluginRoot(tmp);
   writeFileSync(safePath.join(pluginRoot, 'shared.json'), '{}');
   for (const name of names) createSymlink(cap, target, safePath.join(pluginRoot, CLAUDE_PLUGIN_DIR, name), kind);
-  const sourceDir = writeSourceSkill(tmp);
+  // In the plugin, as a plugin's skill is: Windows types a link by what its target is where it is copied from.
+  const sourceDir = writeSourceSkill(pluginRoot, REL_SKILL_PATH);
   return stageHarness({
     harnessRoot: makeHarnessRoot(),
     items: [{ name: SUBJECT_NAME, source: { path: sourceDir }, role: 'subject', pluginLayout: { pluginRoot, relPathUnderPlugin: REL_SKILL_PATH } }],
