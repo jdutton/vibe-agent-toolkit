@@ -1,7 +1,6 @@
-import { readdirSync } from 'node:fs';
 import { posix } from 'node:path';
 
-import { compareCodeUnits, decodeUtf8Exactly, isTimedOutError, safePath, shownName, toForwardSlashAnyPlatform, VatError, visibleText, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, decodeUtf8Exactly, hideUrlSecrets, isTimedOutError, safePath, shownName, shownUrl, toForwardSlashAnyPlatform, VatError, visibleText, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import {
   frameBatchRecord,
   nonInteractiveGitOverrides,
@@ -13,7 +12,7 @@ import {
   type GitRunResult,
   type ParsedGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
-import { treeContainment, treeChain, untrustedLinkRefusal, COPY_LINK_ESCAPES_SOURCE_CODE, refuseEscapingLinks, isWithinUnder, HOST_PATH_FLAVOR } from '@vibe-agent-toolkit/utils/io';
+import { treeContainment, treeChain, untrustedLinkRefusal, COPY_LINK_ESCAPES_SOURCE_CODE, refuseEscapingLinks, isWithinUnder, HOST_PATH_FLAVOR, outside } from '@vibe-agent-toolkit/utils/io';
 
 /** Hard wall-clock cap on any single git invocation (clone or rev-parse). */
 const GIT_TIMEOUT_MS = 60_000;
@@ -79,13 +78,15 @@ function objectStoreBytes(result: GitBytesRunResult, subcommand: string, what: s
   return result.stdout;
 }
 
-/** A git run its timeout killed is the clone's failure, said as a timeout rather than as an exit status. */
+/**
+ * A git run its timeout killed is the clone's failure, said as a timeout rather than as an exit
+ * status. The spawn's error is not its cause: it lists git's arguments, the url's login among them.
+ */
 function refuseTimedOut(args: readonly string[], result: { readonly error?: Error }): void {
   if (result.error !== undefined && isTimedOutError(result.error)) {
     throw new GitCloneFailedError(
       `git ${args[0] ?? ''} timed out after ${(GIT_TIMEOUT_MS / 1000).toString()}s ` +
         `(possible unreachable remote or hang).`,
-      { cause: result.error },
     );
   }
 }
@@ -147,7 +148,7 @@ export function cloneGitSource(parsed: ParsedGitUrl, targetTempdir: string): Git
     // first {@link LISTED_NAMES_LIMIT} of them, so a root of a million entries is not the message.
     // Sorted by code unit, so every host lists the same names (ext4 lists in hash order, NTFS and
     // APFS sorted, and a locale's order is the host's).
-    const names = readdirSync(targetTempdir).toSorted(compareCodeUnits);
+    const names = outside.readdirSync('vatState', targetTempdir).toSorted(compareCodeUnits);
     const left = names.length - LISTED_NAMES_LIMIT;
     const topLevel = names.slice(0, LISTED_NAMES_LIMIT).map((name) => shownName(name)).join(', ') + (left > 0 ? ` and ${left.toString()} more` : '');
     throw new VatError(
@@ -426,7 +427,7 @@ function cloneShallow(parsed: ParsedGitUrl, tempdir: string): string {
   const result = runGit(args, env);
   const status = result.status ?? 1;
   if (status !== 0) {
-    throw cloneFailure(parsed, gitSaid(result.stderr));
+    throw cloneFailure(parsed, gitSaid(hideUrlSecrets(result.stderr, [parsed.cloneUrl])));
   }
   return parsed.ref ?? 'HEAD';
 }
@@ -435,7 +436,7 @@ function cloneShallow(parsed: ParsedGitUrl, tempdir: string): string {
 function cloneFailure(parsed: ParsedGitUrl, stderr: string): GitCloneFailedError {
   if (parsed.ref !== undefined && /not found|did not match/i.test(stderr)) {
     return new GitCloneFailedError(
-      `Reference not found in ${parsed.cloneUrl}: ${parsed.ref}. ` +
+      `Reference not found in ${shownUrl(parsed.cloneUrl)}: ${parsed.ref}. ` +
         `Hint: --depth 1 cloning cannot resolve arbitrary deep commit SHAs; try a branch or tag name.`,
     );
   }

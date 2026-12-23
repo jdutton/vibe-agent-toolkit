@@ -1053,7 +1053,7 @@
 
 - `SKILL_SOURCE_UNREADABLE_CODE` and `SkillSourceUnreadableError` are exported from
   `@vibe-agent-toolkit/agent-skills`: what `resolveSkillSource` throws for a source tree that holds
-  a symlink, for every source kind (path, npm, vendored, workspace, url). An absent or unreadable
+  a symlink, or a named pipe, socket or device, for every source kind (path, npm, vendored, workspace, url). An absent or unreadable
   source tree is a classified `FsFaultError`.
 - `openForReading` (`@vibe-agent-toolkit/utils/io`): open a file for reading without ever blocking on
   it — a named pipe, socket or device is refused (`EFTYPE`, which `@vibe-agent-toolkit/utils` `fsFaultOf` classifies).
@@ -1093,7 +1093,7 @@
   one link policy (`follow-contained` or `preserve`) and one special-file policy, so the proof a
   verb runs before writing and the copy it then makes cannot disagree. `copyTree` gives each
   directory its source's mode with the owner's `rwx` kept, so a read-only source never becomes a
-  copy nothing can remove.
+  copy nothing can remove. `readRegularFile` refuses a link, and a named pipe, socket or device.
 
 - `@vibe-agent-toolkit/utils/io`: `requireConfirmedAbsent(entry, absentError, ctx)` — a probe's "nothing there"
   is believed only when the parent's listing agrees.

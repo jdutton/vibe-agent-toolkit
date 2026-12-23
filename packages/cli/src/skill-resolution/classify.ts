@@ -6,7 +6,7 @@
 import { isAbsolute } from 'node:path';
 
 import type { SkillSource } from '@vibe-agent-toolkit/agent-skills';
-import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { shownUrl, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 
 const SOURCE_KINDS = new Set(['workspace', 'npm', 'url', 'path']);
 
@@ -23,11 +23,11 @@ export function parseSourceSpec(src: string): SkillSource {
   const value = colon === -1 ? '' : src.slice(colon + 1);
   if (!SOURCE_KINDS.has(kind)) {
     throw new Error(
-      `skill source must be workspace:|npm:|url:|path:|vendored. Got: ${src}`,
+      `skill source must be workspace:|npm:|url:|path:|vendored. Got: ${shownUrl(src)}`,
     );
   }
   if (value === '') {
-    throw new Error(`skill source is missing a value: ${src}`);
+    throw new Error(`skill source is missing a value: ${shownUrl(src)}`);
   }
   switch (kind) {
     case 'workspace': return { workspace: value };

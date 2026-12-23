@@ -35,11 +35,9 @@
  * docs/contributing/plugin-distribution-findings.md
  */
 
-import { readdirSync } from 'node:fs';
-
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { followedKindSync, readdirSync } from '@vibe-agent-toolkit/utils/io';
 
 /** How many bin/ entries to name in the message before eliding. */
 const SAMPLE_LIMIT = 3;

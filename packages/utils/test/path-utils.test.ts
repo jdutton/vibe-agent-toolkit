@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 import { dynamicImportPath, resolveFromImportMeta } from '../src/io/resolve/module-path.js';
-import { getRelativePath, hasParentTraversalSegment, isAbsoluteAnyPlatform, isAbsolutePath, isSingleFsSegment, relativeEscapesRoot, safePath, toAbsolutePath, toForwardSlash, toForwardSlashAnyPlatform } from '../src/path-core.js';
+import { getRelativePath, hasParentTraversalSegment, isAbsoluteAnyPlatform, isAbsolutePath, isSingleFsSegment, nodeModulesAbove, relativeEscapesRoot, safePath, toAbsolutePath, toForwardSlash, toForwardSlashAnyPlatform } from '../src/path-core.js';
 
 /**
  * `\\` is a separator only where the host says so. On POSIX it is an ordinary
@@ -16,6 +17,23 @@ const BACKSLASH_IS_SEPARATOR = path.sep === '\\';
 describe('path-utils', () => {
   const TEST_PROJECT_PATH = '/project';
   const TEST_DOCS_README = './docs/README.md';
+
+  describe('nodeModulesAbove', () => {
+    it.each([
+      ['a project', ['work', 'repo', 'pkg']],
+      ['a directory inside an installed package', ['work', 'node_modules', 'dep', 'lib']],
+      ['a node_modules directory itself', ['work', 'node_modules']],
+      ['a filesystem root', []],
+    ])('lists what Node searches from %s, nearest first', (_label, segments) => {
+      const directory = path.join(path.parse(process.cwd()).root, ...segments);
+      const searched = createRequire(path.join(directory, 'package.json')).resolve.paths('x') ?? [];
+      const above = nodeModulesAbove(directory);
+      expect(above.length).toBeGreaterThan(0);
+      // Node adds its global folders (NODE_PATH and the home directory's) after these.
+      expect(searched.slice(0, above.length).map((each) => toForwardSlash(each))).toEqual(above);
+      expect(above.at(-1)).toBe(toForwardSlash(path.join(path.parse(directory).root, 'node_modules')));
+    });
+  });
 
   describe('isAbsolutePath', () => {
     it('should return true for Unix absolute paths', () => {

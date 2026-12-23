@@ -118,6 +118,7 @@ const IO_EXPORTS = [
   'openForReading',
   'openForReadingSync',
   'opendirNamesSync',
+  'operatorEnvironment',
   'operatorUserName',
   'outside',
   'pathPresent',
@@ -226,6 +227,7 @@ const PROCESS_EXPORTS = [
   'spawn',
   'spawnHardened',
   'spawnHeadlessClaude',
+  'spawnSync',
   'windowsShellQuote',
 ];
 
@@ -237,6 +239,7 @@ const PATH_EXPORTS = [
   'isAbsolutePath',
   'isSingleFsSegment',
   'issueLocation',
+  'nodeModulesAbove',
   'relativeEscapesRoot',
   'safePath',
   'toAbsolutePath',
@@ -456,6 +459,8 @@ const CRAWL_EXPORTS = [
   'settleRefusal',
 ];
 
+const EXPAND_EXPORTS = ['expandFilePattern'];
+
 /**
  * The runtime export set of every published subpath that has a source module, keyed by the subpath
  * as `package.json` `exports` spells it. The root `.` is pinned by `barrel-exports.test.ts`.
@@ -463,6 +468,7 @@ const CRAWL_EXPORTS = [
 const PINNED: Readonly<Record<string, readonly string[]>> = {
   './archive': ARCHIVE_EXPORTS,
   './crawl': CRAWL_EXPORTS,
+  './expand': EXPAND_EXPORTS,
   './git': GIT_EXPORTS,
   './glob': GLOB_EXPORTS,
   './io': IO_EXPORTS,
@@ -535,6 +541,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'RefuseListingContext',
     'UnreadablePolicy',
   ],
+  './expand': [],
   './git': [
     'BatchFrame',
     'BatchHeader',
@@ -740,6 +747,7 @@ const MIRRORS: ReadonlyArray<{
       'isAbsolutePath',
       'isSingleFsSegment',
       'issueLocation',
+      'nodeModulesAbove',
       'relativeEscapesRoot',
       'safePath',
       'toAbsolutePath',
@@ -793,6 +801,7 @@ const LOADERS: Readonly<Record<string, () => Promise<Record<string, unknown>>>> 
   '.': async () => await import('../src/index.js'),
   './archive': async () => await import('../src/archive.js'),
   './crawl': async () => await import('../src/crawl.js'),
+  './expand': async () => await import('../src/expand.js'),
   './git': async () => await import('../src/git.js'),
   './glob': async () => await import('../src/glob.js'),
   './io': async () => await import('../src/io.js'),

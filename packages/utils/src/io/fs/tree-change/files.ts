@@ -256,7 +256,7 @@ export async function replaceFile(dest: string, contents: string | Uint8Array): 
 }
 
 /** What is at `path`, never following a link; `undefined` when nothing is. A refusal is thrown raw. */
-async function entryAt(path: string): Promise<Stats | undefined> {
+export async function entryAt(path: string): Promise<Stats | undefined> {
   try {
     return await lstat(path);
   } catch (error: unknown) {
@@ -323,7 +323,9 @@ export interface FileUnderOptions {
  *
  * Every directory of `relative` under `root` must be a real directory (a link standing where one goes
  * would carry the write outside the tree); a missing one is made by a plain `mkdir`. The file itself
- * is made by `create`, which must be an EXCLUSIVE create (`wx`, which no link satisfies).
+ * is made by `create`, which must be an EXCLUSIVE create (`wx`), after a look at its name: Windows
+ * makes the file a dangling link names, where every other system refuses the link. What stays possible
+ * there is a link put at the name between the look and the create.
  *
  * @throws FsFaultError side `source`, origin `content`, class `occupied`, naming the entry in the
  *   way; any other failure is the raw errno, for the caller's boundary to classify
@@ -334,9 +336,10 @@ async function createUnder<T>(root: string, relative: string, options: FileUnder
   if (name === undefined) throw new TypeError(`"${relative}" names no file under the tree's root`);
   assertNoSnapshotCovers(safePath.join(root, relative));
   const target = safePath.join(await plainDirectoryUnder(root, segments.slice(0, -1), options.writing), name);
-  if (options.existing === 'replace') {
-    const there = await entryAt(target);
-    if (there?.isFile() === true) await unlink(target);
+  const there = await entryAt(target);
+  if (there !== undefined) {
+    if (options.existing === 'refuse' || !there.isFile()) throw entryInTheWayFault(target, options.writing, undefined);
+    await unlink(target);
   }
   try {
     return await create(target);

@@ -1,12 +1,9 @@
-import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
-import { everywhere, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { everywhere, nodeModulesAbove, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { pathPresent, followedKindSync, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, isUnderRoot } from '@vibe-agent-toolkit/utils/io';
 
-import { hashDirectory } from '../content-hash.js';
-import { stageDirInto } from '../stage.js';
+import { stageByContent } from '../stage.js';
 import type { ResolvedSkillSource, ResolveSkillSourceContext } from '../types.js';
 
 /**
@@ -39,7 +36,7 @@ export function splitNpmSpecVersion(spec: string): { name: string; version: stri
  * Where an installed npm skill source sits on disk: the file or directory its
  * subpath names, or the package's own directory when it names none.
  *
- * The package is found on disk along Node's own lookup paths, never through a
+ * The package is found on disk, in a `node_modules` above the repository, never through a
  * resolution — Node resolves a package only to a file, and its `exports` map
  * may hide `./package.json`. A subpath is a path inside the package (a file or a
  * directory); one that is not on disk there is tried as an `exports` subpath, so
@@ -84,12 +81,11 @@ function locateInPackage(spec: string, repoRoot: string): { located: string; pac
   return { located: exported, packageDir };
 }
 
-/** The installed package's directory: the first `<node_modules>/<name>` holding a package.json along Node's lookup paths. */
+/** The installed package's directory: the first `<node_modules>/<name>` holding a package.json above the repository. */
 function installedPackageDir(spec: string, name: string, repoRoot: string): string {
-  const lookupPaths = createRequire(pathToFileURL(safePath.join(repoRoot, 'package.json')).href).resolve.paths(name) ?? [];
   // Each lookup directory is the operator's own (an ancestor of the repo they named): the package
   // link beneath it — a workspace or pnpm link — is read by its text before the kernel follows it.
-  const found = lookupPaths
+  const found = nodeModulesAbove(repoRoot)
     .map((nodeModules) => ({ nodeModules, dir: safePath.join(nodeModules, name) }))
     .find(({ nodeModules, dir }) => pathPresent(safePath.join(dir, 'package.json'), { follow: nodeModules }, everywhere('source'), 'probe'))
     ?.dir;
@@ -106,7 +102,7 @@ function installedPackageDir(spec: string, name: string, repoRoot: string): stri
  * Resolve a `{ npm }` skill source.
  *
  * {@link locateNpmSource} finds the installed package subpath (location only —
- * NO registry-integrity check). We then content-hash the staged tree and record
+ * NO registry-integrity check). We then stage it, content-hash the staged tree and record
  * version + tree-hash in the identity. This is NOT a registry dist.integrity
  * guarantee; v1 stages what is installed (spec §11a, stated honestly).
  *
@@ -124,7 +120,6 @@ export async function resolveNpmSource(
     () => followedKindSync(located, packageDir),
   );
   const resolvedDir = kind === 'directory' ? located : dirname(located);
-  const hash = await hashDirectory(resolvedDir);
-  const stagedDir = await stageDirInto(resolvedDir, ctx, `npm-${hash}`);
-  return { stagedDir, identity: `npm:${name}@${version}:${hash}`, leftovers: [] };
+  const { stagedDir, hash, leftovers } = await stageByContent(resolvedDir, ctx, 'npm');
+  return { stagedDir, identity: `npm:${name}@${version}:${hash}`, leftovers };
 }

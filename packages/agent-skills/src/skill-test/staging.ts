@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { forEachInOrder, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
-import { applyTreePlan, followedKindSync, copyTree, requireFollowedStatSync, planTreeChanges, proveTreeReadable } from '@vibe-agent-toolkit/utils/io';
-import { ZodError } from 'zod';
+import { classifyFsFault, forEachInOrder, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { applyTreePlan, copyTree, followedRealpathSync, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
+import { hashDirectory } from '../skill-source/content-hash.js';
 import type {
   ResolveSkillSourceContext,
   ResolvedSkillSource,
@@ -15,10 +14,14 @@ import type {
 
 import { DEFAULT_EVALS_SUBPATH, isolateEvalSuite } from './eval-suite-isolation.js';
 import { assertSafeHarnessRoot, createHarnessRoot } from './harness-location.js';
-import { StagedManifestSchema, type StagedEntry, type StagedManifest } from './manifest.js';
+import type { StagedEntry, StagedManifest } from './manifest.js';
 import type { PluginLayout } from './plugin-layout.js';
 
+/** The directory that makes a tree a Claude plugin. */
+const PLUGIN_MANIFEST_DIR = '.claude-plugin';
+
 export interface StageItem {
+  /** Written down, and names its staged directory: without the login or query of a url. */
   name: string;
   source: SkillSource;
   /**
@@ -189,12 +192,12 @@ async function stageOneItem(
     // First item for this plugin root in this stageHarness run: wipe the stale
     // staged tree (clean re-stage) and copy the plugin's manifest dir so the
     // staged tree is recognized as a plugin.
-    const realManifestDir = safePath.join(realPluginDir, '.claude-plugin');
+    const realManifestDir = safePath.join(realPluginDir, PLUGIN_MANIFEST_DIR);
     // The manifest dir is the author's: prove it readable first (a `source` fault), so a
     // file the OS will not read there is never coded as the run's output failing.
     await proveTreeReadable(realManifestDir, { links: 'preserve', side: 'source' });
     await replaceStaged(pluginStageRoot, 'staged plugin root', (staged) =>
-      copyTree(realManifestDir, staged, '.claude-plugin', { links: 'preserve', side: 'source', onto: 'fresh' }));
+      copyTree(realManifestDir, staged, PLUGIN_MANIFEST_DIR, { links: 'preserve', side: 'source', onto: 'fresh' }));
     preparedPluginRoots.add(pluginStageRoot);
   }
 
@@ -241,49 +244,47 @@ export function stagedDirName(name: string): string {
   return /[A-Za-z0-9]/.test(slug) ? `${slug}-${hash}` : hash;
 }
 
-/** Stable content hash of a staged directory tree (sorted relative paths + bytes). */
-export function computeDirContentHash(dir: string): string {
-  const hash = createHash('sha256');
-  const walk = (current: string, rel: string): void => {
-    for (const name of readdirSync(current).sort((a, b) => a.localeCompare(b))) {
-      const abs = safePath.join(current, name);
-      const childRel = rel ? `${rel}/${name}` : name;
-      // Followed beneath the staged tree: every link's chain is read by its text first.
-      const st = requireFollowedStatSync(abs, dir);
-      if (st.isDirectory()) {
-        walk(abs, childRel);
-      } else {
-        hash.update(childRel);
-        hash.update(readFileSync(abs));
-      }
-    }
-  };
-  walk(dir, '');
-  return hash.digest('hex');
+/**
+ * Follow every entry under `dir`, and throw at a link that leads nowhere in the staged tree `within`.
+ *
+ * @param followed - The directories already followed, by real path: many links may lead to one
+ */
+function requireLiveLinks(dir: string, within: string, followed: Set<string>): void {
+  const real = toForwardSlash(followedRealpathSync(dir, within));
+  if (followed.has(real)) return;
+  followed.add(real);
+  for (const name of readdirSync(dir)) {
+    const path = safePath.join(dir, name);
+    if (requireFollowedStatSync(path, within).isDirectory()) requireLiveLinks(path, within, followed);
+  }
 }
 
-function readExistingManifest(harnessRoot: string): StagedManifest | null {
-  const manifestPath = safePath.joinUnderRoot(harnessRoot, 'staged.manifest.json');
-  // The harness root is VAT's own scratch: the tree probed. A refused probe surfaces, never "no manifest".
-  if (followedKindSync(manifestPath, harnessRoot) === 'absent') return null;
+/**
+ * The content hash of a staged item: its skill, and for a plugin skill the plugin's manifest directory.
+ * Each is hashed on its own, so a manifest link into the skill is not taken for a loop.
+ *
+ * The manifest directory is the one staged part that keeps the author's links, and little else of the
+ * plugin is staged beside it: a link left dead there stops the run, which would otherwise test a
+ * plugin with a part missing.
+ */
+async function stagedContentHash({ skillDir, pluginRoot }: { skillDir: string; pluginRoot: string | null }): Promise<string> {
   try {
-    return StagedManifestSchema.parse(JSON.parse(readFileSync(manifestPath, 'utf8')));
+    const skill = await hashDirectory(skillDir);
+    if (pluginRoot === null) return skill;
+    const manifestDir = safePath.joinUnderRoot(pluginRoot, PLUGIN_MANIFEST_DIR);
+    const manifest = await hashDirectory(manifestDir);
+    requireLiveLinks(manifestDir, pluginRoot, new Set());
+    return createHash('sha256').update(`${manifest}:${skill}`).digest('hex');
   } catch (error) {
-    // Corrupt or tampered (not JSON, or JSON of the wrong shape) → null, which
-    // forces a full re-stage. A manifest vat could not READ is neither: the
-    // harness root is vat's own 0700 dir, and a refusal there is a problem the
-    // next write would hit anyway — let it surface with its errno.
-    if (error instanceof SyntaxError || error instanceof ZodError) return null;
-    throw error;
+    // `hashDirectory` calls what it reads the author's source; this tree is VAT's own copy of it.
+    if (!isFsFaultError(error)) throw error;
+    throw classifyFsFault(error.cause, { side: 'environment', action: error.action, ...(error.path === undefined ? {} : { path: error.path }) });
   }
 }
 
 export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarnessResult> {
   assertSafeHarnessRoot(opts.harnessRoot, opts.currentUid);
   createHarnessRoot(opts.harnessRoot);
-
-  // v1: full re-stage every run. Task 15 wires reconcile-reuse via this return value.
-  readExistingManifest(opts.harnessRoot);
 
   const entries: StagedEntry[] = [];
   const pluginDirs: string[] = [];
@@ -348,13 +349,9 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
         const resolved = await opts.resolve(item.source, opts.ctx);
         appendAll(leftovers, resolved.leftovers);
         await stripEvalSuite(resolved.stagedDir, item.role);
-        // An optional item is never the subject, so only `pluginDir` (pushed to
-        // --plugin-dir) is needed here — skillDir/pluginRoot only matter for the
-        // subject's own dir, tracked below.
-        const { pluginDir } = await stageOneItem(opts.harnessRoot, item, resolved.stagedDir, preparedPluginRoots);
-        const contentHash = computeDirContentHash(pluginDir);
-        entries.push({ name: item.name, identity: resolved.identity, contentHash });
-        pluginDirs.push(pluginDir);
+        const staged = await stageOneItem(opts.harnessRoot, item, resolved.stagedDir, preparedPluginRoots);
+        entries.push({ name: item.name, identity: resolved.identity, contentHash: await stagedContentHash(staged) });
+        pluginDirs.push(staged.pluginDir);
       } catch (error) {
         skippedOptional.push({ name: item.name, reason: error instanceof Error ? error.message : String(error) });
         // What the failed item could not clean up is still on disk: the skip keeps it for the run to report.
@@ -367,15 +364,13 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
     appendAll(leftovers, resolved.leftovers);
     if (await stripEvalSuite(resolved.stagedDir, item.role)) subjectEvalSuiteHeld = true;
     // Stage flat (standalone) or under the real plugin-root layout (plugin skill).
-    const { pluginDir, skillDir, pluginRoot } = await stageOneItem(opts.harnessRoot, item, resolved.stagedDir, preparedPluginRoots);
-    // Content-hash the staged plugin dir (the whole thing pushed to --plugin-dir),
-    // so a change to the plugin manifest OR the skill body invalidates the entry.
-    const contentHash = computeDirContentHash(pluginDir);
-    entries.push({ name: item.name, identity: resolved.identity, contentHash });
-    pluginDirs.push(pluginDir);
+    const staged = await stageOneItem(opts.harnessRoot, item, resolved.stagedDir, preparedPluginRoots);
+    // A change to the plugin manifest OR the skill body changes the entry.
+    entries.push({ name: item.name, identity: resolved.identity, contentHash: await stagedContentHash(staged) });
+    pluginDirs.push(staged.pluginDir);
     if (item.role === 'subject') {
-      subjectStagedDir = skillDir;
-      subjectPluginRoot = pluginRoot;
+      subjectStagedDir = staged.skillDir;
+      subjectPluginRoot = staged.pluginRoot;
     }
   }).catch((error: unknown) => {
     // No result will carry what earlier items left behind, so it rides the throw (`suppressedFaultsOf`).
@@ -389,7 +384,7 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
   const manifest: StagedManifest = { fingerprint, entries };
   const manifestPath = safePath.joinUnderRoot(opts.harnessRoot, 'staged.manifest.json');
   withFsFaultSync({ side: 'destination', action: `write the staged manifest ${manifestPath}` }, () => {
-    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { encoding: 'utf8' });
   });
 
   return { manifest, pluginDirs, subjectStagedDir, subjectPluginRoot, skippedOptional, subjectEvalSuiteHeld, leftovers };

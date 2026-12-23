@@ -1,7 +1,6 @@
-import { closeSync, openSync, rmSync } from 'node:fs';
-
 import { ExitCode } from '@vibe-agent-toolkit/schema';
 import { isAlreadyExistsError, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { rmSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import { handleTerminatingSignals, type TerminatingSignalGuard } from '@vibe-agent-toolkit/utils/process';
 
 /**
@@ -86,16 +85,15 @@ export function acquireHarnessLock(harnessRoot: string, opts: { wait?: boolean }
   // eslint-disable-next-line no-void, sonarjs/void-use -- v1: fail-fast only; reserved for future polling
   void opts.wait;
   // Any refusal but "already exists" (a full disk, a read-only root) is the run's output, not a held lock.
-  const fd = withFsFaultSync({ side: 'destination', action: `create the harness lockfile ${lockPath}` }, () => {
+  withFsFaultSync({ side: 'destination', action: `create the harness lockfile ${lockPath}` }, () => {
     try {
       // 'wx' = O_CREAT | O_EXCL — fails with EEXIST if the lockfile already exists.
-      return openSync(lockPath, 'wx');
+      writeFileSync(lockPath, '', { flag: 'wx' });
     } catch (err) {
       if (isAlreadyExistsError(err)) throw new HarnessLockBusyError(lockPath);
       throw err;
     }
   });
-  closeSync(fd);
   let released = false;
   return {
     release(): void {

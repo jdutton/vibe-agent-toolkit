@@ -455,8 +455,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:**
   - [`skill-packager.ts:2507`](../../packages/agent-skills/src/skill-packager.ts) `copyAndRewriteFile`:
     rewrites links only in `.md`/`.html`/`.htm`.
-  - [`post-build-checks.ts:147`](../../packages/agent-skills/src/post-build-checks.ts) (and 151, 312,
-    399, 472, 500): the packaged-link, unreferenced-file and packaged-path checks read only
+  - [`post-build-checks.ts`](../../packages/agent-skills/src/post-build-checks.ts) `documents`, `isHtml`,
+    `collectReferencedPaths` and `checkMissingReferencedPaths`: the packaged-link, unreferenced-file and packaged-path checks read only
     `.md`/`.html`/`.htm`, lower case.
   - [`skill-validator.ts:413`](../../packages/agent-skills/src/validators/skill-validator.ts)
     `processFileLinks`: `vat skills validate` follows only `.md` links.
@@ -757,6 +757,53 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
+### `vat audit --warn-unreferenced-files` checks no skill the project config declares
+
+- **Severity:** Important · **Effort:** S · **User-visible:** yes, as findings that are missing
+- **Mechanism:** the option reaches only `validateSkill`, the lane of a skill no config governs. A skill
+  that `skills.include` matches goes through `validateSkillForPackaging`, which never runs the check, and
+  nothing says so.
+- **Reproduce:** a project whose config has `skills.include: ["skills/a/SKILL.md"]`, and `skills/a` and
+  `skills/b` each with an `orphan.md` nothing links. `vat audit . --warn-unreferenced-files` reports
+  `skills/b/orphan.md` only, and `vat audit skills/a --warn-unreferenced-files` is `ok`.
+- **Where:** `warnUnreferencedFiles` in [`audit.ts`](../../packages/cli/src/commands/audit.ts);
+  `detectUnreferencedFiles` in [`skill-validator.ts`](../../packages/agent-skills/src/validators/skill-validator.ts)
+- **Fix:** run the check in both lanes, leaving out what the skill's `files:` ships.
+
+### `vat audit` reads one marketplace.json several times, so its findings can describe two versions
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** only when the file is saved during the run
+- **Mechanism:** the surface listing, the format detection and the marketplace validation each read and
+  parse the file for themselves, and the validation detects the format again first. A file saved
+  between two of these reads is judged as a marketplace of one kind and validated as another.
+- **Reproduce:** make a directory with `.claude-plugin/plugin.json` (`{"name":"p","description":"d","version":"1.0.0"}`)
+  and `.claude-plugin/marketplace.json`
+  (`{"name":"m","owner":{"name":"o"},"plugins":[{"name":"p","source":"./","description":"d"}]}`). Save this
+  as `count.mjs`, and run
+  `NODE_OPTIONS="--import file:///<path>/count.mjs" node packages/cli/dist/bin.js audit <directory>`:
+  the last line gives more than one read.
+
+  ```js
+  import fs from 'node:fs';
+  import { syncBuiltinESMExports } from 'node:module';
+  let reads = 0;
+  for (const [owner, name] of [[fs, 'readFileSync'], [fs, 'openSync'], [fs.promises, 'readFile'], [fs.promises, 'open']]) {
+    const real = owner[name];
+    owner[name] = function (path, ...rest) {
+      if (String(path).endsWith('marketplace.json')) reads += 1;
+      return real.call(this, path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+  process.on('exit', () => process.stderr.write(`reads of marketplace.json: ${reads}\n`));
+  ```
+- **Where:** `enumerateSurfaces` and `detectResourceFormat` in
+  [`format-detection.ts`](../../packages/agent-skills/src/validators/format-detection.ts), their callers in
+  [`audit.ts`](../../packages/cli/src/commands/audit.ts), and
+  [`marketplace-validator.ts`](../../packages/agent-skills/src/validators/marketplace-validator.ts)
+- **Fix:** read and parse the manifest once per audited directory, and pass it to the detection and the
+  validation.
+
 ### A warm `vat validate` checks child re-reads every tracked file while one file's parse is refused
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** no (cost only; the run reports the store miss)
@@ -816,6 +863,19 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   (`walkLinkedFiles`)
 - **Fix:** file a row for every `getUnreadableResources()` entry among the linked files, and the
   same from the projection lane.
+
+### A URL in a project's own files is quoted with its login or key
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (a secret in a report)
+- **Mechanism:** a URL given to a command is shown without its login and query (`shownUrl`), and so is
+  an MCP server's in audit evidence. A command that prints what a project's file holds prints it as
+  written: `vat inventory` copies the `mcpServers` block of a manifest whole.
+- **Reproduce:** give a plugin's `plugin.json` the server
+  `"api": {"type": "http", "url": "https://user:secret@host.invalid/mcp?key=k3y"}` and run
+  `vat inventory <plugin>`: the output holds the whole `url`. Reproduced.
+- **Where:** [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
+- **Fix:** hide the URLs where the inventory is written, not where it is read (the compatibility analysis
+  needs the host), then look for other commands that quote a project's file.
 
 ### `vat inventory` lists no links for a gitignored skill, and does not say why
 
@@ -1192,6 +1252,22 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   `packages/resources/test/schema-loader-share.test.ts`
 - **Fix:** resolve a bare specifier through the guarded link walk (read each `node_modules` link
   before following it), not through `require.resolve`.
+
+### `vat skill test run` cannot start an eval suite for a `url:` skill on Windows
+
+- **Severity:** Minor (traced on macOS, not run on Windows) · **Effort:** M (existing suites move) ·
+  **User-visible:** yes, on Windows a refusal in place of the starter `evals.json`
+- **Mechanism:** the suite of a skill named by a URL is kept at the subject resolved as a path, so at
+  `<repo>/url:https:/host/...`. Windows allows no `:` in a name, so the directory cannot be made. Elsewhere
+  it is made, and is an odd place to look for a file the user must fill in.
+- **Reproduce:** `vat skill test run url:https://<host>/<skill>.git`, for a repository that ships no
+  `evals/evals.json`. On macOS and Linux the run ends with `Reason: bootstrap` and a path under `url:https:`.
+- **Where:** `resolveScaffoldEvalsPath` in
+  [`run-harness.ts`](../../packages/agent-skills/src/skill-test/run-harness.ts); the skipped case in
+  `packages/agent-skills/test/integration/url-subject.integration.test.ts`
+- **Workaround:** name a suite with `--evals`.
+- **Fix:** keep the suite under one name every system allows, on every system, and say in the changelog
+  where an existing one must move.
 
 ### `isSingleFsSegment` does not consider Win32 name normalisation
 

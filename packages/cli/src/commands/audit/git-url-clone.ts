@@ -15,8 +15,9 @@
 
 import { cloneGitSource } from '@vibe-agent-toolkit/agent-skills';
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { type ParsedGitUrl } from '@vibe-agent-toolkit/utils/git';
-import { disposeTempDirAfterFailure, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
+import { everywhere, safePath, shownUrl } from '@vibe-agent-toolkit/utils';
+import { type ParsedGitUrl, runGit } from '@vibe-agent-toolkit/utils/git';
+import { disposeTempDirAfterFailure, disposeTempDir, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { handleTerminatingSignals } from '@vibe-agent-toolkit/utils/process';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
@@ -56,14 +57,31 @@ function cloneSource(parsed: ParsedGitUrl, tempdir: string): ReturnType<typeof c
 }
 
 /**
+ * Take the login and query of `cloneUrl` out of the kept clone: git wrote the URL as given in its
+ * config, and without the login in the reflog of each ref. The git directory is named, so git never
+ * looks for a repository above the tempdir.
+ */
+function forgetLogin(tempdir: string, cloneUrl: string): void {
+  const gitDir = safePath.join(tempdir, '.git');
+  const shown = shownUrl(cloneUrl);
+  if (shown === cloneUrl || !pathPresent(gitDir, { follow: tempdir }, everywhere('environment'), 'probe')) return;
+  const forgotten = [
+    ['config', 'remote.origin.url', shown],
+    ['reflog', 'expire', '--expire=all', '--all'],
+  ].map((args) => runGit(['--git-dir', gitDir, ...args], { cwd: tempdir }).ok);
+  if (forgotten.includes(false)) process.stderr.write(`[vat: debug — the URL as given, with its login or query, is still in ${gitDir}]\n`);
+}
+
+/**
  * Dispose of the clone's tempdir once the work on it is DONE — or, under `keepTempForDebug`,
  * keep it and say where.
  *
  * @returns `undefined`, or the leftover: the classified fault naming a tempdir the OS would not
  *   remove, for the caller to publish as a warning beside the work it finished
  */
-async function disposeClone(tempdir: string, options: CloneOptions): Promise<unknown> {
+async function disposeClone(tempdir: string, parsed: ParsedGitUrl, options: CloneOptions): Promise<unknown> {
   if (options.keepTempForDebug) {
+    forgetLogin(tempdir, parsed.cloneUrl);
     process.stderr.write(`[vat: debug — temp dir preserved: ${tempdir}]\n`);
     return undefined;
   }
@@ -98,7 +116,7 @@ export async function withClonedRepo<T>(
   // arrives twice) is swallowed — see `handleTerminatingSignals`.
   const signalGuard = handleTerminatingSignals({
     fallbackExitCode: ExitCode.ERROR,
-    cleanup: () => dispose(() => disposeClone(tempdir, options)).then(
+    cleanup: () => dispose(() => disposeClone(tempdir, parsed, options)).then(
       (leftover) => {
         if (leftover !== undefined) process.stderr.write(`[vat: interrupted — temp dir left behind: ${errorMessageOf(leftover)}]\n`);
       },
@@ -123,16 +141,16 @@ export async function withClonedRepo<T>(
     const { ref, commit, targetDir } = cloneSource(parsed, tempdir);
     const { subpath } = parsed;
     const provenance: Provenance = {
-      url: parsed.cloneUrl,
+      url: shownUrl(parsed.cloneUrl),
       ref,
       commit,
       ...(subpath ? { subpath } : {}),
     };
     value = await body({ tempdir, targetDir, provenance });
   } catch (error) {
-    await disposeThenRelease(() => (options.keepTempForDebug ? disposeClone(tempdir, options) : disposeTempDirAfterFailure(tempdir, error)));
+    await disposeThenRelease(() => (options.keepTempForDebug ? disposeClone(tempdir, parsed, options) : disposeTempDirAfterFailure(tempdir, error)));
     throw error;
   }
-  const leftover = await disposeThenRelease(() => disposeClone(tempdir, options));
+  const leftover = await disposeThenRelease(() => disposeClone(tempdir, parsed, options));
   return { value, leftover };
 }

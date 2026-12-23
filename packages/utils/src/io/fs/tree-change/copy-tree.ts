@@ -3,7 +3,7 @@
  * with, reading each file from the very handle the walk judged a regular file.
  */
 
-import { isAlreadyExistsError, isPathAbsentError } from '../../../errors/errno-table.js';
+import { isAlreadyExistsError } from '../../../errors/errno-table.js';
 import { classifyFsFault, type FsSide } from '../../../errors/fs-fault.js';
 import { safePath } from '../../../path-core.js';
 import { withGivenRoot } from '../../place/root-store.js';
@@ -11,7 +11,7 @@ import { linkCopyType } from '../link-following.js';
 import { chmod, type CountedFile, type CountedReader, lstat, mkdir, openFile, openForReading, readlink, symlink, unlink } from '../primitives.js';
 
 import { aliasFault, type CopiedEntry, type CopyOnto, foldedNameIsTwin, mayTakeOver, nameOf, parentOf, sameNameWhereFolded } from './copy-decisions.js';
-import { createFileUnder, fillCreatedFile, type FileUnderOptions, makeDirectoryUnder } from './files.js';
+import { createFileUnder, entryAt, fillCreatedFile, type FileUnderOptions, makeDirectoryUnder } from './files.js';
 import { assertNoSnapshotCovers } from './host-chain.js';
 import { sameEntry } from './identity.js';
 import type { ProveTreeReadableOptions } from './readable-tree.js';
@@ -46,17 +46,33 @@ async function copyOpenFileInto(source: CountedReader, claimed: CountedFile, rea
 }
 
 /**
+ * What the OS answers an exclusive create where something is. Raised from the look that found it: to
+ * have the OS say so, the create would be tried on a link, and Windows may make what a dangling one names.
+ */
+function alreadyThere(path: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`EEXIST: file already exists, '${path}'`), { code: 'EEXIST', path });
+}
+
+/**
  * Make the root of a copy: with its parents when nothing is there, adopted when a real directory
- * is. A link there — to a directory included — or a file is never adopted: the plain `mkdir` is the
- * OS's own `EEXIST` for it, raw, as for any entry of a `fresh` destination.
+ * is. A link there — to a directory included — or a file is never adopted: `EEXIST`, raw, as for any
+ * entry of a `fresh` destination.
  */
 async function claimRoot(into: string): Promise<void> {
-  const there = await lstat(into).catch((error: unknown) => {
-    if (isPathAbsentError(error)) return undefined;
-    throw error;
-  });
+  const there = await entryAt(into);
   if (there === undefined) await mkdir(into, { recursive: true });
-  else if (!there.isDirectory()) await mkdir(into);
+  else if (!there.isDirectory()) throw alreadyThere(into);
+}
+
+/**
+ * Create the file a copied one goes into: exclusively, and through no link. Windows makes the file a
+ * dangling link names, so over an earlier copy the name is looked at first. In a `fresh` tree a link is
+ * this copy's own, and a file meets it only when a Windows source tells apart names that differ in case
+ * alone.
+ */
+async function createCopied(into: string, onto: CopyOnto): Promise<CountedFile> {
+  if (onto === 'merge' && (await entryAt(into))?.isSymbolicLink() === true) throw alreadyThere(into);
+  return openFile(into, 'wx');
 }
 
 /** Where a tree copy goes: `relative` (forward slashes; `''` for the root itself) under `root`. */
@@ -182,7 +198,7 @@ export function copyVisitor(where: CopyDestination, copied: string, side: FsSide
       await chmod(into, (stats.mode & 0o7777) | OWNER_RWX);
     },
     async file(entry, source) {
-      const claimed = await create(entry, 'leaf', (into) => openFile(into, 'wx'));
+      const claimed = await create(entry, 'leaf', (into) => createCopied(into, onto));
       if (claimed !== undefined) await copyOpenFileInto(source, claimed, (error) => treeReadFault(side, entry.path, error));
     },
     async link(entry) {

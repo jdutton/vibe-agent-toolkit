@@ -104,6 +104,7 @@ function packagingResult(
     summary: countBySeverity(issues),
     allErrors: issues,
     ignoredErrors,
+    refusedPaths: [],
     observations: [],
     evidence: [],
     metadata: {

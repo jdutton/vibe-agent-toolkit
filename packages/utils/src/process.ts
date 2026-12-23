@@ -34,6 +34,7 @@ export {
   type ChildSpawnOptions,
   openChildOutput,
   spawn,
+  spawnSync,
 } from './io/process/primitives.js';
 
 export {

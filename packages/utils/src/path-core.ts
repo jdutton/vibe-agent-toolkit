@@ -128,6 +128,9 @@ export function relativeEscapesRoot(normalizedRelative: string): boolean {
   return normalizedRelative === '..' || normalizedRelative.startsWith('../') || isAbsoluteAnyPlatform(normalizedRelative);
 }
 
+/** The directory a package manager installs into. */
+const NODE_MODULES = 'node_modules';
+
 /** A Windows drive-relative spelling (`C:`) — `path.resolve` sends it to that drive's cwd. */
 const DRIVE_RELATIVE = /^[A-Za-z]:/u;
 
@@ -238,6 +241,28 @@ export function getRelativePath(from: string, to: string): string {
 
   // Calculate relative path from source directory to target file
   return toForwardSlash(path.relative(fromDir, to));
+}
+
+/**
+ * The `node_modules` directories Node searches for a package from `directory`, nearest first: one in
+ * it and in each directory above, but none inside a directory that is itself a `node_modules`. Node's
+ * global folders (`NODE_PATH` and the home directory's) are left out.
+ *
+ * @param directory - Absolute path to search from
+ * @returns Absolute, forward-slashed; whether any of them exists is not asked
+ *
+ * @example
+ * nodeModulesAbove('/repo/pkg') // ['/repo/pkg/node_modules', '/repo/node_modules', '/node_modules']
+ */
+export function nodeModulesAbove(directory: string): string[] {
+  const found: string[] = [];
+  let current = path.resolve(directory);
+  for (;;) {
+    if (path.basename(current) !== NODE_MODULES) found.push(toForwardSlash(path.join(current, NODE_MODULES)));
+    const parent = path.dirname(current);
+    if (parent === current) return found;
+    current = parent;
+  }
 }
 
 /** True on hosts (win32) where a backslash is a path separator; everywhere else it is a filename character. */

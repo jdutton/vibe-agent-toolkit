@@ -139,6 +139,22 @@ describe('runSkillTestHarness — executor→grader pipeline (integration)', () 
     }
   });
 
+  it.each([
+    ['as it is set', 'VAT_TEST_PASS_ENV'],
+    // Names ignore case nowhere else.
+    ...(process.platform === 'win32' ? [['set in another casing (Windows only)', 'Vat_Test_Pass_Env']] : []),
+  ])('passEnv hands the executor a variable %s', async (_how, name) => {
+    vi.stubEnv(name, 'forwarded');
+    const seen: unknown[] = [];
+    const fake = makeHarnessFakeSpawn({ onExecutorSpawn: (opts) => { seen.push(opts.env['VAT_TEST_PASS_ENV']); } });
+    try {
+      await runToExit({ ...harnessOpts(writeFixtureSkill(), fake.spawn), passEnv: ['VAT_TEST_PASS_ENV'] });
+      expect(seen).toEqual(['forwarded', 'forwarded']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('an executor CLEAN failure + failing fragment exits FINDINGS, never ERROR', async () => {
     const skillDir = writeFixtureSkill();
     const fake = makeHarnessFakeSpawn({ executorStatus: 1, graderPassed: false });

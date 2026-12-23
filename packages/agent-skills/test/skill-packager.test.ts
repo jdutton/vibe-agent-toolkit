@@ -1730,10 +1730,6 @@ describe('findCommonAncestor', () => {
   const resolvedRoot = fwd(safePath.resolve('/x'));
   const ROOT_SEG = resolvedRoot.slice(0, resolvedRoot.indexOf('/'));
 
-  it('returns the cwd for an empty input', () => {
-    expect(fwd(findCommonAncestor([]))).toBe(fwd(process.cwd()));
-  });
-
   it('returns the parent directory for a single file', () => {
     expect(fwd(findCommonAncestor(['/proj/docs/a.md']))).toBe('/proj/docs');
   });

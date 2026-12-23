@@ -49,9 +49,7 @@ export function projectRootOrLoudCwd(startDir: string, logger: Logger): string {
   const root = findProjectRoot(startDir);
   if (root !== null) return root;
   const cwd = safePath.resolve(startDir);
-  logger.warn(
-    `no vibe-agent-toolkit.config.yaml or .git/ ancestor found; using ${cwd} as projectRoot`,
-  );
+  logger.warn(`no vibe-agent-toolkit.config.yaml or .git/ ancestor found; using ${cwd} as projectRoot`);
   return cwd;
 }
 

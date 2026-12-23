@@ -34,7 +34,7 @@ import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
-import { installExitDumps, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { installExitDumps, isPathAbsentError, safePath, shownUrl } from '@vibe-agent-toolkit/utils';
 import { followedKindSync, findNodeWorkspaceRoot } from '@vibe-agent-toolkit/utils/io';
 import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
 
@@ -343,7 +343,7 @@ function main(): void {
     console.error(`[vat debug] Binary: ${binPath}`);
     console.error(`[vat debug] Global version: ${globalVersion ?? 'unknown'}`);
     console.error(`[vat debug] Local version: ${localVersion ?? 'N/A'}`);
-    console.error(`[vat debug] Args: ${args.join(' ')}`);
+    console.error(`[vat debug] Args: ${args.map((arg) => shownUrl(arg)).join(' ')}`);
   }
 
   // Execute the binary with all arguments (pass projectRoot for dev and local contexts)

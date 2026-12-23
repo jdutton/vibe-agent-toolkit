@@ -858,7 +858,6 @@ const networkRules = (lifted) => {
  * boundary scan finds, both ways; a row goes when its file moves onto `utils/net`.
  */
 const NETWORK_EXEMPTIONS = [
-  { file: 'packages/agent-skills/src/skill-source/sources/url-source.ts', name: 'fetch', reason: 'downloads a skill archive with its own time and size limits; not yet moved' },
   { file: 'packages/claude-marketplace/src/org/org-api-client.ts', name: 'https', reason: 'sends POST and DELETE, which `utils/net` does not, and its errors report how far the upload got' },
   { file: 'packages/rag/src/embedding-providers/onnx-utils.ts', name: 'fetch', reason: 'downloads the embedding model weights; not yet moved' },
 ];

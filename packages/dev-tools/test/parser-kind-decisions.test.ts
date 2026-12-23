@@ -107,7 +107,7 @@ const CONTRACT_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
 /** Reviewed files whose routed-extension literals are allowed, at their exact count. */
 const EXTENSION_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
   ['packages/agent-skills/src/content-type-routing.ts', { count: 1, reason: 'bundle subdirectory a packaged file lands in, not its parser' }],
-  ['packages/agent-skills/src/post-build-checks.ts', { count: 12, reason: PRE_EXISTING }],
+  ['packages/agent-skills/src/post-build-checks.ts', { count: 7, reason: PRE_EXISTING }],
   ['packages/agent-skills/src/skill-packager.ts', { count: 4, reason: `${PRE_EXISTING}; one strips .md from a SKILL file name` }],
   ['packages/agent-skills/src/skill-text-lane.ts', { count: 1, reason: 'strips .md from a SKILL file name' }],
   ['packages/agent-skills/src/validators/packaging-validator.ts', { count: 2, reason: PRE_EXISTING }],

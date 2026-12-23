@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing';
+import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { SKILL_SOURCE_UNREADABLE_CODE, stageDirInto } from '../../src/skill-source/stage.js';
@@ -30,7 +30,7 @@ describe('stageDirInto', () => {
   });
 
   it('copies the source into <stagingRoot>/<key> and returns a forward-slash path', async () => {
-    const staged = await stageDirInto(src, ctx, 'abc123');
+    const { stagedDir: staged } = await stageDirInto(src, ctx, 'abc123');
     expect(staged).toBe(safePath.join(ctx.stagingRoot, 'abc123'));
     expect(statSync(safePath.join(staged, 'SKILL.md')).isFile()).toBe(true);
   });
@@ -38,11 +38,11 @@ describe('stageDirInto', () => {
   // The staged copy is VAT's own scratch: a copy the OS refuses to write (a full disk)
   // is the run not finishing, classified on the environment side — never an uncoded errno.
   it('codes a copy the OS refuses to write as an environment fault', async () => {
-    const restore = refuseAsyncFs('writeFile', safePath.join(ctx.stagingRoot, 'abc123', 'SKILL.md'), 'ENOSPC');
+    const faults = installFaultFs({ within: root, faults: [{ family: 'write', path: (at) => at.endsWith('/SKILL.md'), errno: 'ENOSPC' }] });
     try {
       await expect(stageDirInto(src, ctx, 'abc123')).rejects.toMatchObject({ code: 'FS_FAULT', side: 'environment', faultClass: 'exhausted' });
     } finally {
-      restore();
+      faults.restore();
     }
   });
 
@@ -50,7 +50,7 @@ describe('stageDirInto', () => {
   it.skipIf(process.platform === 'win32')('keeps each staged file\'s source mode', async () => {
     writeFileSync(safePath.join(src, 'run.sh'), '#!/bin/sh\n');
     chmodSync(safePath.join(src, 'run.sh'), 0o751);
-    const staged = await stageDirInto(src, ctx, 'abc123');
+    const { stagedDir: staged } = await stageDirInto(src, ctx, 'abc123');
     expect((statSync(safePath.join(staged, 'run.sh')).mode & 0o777).toString(8)).toBe('751');
   });
 
@@ -65,7 +65,7 @@ describe('stageDirInto', () => {
   // The refusal logic is platform-agnostic and fully covered on POSIX CI, so this
   // probes the real capability rather than gating on raw platform.
   it('refuses to copy through a symlinked entry in the source tree', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     mkdirSyncReal(safePath.join(src, 'sub'));
     createSymlink(cap, '/etc', safePath.join(src, 'sub', 'evil'), 'dir');
     // Coded as the operator's input (`INPUT_UNREADABLE` in `vat skill test run`), never an uncoded throw.
@@ -79,7 +79,7 @@ describe('stageDirInto', () => {
   // the name is shown quoted and by its escapes. A C1 CSI and a right-to-left override, both legal
   // in a name on every host CI runs (NTFS refuses only C0 controls).
   it('shows a refused symlink\'s name by its escapes, never raw', async ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const csi = String.fromCodePoint(0x9b);
     const rlo = String.fromCodePoint(0x20_2e);
     createSymlink(cap, 'SKILL.md', safePath.join(src, `e${csi}v${rlo}il`), 'file');

@@ -6,6 +6,7 @@
 import path from 'node:path';
 
 import { isFsFaultError } from '../../../errors/fs-fault.js';
+import { type FileIdentity, fileSystemId } from '../../../special-file.js';
 
 /** One way an entry answers to being identified: a filesystem id, or a folded real path when the filesystem reports none. */
 export type Identity = { readonly id: string } | { readonly foldedRealPath: string };
@@ -83,8 +84,8 @@ export function insideBy(examine: Examiner, child: string, ancestor: string, phy
  * @param stats - The `dev` and `ino` of a `bigint` stat
  * @param fold - The folded real path, for a filesystem that reports no inode
  */
-export function identityOf(stats: { readonly dev: bigint; readonly ino: bigint }, fold: () => Identity): Identity {
-  return stats.dev !== 0n && stats.ino !== 0n ? { id: `${stats.dev}:${stats.ino}` } : fold();
+export function identityOf(stats: FileIdentity, fold: () => Identity): Identity {
+  return stats.dev !== 0n && stats.ino !== 0n ? { id: fileSystemId(stats) } : fold();
 }
 
 /** Sameness and containment over one memo, and the one throwing examination of an entry they share. */

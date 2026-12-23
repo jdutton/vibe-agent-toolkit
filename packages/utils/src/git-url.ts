@@ -1,3 +1,5 @@
+import { loginCannotBePlaced, shownUrl } from './shown-url.js';
+
 /**
  * Parsed representation of a git URL accepted by `vat audit`.
  *
@@ -72,12 +74,18 @@ function splitFragment(input: string): { base: string; ref?: string; subpath?: s
  *  - `git@host:owner/repo.git`
  *  - `ssh://git@host/owner/repo.git`
  *
- * Throws on malformed input.
+ * Throws on malformed input, and on a URL whose login cannot be told from the rest of it. The message
+ * holds the input without its login or query.
  */
 export function parseGitUrl(input: string): ParsedGitUrl {
   const trimmed = input.trim();
   if (trimmed === '') {
     throw new Error(`Invalid git URL or path: <empty>.`);
+  }
+
+  const shown = shownUrl(trimmed);
+  if (loginCannotBePlaced(trimmed)) {
+    throw new Error(String.raw`Invalid git URL ${shown}: where its login ends cannot be told. Percent-encode a #, ?, / or \ (%5C) in the login.`);
   }
 
   // file:// form: file:///path/to/repo[#ref[:subpath]] — used primarily by
@@ -99,7 +107,8 @@ export function parseGitUrl(input: string): ParsedGitUrl {
     const ghWeb =
       // eslint-disable-next-line security/detect-unsafe-regex -- Anchored ^...$ with bounded character classes; the only variable-length group is the trailing subpath. Safe from ReDoS.
       /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/tree\/([^/]+)(?:\/(.+))?$/.exec(
-        trimmed
+        // The query is the page's, never part of the ref or the subpath; it may hold a token.
+        trimmed.replace(/^([^?#]*)\?[^#]*/, '$1')
       );
     if (ghWeb) {
       const owner = ghWeb[1] ?? '';
@@ -140,7 +149,7 @@ export function parseGitUrl(input: string): ParsedGitUrl {
   }
 
   throw new Error(
-    `Invalid git URL or path: ${input}. Accepted forms: ` +
+    `Invalid git URL or path: ${shown}. Accepted forms: ` +
       `https://<host>/<owner>/<repo>.git, ` +
       `git@<host>:<owner>/<repo>.git, ` +
       `<owner>/<repo>, or a local filesystem path.`

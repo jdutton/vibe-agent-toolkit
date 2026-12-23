@@ -33,6 +33,13 @@ describe('the test.build hook\'s stdout', () => {
     expect(child.stderr).toContain(HOOK_LINE);
   });
 
+  it('runs a command line with quotes and spaces as it was written', () => {
+    const child = runHookInChild(`"${NODE_EXECUTABLE}" -e "console.log('quoted  ${HOOK_LINE}')"`);
+
+    expect(child.status, child.stderr).toBe(0);
+    expect(child.stderr).toContain(`quoted  ${HOOK_LINE}`);
+  });
+
   it('still fails the run when the hook exits non-zero, its output on stderr', () => {
     const child = runHookInChild(`echo ${HOOK_LINE} && exit 3`);
 

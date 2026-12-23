@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, promised } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 import type { z } from 'zod';
 
 import {
@@ -47,7 +47,7 @@ function validateRegistryFile(
 	// One read decides missing / unreadable / unparseable — see manifestReadFailure.
 	let content: string;
 	try {
-		content = readFileSync(filePath, 'utf-8');
+		content = outside.readFileSync('claudeSettings', filePath).toString('utf-8');
 	} catch (error) {
 		const halted = manifestReadFailure(error, location, {
 			code: 'REGISTRY_MISSING_FILE',

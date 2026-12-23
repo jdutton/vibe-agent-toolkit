@@ -114,7 +114,6 @@ const BARREL_EXPORTS = [
   'collectNonPortableCommandIssues',
   'collectPreBuildGlobFindings',
   'collectUnqualifiedMcpToolIssues',
-  'computeDirContentHash',
   'computeEnvTokens',
   'computeReconcilePlan',
   'computeTreeCopiedSkillLocations',

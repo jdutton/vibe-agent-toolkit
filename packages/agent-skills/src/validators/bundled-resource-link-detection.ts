@@ -28,12 +28,9 @@
  * parsed out: that approach was tried and rejected as too fragile.
  */
 
-
-import { readdirSync } from 'node:fs';
-
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, type FsSide, isPathAbsentError, issueLocation, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { FollowedWalk, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
+import { FollowedWalk, direntKindFollowingSync, readdirSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CLAUDE_WEB_REFERENCES_SUBDIR, TARGET_SUBDIR_CATEGORIES } from '../content-type-routing.js';
 

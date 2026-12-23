@@ -9,10 +9,14 @@ import type { PurposeCallers } from './purposes.js';
 
 export const PURPOSE_CALLERS: PurposeCallers = {
   vatAsset: [
+    'packages/agent-skills/src/skill-test/vendor-manifest.ts',
     'packages/resources/src/cache-namespace.ts',
     'packages/resources/src/link-auth/expand-macro.ts',
   ],
   vatState: [
+    'packages/agent-skills/src/skill-source/fetch-cache.ts',
+    'packages/agent-skills/src/skill-source/git-clone.ts',
+    'packages/agent-skills/src/skill-source/stage.ts',
     'packages/cli/src/commands/resources/check-supervisor.ts',
     'packages/projection-sqlite/src/store.ts',
     'packages/resources/src/external-link-cache.ts',
@@ -23,7 +27,9 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/utils/src/io/fs/tree-change/files.ts',
     'packages/utils/src/io/git/git-snapshot.ts',
   ],
-  claudeSettings: [],
+  claudeSettings: [
+    'packages/agent-skills/src/validators/registry-validator.ts',
+  ],
   gitMetadata: [
     'packages/utils/src/io/git/git-changed-files.ts',
     'packages/utils/src/io/git/git-root.ts',
@@ -43,6 +49,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/resources/src/external-link-validator.ts',
   ],
   webContent: [
+    'packages/agent-skills/src/skill-source/sources/url-source.ts',
     'packages/resources/src/link-auth-content-fetch.ts',
   ],
   serviceApi: [],

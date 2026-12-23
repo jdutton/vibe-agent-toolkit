@@ -5,13 +5,13 @@ import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { applyFilesConfig } from '../src/files-config.js';
-import { checkBrokenPackagedLinks, checkUnreferencedFiles } from '../src/post-build-checks.js';
+import { checkBrokenPackagedLinks, checkUnreferencedFiles, withPackagedOutput } from '../src/post-build-checks.js';
 
 import { setupTempDir } from './test-helpers.js';
 
 /** A one-off check, outside any run: each check on a one-thread pool of its own. */
 const ONE_OFF = { dispatcher: undefined } as const;
-const unreferencedIn = (dir: string, dests: readonly string[] = []) => checkUnreferencedFiles(dir, dests, ONE_OFF);
+const unreferencedIn = (dir: string, dests: readonly string[] = []) => withPackagedOutput(dir, (output) => checkUnreferencedFiles(output, dests), ONE_OFF);
 const brokenLinksIn = (dir: string, dropped: readonly string[] = []) => checkBrokenPackagedLinks(dir, dropped, ONE_OFF);
 
 const { getTempDir } = setupTempDir('post-build-checks-');

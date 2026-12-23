@@ -32,7 +32,7 @@ import {
 } from '@vibe-agent-toolkit/agent-skills';
 import type { ProjectConfig, SkillSourceDescriptor, TestConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, ExitCode, toFindings, type Gate, type RefusalCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, fsFaultOf, issueLocation, isVatError, prefixMessageOnce, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, fsFaultOf, issueLocation, isVatError, prefixMessageOnce, safePath, shownUrl, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { followedKindSync, pathPresent, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
@@ -250,10 +250,11 @@ export function deriveDeclaredExecutableNames(
  */
 function parseWithPair(pair: string): [string, SkillSourceSpec] {
   const eq = pair.indexOf('=');
-  if (eq <= 0) {
+  // A url before the first `=` is a source with no name, and that `=` one of its query's.
+  if (eq <= 0 || pair.slice(0, eq).includes('://')) {
     throw new CommandRefusalError(
       'USAGE_INVALID',
-      `--with entries must be "name=<src>" (e.g. mydep=workspace:foo, bar=npm:@scope/s@1.2.3, baz=path:../baz). Got: ${pair}`,
+      `--with entries must be "name=<src>" (e.g. mydep=workspace:foo, bar=npm:@scope/s@1.2.3, baz=path:../baz). Got: ${shownUrl(pair)}`,
     );
   }
   const name = pair.slice(0, eq);
@@ -261,7 +262,7 @@ function parseWithPair(pair: string): [string, SkillSourceSpec] {
     return [name, parseSourceSpec(pair.slice(eq + 1))];
   } catch (e) {
     // A source spec that does not parse is the flag's mistake, whatever parseSourceSpec threw.
-    throw new CommandRefusalError('USAGE_INVALID', `--with: ${e instanceof Error ? e.message : String(e)} (in ${pair})`, { cause: e });
+    throw new CommandRefusalError('USAGE_INVALID', `--with: ${e instanceof Error ? e.message : String(e)} (in ${shownUrl(pair)})`, { cause: e });
   }
 }
 
@@ -279,11 +280,11 @@ export function parseWithFlags(pairs: string[] | undefined): Record<string, Skil
   return record;
 }
 
-/** Derive a stable name for a config-supplied (nameless) skill source descriptor. */
+/** Derive a stable name for a config-supplied (nameless) skill source descriptor, fit to show: any value may be a url. */
 function descriptorName(d: SkillSourceDescriptor): string {
   if ('workspace' in d) return d.workspace;
-  if ('npm' in d) return d.npm.replace(/@[^@/]+$/, '');
-  if ('path' in d) return lastPathSegment(d.path) || d.path;
+  if ('npm' in d) return shownUrl(d.npm).replace(/@[^@/]+$/, '');
+  if ('path' in d) return lastPathSegment(shownUrl(d.path)) || shownUrl(d.path);
   if ('url' in d) return 'url-dep';
   return 'skill-creator';
 }
@@ -390,6 +391,15 @@ function loadGlobalTestConfig(cwd: string): SkillTestGlobalConfig {
   const projectRoot = findProjectRoot(cwd);
   if (projectRoot === null) return undefined;
   return loadConfig(projectRoot, 'source')?.test;
+}
+
+/**
+ * Refuse a URL given as a directory. Taken for a path, it would make directories named by its parts, a
+ * login among them. The refusal does not repeat the value: it can hold that login.
+ */
+function requireNotUrl(value: string | undefined, flagName: string): void {
+  if (value === undefined || !/https?:/i.test(value)) return;
+  throw new CommandRefusalError('USAGE_INVALID', `${flagName} takes the path of a directory, and the value given holds "http:" or "https:".`);
 }
 
 /** Copy flag-only passthrough options (no config counterpart) onto opts. */
@@ -780,7 +790,7 @@ export async function resolveSubjectForTest(
   const resolved = await resolveSkillReference(ref, cwd);
   switch (resolved.kind) {
     case 'source':
-      requireSourceLocatable(resolved.source, resolveRepoRoot(), 'USAGE_INVALID', `the skill reference '${ref}'`);
+      requireSourceLocatable(resolved.source, resolveRepoRoot(), 'USAGE_INVALID', `the skill reference '${shownUrl(ref)}'`);
       return {
         subjectSource: resolved.source,
         rebuilt: false,
@@ -1334,6 +1344,8 @@ async function preflightKnobsAndConfig(
   try {
     assertValidAuth(options.auth);
     assertValidRequireAuth(options.requireAuth);
+    requireNotUrl(options.out, '--out');
+    requireNotUrl(options.workdir, '--workdir');
     return {
       knobs: coerceKnobs(options),
       config: await loadTestConfig(subject, cwd),
@@ -1493,7 +1505,7 @@ function endWithHarnessResult(subject: string, result: RunHarnessResult, allowEv
     examined: result.examined,
     findings: toFindings([...failed.map((outcome) => evalFailedIssue(outcome.id, suiteLocation, allowEvalFailure)), ...leftovers]),
     data: {
-      skill: subject,
+      skill: shownUrl(subject),
       description: result.description,
       evals: result.evals.map(({ id, passed }) => ({ id, passed })),
       artifacts: {

@@ -20,6 +20,16 @@ export { silentLogger } from './test-doubles.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const binPath = safePath.resolve(__dirname, '../dist/bin.js');
 
+/** Write `rel` under `root`, creating parents, and return its absolute path. */
+export function writerUnder(root: string): (rel: string, body: string) => string {
+  return (rel, body) => {
+    const abs = safePath.join(root, rel);
+    mkdirSyncReal(dirname(abs), { recursive: true });
+    writeFileSync(abs, body);
+    return abs;
+  };
+}
+
 /**
  * What `vat audit <targetPath>` finds, per file, from its own pipeline (no CLI subprocess).
  * options.recursive defaults to true (recursive by default); set to false to disable.

@@ -17,6 +17,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { buildForwardedEnv } from '@vibe-agent-toolkit/utils/process';
 import { installFaultFs, withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1588,6 +1589,30 @@ describe('buildPreflightInput', () => {
     expect('requireAuth' in input).toBe(false);
   });
 
+  // The live environment, not a copy: only that one finds a name in any casing on Windows.
+  it('hands auth the live environment', () => {
+    const { sourceEnv } = buildPreflightInput(evalsPath, pluginDirs, makeOpts(), { maxBudgetUsd: 5 });
+    vi.stubEnv('VAT_TEST_LATE_NAME', 'set later');
+    try {
+      expect(sourceEnv['VAT_TEST_LATE_NAME']).toBe('set later');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')('Windows only (names ignore case nowhere else): PATH reaches the child from a variable spelled Path', () => {
+    const path = process.env['PATH'];
+    delete process.env['PATH'];
+    process.env['Path'] = path;
+    try {
+      const { sourceEnv } = buildPreflightInput(evalsPath, pluginDirs, makeOpts(), { maxBudgetUsd: 5 });
+      expect(buildForwardedEnv(sourceEnv, { scrubInferenceKey: true })['PATH']).toBe(path);
+    } finally {
+      delete process.env['Path'];
+      process.env['PATH'] = path;
+    }
+  });
+
   it('passes through an explicit auth mode and requireAuth', () => {
     const input = buildPreflightInput(
       evalsPath,
@@ -1713,7 +1738,7 @@ describe('cleanupHarness', () => {
   it(
     'does not follow a symlinked root — leaves the link target intact',
     async ({ skip }) => {
-      const cap = symlinkCapability() ?? skip();
+      const cap = symlinkCapability() ?? skip('host cannot create symlinks');
       const target = makeHarnessDir(getTempDir(), 'symlink-target');
       const link = safePath.join(getTempDir(), 'symlink-root');
       createSymlink(cap, target, link, 'dir');

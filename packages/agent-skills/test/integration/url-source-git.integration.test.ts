@@ -2,12 +2,12 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { GIT_CLONE_FAILED_CODE } from '../../src/skill-source/git-clone.js';
 import { resolveUrlSource } from '../../src/skill-source/sources/url-source.js';
 import { SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '../../src/skill-test/failure-reason.js';
-import { makeBareRepoWithSkill, setupSkillSourceTestSuite } from '../skill-source/test-helpers.js';
+import { makeBareRepoWithSkill, rejectionOf, setupSkillSourceTestSuite, stubGitUrls } from '../skill-source/test-helpers.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 
 // ⛔ Disposal paths: TMPDIR / TEMP / TMP point at a scratch tree for every test (and every child
@@ -107,4 +107,40 @@ it('refuses a repository that cannot be cloned with a coded refusal the operator
 it('embeds the full 40-char commit SHA in a git url identity (M3)', async () => {
   const result = await resolveUrlSource(bareUrl, undefined, suite.ctx);
   expect(result.identity).toMatch(/^url:.*:[0-9a-f]{40}$/);
+});
+
+// The operator's git config sends the url to a repository on this disk, and matches it as git was
+// given it: the clone works only if git was handed the login.
+it('clones a url with a login, and names the source without it', async () => {
+  const repo = bareUrl.replace('#main', '');
+  const logins = ['operator:s3cret', 's3cret'];
+  stubGitUrls(safePath.join(suite.root, 'home'), logins.map((login) => [`https://${login}@host.invalid/team/repo.git`, repo]));
+  try {
+    const [first, second] = [
+      await resolveUrlSource(`https://${logins[0] ?? ''}@host.invalid/team/repo.git#main`, undefined, suite.ctx),
+      await resolveUrlSource(`https://${logins[1] ?? ''}@host.invalid/team/repo.git#main`, undefined, suite.ctx),
+    ];
+
+    expect(readFileSync(safePath.join(first.stagedDir, 'SKILL.md'), 'utf-8')).toBe('# git skill');
+    expect(first.identity).toMatch(/^url:https:\/\/host\.invalid\/team\/repo\.git#main:[0-9a-f]{40}$/);
+    // One source, whoever logs in to it.
+    expect(second).toEqual(first);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// A page's url is what a browser shows, so its query may hold a token, and a refusal names the ref and the subpath.
+it.each([
+  ['its ref', 'tree/no-such-branch?token=s3cret', /Reference not found/],
+  ['its subpath', 'tree/main/no-such-dir?token=s3cret', /Subpath not found/],
+])('refuses the url of a GitHub page without the query after %s', async (_what, page, said) => {
+  stubGitUrls(safePath.join(suite.root, 'home'), [['https://github.com/team/repo.git', bareUrl.replace('#main', '')]]);
+  try {
+    const error = await rejectionOf(() => resolveUrlSource(`https://github.com/team/repo/${page}`, undefined, suite.ctx));
+    expect(error.message).toMatch(said);
+    expect(error.message).not.toMatch(/s3cret/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

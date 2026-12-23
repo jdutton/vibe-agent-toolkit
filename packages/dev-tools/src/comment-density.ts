@@ -3,30 +3,13 @@
  * Comment-density ratchet: the share of comment lines in each package's `src/`,
  * held against a stored ceiling that can only move down.
  *
- * Half of every source line in this repo is prose, and the share doubled in
- * one quarter. Nothing pushes back on a paragraph of rationale landing above
- * the code it explains, so the number only grows. This is the push-back: per
- * package, `comment lines / non-blank lines` is measured and compared with
- * `COMMENT_DENSITY_CEILINGS` BOTH ways —
+ * `comment lines / non-blank lines` is compared with `COMMENT_DENSITY_CEILINGS` BOTH ways: a package
+ * above its ceiling must remove prose, or move it to the doc that owns it
+ * (`docs/contributing/content-routing.md`); one a whole point below must lower the ceiling, so the
+ * slack is not spent. No cap on one JSDoc block: it would flag tens of thousands of existing lines.
  *
- * - a package that rises above its ceiling fails, so new prose has to be paid
- *   for by removing old prose (or by moving it to the doc that owns it, per
- *   `docs/contributing/content-routing.md`);
- * - a package that falls a whole point below its ceiling ALSO fails, until the
- *   ceiling is lowered to match. A ceiling that stays where it was after the
- *   prose left would let the next person spend the slack; the table records
- *   the best the package has done, not the worst it may do.
- *
- * There is deliberately no cap on the length of one JSDoc block: the ratchet is
- * the mechanism, and a cap would flag tens of thousands of existing lines with
- * no way to reduce them but wholesale rewriting.
- *
- * Line classification is the audit's: a non-blank line is a comment line when
- * its first non-space characters are `//`, `*` or `/*`. A trailing comment on a
- * code line is code; a `*` that opens a line inside a block is prose. That is
- * a heuristic (a string literal spanning lines that begin with `*` would be
- * miscounted), and it is the same heuristic on every run, which is all a
- * ratchet needs.
+ * A line is a comment when its first non-space characters are `//`, `*` or `/*`. A string literal
+ * spanning lines that begin with `*` would be miscounted, the same way on every run.
  *
  * Usage:
  *   bun run comment-density                  # table + verdict; exit 1 on a finding

@@ -44,7 +44,6 @@
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
-        "glob": "^14.0.6",
         "picomatch": "^4.0.3",
         "zod": "^3.25.0",
         "zod-to-json-schema": "^3.24.5",
@@ -265,6 +264,7 @@
       "dependencies": {
         "@vibe-validate/git": "0.20.2",
         "adm-zip": "^0.6.1",
+        "glob": "14.0.9",
         "ignore": "^7.0.5",
         "picomatch": "^4.0.3",
         "proxy-agent": "^8.0.3",

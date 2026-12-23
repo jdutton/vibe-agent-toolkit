@@ -5,18 +5,25 @@
  * Detects unreferenced files and broken links in the packaged output.
  */
 
-import { readdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { parseFileCached, type ParseRoute, withParseDispatcher } from '@vibe-agent-toolkit/resources';
+import {
+  NO_GIT_MEMBERS,
+  parseFileCached,
+  type ParseDispatcher,
+  type ParseRoute,
+  parserKindForPath,
+  RunContentCache,
+  withParseDispatcher,
+} from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { appendAll, forEachInOrder, type FsFaultContext, mapConcurrentFailingInOrder, safePath, toForwardSlash, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { FollowedWalk, followedKindSync, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
+import { appendAll, type FollowedKind, forEachInOrder, type FsFaultContext, mapConcurrentFailingInOrder, safePath, toForwardSlash, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { FollowedWalk, followedKindSync, direntKindFollowingSync, readdirSync, readFile } from '@vibe-agent-toolkit/utils/io';
 
 import { type PackagingTarget } from './content-type-routing.js';
 import { normalizeRelPath } from './files-config.js';
 import { parseRefusalIssue } from './parse-refusal-issues.js';
+import { runContentOf } from './skill-text-lane.js';
 import { detectMissingReferencedPaths } from './validators/referenced-path-missing.js';
 import { evaluate, makeRuleContext, materializeIssue } from './validators/rule-engine/index.js';
 
@@ -58,29 +65,99 @@ function stripCodeBlocks(content: string): string {
   return content.replaceAll(FENCED_CODE_REGEX, '').replaceAll(INLINE_CODE_REGEX, '');
 }
 
+/** One entry of a packaged output that is not a directory. */
+interface PackagedFile {
+  readonly path: string;
+  /** What it is, or what its link leads to. */
+  readonly kind: Exclude<FollowedKind, 'directory'>;
+}
+
 /**
- * Recursively collect all file paths in a packaged output directory — `root`, VAT's own output,
+ * A packaged output as its checks see it: listed once, when this is made, and each document's text
+ * read once. So make it when every file is in place, and let nothing be written there until the
+ * checks are done.
+ */
+export class PackagedOutput {
+  readonly dir: string;
+  /** Every file, links followed; a dangling link is one too. */
+  readonly files: readonly PackagedFile[];
+  /** The paths of {@link files}, forward-slashed. */
+  readonly paths: ReadonlySet<string>;
+  /** Parses the output's documents, reading each through the reader {@link text} reads it through. */
+  readonly dispatcher: ParseDispatcher;
+  readonly #texts = new Map<string, Promise<string>>();
+
+  /**
+   * @param dir - Absolute path to the packaged output
+   * @param dispatcher - The run's parse dispatcher; it must carry the run's content reader
+   */
+  constructor(dir: string, dispatcher: ParseDispatcher) {
+    this.dir = dir;
+    this.dispatcher = dispatcher;
+    this.files = walkDir(dir);
+    this.paths = new Set(this.files.map(({ path }) => toForwardSlash(path)));
+  }
+
+  /** The markdown and HTML documents, in listing order. */
+  documents(): string[] {
+    return this.files.map(({ path }) => path).filter((path) => path.endsWith('.md') || isHtml(path));
+  }
+
+  /**
+   * A document's raw UTF-8 text (a mark at its start kept, UTF-16 not decoded), from the read its
+   * parse is made from. A document too large to parse has no such read, and is read here.
+   *
+   * @param path - One of {@link documents}
+   */
+  text(path: string): Promise<string> {
+    let text = this.#texts.get(path);
+    if (text === undefined) {
+      text = this.#read(path);
+      this.#texts.set(path, text);
+    }
+    return text;
+  }
+
+  async #read(path: string): Promise<string> {
+    try {
+      const { keyed, bytes } = await runContentOf(this.dispatcher).readWithBytes(path, parserKindForPath(path));
+      return bytes === null ? keyed.content : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf-8');
+    } catch (error) {
+      if (parseRefusalIssue(error, path, this.dir) === undefined) throw error;
+      return (await readFile(path)).toString('utf-8');
+    }
+  }
+}
+
+/** Whether a packaged file is one the HTML parser reads. */
+function isHtml(path: string): boolean {
+  return path.endsWith('.html') || path.endsWith('.htm');
+}
+
+/**
+ * Recursively collect every file in a packaged output directory — `root`, VAT's own output,
  * the tree every link beneath it is read in before the kernel follows it.
  */
-function walkDir(root: string): string[] {
+function walkDir(root: string): PackagedFile[] {
   // The tree walked is the package just written: a directory it cannot resolve is the output's fault.
   const guard = new FollowedWalk('destination', root);
   guard.enter(root);
   return walkInto(root, root, guard);
 }
 
-function walkInto(dir: string, root: string, guard: FollowedWalk): string[] {
-  const files: string[] = [];
+function walkInto(dir: string, root: string, guard: FollowedWalk): PackagedFile[] {
+  const files: PackagedFile[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const fullPath = safePath.join(dir, entry.name);
     // Output tree: a link is how the entry got there, so follow it. A dangling
     // one is still an entry the package ships, and is listed like any file. A
     // link back into the tree is refused by the walk guard, not recursed.
-    if (withFsFaultSync(outputProbe(fullPath), () => direntKindFollowingSync(dir, entry, root)) === 'directory') {
+    const kind = withFsFaultSync(outputProbe(fullPath), () => direntKindFollowingSync(dir, entry, root));
+    if (kind === 'directory') {
       guard.enter(fullPath);
       appendAll(files, walkInto(fullPath, root, guard));
     } else {
-      files.push(fullPath);
+      files.push({ path: fullPath, kind });
     }
   }
   return files;
@@ -129,17 +206,16 @@ function extractLocalLinks(content: string): string[] {
  * is the not-admitted finding at it (`refused`), never a raw throw.
  *
  * @param filePath - A packaged content file
- * @param where - The check's parse dispatcher (HTML parses run in the bounded worker),
- *   and the output directory a refusal is located against
+ * @param output - The packaged output it is in, whose directory a refusal is located against
  */
-async function extractLocalHrefs(filePath: string, where: HrefReadContext): Promise<HrefRead> {
-  if (filePath.endsWith('.html') || filePath.endsWith('.htm')) {
+async function extractLocalHrefs(filePath: string, output: PackagedOutput): Promise<HrefRead> {
+  if (isHtml(filePath)) {
     let result: Awaited<ReturnType<typeof parseFileCached>>;
     try {
       // The packaged output this build just wrote: a refused read is the destination's, not the user's input.
-      result = await parseFileCached(filePath, 'html', { ...where.route, side: 'destination' });
+      result = await parseFileCached(filePath, 'html', { dispatcher: output.dispatcher, side: 'destination' });
     } catch (error) {
-      const refused = parseRefusalIssue(error, filePath, where.outputDir);
+      const refused = parseRefusalIssue(error, filePath, output.dir);
       if (refused === undefined) throw error;
       return { hrefs: [], refused };
     }
@@ -154,14 +230,8 @@ async function extractLocalHrefs(filePath: string, where: HrefReadContext): Prom
     };
   }
   // Markdown: read content and regex-match. The packaged output, as above.
-  const content = await withFsFault({ side: 'destination', action: `read back the packaged ${filePath} to check its links` }, () => readFile(filePath, 'utf-8'));
+  const content = await withFsFault({ side: 'destination', action: `read back the packaged ${filePath} to check its links` }, () => output.text(filePath));
   return { hrefs: extractLocalLinks(content) };
-}
-
-/** Where {@link extractLocalHrefs} reads: its parse route, and the output it locates against. */
-interface HrefReadContext {
-  readonly route: ParseRoute;
-  readonly outputDir: string;
 }
 
 /** A content file's local hrefs, and the finding when the worker refused to parse it this run. */
@@ -220,7 +290,7 @@ function neverPackagedClause(href: string, wasDropped: boolean): string {
 function collectBrokenLinkIssues(
   sourceFile: string,
   hrefs: string[],
-  allFileSet: Set<string>,
+  allFileSet: ReadonlySet<string>,
   outputDir: string,
   droppedDestSet: ReadonlySet<string>,
 ): ValidationIssue[] {
@@ -268,11 +338,8 @@ function collectBrokenLinkIssues(
  * and `.htm` links transitively so an HTML file referenced only by another HTML file
  * is not reported as unreferenced.
  */
-async function collectReferencedPaths(
-  outputDir: string,
-  allFileSet: Set<string>,
-  where: HrefReadContext,
-): Promise<Set<string>> {
+async function collectReferencedPaths(output: PackagedOutput): Promise<Set<string>> {
+  const { dir: outputDir, paths: allFileSet } = output;
   const referenced = new Set<string>();
   const skillMdPath = safePath.join(outputDir, 'SKILL.md');
   const fileQueue: string[] = [skillMdPath];
@@ -289,8 +356,8 @@ async function collectReferencedPaths(
 
     if (withFsFaultSync(outputProbe(filePath), () => followedKindSync(filePath, outputDir)) === 'absent') return;
 
-    // A refused file's finding is {@link checkBrokenPackagedLinks}'s to report: it reads every content file.
-    const { hrefs } = await extractLocalHrefs(filePath, where);
+    // A refused file's finding is {@link checkPackagedLinks}'s to report: it reads every content file.
+    const { hrefs } = await extractLocalHrefs(filePath, output);
 
     for (const href of hrefs) {
       const resolved = toForwardSlash(safePath.resolve(dirname(filePath), href));
@@ -322,23 +389,23 @@ async function collectReferencedPaths(
  * graph, which would be unbounded if we followed substring hits.
  */
 async function addMentionReferences(
-  outputDir: string,
+  output: PackagedOutput,
   referenced: Set<string>,
   candidates: string[],
-  contentFiles: string[],
 ): Promise<void> {
+  const contentFiles = output.documents();
   if (candidates.length === 0 || contentFiles.length === 0) {
     return;
   }
 
   // The packaged output this build just wrote: a refused read is the destination's.
   const contents = await Promise.all(
-    contentFiles.map(f => withFsFault({ side: 'destination', action: `read back the packaged ${f} to find what it mentions` }, () => readFile(f, 'utf-8'))),
+    contentFiles.map(f => withFsFault({ side: 'destination', action: `read back the packaged ${f} to find what it mentions` }, () => output.text(f))),
   );
   const haystack = contents.join('\n');
 
   for (const candidate of candidates) {
-    const relativePath = toForwardSlash(safePath.relative(outputDir, candidate));
+    const relativePath = toForwardSlash(safePath.relative(output.dir, candidate));
     if (haystack.includes(relativePath)) {
       referenced.add(toForwardSlash(candidate));
     }
@@ -365,36 +432,29 @@ async function addMentionReferences(
  * a file the author forgot to document. The parameter defaults to empty only so a
  * check against an output dir with no `files:` config reads cleanly.
  *
- * @param outputDir Absolute path to the packaged skill output.
+ * @param output The packaged skill output.
  * @param filesConfigDests Skill-output-relative dests declared in `files:`, as
  *   returned by `applyFilesConfig`. Normalized here so a hand-built list spelled
  *   `./x` or with backslashes still matches.
- * @param route The run's parse dispatcher (`{ dispatcher: undefined }` for a one-off check)
  */
 export async function checkUnreferencedFiles(
-  outputDir: string,
+  output: PackagedOutput,
   filesConfigDests: readonly string[],
-  route: ParseRoute,
 ): Promise<ValidationIssue[]> {
   const declaredDests = new Set(filesConfigDests.map(d => normalizeRelPath(d)));
-  const allFiles = walkDir(outputDir);
-  const allFileSet = new Set(allFiles.map(f => toForwardSlash(f)));
-  const referenced = await withParseDispatcher((dispatcher) =>
-    collectReferencedPaths(outputDir, allFileSet, { route: { dispatcher }, outputDir }), { dispatcher: route.dispatcher });
+  const allFiles = output.files.map(({ path }) => path);
+  const referenced = await collectReferencedPaths(output);
 
   // Second pass: treat any path mention in packaged content files as documentation.
   const candidates = allFiles.filter(f => !referenced.has(toForwardSlash(f)));
-  const contentFiles = allFiles.filter(f =>
-    f.endsWith('.md') || f.endsWith('.html') || f.endsWith('.htm')
-  );
-  await addMentionReferences(outputDir, referenced, candidates, contentFiles);
+  await addMentionReferences(output, referenced, candidates);
 
   // Find unreferenced files
   const issues: ValidationIssue[] = [];
   for (const file of allFiles) {
     const normalized = toForwardSlash(file);
     if (!referenced.has(normalized)) {
-      const relativePath = toForwardSlash(safePath.relative(outputDir, file));
+      const relativePath = toForwardSlash(safePath.relative(output.dir, file));
       // Built-path file extraction: a packaged file reachable by neither link
       // nor mention nor files: declaration. The engine resolves this to
       // PACKAGED_UNREFERENCED_FILE for a skill-bundled copy at the built phase —
@@ -449,54 +509,65 @@ export async function checkUnreferencedFiles(
  * extension-only `claude-code` rule for every target, so `claude-web` bundles
  * reported files that shipped.
  *
- * @param outputDir Absolute path to the packaged skill output.
+ * @param output The packaged skill output.
  * @param target The packaging target the output was produced for.
- * @param route The run's parse dispatcher
  */
-export function checkMissingReferencedPaths(
+export function checkMissingReferencedPaths(output: PackagedOutput, target: PackagingTarget): Promise<ValidationIssue[]> {
+  const docFiles = output.documents().filter(f => f.endsWith('.md'));
+  return detectMissingReferencedPaths(docFiles, output.dir, target, { dispatcher: output.dispatcher });
+}
+
+/**
+ * {@link checkPackagedLinks} of an output nothing else is checking: listed and read for this call.
+ *
+ * @param outputDir Absolute path to the packaged skill output.
+ * @param droppedDests As {@link checkPackagedLinks}
+ * @param route The run's parse dispatcher, which carries the run's content reader (`{ dispatcher: undefined }` for a one-off check)
+ */
+export function checkBrokenPackagedLinks(
   outputDir: string,
-  target: PackagingTarget,
+  droppedDests: readonly string[],
   route: ParseRoute,
 ): Promise<ValidationIssue[]> {
-  const docFiles = walkDir(outputDir).filter(f => f.endsWith('.md'));
-  return detectMissingReferencedPaths(docFiles, outputDir, target, route);
+  return withPackagedOutput(outputDir, (output) => checkPackagedLinks(output, droppedDests), route);
+}
+
+/**
+ * Run `work` over the packaged output at `outputDir`, on the run's dispatcher or, outside a run, on
+ * one of its own whose documents come from disk.
+ */
+export function withPackagedOutput<T>(outputDir: string, work: (output: PackagedOutput) => Promise<T>, route: ParseRoute): Promise<T> {
+  return withParseDispatcher(
+    (dispatcher) => work(new PackagedOutput(outputDir, dispatcher)),
+    { dispatcher: route.dispatcher, policy: { content: new RunContentCache(NO_GIT_MEMBERS) } },
+  );
 }
 
 /**
  * Check that every local file link in packaged markdown and HTML files resolves to a file
  * that exists in the packaged output.
  *
- * @param outputDir Absolute path to the packaged skill output.
+ * @param output The packaged skill output.
  * @param droppedDests Skill-output-relative dests a glob `files:` entry matched
  *   and the never-package list refused — `applyFilesConfig(...).dropped`, mapped
  *   to `.dest`. A link resolving to one of THESE is broken by deliberate policy,
  *   and gets a remediation that says so instead of the generic "report a VAT bug".
- *   Defaults to none for callers that never ran a files config (e.g.
+ *   Empty for callers that never ran a files config (e.g.
  *   `checkShippedPluginSkillLinks`, which inspects an already-built plugin
  *   tree): they cannot know a drop happened, so they correctly claim no cause.
- * @param route The run's parse dispatcher (`{ dispatcher: undefined }` for a one-off check)
  * @returns The broken links, and a not-admitted finding at any other content file
- *   the parse worker refused for this run (located against `outputDir`)
+ *   the parse worker refused for this run (located against the output)
  */
-export async function checkBrokenPackagedLinks(
-  outputDir: string,
-  droppedDests: readonly string[],
-  route: ParseRoute,
-): Promise<ValidationIssue[]> {
+export async function checkPackagedLinks(output: PackagedOutput, droppedDests: readonly string[]): Promise<ValidationIssue[]> {
   const droppedDestSet = new Set(droppedDests.map(d => normalizeRelPath(d)));
-  const allFiles = walkDir(outputDir);
-  const linkableFiles = allFiles.filter(f =>
-    f.endsWith('.md') || f.endsWith('.html') || f.endsWith('.htm')
-  );
-  const allFileSet = new Set(allFiles.map(f => toForwardSlash(f)));
+  const linkableFiles = output.documents();
 
   // Independent reads; a failure is the first by file order, and the issues are
   // folded afterwards in that order.
-  const reads = await withParseDispatcher((dispatcher) =>
-    mapConcurrentFailingInOrder(linkableFiles, (sourceFile) => extractLocalHrefs(sourceFile, { outputDir, route: { dispatcher } })), { dispatcher: route.dispatcher });
+  const reads = await mapConcurrentFailingInOrder(linkableFiles, (sourceFile) => extractLocalHrefs(sourceFile, output));
   return linkableFiles.flatMap((sourceFile, index) => {
     const read = reads[index];
     if (read?.refused !== undefined) return [read.refused];
-    return collectBrokenLinkIssues(sourceFile, read?.hrefs ?? [], allFileSet, outputDir, droppedDestSet);
+    return collectBrokenLinkIssues(sourceFile, read?.hrefs ?? [], output.paths, output.dir, droppedDestSet);
   });
 }

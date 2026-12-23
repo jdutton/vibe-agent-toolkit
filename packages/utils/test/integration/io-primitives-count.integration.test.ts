@@ -15,6 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { compareCodeUnits } from '../../src/compare-code-units.js';
 import * as archivePrimitives from '../../src/io/archive/primitives.js';
+import * as expandPrimitives from '../../src/io/expand/primitives.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import * as fsPrimitives from '../../src/io/fs/primitives.js';
 import * as gitPrimitives from '../../src/io/git/primitives.js';
@@ -51,6 +52,7 @@ type Area = keyof Table;
 /** Each area's module, as imported: the runtime half of the export check. */
 const MODULES: Readonly<Record<Area, Readonly<Record<string, unknown>>>> = {
   archive: archivePrimitives,
+  expand: expandPrimitives,
   fs: fsPrimitives,
   git: gitPrimitives,
   net: netPrimitives,
@@ -179,6 +181,10 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
     await reader.close();
   },
   openForReadingSync: (fs, t) => fs.openForReadingSync(fileIn(t)).close(),
+  openForReadingNoFollow: async (fs, t) => {
+    const reader = await fs.openForReadingNoFollow(fileIn(t));
+    await reader.close();
+  },
 };
 
 const ORDINARY: FsSurface = fsPrimitives;
@@ -197,6 +203,9 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     zipFromBuffer: op(() => archivePrimitives.zipFromBuffer(archivePrimitives.emptyZip().toBuffer()).getEntries()),
     emptyZip: op(() => archivePrimitives.emptyZip().addFile('a.txt', Buffer.from('a'))),
     zipOfLocalFolder: op((t) => archivePrimitives.zipOfLocalFolder(t.member)),
+  },
+  expand: {
+    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, unreadable: 'refuse' })),
   },
   fs: {
     ...(Object.fromEntries(Object.entries(FS_OPERATIONS).map(([name, call]) => [name, op((t) => call(ORDINARY, t))])) as Record<keyof typeof FS_OPERATIONS, Driver>),

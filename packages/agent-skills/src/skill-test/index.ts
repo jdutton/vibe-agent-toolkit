@@ -125,7 +125,6 @@ export {
 export { appendIntegrityNonceDirective, PromptInvariantError } from './prompt-invariants.js';
 export { acquireHarnessLock, HarnessLockBusyError, type HarnessLock } from './lock.js';
 export {
-  computeDirContentHash,
   descriptorToSource,
   stagedDirName,
   stageHarness,

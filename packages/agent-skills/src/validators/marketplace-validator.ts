@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
-
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, isFsFaultError, issueLocation, promised, safePath } from '@vibe-agent-toolkit/utils';
+import { readFileSync } from '@vibe-agent-toolkit/utils/io';
 
+import { isMachineFault } from '../packaging-errors.js';
 import { MarketplaceManifestSchema } from '../schemas/marketplace-manifest.js';
 
 import { type AnchorRootOptions, resolveAnchorRoot } from './anchor-root.js';
@@ -40,7 +40,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 	// refused file as "invalid JSON" — both send the reader to the wrong fix.
 	let content: string;
 	try {
-		content = readFileSync(marketplaceJsonPath, 'utf-8');
+		content = readFileSync(marketplaceJsonPath).toString('utf-8');
 	} catch (error) {
 		const halted = manifestReadFailure(error, location, {
 			code: 'MARKETPLACE_MISSING_MANIFEST',
@@ -153,8 +153,7 @@ export function manifestReadFailure(
 	if (fault.faultClass === 'absent') {
 		return { severity: 'error', code: missing.code, message: missing.message, location, fix: missing.fix };
 	}
-	// The machine ran out or was busy: nothing about the manifest is known, so it is the run's refusal, never a finding.
-	if (fault.faultClass === 'exhausted' || fault.faultClass === 'busy') {
+	if (isMachineFault(fault)) {
 		throw fault;
 	}
 	const entry = CODE_REGISTRY.SCAN_PATH_UNREADABLE;

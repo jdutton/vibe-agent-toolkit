@@ -662,6 +662,21 @@ describe('parsePluginKey', () => {
   });
 });
 
+describe('a URL given as a plugin key', () => {
+  it.each([
+    'https://operator:s3cret@host.invalid/p.git', 'https://operator:s3cret@host.invalid', 'https://operator:s3cret@', 'p@https://operator:s3cret@host.invalid/p.git',
+  ])('is refused without its login: %s', (key) => {
+    let thrown: unknown;
+    try {
+      parsePluginKey(key);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(isVatError(thrown, PLUGIN_KEY_INVALID_CODE), String(thrown)).toBe(true);
+    expect(String(thrown)).not.toMatch(/operator|s3cret/);
+  });
+});
+
 describe('findPluginsByPackage', () => {
   const { getPaths } = setupPluginTestPaths();
 

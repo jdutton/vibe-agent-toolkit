@@ -11,7 +11,7 @@ import { dirname } from 'node:path';
 
 import { scan } from '@vibe-agent-toolkit/discovery';
 import { type ValidationConfig, ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, safePath, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, hideUrlSecrets, safePath, shownUrl, suppressedFaultsOf, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { transientRefusalClause, pathPresent, writeFileSync } from '@vibe-agent-toolkit/utils/io';
@@ -137,7 +137,7 @@ function runLocalEntry(entry: PluginEntry, opts: RunnerOptions): Promise<PluginR
 function localSourceUnusable(source: string): string | undefined {
   try {
     // A corpus entry's source is a root the operator listed: its own `within`.
-    return pathPresent(source, { follow: source }, everywhere('source'), 'probe') ? undefined : `Source path not found: ${source}`;
+    return pathPresent(source, { follow: source }, everywhere('source'), 'probe') ? undefined : `Source path not found: ${shownUrl(source)}`;
   } catch (error) {
     if (!isEntryRefusal(error)) throw error;
     return errorMessageOf(error);
@@ -225,7 +225,7 @@ async function auditAndRecord(
       : SKIPPED_REVIEW;
 
   return {
-    source: entry.source,
+    source: shownUrl(entry.source),
     name: entry.name,
     validation_applied: entry.validation !== undefined,
     audit,
@@ -418,10 +418,10 @@ function validationOf(block: ValidationBlock): ValidationConfig {
 
 function unloadableRow(entry: PluginEntry, error: string, durationMs: number): PluginRow {
   return {
-    source: entry.source,
+    source: shownUrl(entry.source),
     name: entry.name,
     validation_applied: false,
-    audit: { status: 'unloadable', duration_ms: durationMs, error },
+    audit: { status: 'unloadable', duration_ms: durationMs, error: hideUrlSecrets(error, [entry.source]) },
     review: SKIPPED_REVIEW,
   };
 }

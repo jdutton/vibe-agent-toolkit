@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 
 import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
 import { type ArchiveFixtureEntry, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -14,12 +16,15 @@ import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js'
 import { SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '../../src/skill-test/failure-reason.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 
+import { rejectionOf } from './test-helpers.js';
+
 // ⛔ Disposal paths: TMPDIR / TEMP / TMP point at a scratch tree for every test (and every child
 // a test spawns), so neither the run nor a mutation of its cleanup can reach the real temp dir.
 useScratchTmpdir('vat-scratch-1-');
 
-// The git-url arm spawns real git (bare repo + clone) and lives in the
-// integration tier: test/integration/url-source-git.integration.test.ts.
+// Nothing here asks a server: requests that are really made, and the git-url arm (real git), live in the
+// integration tier: test/integration/url-source-{http,git}.integration.test.ts.
+vi.mock(import('@vibe-agent-toolkit/utils/net'), async (original) => ({ ...await original(), fetch: vi.fn() }));
 
 /** SKILL.md body packed into the zip fixture and asserted on extraction. */
 const ZIP_SKILL_BODY = '# zip skill';
@@ -37,21 +42,6 @@ function zipAt(name: string, entries: readonly ArchiveFixtureEntry[], framed: (a
   const path = safePath.join(root, name);
   writeFileSync(path, bytes);
   return { url: pathToFileURL(path).href, sha: sha256(bytes) };
-}
-
-/** A stand-in for `fetch` answering every request with `response`, or rejecting with it when it is an error. */
-function stubFetch(response: Response | Error): void {
-  vi.stubGlobal('fetch', () => (response instanceof Error ? Promise.reject(response) : Promise.resolve(response)));
-}
-
-/** What a resolve rejected with; a resolution fails the test. */
-async function rejectionOf(work: () => Promise<unknown>): Promise<{ code?: string; message: string }> {
-  try {
-    await work();
-  } catch (error) {
-    return error as { code?: string; message: string };
-  }
-  throw new Error('expected a rejection');
 }
 
 beforeAll(() => {
@@ -72,7 +62,7 @@ afterAll(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  vi.mocked(fetch).mockReset();
 });
 
 it('resolves a .zip file url, verifies sha256, and stages it', async () => {
@@ -90,6 +80,61 @@ it('serves a .zip url from the warm cache on a second resolve', async () => {
   expect(readFileSync(safePath.join(second.stagedDir, 'SKILL.md'), 'utf-8')).toBe(ZIP_SKILL_BODY);
 });
 
+// The limits are passed, not timed: a test that waited for one would take as long as it.
+it('asks for a .zip once, with every limit on the request', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce({ status: 200, headers: {}, body: readFileSync(zipPath) } as unknown as Awaited<ReturnType<typeof fetch>>);
+
+  await resolveUrlSource('https://skills.invalid/limits.zip', zipSha, ctx);
+
+  expect(vi.mocked(fetch).mock.calls).toEqual([['webContent', 'https://skills.invalid/limits.zip', {
+    method: 'GET',
+    userAgent: expect.stringContaining('vibe-agent-toolkit'),
+    maxRedirects: 5,
+    connectTimeoutMs: 10_000,
+    responseTimeoutMs: 15_000,
+    body: { maxBytes: ARCHIVE_DOWNLOAD_MAX_BYTES, idleMs: 30_000, totalMs: 300_000 },
+  }]]);
+});
+
+describe('a .zip url with a login nothing can use', () => {
+  it.each([
+    ['cut by a #', 'https://operator:s3cret#x@host.invalid/skill.zip'],
+    ['cut by a # after digits', 'https://operator:12#s3cret@host.invalid/skill.zip'],
+    ['in text that is no URL', 'https://operator:s3cret@host.invalid:port/skill.zip'],
+    ['cut by a /', 'https://operator:s3cret/x@host.invalid/skill.zip'],
+    ['before a file:// host', 'file://operator:s3cret@host/skill.zip'],
+  ])('is refused without showing it, and asks for nothing: %s', async (_what, url) => {
+    const local: ResolveSkillSourceContext = { ...ctx, stagingRoot: safePath.join(root, 'staging-login'), fetchCacheDir: safePath.join(root, 'cache-login') };
+
+    const error = await rejectionOf(() => resolveUrlSource(url, zipSha, local));
+
+    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE });
+    // The message, the stack, every cause and every field.
+    expect(inspect(error, { depth: Infinity, showHidden: true })).not.toMatch(/s3cret|operator/);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(existsSync(local.stagingRoot)).toBe(false);
+  });
+});
+
+describe('a url that is neither a .zip nor a git repository', () => {
+  it.each([
+    ['a query', 'https://host.invalid/page?sig=s3cret'],
+    ['a login', 'https://operator:s3cret@host.invalid/page'],
+    ['a login cut by a #', 'https://operator:s3cret#x@host.invalid/repo.git'],
+    ['a login cut by a # after digits', 'https://operator:12#s3cret@host.invalid/repo.git'],
+    ['a login cut by a /', 'https://operator:s3cret/x@host.invalid/repo.git'],
+  ])('is a coded refusal that hides %s', async (_what, url) => {
+    const error = await rejectionOf(() => resolveUrlSource(url, undefined, ctx));
+    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE });
+    expect(inspect(error, { depth: Infinity, showHidden: true })).not.toMatch(/s3cret|operator/);
+  });
+
+  it('names one that holds no secret', async () => {
+    const error = await rejectionOf(() => resolveUrlSource('https://host.invalid/page', undefined, ctx));
+    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/^Invalid git URL or path: https:\/\/host\.invalid\/page\. Accepted forms/) });
+  });
+});
+
 it('exposes sha256Of computing the same digest used for zip integrity', () => {
   const bytes = readFileSync(zipPath);
   expect(sha256Of(bytes)).toBe(zipSha);
@@ -101,8 +146,6 @@ it('exposes sha256Of computing the same digest used for zip integrity', () => {
  * report that VAT has a defect, for a 404.
  */
 describe('a url source that cannot be resolved is a coded refusal', () => {
-  const REMOTE = 'https://skills.invalid/skill.zip';
-
   it('a .zip whose sha256 does not match', async () => {
     const error = await rejectionOf(() => resolveUrlSource(pathToFileURL(zipPath).href, 'deadbeef'.repeat(8), ctx));
     expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/sha256 mismatch/) });
@@ -119,53 +162,10 @@ describe('a url source that cannot be resolved is a coded refusal', () => {
     expect(error).toMatchObject({ side: 'source', faultClass: 'absent' });
   });
 
-  it('a server that answers with a failure status', async () => {
-    stubFetch(new Response('nope', { status: 404 }));
-    const error = await rejectionOf(() => resolveUrlSource(REMOTE, zipSha, ctx));
-    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/HTTP 404/) });
-  });
-
   it('a fetch that times out', async () => {
-    stubFetch(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }));
-    const error = await rejectionOf(() => resolveUrlSource(REMOTE, zipSha, ctx));
+    vi.mocked(fetch).mockRejectedValueOnce(new NetError('NET_TIMEOUT', 'no answer within 15000 ms from skills.invalid:443'));
+    const error = await rejectionOf(() => resolveUrlSource('https://skills.invalid/skill.zip', zipSha, ctx));
     expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/Timed out fetching/) });
-  });
-
-  it('a fetch the network refuses', async () => {
-    stubFetch(new TypeError('fetch failed'));
-    const error = await rejectionOf(() => resolveUrlSource(REMOTE, zipSha, ctx));
-    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/fetch failed/) });
-  });
-
-  it('a download the server declares larger than the bound, before a byte of it is read', async () => {
-    stubFetch(new Response('x', { status: 200, headers: { 'content-length': String(ARCHIVE_DOWNLOAD_MAX_BYTES + 1) } }));
-    const error = await rejectionOf(() => resolveUrlSource(REMOTE, zipSha, ctx));
-    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/larger than/) });
-  });
-
-  // The hostile server: it omits `content-length`, or understates it, and keeps sending. Only the
-  // count kept while the body is read stops it — one megabyte past the bound, in megabyte chunks.
-  it.each([
-    ['omits content-length', {}],
-    ['understates content-length', { 'content-length': '10' }],
-  ])('a download past the bound from a server that %s', async (_what, headers) => {
-    const chunk = new Uint8Array(1024 * 1024);
-    let sent = 0;
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (sent > ARCHIVE_DOWNLOAD_MAX_BYTES) {
-          controller.close();
-          return;
-        }
-        sent += chunk.byteLength;
-        controller.enqueue(chunk);
-      },
-    });
-    stubFetch(new Response(body, { status: 200, headers }));
-
-    const error = await rejectionOf(() => resolveUrlSource(REMOTE, zipSha, ctx));
-
-    expect(error).toMatchObject({ code: SKILL_SOURCE_FETCH_FAILED_CODE, message: expect.stringMatching(/larger than/) });
   });
 
   it('a file:// .zip larger than the bound, before a byte of it is read', async () => {

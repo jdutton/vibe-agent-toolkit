@@ -86,6 +86,10 @@
       "types": "./dist/crawl.d.ts",
       "import": "./dist/crawl.js"
     },
+    "./expand": {
+      "types": "./dist/expand.d.ts",
+      "import": "./dist/expand.js"
+    },
     "./eslint": {
       "types": "./eslint/index.d.cts",
       "default": "./eslint/index.cjs"
@@ -110,6 +114,7 @@
   "dependencies": {
     "@vibe-validate/git": "0.20.2",
     "adm-zip": "^0.6.1",
+    "glob": "14.0.9",
     "ignore": "^7.0.5",
     "picomatch": "^4.0.3",
     "proxy-agent": "^8.0.3",

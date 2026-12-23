@@ -50,7 +50,7 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues } from '../files-config.js';
+import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues, unreadableGlobPathToIssue } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
@@ -134,6 +134,16 @@ export interface ExcludedReferenceDetail {
   matchedPattern?: string | undefined;
 }
 
+/** A path behind a `SCAN_PATH_UNREADABLE` issue of a {@link PackagingValidationResult}. */
+interface RefusedPath {
+  readonly absPath: string;
+  /**
+   * The message of its issue. A path outside the root that locations are relative to leaves its issue
+   * without one, and then only the message says which issue is this path's.
+   */
+  readonly message: string;
+}
+
 /**
  * Enhanced validation result using the unified framework
  */
@@ -179,6 +189,12 @@ export interface PackagingValidationResult {
 
   /** Issues suppressed by allow entries */
   ignoredErrors: AllowRecord[];
+
+  /**
+   * The paths a `files:` pattern needed and the system would not show, whether or not a severity took
+   * their `SCAN_PATH_UNREADABLE` issue out of `allErrors`. Never published.
+   */
+  refusedPaths: readonly RefusedPath[];
 
   /**
    * Capability observations rolled up from compat detectors.
@@ -595,6 +611,14 @@ function missingFrontmatterIssue(frontmatterError: string | undefined, location:
 }
 
 /**
+ * The run's ruling on a path a `files:` glob must read and cannot: the one a directory the link-graph
+ * crawl cannot list falls under. Refused, or a finding on this skill.
+ */
+function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' | 'report' {
+  return shared.unreadable === 'refuse' ? 'refuse' : 'report';
+}
+
+/**
  * Validate a skill for packaging
  *
  * Performs comprehensive validation including:
@@ -740,12 +764,8 @@ export async function validateSkillForPackaging(
   //     gate is what adopters run before that build. Reporting the harmless drop
   //     while staying silent about the fatal zero-match was the asymmetry that
   //     let `vat skills validate` return success on a config that cannot build.
-  appendAll(rawIssues, 
-    preBuildGlobFindingsToIssues(
-      await collectPreBuildGlobFindings(packagedFiles, projectRoot),
-      locationRoot,
-    ),
-  );
+  const globFindings = await collectPreBuildGlobFindings(packagedFiles, projectRoot, unreadableGlobPathsOf(shared));
+  appendAll(rawIssues, preBuildGlobFindingsToIssues(globFindings, locationRoot));
 
   const walkOptions: Parameters<typeof walkLinkGraph>[2] = {
     maxDepth,
@@ -880,6 +900,7 @@ export async function validateSkillForPackaging(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
+    refusedPaths: globFindings.unreadable.map((path) => ({ absPath: path.absPath, message: unreadableGlobPathToIssue(path, locationRoot).message })),
     observations,
     evidence,
     metadata: {
@@ -974,6 +995,7 @@ function parseLimitResult(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
+    refusedPaths: [],
     observations: [],
     evidence: [],
     metadata: {

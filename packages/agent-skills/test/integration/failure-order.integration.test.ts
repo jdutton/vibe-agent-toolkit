@@ -7,7 +7,6 @@
  * a first-in-time helper names the second document and this suite goes red.
  */
 import * as fs from 'node:fs';
-import type * as FsPromises from 'node:fs/promises';
 
 import type * as Resources from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -17,18 +16,14 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 /** A read of one path: the shape both mocked reads are driven through. */
 type PathRead = (path: string) => Promise<never>;
 
-const mocks = vi.hoisted(() => ({ parseFileCached: vi.fn<PathRead>(), readFile: vi.fn<PathRead>() }));
+const mocks = vi.hoisted(() => ({ parseFileCached: vi.fn<PathRead>() }));
 
 vi.mock('@vibe-agent-toolkit/resources', async (importOriginal) => ({
   ...(await importOriginal<typeof Resources>()),
   parseFileCached: mocks.parseFileCached,
 }));
 
-vi.mock('node:fs/promises', async (importOriginal) => ({
-  ...(await importOriginal<typeof FsPromises>()),
-  readFile: mocks.readFile,
-}));
-
+const { RunContentCache } = await import('@vibe-agent-toolkit/resources');
 const { checkBrokenPackagedLinks } = await import('../../src/post-build-checks.js');
 const { detectMissingReferencedPaths } = await import('../../src/validators/referenced-path-missing.js');
 
@@ -56,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('packaged-output scans raise the first failure by position', () => {
@@ -71,7 +67,7 @@ describe('packaged-output scans raise the first failure by position', () => {
   it('checkBrokenPackagedLinks names the first failing document, not the first to finish', async () => {
     fs.writeFileSync(safePath.join(root, 'a.md'), '# a\n');
     fs.writeFileSync(safePath.join(root, 'b.md'), '# b\n');
-    const started = failFirstStartedLast(mocks.readFile);
+    const started = failFirstStartedLast(vi.spyOn(RunContentCache.prototype, 'readWithBytes') as unknown as Mock<PathRead>);
 
     const run = checkBrokenPackagedLinks(root, [], { dispatcher: undefined });
     await expect(run).rejects.toThrow(/unreadable /);

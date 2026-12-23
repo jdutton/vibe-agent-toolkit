@@ -5,7 +5,7 @@
  */
 
 import type { FsSide } from '../../../errors/fs-fault.js';
-import { openForReading } from '../primitives.js';
+import { openForReadingNoFollow } from '../primitives.js';
 
 import { type TreeVisitor, type TreeWalkOptions, walkTree } from './tree-walk.js';
 
@@ -47,16 +47,19 @@ export async function proveTreeReadable(root: string, options: ProveTreeReadable
 /**
  * Read a regular file whole, through a handle opened without blocking and judged
  * by `fstat` on that open file: a named pipe, socket or device is refused before a
- * byte is read, never waited on.
+ * byte is read, never waited on. A link is refused too, one put there after the
+ * caller looked included; a DIRECTORY on the way to `path` swapped for a link is not
+ * noticed (`openForReadingNoFollow`).
  *
  * @param path - The file to read
  * @returns Its bytes
- * @throws an `EFTYPE` errno for a special file, `EISDIR` for a directory, and
- *   whatever `open` / `read` throw otherwise — raw, for the caller to classify on
- *   the side it knows the file is on
+ * @throws an `EFTYPE` errno for a link or a special file, `EISDIR` for a directory,
+ *   `EBUSY` for a file replaced while it was opened (Windows), and whatever
+ *   `open` / `read` throw otherwise — raw, for the caller to classify on the side it
+ *   knows the file is on
  */
 export async function readRegularFile(path: string): Promise<Buffer> {
-  const reader = await openForReading(path);
+  const reader = await openForReadingNoFollow(path);
   try {
     return await reader.readAll();
   } finally {

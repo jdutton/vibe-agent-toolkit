@@ -1,7 +1,5 @@
-import { chmodSync, lstatSync, readdirSync } from 'node:fs';
-
 import { safePath, toForwardSlash, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { applyTreePlan, isParkedTreeEntry, applyTreePlanOrLeftover, planTreeChanges, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { applyTreePlan, isParkedTreeEntry, applyTreePlanOrLeftover, planTreeChanges, mkdirSyncReal, outside } from '@vibe-agent-toolkit/utils/io';
 
 /** A fetch-cache root or entry that another user owns: VAT will not read, replace or verify it. */
 export const FETCH_CACHE_NOT_OWNED_CODE = 'FETCH_CACHE_NOT_OWNED';
@@ -23,7 +21,8 @@ export interface CachedFetchArgs {
 
 /**
  * Content-addressed fetch cache with mandatory §11a hardening:
- *  - cache root + entries are 0700 and refused (`FETCH_CACHE_NOT_OWNED`) if not owned by the current uid;
+ *  - the cache root is 0700, so nothing in it is reachable by another user, and the root and each entry are
+ *    refused (`FETCH_CACHE_NOT_OWNED`) if not owned by the current uid;
  *  - the entry key INCLUDES the integrity digest, so changing a declared digest
  *    misses the old entry instead of reusing stale content;
  *  - verify() runs unconditionally before returning, even on a cache hit and even
@@ -37,7 +36,7 @@ export interface CachedFetchArgs {
  */
 export async function withCachedFetch(args: CachedFetchArgs): Promise<string> {
   const currentUid = process.getuid?.() ?? -1;
-  ensureOwned0700(args.cacheDir, currentUid);
+  await ensureOwned0700(args.cacheDir, currentUid);
   await sweepParkedEntries(args.cacheDir);
 
   const entry = safePath.join(args.cacheDir, `${args.key}-${args.digest}`);
@@ -73,7 +72,7 @@ export async function withCachedFetch(args: CachedFetchArgs): Promise<string> {
  *   OS refuses to list the cache or to move an entry aside: a cache that cannot be written cannot fetch
  */
 async function sweepParkedEntries(cacheDir: string): Promise<void> {
-  const names = withFsFaultSync({ side: 'environment', action: 'list the fetch cache', path: cacheDir }, () => readdirSync(cacheDir));
+  const names = withFsFaultSync({ side: 'environment', action: 'list the fetch cache', path: cacheDir }, () => outside.readdirSync('vatState', cacheDir));
   const parked = names.filter((name) => isParkedTreeEntry(name));
   if (parked.length === 0) return;
   const plan = await planTreeChanges(parked.map((name) => ({ op: 'remove' as const, dest: safePath.join(cacheDir, name), ownership: { kind: 'vat-state' as const }, label: 'leftover fetch-cache entry' })));
@@ -81,12 +80,12 @@ async function sweepParkedEntries(cacheDir: string): Promise<void> {
   await applyTreePlanOrLeftover(plan);
 }
 
-function ensureOwned0700(dir: string, currentUid: number): void {
+async function ensureOwned0700(dir: string, currentUid: number): Promise<void> {
   mkdirSyncReal(dir, { recursive: true, mode: 0o700 });
   assertOwned(dir, currentUid);
   // Re-enforce 0700 in case the dir already existed with looser permissions.
   // assertOwned above confirms we own it, so chmod is safe.
-  chmodSync(dir, 0o700);
+  await outside.chmod('vatState', dir, 0o700);
 }
 
 /**
@@ -97,7 +96,7 @@ function ensureOwned0700(dir: string, currentUid: number): void {
  * @throws VatError `FETCH_CACHE_NOT_OWNED` when another uid owns it
  */
 function assertOwned(path: string, currentUid: number): void {
-  const st = withFsFaultSync({ side: 'environment', action: 'examine the fetch cache', path }, () => lstatSync(path));
+  const st = withFsFaultSync({ side: 'environment', action: 'examine the fetch cache', path }, () => outside.lstatSync('vatState', path));
   if (currentUid >= 0 && st.uid !== currentUid) {
     throw new VatError(
       FETCH_CACHE_NOT_OWNED_CODE,

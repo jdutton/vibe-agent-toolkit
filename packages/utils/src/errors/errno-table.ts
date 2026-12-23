@@ -339,6 +339,11 @@ export function nativeRealpathNeedsJsWalk(error: unknown): boolean {
   return isFinalPathUnanswerableError(error) || isPathAbsentError(error);
 }
 
+/** `ELOOP` alone: links that never end, or a link where an open with `O_NOFOLLOW` would take none. */
+export function isLinkLoopError(error: unknown): boolean {
+  return hasAnyErrno(error, ['ELOOP']);
+}
+
 /** `ENAMETOOLONG`: a name (or path) longer than this host's filesystem will take. */
 export function isNameTooLongError(error: unknown): boolean {
   return hasAnyErrno(error, ['ENAMETOOLONG']);
