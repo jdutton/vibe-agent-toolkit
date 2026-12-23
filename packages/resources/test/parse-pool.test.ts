@@ -1502,12 +1502,22 @@ describe('a reused thread\'s check before its job', () => {
     // What the thread holds is scripted past the bound, never real garbage: V8 may collect dropped
     // garbage at any allocation between the drop and the check's read (a loaded CI runner did), so
     // the check would read a heap within the bound and keep the thread.
-    await seedScriptedHeapEntry([
+    const release = await seedScriptedHeapEntry([
       'globalThis.gc = undefined;',
       "v8.setFlagsFromString = () => { throw new Error('flags are not settable here'); };",
     ]);
+    // A copy of the pool module of its own, by the query: the run is told once per copy, and under
+    // load a thread of an earlier test can have used this file's copy's one warning up.
+    const own = await vi.importActual<{
+      __closeParkedParseWorkersForTest: typeof __closeParkedParseWorkersForTest;
+      __setParseWorkerEntryForTest: typeof __setParseWorkerEntryForTest;
+      createParsePool: typeof createParsePool;
+    }>('../src/parse-pool.js?warns-once');
+    own.__setParseWorkerEntryForTest(safePath.join(release, '..', 'seeded-worker.mjs'));
+    onTestFinished(() => own.__closeParkedParseWorkersForTest());
     const warnings = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
-    const pool = heapTestPool();
+    const pool = own.createParsePool(HEAP_TEST_POOL_OPTIONS);
+    openPools.push(pool);
     expect(await outcomeOf(pool, '# earlier\n')).toBe('answered');
 
     const { started, reuse } = await reuseChecksOf(async () => {
