@@ -298,7 +298,7 @@ What the request's fields mean:
 A `POST` or `DELETE` carries `content` (its bytes, or `null` for none), takes no `maxRedirects` or `retry429`, and differs from a read:
 
 - It is sent once. A redirect, a 401 or a 429 is the answer, and nothing repeats it after a lost connection
-- `responseTimeoutMs` runs from the last piece of `content` the connection took, so a long upload that keeps moving is not cut off
+- A long upload that keeps moving is not cut off: `responseTimeoutMs` runs from the last piece of `content` the connection took
 - Its length is that of `content`: a `Content-Length` or `Transfer-Encoding` among `headers` is refused
 - A status outside 2xx that arrives before all of `content` was sent ends the sending, and is the answer. So is a 2xx that arrives early, once its body is complete: what was not sent by then never is, and `contentSent` is not told
 - A login in the URL is not sent
