@@ -180,6 +180,7 @@ export const PRIMITIVE_COUNTERS = {
     existsSync: once('io.fs.access'),
     readFileSync: READ,
     readFile: READ,
+    readFileForText: READ,
     writeFileSync: WRITE,
     writeFile: WRITE,
     mkdirSync: MKDIR,

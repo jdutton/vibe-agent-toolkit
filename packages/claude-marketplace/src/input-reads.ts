@@ -11,10 +11,9 @@ import { type CountedReader, entryPresentIn, type IoPurpose, outside } from '@vi
 /** `claudeSettings`: Claude's own state, managed or under `~/.claude`. `operatorPath`: a project's, or one the operator named. */
 export type InputPurpose = Extract<IoPurpose, 'claudeSettings' | 'operatorPath'>;
 
-/** The file's text. A pipe is read to its end: the operator may name one. */
-export async function readInputText(purpose: InputPurpose, path: string): Promise<string> {
-  const bytes = purpose === 'claudeSettings' ? outside.readFile('claudeSettings', path) : outside.readFile('operatorPath', path);
-  return (await bytes).toString('utf-8');
+/** The text of a file the operator named. A pipe is read to its end, and can be read only once. */
+export async function readNamedText(path: string): Promise<string> {
+  return (await outside.readFileForText('operatorPath', path)).toString('utf-8');
 }
 
 /**

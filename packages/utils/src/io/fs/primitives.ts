@@ -26,12 +26,14 @@
  * classified. Closing a file is not counted, so not timed: it moves no bytes and touches no new place.
  */
 
+import { constants } from 'node:buffer';
 import nodeFs, { type BigIntStats, type Dirent, type MakeDirectoryOptions, type RmOptions, type Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import nodeOs from 'node:os';
 
 import { isLinkLoopError } from '../../errors/errno-table.js';
 import { linkRefused, openRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
+import { TextTooLargeError } from '../../text-content.js';
 import { countIo } from '../../work-counters.js';
 import { readEnv } from '../env.js';
 import type { IoOperation } from '../place/io-timing.js';
@@ -219,6 +221,26 @@ const readFileSyncAs = (purpose: CalledWith, path: string): Buffer => {
 /** `readFile` itself, not an open and its reads: one node call, no `fstat`, no refusal of a special file. */
 const readFileAs = async (purpose: CalledWith, path: string): Promise<Buffer> => {
   const bytes = await performAsync('readFile', OP.reads, path, purpose, () => nodeFs.promises.readFile(path));
+  countRead(bytes.byteLength);
+  return bytes;
+};
+
+/**
+ * `readFile`, of a pipe too, given up at the most bytes one string can hold: a file that never ends does.
+ *
+ * @throws TextTooLargeError past that size
+ */
+const readFileForTextAs = async (purpose: CalledWith, path: string): Promise<Buffer> => {
+  const bytes = await performAsync('readFile', OP.reads, path, purpose, async () => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of nodeFs.createReadStream(path) as AsyncIterable<Buffer>) {
+      size += chunk.byteLength;
+      if (size > constants.MAX_STRING_LENGTH) throw new TextTooLargeError(size);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  });
   countRead(bytes.byteLength);
   return bytes;
 };
@@ -625,6 +647,7 @@ export const readlink = ordinary(readlinkAs);
 export const existsSync = ordinary(existsSyncAs);
 export const readFileSync = ordinary(readFileSyncAs);
 export const readFile = ordinary(readFileAs);
+export const readFileForText = ordinary(readFileForTextAs);
 export const writeFileSync = ordinary(writeFileSyncAs);
 export const writeFile = ordinary(writeFileAs);
 export const mkdirSync = ordinary(mkdirSyncAs);
@@ -666,6 +689,7 @@ export const outside = Object.freeze({
   existsSync: purposed(existsSyncAs),
   readFileSync: purposed(readFileSyncAs),
   readFile: purposed(readFileAs),
+  readFileForText: purposed(readFileForTextAs),
   writeFileSync: purposed(writeFileSyncAs),
   writeFile: purposed(writeFileAs),
   mkdirSync: purposed(mkdirSyncAs),

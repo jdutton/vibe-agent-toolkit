@@ -34,6 +34,7 @@ describe('exportedPath', () => {
     ['a path before a pattern', { './*': './b.md', './a.md': './dist/a.md' }, './a.md'],
     ['conditions in conditions', { './a.md': { browser: './b.md', node: { deno: './b.md', default: './dist/a.md' } } }, './a.md'],
     ['a condition with nothing in it, then another', { './a.md': { node: { deno: './b.md' }, default: './dist/a.md' } }, './a.md'],
+    ['a list, past what is no target in it', { './a.md': ['dist/a.md', '../a.md', './../a.md', './node_modules/a.md', { node: 'b.md' }, null, './dist/a.md', './b.md'] }, './a.md'],
     ['the first of a list', { './a.md': [{ deno: './b.md' }, './dist/a.md', './b.md'] }, './a.md'],
   ])('answers %s as Node does', (_what, exports, subpath) => {
     expect(exportedPath(exports, subpath)).toMatch(/^\.\//);

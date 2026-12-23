@@ -173,6 +173,20 @@ export function readInputFile(resolved: string, absent: AbsentInput): string {
 }
 
 /**
+ * Refuse a file the operator named that is absent or not readable, leaving its content unread: a pipe
+ * gives it once, to the later read that uses it. That read is what refuses a directory.
+ *
+ * @throws as {@link readInputFile}
+ */
+export function refuseUnreadableOperatorFile(resolved: string, absent: AbsentInput): void {
+  try {
+    accessSync(resolved, constants.R_OK);
+  } catch (error) {
+    throw classifyInputFault(resolved, error, absent);
+  }
+}
+
+/**
  * Why `resolved` is not a usable directory, or `undefined` when it is one.
  * A `stat` that throws is classified as the argument's fault ({@link classifyInputFault}):
  * absent says so in the invocation's words.

@@ -194,6 +194,7 @@ export {
   readdirSync,
   readFile,
   readFileSync,
+  readFileForText,
   readlink,
   readlinkSync,
   realpath,

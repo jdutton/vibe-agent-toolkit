@@ -6,7 +6,7 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import ts from 'typescript';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import { createTransformer } from '../../src/transformer/transformer.js';
 
@@ -201,6 +201,17 @@ describe('createTransformer', () => {
 });
 
 describe('transformer options', () => {
+  it('names an import it cannot find, and the file it is in, without being asked for more', () => {
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const code = transformCode("import * as Core from 'prompts/core.md';", TEST_TS_FILE);
+      expect(code).toContain('prompts/core.md');
+      expect(told.mock.calls).toEqual([[`[markdown-transformer] Error: Cannot find markdown file: prompts/core.md (imported by ${TEST_TS_FILE})`]]);
+    } finally {
+      told.mockRestore();
+    }
+  });
+
   it('should support verbose mode', () => {
     const sourceFile = ts.createSourceFile(
       'test.ts',

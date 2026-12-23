@@ -78,7 +78,6 @@ const BARREL_EXPORTS = [
   'getClaudeProjectPaths',
   'getClaudeUserPaths',
   'getManagedSettingsCandidatePaths',
-  'getSettingsFileFields',
   'getSettingsPaths',
   'inventoryExtentContributorId',
   'inventoryExtentDeclaration',

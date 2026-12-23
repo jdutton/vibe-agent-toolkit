@@ -15,73 +15,42 @@ import {
 } from './utils.js';
 
 /**
- * Enhance definition results with markdown file and fragment locations
+ * Where the document or fragment at `position` is defined
  *
- * @param ts - TypeScript module
- * @param info - Plugin create info
- * @param fileName - File being edited
- * @param position - Cursor position
- * @returns Enhanced definition info; TypeScript's own where there is no document to go to
+ * @returns The definition, and the text in the file being edited that leads there; undefined where there is no document
+ *   to go to, and TypeScript's own answer stands
  */
-export function enhanceDefinitions(
+export function markdownDefinition(
   ts: any,
   info: any,
   fileName: string,
   position: number,
-): readonly any[] | undefined {
+): { definitions: any[]; textSpan: { start: number; length: number } } | undefined {
   try {
-    // Get the source file and program
-    const program = info.languageService.getProgram();
-    if (!program) {
-      return info.languageService.getDefinitionAtPosition(fileName, position);
-    }
+    const sourceFile = info.languageService.getProgram()?.getSourceFile(fileName);
+    const node = sourceFile && findNodeAtPosition(ts, sourceFile, position);
+    if (!node) return undefined;
 
-    const sourceFile = program.getSourceFile(fileName);
-    if (!sourceFile) {
-      return info.languageService.getDefinitionAtPosition(fileName, position);
-    }
-
-    // Find the node at cursor position
-    const node = findNodeAtPosition(ts, sourceFile, position);
-    if (!node) {
-      return info.languageService.getDefinitionAtPosition(fileName, position);
-    }
-
-    // Check if clicking on a markdown import
-    const importPath = getMarkdownPathFromImport(ts, ts.isStringLiteral(node) ? node.parent : node);
-    if (importPath) {
-      return createMarkdownFileDefinition(importPath, fileName) ?? info.languageService.getDefinitionAtPosition(fileName, position);
-    }
-
-    // Check if clicking on a fragment property
-    const expressionInfo = getMarkdownPathFromExpression(ts, node, sourceFile);
-    if (expressionInfo) {
-      const definition = createMarkdownFragmentDefinition(
-        info,
-        expressionInfo.markdownPath,
-        expressionInfo.fragmentName,
-        fileName,
-      );
-      if (definition) return definition;
-    }
-
-    // Nothing of markdown here, or a document that is not found: TypeScript's own answer
-    return info.languageService.getDefinitionAtPosition(fileName, position);
+    const definitions = definitionsOf(ts, info, node, sourceFile, fileName);
+    const start = node.getStart(sourceFile);
+    return definitions && { definitions, textSpan: { start, length: node.getEnd() - start } };
   } catch (error) {
     info.project.projectService.logger.info(
       `markdown-import-plugin: Error enhancing definitions: ${String(error)}`,
     );
-    return info.languageService.getDefinitionAtPosition(fileName, position);
+    return undefined;
   }
 }
 
-/**
- * Create definition info for a markdown file
- *
- * @param markdownPath - Import path to markdown file
- * @param containingFile - File containing the import
- * @returns Definition info array, or undefined if not found
- */
+/** The definition of what `node` names: the path of a markdown import, or a fragment of one. */
+function definitionsOf(ts: any, info: any, node: any, sourceFile: any, fileName: string): any[] | undefined {
+  const importPath = getMarkdownPathFromImport(ts, ts.isStringLiteral(node) ? node.parent : node);
+  if (importPath) return createMarkdownFileDefinition(importPath, fileName);
+  // The cursor is on the fragment's name, a part of the expression.
+  const expression = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, sourceFile);
+  return expression ? createMarkdownFragmentDefinition(info, expression.markdownPath, expression.fragmentName, fileName) : undefined;
+}
+
 function createMarkdownFileDefinition(
   markdownPath: string,
   containingFile: string,
@@ -104,15 +73,6 @@ function createMarkdownFileDefinition(
   ];
 }
 
-/**
- * Create definition info for a markdown fragment
- *
- * @param info - Plugin create info
- * @param markdownPath - Import path to markdown file
- * @param fragmentName - camelCase fragment property name
- * @param containingFile - File containing the fragment access
- * @returns Definition info array, or undefined if not found
- */
 function createMarkdownFragmentDefinition(
   info: any,
   markdownPath: string,

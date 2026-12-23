@@ -8,7 +8,6 @@ import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { generateTypes } from '../../src/cli/generate-types-command.js';
-import { compileOnChange } from '../../src/cli/watch-command.js';
 import { compileMarkdownResources } from '../../src/compiler/markdown-compiler.js';
 
 const capability = symlinkCapability();
@@ -29,12 +28,6 @@ afterEach(() => {
 const COMMANDS: Record<string, (inputDir: string, pattern: string) => Promise<string[]>> = {
   compile: async (inputDir, pattern) => (await compileMarkdownResources({ inputDir, outputDir: at('out'), pattern })).map(({ sourcePath }) => sourcePath),
   'generate-types': async (inputDir, pattern) => (await generateTypes(inputDir, pattern, false)).map(({ sourcePath }) => sourcePath),
-  watch: async (inputDir, pattern) => {
-    const processed = vi.mocked(console.log).mock.calls;
-    const looked = new Error('one look is enough');
-    await expect(compileOnChange({ inputDir, outputDir: at('out'), pattern, verbose: true }, () => Promise.reject(looked))).rejects.toBe(looked);
-    return processed.flatMap(([line]) => /^ {2}Processing (.*)\.\.\.$/.exec(String(line))?.[1] ?? []).map((file) => safePath.resolve(inputDir, file));
-  },
 };
 
 describe.skipIf(capability === null).each(Object.keys(COMMANDS))('%s, an input directory that is a link', (command) => {

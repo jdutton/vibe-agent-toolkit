@@ -9,9 +9,9 @@ import {
   type IssueSeverity,
   type SeverityCounts,
 } from '@vibe-agent-toolkit/schema';
-import { fsFaultOf, isNotARegularFileError, isPathAbsentError } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isNotARegularFileError } from '@vibe-agent-toolkit/utils';
 
-import { inputPresent, type InputPurpose, readInputText, tryReadInput } from '../input-reads.js';
+import { inputPresent, type InputPurpose, readNamedText, tryReadInput } from '../input-reads.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import {
   getManagedSettingsCandidatePaths,
@@ -112,6 +112,8 @@ export interface SettingsValidateResult {
   findings: SettingsFinding[];
   detectedType: SettingsDetectedType;
   typeConfidence: SettingsTypeConfidence;
+  /** The fields the file declares. `null` when it is not JSON, or not an object: there is nothing to list. */
+  fields: SettingsFileField[] | null;
 }
 
 /** The errno a probe failed with, for the report; a failure that is not a filesystem errno reports its own code. */
@@ -320,7 +322,7 @@ export async function validateSettingsFile(
   typeHint?: Exclude<SettingsDetectedType, 'unknown'>
 ): Promise<SettingsValidateResult> {
   // A read error propagates (see @throws); only content that does not parse is a finding.
-  const content = await readInputText('operatorPath', filePath);
+  const content = await readNamedText(filePath);
   let raw: unknown;
   try {
     raw = JSON.parse(content) as unknown;
@@ -329,6 +331,7 @@ export async function validateSettingsFile(
       [{ code: 'SETTINGS_FILE_INVALID', message: `Not valid JSON: ${err instanceof Error ? err.message : String(err)}`, severity: 'error', fix: INVALID_FILE_FIX }],
       'unknown',
       'undetermined',
+      null,
     );
   }
 
@@ -359,15 +362,16 @@ export async function validateSettingsFile(
     }
   }
 
-  return buildValidateResult(findings, detectedType, typeConfidence);
+  return buildValidateResult(findings, detectedType, typeConfidence, fieldsOf(raw));
 }
 
 function buildValidateResult(
   findings: SettingsFinding[],
   detectedType: SettingsDetectedType,
   typeConfidence: SettingsTypeConfidence,
+  fields: SettingsFileField[] | null,
 ): SettingsValidateResult {
-  return { ...summarizeIssues(findings), findings, detectedType, typeConfidence };
+  return { ...summarizeIssues(findings), findings, detectedType, typeConfidence, fields };
 }
 
 /** One field present in a settings file. */
@@ -377,50 +381,11 @@ export interface SettingsFileField {
   count?: number;
 }
 
-/**
- * Get summary of fields present in a settings file (for --file output).
- *
- * Returns `null` when there is nothing to list: the file is not there, is not
- * JSON, or is not an object. `[]` means the file parsed and genuinely declares
- * no fields.
- *
- * A file the OS refuses (`EACCES`, `EISDIR`) throws, as it does from
- * {@link validateSettingsFile}; an ABSENT file is `null` here but throws there.
- */
-export async function getSettingsFileFields(
-  filePath: string
-): Promise<SettingsFileField[] | null> {
-  const raw = await readSettingsObject(filePath);
-  if (raw === null) return null;
-
-  const fields: SettingsFileField[] = [];
-  summarizeFields(raw, fields);
-  return fields;
-}
-
-/**
- * The parsed object at `filePath`, or `null` when there is nothing to list —
- * absent, not JSON, or JSON that is not an object. A refusal propagates.
- */
-async function readSettingsObject(filePath: string): Promise<Record<string, unknown> | null> {
-  let content: string;
-  try {
-    content = await readInputText('operatorPath', filePath);
-  } catch (error) {
-    if (isPathAbsentError(error)) return null;
-    throw error;
-  }
-
-  let raw: unknown;
-  try {
-    raw = JSON.parse(content) as unknown;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return null;
-  }
-
+function fieldsOf(raw: unknown): SettingsFileField[] | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  return raw as Record<string, unknown>;
+  const fields: SettingsFileField[] = [];
+  summarizeFields(raw as Record<string, unknown>, fields);
+  return fields;
 }
 
 function summarizeFields(obj: Record<string, unknown>, fields: SettingsFileField[]): void {

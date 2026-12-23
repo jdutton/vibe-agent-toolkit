@@ -166,7 +166,6 @@ export {
   analyzeRuleConflicts,
   auditSettings,
   checkSettingsCompatibility,
-  getSettingsFileFields,
   getSettingsPaths,
   isSubsumedBy,
   matchesAllowRule,

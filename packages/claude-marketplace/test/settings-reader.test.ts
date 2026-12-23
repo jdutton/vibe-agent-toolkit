@@ -15,12 +15,12 @@ import { readEffectiveSettings, readSettingsLayers } from '../src/settings/setti
 const files = vi.hoisted(() => new Map<string, string | NodeJS.ErrnoException>());
 
 vi.mock('../src/input-reads.js', () => {
-  const read = (_purpose: string, path: string): Promise<string> => {
+  const read = (path: string): Promise<string> => {
     const answer = files.get(path);
     if (answer === undefined) return Promise.reject(Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }));
     return typeof answer === 'string' ? Promise.resolve(answer) : Promise.reject(answer);
   };
-  return { readInputText: read, readTreeText: read };
+  return { readNamedText: read, readTreeText: (_purpose: string, path: string) => read(path) };
 });
 
 vi.mock('../src/paths/managed-settings-path.js', () => ({ getManagedSettingsCandidatePaths: () => ['/sys/a.json', '/sys/b.json'] }));

@@ -29,14 +29,6 @@ interface GenerateTypeResult {
   error?: string;
 }
 
-/**
- * Process a single markdown file and generate its declaration
- *
- * @param filePath - Path to markdown file
- * @param inputDir - Base input directory
- * @param verbose - Enable verbose logging
- * @returns Generation result
- */
 function processMarkdownFile(
   filePath: string,
   inputDir: string,
@@ -108,11 +100,6 @@ export async function generateTypes(
   return files.map((file) => processMarkdownFile(inputFile(directory, file), inputDir, verbose));
 }
 
-/**
- * Register the generate-types command with Commander
- *
- * @param program - Commander program instance
- */
 export function registerGenerateTypesCommand(program: Command): void {
   program
     .command('generate-types')

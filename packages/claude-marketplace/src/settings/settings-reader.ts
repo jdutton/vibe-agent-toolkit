@@ -10,7 +10,7 @@
 
 import { classifyFsFault, everyInOrder, isPathAbsentError, VatError } from '@vibe-agent-toolkit/utils';
 
-import { type InputPurpose, readInputText, readTreeText } from '../input-reads.js';
+import { type InputPurpose, readNamedText, readTreeText } from '../input-reads.js';
 import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '../install/plugin-registry.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import { getManagedSettingsCandidatePaths } from '../paths/managed-settings-path.js';
@@ -107,7 +107,7 @@ async function readManagedLayer(options: ReadSettingsOptions): Promise<SettingsL
   const { settingsFile } = options;
   if (settingsFile) {
     // The operator's file stands in for the managed one, wherever it is, and may be a pipe.
-    return tryReadLayer(settingsFile, 'managed', () => readInputText('operatorPath', settingsFile));
+    return tryReadLayer(settingsFile, 'managed', () => readNamedText(settingsFile));
   }
   let found: SettingsLayer | null = null;
   // In order: the first candidate present wins, and an unreadable one refuses before any later one is read.

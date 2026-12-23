@@ -31,7 +31,10 @@ describe.skipIf(process.platform === 'win32')('text-file readers — a named pip
   it('and so is a socket, which the system itself will not open', async () => {
     const socket = safePath.join(suite.dir(), 's');
     const server = createServer();
-    await new Promise<void>((resolve) => { server.listen(socket, resolve); });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socket, resolve);
+    });
     try {
       const expected: unknown = expect.objectContaining({ code: 'EFTYPE', path: socket });
       await expect(readTextContent(socket)).rejects.toThrow(expected as Error);

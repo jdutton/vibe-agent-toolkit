@@ -6,7 +6,7 @@
 
 import { basename, dirname, isAbsolute } from 'node:path';
 
-import { nodeModulesAbove, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
+import { nodeModulesAbove, relativeEscapesRoot, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
 import { ASSET_REFERENCE_UNREADABLE_CODE, entryPresentIn, followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
 
 import { exportedPath } from './package-exports.js';
@@ -71,6 +71,8 @@ function resolveRelativePath(modulePath: string, containingFile: string): string
 function resolvePackagePath(modulePath: string, containingDir: string): string | null {
   const [name] = /^@[^/]*\/[^/]*/.exec(modulePath) ?? /^[^/]*/.exec(modulePath) ?? [''];
   const subpath = modulePath.slice(name.length + 1);
+  const plainSubpath = safePath.join('.', subpath);
+  if (relativeEscapesRoot(plainSubpath)) return null;
   const own = packageAround(containingDir);
   const ownManifest = own === undefined ? undefined : manifestOf(own, modulePath);
   if (own !== undefined && ownManifest?.name === name && ownManifest.exports !== undefined && ownManifest.exports !== null) {
@@ -81,7 +83,7 @@ function resolvePackagePath(modulePath: string, containingDir: string): string |
   if (holder === undefined) return null;
   const directory = safePath.join(holder, name);
   const exported = exportedPath(manifestOf(directory, modulePath)?.exports, `./${subpath}`);
-  return presentIn(directory, exported === undefined ? subpath : exported);
+  return presentIn(directory, exported === undefined ? plainSubpath : exported);
 }
 
 /** The path of the package's file `inPackage`; `null` when it has none, or the package closes it (`null`). */

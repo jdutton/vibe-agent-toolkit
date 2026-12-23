@@ -5,7 +5,7 @@
 import { dirname, isAbsolute } from 'node:path';
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { expandFilePattern, type UnreadablePathRuling } from '@vibe-agent-toolkit/utils/expand';
+import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
@@ -43,17 +43,6 @@ const DEFAULT_PATTERN = '**/*.md';
 export async function compileMarkdownResources(
   options: CompileOptions,
 ): Promise<CompileResult[]> {
-  return compileFiles(await findMarkdownFiles(options, 'refuse'), options);
-}
-
-/**
- * The files a compile takes: what the pattern matches in the input directory.
- *
- * @param options - Compilation options
- * @param unreadable - What to do about a directory the pattern needs and the system will not show
- * @returns Paths relative to the input directory, or absolute ({@link inputFile}), forward-slashed and sorted
- */
-export async function findMarkdownFiles(options: CompileOptions, unreadable: UnreadablePathRuling): Promise<string[]> {
   const { inputDir, outputDir, pattern = DEFAULT_PATTERN, verbose = false } = options;
 
   if (verbose) {
@@ -62,30 +51,18 @@ export async function findMarkdownFiles(options: CompileOptions, unreadable: Unr
     console.log(`Output: ${outputDir}`);
   }
 
-  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, throughLink: true, unreadable });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, throughLink: true, unreadable: 'refuse' });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);
   }
 
-  return files;
+  return files.map((file) => compileSingleFile(file, inputDir, outputDir, verbose));
 }
 
 /** The path of a file a pattern found, as the input directory was typed: an absolute pattern may find an absolute one. */
 export function inputFile(inputDir: string, file: string): string {
   return isAbsolute(file) ? file : safePath.join(inputDir, file);
-}
-
-/**
- * Compile the files named, whatever the pattern says.
- *
- * @param files - Paths as {@link findMarkdownFiles} gives them
- * @param options - Compilation options
- * @returns One result per file, in the order given
- */
-export function compileFiles(files: readonly string[], options: CompileOptions): CompileResult[] {
-  const { inputDir, outputDir, verbose = false } = options;
-  return files.map((file) => compileSingleFile(file, inputDir, outputDir, verbose));
 }
 
 /**

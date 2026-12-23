@@ -42,13 +42,18 @@ function patternFor(keys: readonly string[], asked: string): string | undefined 
 /** The first target the conditions allow, in the manifest's order: `null` for a closed path, `undefined` for none. */
 function targetOf(entry: unknown, conditions: Conditions): string | null | undefined {
   if (typeof entry === 'string' || entry === null) return entry;
-  if (Array.isArray(entry)) return entry.map((one) => targetOf(one, conditions)).find((target) => typeof target === 'string');
+  if (Array.isArray(entry)) return entry.map((one) => targetOf(one, conditions)).find((target) => typeof target === 'string' && isTarget(target));
   if (!isRecord(entry)) return undefined;
   for (const [condition, inner] of Object.entries(entry)) {
     const target = conditions.has(condition) ? targetOf(inner, conditions) : undefined;
     if (target !== undefined) return target;
   }
   return undefined;
+}
+
+/** Whether a string may be a target: one that may not is passed over in a list. */
+function isTarget(target: string): boolean {
+  return target.startsWith('./') && !/\/(?:\.{1,2}|node_modules)(?:\/|$)/.test(target.slice(1));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

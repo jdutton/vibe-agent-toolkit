@@ -33,6 +33,6 @@ export { getMarkdownResource, clearCache, invalidateFile, getCacheStats } from '
 
 // Export enhancement functions for testing
 export { enhanceCompletions, getCompletionEntryDetails } from './completions.js';
-export { enhanceDefinitions } from './definitions.js';
+export { markdownDefinition } from './definitions.js';
 export { enhanceDiagnostics } from './diagnostics.js';
 export { enhanceHover } from './hover.js';

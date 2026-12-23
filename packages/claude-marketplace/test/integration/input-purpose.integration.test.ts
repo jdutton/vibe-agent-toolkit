@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractClaudeInstallInventory } from '../../src/inventory/extract-install.js';
 import { extractClaudeMarketplaceInventory } from '../../src/inventory/extract-marketplace.js';
 import { NO_GIT_TRACKER } from '../../src/inventory/extract-skill.js';
-import { getSettingsFileFields, resolveSettingsPaths, validateSettingsFile } from '../../src/settings/settings-auditor.js';
+import { resolveSettingsPaths, validateSettingsFile } from '../../src/settings/settings-auditor.js';
 import { readSettingsLayers } from '../../src/settings/settings-reader.js';
 
 const stated = vi.hoisted(() => [] as { purpose: string; path: string }[]);
@@ -24,10 +24,7 @@ vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   }]));
   return { ...real, outside };
 });
-vi.mock('../../src/paths/managed-settings-path.js', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getManagedSettingsCandidatePaths: () => [`${process.env['CLAUDE_CONFIG_DIR'] ?? ''}/managed.json`],
-}));
+vi.mock('../../src/paths/managed-settings-path.js', async (actual) => (await import('../helpers/managed-settings.js')).managedBeneathConfigDir(await actual<object>()));
 
 const scratch = tempDirTracker('input-purpose-');
 let root: string;
@@ -58,7 +55,6 @@ describe('a settings file', () => {
     ['each layer read, the managed one named', () => readSettingsLayers({ projectDir: at('project'), settingsFile: at('given.json') }), [...OWN.slice(1), 'operatorPath given.json', ...PROJECT]],
     ['each layer looked at', () => resolveSettingsPaths(at('project')), [...OWN, ...PROJECT]],
     ['one to validate', () => validateSettingsFile(at('given.json')), ['operatorPath given.json']],
-    ['one to list the fields of', () => getSettingsFileFields(at('given.json')), ['operatorPath given.json']],
   ])('%s', async (_what, read, expected) => {
     await read();
     expect(said()).toEqual(expected);

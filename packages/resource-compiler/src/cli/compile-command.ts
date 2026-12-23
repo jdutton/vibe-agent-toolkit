@@ -7,19 +7,17 @@ import type { Command } from 'commander';
 
 import { compileMarkdownResources } from '../compiler/markdown-compiler.js';
 
-import { addCompileOptions, printCompilationSummary, exitWithResults } from './compile-utils.js';
+import { printCompilationSummary, exitWithResults } from './compile-utils.js';
 
-/**
- * Register the compile command with Commander
- *
- * @param program - Commander program instance
- */
 export function registerCompileCommand(program: Command): void {
-  addCompileOptions(
-    program
-      .command('compile')
-      .description('Compile markdown resources to JavaScript and TypeScript'),
-  ).action(async (input: string, output: string, options: { pattern: string; verbose: boolean }) => {
+  program
+    .command('compile')
+    .description('Compile markdown resources to JavaScript and TypeScript')
+    .argument('<input>', 'Input directory containing markdown files')
+    .argument('<output>', 'Output directory for compiled files')
+    .option('-p, --pattern <pattern>', 'Glob pattern for markdown files', '**/*.md')
+    .option('-v, --verbose', 'Enable verbose logging', false)
+    .action(async (input: string, output: string, options: { pattern: string; verbose: boolean }) => {
       try {
         const results = await compileMarkdownResources({
           inputDir: input,

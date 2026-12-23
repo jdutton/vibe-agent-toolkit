@@ -51,14 +51,15 @@ function parseConfig(raw: string, path: string): Record<string, unknown> {
  * Read and parse .claude-plugin/plugin.json from the plugin directory.
  * Throws if the file does not exist or is invalid JSON.
  */
-async function readPluginManifest(pluginDir: string): Promise<PluginManifest> {
+async function readPluginManifest(pluginDir: string, locationRoot: string): Promise<PluginManifest> {
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
   const raw = await textOf(openForReading(manifestPath));
-  const parsed = parseConfig(raw, manifestPath);
+  const manifestLocation = issueLocation(manifestPath, locationRoot);
+  const parsed = parseConfig(raw, manifestLocation);
 
   if (!parsed['name'] || typeof parsed['name'] !== 'string') {
     // A `SyntaxError`, like non-JSON: the plugin's fault, not VAT's.
-    throw new SyntaxError(`plugin.json missing required "name" field in ${manifestPath}`);
+    throw new SyntaxError(`plugin.json missing required "name" field in ${manifestLocation}`);
   }
 
   const manifest: PluginManifest = { name: parsed['name'] };
@@ -77,7 +78,9 @@ async function readPluginManifest(pluginDir: string): Promise<PluginManifest> {
 /**
  * Every file in the plugin (paths relative to the plugin root), following
  * symlinks, plus every directory the walk could not list, spelled the way the
- * result carries it (see {@link uncheckedEntry}).
+ * result carries it (see {@link uncheckedEntry}), and every path a scanner
+ * would read that is no file. A directory under `node_modules` is a package,
+ * whatever its name ends in.
  *
  * Skips the `.claude-plugin` metadata directory (the manifest is read
  * separately). The walk itself is the one the settings checker uses, so the
@@ -90,9 +93,16 @@ async function collectFiles(
   locationRoot: string,
 ): Promise<{ files: string[]; unchecked: CompatibilityUnchecked[] }> {
   const tree = await walkFollowingLinks(pluginDir, { skipDirectory: (name) => name === '.claude-plugin' });
+  const notFiles = tree.notFiles.filter((path) => {
+    const relativePath = safePath.relative(pluginDir, path);
+    return counterOf(relativePath) !== undefined && !/(?:^|\/)node_modules\//.test(relativePath);
+  });
   return {
     files: tree.files.map((file) => safePath.relative(pluginDir, file)),
-    unchecked: tree.unlistable.map(({ path, reason }) => uncheckedEntry(path, reason, locationRoot)),
+    unchecked: [
+      ...tree.unlistable.map(({ path, reason }) => uncheckedEntry(path, reason, locationRoot)),
+      ...notFiles.map((path) => uncheckedEntry(path, 'not a regular file, so what it holds was not checked', locationRoot)),
+    ],
   };
 }
 
@@ -133,20 +143,23 @@ async function scanFile(
   locationRoot: string,
   dispatcher: ParseDispatcher,
 ): Promise<{ counter: FileCounter; evidence: EvidenceRecord[] } | undefined> {
+  const counter = counterOf(relativePath);
+  switch (counter) {
+    case undefined: return undefined;
+    case 'skillFiles': return { counter, evidence: await scanMarkdownFile(fullPath, locationRoot, dispatcher) };
+    case 'scriptFiles': return { counter, evidence: await scanScriptFile(fullPath, locationRoot) };
+    case 'hookFiles': return { counter, evidence: await scanConfigFile(fullPath, locationRoot, scanHooksConfig) };
+    case 'mcpConfigs': return { counter, evidence: await scanConfigFile(fullPath, locationRoot, scanMcpConfig) };
+  }
+}
+
+/** Which scanner reads a path, by its name; `undefined` for one no scanner reads. */
+function counterOf(relativePath: string): FileCounter | undefined {
   const ext = extname(relativePath).toLowerCase();
-  if (MARKDOWN_EXTENSIONS.has(ext)) {
-    return { counter: 'skillFiles', evidence: await scanMarkdownFile(fullPath, locationRoot, dispatcher) };
-  }
-  if (SCRIPT_EXTENSIONS.has(ext)) {
-    return { counter: 'scriptFiles', evidence: await scanScriptFile(fullPath, locationRoot) };
-  }
-  if (isHooksFile(relativePath)) {
-    return { counter: 'hookFiles', evidence: await scanConfigFile(fullPath, locationRoot, scanHooksConfig) };
-  }
-  if (isMcpConfigFile(relativePath)) {
-    return { counter: 'mcpConfigs', evidence: await scanConfigFile(fullPath, locationRoot, scanMcpConfig) };
-  }
-  return undefined;
+  if (MARKDOWN_EXTENSIONS.has(ext)) return 'skillFiles';
+  if (SCRIPT_EXTENSIONS.has(ext)) return 'scriptFiles';
+  if (isHooksFile(relativePath)) return 'hookFiles';
+  return isMcpConfigFile(relativePath) ? 'mcpConfigs' : undefined;
 }
 
 /**
@@ -263,7 +276,7 @@ export async function analyzeCompatibility(
   dispatcher: ParseDispatcher,
   options?: AnalyzeCompatibilityOptions,
 ): Promise<CompatibilityResult> {
-  const manifest = await readPluginManifest(pluginDir);
+  const manifest = await readPluginManifest(pluginDir, locationRoot);
   const { files, unchecked: unlistable } = await collectFiles(pluginDir, locationRoot);
 
   const allEvidence: EvidenceRecord[] = [];

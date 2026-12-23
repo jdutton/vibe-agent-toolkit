@@ -93,7 +93,7 @@ describe('analyzeCompatibility', () => {
   it('blames the plugin for a plugin.json that is null', async () => {
     const plugin = scratch.create();
     plantFiles(plugin, { '.claude-plugin/plugin.json': 'null' });
-    await expect(analyzeCompatibility(plugin, plugin, parseDispatcher())).rejects.toThrow(new SyntaxError(`${safePath.join(plugin, '.claude-plugin/plugin.json')} holds null, not an object`));
+    await expect(analyzeCompatibility(plugin, plugin, parseDispatcher())).rejects.toThrow(new SyntaxError('.claude-plugin/plugin.json holds null, not an object'));
   });
 
   it.each(['hooks/hooks.json', '.mcp.json'])('calls a %s that is null unchecked, and goes on', async (name) => {

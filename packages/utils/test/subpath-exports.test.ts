@@ -129,6 +129,7 @@ const IO_EXPORTS = [
   'readDecodableBytes',
   'readEnv',
   'readFile',
+  'readFileForText',
   'readFileSync',
   'readOperatorEnv',
   'readRegularFile',

@@ -164,12 +164,23 @@ describe('resolveMarkdownPath', () => {
       it.each([
         ['another name', { 'package.json': '{ "name": "app", "exports": { "./core.md": "./dist/core.md" } }' }],
         ['no exports', { 'package.json': '{ "name": "prompts" }' }],
+        ['exports that are null', { 'package.json': '{ "name": "prompts", "exports": null }' }],
         ['a nearer package.json of another name', { 'src/package.json': '{ "type": "module" }' }],
       ])('looks in node_modules when it has %s', (_what, changed) => {
         const root = suite.create();
         plantFiles(root, { ...own, ...installed, ...changed });
         expect(resolveMarkdownPath('prompts/core.md', safePath.join(root, 'src/index.ts'))).toBe(safePath.join(root, 'node_modules/prompts/core.md'));
       });
+    });
+
+    it.each([['no exports', {}], ['exports', { exports: { './*': './*' } }]])('takes a path as Node does when it doubles a slash, and none that leaves the package, of one with %s', (_what, manifest) => {
+      const root = suite.create();
+      const importer = safePath.join(root, 'index.ts');
+      plantFiles(root, { 'node_modules/prompts/package.json': JSON.stringify(manifest), 'node_modules/prompts/core.md': '# Core', 'node_modules/other/core.md': '# Other' });
+      const core = safePath.join(root, 'node_modules/prompts/core.md');
+      expect(resolveMarkdownPath('prompts//core.md', importer)).toBe(core);
+      expect(resolveMarkdownPath('prompts/docs/../core.md', importer)).toBe(core);
+      expect(resolveMarkdownPath('prompts/../other/core.md', importer)).toBeNull();
     });
 
     it('refuses exports that lead out of the package', () => {

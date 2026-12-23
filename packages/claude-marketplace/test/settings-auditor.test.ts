@@ -13,7 +13,6 @@ import { CANNOT_DENY_READS, ioBesideProject, refuseAsyncFs, refuseSyncFs, remove
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
-  getSettingsFileFields,
   getSettingsPaths,
   probePathAccess,
   resolveSettingsPaths,
@@ -152,40 +151,24 @@ describe('settings auditor answer shapes', () => {
     });
   });
 
-  describe('getSettingsFileFields', () => {
-    it('returns null when the file is not there — NOT an empty field list', async () => {
-      await expect(getSettingsFileFields(missingFile)).resolves.toBeNull();
-    });
+  describe('validateSettingsFile, the fields it lists', () => {
+    const fieldsOf = async (path: string) => (await validateSettingsFile(path)).fields;
 
-    it('returns null when the file is not JSON', async () => {
-      await expect(getSettingsFileFields(notJsonFile)).resolves.toBeNull();
-    });
-
-    /**
-     * `null` stands for "there is nothing here to list" — absent, or not JSON.
-     * A file that IS there and the OS refuses is neither, and reading it as
-     * `null` reports a permission bit as an empty settings file.
-     */
-    it('propagates a file the OS refuses to read rather than reporting it as null', async () => {
-      const restore = refuseAsyncFs('readFile', validUserFile, 'EACCES');
-      try {
-        await expect(getSettingsFileFields(validUserFile)).rejects.toThrow(/EACCES/);
-      } finally {
-        restore();
-      }
+    it('is null when the file is not JSON', async () => {
+      await expect(fieldsOf(notJsonFile)).resolves.toBeNull();
     });
 
     /**
      * The distinguishing fixture: a settings file that parses fine and genuinely
-     * declares no fields. Without it, `[]` for "unreadable" and `[]` for "no
+     * declares no fields. Without it, `[]` for "not JSON" and `[]` for "no
      * fields" are the same bytes and no test can tell them apart.
      */
     it('returns [] when the file parses and genuinely has no fields', async () => {
-      await expect(getSettingsFileFields(emptyObjectFile)).resolves.toEqual([]);
+      await expect(fieldsOf(emptyObjectFile)).resolves.toEqual([]);
     });
 
     it('lists the fields of a real settings file', async () => {
-      const fields = await getSettingsFileFields(validUserFile);
+      const fields = await fieldsOf(validUserFile);
 
       expect(fields).not.toBeNull();
       expect(fields?.map(f => f.key).sort()).toEqual(['model', 'permissions.allow']);

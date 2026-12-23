@@ -5,7 +5,7 @@
 
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 
@@ -367,6 +367,17 @@ try { resolveMarkdownPath('prompts/core.md', ${JSON.stringify(safePath.join(proj
     const { signal, stdout } = spawnSync(NODE_EXECUTABLE, ['--input-type=module', '-e', code], { encoding: 'utf-8', killSignal: 'SIGKILL', timeout: 10_000 });
     expect(signal).toBeNull();
     expect(stdout).toContain('EFTYPE');
+  });
+
+  it.skipIf(process.platform === 'win32').each([['compile', ['out']], ['generate-types', []]])('%s fails naming a document that is a pipe, and takes the one beside it', (command, output) => {
+    writeFileSync(safePath.join(projectDir, 'a.md'), '# A\n');
+    execFileSync(resolveExecutable('mkfifo'), [safePath.join(projectDir, 'b.md')]);
+    const bin = safePath.join(import.meta.dirname, '../../bin/vat-compile-resources');
+    const { signal, status, stdout, stderr } = spawnSync(NODE_EXECUTABLE, [bin, command, '.', ...output], { cwd: projectDir, encoding: 'utf-8', killSignal: 'SIGKILL', timeout: 10_000 });
+    expect(signal).toBeNull();
+    expect(status).not.toBe(0);
+    expect(stdout + stderr).toMatch(/b\.md.*EFTYPE|EFTYPE.*b\.md/);
+    expect(readdirSync(projectDir, { recursive: true }).map(String)).toEqual(expect.arrayContaining([expect.stringMatching(/a\.(md\.)?d\.ts$/)]));
   });
 
   describe('complex markdown structures', () => {
