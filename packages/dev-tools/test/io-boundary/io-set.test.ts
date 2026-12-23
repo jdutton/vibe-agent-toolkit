@@ -35,7 +35,7 @@ describe('ioSetFindings', () => {
   it.each(['dependencies', 'optionalDependencies', 'peerDependencies'])('red: a published %s entry in no column', (field) => {
     const packages = [...CLOSED.packages, { name: '@planted/c', isPrivate: false, manifest: { [field]: { axios: '^1' } } }];
     expect(ioSetFindings({ ...CLOSED, packages })).toEqual([
-      "@planted/c: the dependency 'axios' is in no column of io-set.ts; read what it does and add it to `packages`",
+      "@planted/c: the dependency 'axios' is in no column of io-set.cjs; read what it does and add it to `packages`",
     ]);
   });
 
@@ -49,7 +49,7 @@ describe('ioSetFindings', () => {
   ])('red: loading %s, in no column', (specifier, name, table) => {
     const specifiers = new Map([...CLOSED.specifiers, [specifier, FILE]]);
     expect(ioSetFindings({ ...CLOSED, specifiers })).toEqual([
-      `${FILE}: loads '${specifier}', which is in no column of io-set.ts; read what it does and add '${name}' to \`${table}\``,
+      `${FILE}: loads '${specifier}', which is in no column of io-set.cjs; read what it does and add '${name}' to \`${table}\``,
     ]);
   });
 
@@ -57,13 +57,13 @@ describe('ioSetFindings', () => {
     ['io and pure', { ...PLANTED_SET, packages: { ...PLANTED_SET.packages, pure: ['zod', 'which'] } }, 'which', 'packages'],
     ['io and perMember', { ...PLANTED_SET, builtins: { ...PLANTED_SET.builtins, io: ['fs', 'os'] } }, 'os', 'builtins'],
   ])('red: a name in two columns, %s', (_where, ioSet, name, table) => {
-    expect(ioSetFindings({ ...CLOSED, ioSet })).toEqual([`io-set.ts: '${name}' has more than one row in \`${table}\`; keep the one that is true`]);
+    expect(ioSetFindings({ ...CLOSED, ioSet })).toEqual([`io-set.cjs: '${name}' has more than one row in \`${table}\`; keep the one that is true`]);
   });
 
   it('red: a package row nothing declares or loads', () => {
     const ioSet = { ...PLANTED_SET, packages: { ...PLANTED_SET.packages, pure: ['zod', 'left-pad'] } };
     expect(ioSetFindings({ ...CLOSED, ioSet })).toEqual([
-      "io-set.ts: no published package depends on 'left-pad' and no scanned file loads it; delete its row",
+      "io-set.cjs: no published package depends on 'left-pad' and no scanned file loads it; delete its row",
     ]);
   });
 

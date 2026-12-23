@@ -4,7 +4,7 @@
  * what the source says.
  *
  * 1. Every call a VAT file outside `io/<area>/primitives.ts` makes to `node:fs` or
- *    `node:child_process` has an entry for that member, and every library that calls them is one
+ *    `node:child_process` is a use its row of `IO_FILES` names, and every library that calls them is one
  *    `io-set.cjs` says does I/O: the source scan has no blind spot these commands reach.
  * 2. Each `io.fs.*` and `io.process.*` operation counter agrees with the calls the primitives made.
  *
@@ -44,8 +44,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type IoDump, normalizeSite, readDumps } from '../../../lab/src/facets/io/dump.js';
 import { readWorkDumps } from '../../../lab/src/harness/work-dump.js';
 import { type CallSite, countReadings, directIo } from '../../src/io-boundary/attribution.js';
-import { IO_BOUNDARY_PERMANENT } from '../../src/io-boundary/permanent.js';
-import { IO_BOUNDARY_TEMPORARY } from '../../src/io-boundary/temporary-entries.generated.js';
+import { IO_FILES } from '../../src/io-boundary/io-set.cjs';
 
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..');
 const VAT = safePath.join(REPO_ROOT, 'packages/cli/dist/bin.js');
@@ -242,7 +241,7 @@ describe('the I/O boundary at run time', () => {
 
   it.each(NAMES)('%s: every call outside the primitives is accounted for', (name) => {
     const { sites } = runOf(name);
-    const inputs = { builtLine, temporary: IO_BOUNDARY_TEMPORARY, permanent: IO_BOUNDARY_PERMANENT };
+    const inputs = { builtLine, ioFiles: IO_FILES };
 
     expect(directIo({ ...inputs, sites }).findings).toEqual([]);
     // Not blind: one planted call is a finding. Planted, so it stays red when no real one is left.

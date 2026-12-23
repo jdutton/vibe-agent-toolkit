@@ -12,8 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../../src/common.js';
 import { type CallSite, countReadings, directIo, memberFindings, PART_OF } from '../../src/io-boundary/attribution.js';
-import type { PermanentEntry } from '../../src/io-boundary/entries.js';
-import { classifyModule } from '../../src/io-boundary/io-set.cjs';
+import { classifyModule, type IoFile } from '../../src/io-boundary/io-set.cjs';
 
 const PRIMITIVES = 'packages/utils/dist/io/fs/primitives.js';
 const SPAWNER = 'packages/utils/dist/io/process/primitives.js';
@@ -67,11 +66,16 @@ function row(site: string, method: string, count = 1): CallSite {
   return { site, method, count };
 }
 
-const TEMPORARY = { 'packages/cli/src/listed.ts': ['builtin node:fs#readFileSync', 'process cwd'] };
+const ROW: IoFile = { file: 'packages/cli/src/listed.ts', uses: ['builtin node:fs#readFileSync', 'process cwd'], reason: 'planted' };
 
-/** What {@link directIo} says of `sites` under the planted lists. */
-function direct(sites: readonly CallSite[], permanent: readonly PermanentEntry[] = []): ReturnType<typeof directIo> {
-  return directIo({ sites, builtLine, temporary: TEMPORARY, permanent });
+/** A row that gives the unlisted file `use` and nothing else. */
+function rowFor(use: string): IoFile {
+  return { file: 'packages/cli/src/unlisted.ts', uses: [use], reason: 'planted' };
+}
+
+/** What {@link directIo} says of `sites` when only the listed file, and those `also` lists, may do I/O. */
+function direct(sites: readonly CallSite[], also: readonly IoFile[] = []): ReturnType<typeof directIo> {
+  return directIo({ sites, builtLine, ioFiles: [ROW, ...also] });
 }
 
 /** What {@link countReadings} finds when the process counted `counters` and made `sites`; every other count is 0. */
@@ -81,19 +85,17 @@ function counted(counters: Readonly<Record<string, number>>, sites: readonly Cal
 }
 
 describe('direct I/O at run time', () => {
-  it('names the source, the call and the built line of a file with no entry', () => {
+  it('names the source, the call and the built line of a file with no row', () => {
     expect(direct([row(`${LISTED}:1`, READ_FILE), row(`${UNLISTED}:1`, READ_FILE, 3)]).findings).toEqual([
-      `packages/cli/src/unlisted.ts: called ${READ_FILE} 3 time(s) at ${UNLISTED}:1 and has no entry for it; the scan does not see how, so fix the scan, or do it through @vibe-agent-toolkit/utils/io`,
+      `packages/cli/src/unlisted.ts: called ${READ_FILE} 3 time(s) at ${UNLISTED}:1 and IO_FILES does not give it that; the scan does not see how, so fix the scan, or do it through @vibe-agent-toolkit/utils/io`,
     ]);
   });
 
-  it('an entry excuses only calls to the member it names', () => {
-    const chdir: PermanentEntry = { file: 'packages/cli/src/unlisted.ts', kind: 'process', member: 'chdir', reason: 'planted', debt: 'planted' };
-
+  it('a row excuses only calls to the members it names', () => {
     expect(direct([row(`${LISTED}:1`, SPAWN_SYNC)]).findings).toEqual([expect.stringContaining(`called ${SPAWN_SYNC}`)]);
     expect(direct([row(`${LISTED}:1`, 'fs.rmSync', 3)]).findings).toEqual([expect.stringContaining('called fs.rmSync 3 time(s)')]);
     expect(direct([row(`${LISTED}:1`, 'fs.promises.readFile')]).findings).toEqual([expect.stringContaining('called fs.promises.readFile')]);
-    expect(direct([row(`${UNLISTED}:1`, READ_FILE)], [chdir]).findings).toHaveLength(1);
+    expect(direct([row(`${UNLISTED}:1`, READ_FILE)], [rowFor('process chdir')]).findings).toHaveLength(1);
   });
 
   it.each([
@@ -104,12 +106,11 @@ describe('direct I/O at run time', () => {
     ['node:fs/promises#*', ['fs.promises.lstat', 'fs.promises.rm']],
     ['node:fs#*', [READ_FILE, 'fs.promises.lstat']],
     ['node:child_process#spawn', [SPAWN]],
-  ])('a permanent entry %s excuses what it names', (member, methods) => {
-    const entry: PermanentEntry = { file: 'packages/cli/src/unlisted.ts', kind: 'builtin', member, reason: 'planted', debt: 'planted' };
+  ])('a row naming %s excuses what it names', (member, methods) => {
     const calls = [...methods, 'fs.cpSync', 'child_process.fork'].map((method) => row(`${UNLISTED}:1`, method));
     const others = member === 'node:fs#*' ? ['child_process.fork'] : ['fs.cpSync', 'child_process.fork'];
 
-    expect(direct(calls, [entry]).findings).toEqual(others.map((method) => expect.stringContaining(`called ${method} `)));
+    expect(direct(calls, [rowFor(`builtin ${member}`)]).findings).toEqual(others.map((method) => expect.stringContaining(`called ${method} `)));
   });
 
   it("lists what a node function calls inside itself, and judges the same call made alone", () => {
@@ -134,14 +135,14 @@ describe('direct I/O at run time', () => {
     expect(direct([row(`${LISTED}:1`, READ_FILE), row(`${PRIMITIVES}:1`, LSTAT), library])).toEqual({ findings: [], notCompared: [library] });
   });
 
-  it('a library may do I/O only when io-set.ts says so, or as part of one that does; loading it is no use', () => {
+  it('a library may do I/O only when io-set.cjs says so, or as part of one that does; loading it is no use', () => {
     const vat = row(`${LISTED}:1`, READ_FILE);
     const fine = [row(LOADING_LIBRARY, READ_FILE), row(LOADING_LIBRARY, 'fs.realpathSync'), row('node_modules/which/lib/index.js:3', STAT), row(ISEXE, STAT)];
 
     expect(direct([vat, ...fine])).toEqual({ findings: [], notCompared: fine });
     expect(direct([vat, row(LOADING_LIBRARY, 'fs.rmSync'), row('node_modules/unheard-of/index.js:1', STAT)]).findings).toEqual([
-      `${LOADING_LIBRARY}: the library 'ajv' called fs.rmSync 1 time(s), and io-set.ts does not say it does I/O; move it to \`io\``,
-      "node_modules/unheard-of/index.js:1: the library 'unheard-of' called fs.statSync 1 time(s), and io-set.ts does not say it does I/O; move it to `io`",
+      `${LOADING_LIBRARY}: the library 'ajv' called fs.rmSync 1 time(s), and io-set.cjs does not say it does I/O; move it to \`io\``,
+      "node_modules/unheard-of/index.js:1: the library 'unheard-of' called fs.statSync 1 time(s), and io-set.cjs does not say it does I/O; move it to `io`",
     ]);
   });
 

@@ -33,6 +33,11 @@ function networkNameIn(label) {
   return NETWORK_NAMES.find((name) => name === used);
 }
 
+/** Whether `file` (repo-relative, forward slashes) is one of the io module's own. */
+function isInIoModule(file) {
+  return IN_IO_MODULE.test(file);
+}
+
 /** What to do instead of `label` in `file`. */
 function remedyFor(file, label) {
   if (label === labelOf({ kind: 'load', member: TEST_SUPPORT_LOAD })) {
@@ -41,7 +46,7 @@ function remedyFor(file, label) {
   if (networkNameIn(label) !== undefined) {
     return 'reaches the network directly; make a request with fetch from @vibe-agent-toolkit/utils/net: the one path that is counted and bounded, uses the proxy, and keeps URLs and credentials out of its errors';
   }
-  if (IN_IO_MODULE.test(file)) {
+  if (isInIoModule(file)) {
     return "is direct I/O, and in the io module only the files IO_FILES lists may use it; call it from the area's primitives.ts";
   }
   return 'is direct I/O; do it through @vibe-agent-toolkit/utils/io';
@@ -109,4 +114,4 @@ const rule = {
   },
 };
 
-module.exports = { ioFileFindings, labelOf, networkNameIn, rule };
+module.exports = { ioFileFindings, isInIoModule, labelOf, networkNameIn, rule };

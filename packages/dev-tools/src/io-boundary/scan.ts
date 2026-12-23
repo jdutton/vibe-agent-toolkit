@@ -25,10 +25,8 @@ export interface Scan {
 /** What the scope needs to know of a workspace package. */
 export type ScopePackage = Pick<WorkspacePackage, 'dir' | 'isPrivate' | 'manifest'>;
 
-/** The one place in the io module, per area, that may call Node, and the one that reads the environment. */
-const APPROVED = /^packages\/utils\/src\/io\/(?:[^/]+\/primitives|env)\.ts$/;
-
-const SOURCE_FILE = /^packages\/([^/]+)\/src\/.*\.[cm]?[jt]s$/;
+/** A package's source, or a file of the ESLint rule pack, which `utils` publishes as written. */
+const SOURCE_FILE = /^packages\/(?=[^/]+\/src\/|utils\/eslint\/)([^/]+)\/.*\.[cm]?[jt]s$/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 const BUILD_OUTPUT = /^packages\/[^/]+\/dist\//;
 
@@ -41,7 +39,7 @@ export function publishedBins(packages: readonly ScopePackage[]): string[] {
   });
 }
 
-/** Whether the scan covers `file`: a source or a hand-written bin of a published package. */
+/** Whether the scan covers `file`: a source or a hand-written bin of a published package, or a file of `utils`' ESLint rule pack. */
 export function inScope(file: string, packages: readonly ScopePackage[]): boolean {
   if (publishedBins(packages).includes(file)) return true;
   const dir = SOURCE_FILE.exec(file)?.[1];
@@ -53,7 +51,7 @@ export function inScope(file: string, packages: readonly ScopePackage[]): boolea
 export function jsxRefusal(files: readonly string[], packages: readonly ScopePackage[]): string | undefined {
   const unread = files.filter((file) => /\.[jt]sx$/.test(file) && inScope(file.slice(0, -1), packages));
   if (unread.length === 0) return undefined;
-  return `io-boundary: the scan does not read JSX, so these would ship unchecked: ${unread.join(', ')}; teach scan.ts and typescript-ast.ts to read them`;
+  return `io-boundary: the scan does not read JSX, so these would ship unchecked: ${unread.join(', ')}; teach scan.ts and typescript-ast.cjs to read them`;
 }
 
 /**
@@ -76,8 +74,7 @@ function byIdentity(left: Use, right: Use): number {
 
 /**
  * Scan `sources`, which the caller has already limited to the scope ({@link readScanSources} for
- * the real tree). The io module's primitives and `env.ts` are where the I/O set may be used, so
- * they make no uses; what they load is still listed.
+ * the real tree).
  *
  * @param sources - Repo-relative path to text
  */
@@ -86,7 +83,7 @@ export function scanSources(sources: ReadonlyMap<string, string>): Scan {
   const uses = [...sources].flatMap(([file, body]) => {
     const found = scanFile(file, sourceOf(body, file));
     for (const specifier of found.specifiers) if (!specifiers.has(specifier)) specifiers.set(specifier, file);
-    return APPROVED.test(file) ? [] : found.uses;
+    return found.uses;
   });
   return { uses: uses.toSorted(byIdentity), specifiers };
 }

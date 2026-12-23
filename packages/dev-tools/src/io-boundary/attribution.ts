@@ -3,8 +3,8 @@
  * `io.*` counters. Pure, over the call sites of merged dumps: `test/system/io-lab-attribution.system.test.ts`
  * runs the commands.
  *
- * - {@link directIo}: a call from a VAT file outside the primitives needs an entry for the member it
- *   calls. Without one the scan has a blind spot. A library's call needs `io-set.cjs` to say that
+ * - {@link directIo}: a call from a VAT file outside the primitives needs a row of `IO_FILES` that names
+ *   the member it calls. Without one the scan has a blind spot. A library's call needs `io-set.cjs` to say that
  *   library does I/O.
  * - {@link countReadings}: per operation, the calls the primitives made equal what they counted, or
  *   are at most that where a FileHandle hides some.
@@ -18,7 +18,7 @@
  * - a read by VAT itself, with one of {@link LOADER_METHODS}, on a line that also loads a module and
  *   does not spell the method;
  * - a direct `fs.openSync` on the same line as a listed `fs.readFileSync`: it reads as that call's own;
- * - which member an entry for a whole module (`node:fs#*`) meant: it excuses them all.
+ * - which member a row's whole module (`node:fs#*`) meant: it excuses them all.
  */
 
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
@@ -26,8 +26,7 @@ import ts from 'typescript';
 
 import { nodesOf, packageNameOf, sourceOf as parsed } from '../typescript-ast.cjs';
 
-import type { PermanentEntry, TemporaryEntries } from './entries.js';
-import { classifyModule } from './io-set.cjs';
+import { classifyModule, type IoFile } from './io-set.cjs';
 import { labelOf } from './only-in-io-files.cjs';
 
 /** Calls to one node function from one place in the built code. */
@@ -46,8 +45,8 @@ type BuiltLine = (file: string, line: number) => string;
 interface DirectIoInputs {
   readonly sites: readonly CallSite[];
   readonly builtLine: BuiltLine;
-  readonly temporary: TemporaryEntries;
-  readonly permanent: readonly PermanentEntry[];
+  /** `IO_FILES`. */
+  readonly ioFiles: readonly IoFile[];
 }
 
 /** The verdict on every call made outside the primitives. */
@@ -188,7 +187,7 @@ function isInner(method: string, text: string, beside: ReadonlySet<string> | und
   return [...(beside ?? [])].some((outer) => INNER[outer]?.includes(method) === true);
 }
 
-/** The entry labels that account for a call to `method`: the member, the whole module, or `fs.promises`. */
+/** The names in a row that account for a call to `method`: the member, the whole module, or `fs.promises`. */
 function labelsFor(method: string): string[] {
   const [module, member = '', inner = ''] = method.split('.');
   if (module === 'child_process') return [`node:child_process#${member}`, 'node:child_process#*'];
@@ -196,10 +195,10 @@ function labelsFor(method: string): string[] {
   return [`node:fs#${member}`, 'node:fs#*', ...own];
 }
 
-/** Whether one of `source`'s entries, of either list, accounts for a call to `method`. */
-function hasEntry(source: string, method: string, { temporary, permanent }: DirectIoInputs): boolean {
-  const listed = new Set([...(temporary[source] ?? []), ...permanent.filter((entry) => entry.file === source).map(labelOf)]);
-  return labelsFor(method).some((member) => listed.has(labelOf({ kind: 'builtin', member })));
+/** Whether `source`'s row accounts for a call to `method`. */
+function isListed(source: string, method: string, { ioFiles }: DirectIoInputs): boolean {
+  const listed = ioFiles.find(({ file }) => file === source)?.uses ?? [];
+  return labelsFor(method).some((member) => listed.includes(labelOf({ kind: 'builtin', member })));
 }
 
 /** What a library's call gets wrong, or undefined when `io-set.cjs` says the library does I/O. */
@@ -207,7 +206,7 @@ function libraryFinding({ site, method, count }: CallSite): string | undefined {
   const name = packageNameOf(site.slice(LIBRARY.length));
   const { rule } = classifyModule(PART_OF.get(name) ?? name);
   if (rule !== undefined && rule !== 'pure') return undefined;
-  return `${site}: the library '${name}' called ${method} ${String(count)} time(s), and io-set.ts does not say it does I/O; move it to \`io\``;
+  return `${site}: the library '${name}' called ${method} ${String(count)} time(s), and io-set.cjs does not say it does I/O; move it to \`io\``;
 }
 
 function total(sites: readonly CallSite[]): number {
@@ -228,8 +227,8 @@ export function directIo(inputs: DirectIoInputs): DirectIo {
     const refused = site.startsWith(LIBRARY) && !loading ? libraryFinding(call) : undefined;
     if (refused !== undefined) findings.push(refused);
     else if (loading || site.startsWith(LIBRARY) || isInner(method, text, bySite.get(site))) notCompared.push(call);
-    else if (!hasEntry(sourceOf(file), method, inputs)) {
-      findings.push(`${sourceOf(file)}: called ${method} ${String(count)} time(s) at ${site} and has no entry for it; the scan does not see how, so fix the scan, or do it through @vibe-agent-toolkit/utils/io`);
+    else if (!isListed(sourceOf(file), method, inputs)) {
+      findings.push(`${sourceOf(file)}: called ${method} ${String(count)} time(s) at ${site} and IO_FILES does not give it that; the scan does not see how, so fix the scan, or do it through @vibe-agent-toolkit/utils/io`);
     }
   }
   if (notCompared.length === inputs.sites.length) findings.push('attribution: no call from VAT was seen, so nothing was checked; pass the call sites of a command that ran');

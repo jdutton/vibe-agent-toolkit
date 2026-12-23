@@ -1,5 +1,5 @@
 /**
- * The members the loader of the vendored TypeScript omits are the `typescript` row of `io-set.ts`,
+ * The members the loader of the vendored TypeScript omits are the `typescript` row of `io-set.cjs`,
  * both ways. The compiler is the check (`bun run typecheck`), since one side is a type: a name added
  * to the row alone, or omitted alone, fails there.
  */

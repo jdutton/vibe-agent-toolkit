@@ -24,7 +24,7 @@ function rowsOf(columns: ModuleColumns): string[] {
 /** One message per name that has more than one row. */
 function repeated(table: string, rows: readonly string[]): string[] {
   const twice = new Set(rows.filter((name, index) => rows.indexOf(name) !== index));
-  return [...twice].map((name) => `io-set.ts: '${name}' has more than one row in \`${table}\`; keep the one that is true`);
+  return [...twice].map((name) => `io-set.cjs: '${name}' has more than one row in \`${table}\`; keep the one that is true`);
 }
 
 /** Each runtime dependency of the published packages, with the packages that declare it. */
@@ -60,18 +60,18 @@ export function ioSetFindings({ ioSet, packages, specifiers }: IoSetInputs): str
   for (const [name, by] of declared) {
     used.add(name);
     if (!workspace.has(name) && !packageRows.includes(name)) {
-      findings.push(`${by.join(', ')}: the dependency '${name}' is in no column of io-set.ts; read what it does and add it to \`packages\``);
+      findings.push(`${by.join(', ')}: the dependency '${name}' is in no column of io-set.cjs; read what it does and add it to \`packages\``);
     }
   }
   for (const [specifier, file] of specifiers) {
     const { table, name } = classifyModule(specifier);
     if (table === 'packages') used.add(name);
     if (!workspace.has(name) && !(table === 'builtins' ? builtinRows : packageRows).includes(name)) {
-      findings.push(`${file}: loads '${specifier}', which is in no column of io-set.ts; read what it does and add '${name}' to \`${table}\``);
+      findings.push(`${file}: loads '${specifier}', which is in no column of io-set.cjs; read what it does and add '${name}' to \`${table}\``);
     }
   }
   for (const name of packageRows.filter((row) => !used.has(row))) {
-    findings.push(`io-set.ts: no published package depends on '${name}' and no scanned file loads it; delete its row`);
+    findings.push(`io-set.cjs: no published package depends on '${name}' and no scanned file loads it; delete its row`);
   }
   return findings;
 }

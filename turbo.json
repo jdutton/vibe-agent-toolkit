@@ -339,8 +339,8 @@
     // and dependsOn, and its inputs as a superset: the parity check enforces it. The two
     // check-port proofs run this checkout's built `vat` (`check-port-differential.ts`), so the
     // cli build is ordered before it, as the lab's tasks order it.
-    // `io-boundary.integration.test.ts` reads every shipping source, the hand-written bins, every
-    // manifest and `debt.md`; `config-paths.integration.test.ts` loads the root ESLint config, with
+    // `io-boundary.integration.test.ts` reads every shipping source, utils' ESLint rules, the
+    // hand-written bins, every manifest and `debt.md`, and lints each source with the root config; `config-paths.integration.test.ts` loads the root ESLint config, with
     // the support file, manifests and ignore file that one reads, and asks whether each path it names
     // exists. Deleting or renaming a named file changes this hash because every such path is under a
     // package's `src/`, `test/` or manifest here, or in `utils`, whose build is upstream. The root
@@ -360,6 +360,7 @@
         "!$TURBO_ROOT$/packages/*/src/vendor/**",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/turbo.json",
+        "$TURBO_ROOT$/packages/utils/eslint/**",
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/vitest.*setup.*"
       ],

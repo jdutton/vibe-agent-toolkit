@@ -11,6 +11,7 @@ interface IoFileFinding {
   readonly message: string;
 }
 
+export declare function isInIoModule(file: string): boolean;
 export declare function labelOf(use: Pick<Use, 'kind' | 'member'>): string;
 export declare function networkNameIn(label: string): string | undefined;
 export declare function ioFileFindings(file: string, uses: readonly Use[], ioFiles: readonly IoFile[]): IoFileFinding[];

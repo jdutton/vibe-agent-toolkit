@@ -5,10 +5,16 @@
 
 import { createRequire } from 'node:module';
 
+import * as parser from '@typescript-eslint/parser';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
+import { Linter } from 'eslint';
 import { describe, expect, it, vi } from 'vitest';
 
+import { PROJECT_ROOT } from '../../src/common.js';
 import { NETWORK, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
 import type * as LexicalScope from '../../src/io-boundary/lexical-scope.cjs';
+import { rule } from '../../src/io-boundary/only-in-io-files.cjs';
 import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
 
 // The class the scanner itself holds: an import would load the test runner's own copy of the module.
@@ -16,9 +22,25 @@ const { Scope } = createRequire(import.meta.url)('../../src/io-boundary/lexical-
 
 const FILE = 'packages/planted/src/a.ts';
 
-/** `body`'s uses as `<kind> <member>`, in the scan's order. */
+const linter = new Linter({ cwd: PROJECT_ROOT });
+
+/** What the lint rule says `file` uses when no file may use anything: the use each message quotes first. */
+function lintedUses(body: string, file: string): string[] {
+  const messages = linter.verify(body, {
+    files: ['**/*.{ts,cts,mts,js,cjs,mjs}'],
+    languageOptions: { parser },
+    linterOptions: { reportUnusedDisableDirectives: 'off' },
+    plugins: { io: { rules: { 'only-in-io-files': rule } } },
+    rules: { 'io/only-in-io-files': ['error', { files: [] }] },
+  }, { filename: safePath.join(PROJECT_ROOT, file) });
+  return messages.map(({ fatal, message }) => (fatal === true ? message : /^`([^`]+)`/.exec(message)?.[1] ?? message));
+}
+
+/** `body`'s uses as `<kind> <member>`, in the scan's order. The lint rule must find the same ones. */
 function usesIn(body: string, file = FILE): string[] {
-  return scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
+  const uses = scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
+  expect(lintedUses(body, file).toSorted(compareCodeUnits)).toEqual(uses.toSorted(compareCodeUnits));
+  return uses;
 }
 
 const SYS = 'package typescript#sys';
@@ -321,11 +343,6 @@ describe('scanSources: the network', () => {
     expect(usesIn(`import { taken } from '${name}';`)).toEqual([`package ${name}`]);
   });
 
-  it('is let through in the network primitives alone, not beside them', () => {
-    const body = "import https from 'node:https';";
-    expect(usesIn(body, 'packages/utils/src/io/net/primitives.ts')).toEqual([]);
-    expect(usesIn(body, 'packages/utils/src/io/net/policy.ts')).toEqual(['builtin node:https#*']);
-  });
 });
 
 describe('scanSources: a local name is not the global', () => {
@@ -378,17 +395,10 @@ describe('scanSources: what it reports', () => {
     ]);
   });
 
-  it('inside the io module only the primitives and env.ts may use the I/O set', () => {
-    const body = "import fs from 'node:fs';";
-    expect(usesIn(body, 'packages/utils/src/io/fs/text-file.ts')).toEqual(['builtin node:fs#*']);
-    expect(usesIn(body, 'packages/utils/src/io/fs/tree-change/primitives.ts')).toEqual(['builtin node:fs#*']);
-    expect(usesIn(body, 'packages/utils/src/primitives.ts')).toEqual(['builtin node:fs#*']);
-    expect(usesIn(body, 'packages/utils/src/io/fs/primitives.ts')).toEqual([]);
-    expect(usesIn(body, 'packages/utils/src/io/env.ts')).toEqual([]);
-  });
-
-  it('still lists what the primitives load, so the I/O set is closed over them', () => {
-    const { specifiers } = scanSources(new Map([['packages/utils/src/io/process/primitives.ts', "import which from 'which';"]]));
+  it('reports the files that may use the I/O set like any other: IO_FILES is what lets them', () => {
+    const file = 'packages/utils/src/io/process/primitives.ts';
+    const { uses, specifiers } = scanSources(new Map([[file, "import which from 'which';"]]));
+    expect(uses).toEqual([{ file, kind: 'package', member: 'which', line: 1 }]);
     expect([...specifiers.keys()]).toEqual(['which']);
   });
 });
@@ -424,7 +434,7 @@ describe('the scan scope', () => {
   it('refuses a JSX source of a published package, which it cannot read, instead of skipping it', () => {
     expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/test/a.tsx'], packages)).toBeUndefined();
     expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/src/a.tsx', 'packages/planted/src/deep/b.jsx'], packages)).toBe(
-      'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.ts to read them',
+      'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.cjs to read them',
     );
   });
 
@@ -447,7 +457,11 @@ describe('the scan scope', () => {
     ['packages/utils/src/testing/plant-files.ts', false],
     ['packages/utils/src/test-helpers.ts', false],
     ['packages/planted/src/testing.ts', true],
-    ['packages/utils/eslint/rules/a.cjs', false],
+    ['packages/utils/eslint/rules/a.cjs', true],
+    ['packages/utils/eslint/index.cjs', true],
+    ['packages/utils/eslint/index.d.cts', false],
+    ['packages/utils/test/eslint/a.ts', false],
+    ['packages/planted/eslint/a.cjs', false],
   ])('%s: %s', (file, expected) => {
     expect(inScope(file, packages)).toBe(expected);
   });
