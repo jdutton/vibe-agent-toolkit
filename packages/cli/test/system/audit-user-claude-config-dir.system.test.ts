@@ -81,7 +81,9 @@ describe('vat audit --user honors CLAUDE_CONFIG_DIR', () => {
     mkdirSyncReal(safePath.join(overrideDir, 'plugins'));
     chmodSync(locked, 0o000);
     try {
-      expect(auditUser(overrideDir).stdout).toContain('SCAN_PATH_UNREADABLE');
+      const refused = auditUser(overrideDir);
+      expect(refused.stdout).toContain('SCAN_PATH_UNREADABLE');
+      expect(refused.stderr).toContain('Audit passed with warnings: 0 skill(s), and 1 path(s) it could not read');
       // A pattern is relative to each directory scanned, for the finding as for the walk.
       expect(auditUser(overrideDir, ['--exclude', 'skills/locked']).stdout).toContain('SCAN_PATH_UNREADABLE');
       const excluded = auditUser(overrideDir, ['--exclude', 'locked']);

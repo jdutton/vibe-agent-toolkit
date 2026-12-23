@@ -227,6 +227,7 @@ async function validateOneSkill(
       validation: severity,
       resourcesValidation: projectResourcesValidation(marketplacePath),
       side: 'source',
+      unreadable: 'refuse',
     });
     return skillResult.issues;
   } catch (error) {

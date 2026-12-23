@@ -53,7 +53,7 @@ describe('following walkers on a tree with a link back into itself', () => {
     const skillDir = plantLoopedSkill(tree());
     if (skillDir === '') skip('host cannot create symlinks');
 
-    await expect(detectBundledResourceWithoutLinks(() => Promise.resolve(''), skillDir, [], skillDir, 'source')).rejects.toThrow(DirectoryWalkRevisitedError);
+    await expect(detectBundledResourceWithoutLinks(() => Promise.resolve(''), skillDir, [], skillDir, { side: 'source', unreadable: 'refuse' })).rejects.toThrow(DirectoryWalkRevisitedError);
   });
 
   it('checkUnreferencedFiles refuses the loop in a packaged output tree', async ({ skip }) => {
@@ -65,22 +65,33 @@ describe('following walkers on a tree with a link back into itself', () => {
 
   // The validator walks whatever tree its caller hands it — an author's skill, or a ZIP extracted
   // into $TMPDIR — so a directory it cannot resolve is a fault on the side the CALLER names.
-  it.each(['source', 'environment'] as const)('detectBundledResourceWithoutLinks raises a refused realpath on the side its caller names (%s)', async (side) => {
+  const withRefusedScripts = async (work: (skillDir: string, scripts: string) => Promise<void>): Promise<void> => {
     const { skillDir, scripts } = plantSkill(tree(), 'refused');
     const session = installFaultFs({ within: tree().root, faults: [{ family: 'meta', op: 'realpath', path: (p) => p === scripts, errno: 'EACCES' }] });
     try {
-      await expect(detectBundledResourceWithoutLinks(() => Promise.resolve(''), skillDir, [], skillDir, side))
-        .rejects.toThrow(expect.objectContaining({ code: 'FS_FAULT', side, faultClass: 'refused', path: scripts }));
+      await work(skillDir, scripts);
     } finally {
       session.restore();
     }
-  });
+  };
+
+  it.each(['source', 'environment'] as const)('detectBundledResourceWithoutLinks raises a refused realpath on the side its caller names (%s)', (side) =>
+    withRefusedScripts(async (skillDir, scripts) => {
+      await expect(detectBundledResourceWithoutLinks(() => Promise.resolve(''), skillDir, [], skillDir, { side, unreadable: 'refuse' }))
+        .rejects.toThrow(expect.objectContaining({ code: 'FS_FAULT', side, faultClass: 'refused', path: scripts }));
+    }));
+
+  it('detectBundledResourceWithoutLinks reports a refused realpath where its caller goes on', () =>
+    withRefusedScripts(async (skillDir) => {
+      expect(await detectBundledResourceWithoutLinks(() => Promise.resolve(''), skillDir, [], skillDir, { side: 'source', unreadable: 'report' }))
+        .toEqual([expect.objectContaining({ code: 'SCAN_PATH_UNREADABLE', location: 'scripts' })]);
+    }));
 
   it('control: the same subtree without the loop walks cleanly in all three', async () => {
     const { skillDir } = plantSkill(tree(), 'plain');
 
     expect(await hashDirectory(skillDir)).toMatch(/^[0-9a-f]{64}$/);
-    expect(await detectBundledResourceWithoutLinks(() => Promise.resolve('scripts/a.sh'), skillDir, [], skillDir, 'source')).toEqual([]);
+    expect(await detectBundledResourceWithoutLinks(() => Promise.resolve('scripts/a.sh'), skillDir, [], skillDir, { side: 'source', unreadable: 'refuse' })).toEqual([]);
     expect(Array.isArray(await withPackagedOutput(skillDir, (output) => checkUnreferencedFiles(output, []), { dispatcher: undefined }))).toBe(true);
   });
 });

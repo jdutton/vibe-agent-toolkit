@@ -16,12 +16,11 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, everywhere, forEachInOrder, type FsFaultFacts, type FsSide, isFsFaultError, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, type FsFaultFacts, type FsSide, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord } from '../evidence/index.js';
-import { isMachineFault } from '../packaging-errors.js';
 import { parseRefusalIssue } from '../parse-refusal-issues.js';
 import { frontmatterVerdictOf } from '../parsers/frontmatter-parser.js';
 import { linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
@@ -34,8 +33,8 @@ import { validateFrontmatterRules, validateFrontmatterSchema } from './frontmatt
 import { detectNonImperativeBody } from './imperative-body-detection.js';
 import { detectKebabCaseViolation } from './kebab-case-detection.js';
 import { collectUnqualifiedMcpToolIssues } from './mcp-tool-qualification.js';
-import { materializeIssue } from './rule-engine/index.js';
 import type { LinkedFileValidationResult, ValidateOptions, ValidationResult } from './types.js';
+import { unreadablePathIssue } from './unreadable-path-issue.js';
 import { isNeverPackagedBasename } from './validation-rules.js';
 
 /**
@@ -198,7 +197,7 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
 
   // Bundled-resource link detection — fires after link traversal so the
   // linkedFiles set reflects everything reachable from SKILL.md.
-  const bundled = await bundledResourceIssues(document.text, skillDir, linkedFiles, { locationRoot, side: options.side, skillPath });
+  const bundled = await bundledResourceIssues(document.text, skillDir, linkedFiles, { locationRoot, side: options.side, unreadable: options.unreadable, skillPath });
   if ('refused' in bundled) return buildResult(skillPath, [bundled.refused], policy);
   appendAll(issues, bundled.issues);
 
@@ -240,17 +239,17 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
  * @param readBody - The SKILL.md's text, read lazily
  * @param skillDir - The skill directory
  * @param linkedFiles - What the link walk reached
- * @param where - Where findings are located, the caller's side, and the SKILL.md
+ * @param where - Where findings are located, the caller's side and its ruling on what it cannot see, and the SKILL.md
  * @returns The findings, or the refusal that replaces every finding
  */
 async function bundledResourceIssues(
   readBody: () => Promise<string>,
   skillDir: string,
   linkedFiles: readonly LinkedFileWalkRecord[],
-  where: { readonly locationRoot: string; readonly side: ValidateOptions['side']; readonly skillPath: string },
+  where: { readonly locationRoot: string; readonly side: ValidateOptions['side']; readonly unreadable: ValidateOptions['unreadable']; readonly skillPath: string },
 ): Promise<{ readonly issues: ValidationIssue[] } | { readonly refused: ValidationIssue }> {
   try {
-    return { issues: await detectBundledResourceWithoutLinks(readBody, skillDir, linkedFiles.map((lf) => lf.path), where.locationRoot, where.side) };
+    return { issues: await detectBundledResourceWithoutLinks(readBody, skillDir, linkedFiles.map((lf) => lf.path), where.locationRoot, where) };
   } catch (error) {
     const refused = parseRefusalIssue(error, where.skillPath, where.locationRoot);
     if (refused === undefined) throw error;
@@ -535,12 +534,8 @@ function listMarkdownFiles(
   issues: ValidationIssue[],
 ): Promise<string[]> {
   const degrade = (error: unknown): void => {
-    const fault = classifyFsFault(error, { side, origin: 'content', action: 'look for unreferenced files', path: skillDir });
-    if (!isFsFaultError(fault) || isMachineFault(fault)) throw fault;
-    const location = issueLocation(fault.path ?? skillDir, locationRoot) || '.';
-    issues.push(materializeIssue('SCAN_PATH_UNREADABLE', {
-      location,
-      detail: `${location}: listing refused with ${fault.errno}; an unreferenced file beneath it is not reported`,
+    issues.push(unreadablePathIssue(error, {
+      side, action: 'look for unreferenced files', path: skillDir, lacks: 'an unreferenced file beneath it is not reported', locationRoot,
     }));
   };
   return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, throughLink: false, unreadable: { degrade } });

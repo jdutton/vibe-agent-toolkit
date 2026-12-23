@@ -718,7 +718,7 @@ async function validateSingleSkill(
 
   // Fallback: basic validation. Severity is applied by `applySeverityFilter`.
   // The audited skill is the verb's input.
-  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
+  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', unreadable: 'report', run: options.registries };
   if (options.warnUnreferencedFiles) {
     validateOptions.checkUnreferencedFiles = true;
   }
@@ -825,6 +825,10 @@ Description:
   for URL forms.
   Default: current directory
   Use --user to audit user-level installation automatically
+
+  Name a plugin or a marketplace to check what it declares: from a directory
+  above it, or with --user, a component file its manifest names that is not
+  there, or a plugin source that is not, goes unreported.
 
   --user scope:
   - By default, scans $CLAUDE_CONFIG_DIR if set, otherwise ~/.claude.
@@ -2583,9 +2587,15 @@ function logSettingsTotals(
   }
 }
 
+/** What the summary line adds for paths the audit could not read, which no file count has. */
+function unreadNote({ pathsUnreadable }: FileStatusCounts): string {
+  return pathsUnreadable > 0 ? `, and ${pathsUnreadable} path(s) it could not read` : '';
+}
+
 /**
  * The human channel for the directory lane, read off the WRITTEN report — the
- * file counts, and the findings of the files that carry an actionable one. The
+ * file counts, and the findings of the files that carry an actionable one. Which
+ * line it is, the findings decide: an unreadable path is in no file count. The
  * exit code is not decided here: the caller ends on `exitCodeForReport`.
  */
 function handleAuditResults(
@@ -2602,11 +2612,11 @@ function handleAuditResults(
 
   if (logRunIntegrity(written, logger)) {
     // Rendered above; there is no file verdict to print over zero files.
-  } else if (errorCount > 0) {
-    logger.error(`Audit found ${errorCount} file(s) with errors`);
+  } else if (results.some(hasErrors)) {
+    logger.error(`Audit found ${errorCount} file(s) with errors${unreadNote(data.counts)}`);
     logFindingsForStatus(results, hasErrors, root, logger.error.bind(logger), verbose);
-  } else if (warningCount > 0) {
-    logger.info(`Audit passed with warnings: ${warningCount} file(s)`);
+  } else if (results.some(hasOnlyWarnings)) {
+    logger.info(`Audit passed with warnings: ${warningCount} file(s)${unreadNote(data.counts)}`);
     logFindingsForStatus(results, hasOnlyWarnings, root, logger.info.bind(logger), verbose);
   } else {
     // `ok` over info findings still means "nothing actionable", NOT "nothing
@@ -2841,7 +2851,7 @@ async function handleFileEntry(
 
     // Wild mode: basic validation. Severity is applied by `applySeverityFilter`.
     // The audited skill is the verb's input.
-    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
+    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', unreadable: 'report', run: options.registries };
     if (options.warnUnreferencedFiles) {
       validateOptions.checkUnreferencedFiles = true;
     }
@@ -3286,10 +3296,10 @@ function logHierarchicalSummary(
 
   if (logRunIntegrity(written, logger)) {
     // Rendered above; there is no skill verdict to print over zero skills.
-  } else if (filesWithErrors > 0) {
-    logger.error(`Audit found ${filesWithErrors} skill(s) with errors (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
-  } else if (filesWithWarnings > 0) {
-    logger.info(`Audit passed with warnings: ${filesWithWarnings} skill(s) (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
+  } else if (results.some(hasErrors)) {
+    logger.error(`Audit found ${filesWithErrors} skill(s) with errors${unreadNote(data.counts)} (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
+  } else if (results.some(hasOnlyWarnings)) {
+    logger.info(`Audit passed with warnings: ${filesWithWarnings} skill(s)${unreadNote(data.counts)} (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
   } else if (skillsWithIssues > 0) {
     // Nothing actionable is NOT "nothing to see". Saying only "N passed" over
     // a pile of info findings is how they stayed invisible.
