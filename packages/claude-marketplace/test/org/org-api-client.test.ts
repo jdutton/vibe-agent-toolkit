@@ -534,6 +534,14 @@ describe('the key', () => {
     expect([calls, seam.slept]).toEqual([[], []]);
   });
 
+  it.each([
+    ['a number JSON would round', '{"detail":12345678901234567890}', 'API error 400: {"detail":12345678901234567890}'],
+    ['nesting too deep to write anew', '['.repeat(200_000) + ']'.repeat(200_000), '(truncated, 400000 characters)'],
+  ])('is looked for in an answer with no escape as it was sent: %s', async (_what, body, said) => {
+    const { client } = clientWith([{ statusCode: 400, body }]);
+    expect((await failureOf(client.uploadSkill(NOTHING))).message).toContain(said);
+  });
+
   it.each([API_KEY, ESCAPED_KEY])('sent back in a success as %s is not in the result', async (echo) => {
     const { client } = clientWith([{ statusCode: 200, body: `{"id":"x","echo":"${echo}"}` }]);
     expect(await client.getSkills(SKILLS_PATH)).toEqual({ id: 'x', echo: '(the API key)' });

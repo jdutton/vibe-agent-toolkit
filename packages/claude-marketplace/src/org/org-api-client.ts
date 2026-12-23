@@ -372,8 +372,9 @@ interface PriorAttempts {
  * `deleteSkillVersion('skill', 'typo')` under rate limiting resolved, and
  * `delete --all` recorded the version as deleted. Only a replay owed to a LOST
  * RESPONSE ({@link attemptMayHaveDeleted} — a transport loss, or a gateway 502/504
- * standing in for one) can be reading its own effect; a 404 after nothing but
- * did-not-act failures (429, 503) is a genuine 404 and stays an error.
+ * standing in for one) can be reading its own effect. After nothing but a 429,
+ * which did not act, or a 503, which may have but is no evidence of a delete, a
+ * 404 is a genuine 404 and stays an error.
  *
  * ⚠️ DELETE only, not every idempotent method. A replayed GET changed nothing,
  * so its 404 is a genuine 404. The rule is about the method's EFFECT having
@@ -531,10 +532,14 @@ function usableKey(key: string, variable: string): string {
   throw new VatError(ORG_API_REQUEST_REFUSED_CODE, `${variable} looks malformed: it holds a character no API key has, such as a line break or a quote. Nothing was sent.`);
 }
 
-/** `text` without `key`, which a server or a proxy can send back, and an answer is quoted in errors and printed. JSON is written anew first: it can spell a character as an escape. */
+/**
+ * `text` without `key`, which a server or a proxy can send back, and an answer is quoted in errors and
+ * printed. JSON that holds a backslash is written anew first: it can spell a character of the key as an
+ * escape. Any other text is searched as it was sent.
+ */
 function withoutKey(text: string, key: string | undefined): string {
   if (key === undefined) return text;
-  const json = parseJsonOrUndefined(text);
+  const json = text.includes('\\') ? parseJsonOrUndefined(text) : undefined;
   return (json === undefined ? text : JSON.stringify(json.parsed)).replaceAll(key, '(the API key)');
 }
 
