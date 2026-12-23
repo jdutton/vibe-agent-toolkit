@@ -16,7 +16,7 @@
 import type { Stats } from 'node:fs';
 
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, decodeTextContent, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
 import { findProjectRoot, outside, readTextContentSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
@@ -168,6 +168,32 @@ export function requireInputPath(resolved: string, within: string, absent: Absen
 export function readInputFile(resolved: string, absent: AbsentInput): string {
   try {
     return readTextContentSync(resolved).text;
+  } catch (error) {
+    throw classifyInputFault(resolved, error, absent);
+  }
+}
+
+/**
+ * {@link readInputFile} for a file the operator NAMED on the command line. It may be a pipe (a shell's
+ * `<(...)`), read to its end; a file VAT finds by itself never may.
+ */
+export function readOperatorFile(resolved: string, absent: AbsentInput): string {
+  try {
+    return decodeTextContent(outside.readFileSync('operatorPath', resolved)).text;
+  } catch (error) {
+    throw classifyInputFault(resolved, error, absent);
+  }
+}
+
+/**
+ * Refuse a file the operator named that is absent or not readable, leaving its content unread: a pipe
+ * gives it once, to the later read that uses it. That read is what refuses a directory.
+ *
+ * @throws as {@link readOperatorFile}
+ */
+export function refuseUnreadableOperatorFile(resolved: string, absent: AbsentInput): void {
+  try {
+    outside.accessSync('operatorPath', resolved, ['read']);
   } catch (error) {
     throw classifyInputFault(resolved, error, absent);
   }

@@ -108,7 +108,7 @@ import {
   issuesToRenderAtVerbosity,
 } from '../utils/issue-rendering.js';
 import { createLogger } from '../utils/logger.js';
-import { classifyInputFault, readInputFile, unlistableDirectoryRefusal } from '../utils/project-root-policy.js';
+import { classifyInputFault, refuseUnreadableOperatorFile, unlistableDirectoryRefusal } from '../utils/project-root-policy.js';
 import { relativizePath } from '../utils/relativize-paths.js';
 import { type RunContext, runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
 import { RUN_INTEGRITY_CODE } from '../utils/run-integrity.js';
@@ -1290,7 +1290,7 @@ function refuseUnusableSettingsFlag(options: AuditCommandOptions): void {
     throw new CommandRefusalError('USAGE_INVALID', '--settings is not supported with --user. Audit the plugin directory with --compat --settings instead, or drop --settings.');
   }
   if (typeof options.settings !== 'string') return;
-  readInputFile(safePath.resolve(options.settings), { origin: 'argument', message: `Path does not exist: ${safePath.resolve(options.settings)}` });
+  refuseUnreadableOperatorFile(safePath.resolve(options.settings), { origin: 'argument', message: `Path does not exist: ${safePath.resolve(options.settings)}` });
 }
 
 /**

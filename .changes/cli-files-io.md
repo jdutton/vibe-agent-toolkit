@@ -2,9 +2,8 @@
 
 - **A named pipe is refused** (`INPUT_UNREADABLE`) **where VAT hung on it, or published an empty file**: a
   project's `package.json`, a plugin's `hooks/hooks.json`, `.mcp.json` or `.claude-plugin/plugin.json`, the
-  README, changelog or license of `vat claude marketplace publish`, the `package.json` of a directory given
-  to `vat claude plugin install`, a `vat corpus scan` seed and a `vat audit --settings` file. Shell process
-  substitution (`<(...)`) is one: write the text to a file.
+  README, changelog or license of `vat claude marketplace publish` and the `package.json` of a directory
+  given to `vat claude plugin install`.
 
 ### Changed
 
