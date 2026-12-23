@@ -3,7 +3,6 @@
  * Top-level command: vat audit [path]
  */
 
-import * as fs from 'node:fs';
 import { basename } from 'node:path';
 
 import {
@@ -83,7 +82,7 @@ import {
   isGitUrl,
   parseGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
-import { currentDirectory, followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches, lstatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import {
@@ -1555,7 +1554,7 @@ export async function auditCommand(
 async function unusableRootRefusal(scanPath: string): Promise<unknown> {
   let isDirectory: boolean;
   try {
-    isDirectory = fs.lstatSync(scanPath).isDirectory();
+    isDirectory = lstatSync(scanPath).isDirectory();
   } catch (error) {
     // Absent is the invocation's mistake; any other error (an `EACCES` parent) is
     // the input's refusal — never a scan that starts anyway.
@@ -1869,6 +1868,10 @@ async function auditSubject(
  * LAST, once `--exclude` ({@link withoutExcludedRefusals}) and the severities have taken out what
  * they take out: a finding is dropped only for one that is still in the report.
  *
+ * And only for one that is at least as severe: a skill that rates the refusal lower
+ * than the project speaks for itself alone, so the project's finding stays beside
+ * the skill's and still decides the exit code.
+ *
  * The hosted issue wins and the synthetic result is dropped, not the reverse:
  * the detector's copy says which SKILL's crawl was cut short, which the
  * synthetic result cannot, and it is the only copy the direct-target lane ever
@@ -1889,26 +1892,25 @@ async function auditSubject(
  * warning carries the latter either way.
  */
 function dedupeUnreadablePathResults(results: ValidationResult[]): ValidationResult[] {
-	const filed = new Set<string>();
-	const pathsOnSkills: string[] = [];
+	const filed = new Map<string, number>();
+	const pathsOnSkills: { path: string; rank: number }[] = [];
 	const hosted = results.map((result) => {
 		if (result.type === 'unknown') return result;
-		const isRepeat = repeats();
-		const kept = withoutRefusals(result, ({ location }) => isRepeat(location));
+		const inThisResult = new Map<string, number>();
+		const kept = withoutRefusals(result, (issue) => isFiled(inThisResult, issue));
 		for (const issue of kept.issues) {
 			if (issue.code !== 'SCAN_PATH_UNREADABLE') continue;
-			if (issue.location !== undefined) filed.add(issue.location);
+			isFiled(filed, issue);
 			const path = refusedPathOf(result, issue);
-			if (path !== undefined) pathsOnSkills.push(path);
+			if (path !== undefined) pathsOnSkills.push({ path, rank: SEVERITY_RANK[issue.severity] });
 		}
 		return kept;
 	});
-	const isFiled = repeats(filed);
 	return hosted.flatMap((result) => {
 		if (result.type !== 'unknown') return [result];
 		// By `relative`: on Windows two spellings of one path can differ in the case of the drive letter.
-		const isOnSkill = pathsOnSkills.some((path) => safePath.relative(path, result.path) === '');
-		const kept = withoutRefusals(result, ({ location }) => isOnSkill || isFiled(location));
+		const rankOnSkills = Math.max(0, ...pathsOnSkills.filter(({ path }) => safePath.relative(path, result.path) === '').map(({ rank }) => rank));
+		const kept = withoutRefusals(result, (issue) => rankOnSkills >= SEVERITY_RANK[issue.severity] || isFiled(filed, issue));
 		return kept.issues.length === 0 ? [] : [kept];
 	});
 }
@@ -1918,14 +1920,19 @@ function refusedPathOf(result: ValidationResult, { message }: ValidationIssue): 
 	return refusedPathsOfSkills.get(result.path)?.find((refused) => refused.message === message)?.absPath;
 }
 
-/** Whether a location was asked about before, or is in `seen`. An issue with none is never a repeat: nothing says of what. */
-function repeats(seen: Set<string> = new Set()): (location: string | undefined) => boolean {
-	return (location) => {
-		if (location === undefined) return false;
-		if (seen.has(location)) return true;
-		seen.add(location);
-		return false;
-	};
+/** How severe a finding is, against another of the same fact. */
+const SEVERITY_RANK: Record<ValidationIssue['severity'], number> = { error: 3, warning: 2, info: 1, ignore: 0 };
+
+/**
+ * Whether `filed` holds the location of `issue` at its severity or a worse one; it does from now on.
+ * An issue with no location is never filed: nothing says of what.
+ */
+function isFiled(filed: Map<string, number>, { location, severity }: ValidationIssue): boolean {
+	if (location === undefined) return false;
+	const rank = SEVERITY_RANK[severity];
+	if ((filed.get(location) ?? 0) >= rank) return true;
+	filed.set(location, rank);
+	return false;
 }
 
 /** `result` minus each `SCAN_PATH_UNREADABLE` that `isDropped`. */

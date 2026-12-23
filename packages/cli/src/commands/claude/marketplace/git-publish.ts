@@ -5,10 +5,9 @@
  * Uses child_process.spawnSync for git commands (no external dependencies).
  */
 
-import { readdirSync } from 'node:fs';
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
-import { hideUrlSecrets, isTimedOutError, safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
+import { hideUrlSecrets, isTimedOutError, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { readEnv, currentDirectory, disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 
@@ -460,15 +459,6 @@ async function commitAndDeliver(tmpRepo: string, cwd: string, remote: PublishRem
   // reading or writing either is the environment's. Links are copied as links.
   await withFsFault({ side: 'environment', action: 'copy the publish tree into the staging repo', path: tmpRepo }, () =>
     copyTree(publishDir, tmpRepo, '', { links: 'preserve', side: 'environment', onto: 'fresh' }));
-
-  // Log what the copy placed in the temp repo (filesystem truth before git touches it)
-  // A link is an entry the copy placed and git will add, so it is listed as
-  // one — this is a record of the tree, not a walk into it.
-  const tmpRepoFiles = readdirSync(tmpRepo, { recursive: true, withFileTypes: true })
-    .filter(entry => (entry.isSymbolicLink() || entry.isFile()) && !entry.parentPath.includes('.git'))
-    .map(entry => safePath.join(entry.parentPath, entry.name))
-    .map(p => safePath.relative(tmpRepo, p));
-  logger.debug(`   Files in tmpRepo after the copy (${tmpRepoFiles.length}):\n${tmpRepoFiles.join('\n')}`);
 
   git(['add', '-A'], { cwd: tmpRepo });
 

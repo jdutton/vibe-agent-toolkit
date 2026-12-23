@@ -190,23 +190,18 @@ const UNIT_TIER_IO_RATCHET = { allowFiles: [
 
 /**
  * Ratchet for `local/commands-import-boundary`: the command modules under
- * `packages/cli/src/commands/` that still import `node:fs` (59 sites in 45
- * files when seeded). A command's job is to parse arguments, call
- * a seam and render a report; one that opens the tree itself is an
- * enumeration lane nobody documented — `vat audit` carried a ~700-line walker
+ * `packages/cli/src/commands/` that still list a directory themselves, through the io module. A
+ * command's job is to parse arguments, call a seam and render a report; one that enumerates the tree
+ * itself is an enumeration lane nobody documented: `vat audit` carried a ~700-line walker
  * beside the four declared lanes until it was moved onto `crawlDirectory`.
- * Every other command file is held to the rule at `error` today, so a NEW
- * `node:fs` import in a command is a desk-time failure. The list may only
- * SHRINK: an entry leaves when its file routes the I/O through a seam in
- * `@vibe-agent-toolkit/utils` / `@vibe-agent-toolkit/resources` (or the I/O
+ * Every other command file is held to the rule at `error`, so a new listing (or any
+ * `node:fs` import) in a command is a desk-time failure. The list may only
+ * SHRINK: an entry leaves when its file takes the names from a seam in
+ * `@vibe-agent-toolkit/utils` / `@vibe-agent-toolkit/resources` (or the listing
  * moves to the library package it belongs to); never add one.
  *
- * Each entry names WHAT the file still does with `fs`, so the next reader can
- * tell an enumeration (`ENUM` — a `readdir`, the shape the rule exists for)
- * from a probe or a copy, and retire the enumerations first.
+ * Each entry names WHAT the file lists.
  */
-/** Named once: two ratchets list this file. */
-const DOCTOR_COMMAND_FILE = 'packages/cli/src/commands/doctor.ts';
 /** Named once: the bootstrap that builds utils, so it can import none of the primitives three rules point at. */
 const CLEAN_BUILD_FILE = 'packages/dev-tools/src/clean-build.ts';
 /** Named once: three lists (existsSync, link-following, unsafe-member) name each of these maintainer tools. */
@@ -219,22 +214,15 @@ const PRODUCT_SOURCE_TS = 'packages/*/src/**/*.ts';
 const NO_RAW_SIGNAL_LISTENER = ['error', { allow: ['packages/utils/src/terminating-signals.ts'] }];
 
 const COMMANDS_IMPORT_BOUNDARY_RATCHET = { allowFiles: [
-  'packages/cli/src/commands/audit.ts',                               // existsSync/stat probes only — the walker is gone (audit/scan-population.ts)
-  'packages/cli/src/commands/build.ts',                               // ENUM: readdir for phase output; existsSync probes
-  'packages/cli/src/commands/cache/cache-measure.ts',                 // ENUM: readdir/lstat measuring a cache tree before its remove plan (clear, prune)
-  'packages/cli/src/commands/claude/marketplace/git-publish.ts',      // ENUM: readdirSync of the publish tree
-  'packages/cli/src/commands/claude/marketplace/validate.ts',         // ENUM: readdirSync over plugins/ and skills/ (lane table: raw-readdir)
-  'packages/cli/src/commands/claude/org/skills.ts',                   // ENUM: readdirSync collectFiles + node_modules listing (lane table: raw-readdir)
-  'packages/cli/src/commands/claude/plugin/build.ts',                 // ENUM: readdir; mkdir/cp/writeFile — marketplace build
-  'packages/cli/src/commands/claude/plugin/helpers.ts',               // existsSync/stat probes, readFile
-  'packages/cli/src/commands/claude/plugin/install.ts',               // ENUM: readdirSync ×1 (package listing); statSync; mkdir — the zip lane's staging dir
-  'packages/cli/src/commands/claude/plugin/plugin-validators.ts',     // ENUM: readdir; readFile
-  'packages/cli/src/commands/claude/plugin/tree-copy.ts',             // ENUM: readdir; realpath/lstat/copyFile — tree copy
-  'packages/cli/src/commands/corpus/report.ts',                       // mkdirSync — the run directory
-  'packages/cli/src/commands/corpus/scan.ts',                         // mkdirSync/readFileSync
-  DOCTOR_COMMAND_FILE,                                                // readFileSync/existsSync probes
-  'packages/cli/src/commands/resources/check-progress.ts',            // appendFileSync — cost log
-  'packages/cli/src/commands/skills/source-resolvers.ts',             // ENUM: readdirSync of an install/list source dir; existsSync — source staging
+  'packages/cli/src/commands/build.ts',                               // the built marketplaces, plugins and skills, for its report
+  'packages/cli/src/commands/cache/cache-measure.ts',                 // a cache tree, measured before its remove plan (clear, prune)
+  'packages/cli/src/commands/claude/marketplace/validate.ts',         // plugins/ and skills/ (lane table: raw-readdir)
+  'packages/cli/src/commands/claude/org/skills.ts',                   // a skill's files and node_modules (lane table: raw-readdir)
+  'packages/cli/src/commands/claude/plugin/build.ts',                 // the built skills under dist/
+  'packages/cli/src/commands/claude/plugin/install.ts',               // a package's directories
+  'packages/cli/src/commands/claude/plugin/plugin-validators.ts',     // plugins/, for the case of each name
+  'packages/cli/src/commands/claude/plugin/tree-copy.ts',             // a plugin's own tree
+  'packages/cli/src/commands/skills/source-resolvers.ts',             // an install/list source directory
 ] };
 
 /**
@@ -384,7 +372,6 @@ const REGISTRY_ITERATION_ALLOW = { allowFiles: [
 export const NO_UNSAFE_BACKLOG = [
   'packages/agent-skills/src/skill-test/pipeline.ts', // 1
   'packages/cli/src/bin.ts', // 1
-  DOCTOR_COMMAND_FILE, // 9
   'packages/cli/src/utils/config-loader.ts', // 1
   'packages/cli/src/version.ts', // 3
   BUMP_VERSION_FILE, // 15

@@ -6,7 +6,6 @@
  *   2. vat claude plugin build (Claude plugin tree, skipped if no claude config)
  */
 
-import { readdir } from 'node:fs/promises';
 
 import { checkBrokenPackagedLinks } from '@vibe-agent-toolkit/agent-skills';
 import {
@@ -18,7 +17,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everyInOrder, everywhere, mapConcurrentFailingInOrder, mapInOrder, safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { currentDirectory, direntKindFollowing, findConfigFile, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, direntKindFollowing, findConfigFile, pathPresent, readdir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { marksOperandRefusalByHand } from '../command-tree.js';

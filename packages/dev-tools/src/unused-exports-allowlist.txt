@@ -138,7 +138,6 @@ packages/cli/src/commands/claude/plugin/tree-copy.ts SymlinkRefusalReason dead
 packages/cli/src/commands/consistency-check.ts ConsistencyCheckResult dead
 packages/cli/src/commands/consistency-check.ts matchesSimpleGlob dead
 packages/cli/src/commands/corpus/report.ts computeTotals dead
-packages/cli/src/commands/corpus/report.ts runDirectoryName dead
 packages/cli/src/commands/corpus/report.ts RunTotals dead
 packages/cli/src/commands/corpus/runner.ts RunnerOptions dead
 packages/cli/src/commands/corpus/seed.ts Seed dead

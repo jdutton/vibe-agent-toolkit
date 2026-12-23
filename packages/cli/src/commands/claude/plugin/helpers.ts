@@ -8,11 +8,9 @@
  * - npm postinstall hook
  */
 
-import { mkdir, readFile } from 'node:fs/promises';
-
 import { everywhere, type FsSide, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
-import { readOperatorEnv, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
@@ -132,10 +130,10 @@ export async function readPackageJson(dir: string, from: { readonly side: FsSide
   }
   // A read the OS refuses propagates as the errno: the install classifies it by the path it
   // names (the package the operator named, or VAT's staging of an archive or a download).
-  const content = await readFile(packageJsonPath, 'utf-8');
+  const { text } = await readTextContent(packageJsonPath);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(text);
   } catch (error) {
     throw new CommandRefusalError('INPUT_UNREADABLE', `${packageJsonPath} is not valid JSON: ${String(error)}`, { cause: error });
   }
@@ -194,7 +192,7 @@ export async function downloadNpmPackage(packageName: string, tempDir: string): 
 
   // Into its own directory, never beside the tarball: an entry named like the download would land on it.
   const extracted = safePath.join(tempDir, 'extracted');
-  await withFsFault({ side: 'environment', action: 'create the staging directory', path: extracted }, () => mkdir(extracted));
+  await withFsFault({ side: 'environment', action: 'create the staging directory', path: extracted }, () => outside.mkdir('vatState', extracted));
   // VAT downloaded this tarball into its own staging: a read of it the OS refuses is the environment's.
   await extractArchive({ file: tarballPath, side: 'environment' }, extracted, { format: 'tar', limits: ARCHIVE_LIMITS });
 

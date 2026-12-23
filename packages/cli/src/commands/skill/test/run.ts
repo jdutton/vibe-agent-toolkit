@@ -1661,7 +1661,7 @@ export function createSkillTestRunCommand(): Command {
     .option('--workdir <dir>', 'Override the harness working directory')
     .option('--out <dir>', 'Override the harness output directory')
     .option('--keep', 'Keep the harness directory after the run')
-    .option('--dry-run', 'Build and stage exactly as a real run would, then stop without spawning Claude (no tokens spent). Combine with --no-build to skip the build too.')
+    .option('--dry-run', 'Build and stage exactly as a real run would, then stop without starting a model session (no tokens spent). Combine with --no-build to skip the build too.')
     .option('--auth <mode>', 'Auth mechanism: inherit | subscription | api-key | auto')
     .option('--require-auth <mech>', 'Require a specific auth mechanism: subscription | api-key')
     // `--baseline` MUST be declared before `--no-baseline`: Commander only leaves the

@@ -13,11 +13,11 @@
  * root as a parameter — never call `findProjectRoot` themselves.
  */
 
-import { accessSync, constants, readFileSync, type Stats } from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
-import { findProjectRoot, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { findProjectRoot, outside, readTextContentSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 import type { Logger } from './logger.js';
@@ -159,14 +159,15 @@ export function requireInputPath(resolved: string, within: string, absent: Absen
 }
 
 /**
- * Read a UTF-8 input file, refusing like {@link requireInputPath}.
+ * The text of an input file, in the encoding its byte-order mark names and without the mark (UTF-8
+ * when it has none), refusing like {@link requireInputPath}.
  *
  * @throws {CommandRefusalError} `absent` when nothing is there (the refusal its origin owes)
  * @throws {FsFaultError} when it cannot be read
  */
 export function readInputFile(resolved: string, absent: AbsentInput): string {
   try {
-    return readFileSync(resolved, 'utf-8');
+    return readTextContentSync(resolved).text;
   } catch (error) {
     throw classifyInputFault(resolved, error, absent);
   }
@@ -202,7 +203,7 @@ function directoryRefusal(resolved: string): unknown {
  */
 export function unlistableDirectoryRefusal(dir: string): unknown {
   try {
-    accessSync(dir, constants.R_OK | constants.X_OK);
+    outside.accessSync('operatorPath', dir, ['read', 'enter']);
     return undefined;
   } catch (error) {
     return classifyFsFault(error, argumentPath(dir));

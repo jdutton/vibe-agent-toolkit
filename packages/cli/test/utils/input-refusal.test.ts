@@ -6,17 +6,18 @@
  * `INTERNAL_ERROR`.
  */
 
-import nodeFs, { readFileSync } from 'node:fs';
+import nodeFs from 'node:fs';
 
 import { everywhere, FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { CANNOT_DENY_READS, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
-import { configNamedFileAbsent, readInputFile, requireInputPath } from '../../src/utils/project-root-policy.js';
+import { assertReadableDirectoryArgument, configNamedFileAbsent, readInputFile, requireInputPath } from '../../src/utils/project-root-policy.js';
+import { TEXT_ENCODINGS } from '../helpers/encoded-json.js';
 import { errno, refusingOnly, thrownBy } from '../helpers/refusal-doubles.js';
 
-vi.mock('node:fs', async (importOriginal) =>
-  (await import('../helpers/refusal-doubles.js')).spiedModule(importOriginal, ['readFileSync']));
+const scratch = tempDirTracker('vat-input-refusal-');
 
 // A path that exists: the link walk answers an absent one itself, before the injected `stat` is reached.
 const TARGET = safePath.resolve(import.meta.dirname);
@@ -31,7 +32,7 @@ function refuseStat(code: string): void {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.clearAllMocks();
+  scratch.cleanupAll();
 });
 
 describe('requireInputPath', () => {
@@ -63,23 +64,37 @@ describe('requireInputPath', () => {
 });
 
 describe('readInputFile', () => {
-  it('returns the file\'s text when it reads', () => {
-    vi.mocked(readFileSync).mockImplementationOnce(() => 'hello');
-    expect(readInputFile(TARGET, ABSENT)).toBe('hello');
+  it.each(TEXT_ENCODINGS)('returns the text of a file written in %s, without its mark', (_name, encode) => {
+    const file = safePath.join(scratch.create(), 'README.md');
+    nodeFs.writeFileSync(file, encode('d\u00e9j\u00e0 vu'));
+    expect(readInputFile(file, ABSENT)).toBe('d\u00e9j\u00e0 vu');
   });
 
   it('refuses an absent file under the refusal its origin owes, with the caller\'s message', () => {
-    vi.mocked(readFileSync).mockImplementationOnce(() => { throw errno('ENOENT'); });
-    const error = thrownBy(() => readInputFile(TARGET, ABSENT));
+    const error = thrownBy(() => readInputFile(safePath.join(scratch.create(), 'none'), ABSENT));
     expect(refusalCodeOf(error)).toBe('CONFIG_INVALID');
     expect((error as Error).message).toBe(ABSENT.message);
   });
 
-  it('classifies a file the OS will not read as the input\'s: INPUT_UNREADABLE', () => {
-    vi.mocked(readFileSync).mockImplementationOnce(() => { throw errno('EISDIR'); });
+  it('classifies a directory in its place as the input\'s: INPUT_UNREADABLE', () => {
     const error = thrownBy(() => readInputFile(TARGET, ABSENT));
     expect(error).toMatchObject({ code: FS_FAULT_CODE, side: 'source', faultClass: 'wrong-type' });
     expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
+  });
+});
+
+// Modes bind neither on Windows nor for root.
+describe.skipIf(CANNOT_DENY_READS)('assertReadableDirectoryArgument', () => {
+  // `r--`: it lists its names, and nothing in it can be opened. `-wx`: the reverse.
+  it.each([0o400, 0o300])('refuses a directory of mode %o, which cannot be both listed and entered', (mode) => {
+    const dir = scratch.create();
+    nodeFs.chmodSync(dir, mode);
+    try {
+      expect(refusalCodeOf(thrownBy(() => assertReadableDirectoryArgument(dir)))).toBe('INPUT_UNREADABLE');
+    } finally {
+      nodeFs.chmodSync(dir, 0o700);
+    }
+    expect(assertReadableDirectoryArgument(dir)).toBe(dir);
   });
 });
 

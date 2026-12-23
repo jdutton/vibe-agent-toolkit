@@ -3,11 +3,11 @@
  * Markdown docs are the source of truth for CLI help
  */
 
-import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
 import { writeStdoutSync } from './output.js';
 
@@ -27,8 +27,7 @@ export function loadVerboseHelp(section?: string): string {
   const helpPath = safePath.join(packageRoot, 'docs', filename);
 
   try {
-    const content = readFileSync(helpPath, 'utf-8');
-    return content;
+    return outside.readFileSync('vatAsset', helpPath).toString('utf8');
   } catch (error) {
     // Fallback if markdown file not found
     const errorMessage = error instanceof Error ? error.message : String(error);

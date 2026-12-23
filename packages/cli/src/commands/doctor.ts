@@ -7,8 +7,6 @@
  * - Version checks
  */
 
-import { readFileSync } from 'node:fs';
-
 import {
   collectionCompileOptions,
   isSchemaLoadError,
@@ -18,7 +16,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type FindingsReport, type Gate, type OkReport, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { currentDirectory, findConfigFile, followedKindSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findConfigFile, followedKindSync, outside, pathPresent, readTextContentSync, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import {
   getToolVersion,
 } from '@vibe-agent-toolkit/utils/process';
@@ -80,15 +78,6 @@ export interface DoctorOptions {
 }
 
 // Constants for check names and URLs
-/**
- * This package's own manifest.
- *
- * `../../package.json` resolves to `packages/cli/package.json` from both
- * `src` and `dist`, which is why every reader in this file uses that form.
- * Named once so the three of them cannot drift onto different files.
- */
-const CLI_MANIFEST_URL = new URL('../../package.json', import.meta.url);
-
 const CHECK_NAME_NODE_VERSION = 'Node.js version';
 const NODEJS_INSTALL_URL = 'Install Node.js: https://nodejs.org/';
 const CHECK_NAME_GIT_INSTALLED = 'Git installed';
@@ -100,6 +89,35 @@ const CREATE_CONFIG_SUGGESTION = 'Create vibe-agent-toolkit.config.yaml in proje
 const CHECK_NAME_VAT_VERSION = 'vat version';
 const CHECK_NAME_CLI_BUILD_STATUS = 'CLI build status';
 const CHECK_NAME_COMMAND_MODULES = 'Command modules';
+
+/** What doctor reads of a `packages/cli/package.json`: its own, or the project's. */
+interface CliManifest {
+  readonly name?: string;
+  readonly version?: string;
+  readonly engines?: { readonly node?: unknown };
+}
+
+/**
+ * This CLI's own manifest, read once a run and handed to each check that needs it: what it declares,
+ * or what reading or parsing it threw, for each check to report in its own words.
+ */
+export type OwnManifest = { readonly manifest: CliManifest } | { readonly error: unknown };
+
+/** Read {@link OwnManifest}. `../../package.json` is the package's own from both `src` and `dist`. */
+export function readOwnManifest(): OwnManifest {
+  try {
+    const bytes = outside.readFileSync('vatAsset', resolveFromImportMeta(import.meta.url, '../../package.json'));
+    return { manifest: JSON.parse(bytes.toString('utf8')) as CliManifest };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/** The version `own` declares; throws what reading it threw. */
+function versionOf(own: OwnManifest): string {
+  if ('error' in own) throw own.error;
+  return own.manifest.version as string;
+}
 
 /**
  * The Node range VAT actually requires, read from this package's own manifest.
@@ -119,33 +137,16 @@ const CHECK_NAME_COMMAND_MODULES = 'Command modules';
  *   Collapsing them told a user with an unreadable manifest to reinstall an incomplete
  *   one — the wrong diagnosis and the wrong remedy.
  */
-function requiredNodeRange(): { range: string } | { problem: 'unreadable' | 'undeclared' } {
-  let raw: string;
-  try {
-    raw = readFileSync(CLI_MANIFEST_URL, 'utf8');
-  } catch (error) {
-    // Distinguished from `undeclared` deliberately. This module's own doctrine says a
-    // file that cannot be read is `undetermined` — nothing was verified — not a `fail`.
-    // Collapsing the two told a user with an unreadable manifest that it was incomplete
-    // and to reinstall, which is the wrong diagnosis and the wrong remedy.
-    //
-    // "Cannot be read" is the FILESYSTEM's answer, and the caller reports it as
-    // one ("check permissions"). A throw with no errno is a defect, and is left
-    // to the caller's own catch, which names it as what it is.
-    if (fsFaultOf(error) === undefined) throw error;
+function requiredNodeRange(own: OwnManifest): { range: string } | { problem: 'unreadable' | 'undeclared' } {
+  if ('error' in own) {
+    // "Cannot be read" is the FILESYSTEM's answer, or a manifest that is not JSON, and the caller
+    // reports it as one ("check permissions"). Any other throw is a defect, and is left to the
+    // caller's own catch, which names it as what it is.
+    if (fsFaultOf(own.error) === undefined && !(own.error instanceof SyntaxError)) throw own.error;
     return { problem: 'unreadable' };
   }
-
-  try {
-    const manifest: unknown = JSON.parse(raw);
-    const range = (manifest as { engines?: { node?: unknown } }).engines?.node;
-    return typeof range === 'string' && range.length > 0 ? { range } : { problem: 'undeclared' };
-  } catch (error) {
-    // Not JSON: the manifest could not be read for its floor, which is the same
-    // verdict as not being able to read it at all.
-    if (!(error instanceof SyntaxError)) throw error;
-    return { problem: 'unreadable' };
-  }
+  const range = own.manifest.engines?.node;
+  return typeof range === 'string' && range.length > 0 ? { range } : { problem: 'undeclared' };
 }
 
 /**
@@ -165,7 +166,7 @@ function requiredNodeRange(): { range: string } | { problem: 'unreadable' | 'und
  * already reported `process.version`; this makes the two agree instead of answering one
  * question from two sources.
  */
-export function checkNodeVersion(): DoctorCheckResult {
+export function checkNodeVersion(own: OwnManifest): DoctorCheckResult {
   try {
     // Not `getToolVersion('node')`. See the note above: that spawns PATH's node, which is
     // not necessarily — and under any version manager, not usually — this process.
@@ -174,7 +175,7 @@ export function checkNodeVersion(): DoctorCheckResult {
     // Compared with the full range, not a major: `node:sqlite` is unflagged from
     // 22.13.0, so a major-only test passes 22.0.0 for a toolkit that cannot
     // run `vat resources query` there.
-    const required = requiredNodeRange();
+    const required = requiredNodeRange(own);
     if (!('range' in required)) {
       return required.problem === 'unreadable'
         ? {
@@ -525,12 +526,11 @@ const defaultVersionChecker: VersionChecker = {
  * Check if vat version is up to date (advisory only)
  */
 export async function checkVatVersion(
+  own: OwnManifest,
   versionChecker: VersionChecker = defaultVersionChecker,
 ): Promise<DoctorCheckResult> {
   try {
-    // Get current version from package.json
-    const packageJson = JSON.parse(readFileSync(CLI_MANIFEST_URL, 'utf8'));
-    const currentVersion = packageJson.version;
+    const currentVersion = versionOf(own);
 
     // Fetch latest version from npm registry
     try {
@@ -579,7 +579,8 @@ export async function checkVatVersion(
 }
 
 /**
- * Detect if running in VAT source tree
+ * The project's own `packages/cli/package.json` when the project is VAT's source tree, or
+ * `undefined` when it is not.
  *
  * THROWS when the probe file exists but cannot be read or parsed: "I could not
  * tell whether this is the source tree" is a different answer from "this is not
@@ -588,27 +589,25 @@ export async function checkVatVersion(
  * bare "is unreadable" used to stand in for an errno, a parse error and a
  * defect alike, and sent every one of them to check file permissions.
  *
- * @param projectRoot - Pre-resolved project root from the CLI boundary (null if absent)
+ * @param projectRoot - Pre-resolved project root from the CLI boundary
  */
-function isVatSourceTree(projectRoot: string | null): boolean {
-  if (!projectRoot) return false;
-
+function vatSourceManifest(projectRoot: string): CliManifest | undefined {
   const cliPackagePath = safePath.join(projectRoot, 'packages/cli/package.json');
   // Its link chain is read beneath the project root before anything follows it; a refusal throws classified.
-  if (!pathPresent(cliPackagePath, { follow: projectRoot }, everywhere('source'), 'probe')) return false;
+  if (!pathPresent(cliPackagePath, { follow: projectRoot }, everywhere('source'), 'probe')) return undefined;
 
   let raw: string;
   try {
-    raw = readFileSync(cliPackagePath, 'utf8');
+    raw = readTextContentSync(cliPackagePath).text;
   } catch (error) {
     // Gone since the presence check: not the source tree. Anything else is
     // the probe failing, not the probe answering "no".
-    if (isPathAbsentError(error)) return false;
+    if (isPathAbsentError(error)) return undefined;
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`packages/cli/package.json is unreadable: ${reason}`, { cause: error });
   }
-  const pkg = JSON.parse(raw) as { name?: string };
-  return pkg.name === '@vibe-agent-toolkit/cli';
+  const manifest = JSON.parse(raw) as CliManifest;
+  return manifest.name === '@vibe-agent-toolkit/cli' ? manifest : undefined;
 }
 
 /**
@@ -710,9 +709,10 @@ export async function checkCommandModules(): Promise<DoctorCheckResult> {
 /**
  * Check if CLI build is in sync with source code (development mode only)
  *
+ * @param own - The running CLI's manifest
  * @param projectRoot - Pre-resolved project root from the CLI boundary (null if absent)
  */
-export function checkCliBuildSync(projectRoot: string | null): DoctorCheckResult {
+export function checkCliBuildSync(own: OwnManifest, projectRoot: string | null): DoctorCheckResult {
   try {
     if (!projectRoot) {
       return {
@@ -722,7 +722,8 @@ export function checkCliBuildSync(projectRoot: string | null): DoctorCheckResult
       };
     }
 
-    if (!isVatSourceTree(projectRoot)) {
+    const source = vatSourceManifest(projectRoot);
+    if (source === undefined) {
       return {
         name: CHECK_NAME_CLI_BUILD_STATUS,
         outcome: 'skipped',
@@ -730,14 +731,8 @@ export function checkCliBuildSync(projectRoot: string | null): DoctorCheckResult
       };
     }
 
-    // Get running version
-    const runningPackage = JSON.parse(readFileSync(CLI_MANIFEST_URL, 'utf8'));
-    const runningVersion = runningPackage.version;
-
-    // Get source version
-    const sourcePackagePath = safePath.join(projectRoot, 'packages/cli/package.json');
-    const sourcePackage = JSON.parse(readFileSync(sourcePackagePath, 'utf8'));
-    const sourceVersion = sourcePackage.version;
+    const runningVersion = versionOf(own);
+    const sourceVersion = source.version;
 
     if (runningVersion !== sourceVersion) {
       return {
@@ -786,14 +781,15 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorResu
   };
 
   // 2. Run all checks (mix of sync and async)
+  const own = readOwnManifest();
   const checks: DoctorCheckResult[] = [
-    await checkVatVersion(versionChecker),
-    checkNodeVersion(),
+    await checkVatVersion(own, versionChecker),
+    checkNodeVersion(own),
     checkGitInstalled(),
     checkGitRepository(currentDir),
     checkConfigFile(currentDir),
     checkConfigValid(currentDir),
-    checkCliBuildSync(projectRoot),
+    checkCliBuildSync(own, projectRoot),
     await checkCommandModules(),
   ];
 

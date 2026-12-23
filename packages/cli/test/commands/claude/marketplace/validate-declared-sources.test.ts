@@ -26,7 +26,7 @@
  * resolution — the half that was wrong — is what is under test.
  */
 
-import nodeFs, { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import nodeFs, { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
@@ -35,14 +35,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MarketplaceValidateReport } from '../../../../src/commands/claude/marketplace/validate-schema.js';
 import { runMarketplaceValidatePhase } from '../../../../src/commands/claude/marketplace/validate.js';
 import { publishedPhase } from '../../../helpers/published-phase.js';
-import { errno, realBehind, refuseOnDefault, refusingOnly } from '../../../helpers/refusal-doubles.js';
+import { errno, refuseOnDefault } from '../../../helpers/refusal-doubles.js';
 import { reportData } from '../../../report-envelope.js';
-
-// `readdirSync` is a named import in the command, so the refused-`skills/` case injects at the
-// module seam. A source's `stat` goes through utils' link-following, which reaches the kernel through
-// the DEFAULT `node:fs` object, so the refused-source case injects there. Every other case is real.
-vi.mock('node:fs', async (importOriginal) =>
-  (await import('../../../helpers/refusal-doubles.js')).spiedModule(importOriginal, ['readdirSync']));
 
 const RUN_INTEGRITY_CODE = 'RESOURCE_CHECK_BROKEN';
 /**
@@ -305,17 +299,16 @@ describe('marketplace validate — the denominator is the DECLARED local sources
     writeMarketplace(root, [DECLARED_A]);
     writePlugin(safePath.join(root, PLUGIN_A), 'a');
     mkdirSyncReal(safePath.join(root, PLUGIN_A, 'skills', 's1'), { recursive: true });
-    vi.mocked(readdirSync).mockImplementation(
-      refusingOnly(safePath.join(root, PLUGIN_A, 'skills'), errno('EACCES'), realBehind(readdirSync)),
-    );
+    refuseOnDefault(nodeFs, 'readdirSync', safePath.join(root, PLUGIN_A, 'skills'), errno('EACCES'));
 
     try {
       const doc = await expectUnreadRefusal(root, 'plugins/a/skills');
       const unreadable = doc.findings.filter((i) => i.code === 'SCAN_PATH_UNREADABLE');
-      expect(unreadable.map((i) => i.location)).toEqual(['plugins/a/skills']);
-      expect(unreadable[0]?.message).toContain('EACCES');
+      // One from the agent-instruction check, one from the skills this lane could not list.
+      expect(unreadable.map((i) => i.location)).toEqual(['plugins/a/skills', 'plugins/a/skills']);
+      for (const { message } of unreadable) expect(message).toContain('EACCES');
     } finally {
-      vi.mocked(readdirSync).mockRestore();
+      vi.restoreAllMocks();
     }
   });
 

@@ -1,7 +1,6 @@
 /**
  * `vat claude org skills` — manage organization skills via Skills API.
  */
-import { readdirSync } from 'node:fs';
 import type { Dirent, Stats } from 'node:fs';
 import {   basename } from 'node:path';
 
@@ -36,7 +35,7 @@ import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextCon
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
-import { currentDirectory, withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent, readdirSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { resolveSkillPackagingConfig } from '../../../skill-resolution/packaging-config.js';

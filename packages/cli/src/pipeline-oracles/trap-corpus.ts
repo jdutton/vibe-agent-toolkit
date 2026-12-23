@@ -22,11 +22,10 @@
  * whether this host can make symlinks at all rather than assume it.
  */
 
-import { writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
-import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, mkdirSyncReal, symlinkCapability, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 /** A regular file in the corpus: forward-slashed relative path → contents. */
 export type CorpusFiles = Readonly<Record<string, string>>;
@@ -761,7 +760,7 @@ export function materializeTrapCorpus(
   for (const relativePath of Object.keys(files).sort((a, b) => a.localeCompare(b))) {
     const absolutePath = safePath.join(absoluteRoot, relativePath);
     mkdirSyncReal(safePath.resolve(absolutePath, '..'), { recursive: true });
-    writeFileSync(absolutePath, files[relativePath] ?? '', 'utf-8');
+    writeFileSync(absolutePath, files[relativePath] ?? '', { encoding: 'utf-8' });
   }
 
   if (options.includeSymlinkHazards === true) {
@@ -771,7 +770,7 @@ export function materializeTrapCorpus(
     writeFileSync(
       safePath.join(safePath.resolve(absoluteRoot, '..'), ESCAPE_TARGET_BASENAME),
       '# Outside\n\nReached only by a symlink that escapes the corpus root.\n',
-      'utf-8',
+      { encoding: 'utf-8' },
     );
   }
 

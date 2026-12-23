@@ -7,7 +7,6 @@
  */
 
 import realFs from 'node:fs';
-import type * as Fs from 'node:fs';
 
 import type * as RagLancedb from '@vibe-agent-toolkit/rag-lancedb';
 import { VatError } from '@vibe-agent-toolkit/utils';
@@ -25,10 +24,13 @@ const fakeFs = vi.hoisted(() => ({
   readdirSync: vi.fn(),
   statSync: vi.fn(),
 }));
-vi.mock('node:fs', async (importOriginal) => ({ ...(await importOriginal<typeof Fs>()), ...fakeFs }));
 
+// The listing and the write probe are the io module's, one of them made on purpose outside the root.
 const fakeUtils = vi.hoisted(() => ({ mkdirSyncReal: vi.fn() }));
-vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({ ...(await importOriginal<typeof Utils>()), ...fakeUtils }));
+vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
+  const actual = await importOriginal<typeof Utils>();
+  return { ...actual, ...fakeUtils, readdirSync: fakeFs.readdirSync, outside: { ...actual.outside, accessSync: fakeFs.accessSync } };
+});
 
 const fakeRag = vi.hoisted(() => ({ linkedDatabasePath: vi.fn() }));
 vi.mock('@vibe-agent-toolkit/rag-lancedb', async (importOriginal) => ({ ...(await importOriginal<typeof RagLancedb>()), ...fakeRag }));
@@ -169,7 +171,7 @@ describe('requireWritableDatabase', () => {
 
     fakeFs.statSync.mockReturnValue(directory());
     requireWritableDatabase(DB, true);
-    expect(fakeFs.accessSync).toHaveBeenCalledTimes(1);
+    expect(fakeFs.accessSync.mock.calls).toEqual([['operatorPath', DB, ['write']]]);
   });
 
   it('refuses a path under a file, and a file itself, by who named it', () => {

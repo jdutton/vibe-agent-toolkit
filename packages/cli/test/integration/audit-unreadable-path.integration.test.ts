@@ -141,11 +141,15 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     },
   );
 
-  // The skill's own `ignore` speaks for the skill: the walk met the directory too, and nobody hid that.
+  // The skill's own rating speaks for the skill. The walk met the directory too, at the project's rating:
+  // one that is worse stays in the report, where it can fail the run.
   it.each([
     ['ignore', undefined, [['unknown', 'warning']]],
     ['ignore', 'error', [['unknown', 'error']]],
-    ['info', 'error', [['agent-skill', 'info']]],
+    ['info', 'error', [['unknown', 'error'], ['agent-skill', 'info']]],
+    ['info', undefined, [['unknown', 'warning'], ['agent-skill', 'info']]],
+    ['error', undefined, [['agent-skill', 'error']]],
+    ['error', 'error', [['agent-skill', 'error']]],
   ] as const)('is still reported when the skill rates it %s and the project %s', async (ofSkill, ofProject, expected) => {
     fs.chmodSync(unreadableDir, UNREADABLE);
     const config = safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml');

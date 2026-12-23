@@ -13,19 +13,20 @@
  * artifacts through the same writer (`corpus-audit`, `corpus-summary`).
  */
 
-import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildReport, toFindings, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { forEachInOrder, safePath, shownUrl, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, leftoverIssueOf, NOTHING_FINISHED, type FinishedWork } from '../../utils/document-writer.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
+import { vatVersion } from '../../version.js';
 
-import { writeRunOutput, writeRunReport, type PluginRow, type RunReport } from './report.js';
+import { runDirectoryName, writeRunOutput, writeRunReport, type PluginRow, type RunReport } from './report.js';
 import { auditOnePlugin } from './runner.js';
 import type { CorpusScanData } from './scan-schema.js';
 import { loadSeedFile } from './seed.js';
@@ -40,19 +41,10 @@ const DEFAULT_SEED_PATH = 'corpus/seed.yaml';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-function readVatVersion(): string {
-  // packages/cli/dist/commands/corpus/scan.js → packages/cli/package.json
-  // packages/cli/src/commands/corpus/scan.ts → packages/cli/package.json
-  const pkgPath = safePath.resolve(__dirname, '../../../package.json');
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version?: string };
-  return pkg.version ?? 'unknown';
-}
-
 /**
  * The commit of **VAT itself**, for the scan's provenance header.
  *
- * Asked at VAT's own package root, the same way {@link readVatVersion} resolves
- * its `package.json`. Running with no `cwd` asked `process.cwd()` instead — the
+ * Asked at VAT's own package root. Running with no `cwd` asked `process.cwd()` instead — the
  * *scanned project*, not vat — so an installed vat stamped the adopter's HEAD
  * under the name `vatCommit`, and an installed vat has no commit to report at
  * all. The environment is scrubbed for the same reason the path is pinned: an
@@ -151,19 +143,12 @@ async function scanSeed(
   const seedPath = seedFileArg ?? DEFAULT_SEED_PATH;
   const seed = loadSeedFile(seedPath);
 
-  // eslint-disable-next-line local/no-fs-mkdirSync -- caller-supplied output dir; recursive create is correct here
-  writeRunOutput(outDir, () => mkdirSync(outDir, { recursive: true }));
-
-  // We need the run directory to write per-plugin files into during the
-  // loop. Build the report skeleton, derive the run dir name, create it,
-  // then run the loop.
+  // The run directory is made before the loop, which writes per-plugin files into it.
   const generatedAt = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-  const vatVersion = readVatVersion();
   const vatCommit = readVatCommit();
-  const runDirName = `${generatedAt.slice(0, 10)}-${vatCommit}`;
+  const runDirName = runDirectoryName({ generated_at: generatedAt, vat_commit: vatCommit });
   const runDir = safePath.join(outDir, runDirName);
-  // eslint-disable-next-line local/no-fs-mkdirSync -- composed under user-supplied --out
-  writeRunOutput(runDir, () => mkdirSync(runDir, { recursive: true }));
+  writeRunOutput(outDir, () => mkdirSyncReal(runDir, { recursive: true }));
   progress.run = { outDir, runDirName };
 
   // One plugin at a time: each spawns a heavy audit and appends to the progress file.
@@ -181,7 +166,7 @@ async function scanSeed(
 
   const report: RunReport = {
     generated_at: generatedAt,
-    vat_version: vatVersion,
+    vat_version: vatVersion(),
     vat_commit: vatCommit,
     seed_file: seedPath,
     flags: {
@@ -191,7 +176,7 @@ async function scanSeed(
     plugins: progress.rows,
   };
 
-  writeRunReport(report, outDir);
+  writeRunReport(report, runDir);
 
   logger.info(`Wrote run report to ${runDir}/summary.yaml`);
   logger.info(`  ${progress.rows.length} plugins; durations recorded in summary.yaml`);

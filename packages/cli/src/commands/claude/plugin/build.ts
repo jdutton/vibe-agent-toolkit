@@ -7,14 +7,12 @@
  * imports pool skills (from dist/skills/) via the `skills:` selector.
  */
 
-import { mkdir, readdir } from 'node:fs/promises';
-
 import { conventionalSuiteProbe, getMarketplaceOutputDir, getPluginSourceDir, isSkillPackagingInputError, listPluginSourceSkillDirs, listUntrackedPluginSkillDirs, materializeIssue, packageSkillInto, packagingConfigToPackageOptions, pluginDirInMarketplace, skillNameToFsPath, stagedPathMapper, type ConventionalSuiteProbe, type DeclaredEvalSuite, type PackageSkillResult, type RunSkillRegistries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import { type ClaudeMarketplaceConfig, type ClaudeMarketplacePluginEntry, type ExternalPluginSource, type ProjectConfig, type SkillsConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Finding, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { compareCodeUnits, everyInOrder, foldedSegment, forEachInOrder, type FsSide, isSingleFsSegment, issueLocation, mapInOrder, safePath, type SideOfPath, sideWithin, toForwardSlash, VatError, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
-import { planTreeChanges, pathPresent, isTreeChangeResidue, writeFileUnder, applyTreePlan, direntKindFollowing } from '@vibe-agent-toolkit/utils/io';
+import { planTreeChanges, pathPresent, isTreeChangeResidue, writeFileUnder, applyTreePlan, direntKindFollowing, mkdir, readdir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../../utils/command-refusal.js';
@@ -44,6 +42,7 @@ import { resolvePluginChangelogPath } from './plugin-changelog.js';
 import { applyPluginFiles } from './plugin-files.js';
 import { mergePluginJson, resolveVersion } from './plugin-json-merge.js';
 import {
+  listPluginDirs,
   parsePluginJsonFiles,
   readAuthorPluginJson,
   verifyNoCaseCollidingPluginNames,
@@ -58,6 +57,9 @@ export interface PluginBuildCommandOptions {
 }
 
 const CLAUDE_PLUGIN_DIRNAME = '.claude-plugin';
+
+/** The run's one listing of the project's `plugins/` directories. */
+type PluginDirNames = () => Promise<readonly string[]>;
 
 interface PluginBuildResult {
   pluginName: string;
@@ -410,6 +412,11 @@ async function buildMarketplacesInRun(
   // outliving the run would keep answering for a tree that has since changed.
   const suiteProbe = conventionalSuiteProbe();
 
+  // `plugins/` is listed at most once a run, by the first plugin built from this project: every
+  // plugin is checked against the same names.
+  let pluginDirs: Promise<readonly string[]> | undefined;
+  const pluginDirNames: PluginDirNames = () => (pluginDirs ??= listPluginDirs(configDir));
+
   const allPluginNames: string[] = [];
   for (const mp of Object.values(marketplaces)) {
     for (const p of mp.plugins) allPluginNames.push(p.name);
@@ -437,6 +444,7 @@ async function buildMarketplacesInRun(
       registries,
       projectSkills,
       suiteProbe,
+      pluginDirNames,
       outputs,
       logger,
       verbose,
@@ -648,6 +656,7 @@ interface BuildMarketplaceInput {
   projectSkills: readonly DeclaredEvalSuite[];
   /** The run's conventional-suite probe, created once beside `projectSkills`. */
   suiteProbe: ConventionalSuiteProbe;
+  pluginDirNames: PluginDirNames;
   /** What the run writes — its one declaration (see `buildClaudePluginMarketplaces`). */
   outputs: readonly string[];
   logger: ReturnType<typeof createLogger>;
@@ -724,7 +733,7 @@ function landedMarketplace(built: MarketplaceBuildResult, landedPath: (value: st
 
 /** The whole marketplace build, into `marketplaceDir`: its plan's staged tree. */
 async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir: string): Promise<MarketplaceBuildResult> {
-  const { name, config, availableSkills, configDir, skillsConfig, rootVersion, registries, projectSkills, suiteProbe, outputs, logger, verbose } = input;
+  const { name, config, availableSkills, configDir, skillsConfig, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } = input;
   const plugins: PluginBuildResult[] = [];
   const externalPlugins: ExternalPluginBuildResult[] = [];
 
@@ -763,6 +772,7 @@ async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir
       registries,
       projectSkills,
       suiteProbe,
+      pluginDirNames,
       outputs,
       logger,
       verbose,
@@ -1355,6 +1365,7 @@ interface BuildPluginInput {
   projectSkills: readonly DeclaredEvalSuite[];
   /** The run's conventional-suite probe, created once beside `projectSkills`. */
   suiteProbe: ConventionalSuiteProbe;
+  pluginDirNames: PluginDirNames;
   /** What the run writes — its one declaration (see `buildClaudePluginMarketplaces`). */
   outputs: readonly string[];
   logger: ReturnType<typeof createLogger>;
@@ -1368,7 +1379,7 @@ type PluginBuildOutcome =
   | { kind: 'gated'; failure: PluginGateFailure };
 
 async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome> {
-  const { marketplaceDir, pluginDef, marketplaceAvailable, configDir, skillsConfig, owner, rootVersion, registries, projectSkills, suiteProbe, outputs, logger, verbose } =
+  const { marketplaceDir, pluginDef, marketplaceAvailable, configDir, skillsConfig, owner, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } =
     input;
   const pluginDir = pluginDirInMarketplace(marketplaceDir, pluginDef.name);
   const pluginSourceDir = getPluginSourceDir(configDir, pluginDef);
@@ -1376,7 +1387,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   logger.info(`      Building plugin: ${pluginDef.name}`);
 
   // Phase 1: validators.
-  await verifyPluginDirCaseMatch(configDir, pluginDef.name);
+  verifyPluginDirCaseMatch(await pluginDirNames(), pluginDef.name);
 
   // Confirmed: a wrong absent would silently build the plugin without its own directory.
   const pluginSourceExists = pathPresent(pluginSourceDir, { follow: configDir }, pluginSourceSideOf(configDir, pluginDef, pluginSourceDir), 'confirmed');

@@ -15,7 +15,6 @@
  * would never appear.
  */
 
-import { writeFileSync } from 'node:fs';
 
 import {
   buildErrorReport,
@@ -29,7 +28,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { isBrokenPipeError, isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
-import { TREE_CLEANUP_INCOMPLETE_CODE, type TreeChangeWarning } from '@vibe-agent-toolkit/utils/io';
+import { TREE_CLEANUP_INCOMPLETE_CODE, writeFileSync, type TreeChangeWarning } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
 import {
@@ -529,5 +528,5 @@ export function writeArtifact(name: string, payload: unknown, format: Exclude<Do
 export function writeArtifactFile(name: string, path: string, payload: unknown): void {
   validatedArtifact(name, 'file', payload);
   const text = /\.ya?ml$/.test(path) ? renderYamlDocument(payload) : `${JSON.stringify(payload, null, 2)}\n`;
-  writeFileSync(path, text, 'utf-8');
+  writeFileSync(path, text, { encoding: 'utf-8' });
 }
