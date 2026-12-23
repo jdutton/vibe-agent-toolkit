@@ -259,7 +259,8 @@ npx vat-compile-resources compile src/prompts dist/prompts
 npx vat-compile-resources compile src docs --pattern "guides/**/*.md"
 ```
 
-A directory the pattern needs that cannot be read fails the command.
+A directory the pattern needs that cannot be read fails the command. A pattern that starts with `**` finds nothing in
+an input directory that is itself a link: name the directory it leads to.
 
 #### `watch` - Compile on Change
 
@@ -270,7 +271,7 @@ npx vat-compile-resources watch <input> <output> [options]
 ```
 
 The arguments and options are those of `compile`. An input directory that is not there is
-waited for, and `watch` says so.
+looked for about once a second, and `watch` says so.
 What was compiled from a file you delete is left in place.
 
 What it cannot see:

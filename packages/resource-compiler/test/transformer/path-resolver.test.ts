@@ -127,6 +127,45 @@ describe('resolveMarkdownPath', () => {
       expect(() => resolveMarkdownPath('prompts/docs/core.md', importer)).toThrow(expect.objectContaining({ code: 'ASSET_REFERENCE_UNREADABLE' }));
     });
 
+    describe('of the package the importer is in', () => {
+      const own = { 'package.json': JSON.stringify({ name: 'prompts', exports: { './core.md': './dist/core.md' } }), 'dist/core.md': '# Own' };
+      const installed = { 'node_modules/prompts/core.md': '# Installed', 'node_modules/prompts/dist/core.md': '# Installed' };
+
+      it.each([['alone', {}], ['before an installed one', installed]])('takes what its own exports map the path to, %s', (_what, beside) => {
+        const root = suite.create();
+        plantFiles(root, { ...own, ...beside });
+        expect(resolveMarkdownPath('prompts/core.md', safePath.join(root, 'src/deep/index.ts'))).toBe(safePath.join(root, 'dist/core.md'));
+      });
+
+      it('finds nothing its own exports do not map, never an installed one', () => {
+        const root = suite.create();
+        plantFiles(root, { ...own, ...installed, 'other.md': '# Own', 'node_modules/prompts/other.md': '# Installed' });
+        expect(resolveMarkdownPath('prompts/other.md', safePath.join(root, 'index.ts'))).toBeNull();
+      });
+
+      it('names its package.json when that is broken', () => {
+        const root = suite.create();
+        plantFiles(root, { ...installed, 'package.json': '{' });
+        expect(() => resolveMarkdownPath('prompts/core.md', safePath.join(root, 'index.ts'))).toThrow(safePath.join(root, 'package.json'));
+      });
+
+      it('is not the project for a file under node_modules', () => {
+        const root = suite.create();
+        plantFiles(root, { ...own, ...installed });
+        expect(resolveMarkdownPath('prompts/core.md', safePath.join(root, 'node_modules/bare/index.ts'))).toBe(safePath.join(root, 'node_modules/prompts/core.md'));
+      });
+
+      it.each([
+        ['another name', { 'package.json': '{ "name": "app", "exports": { "./core.md": "./dist/core.md" } }' }],
+        ['no exports', { 'package.json': '{ "name": "prompts" }' }],
+        ['a nearer package.json of another name', { 'src/package.json': '{ "type": "module" }' }],
+      ])('looks in node_modules when it has %s', (_what, changed) => {
+        const root = suite.create();
+        plantFiles(root, { ...own, ...installed, ...changed });
+        expect(resolveMarkdownPath('prompts/core.md', safePath.join(root, 'src/index.ts'))).toBe(safePath.join(root, 'node_modules/prompts/core.md'));
+      });
+    });
+
     it('refuses exports that lead out of the package', () => {
       const root = suite.create();
       plantFiles(root, { 'secret.md': '# Secret', 'node_modules/prompts/package.json': JSON.stringify({ exports: { './core.md': './../../secret.md' } }) });

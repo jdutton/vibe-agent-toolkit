@@ -22,8 +22,13 @@ export async function readInputText(purpose: InputPurpose, path: string): Promis
  *
  * @throws an `EFTYPE` errno for a named pipe, socket or device, unread: it could be waited on for ever
  */
-export async function readTreeText(purpose: InputPurpose, path: string): Promise<string> {
-  const reader = await openInput(purpose, path);
+export function readTreeText(purpose: InputPurpose, path: string): Promise<string> {
+  return textOf(openInput(purpose, path));
+}
+
+/** All the text of a file opened by `openForReading`, which refuses what is no file; it is closed after. */
+export async function textOf(opened: Promise<CountedReader>): Promise<string> {
+  const reader = await opened;
   try {
     return (await reader.readAll()).toString('utf-8');
   } finally {

@@ -28,18 +28,6 @@ import { ioDeltaOf } from '../helpers/io-delta.js';
 
 const capability = symlinkCapability();
 
-/** A root reached through `link`, which leads to `target`; `below` is what follows the link in its path. */
-interface LinkedRoot {
-  readonly link: string;
-  readonly target: string;
-  readonly below: string;
-}
-
-const LINKED_ROOTS: [string, LinkedRoot][] = [
-  ['through a linked directory', { link: 'current', target: 'rel', below: 'docs' }],
-  ['by a link', { link: 'docs', target: 'build', below: '' }],
-];
-
 const scratch = tempDirTracker('watch-directories-');
 const running: DirectoriesWatch[] = [];
 const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
@@ -136,13 +124,6 @@ async function seenAfter(looks: Looks, change: () => void, path: string, text: s
   }
 }
 
-/** Delete `directory`, up to the end of the look that follows the watch now made above it: the next needs an event. */
-async function goneAfter(looks: Looks, directory: string, path: string): Promise<void> {
-  await seenAfter(looks, () => rmSync(directory, { recursive: true, force: true }), path, undefined);
-  await looks.until(() => true);
-  await new Promise((resolve) => setImmediate(resolve));
-}
-
 const REAL_WAYS: readonly NodeJS.Platform[] = process.platform === 'darwin' ? ['darwin', 'linux'] : [process.platform];
 
 describe.each(REAL_WAYS)('watchDirectories over a real tree, as on %s', (system) => {
@@ -181,7 +162,7 @@ describe.each(REAL_WAYS)('watchDirectories over a real tree, as on %s', (system)
   it('waits for a root that is deleted, then made again', async () => {
     writeFileSync(at('a.md'), 'one');
     const looks = await restingLooksAt();
-    await goneAfter(looks, root, at('a.md'));
+    await seenAfter(looks, () => rmSync(root, { recursive: true, force: true }), at('a.md'), undefined);
     for (const text of ['two', 'three']) {
       await seenAfter(looks, () => {
         mkdirSyncReal(root, { recursive: true });
@@ -190,47 +171,12 @@ describe.each(REAL_WAYS)('watchDirectories over a real tree, as on %s', (system)
     }
     expect(looks.count()).toBeGreaterThan(4);
   });
-
-  it('waits for a root that is not there yet, two directories down', async () => {
-    const later = at('not', 'yet');
-    const file = safePath.join(later, 'a.md');
-    const looks = await restingLooksAt(later);
-    for (const text of ['one', 'two']) {
-      await seenAfter(looks, () => {
-        mkdirSyncReal(later, { recursive: true });
-        writeFileSync(file, text);
-      }, file, text);
-    }
-    expect(looks.unwatched).toEqual([]);
-  });
-
-  it.skipIf(capability === null).each(LINKED_ROOTS)('sees a root reached %s deleted, made again, then changed', async (_what, linked) => {
-    const real = safePath.join(at(linked.target), linked.below);
-    mkdirSyncReal(real, { recursive: true });
-    const given = linkedRoot(linked);
-    const looks = await restingLooksAt(given);
-    const file = safePath.join(given, 'a.md');
-    await seenAfter(looks, () => writeFileSync(file, 'one'), file, 'one');
-    await goneAfter(looks, real, file);
-    for (const text of ['two', 'three']) {
-      await seenAfter(looks, () => {
-        mkdirSyncReal(real, { recursive: true });
-        writeFileSync(file, text);
-      }, file, text);
-    }
-    expect(looks.unwatched).toEqual([]);
-  });
 });
 
-function linkTo(target: string, link: string): void {
+/** A link at `link` that says `text`. */
+function linkSaying(text: string, link: string): void {
   if (capability === null) throw new Error('this host makes no links: skip the test');
-  createSymlink(capability, at(target), at(link), 'junction');
-}
-
-/** Make the link, and answer the path through it. */
-function linkedRoot({ link, target, below }: LinkedRoot): string {
-  linkTo(target, link);
-  return safePath.join(at(link), below);
+  createSymlink(capability, text, at(link), 'dir');
 }
 
 interface StandInWatches {
@@ -245,7 +191,7 @@ interface StandInWatches {
   /** Send an event at `name` in `path`, as the system would. */
   readonly send: (path: string, name: string | null) => void;
   /** End the watch on `path`, as the system would. */
-  readonly fail: (path: string) => void;
+  readonly fail: (path: string, error?: Error) => void;
 }
 
 /** What `fs.watch` throws, or emits. */
@@ -271,10 +217,10 @@ function standInWatches(): StandInWatches {
     refused: new Map(),
     before: () => undefined,
     send: (path, name) => last(path).changed('change', name),
-    fail: (path) => {
+    fail: (path, error = watchError('EMFILE', -24)) => {
       const { watcher } = last(path);
       drop(watcher);
-      watcher.emit('error', watchError('EMFILE', -24));
+      watcher.emit('error', error);
     },
   };
   const watch = (path: string, { recursive }: { recursive: boolean }, changed: (event: string, name: string | null) => void): EventEmitter => {
@@ -294,6 +240,11 @@ function standInWatches(): StandInWatches {
 /** Let the settling time pass, and the looks it brings finish. */
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(100);
+};
+
+/** Let the root be asked for `times` more. */
+const ask = async (times = 1): Promise<void> => {
+  for (let one = 0; one < times; one += 1) await vi.advanceTimersByTimeAsync(1000);
 };
 
 /** Nothing is left that would bring a look. */
@@ -447,50 +398,93 @@ describe('watchDirectories, event by event', () => {
     expect(watches.made).toEqual([here, `${here}/sub`]);
   });
 
-  it.each(['darwin', 'linux'] as const)('ends, saying why, when the system stops watching a root that is there (%s)', async (system) => {
+  it.each([['darwin', 'EMFILE', -24], ['linux', 'EMFILE', -24], ['win32', 'EPERM', -1]] as const)('ends, saying why, when the system stops watching a root that is there (%s, %s)', async (system, code, errno) => {
     watchAs(system);
     const looks = await settledLooksAt();
-    const ended = expect(looks.watch.ended).rejects.toThrow(`${here} cannot be watched: EMFILE: refused, watch`);
-    watches.fail(here);
+    const ended = expect(looks.watch.ended).rejects.toThrow(`${here} cannot be watched: ${code}: refused, watch`);
+    watches.fail(here, watchError(code, errno));
     await settle();
     await ended;
-    expect(looks.unwatched).toEqual([`${here} EMFILE`]);
+    expect(looks.unwatched).toEqual([`${here} ${code}`]);
     expect(looks.count()).toBe(2);
     expect(watches.open()).toEqual([]);
     expectRest();
   });
 
-  it('waits above a root that is gone when the system ends its watch, and says nothing', async () => {
+  it('looks at once when the root is not there, then asks once a second, listing and watching nothing, and looks when it is made', async () => {
+    const later = at('not', 'yet');
+    const looks = await looksAt(later);
+    expect(looks.count()).toBe(1);
+    const delta = await ioDeltaOf(() => ask(3));
+    expect(delta['io.fs.realpath']).toBeGreaterThan(0);
+    expect([delta['io.fs.readdir'], delta['io.fs.watch']]).toEqual([undefined, undefined]);
+    expect(looks.count()).toBe(1);
+    expect(watches.made).toEqual([]);
+    mkdirSyncReal(later, { recursive: true });
+    await ask();
+    expect(watches.open()).toEqual([realOf(later)]);
+    expect(looks.count()).toBe(2);
+    await settle();
+    expect(looks.count()).toBe(3);
+    expect(looks.unwatched).toEqual([]);
+    expectRest();
+  });
+
+  it('asks for a root that is gone when the system ends its watch, and says nothing', async () => {
     const looks = await settledLooksAt();
     rmSync(root, { recursive: true });
     watches.fail(here);
     await settle();
-    expect(watches.open()).toEqual([realOf(safePath.join(root, '..'))]);
-    await settle();
-    expectRest();
+    expect(looks.count()).toBe(3);
+    await ask(2);
+    expect(looks.count()).toBe(3);
+    expect(watches.open()).toEqual([]);
     mkdirSyncReal(root);
-    watches.send(realOf(safePath.join(root, '..')), 'unrelated');
-    expectRest();
-    watches.send(realOf(safePath.join(root, '..')), 'TREE');
-    await settle();
+    await ask();
     expect(watches.open()).toEqual([here]);
     expect(looks.unwatched).toEqual([]);
   });
 
-  it('waits above a root that goes between being found and being watched', async () => {
+  it('asks for a root that goes between being found and being watched', async () => {
     watches.before = (path) => {
       if (path === here) rmSync(root, { recursive: true, force: true });
     };
     const looks = await looksAt();
-    expect(watches.open()).toEqual([realOf(safePath.join(root, '..'))]);
+    expect(watches.open()).toEqual([]);
     expect(looks.unwatched).toEqual([]);
+    watches.before = () => undefined;
+    mkdirSyncReal(root);
+    await ask();
+    expect(watches.open()).toEqual([here]);
+  });
+
+  it.skipIf(capability === null).each([
+    ['a file has its name', () => { writeFileSync(at('docs'), ''); }],
+    ['it is a link through a directory that is not there, back to its own name', () => { linkSaying('missing/../docs', 'docs'); }],
+  ])('waits for the root while %s', async (_what, occupy) => {
+    occupy();
+    const looks = await looksAt(at('docs'));
+    await ask(2);
+    expect(looks.count()).toBe(1);
+    rmSync(at('docs'));
+    mkdirSyncReal(at('docs'));
+    await ask();
+    expect(watches.open()).toEqual([`${here}/docs`]);
+  });
+
+  it('stops asking when it is closed', async () => {
+    const looks = await looksAt(at('missing'));
+    looks.watch.close();
+    await looks.watch.ended;
+    expectRest();
   });
 
   it.skipIf(capability === null)('watches a linked root where it really is, and tells of what lies below it', async () => {
     watchAs('linux');
     mkdirSyncReal(at('build', 'sub'), { recursive: true });
+    linkSaying('build', 'docs');
     const asked = new Set<string>();
-    const looks = await settledLooksAt(linkedRoot({ link: 'docs', target: 'build', below: '' }), undefined, (path) => {
+    const looks = await settledLooksAt(at('docs'), undefined, (path) => {
       asked.add(path);
       return true;
     });
@@ -501,32 +495,52 @@ describe('watchDirectories, event by event', () => {
     expect([...asked]).toEqual(['sub', 'sub/a.md']);
   });
 
-  it.skipIf(capability === null).each(LINKED_ROOTS)('waits for a root reached %s where it will really be', async (_what, linked) => {
-    if (linked.below !== '') mkdirSyncReal(at(linked.target));
-    const above = linked.below === '' ? here : `${here}/${linked.target}`;
-    const looks = await settledLooksAt(linkedRoot(linked));
-    expect(watches.open()).toEqual([above]);
-    const real = safePath.join(at(linked.target), linked.below);
-    mkdirSyncReal(real);
-    watches.send(above, linked.below === '' ? linked.target : linked.below);
-    await settle();
-    expect(watches.open()).toEqual([realOf(real)]);
+  it.skipIf(capability === null)('finds a root that is made where links in links lead', async () => {
+    mkdirSyncReal(at('releases', 'v1'), { recursive: true });
+    linkSaying('releases/v1', 'current');
+    linkSaying('../shared/docs', 'releases/v1/docs');
+    const looks = await looksAt(at('current', 'docs'));
+    await ask();
+    expect(looks.count()).toBe(1);
+    mkdirSyncReal(at('releases', 'shared', 'docs'), { recursive: true });
+    await ask();
+    expect(watches.open()).toEqual([`${here}/releases/shared/docs`]);
     expect(looks.unwatched).toEqual([]);
   });
 
-  it.skipIf(capability === null)('names a root that is a link to itself, and waits for another', async () => {
-    linkTo('loop', 'loop');
-    const looks = await settledLooksAt(at('loop'));
+  it.skipIf(capability === null)('names a root that is a link to itself once, and waits for another', async () => {
+    const looks = await looksAt(at('loop'));
+    linkSaying('loop', 'loop');
+    await ask(3);
     expect(looks.unwatched).toEqual([`${at('loop')} ELOOP`]);
-    expect(watches.open()).toEqual([here]);
+    expect(looks.count()).toBe(2);
+    rmSync(at('loop'));
+    await ask();
+    // It is not refused any more, only missing: the caller may say something else of that.
+    expect(looks.count()).toBe(3);
+    mkdirSyncReal(at('loop'));
+    await ask();
+    expect(watches.open()).toEqual([`${here}/loop`]);
+    expect(looks.unwatched).toHaveLength(1);
   });
 
-  it('names each directory above a missing root that the system will not watch', async () => {
-    mkdirSyncReal(at('a', 'b'), { recursive: true });
-    watches.refused.set(`${here}/a/b`, watchError('EACCES', -13)).set(`${here}/a`, watchError('EACCES', -13));
-    const looks = await settledLooksAt(at('a', 'b', 'missing'));
-    expect(looks.unwatched).toEqual([`${here}/a/b EACCES`, `${here}/a EACCES`]);
-    expect(watches.open()).toEqual([here]);
+  it.skipIf(CANNOT_DENY_READS).each([['the root', 'closed'], ['a directory above it', '.']])('names a root once while %s may not be read, and watches it when it may', async (_what, shut) => {
+    watchAs('linux');
+    mkdirSyncReal(at('above', 'closed'), { recursive: true });
+    const denied = at('above', shut);
+    chmodSync(denied, 0o000);
+    let looks: Looks;
+    try {
+      looks = await looksAt(at('above', 'closed'));
+      await ask(2);
+      expect(looks.unwatched).toEqual([expect.stringMatching(/above\/closed EACCES$/)]);
+      expect(looks.count()).toBe(1);
+    } finally {
+      chmodSync(denied, 0o755);
+    }
+    await ask();
+    expect(watches.open()).toEqual([`${here}/above/closed`]);
+    expect(looks.unwatched).toHaveLength(1);
   });
 
   it('names a directory again when it is refused again', async () => {
@@ -596,7 +610,7 @@ describe('watchDirectories, event by event', () => {
     }
   });
 
-  it('throws, saying why, when no directory at all can be watched', async () => {
+  it('throws, saying why, when the system has no watch to give the root', async () => {
     const refusal = watchError('EMFILE', -24);
     watches.before = () => {
       throw refusal;

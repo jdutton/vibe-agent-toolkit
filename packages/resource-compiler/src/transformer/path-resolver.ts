@@ -4,12 +4,14 @@
  * for `pkg/core.md` is the declaration beside it, `core.md.d.ts`.
  */
 
-import { dirname, isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute } from 'node:path';
 
 import { nodeModulesAbove, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
 import { ASSET_REFERENCE_UNREADABLE_CODE, entryPresentIn, followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
 
 import { exportedPath } from './package-exports.js';
+
+const PACKAGE_JSON = 'package.json';
 
 /** Whether `candidate` resolves, its link chain read beneath the importing file's directory (a refusal throws). */
 function markdownPathPresent(candidate: string, containingFile: string): boolean {
@@ -61,28 +63,47 @@ function resolveRelativePath(modulePath: string, containingFile: string): string
 }
 
 /**
- * {@link resolveMarkdownPath} for a package's path. The package first, as Node picks it: the one in the
- * nearest `node_modules` that has it, and no other. In it, the file its `exports` map the path to. Of a
- * path they say nothing of, the file that is there: Node would refuse it, but nothing here is loaded.
+ * {@link resolveMarkdownPath} for a package's path. The package first, as Node picks it: the one the
+ * importer is in, when it has that name and says what it exports; else the one in the nearest
+ * `node_modules` that has it, and no other. In it, the file its `exports` map the path to. Of a path an
+ * installed one says nothing of, the file that is there: Node would refuse it, but nothing here is loaded.
  */
 function resolvePackagePath(modulePath: string, containingDir: string): string | null {
   const [name] = /^@[^/]*\/[^/]*/.exec(modulePath) ?? /^[^/]*/.exec(modulePath) ?? [''];
+  const subpath = modulePath.slice(name.length + 1);
+  const own = packageAround(containingDir);
+  const ownManifest = own === undefined ? undefined : manifestOf(own, modulePath);
+  if (own !== undefined && ownManifest?.name === name && ownManifest.exports !== undefined && ownManifest.exports !== null) {
+    return presentIn(own, exportedPath(ownManifest.exports, `./${subpath}`) ?? null);
+  }
+
   const holder = nodeModulesAbove(containingDir).find((directory) => entryPresentIn(directory, name, 'packageResolution'));
   if (holder === undefined) return null;
-
   const directory = safePath.join(holder, name);
-  const subpath = modulePath.slice(name.length + 1);
-  const exported = exportedPath(exportsOf(directory, modulePath), `./${subpath}`);
-  if (exported === null || !entryPresentIn(directory, exported ?? subpath, 'packageResolution')) return null;
-  return exported === undefined ? safePath.join(directory, subpath) : safePath.joinUnderRoot(directory, exported);
+  const exported = exportedPath(manifestOf(directory, modulePath)?.exports, `./${subpath}`);
+  return presentIn(directory, exported === undefined ? subpath : exported);
 }
 
-/** The `exports` of the package in `directory`; `undefined` when it has none, or no manifest. */
-function exportsOf(directory: string, modulePath: string): unknown {
-  if (!entryPresentIn(directory, 'package.json', 'packageResolution')) return undefined;
-  const manifest = safePath.join(directory, 'package.json');
+/** The path of the package's file `inPackage`; `null` when it has none, or the package closes it (`null`). */
+function presentIn(directory: string, inPackage: string | null): string | null {
+  return inPackage !== null && entryPresentIn(directory, inPackage, 'packageResolution') ? safePath.joinUnderRoot(directory, inPackage) : null;
+}
+
+/** The directory of the package `directory` is in, as Node finds it: the nearest with a `package.json`, not past a `node_modules`. */
+function packageAround(directory: string): string | undefined {
+  for (let at = directory; basename(at) !== 'node_modules'; at = dirname(at)) {
+    if (entryPresentIn(at, PACKAGE_JSON, 'packageResolution')) return at;
+    if (dirname(at) === at) return undefined;
+  }
+  return undefined;
+}
+
+/** What the `package.json` in `directory` says; `undefined` when there is none. */
+function manifestOf(directory: string, modulePath: string): { name?: unknown; exports?: unknown } | undefined {
+  if (!entryPresentIn(directory, PACKAGE_JSON, 'packageResolution')) return undefined;
+  const manifest = safePath.join(directory, PACKAGE_JSON);
   try {
-    return (JSON.parse(outside.readFileSync('packageResolution', manifest).toString('utf-8')) as { exports?: unknown } | null)?.exports;
+    return (JSON.parse(outside.readFileSync('packageResolution', manifest).toString('utf-8')) as { name?: unknown; exports?: unknown } | null) ?? undefined;
   } catch (cause) {
     throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(cause)}). Fix or reinstall the package.`, { cause });
   }

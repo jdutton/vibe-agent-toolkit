@@ -26,12 +26,13 @@
 ### Changed
 
 - **`vat-compile-resources watch` compiles only the files that changed**, and watches exactly the files `compile`
-  matches, one in a new directory included. An input directory that does not exist is waited for, and said to be missing.
+  matches, one in a new directory included. An input directory that does not exist is looked
+  for about once a second, and said to be missing.
 - **`vat-compile-resources watch` says what it cannot see**: a match that leads to a file outside the input directory
   or the pattern, and, once each, a directory it cannot read or watch. Those past the system's watch limit are counted
   in one line. It goes on compiling the rest.
-- **The compiler's transformer fails on an import from a package whose `package.json` is broken**, naming it. The import
-  was left in the output as it was. Fix or reinstall the package.
+- **The compiler's transformer fails on an import from a package whose `package.json` is broken**, or when the
+  importing file's own is, naming it. The import was left in the output as it was. Fix or reinstall the package.
 - **`vat-compile-resources compile` and `generate-types` list files in the same order on every system.**
 - **`vat audit settings --show-paths` calls a settings file readable only when it can be read.** One that Windows
   denies or another program locks was reported as readable, and so was a directory (`EISDIR`). A device or a named pipe is not opened: `readable` is
@@ -56,8 +57,12 @@
 - **An import of a package's markdown (`import * as Doc from 'pkg/doc.md'`) inlined the text of `doc.md.d.ts` when the
   package ships one.** It now inlines the document: the one the package's `exports` map the path to (`import` before
   `require`), or the file at that path when they do not map it. Compile again.
-- **`vat audit` waited for ever on a plugin whose `hooks/hooks.json`, `.mcp.json` or manifest is a named pipe.** It
-  reports the file as unreadable (`EFTYPE`) and goes on.
+- **An import of a package's own markdown by its own name was not taken from the package's `exports`.** As in Node, the
+  `exports` of the package the importing file is in now answer first, before an installed copy of that name.
+- **`vat audit` waited for ever on a named pipe in place of a plugin's `plugin.json`, `marketplace.json` or
+  `hooks/hooks.json`**, and `vat audit --compat` on one in place of `.mcp.json`, or of a `marketplace.json` in a
+  directory above the plugin. It reports a file it could not read (`EFTYPE`). In a directory with both manifests, a
+  `marketplace.json` it cannot read leaves the plugin there unchecked, and the audit fails.
 - **The compiler lost the frontmatter of a markdown file that starts with a byte-order mark**, and took it for text.
   Compile again.
 - **Go to definition on a markdown import's path opened the generated `.md.d.ts` file.** It opens the document.

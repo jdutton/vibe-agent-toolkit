@@ -3,8 +3,9 @@ import { extname } from 'node:path';
 import { detectorFrontmatter, type EvidenceRecord, type Observation } from '@vibe-agent-toolkit/agent-skills';
 import { classifyParseFailure, type ParseDispatcher, type ParseFailureKind, readContentForParse, SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
 import { issueLocation, mapWithConcurrency, safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { readFile } from '@vibe-agent-toolkit/utils/io';
+import { openForReading, readFile } from '@vibe-agent-toolkit/utils/io';
 
+import { textOf } from './input-reads.js';
 import { readMarketplaceDefaultTargets, resolveEffectiveTargets } from './marketplace-defaults.js';
 import {
   classifyScriptFile,
@@ -45,7 +46,7 @@ interface FileCounts {
  */
 async function readPluginManifest(pluginDir: string): Promise<PluginManifest> {
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
-  const raw = (await readFile(manifestPath)).toString('utf-8');
+  const raw = await textOf(openForReading(manifestPath));
   const parsed = JSON.parse(raw) as Record<string, unknown>;
 
   if (!parsed['name'] || typeof parsed['name'] !== 'string') {

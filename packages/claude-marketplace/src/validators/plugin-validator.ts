@@ -11,9 +11,10 @@ import {
 	type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { issueLocation, promised, safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { readFileSync } from '@vibe-agent-toolkit/utils/io';
+import { issueLocation, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { openForReading } from '@vibe-agent-toolkit/utils/io';
 
+import { textOf } from '../input-reads.js';
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
 
 const PLUGIN_TYPE = 'claude-plugin' as const;
@@ -80,20 +81,10 @@ function applyPostSchemaChecks(args: {
  *   {@link AnchorRootOptions}).
  * @returns Validation result with issues
  */
-export function validatePlugin(
+export async function validatePlugin(
 	pluginPath: string,
 	options?: { strict?: boolean } & AnchorRootOptions
 ): Promise<ValidationResult> {
-	// Promise-shaped for the injectable validator type over synchronous work; a
-	// throw still arrives as a rejection.
-	return promised(() => validatePluginNow(pluginPath, options));
-}
-
-/** The synchronous body of {@link validatePlugin}. */
-function validatePluginNow(
-	pluginPath: string,
-	options?: { strict?: boolean } & AnchorRootOptions
-): ValidationResult {
 	const issues: ValidationIssue[] = [];
 	const pluginJsonPath = safePath.join(pluginPath, '.claude-plugin', 'plugin.json');
 	// Anchor contract: relative to the run's ONE stated root, never absolute.
@@ -124,7 +115,7 @@ function validatePluginNow(
 	// refused file as invalid JSON — each with a fix the reader cannot act on.
 	let content: string;
 	try {
-		content = readFileSync(pluginJsonPath).toString('utf-8');
+		content = await textOf(openForReading(pluginJsonPath));
 	} catch (error) {
 		const halted = manifestReadFailure(error, location, {
 			code: 'PLUGIN_MISSING_MANIFEST',
