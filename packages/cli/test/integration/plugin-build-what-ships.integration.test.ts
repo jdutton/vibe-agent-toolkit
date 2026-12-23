@@ -335,6 +335,40 @@ describe('plugin build — what each phase produces under skills/ (integration)'
     // instruction, and warning every build would train authors to ignore warnings.
     expect(warnings.some((m) => m.includes(GITIGNORED_SKILL) && m.includes('not tracked by git'))).toBe(false);
   });
+
+  it('warns of the other plugin files git does not track, once, and only of those it leaves out', async () => {
+    tempDir = createTestTempDir('vat-plugin-files-untracked-');
+    const outDir = writeFixture(tempDir);
+    const plugin = safePath.join(tempDir, 'plugins', PLUGIN);
+    const untracked = {
+      'hooks/hooks.json': '{}',
+      '.mcp.json': '{}',
+      // Named by the warnings of their own: a skill directory, and what ships whatever git says.
+      'skills/brand-new/SKILL.md': skillMd('brand-new'),
+      'skills/brand-new/reference.md': '# Reference',
+      '.claude-plugin/plugin.json': '{"name":"x"}',
+      'CHANGELOG.md': '# Changelog',
+      // Never shipped, tracked or not.
+      'CLAUDE.md': '# How to work on this repo',
+      [`skills/${GITIGNORED_SKILL}/more.md`]: '# Ignored',
+    };
+    for (const [file, text] of Object.entries(untracked)) {
+      mkdirSyncReal(safePath.resolve(plugin, file, '..'), { recursive: true });
+      writeTestFile(safePath.join(plugin, file), text);
+    }
+
+    const warnings: string[] = [];
+    const logger = { ...silentLogger, info: (m: string) => { if (m.includes('not tracked by git')) warnings.push(m); } };
+    await runClaudePluginBuild(tempDir, { runOutputs: [], logger });
+
+    expect(existsSync(safePath.join(outDir, '.mcp.json'))).toBe(false);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('skills/brand-new/SKILL.md');
+    expect(warnings[1]).toContain('.mcp.json, hooks/hooks.json: not tracked by git');
+    for (const quiet of ['brand-new', 'plugin.json', 'CHANGELOG.md', 'CLAUDE.md', GITIGNORED_SKILL]) {
+      expect(warnings[1]).not.toContain(quiet);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -443,6 +477,21 @@ describe('plugin build — never-package defaults and the exclude knob (integrat
 
     // ...and ordinary content is untouched by all of it.
     expect(existsSync(safePath.join(outDir, 'commands', 'go.md'))).toBe(true);
+  });
+
+  it('says nothing of an untracked file that `exclude:` leaves out, or that `files:` ships', async () => {
+    tempDir = createTestTempDir('vat-plugin-untracked-excluded-');
+    writeGuidedFixture(tempDir);
+    const plugin = safePath.join(tempDir, 'plugins', GUIDED_PLUGIN);
+    writeTestFile(safePath.join(plugin, 'scratch', 'new.md'), '# New');
+    writeTestFile(safePath.join(plugin, 'generated.js'), '// built');
+    const config = safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml');
+    writeTestFile(config, guidedConfig([LIVE_EXCLUDE], [`files: [{ source: plugins/${GUIDED_PLUGIN}/generated.js, dest: hooks/run.js }]`]));
+
+    const lines: string[] = [];
+    await runClaudePluginBuild(tempDir, { runOutputs: [], logger: { ...silentLogger, info: (m: string) => lines.push(m) } });
+
+    expect(lines.filter((line) => line.includes('not tracked by git'))).toEqual([]);
   });
 
   // The whole point of the finding: an `exclude:` pattern that no-oped has to

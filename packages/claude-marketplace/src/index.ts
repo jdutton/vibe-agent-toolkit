@@ -228,6 +228,7 @@ export {
   type SharedPopulationSource,
 } from './inventory/index.js';
 export {
+  collectAssetParseErrors,
   extractClaudePluginInventory,
   type ClaudePluginInventoryOptions,
   type GitTrackerSource,

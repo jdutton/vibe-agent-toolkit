@@ -10,7 +10,7 @@
 import { conventionalSuiteProbe, getMarketplaceOutputDir, getPluginSourceDir, isSkillPackagingInputError, listPluginSourceSkillDirs, listUntrackedPluginSkillDirs, materializeIssue, packageSkillInto, packagingConfigToPackageOptions, pluginDirInMarketplace, skillNameToFsPath, stagedPathMapper, type ConventionalSuiteProbe, type DeclaredEvalSuite, type PackageSkillResult, type RunSkillRegistries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import { type ClaudeMarketplaceConfig, type ClaudeMarketplacePluginEntry, type ExternalPluginSource, type ProjectConfig, type SkillsConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Finding, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { compareCodeUnits, everyInOrder, foldedSegment, forEachInOrder, type FsSide, isSingleFsSegment, issueLocation, mapInOrder, safePath, type SideOfPath, sideWithin, toForwardSlash, VatError, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, compareCodeUnits, everyInOrder, foldedSegment, forEachInOrder, type FsSide, isSingleFsSegment, issueLocation, mapInOrder, safePath, type SideOfPath, sideWithin, toForwardSlash, VatError, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { planTreeChanges, pathPresent, isTreeChangeResidue, writeFileUnder, applyTreePlan, direntKindFollowing, mkdir, readdir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
@@ -1350,6 +1350,28 @@ function resolveCollidingSkills(
   return { colliding, packageable, conflicts };
 }
 
+/** Most file names one warning lists. */
+const UNTRACKED_NAMES_SHOWN = 10;
+
+/** Warn, in one line, of the plugin's files the copy left out as untracked and no later phase shipped. */
+function warnOfUntrackedFiles(
+  leftOut: readonly string[],
+  { pluginDef, configDir, logger }: Pick<BuildPluginInput, 'pluginDef' | 'configDir' | 'logger'>,
+  pluginSourceDir: string,
+  pluginDir: string,
+): void {
+  const mapped = new Set((pluginDef.files ?? []).map(({ source }) => safePath.resolve(configDir, source)));
+  const missing = leftOut.filter((rel) => !mapped.has(safePath.join(pluginSourceDir, rel))
+    && !pathPresent(safePath.join(pluginDir, rel), 'entry', everywhere('destination'), 'probe'));
+  if (missing.length === 0) return;
+  const more = missing.length > UNTRACKED_NAMES_SHOWN ? ` and ${missing.length - UNTRACKED_NAMES_SHOWN} more` : '';
+  logger.info(
+    `warning: plugin '${pluginDef.name}': ${missing.slice(0, UNTRACKED_NAMES_SHOWN).join(', ')}${more}: not tracked by git, so NOT copied ` +
+      `into this plugin (the plugin build ships tracked files only). Run \`git add\` on what should ship, or ` +
+      `add it to .gitignore to silence this.`,
+  );
+}
+
 interface BuildPluginInput {
   /** The marketplace tree the plugin is built into: its plan's staged tree. */
   marketplaceDir: string;
@@ -1407,8 +1429,9 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
     );
   }
 
+  // The author's own first: one the copy cannot carry, such as a named pipe, is refused here and not left out in silence.
   if (pluginSourceExists) {
-    await parsePluginJsonFiles(pluginSourceDir);
+    await parsePluginJsonFiles(pluginSourceDir, 'source');
   }
   await writingMarketplace(`create ${pluginDir}`, () => mkdir(pluginDir, { recursive: true }));
 
@@ -1530,6 +1553,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
         // says nothing about it.
         unusedExcludePatterns: pluginDef.exclude ?? [],
         symlinksCopied: [],
+        untrackedLeftOut: [],
       };
   for (const link of treeResult.symlinksCopied) {
     logger.info(`         ${link} (symlink, copied by content)`);
@@ -1564,6 +1588,9 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
     });
     explicitFilesCopied = pluginDef.files.length;
   }
+
+  // Then what ships: a `files:` entry may have mapped another file to the same place.
+  await parsePluginJsonFiles(pluginDir, 'destination');
 
   // Phase 5: plugin.json merge-write (always last, always wins).
   // Read author plugin.json once, resolve version once — single source of
@@ -1600,6 +1627,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
     );
     logger.info(`         CHANGELOG.md`);
   }
+  warnOfUntrackedFiles(treeResult.untrackedLeftOut, input, pluginSourceDir, pluginDir);
 
   return { kind: 'built', result: {
     pluginName: pluginDef.name,

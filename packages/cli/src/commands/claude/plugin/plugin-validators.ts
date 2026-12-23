@@ -13,7 +13,7 @@
  * refuses `INPUT_UNREADABLE`.
  */
 
-import { classifyFsFault, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, type FsSide, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
 import { direntKindFollowing, readdir, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
@@ -34,12 +34,12 @@ function unlessAbsentSync<T>(path: string, read: () => T): T | undefined {
 }
 
 /** {@link unlessAbsentSync} for an async read. */
-async function unlessAbsent<T>(path: string, read: () => Promise<T>): Promise<T | undefined> {
+async function unlessAbsent<T>(path: string, side: FsSide, read: () => Promise<T>): Promise<T | undefined> {
   try {
     return await read();
   } catch (error) {
     if (isPathAbsentError(error)) return undefined;
-    throw classifyFsFault(error, { side: 'source', origin: 'content', action: 'read the plugin', path });
+    throw classifyFsFault(error, { side, origin: 'content', action: 'read the plugin', path });
   }
 }
 
@@ -60,7 +60,7 @@ function parseJsonInput(text: string, label: string, parse: (text: string) => un
  */
 export async function listPluginDirs(projectRoot: string): Promise<readonly string[]> {
   const pluginsBase = safePath.join(projectRoot, 'plugins');
-  const entries = await unlessAbsent(pluginsBase, () => readdir(pluginsBase, { withFileTypes: true }));
+  const entries = await unlessAbsent(pluginsBase, 'source', () => readdir(pluginsBase, { withFileTypes: true }));
   if (entries === undefined) return [];
 
   const kinds = await Promise.all(entries.map((e) => direntKindFollowing(pluginsBase, e, projectRoot)));
@@ -104,8 +104,8 @@ export function verifyNoCaseCollidingPluginNames(names: readonly string[]): void
 }
 
 /** Refuse the file at `path`, which the build copies as it is, unless Claude can load it as JSON. */
-async function parseJsonFileIfPresent(path: string, label: string): Promise<void> {
-  const raw = await unlessAbsent(path, () => readShippedText(path));
+async function parseJsonFileIfPresent(path: string, label: string, side: FsSide): Promise<void> {
+  const raw = await unlessAbsent(path, side, () => readShippedText(path));
   if (raw !== undefined) parseJsonInput(raw, label, (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
 }
 
@@ -125,10 +125,16 @@ export function readAuthorPluginJson(
     : parseJsonInput(content.text, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;
 }
 
-export async function parsePluginJsonFiles(pluginSourceDir: string): Promise<void> {
+/**
+ * Refuse a plugin whose `hooks/hooks.json` or `.mcp.json` Claude would not load.
+ *
+ * @param side - `source` for the plugin as authored, `destination` for the one this run built
+ */
+export async function parsePluginJsonFiles(pluginDir: string, side: FsSide): Promise<void> {
   await parseJsonFileIfPresent(
-    safePath.join(pluginSourceDir, 'hooks', 'hooks.json'),
+    safePath.join(pluginDir, 'hooks', 'hooks.json'),
     'hooks/hooks.json',
+    side,
   );
-  await parseJsonFileIfPresent(safePath.join(pluginSourceDir, '.mcp.json'), '.mcp.json');
+  await parseJsonFileIfPresent(safePath.join(pluginDir, '.mcp.json'), '.mcp.json', side);
 }

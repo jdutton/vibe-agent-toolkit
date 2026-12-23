@@ -69,6 +69,7 @@ const BARREL_EXPORTS = [
   'buildMultipartFormData',
   'checkSettingsCompatibility',
   'classifyCompatibilityFailure',
+  'collectAssetParseErrors',
   'computeVerdicts',
   'crawlSkillLinkRegistry',
   'createOrgApiClientFromEnv',

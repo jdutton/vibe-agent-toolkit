@@ -47,6 +47,7 @@ const RUN_INTEGRITY_CODE = 'RESOURCE_CHECK_BROKEN';
 const SYMLINK_CAP = symlinkCapability();
 const MANIFEST_DIR = '.claude-plugin';
 const PLUGIN_JSON = 'plugin.json';
+const HOOKS_JSON = 'hooks/hooks.json';
 /** The root-relative path most cases put their declared plugin at. */
 const PLUGIN_A = 'plugins/a';
 /** The one declared entry most cases share: `a`, at the conventional location. */
@@ -310,6 +311,50 @@ describe('marketplace validate — the denominator is the DECLARED local sources
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it.each([HOOKS_JSON, '.mcp.json'])('reports a declared plugin whose %s is not JSON, which Claude would not load', async (file) => {
+    const root = safePath.join(tmp, `asset-not-json-${file.replaceAll('/', '-')}`);
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    mkdirSyncReal(safePath.join(root, PLUGIN_A, 'hooks'), { recursive: true });
+    writeFileSync(safePath.join(root, PLUGIN_A, file), '{bad');
+
+    const { exitCode, doc } = await validate(root);
+
+    expect(exitCode).toBe(1);
+    expect(doc.findings.filter((i) => i.severity === 'error').map((i) => [i.code, i.location])).toEqual([
+      ['PLUGIN_INVALID_JSON', `${PLUGIN_A}/${file}`],
+    ]);
+    expect(reportData(doc).plugins.map((p) => [p.path, p.manifestRead, p.summary.errors])).toEqual([[PLUGIN_A, true, 1]]);
+  });
+
+  it('reports a hooks.json with a byte-order mark, and passes a well-formed one', async () => {
+    const root = safePath.join(tmp, 'asset-marked');
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    const hooks = safePath.join(root, PLUGIN_A, HOOKS_JSON);
+    writeJson(hooks, { hooks: {} });
+    await expectPassedValidating(root, [['a', PLUGIN_A]]);
+
+    writeFileSync(hooks, '\uFEFF{"hooks":{}}');
+    const { exitCode, doc } = await validate(root);
+    expect(exitCode).toBe(1);
+    expect(doc.findings.map((i) => i.code)).toContain('PLUGIN_INVALID_JSON');
+  });
+
+  it('refuses the RUN when the OS will not read a plugin\'s hooks.json', async () => {
+    const root = safePath.join(tmp, 'hooks-unreadable');
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    mkdirSyncReal(safePath.join(root, PLUGIN_A, HOOKS_JSON), { recursive: true });
+
+    const doc = await expectUnreadRefusal(root, `${PLUGIN_A}/${HOOKS_JSON}`);
+    const unreadable = doc.findings.filter((i) => i.code === 'SCAN_PATH_UNREADABLE');
+    expect(unreadable.map((i) => i.location)).toEqual([`${PLUGIN_A}/${HOOKS_JSON}`]);
+    expect(unreadable[0]?.message).toContain('EISDIR');
+    expect(unreadable[0]?.message).not.toContain(toForwardSlash(tmp));
+    expect(reportData(doc).plugins.map((p) => [p.path, p.manifestRead])).toEqual([[PLUGIN_A, true]]);
   });
 
   it('stays green for a manifest whose entries are all remote, with no `plugins/` at all', async () => {
@@ -619,6 +664,16 @@ describe.skipIf(SYMLINK_CAP === null)('marketplace validate — containment hold
     createSymlink(cap, safePath.join(outsideSkills, 'leak', 'SKILL.md'), safePath.join(root, SKILL_LEAK), 'file');
 
     await expectRefusedBelowSource(root, SKILL_LEAK);
+  });
+
+  it('refuses a hooks.json file link that points out, by name, and does not parse it', async () => {
+    const { root, plugin } = containedPluginRoot('hooks-out');
+    const outsideHooks = safePath.join(tmp, 'outside', 'broken-hooks.json');
+    writeFileSync(outsideHooks, '{bad');
+    mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
+    createSymlink(cap, outsideHooks, safePath.join(plugin, HOOKS_JSON), 'file');
+
+    await expectRefusedBelowSource(root, `${PLUGIN_A}/${HOOKS_JSON}`);
   });
 
   it('refuses a plugin.json file link that points out, by name, and does not parse it', async () => {

@@ -128,7 +128,7 @@ export async function extractClaudePluginInventory(
 	);
 	const unexpected = await buildUnexpected(absolute, shape, list);
 
-	await collectAssetParseErrors(absolute, parseErrors, purpose);
+	await collectAssetParseErrors(absolute, parseErrors, purpose, () => true);
 
 	return new ClaudePluginInventory({
 		path: absolute,
@@ -557,8 +557,10 @@ async function buildUnexpected(
  * missing files are silently skipped. A file that is there and cannot be READ
  * is recorded too — it used to be skipped like a missing one, which passed an
  * unreadable hooks.json as valid.
+ *
+ * @param mayRead - Asked of each path before anything opens it; one it declines is passed over
  */
-async function collectAssetParseErrors(absolute: string, parseErrors: ParseErrors, purpose: InputPurpose): Promise<void> {
+export async function collectAssetParseErrors(absolute: string, parseErrors: ParseErrors, purpose: InputPurpose, mayRead: (path: string) => boolean): Promise<void> {
 	const checks: Array<{ path: string; label: string }> = [
 		{ path: safePath.join(absolute, 'hooks', 'hooks.json'), label: 'hooks/hooks.json' },
 		{ path: safePath.join(absolute, '.mcp.json'), label: '.mcp.json' },
@@ -566,7 +568,7 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 
 	// In order: `parseErrors` order.
 	await forEachInOrder(checks, async ({ path, label }) => {
-		if (presenceOrRecord(path, absolute, parseErrors) !== 'present') return;
+		if (!mayRead(path) || presenceOrRecord(path, absolute, parseErrors) !== 'present') return;
 		let raw: string;
 		try {
 			raw = await readTreeText(purpose, path);

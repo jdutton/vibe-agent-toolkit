@@ -4,6 +4,7 @@
  * Validates a marketplace directory with strict requirements:
  * - .claude-plugin/marketplace.json must exist and be valid
  * - Each plugin must have valid plugin.json with version (error, not warning)
+ * - A plugin's hooks/hooks.json and .mcp.json must be JSON that Claude loads (error)
  * - LICENSE file must exist (error)
  * - README.md should exist (warning)
  * - CHANGELOG.md should exist (warning)
@@ -21,7 +22,7 @@ import {
   validateSkill,
   type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
-import { validatePlugin } from '@vibe-agent-toolkit/claude-marketplace';
+import { type ClaudePluginInventory, collectAssetParseErrors, validatePlugin } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   anchoredAt,
   buildReport,
@@ -152,9 +153,14 @@ class WalkBoundary {
   unreadable(abs: string, error: unknown): ValidationIssue {
     const fault = fsFaultOf(error);
     if (fault === undefined) throw error;
+    return this.notRead(abs, `read refused with ${fault.errno}`);
+  }
+
+  /** {@link unreadable}, for a refusal its reader has already put into words. */
+  notRead(abs: string, why: string): ValidationIssue {
     const location = issueLocation(abs, this.marketplacePath);
     this.unread.push(location);
-    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: read refused with ${fault.errno}` });
+    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}` });
   }
 }
 
@@ -477,7 +483,8 @@ async function validateContainedPlugin(
   const manifestRead = !rawResult.issues.some(
     (issue) => issue.code === 'SCAN_PATH_UNREADABLE' && issue.location === manifestLocation,
   );
-  const pluginIssues = resolveFindings(rawResult.issues, validation ?? {});
+  const assets = await assetFindings(pluginDir, marketplacePath, boundary);
+  const pluginIssues = resolveFindings([...rawResult.issues, ...assets], validation ?? {});
   return {
     manifestRead,
     result: {
@@ -486,6 +493,17 @@ async function validateContainedPlugin(
       ...summarizeIssues(pluginIssues),
     },
   };
+}
+
+/** What is wrong with the plugin's `hooks/hooks.json` and `.mcp.json`: with either one broken, Claude does not load the plugin. */
+async function assetFindings(pluginDir: string, marketplacePath: string, boundary: WalkBoundary): Promise<ValidationIssue[]> {
+  const rows: ClaudePluginInventory['parseErrors'] = [];
+  await collectAssetParseErrors(pluginDir, rows, 'operatorPath', (path) => boundary.contains(path));
+  return rows.map(({ path, message, unreadable }) => {
+    const location = issueLocation(path, marketplacePath);
+    const why = message.replaceAll(path, location);
+    return unreadable === true ? boundary.notRead(path, why) : { severity: 'error', code: 'PLUGIN_INVALID_JSON', message: why, location };
+  });
 }
 
 /** One contained plugin directory's validation, and whether its manifest was opened at all. */
@@ -1051,8 +1069,8 @@ Output (YAML on stdout — the report envelope):
           manifestRead: false and the RESOURCE_CHECK_BROKEN finding names it
           (exit 1) beside the SCAN_PATH_UNREADABLE warning — never a pass. So
           is a plugin's skills/ directory the OS will not list, or a skill
-          directory or SKILL.md it will not stat or read: named in that
-          finding (exit 1), each beside its SCAN_PATH_UNREADABLE warning.
+          directory, SKILL.md, hooks/hooks.json or .mcp.json it will not stat
+          or read: named in that finding (exit 1), each beside its SCAN_PATH_UNREADABLE warning.
 
   stderr prints every error in full; --verbose adds every warning and info.
   The document is the same either way.
