@@ -357,7 +357,7 @@ const ERRNO = /^E[A-Z\d]+$/u;
 /** The system's own timeout, and Node's when every address of a name ran out of time. */
 const TIMED_OUT = /(?:TIMEDOUT|_TIMEOUT)$/u;
 
-/** All Node says of a connection that closed too soon. A reset by the system has a syscall instead (`read ECONNRESET`). */
+/** What Node says of a connection that closed too soon. A reset by the system has a syscall instead (`read ECONNRESET`). */
 const HANG_UPS: ReadonlySet<unknown> = new Set(['socket hang up', 'Client network socket disconnected before secure TLS connection was established']);
 
 /** What is read off a foreign error: two fields, each only in the shape Node gives it, and a message that is one of {@link HANG_UPS}. */

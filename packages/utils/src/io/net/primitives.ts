@@ -167,7 +167,8 @@ function plainHeaders(message: IncomingMessage): Record<string, string> {
  * that of every open connection a request takes, and to end the request with "socket hang up" when there are
  * some (https://github.com/nodejs/node/issues/68144). It is meant for a connection used before, which none here
  * is. On one just opened they are the server's half of the TLS handshake, or its session tickets, so waiting for
- * the handshake to end is not enough. The question is put to a Node internal, also for TLS over `socket`, and
+ * the handshake to end is not enough. On plain http they can be an answer sent early, by a peer that could
+ * give the same answer a moment later. The question is put to a Node internal, also for TLS over `socket`, and
  * nothing public changes the answer short of wrapping every connection the proxy library makes in a stream.
  *
  * Delete it once no supported Node asks this of a new connection: the test of every route says so.
