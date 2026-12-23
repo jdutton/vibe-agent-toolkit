@@ -4,35 +4,29 @@
  *
  * Built from the AST alone: no program and no checker, so a scan of every source stays one parse.
  * Value names only. An ambient `declare` declares the global, so it makes no local.
+ *
+ * CommonJS so `eslint.config.js` can load it with nothing built. Types: `lexical-scope.d.cts`.
  */
 
-import ts from 'typescript';
+'use strict';
 
-/** One name's declaration. */
-export interface Declaration {
-  /** The node that declares it: an import binding, a variable declaration, a function. */
-  readonly node: ts.Node;
-  /** The import statement an import binding belongs to. */
-  readonly importedBy: ts.ImportDeclaration | undefined;
-  /** Whether it is a `const`, which holds one value for its whole life. */
-  readonly isConst: boolean;
-  /** The scope the declaration is in. */
-  readonly scope: Scope;
-}
+const ts = require('typescript');
 
 /** The names one scope declares, inside the scopes around it. */
-export class Scope {
-  private readonly names = new Map<string, Declaration>();
+class Scope {
+  names = new Map();
 
-  constructor(private readonly outer: Scope | undefined) {}
+  constructor(outer) {
+    this.outer = outer;
+  }
 
   /** The declaration `name` refers to here, or undefined when no scope declares it: a global. */
-  lookup(name: string): Declaration | undefined {
+  lookup(name) {
     return this.names.get(name) ?? this.outer?.lookup(name);
   }
 
   /** Declare every identifier `name` binds, patterns included. */
-  declare(name: ts.BindingName | undefined, node: ts.Node, extra: { isConst?: boolean; importedBy?: ts.ImportDeclaration } = {}): void {
+  declare(name, node, extra = {}) {
     if (name === undefined) return;
     if (ts.isIdentifier(name)) {
       this.names.set(name.text, { node, importedBy: extra.importedBy, isConst: extra.isConst ?? false, scope: this });
@@ -45,30 +39,30 @@ export class Scope {
 }
 
 /** Whether a statement carries `declare`: it is erased, and names something that exists elsewhere. */
-export function isAmbient(node: ts.Node): boolean {
+function isAmbient(node) {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword);
 }
 
 /** What keeps the `var`s inside it. Kinds, not `ts.is...` calls: every node of every source is asked. */
-const HOLDS_VARS: ReadonlySet<ts.SyntaxKind> = new Set([
+const HOLDS_VARS = new Set([
   ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.FunctionExpression, ts.SyntaxKind.ArrowFunction,
   ts.SyntaxKind.MethodDeclaration, ts.SyntaxKind.Constructor, ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor,
   ts.SyntaxKind.ClassStaticBlockDeclaration, ts.SyntaxKind.ModuleBlock,
 ]);
 
 /** What opens a scope of its own. */
-const OPENS_SCOPE: ReadonlySet<ts.SyntaxKind> = new Set([
+const OPENS_SCOPE = new Set([
   ...HOLDS_VARS, ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block, ts.SyntaxKind.CaseBlock, ts.SyntaxKind.ClassExpression,
   ts.SyntaxKind.CatchClause, ts.SyntaxKind.ForStatement, ts.SyntaxKind.ForInStatement, ts.SyntaxKind.ForOfStatement,
 ]);
 
-function declareList(scope: Scope, list: ts.VariableDeclarationList): void {
+function declareList(scope, list) {
   const isConst = (list.flags & ts.NodeFlags.Const) !== 0;
   for (const declaration of list.declarations) scope.declare(declaration.name, declaration, { isConst });
 }
 
 /** Declare every `var` under `node` in `scope`, wherever it is nested, short of another function. */
-function declareVars(scope: Scope, node: ts.Node): void {
+function declareVars(scope, node) {
   ts.forEachChild(node, (child) => {
     if (HOLDS_VARS.has(child.kind) || isAmbient(child)) return;
     if (ts.isVariableDeclarationList(child) && (child.flags & ts.NodeFlags.BlockScoped) === 0) declareList(scope, child);
@@ -76,7 +70,7 @@ function declareVars(scope: Scope, node: ts.Node): void {
   });
 }
 
-function declareImport(scope: Scope, statement: ts.ImportDeclaration): void {
+function declareImport(scope, statement) {
   const clause = statement.importClause;
   if (clause === undefined) return;
   const extra = { importedBy: statement };
@@ -88,7 +82,7 @@ function declareImport(scope: Scope, statement: ts.ImportDeclaration): void {
 }
 
 /** Declare what the statements of one block declare. */
-function declareStatements(scope: Scope, statements: readonly ts.Statement[]): void {
+function declareStatements(scope, statements) {
   for (const statement of statements) {
     if (isAmbient(statement)) continue;
     if (ts.isImportDeclaration(statement)) declareImport(scope, statement);
@@ -100,10 +94,10 @@ function declareStatements(scope: Scope, statements: readonly ts.Statement[]): v
 }
 
 /** Declare what `node` itself brings into scope for its children, statements apart. */
-function declareOwn(scope: Scope, node: ts.Node): void {
+function declareOwn(scope, node) {
   if (ts.isFunctionLike(node)) {
     if (ts.isFunctionExpression(node)) scope.declare(node.name, node);
-    for (const parameter of node.parameters) scope.declare(parameter.name as ts.BindingName, parameter);
+    for (const parameter of node.parameters) scope.declare(parameter.name, parameter);
   } else if (ts.isClassExpression(node)) scope.declare(node.name, node);
   else if (ts.isCatchClause(node)) scope.declare(node.variableDeclaration?.name, node);
   else if ((ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) && node.initializer !== undefined && ts.isVariableDeclarationList(node.initializer)) {
@@ -112,16 +106,16 @@ function declareOwn(scope: Scope, node: ts.Node): void {
 }
 
 /** The statements `node` holds directly, when it is a block of them. */
-function statementsOf(node: ts.Node): readonly ts.Statement[] {
+function statementsOf(node) {
   if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node)) return node.statements;
   return ts.isCaseBlock(node) ? node.clauses.flatMap((clause) => [...clause.statements]) : [];
 }
 
 /** Each opened scope, by the node that opens it: several checks walk the same parsed source. */
-const opened = new WeakMap<ts.Node, Scope>();
+const opened = new WeakMap();
 
 /** The scope `node`'s children are in: its own inside `outer` when `node` opens one, else `outer`. */
-export function scopeInside(node: ts.Node, outer: Scope | undefined): Scope {
+function scopeInside(node, outer) {
   if (outer !== undefined && !OPENS_SCOPE.has(node.kind)) return outer;
   const known = opened.get(node);
   if (known !== undefined) return known;
@@ -132,3 +126,5 @@ export function scopeInside(node: ts.Node, outer: Scope | undefined): Scope {
   opened.set(node, scope);
   return scope;
 }
+
+module.exports = { isAmbient, Scope, scopeInside };

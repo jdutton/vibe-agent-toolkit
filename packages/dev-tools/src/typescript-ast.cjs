@@ -1,13 +1,18 @@
 /**
  * TypeScript AST helpers for the checks that hold a rule over what a `src` file
  * loads at runtime.
+ *
+ * CommonJS so `eslint.config.js` can load it with nothing built. Types: `typescript-ast.d.cts`.
  */
 
-import { safePath } from '@vibe-agent-toolkit/utils';
-import ts from 'typescript';
+'use strict';
+
+const path = require('node:path');
+
+const ts = require('typescript');
 
 /** Each text's AST per script kind, once parsed — see {@link sourceOf}. */
-const parsed = new Map<ts.ScriptKind, Map<string, ts.SourceFile>>();
+const parsed = new Map();
 
 /** A JavaScript file's extension: parsed as JS, where TypeScript syntax is an error rather than a type. */
 const JAVASCRIPT = /\.[cm]?js$/;
@@ -15,11 +20,20 @@ const JAVASCRIPT = /\.[cm]?js$/;
 /**
  * `body` as a TypeScript AST. Comments are trivia, so a JSDoc example is never an import.
  * `file`'s extension picks the script kind: a `.js`, `.cjs` or `.mjs` body parses as JavaScript.
+ */
+function parse(body, file) {
+  const isJavaScript = JAVASCRIPT.test(file);
+  return ts.createSourceFile(isJavaScript ? 'module.js' : 'module.ts', body, ts.ScriptTarget.Latest, false, isJavaScript ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+}
+
+/**
+ * {@link parse}, kept for the life of the process: for a check that reads a fixed set of files, never for
+ * an editor, whose every edit is a new text.
  *
  * Parsed once per text and kind per test file: several structure tests scan
  * every shipping source, and the parse is the bulk of each scan's cost.
  */
-export function sourceOf(body: string, file = 'module.ts'): ts.SourceFile {
+function sourceOf(body, file = 'module.ts') {
   const kind = JAVASCRIPT.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
   let byBody = parsed.get(kind);
   if (byBody === undefined) {
@@ -28,7 +42,7 @@ export function sourceOf(body: string, file = 'module.ts'): ts.SourceFile {
   }
   let source = byBody.get(body);
   if (source === undefined) {
-    source = ts.createSourceFile(kind === ts.ScriptKind.JS ? 'module.js' : 'module.ts', body, ts.ScriptTarget.Latest, false, kind);
+    source = parse(body, file);
     byBody.set(body, source);
   }
   return source;
@@ -38,19 +52,19 @@ export function sourceOf(body: string, file = 'module.ts'): ts.SourceFile {
 const VENDORED_TYPESCRIPT = /(?:^|\/)vendor\/typescript(?:\.cjs|\.d\.cts)?$/;
 
 /** Whether `specifier`, written in `file`, names VAT's vendored copy of TypeScript. */
-export function isVendoredTypeScript(specifier: string, file: string): boolean {
-  return specifier.startsWith('.') && VENDORED_TYPESCRIPT.test(safePath.join(file, '..', specifier));
+function isVendoredTypeScript(specifier, file) {
+  return specifier.startsWith('.') && VENDORED_TYPESCRIPT.test(path.posix.join(file, '..', specifier));
 }
 
 /** Whether `specifier`, written in `file`, names TypeScript: the package, a file inside it, or VAT's vendored copy. */
-export function isTypeScript(specifier: string, file: string): boolean {
+function isTypeScript(specifier, file) {
   return specifier === 'typescript' || specifier.startsWith('typescript/') || isVendoredTypeScript(specifier, file);
 }
 
 /** Every node of `source`, depth first. */
-export function nodesOf(source: ts.SourceFile): ts.Node[] {
-  const nodes: ts.Node[] = [];
-  const visit = (node: ts.Node): void => {
+function nodesOf(source) {
+  const nodes = [];
+  const visit = (node) => {
     nodes.push(node);
     ts.forEachChild(node, visit);
   };
@@ -59,7 +73,7 @@ export function nodesOf(source: ts.SourceFile): ts.Node[] {
 }
 
 /** Whether an import clause loads nothing at runtime: `import type`, or `{ type A, type B }`. */
-export function importIsTypeOnly(clause: ts.ImportClause | undefined): boolean {
+function importIsTypeOnly(clause) {
   if (clause === undefined) return false;
   if (clause.phaseModifier === ts.SyntaxKind.TypeKeyword) return true;
   const bindings = clause.namedBindings;
@@ -73,14 +87,14 @@ export function importIsTypeOnly(clause: ts.ImportClause | undefined): boolean {
 }
 
 /** Whether a re-export loads nothing at runtime: `export type`, or `{ type A, type B }`. */
-function reexportIsTypeOnly(node: ts.ExportDeclaration): boolean {
+function reexportIsTypeOnly(node) {
   if (node.isTypeOnly) return true;
   const clause = node.exportClause;
   return clause !== undefined && ts.isNamedExports(clause) && clause.elements.length > 0 && clause.elements.every((element) => element.isTypeOnly);
 }
 
 /** The specifier a node value-loads, or undefined: a value import, a re-export, or `import('x')` with a literal. */
-export function loadedSpecifier(node: ts.Node): string | undefined {
+function loadedSpecifier(node) {
   if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
     return importIsTypeOnly(node.importClause) ? undefined : node.moduleSpecifier.text;
   }
@@ -99,8 +113,19 @@ export function loadedSpecifier(node: ts.Node): string | undefined {
  * literal dynamic imports. A type-only import or re-export is erased and loads nothing.
  * `file`'s extension picks the script kind, as for {@link sourceOf}.
  */
-export function valueSpecifiers(body: string, file = 'module.ts'): string[] {
+function valueSpecifiers(body, file = 'module.ts') {
   return nodesOf(sourceOf(body, file))
     .map((node) => loadedSpecifier(node))
-    .filter((specifier): specifier is string => specifier !== undefined);
+    .filter((specifier) => specifier !== undefined);
 }
+
+/** The package a bare specifier names: `glob/x` is `glob`, `@a/b/x` is `@a/b`. */
+function packageNameOf(specifier) {
+  const first = specifier.indexOf('/');
+  const end = specifier.startsWith('@') && first !== -1 ? specifier.indexOf('/', first + 1) : first;
+  return end === -1 ? specifier : specifier.slice(0, end);
+}
+
+module.exports = {
+  importIsTypeOnly, isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, packageNameOf, parse, sourceOf, valueSpecifiers,
+};

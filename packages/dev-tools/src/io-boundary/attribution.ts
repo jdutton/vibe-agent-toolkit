@@ -4,7 +4,7 @@
  * runs the commands.
  *
  * - {@link directIo}: a call from a VAT file outside the primitives needs an entry for the member it
- *   calls. Without one the scan has a blind spot. A library's call needs `io-set.ts` to say that
+ *   calls. Without one the scan has a blind spot. A library's call needs `io-set.cjs` to say that
  *   library does I/O.
  * - {@link countReadings}: per operation, the calls the primitives made equal what they counted, or
  *   are at most that where a FileHandle hides some.
@@ -24,11 +24,10 @@
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import ts from 'typescript';
 
-import { nodesOf, sourceOf as parsed } from '../typescript-ast.js';
-import { packageNameOf } from '../workspace-graph.js';
+import { nodesOf, packageNameOf, sourceOf as parsed } from '../typescript-ast.cjs';
 
 import { labelOf, type PermanentEntry, type TemporaryEntries } from './entries.js';
-import { classifyModule } from './io-set.js';
+import { classifyModule } from './io-set.cjs';
 
 /** Calls to one node function from one place in the built code. */
 export interface CallSite {
@@ -94,7 +93,7 @@ const CLOSE_SYNC = 'fs.closeSync';
 const READ_FILE_SYNC = 'fs.readFileSync';
 /** What Node's loader calls to read a module. */
 const LOADER_METHODS: ReadonlySet<string> = new Set(['fs.realpathSync', READ_FILE_SYNC, OPEN_SYNC, READ_SYNC, CLOSE_SYNC]);
-/** A library that is no row of `io-set.ts` because only another library depends on it, and that other. */
+/** A library that is no row of `io-set.cjs` because only another library depends on it, and that other. */
 export const PART_OF: ReadonlyMap<string, string> = new Map([['isexe', 'which']]);
 
 const READS_A_FILE = [OPEN_SYNC, READ_SYNC, CLOSE_SYNC];
@@ -202,7 +201,7 @@ function hasEntry(source: string, method: string, { temporary, permanent }: Dire
   return labelsFor(method).some((member) => listed.has(labelOf({ kind: 'builtin', member })));
 }
 
-/** What a library's call gets wrong, or undefined when `io-set.ts` says the library does I/O. */
+/** What a library's call gets wrong, or undefined when `io-set.cjs` says the library does I/O. */
 function libraryFinding({ site, method, count }: CallSite): string | undefined {
   const name = packageNameOf(site.slice(LIBRARY.length));
   const { rule } = classifyModule(PART_OF.get(name) ?? name);

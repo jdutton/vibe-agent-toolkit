@@ -23,9 +23,9 @@ Every top-level script under `src/`, by basename (generated from the directory; 
 `package-sources`, `parser-bakeoff`, `pin-barrel-exports`, `pin-emitted-schemas`,
 `pre-publish-check`, `prepare-bin`, `print-failed-step-output`, `publish-with-rollback`,
 `resolve-workspace-deps`, `run-vat`, `structure-finding`, `test-tier-budget-allowlist`,
-`test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `typescript-ast`,
-`unlink-all`, `unused-exports-allowlist`, `unused-exports`, `validate-repo-structure`,
-`validate-version`, `vendor-typescript`, `work-counter-register`, `workspace-graph`
+`test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `unlink-all`,
+`unused-exports-allowlist`, `unused-exports`, `validate-repo-structure`, `validate-version`,
+`vendor-typescript`, `work-counter-register`, `workspace-graph`
 <!-- /gen:dev-tools-scripts -->
 
 ## The I/O boundary lists

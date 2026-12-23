@@ -53,8 +53,8 @@ import { nonDeletedGitListing } from './comment-density.js';
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
 import { formatTsconfig } from './generate-tsconfig-refs.js';
 import { ERROR_TYPES, type ValidationError } from './structure-finding.js';
-import { nodesOf } from './typescript-ast.js';
-import { packageNameOf, readWorkspaceGraph } from './workspace-graph.js';
+import { nodesOf, packageNameOf } from './typescript-ast.cjs';
+import { readWorkspaceGraph } from './workspace-graph.js';
 
 /**
  * The one per-package lint invocation. `VAT_LINT_TASK=1` tells `eslint.config.js` this is a cached

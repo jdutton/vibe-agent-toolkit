@@ -48,7 +48,7 @@ import { appendAll, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import ts from 'typescript';
 
-import { loadedSpecifier, nodesOf, sourceOf } from '../typescript-ast.js';
+import { loadedSpecifier, nodesOf, sourceOf } from '../typescript-ast.cjs';
 
 import { exportsFunction, impuritiesIn, type ModuleModel, moduleModel, stateIn, usesOtherThanCalls } from './module-purity.js';
 import { type Origin, passedOnBy } from './re-exports.js';

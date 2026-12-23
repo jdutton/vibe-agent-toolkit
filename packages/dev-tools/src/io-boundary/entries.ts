@@ -14,9 +14,9 @@
 
 import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 
-import { TEST_SUPPORT_LOAD } from './io-set.js';
+import { TEST_SUPPORT_LOAD } from './io-set.cjs';
 import { NETWORK } from './network-set.cjs';
-import type { Use, UseKind } from './scan.js';
+import type { Use, UseKind } from './scan-file.cjs';
 
 /** Each file's temporary entries, as {@link labelOf} spells them. */
 export type TemporaryEntries = Readonly<Record<string, readonly string[]>>;

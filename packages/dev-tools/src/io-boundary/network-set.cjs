@@ -1,7 +1,7 @@
 /**
  * What reaches the network directly: the network part of the I/O set.
  *
- * CommonJS so `eslint.config.js` can import it with nothing built. `io-set.ts` takes its built-ins and
+ * CommonJS so `eslint.config.js` can import it with nothing built. `io-set.cjs` takes its built-ins and
  * globals from here, so the lint ban and the boundary scan refuse the same names.
  */
 

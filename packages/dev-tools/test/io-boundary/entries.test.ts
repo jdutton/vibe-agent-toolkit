@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
 
 import { type EntryInputs, entryFindings, parseTemporary, type PermanentEntry, type TemporaryEntries } from '../../src/io-boundary/entries.js';
 import { seedTemporary, type SeedInputs } from '../../src/io-boundary/generate.js';
-import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
-import type { Use } from '../../src/io-boundary/scan.js';
+import { TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
+import type { Use } from '../../src/io-boundary/scan-file.cjs';
 
 const FILE = 'packages/cli/src/a.ts';
 const OTHER = 'packages/rag/src/b.ts';

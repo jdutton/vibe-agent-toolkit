@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyModule, IO_SET } from '../../src/io-boundary/io-set.js';
+import { classifyModule, IO_SET } from '../../src/io-boundary/io-set.cjs';
 import { NETWORK } from '../../src/io-boundary/network-set.cjs';
 
 describe('the network names', () => {

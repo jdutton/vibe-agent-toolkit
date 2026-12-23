@@ -25,7 +25,8 @@ import { readWorkspaceGraph } from '../workspace-graph.js';
 import { countByPackage, EMPTY_SCAN, keyOf, labelOf, networkNameIn, type PermanentEntry, type TemporaryEntries, temporaryRefusal } from './entries.js';
 import { IO_BOUNDARY_PERMANENT } from './permanent.js';
 import { purposeCallers, renderPurposeCallers } from './purposes.js';
-import { readScanSources, scanSources, type Use } from './scan.js';
+import type { Use } from './scan-file.cjs';
+import { readScanSources, scanSources } from './scan.js';
 
 const OUTPUT_FILE = 'packages/dev-tools/src/io-boundary/temporary-entries.generated.ts';
 const PURPOSES_OUTPUT_FILE = 'packages/dev-tools/src/io-boundary/purpose-callers.generated.ts';

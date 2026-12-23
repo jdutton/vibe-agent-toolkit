@@ -40,7 +40,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { shippingCodeSources } from '../src/package-sources.js';
-import { isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.js';
+import { isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.cjs';
 
 import { shippingImporters } from './shipping-importers.js';
 

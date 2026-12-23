@@ -5,7 +5,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyModule, IO_SET, ioSetFindings, type IoSet, type IoSetInputs, memberDoesIo, type MemberRule } from '../../src/io-boundary/io-set.js';
+import { ioSetFindings, type IoSetInputs } from '../../src/io-boundary/io-set-findings.js';
+import { classifyModule, IO_SET, type IoSet, memberDoesIo, type MemberRule } from '../../src/io-boundary/io-set.cjs';
 
 const FILE = 'packages/planted/src/a.ts';
 

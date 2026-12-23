@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { PROJECT_ROOT } from '../../src/common.js';
 import { type CallSite, countReadings, directIo, memberFindings, PART_OF } from '../../src/io-boundary/attribution.js';
 import type { PermanentEntry } from '../../src/io-boundary/entries.js';
-import { classifyModule } from '../../src/io-boundary/io-set.js';
+import { classifyModule } from '../../src/io-boundary/io-set.cjs';
 
 const PRIMITIVES = 'packages/utils/dist/io/fs/primitives.js';
 const SPAWNER = 'packages/utils/dist/io/process/primitives.js';

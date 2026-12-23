@@ -43,7 +43,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { packageSources } from '../src/package-sources.js';
-import { nodesOf, sourceOf } from '../src/typescript-ast.js';
+import { nodesOf, sourceOf } from '../src/typescript-ast.cjs';
 
 import { shippingImporters } from './shipping-importers.js';
 

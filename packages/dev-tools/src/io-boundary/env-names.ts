@@ -15,10 +15,10 @@
 import { appendAll } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 
-import { sourceOf } from '../typescript-ast.js';
+import { sourceOf } from '../typescript-ast.cjs';
 
-import type { Scope } from './lexical-scope.js';
-import type { Use } from './scan.js';
+import type { Scope } from './lexical-scope.cjs';
+import type { Use } from './scan-file.cjs';
 import { constantIn, topLevelVariables, unwrapped, ValueNames } from './value-names.js';
 
 // Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.

@@ -7,13 +7,22 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import type { TypeScriptIoMember, VendoredTypeScript } from '../../../resources/src/vendored-typescript.js';
-import { IO_SET, TYPESCRIPT_IO } from '../../src/io-boundary/io-set.js';
+import { IO_SET, TYPESCRIPT_IO } from '../../src/io-boundary/io-set.cjs';
 
 type Row = (typeof TYPESCRIPT_IO)[number];
+
+/** The names once more: the compiler holds this copy to the declared type, and the test to the list the scan runs on. */
+const DECLARED: typeof TYPESCRIPT_IO = [
+  'sys', 'setSys', 'server', 'createCompilerHost', 'createIncrementalCompilerHost', 'createProgram',
+  'createIncrementalProgram', 'createWatchProgram', 'createWatchCompilerHost', 'createSolutionBuilder',
+  'createSolutionBuilderHost', 'createSolutionBuilderWithWatch', 'createSolutionBuilderWithWatchHost',
+  'findConfigFile', 'readConfigFile', 'readJsonConfigFile', 'getParsedCommandLineOfConfigFile',
+];
 
 describe('the vendored TypeScript omits what the I/O set lists', () => {
   it('the row the scan judges by is the list compared here', () => {
     expect(IO_SET.packages.perMember['typescript']).toEqual({ io: TYPESCRIPT_IO });
+    expect(TYPESCRIPT_IO).toEqual(DECLARED);
   });
 
   it('the omitted names are the row, and none is left on the module', () => {

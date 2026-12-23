@@ -5,7 +5,7 @@
  *
  * 1. Every call a VAT file outside `io/<area>/primitives.ts` makes to `node:fs` or
  *    `node:child_process` has an entry for that member, and every library that calls them is one
- *    `io-set.ts` says does I/O: the source scan has no blind spot these commands reach.
+ *    `io-set.cjs` says does I/O: the source scan has no blind spot these commands reach.
  * 2. Each `io.fs.*` and `io.process.*` operation counter agrees with the calls the primitives made.
  *
  * Agrees means equals, but for what the counter cannot see:

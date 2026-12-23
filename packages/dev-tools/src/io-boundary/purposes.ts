@@ -19,7 +19,7 @@
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import ts from 'typescript';
 
-import { sourceOf } from '../typescript-ast.js';
+import { sourceOf } from '../typescript-ast.cjs';
 
 import { isInIoModule } from './entries.js';
 import { constantIn, functionOf, topLevelVariables, type Referent, ValueNames } from './value-names.js';

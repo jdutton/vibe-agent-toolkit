@@ -9,9 +9,9 @@
 
 import ts from 'typescript';
 
-import { loadedSpecifier, nodesOf, sourceOf } from '../typescript-ast.js';
+import { loadedSpecifier, nodesOf, sourceOf } from '../typescript-ast.cjs';
 
-import { type Declaration, type Scope, scopeInside } from './lexical-scope.js';
+import { type Declaration, type Scope, scopeInside } from './lexical-scope.cjs';
 
 // Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
 const {

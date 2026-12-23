@@ -3,12 +3,18 @@
  * The real tree is held by the integration tier.
  */
 
+import { createRequire } from 'node:module';
+
 import { describe, expect, it, vi } from 'vitest';
 
-import { IO_SET, ioSetFindings, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
-import { Scope } from '../../src/io-boundary/lexical-scope.js';
+import { ioSetFindings } from '../../src/io-boundary/io-set-findings.js';
+import { IO_SET, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
+import type * as LexicalScope from '../../src/io-boundary/lexical-scope.cjs';
 import { NETWORK } from '../../src/io-boundary/network-set.cjs';
 import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
+
+// The class the scanner itself holds: an import would load the test runner's own copy of the module.
+const { Scope } = createRequire(import.meta.url)('../../src/io-boundary/lexical-scope.cjs') as typeof LexicalScope;
 
 const FILE = 'packages/planted/src/a.ts';
 
