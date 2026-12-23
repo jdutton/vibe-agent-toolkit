@@ -11,13 +11,13 @@
 import {
   analyzeRuleConflicts,
   auditSettings,
-  getSettingsFileFields,
   resolveSettingsPaths,
   validateSettingsFile,
   type EffectiveSettings,
   type ProvenanceValue,
   type RuleConflict,
   type SettingsPathEntry,
+  type SettingsValidateResult,
 } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   buildReport,
@@ -184,9 +184,9 @@ function declaredType(type: string | undefined): SettingsType | undefined {
  * `vat audit <missing>` gives), a classified fault on the argument for one the OS
  * refuses. Neither is a finding about the file — a finding needs a file that was read.
  */
-async function readSettingsFile<T>(filePath: string, read: () => Promise<T>): Promise<T> {
+async function readSettingsFile(filePath: string, type: SettingsType | undefined): Promise<SettingsValidateResult> {
   try {
-    return await read();
+    return await validateSettingsFile(filePath, type);
   } catch (error) {
     throw classifyInputFault(filePath, error, { origin: 'argument', message: `Settings file does not exist: ${filePath}` });
   }
@@ -194,10 +194,7 @@ async function readSettingsFile<T>(filePath: string, read: () => Promise<T>): Pr
 
 async function runValidateFile(filePath: string, type: string | undefined, root: string, logger: Logger): Promise<AuditSettingsReport> {
   const settingsType = declaredType(type);
-  const result = await readSettingsFile(filePath, () => validateSettingsFile(filePath, settingsType));
-  // `null` means the file is not a JSON object — distinct from "no fields", and
-  // published as `fields: null` rather than as an empty list.
-  const fields = await readSettingsFile(filePath, () => getSettingsFileFields(filePath));
+  const result = await readSettingsFile(filePath, settingsType);
 
   const issues: ValidationIssue[] = result.findings.map((finding) => locatedAt(finding, filePath, root));
 
@@ -211,7 +208,7 @@ async function runValidateFile(filePath: string, type: string | undefined, root:
     // The one document named — whether it parses is a finding about it.
     examined: 1,
     findings: toFindings(issues),
-    data: { mode: 'file', root, file: spell(filePath, root), detectedType: result.detectedType, typeConfidence: result.typeConfidence, fields },
+    data: { mode: 'file', root, file: spell(filePath, root), detectedType: result.detectedType, typeConfidence: result.typeConfidence, fields: result.fields },
     gate: SETTINGS_GATE,
   });
 }

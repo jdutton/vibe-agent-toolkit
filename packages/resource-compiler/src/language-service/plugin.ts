@@ -6,29 +6,21 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types -- TypeScript Language Service plugin API requires any */
 
 import { enhanceCompletions } from './completions.js';
-import { enhanceDefinitions } from './definitions.js';
+import { markdownDefinition } from './definitions.js';
 import { enhanceDiagnostics } from './diagnostics.js';
 import { enhanceHover } from './hover.js';
 
-/**
- * Plugin initialization function
- * Called by TypeScript when loading the plugin
- */
+/** Called by TypeScript when loading the plugin */
 function init(modules: { typescript: any }) {
   const ts = modules.typescript;
 
-  /**
-   * Create the Language Service plugin
-   */
   function create(info: any): any {
     const logger = info.project.projectService.logger;
 
     logger.info('markdown-import-plugin: Plugin initialized');
 
-    // Get the original Language Service
     const languageService = info.languageService;
 
-    // Create proxy to intercept Language Service methods
     const proxy: any = {
       ...languageService,
 
@@ -47,7 +39,15 @@ function init(modules: { typescript: any }) {
         fileName: string,
         position: number,
       ): any {
-        return enhanceDefinitions(ts, info, fileName, position);
+        return markdownDefinition(ts, info, fileName, position)?.definitions ?? languageService.getDefinitionAtPosition(fileName, position);
+      },
+
+      // The same, as editors ask for it
+      getDefinitionAndBoundSpan(
+        fileName: string,
+        position: number,
+      ): any {
+        return markdownDefinition(ts, info, fileName, position) ?? languageService.getDefinitionAndBoundSpan(fileName, position);
       },
 
       // Enhance diagnostics to check markdown file/fragment existence

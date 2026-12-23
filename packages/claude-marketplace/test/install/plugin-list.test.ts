@@ -107,9 +107,9 @@ describe('listLocalPlugins', () => {
     expect(result.legacySkills).toHaveLength(0);
   });
 
-  it('tells a linked skill from a directory by the listing alone', async () => {
+  it('tells a linked skill from a directory by the listing alone', async (ctx) => {
     const cap = symlinkCapability();
-    if (cap === null) return;
+    if (cap === null) return ctx.skip('this process may not make a link');
     const paths = getPaths();
     mkdirSyncReal(safePath.join(paths.skillsDir, 'b-dir'), { recursive: true });
     createSymlink(cap, safePath.join(paths.skillsDir, 'b-dir'), safePath.join(paths.skillsDir, 'a-link'), 'dir');

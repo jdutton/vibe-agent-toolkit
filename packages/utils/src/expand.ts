@@ -2,7 +2,7 @@
  * @vibe-agent-toolkit/utils/expand
  *
  * The files a pattern names in one directory. Its own entry because it is the only one that reaches
- * `glob`: a consumer of anything else neither installs it nor loads it.
+ * `glob`: a consumer of anything else never loads it.
  *
  * Which of the two directory searches to use:
  *
@@ -13,4 +13,4 @@
  *   what it does with a directory it cannot list is the caller's choice.
  */
 
-export { expandFilePattern } from './io/expand/primitives.js';
+export { expandFilePattern, type UnreadablePathRuling } from './io/expand/primitives.js';

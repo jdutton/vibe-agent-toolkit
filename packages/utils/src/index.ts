@@ -43,8 +43,8 @@ export * from './dirent-kind.js';
 export * from './text-content.js';
 // THE one way a message shows text it did not write: `shownName` (quoted) and `visibleText`.
 export * from './shown-text.js';
-// THE one way a message, a name or a record holds a URL a person gave: without its login or query.
-export { hideUrlSecrets, shownUrl } from './shown-url.js';
+// A URL a person gave, for a message, a name or a record: without its login or query.
+export { hideUrlSecrets, loginCannotBePlaced, shownUrl } from './shown-url.js';
 
 // Errno classification and the fs-fault error.
 export {

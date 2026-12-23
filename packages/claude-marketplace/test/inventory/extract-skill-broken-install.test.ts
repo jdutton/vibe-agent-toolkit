@@ -4,9 +4,8 @@
  * Both of the skill extractor's catches used to file EVERYTHING they caught as a
  * `parseErrors` row on SKILL.md. The parser loads lazily — only on a cache miss —
  * so with SKILL.md's frontmatter answered and its link walk missing, a broken
- * install surfaced as one `link walk failed: …` row, which `vat audit` then drops
- * (`appendInventoryParseErrors` keeps only refused and unreadable rows): the run
- * exited 0 having walked nothing. Each catch now classifies what it caught with
+ * install surfaced as one `link walk failed: …` row, and the run
+ * walked nothing. Each catch now classifies what it caught with
  * `classifyParseFailure`, an allowlist, and every VAT defect is rethrown.
  *
  * The seam is the resources barrel: `ResourceRegistry.addResources` is where the

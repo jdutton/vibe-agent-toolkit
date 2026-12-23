@@ -1,7 +1,9 @@
 import type { PluginInventory, PluginRef } from '@vibe-agent-toolkit/agent-skills';
 import { MarketplaceManifestSchema } from '@vibe-agent-toolkit/agent-skills';
 import { forEachInOrder, hasParentTraversalSegment, isPathAbsentError, isVatError, PathEscapesRootError, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { requireFollowedStatSync, normalizePath, readFile } from '@vibe-agent-toolkit/utils/io';
+import { requireFollowedStatSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
+
+import { type InputPurpose, readTreeText } from '../input-reads.js';
 
 import { extractClaudePluginInventory } from './extract-plugin.js';
 import type { GitTrackerSource } from './extract-skill.js';
@@ -34,6 +36,8 @@ export interface ClaudeMarketplaceInventoryOptions {
 	 * pass `NO_GIT_TRACKER` to choose the tracker-less walk for all of them.
 	 */
 	gitTrackerSource: GitTrackerSource;
+	/** REQUIRED. Whose files these are, its plugins' included: `claudeSettings` for what Claude installed, `operatorPath` for a path the operator gave. */
+	purpose: InputPurpose;
 }
 
 /**
@@ -67,7 +71,7 @@ export async function extractClaudeMarketplaceInventory(
 
 	let raw: unknown;
 	try {
-		raw = JSON.parse((await readFile(manifestFilePath)).toString('utf-8'));
+		raw = JSON.parse(await readTreeText(options.purpose, manifestFilePath));
 	} catch (e) {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return new ClaudeMarketplaceInventory({
@@ -80,7 +84,7 @@ export async function extractClaudeMarketplaceInventory(
 	}
 
 	const result = MarketplaceManifestSchema.safeParse(raw);
-	const data = result.success ? result.data : (raw as Record<string, unknown>);
+	const data = result.success ? result.data : ((raw ?? {}) as Record<string, unknown>);
 
 	if (!result.success) {
 		parseErrors.push({
@@ -139,6 +143,7 @@ export async function extractClaudeMarketplaceInventory(
 			discovered.push(
 				await extractClaudePluginInventory(ref.resolvedPath, {
 					gitTrackerSource: options.gitTrackerSource,
+					purpose: options.purpose,
 				}),
 			);
 		}
@@ -184,7 +189,7 @@ interface MarketplaceRoot {
  * 2. a followed `stat`, its link chain read beneath the root first
  *    (`link-following.ts`) — a source that is not there is `exists: false`, as
  *    before; one the OS REFUSES to examine (`EACCES`, `ELOOP`), or whose chain
- *    names a network path, is refused by its code, because
+ *    names a network path, is recorded by its code and published as `exists: false`, because
  *    "missing" would send the reader to create a directory that is there.
  * 3. realpath, via `normalizePath`, compared against the root's OWN realpath
  *    with the same `joinUnderRoot` — a symlink inside the root pointing out is
@@ -216,14 +221,14 @@ function containedSourceDir(
 	source: string,
 ): { resolved: string; exists: boolean } | SourceRefusal {
 	const forward = toForwardSlashAnyPlatform(source);
-	if (forward === '') return shapeRefusal('is empty');
-	if (hasParentTraversalSegment(forward)) return shapeRefusal('carries a ".." segment');
+	if (forward === '') return { refused: 'is empty' };
+	if (hasParentTraversalSegment(forward)) return { refused: 'carries a ".." segment' };
 	let resolved: string;
 	try {
 		resolved = safePath.joinUnderRoot(root.path, forward);
 	} catch (error) {
 		if (!isRootEscape(error)) throw error;
-		return shapeRefusal(OUTSIDE_ROOT);
+		return { refused: OUTSIDE_ROOT };
 	}
 	let isDirectory: boolean;
 	try {
@@ -234,33 +239,25 @@ function containedSourceDir(
 		// refusal is not absence: it is named by errno so the parse error says why.
 		if (isPathAbsentError(error)) return { resolved, exists: false };
 		const reason = error instanceof Error ? error.message : String(error);
-		return { refused: `could not be examined (${reason})`, shape: false, cause: error };
+		// Named by its own path, which is beneath the root: the marketplace.json is not at fault.
+		root.parseErrors.push(recordedFailure(resolved, `plugin source "${source}" could not be examined (${reason})`, error));
+		return { resolved, exists: false };
 	}
-	if (!isDirectory) return shapeRefusal('is not a directory');
+	if (!isDirectory) return { refused: 'is not a directory' };
 	try {
 		safePath.joinUnderRoot(root.realPath, safePath.relative(root.realPath, toForwardSlash(normalizePath(resolved, { within: root.path }))));
 	} catch (error) {
 		if (!isRootEscape(error)) throw error;
-		return shapeRefusal(OUTSIDE_ROOT);
+		return { refused: OUTSIDE_ROOT };
 	}
 	return { resolved, exists: true };
 }
 
 const OUTSIDE_ROOT = 'resolves outside the marketplace directory';
 
-/**
- * Why a source was not walked. `shape: true` is a refusal of the source's
- * SPELLING — the parse error then states the rule it broke; `shape: false` is
- * the OS refusing to examine a well-formed one, where that rule would mislead.
- */
+/** Which rule a source's spelling, or what it names, breaks: it was not walked. */
 interface SourceRefusal {
 	refused: string;
-	shape: boolean;
-	cause?: unknown;
-}
-
-function shapeRefusal(refused: string): SourceRefusal {
-	return { refused, shape: true };
 }
 
 /**
@@ -286,13 +283,8 @@ function isRootEscape(error: unknown): boolean {
 function pathSourceRef(root: MarketplaceRoot, source: string): PluginRef {
 	const dir = containedSourceDir(root, source);
 	if ('refused' in dir) {
-		const rule = dir.shape
-			? ' — a plugin source must be a relative path to a directory inside the marketplace'
-				+ ' (no absolute path, no ".." segment, no symlink pointing out).'
-			: '';
-		root.parseErrors.push(
-			recordedFailure(root.manifestFilePath, `plugin source "${source}" ${dir.refused} and was not walked${rule}`, dir.cause),
-		);
+		const rule = 'a plugin source must be a relative path to a directory inside the marketplace (no absolute path, no ".." segment, no symlink pointing out).';
+		root.parseErrors.push({ path: root.manifestFilePath, message: `plugin source "${source}" ${dir.refused} and was not walked — ${rule}` });
 		return { manifestPath: source, resolvedPath: root.manifestFilePath, exists: false, source: 'path' };
 	}
 	return { manifestPath: source, resolvedPath: dir.resolved, exists: dir.exists, source: 'path' };

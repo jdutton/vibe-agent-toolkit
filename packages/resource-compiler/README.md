@@ -261,22 +261,7 @@ npx vat-compile-resources compile src docs --pattern "guides/**/*.md"
 
 A directory the pattern needs that cannot be read fails the command.
 
-#### `watch` - Compile on Change
-
-Compiles everything `compile` would, then again each file that is added or changed, until it is stopped.
-
-```bash
-npx vat-compile-resources watch <input> <output> [options]
-```
-
-The arguments and options are those of `compile`. An input directory that is not there yet is waited for.
-What was compiled from a file you delete is left in place.
-
-What it cannot see:
-- A change behind a link that leads out of the input directory, or to a file matched outside it: `watch`
-  names each one at the start, and compiles it at the next change inside the input directory.
-- Changes on some network drives and container mounts, where the system reports none.
-- On Linux, a directory past the user's inotify limit (`fs.inotify.max_user_watches`): it is reported.
+To compile again whenever a file changes, run `compile` from a file watcher.
 
 #### `generate-types` - Generate .md.d.ts Declaration Files
 
@@ -478,6 +463,9 @@ diagnostics in the editor. Enable it in `tsconfig.json`:
   }
 }
 ```
+
+The plugin loads only in an editor that runs the project's own TypeScript. VS Code runs its own until you choose
+**TypeScript: Select TypeScript Version**, then **Use Workspace Version**.
 
 ## Development
 

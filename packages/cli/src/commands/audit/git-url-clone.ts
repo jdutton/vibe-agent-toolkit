@@ -57,15 +57,19 @@ function cloneSource(parsed: ParsedGitUrl, tempdir: string): ReturnType<typeof c
 }
 
 /**
- * Take the login and query of `cloneUrl` out of the kept clone's git config, where git wrote it as
- * given. The git directory is named, so git never looks for a repository above the tempdir.
+ * Take the login and query of `cloneUrl` out of the kept clone: git wrote the URL as given in its
+ * config, and without the login in the reflog of each ref. The git directory is named, so git never
+ * looks for a repository above the tempdir.
  */
 function forgetLogin(tempdir: string, cloneUrl: string): void {
   const gitDir = safePath.join(tempdir, '.git');
   const shown = shownUrl(cloneUrl);
   if (shown === cloneUrl || !pathPresent(gitDir, { follow: tempdir }, everywhere('environment'), 'probe')) return;
-  const { ok } = runGit(['--git-dir', gitDir, 'config', 'remote.origin.url', shown], { cwd: tempdir });
-  if (!ok) process.stderr.write(`[vat: debug — the URL as given, with its login or query, is still in ${gitDir}/config]\n`);
+  const forgotten = [
+    ['config', 'remote.origin.url', shown],
+    ['reflog', 'expire', '--expire=all', '--all'],
+  ].map((args) => runGit(['--git-dir', gitDir, ...args], { cwd: tempdir }).ok);
+  if (forgotten.includes(false)) process.stderr.write(`[vat: debug — the URL as given, with its login or query, is still in ${gitDir}]\n`);
 }
 
 /**

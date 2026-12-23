@@ -21,7 +21,6 @@ import { findProjectRoot, requireFollowedStatSync } from '@vibe-agent-toolkit/ut
 
 import { CommandRefusalError } from './command-refusal.js';
 import type { Logger } from './logger.js';
-import { hideTypedUrlSecrets } from './typed-urls.js';
 
 /**
  * `required` policy — refuse to run if no projectRoot can be discovered.
@@ -50,9 +49,7 @@ export function projectRootOrLoudCwd(startDir: string, logger: Logger): string {
   const root = findProjectRoot(startDir);
   if (root !== null) return root;
   const cwd = safePath.resolve(startDir);
-  logger.warn(
-    hideTypedUrlSecrets(`no vibe-agent-toolkit.config.yaml or .git/ ancestor found; using ${cwd} as projectRoot`),
-  );
+  logger.warn(`no vibe-agent-toolkit.config.yaml or .git/ ancestor found; using ${cwd} as projectRoot`);
   return cwd;
 }
 
@@ -170,6 +167,20 @@ export function requireInputPath(resolved: string, within: string, absent: Absen
 export function readInputFile(resolved: string, absent: AbsentInput): string {
   try {
     return readFileSync(resolved, 'utf-8');
+  } catch (error) {
+    throw classifyInputFault(resolved, error, absent);
+  }
+}
+
+/**
+ * Refuse a file the operator named that is absent or not readable, leaving its content unread: a pipe
+ * gives it once, to the later read that uses it. That read is what refuses a directory.
+ *
+ * @throws as {@link readInputFile}
+ */
+export function refuseUnreadableOperatorFile(resolved: string, absent: AbsentInput): void {
+  try {
+    accessSync(resolved, constants.R_OK);
   } catch (error) {
     throw classifyInputFault(resolved, error, absent);
   }

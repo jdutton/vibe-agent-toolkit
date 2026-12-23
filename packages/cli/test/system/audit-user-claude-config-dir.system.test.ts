@@ -7,11 +7,11 @@
  */
 
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
+import { CANNOT_DENY_READS, NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { getBinPath } from './test-common.js';
@@ -38,8 +38,8 @@ function configDirWithSkillIn(parent: string): string {
   return configDir;
 }
 
-function auditUser(configDir: string): SpawnSyncReturns<string> {
-  return spawnSync(NODE_EXECUTABLE, [binPath, 'audit', '--user', '--verbose'], {
+function auditUser(configDir: string, args: readonly string[] = []): SpawnSyncReturns<string> {
+  return spawnSync(NODE_EXECUTABLE, [binPath, 'audit', '--user', '--verbose', ...args], {
     encoding: 'utf-8',
     env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
   });
@@ -72,5 +72,25 @@ describe('vat audit --user honors CLAUDE_CONFIG_DIR', () => {
     expect(result.stdout).toContain('marker-skill');
     // Ensure we scanned the override tmpdir, not the runner's real ~/.claude
     expect(result.stdout).toContain(overrideDir);
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('says nothing of an unreadable directory that --exclude leaves out', () => {
+    const locked = safePath.join(overrideDir, 'skills', 'locked');
+    mkdirSyncReal(locked);
+    // A second directory to scan, from which `locked` lies outside.
+    mkdirSyncReal(safePath.join(overrideDir, 'plugins'));
+    chmodSync(locked, 0o000);
+    try {
+      expect(auditUser(overrideDir).stdout).toContain('SCAN_PATH_UNREADABLE');
+      // A pattern is relative to each directory scanned, for the finding as for the walk.
+      expect(auditUser(overrideDir, ['--exclude', 'skills/locked']).stdout).toContain('SCAN_PATH_UNREADABLE');
+      const excluded = auditUser(overrideDir, ['--exclude', 'locked']);
+      expect(excluded.status).toBe(0);
+      expect(excluded.stdout).toContain('marker-skill');
+      expect(excluded.stdout).not.toContain('SCAN_PATH_UNREADABLE');
+    } finally {
+      chmodSync(locked, 0o755);
+      rmSync(locked, { recursive: true });
+    }
   });
 });

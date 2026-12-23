@@ -19,7 +19,7 @@
  * *proposal* a human confirms is acceptable; silent generation is not.
  */
 
-import { VatError } from '@vibe-agent-toolkit/utils';
+import { shownUrl, VatError } from '@vibe-agent-toolkit/utils';
 import type { z } from 'zod';
 
 import type { ArdConfig, ArdEntryOverrides } from '../schemas/project-config.js';
@@ -270,9 +270,9 @@ function joinArdUrl(surface: ArdSurface, baseUrl: string, urlPath: string): stri
   if (!isArdBaseUrl(baseUrl)) {
     throw new ArdDerivationError(
       surface,
-      `ard.baseUrl "${baseUrl}" cannot be a base for entry URLs. It must be an http(s) URL carrying ` +
-        'no query and no fragment — a base\'s query and fragment do not survive relative resolution, ' +
-        'so every entry would resolve to the same address.'
+      `ard.baseUrl "${shownUrl(baseUrl)}" cannot be a base for entry URLs. It must be an http(s) URL carrying ` +
+        'no login, no query and no fragment — a login would be published in every entry, and a base\'s ' +
+        'query and fragment do not survive relative resolution, so every entry would resolve to the same address.'
     );
   }
   const base = new URL(baseUrl);

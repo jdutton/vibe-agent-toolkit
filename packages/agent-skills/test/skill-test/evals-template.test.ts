@@ -92,8 +92,16 @@ describe('writeEvalsTemplate', () => {
     expect(readFileSync(evalsPath, 'utf8')).toBe('authored');
   });
 
+  // On Windows an exclusive create follows a dangling link, so there the look is what stops the write.
+  it('does not try to write where something is already', async () => {
+    const evalsPath = safePath.join(getTempDir(), 'evals.json');
+    writeFileSync(evalsPath, 'authored');
+    await withSyncFsRefused('writeFileSync', evalsPath, 'EIO', () => writeEvalsTemplate(evalsPath, SKILL_NAME));
+    expect(readFileSync(evalsPath, 'utf8')).toBe('authored');
+  });
+
   it('never writes through a dangling link', ({ skip }) => {
-    const cap = symlinkCapability() ?? skip();
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
     const target = safePath.join(getTempDir(), 'elsewhere.json');
     const evalsPath = safePath.join(getTempDir(), 'evals.json');
     createSymlink(cap, target, evalsPath, 'file');

@@ -6,6 +6,7 @@ import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSkillPackagingInputError, SkillPackageChecksFailedError } from '../../src/packaging-errors.js';
+import { hashDirectory } from '../../src/skill-source/content-hash.js';
 import { resolveWorkspaceSource } from '../../src/skill-source/sources/workspace-source.js';
 
 import { setupSkillSourceTestSuite } from './test-helpers.js';
@@ -41,7 +42,7 @@ describe('resolveWorkspaceSource', () => {
       skillPath: safePath.join(skillDir, 'SKILL.md'),
     });
     expect(statSync(safePath.join(result.stagedDir, 'SKILL.md')).isFile()).toBe(true);
-    expect(result.identity).toMatch(/^workspace:bar:[0-9a-f]{64}$/);
+    expect(result.identity).toBe(`workspace:bar:${await hashDirectory(result.stagedDir)}`);
   });
 
   // A package its own checks failed writes nothing: the lane refuses naming the findings, coded,

@@ -101,6 +101,21 @@ describe('copyTree', () => {
     expect((await fs.lstat(dest)).isSymbolicLink()).toBe(true);
   });
 
+  // Windows may make the directory a dangling link names, so nothing is asked of the link but what it is.
+  it('refuses a dangling link as its root without trying to make a directory there', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip(SKIP_NO_LINKS);
+    const { root, src, dest } = await srcAndDest();
+    await createSymlinkAsync(cap, safePath.join(root, 'absent'), dest, 'dir');
+    const session = installFaultFs({ within: root });
+    try {
+      await expect(copyTree(src, dest, '', { ...PRESERVE, onto: 'fresh' })).rejects.toMatchObject({ code: 'EEXIST', path: dest });
+    } finally {
+      session.restore();
+    }
+    expect(session.calls.filter(({ op }) => op === 'mkdir')).toEqual([]);
+    expect(await fs.readdir(root)).not.toContain('absent');
+  });
+
   // A copy that goes UNDER a tree — one that may hold links its own source shipped — names that tree's
   // root and where under it: the link standing above the copy took the whole copy outside the tree.
   it.for([

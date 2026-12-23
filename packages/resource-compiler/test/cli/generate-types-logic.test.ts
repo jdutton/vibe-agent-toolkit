@@ -83,6 +83,13 @@ Content here.`;
       expect(results.map((result) => result.sourcePath)).toEqual(['a.md', 'a/z.md', 'b.md'].map((name) => safePath.join(inputDir, name)));
     });
 
+    it('takes no dot name, and an input directory relative to the working one', async () => {
+      createMultipleMarkdownFiles(inputDir, ['in/a.md', 'in/.b.md', 'in/.shut/c.md']);
+      const results = await generateTypes(safePath.relative(process.cwd(), safePath.join(inputDir, 'in')), '**/*.md', false);
+      expect(results.map((result) => result.sourcePath)).toEqual([safePath.join(inputDir, 'in/a.md')]);
+      expect(existsSync(safePath.join(inputDir, 'in/a.md.d.ts'))).toBe(true);
+    });
+
     it('should maintain directory structure', async () => {
       const files = [
         'root.md',

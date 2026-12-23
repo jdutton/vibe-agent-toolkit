@@ -388,8 +388,10 @@ async function walkLinkedFiles(
 		}
 	} catch (e) {
 		// A row only for an unlistable directory or what the classifier allowlists.
-		if (!(e instanceof DirectoryListingRefusedError)) classifyParseFailure(e);
-		parseErrors.push(recordedFailure(absolute, `link walk failed: ${(e as Error).message}`, e));
+		const isUnlistable = e instanceof DirectoryListingRefusedError;
+		if (!isUnlistable) classifyParseFailure(e);
+		// The row is about the directory: the skill was read.
+		parseErrors.push(recordedFailure(isUnlistable ? e.refusal.directory : absolute, `link walk failed: ${(e as Error).message}`, e));
 	}
 	return linked;
 }

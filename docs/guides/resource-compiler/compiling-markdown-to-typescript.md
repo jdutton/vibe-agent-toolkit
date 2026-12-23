@@ -386,8 +386,8 @@ npx vat-compile-resources compile resources/ generated/
 # Generate type declarations only (for TypeScript transformer)
 npx vat-compile-resources generate-types resources/
 
-# Watch mode (auto-recompile on changes)
-npx vat-compile-resources watch resources/ generated/
+# Compile again on every change, with a file watcher such as chokidar-cli
+npx chokidar-cli "resources/**/*.md" -c "npx vat-compile-resources compile resources/ generated/"
 
 # Verbose output
 npx vat-compile-resources compile resources/ generated/ --verbose

@@ -26,12 +26,14 @@
  * classified. Closing a file is not counted, so not timed: it moves no bytes and touches no new place.
  */
 
+import { constants } from 'node:buffer';
 import nodeFs, { type BigIntStats, type Dirent, type MakeDirectoryOptions, type RmOptions, type Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import nodeOs from 'node:os';
 
 import { isLinkLoopError } from '../../errors/errno-table.js';
-import { linkRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
+import { linkRefused, openRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
+import { TextTooLargeError } from '../../text-content.js';
 import { countIo } from '../../work-counters.js';
 import { readEnv } from '../env.js';
 import type { IoOperation } from '../place/io-timing.js';
@@ -54,7 +56,6 @@ const OP = {
   rename: 'io.fs.rename',
   symlink: 'io.fs.symlink',
   chmod: 'io.fs.chmod',
-  watch: 'io.fs.watch',
 } as const satisfies Readonly<Record<string, IoOperation>>;
 
 /** The purpose an operation was called with: `null` for an ordinary call. */
@@ -224,6 +225,26 @@ const readFileAs = async (purpose: CalledWith, path: string): Promise<Buffer> =>
   return bytes;
 };
 
+/**
+ * `readFile`, of a pipe too, given up at the most bytes one string can hold: a file that never ends does.
+ *
+ * @throws TextTooLargeError past that size
+ */
+const readFileForTextAs = async (purpose: CalledWith, path: string): Promise<Buffer> => {
+  const bytes = await performAsync('readFile', OP.reads, path, purpose, async () => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of nodeFs.createReadStream(path) as AsyncIterable<Buffer>) {
+      size += chunk.byteLength;
+      if (size > constants.MAX_STRING_LENGTH) throw new TextTooLargeError(size);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  });
+  countRead(bytes.byteLength);
+  return bytes;
+};
+
 /** The options a whole-file write accepts here. */
 export interface WriteOptions {
   readonly encoding?: BufferEncoding;
@@ -301,32 +322,6 @@ const symlinkAs = async (purpose: CalledWith, target: string, path: string, type
 
 const chmodAs = async (purpose: CalledWith, path: string, mode: number): Promise<void> => {
   await performAsync('chmod', OP.chmod, path, purpose, () => nodeFs.promises.chmod(path, mode));
-};
-
-// ---- watch ----------------------------------------------------------------------------------
-
-/** What a watched directory tells its watcher. */
-interface DirectoryListener {
-  /** Something in the directory changed. What, the OS says differently on each system, so it is not passed on. */
-  readonly changed: () => void;
-  /** The OS stopped watching: the directory tells nothing more. */
-  readonly failed: (error: Error) => void;
-}
-
-/** One directory's watch. */
-export interface WatchedDirectory {
-  close(): void;
-}
-
-/** Watches one directory, never those below it. Counted once, when the watch is asked for. */
-const watchDirectoryAs = (purpose: CalledWith, path: string, listener: DirectoryListener): WatchedDirectory => {
-  const watcher = performSync('watchDirectory', OP.watch, path, purpose, () => nodeFs.watch(path, listener.changed));
-  watcher.on('error', listener.failed);
-  return {
-    close() {
-      watcher.close();
-    },
-  };
 };
 
 // ---- open files -----------------------------------------------------------------------------
@@ -523,7 +518,9 @@ async function openJudged(
   flags: number,
   judge: (handle: FileHandle) => Promise<OpenedFacts>,
 ): Promise<CountedReader> {
-  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags));
+  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags)).catch((error: unknown) => {
+    throw openRefused(path, error);
+  });
   let facts: OpenedFacts;
   try {
     facts = await judge(handle);
@@ -608,7 +605,12 @@ const openForReadingNoFollowAs = async (purpose: CalledWith, path: string): Prom
 
 /** {@link openForReadingAs}, synchronously. */
 const openForReadingSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
-  const fd = performSync(OPEN_FOR_READING_SYNC, OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking()));
+  let fd: number;
+  try {
+    fd = performSync(OPEN_FOR_READING_SYNC, OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking()));
+  } catch (error: unknown) {
+    throw openRefused(path, error);
+  }
   let stats: Stats;
   try {
     stats = performSync(OPEN_FOR_READING_SYNC, OP.stat, path, purpose, () => nodeFs.fstatSync(fd));
@@ -645,6 +647,7 @@ export const readlink = ordinary(readlinkAs);
 export const existsSync = ordinary(existsSyncAs);
 export const readFileSync = ordinary(readFileSyncAs);
 export const readFile = ordinary(readFileAs);
+export const readFileForText = ordinary(readFileForTextAs);
 export const writeFileSync = ordinary(writeFileSyncAs);
 export const writeFile = ordinary(writeFileAs);
 export const mkdirSync = ordinary(mkdirSyncAs);
@@ -659,7 +662,6 @@ export const rename = ordinary(renameAs);
 export const symlinkSync = ordinary(symlinkSyncAs);
 export const symlink = ordinary(symlinkAs);
 export const chmod = ordinary(chmodAs);
-export const watchDirectory = ordinary(watchDirectoryAs);
 export const openFile = ordinary(openFileAs);
 export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
@@ -687,6 +689,7 @@ export const outside = Object.freeze({
   existsSync: purposed(existsSyncAs),
   readFileSync: purposed(readFileSyncAs),
   readFile: purposed(readFileAs),
+  readFileForText: purposed(readFileForTextAs),
   writeFileSync: purposed(writeFileSyncAs),
   writeFile: purposed(writeFileAs),
   mkdirSync: purposed(mkdirSyncAs),
@@ -701,7 +704,6 @@ export const outside = Object.freeze({
   symlinkSync: purposed(symlinkSyncAs),
   symlink: purposed(symlinkAs),
   chmod: purposed(chmodAs),
-  watchDirectory: purposed(watchDirectoryAs),
   openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),

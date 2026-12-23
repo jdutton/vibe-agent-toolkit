@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { runSkillsBuildPhase } from '../../../src/commands/skills/build.js';
 import { publishedPhase } from '../../helpers/published-phase.js';
+import { captureStderr } from '../../projection-store-test-doubles.js';
 import { createTempDirTracker } from '../../system/test-common.js';
 
 const DEFECT = new TypeError("Cannot read properties of undefined (reading 'size')");
@@ -58,10 +59,13 @@ async function refusalWithDiscardRefused(cwd: string, code: string): Promise<Pub
   await writeFile(safePath.join(cwd, 'vibe-agent-toolkit.config.yaml'), 'skills:\n  include: ["skills/**/SKILL.md"]\n');
 
   const session = installFaultFs({ within: cwd, faults: [stagedRemoval(), stagedRemoval()] });
+  // Captured, so the planted defect's stack is not printed among the results of the run.
+  const stderr = captureStderr();
   let published: ReturnType<typeof publishedPhase<PublishedRefusal>>;
   try {
     published = publishedPhase<PublishedRefusal>('skills build', await runSkillsBuildPhase(cwd, {}, []));
   } finally {
+    stderr.restore();
     session.restore();
   }
 

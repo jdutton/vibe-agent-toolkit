@@ -6,7 +6,8 @@
  * it, so a clone or a push that works proves git had the login. Nothing leaves the machine.
  */
 
-import { type Dirent, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { chmodSync, type Dirent, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -22,6 +23,7 @@ import {
   createTempDirTracker,
   executeCli,
   getBinPath,
+  getWrapperPath,
   initGitRepoWithRemote,
   writeFileTree,
 } from './test-common.js';
@@ -32,17 +34,33 @@ const scratch = useScratchTmpdir('vat-scratch-url-secrets-');
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-url-secrets-');
 
 const binPath = getBinPath(import.meta.url);
-const SECRET = /s3cret|s3user/;
+const SECRET = /s3cret|s3user|more@/;
 const SHOWN = 'https://host.invalid/team/repo.git';
 const WITH_LOGIN = 'https://s3user:s3cret@host.invalid/team/repo.git';
+/** A URL git clones whose query holds a token, and as VAT shows it. */
+const QUERIED = 'https://s3user:s3cret@host.invalid/get?token=s3cret&file=repo.git';
+const QUERIED_SHOWN = 'https://host.invalid/get?***';
 const SIGNED = 'https://s3user:s3cret@host.invalid/a.zip?sig=s3cret';
 const RUN = ['skill', 'test', 'run', '--dry-run'];
 
 const EVALS = JSON.stringify({ skill_name: 'repo', evals: [{ id: 1, prompt: 'Say hello.', expected_output: 'hello', expectations: ['Says hello.'] }] });
 
+/**
+ * A `claude` for the checks a dry run makes before it stops: a version, the flags a run passes, and
+ * its login state. The machine may have none. A batch file on Windows, as npm installs it.
+ */
+const CLAUDE = `#!/usr/bin/env node
+const asked = process.argv[2];
+if (asked === 'auth') console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }));
+else if (asked === '--help') console.log('--plugin-dir --setting-sources --output-format --permission-mode --max-budget-usd --no-session-persistence');
+else console.log('2.0.0 (stand-in)');
+`;
+
 /** The bare repository {@link WITH_LOGIN} is sent to, and the directory each run works in. */
 let bare: string;
 let work: string;
+/** A `PATH` whose `claude` is {@link CLAUDE}. */
+let pathWithClaude: string;
 
 beforeAll(() => {
   bare = createTempDir();
@@ -53,13 +71,24 @@ beforeAll(() => {
   writeFileTree(work, { 'x/SKILL.md': createSkillMarkdown('x'), 'x/evals/evals.json': EVALS });
   writeFileTree(source, { 'SKILL.md': createSkillMarkdown('repo'), 'evals/evals.json': EVALS });
   commitAllAndPushMain(source);
+  const bin = createTempDir();
+  writeFileTree(bin, { claude: CLAUDE, 'claude.cmd': '@node "%~dp0claude" %*\r\n' });
+  chmodSync(safePath.join(bin, 'claude'), 0o755);
+  pathWithClaude = `${bin}${delimiter}${process.env['PATH'] ?? ''}`;
 });
 afterAll(cleanupTempDirs);
 
-async function vat(args: readonly string[], cwd = work): Promise<{ status: number | null; stdout: string; stderr: string; said: string }> {
-  const { status, stdout, stderr } = await executeCli(binPath, [...args], {
+async function vat(args: readonly string[], cwd = work, { entry = binPath, env = {} }: { entry?: string; env?: Record<string, string> } = {}): Promise<{ status: number | null; stdout: string; stderr: string; said: string }> {
+  const { status, stdout, stderr } = await executeCli(entry, [...args], {
     cwd,
-    env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${pathToFileURL(bare).href}.insteadOf`, GIT_CONFIG_VALUE_0: WITH_LOGIN },
+    env: {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: `url.${pathToFileURL(bare).href}.insteadOf`,
+      GIT_CONFIG_VALUE_0: WITH_LOGIN,
+      GIT_CONFIG_KEY_1: `url.${pathToFileURL(bare).href}.insteadOf`,
+      GIT_CONFIG_VALUE_1: QUERIED,
+      ...env,
+    },
   });
   return { status, stdout, stderr, said: stdout + stderr };
 }
@@ -83,7 +112,7 @@ function holdingSecret(root: string): string[] {
 
 describe('a url with a login, where a url is taken (system)', () => {
   it('vat skill test run names the skill, its harness directory and its records without it', async () => {
-    const run = await vat([...RUN, '--keep', `url:${WITH_LOGIN}`]);
+    const run = await vat([...RUN, '--keep', `url:${WITH_LOGIN}`], work, { env: { PATH: pathWithClaude } });
 
     expect(run.status, run.stderr).toBe(0);
     expect((yaml.parse(run.stdout) as { data: { skill: string } }).data.skill).toBe(`url:${SHOWN}`);
@@ -106,14 +135,14 @@ describe('a url with a login, where a url is taken (system)', () => {
     expect(run.said).not.toMatch(SECRET);
   });
 
-  it('vat audit --debug keeps a clone whose git config does not hold it', async () => {
-    const run = await vat(['audit', '--debug', WITH_LOGIN]);
+  it('vat audit --debug keeps a clone that holds neither its login nor its query', async () => {
+    const run = await vat(['audit', '--debug', QUERIED]);
 
     expect(run.stderr).toContain('temp dir preserved');
     expect(run.said).not.toMatch(SECRET);
     expect(holdingSecret(scratch())).toEqual([]);
     const clone = readdirSync(scratch()).find((name) => name.startsWith('vat-audit-'));
-    expect(readFileSync(safePath.join(scratch(), clone ?? '', '.git', 'config'), 'utf-8')).toContain(SHOWN);
+    expect(readFileSync(safePath.join(scratch(), clone ?? '', '.git', 'config'), 'utf-8')).toContain(QUERIED_SHOWN);
   });
 
   it('vat corpus scan prints and writes each source without it', async () => {
@@ -155,6 +184,11 @@ describe('a url with a login, where a url is taken (system)', () => {
       'dist/.claude/plugins/marketplaces/mp/plugins/pl/.claude-plugin/plugin.json': '{"name":"pl","version":"1.0.0"}',
     });
 
+    const dry = await vat(['claude', 'marketplace', 'publish', '--dry-run'], project);
+    expect(dry.status, dry.said).toBe(0);
+    expect(dry.said).toContain(`[dry-run] Would publish to ${SHOWN}/out`);
+    expect(dry.said).not.toMatch(SECRET);
+
     const run = await vat(['claude', 'marketplace', 'publish'], project);
 
     expect(run.status, run.said).toBe(0);
@@ -166,35 +200,35 @@ describe('a url with a login, where a url is taken (system)', () => {
   });
 });
 
+// One run for each way a refusal leaves the process. What each spelling of a URL becomes is
+// `hideTypedUrlSecrets`'s own test.
 describe('a url with a login or a signature, where the argument is a mistake (system)', () => {
-  it.each([
-    ['a --with that names no kind', [...RUN, './x', '--with', `dep=${SIGNED}`]],
-    ['a --with that names no companion', [...RUN, './x', '--with', `url:${SIGNED}`]],
-    ['a --with that names a url as a path', [...RUN, './x', '--with', `dep=path:${SIGNED}`]],
-    ['a --with that names a url by its config spelling', [...RUN, './x', '--with', `dep=url=${SIGNED}`]],
-    ['a skill that names no kind', [...RUN, SIGNED]],
-    ['a skill that names a url as a path', [...RUN, `path:${SIGNED}`]],
-    ['a skill whose archive has no digest', [...RUN, `url:${SIGNED}`]],
-    ['a mistyped flag', ['skill', 'test', 'run', './x', `--wiht=dep=url:${SIGNED}`]],
-    ['audit of a page', ['audit', SIGNED]],
-    ['audit of a url whose scheme is in capitals', ['audit', SIGNED.replace('https', 'HTTPS')]],
-    ['audit of a url whose login cannot be placed', ['audit', 'https://s3user:s3cret#more@host.invalid/team/repo.git']],
-    ['corpus scan', ['corpus', 'scan', SIGNED, '--out', 'out']],
-    ['skills list', ['skills', 'list', SIGNED]],
-    ['skills install', ['skills', 'install', SIGNED]],
-    ['skills validate', ['skills', 'validate', SIGNED]],
-    ['skill review', ['skill', 'review', SIGNED]],
-    ['resources validate', ['resources', 'validate', SIGNED]],
-    ['inventory', ['inventory', SIGNED]],
-    ['build', ['build', SIGNED]],
-    ['claude plugin install', ['claude', 'plugin', 'install', SIGNED]],
-    ['claude plugin uninstall', ['claude', 'plugin', 'uninstall', SIGNED]],
-    ['claude org skills install', ['claude', 'org', 'skills', 'install', SIGNED]],
-  ])('%s: the refusal does not hold it', async (_what, args) => {
+  const HASHED = 'https://s3user:s3cret#more@host.invalid/team/repo.git';
+  const NOT_SHOWN = '(a url that may hold a login, so it is not shown)';
+
+  it.each<[string, readonly string[], readonly string[]]>([
+    [
+      'the report, the debug log and the stack of --debug',
+      ['resources', 'validate', SIGNED, '--debug'],
+      ['[DEBUG] Path argument provided: https://host.invalid/a.zip?***', 'Path does not exist: ', 'CommandRefusalError: '],
+    ],
+    ['the refusal of a mistyped flag', ['skill', 'test', 'run', './x', `--wiht=dep=url:${SIGNED}`], ["unknown option '--wiht=dep=url:https://host.invalid/a.zip?***'"]],
+    ['the refusal of a verb that prints prose', ['skill', 'review', SIGNED], ['Path does not exist: ']],
+  ])('%s: it is not there', async (_what, args, said) => {
     const run = await vat(args);
 
     expect(run.status, run.said).toBe(2);
+    for (const part of said) expect(run.said).toContain(part);
     expect(run.said).not.toMatch(SECRET);
     expect(holdingSecret(scratch())).toEqual([]);
+  });
+
+  it('the arguments VAT_DEBUG lists, and the path a url with a # in its password became: it is not there', async () => {
+    const run = await vat([...RUN, `path:${HASHED}`], work, { entry: getWrapperPath(import.meta.url), env: { VAT_DEBUG: '1' } });
+
+    expect(run.status, run.said).toBe(2);
+    expect(run.stderr).toContain(`[vat debug] Args: ${RUN.join(' ')} path:${NOT_SHOWN}`);
+    expect(refusalOf(run.stdout)).toMatch(/^Could not read the skill source at .*may hold a login/);
+    expect(run.said).not.toMatch(SECRET);
   });
 });

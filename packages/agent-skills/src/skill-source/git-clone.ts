@@ -427,7 +427,7 @@ function cloneShallow(parsed: ParsedGitUrl, tempdir: string): string {
   const result = runGit(args, env);
   const status = result.status ?? 1;
   if (status !== 0) {
-    throw cloneFailure(parsed, gitSaid(hideUrlSecrets(result.stderr, parsed.cloneUrl)));
+    throw cloneFailure(parsed, gitSaid(hideUrlSecrets(result.stderr, [parsed.cloneUrl])));
   }
   return parsed.ref ?? 'HEAD';
 }

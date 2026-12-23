@@ -1,5 +1,5 @@
-import { everywhere, isFsFaultError, isNotARegularFileError, recordSuppressedFault, safePath, shownName, toForwardSlash, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { applyTreePlanOrLeftover, copyTree, followedRealpath, followedStatSync, mkdirSyncReal, outside, pathPresent, planTreeChanges, renameFileAtomic } from '@vibe-agent-toolkit/utils/io';
+import { isFsFaultError, isNotARegularFileError, recordSuppressedFault, safePath, shownName, toForwardSlash, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { applyTreePlanOrLeftover, copyTree, followedRealpath, followedStatSync, mkdirSyncReal, outside, planTreeChanges, renameFileAtomic } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from './content-hash.js';
 import { SkillStagingNotOwnedError } from './source-errors.js';
@@ -29,12 +29,6 @@ export interface StageOptions {
 
 /** A staged copy: its directory, and what replacing an earlier one left behind. */
 type StagedCopy = Pick<ResolvedSkillSource, 'stagedDir' | 'leftovers'>;
-
-/**
- * How often a copy tries to take its name while other runs take it too. Each of them can win twice
- * (its removal, then its move) before it is done.
- */
-const NAME_TRIES = 8;
 
 /**
  * Copy the tree `source` into `into`, a directory VAT made. A link in it is refused, never followed,
@@ -94,9 +88,9 @@ export async function stageByContent(srcDir: string, ctx: ResolveSkillSourceCont
  *   staged. A link inside it is refused.
  * - An earlier copy at the name is replaced, never reused: whoever staged it may have changed it
  *   since (the harness takes the eval suite out).
- * - Two runs staging one source at once each move a whole tree there, and the last one stays. They do
- *   not take turns using it, so callers that share a staging root must (the harness holds its lock).
- *   On Windows a copy another process has open cannot be replaced: that is a fault, and it stays.
+ * - One run at a time: callers that share a staging root take turns (the harness holds its lock).
+ *   On Windows a copy another process has open cannot be replaced: that is a fault, after the 1.55 s
+ *   {@link renameFileAtomic} waits at most for each rename, and it stays.
  * - A failure leaves the staging root as it was, short of an earlier copy already removed. A killed
  *   process leaves its `.new-` copy, which no run reads and none removes: it may be another run's.
  */
@@ -112,34 +106,14 @@ async function stage(srcDir: string, ctx: ResolveSkillSourceContext, nameOf: (co
     await copySkillSource(source, copy);
     const stagedDir = toForwardSlash(safePath.join(ctx.stagingRoot, await nameOf(copy)));
     withFsFaultSync({ side: 'environment', action: `examine the staged copy ${stagedDir}`, path: stagedDir }, () => assertOwnedIfExists(stagedDir, ctx.stagingRoot, currentUid));
-    await moveToName(copy, stagedDir, leftovers, NAME_TRIES);
+    await removeStaged(stagedDir, leftovers);
+    await withFsFault({ side: 'environment', action: `put the staged copy in place at ${stagedDir}`, path: stagedDir }, () => renameFileAtomic(copy, stagedDir));
     return { stagedDir, leftovers };
   } catch (error: unknown) {
     await removeStaged(copy, leftovers).catch((error_: unknown) => leftovers.push(error_));
     for (const leftover of leftovers) recordSuppressedFault(error, leftover);
     throw error;
   }
-}
-
-/** Move `copy` to `name`, removing what is there first; again, up to `tries` times in all, when another run takes the name in between. */
-async function moveToName(copy: string, name: string, leftovers: unknown[], tries: number): Promise<void> {
-  try {
-    await removeStaged(name, leftovers);
-    await withFsFault({ side: 'environment', action: `put the staged copy in place at ${name}`, path: name }, () => renameFileAtomic(copy, name));
-  } catch (error: unknown) {
-    if (tries <= 1 || !anotherRunCameFirst(error, copy, name)) throw error;
-    await moveToName(copy, name, leftovers, tries - 1);
-  }
-}
-
-/**
- * Whether {@link moveToName} failed on another run's work: the name was filled or emptied under it.
- * Windows refuses a move onto a directory as it refuses any other, so there the directory says it.
- */
-function anotherRunCameFirst(error: unknown, copy: string, name: string): boolean {
-  if (!isFsFaultError(error)) return false;
-  if (error.faultClass === 'occupied' || error.faultClass === 'absent') return true;
-  return error.movedFrom === copy && pathPresent(name, 'entry', everywhere('environment'), 'probe');
 }
 
 /** Remove `entry` of the staging root, if it is there. What the OS moved aside and would not delete is pushed onto `leftovers`. */

@@ -1,11 +1,12 @@
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, type FsFaultError, isFsFaultError, issueLocation, promised, safePath } from '@vibe-agent-toolkit/utils';
-import { readFileSync } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, isFsFaultError, issueLocation, promised, safePath } from '@vibe-agent-toolkit/utils';
 
+import { isMachineFault } from '../packaging-errors.js';
 import { MarketplaceManifestSchema } from '../schemas/marketplace-manifest.js';
 
 import { type AnchorRootOptions, resolveAnchorRoot } from './anchor-root.js';
 import { describeIssues } from './describe-issues.js';
+import { readManifestText } from './manifest-text.js';
 import type { ValidationResult } from './types.js';
 import { generateFixSuggestion } from './validation-utils.js';
 
@@ -39,7 +40,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 	// refused file as "invalid JSON" — both send the reader to the wrong fix.
 	let content: string;
 	try {
-		content = readFileSync(marketplaceJsonPath).toString('utf-8');
+		content = readManifestText(marketplaceJsonPath);
 	} catch (error) {
 		const halted = manifestReadFailure(error, location, {
 			code: 'MARKETPLACE_MISSING_MANIFEST',
@@ -114,14 +115,6 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 	}
 
 	return validationResult;
-}
-
-/**
- * Whether a refused read says only that the machine ran out or was busy. Nothing about the content is
- * known then, so it is the run's refusal, never a finding.
- */
-export function isMachineFault(fault: FsFaultError): boolean {
-	return fault.faultClass === 'exhausted' || fault.faultClass === 'busy';
 }
 
 /** The finding a manifest validator files when its manifest is absent. */

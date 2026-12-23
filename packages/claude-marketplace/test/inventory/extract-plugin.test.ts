@@ -47,7 +47,7 @@ async function afterSchemaFailure(
 		safePath.join(tempDir, fixtureName),
 		JSON.stringify(manifest),
 	);
-	const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+	const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 	return {
 		schemaErr: inv.parseErrors.find(e => e.message.includes('schema validation failed')),
 		manifest: inv.manifest,
@@ -66,7 +66,7 @@ async function afterSchemaFailure(
 describe('extractClaudePluginInventory', () => {
 	describe('canonical fixture', () => {
 		it('returns correct kind, vendor, shape', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.kind).toBe('plugin');
 			expect(inv.vendor).toBe('claude-code');
@@ -74,14 +74,14 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('populates manifest from plugin.json', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.manifest.name).toBe('canonical');
 			expect(inv.manifest.version).toBe('1.0.0');
 		});
 
 		it('builds declared.skills as a 1-element array with correct ref', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(Array.isArray(inv.declared.skills)).toBe(true);
 			expect(inv.declared.skills).toHaveLength(1);
@@ -92,7 +92,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('returns null for undeclared component fields', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.commands).toBeNull();
 			expect(inv.declared.agents).toBeNull();
@@ -102,7 +102,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('discovers the foo skill', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.discovered.skills).toHaveLength(1);
 			const firstSkill = inv.discovered.skills[0];
@@ -110,7 +110,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('has no parse errors', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'canonical'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.parseErrors).toEqual([]);
 		});
@@ -118,13 +118,13 @@ describe('extractClaudePluginInventory', () => {
 
 	describe('skill-claude-plugin fixture', () => {
 		it('detects skill-claude-plugin shape', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.shape).toBe(SKILL_CLAUDE_PLUGIN_FIXTURE);
 		});
 
 		it('includes root SKILL.md in discovered.skills', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.discovered.skills.length).toBeGreaterThanOrEqual(1);
 			const rootSkillPath = safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE, 'SKILL.md');
@@ -132,7 +132,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('returns null for declared.skills when manifest has no skills key', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, SKILL_CLAUDE_PLUGIN_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.skills).toBeNull();
 		});
@@ -140,13 +140,13 @@ describe('extractClaudePluginInventory', () => {
 
 	describe('tri-state fixture', () => {
 		it('returns [] for explicit empty array (skills: [])', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'tri-state'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'tri-state'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.skills).toEqual([]);
 		});
 
 		it('returns 1-element array for string path (commands: "./commands/cmd1.md")', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'tri-state'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'tri-state'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(Array.isArray(inv.declared.commands)).toBe(true);
 			expect(inv.declared.commands).toHaveLength(1);
@@ -157,7 +157,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('returns null for absent agents field', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'tri-state'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'tri-state'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.agents).toBeNull();
 		});
@@ -165,14 +165,14 @@ describe('extractClaudePluginInventory', () => {
 
 	describe('unexpected fixture', () => {
 		it('reports unexpected skillManifests for SKILL.md outside skills/<name>/', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'unexpected'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'unexpected'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const extraPath = safePath.join(FIXTURE_BASE, 'unexpected', 'extra', 'SKILL.md');
 			expect(inv.unexpected.skillManifests).toContain(extraPath);
 		});
 
 		it('reports unexpected pluginManifests for nested .claude-plugin/plugin.json', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'unexpected'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'unexpected'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const nestedPath = safePath.join(FIXTURE_BASE, 'unexpected', 'nested', CLAUDE_PLUGIN_DIR, PLUGIN_JSON);
 			expect(inv.unexpected.pluginManifests).toContain(nestedPath);
@@ -181,7 +181,7 @@ describe('extractClaudePluginInventory', () => {
 
 	describe('missing plugin path edge case', () => {
 		it('returns inventory with empty manifest and a parse error for non-existent path', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'does-not-exist'), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, 'does-not-exist'), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.kind).toBe('plugin');
 			expect(inv.manifest).toEqual({});
@@ -192,7 +192,7 @@ describe('extractClaudePluginInventory', () => {
 
 	describe('malformed-assets fixture (hooks.json + .mcp.json parse errors)', () => {
 		it('populates parseErrors for malformed hooks/hooks.json', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const hooksPath = safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE, 'hooks', 'hooks.json');
 			const hookErr = inv.parseErrors.find(e => e.path === hooksPath);
@@ -201,7 +201,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('populates parseErrors for malformed .mcp.json', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const mcpPath = safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE, '.mcp.json');
 			const mcpErr = inv.parseErrors.find(e => e.path === mcpPath);
@@ -210,7 +210,7 @@ describe('extractClaudePluginInventory', () => {
 		});
 
 		it('has no parse errors from plugin.json (which is valid)', async () => {
-			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(safePath.join(FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE), { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			const pluginJsonPath = safePath.join(
 				FIXTURE_BASE, MALFORMED_ASSETS_FIXTURE, CLAUDE_PLUGIN_DIR, PLUGIN_JSON,
@@ -235,7 +235,7 @@ describe('extractClaudePluginInventory', () => {
 			const root = safePath.join(tempDir, 'no-manifest');
 			mkdirSyncReal(root, { recursive: true });
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.shape).toBe('claude-plugin');
 			expect(inv.manifest).toEqual({});
@@ -246,10 +246,19 @@ describe('extractClaudePluginInventory', () => {
 		it('records JSON parse error when plugin.json is malformed', async () => {
 			const root = makePluginWithManifest(safePath.join(tempDir, 'bad-json'), '{ not valid');
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.parseErrors.length).toBeGreaterThanOrEqual(1);
 			expect(inv.parseErrors[0]?.path).toContain('plugin.json');
+		});
+
+		it('records a plugin.json that is null as one of the wrong shape', async () => {
+			const root = makePluginWithManifest(safePath.join(tempDir, 'null-manifest'), 'null');
+
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+
+			expect(inv.manifest).toEqual({});
+			expect(inv.parseErrors.map(({ message }) => message)).toEqual([expect.stringContaining('schema validation failed')]);
 		});
 
 		it('records schema validation error and falls back to raw fields', async () => {
@@ -287,7 +296,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', commands: null }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.commands).toEqual([]);
 		});
@@ -298,7 +307,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', hooks: './hooks/hook.json' }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.hooks).toHaveLength(1);
 			expect(inv.declared.hooks?.[0]?.manifestPath).toBe('./hooks/hook.json');
@@ -310,7 +319,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', hooks: [] }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.hooks).toEqual([]);
 		});
@@ -321,7 +330,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', hooks: ['./a.json', './b.json'] }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.hooks).toHaveLength(2);
 		});
@@ -332,7 +341,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', hooks: { PreToolUse: [{ matcher: '*' }] } }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.hooks).toHaveLength(1);
 			const ref = inv.declared.hooks?.[0];
@@ -347,7 +356,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', mcpServers: { someServer: { command: 'foo' } } }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.mcpServers).toHaveLength(1);
 			const ref = inv.declared.mcpServers?.[0];
@@ -360,7 +369,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p', hooks: 42 }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.declared.hooks).toEqual([]);
 		});
@@ -373,7 +382,7 @@ describe('extractClaudePluginInventory', () => {
 			);
 			writeFileSync(safePath.join(root, 'skills'), 'not a directory');
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.discovered.skills).toEqual([]);
 		});
@@ -388,7 +397,7 @@ describe('extractClaudePluginInventory', () => {
 			writeFileSync(safePath.join(root, 'commands', 'top.md'), '# top');
 			writeFileSync(safePath.join(subDir, 'nested.md'), '# nested');
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.discovered.commands).toHaveLength(2);
 			const paths = inv.discovered.commands
@@ -407,7 +416,7 @@ describe('extractClaudePluginInventory', () => {
 				JSON.stringify({ name: 'p' }),
 			);
 
-			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 
 			expect(inv.discovered.commands).toEqual([]);
 			expect(inv.discovered.agents).toEqual([]);
@@ -481,6 +490,7 @@ describe('a shared population source that throws', () => {
 
 		await extractClaudePluginInventory(root, {
 			gitTrackerSource: NO_GIT_TRACKER,
+			purpose: 'operatorPath',
 			sharedPopulation: () => {
 				throw new Error('blob_conditions carries a row for content key "x"');
 			},
@@ -498,6 +508,7 @@ describe('a shared population source that throws', () => {
 
 		const inv = await extractClaudePluginInventory(root, {
 			gitTrackerSource: NO_GIT_TRACKER,
+			purpose: 'operatorPath',
 			sharedPopulation: () => {
 				throw new Error('store unavailable');
 			},

@@ -368,6 +368,24 @@ describe('writeFileUnder', () => {
     expect(readText(safePath.join(root, 'outside', 'victim.json'))).toBe('precious');
   });
 
+  // Windows answers an exclusive create at a dangling link by making the file the link names, so the
+  // link is refused by a look at the name, on every system, and the create is never asked.
+  it.for([MARKER, MANIFEST])('refuses a dangling LINK at the file name before it creates anything (existing: $existing)', async (options, { skip }) => {
+    const cap = symlinkCapability() ?? skip('host cannot create symlinks');
+    const root = suite.root();
+    plant(root, { 'outside/.keep': '', 'tree/.keep': '' });
+    const target = safePath.join(root, 'tree', 'marker');
+    createSymlink(cap, safePath.join(root, 'outside', 'absent.json'), target, 'file');
+    const session = suite.faults(root, []);
+
+    const error = await rejectionOf(() => writeFileUnder(safePath.join(root, 'tree'), 'marker', 'vat', options));
+    suite.restoreFaults();
+
+    expect(error, String(error)).toMatchObject({ ...IN_THE_WAY, path: target });
+    expect(session.calls.filter((call) => call.path === target).map((call) => call.op)).toEqual(['lstat']);
+    expect(present(safePath.join(root, 'outside', 'absent.json'))).toBe(false);
+  });
+
   it('never writes through a LINK standing where one of its directories goes', async ({ skip }) => {
     const cap = symlinkCapability() ?? skip();
     const root = suite.root();

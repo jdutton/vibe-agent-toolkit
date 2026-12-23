@@ -81,8 +81,9 @@ export const PLUGIN_KEY_INVALID_CODE = 'PLUGIN_KEY_INVALID';
  */
 export function requirePluginPathSegment(value: string, what: string, context: string): void {
   if (!isSingleFsSegment(value)) {
-    // A url given as a key is cut at its `@`: the half before it is a login, and is not quoted.
-    const named = value.includes('://') ? what : `${what} "${value}"`;
+    // A url given as a key is cut at its `@`: neither half is quoted when either, or the whole, holds a login.
+    const secret = [value, context].some((text) => shownUrl(text) !== text);
+    const named = secret ? what : `${what} "${value}"`;
     throw new VatError(
       PLUGIN_KEY_INVALID_CODE,
       `Invalid ${named} in "${shownUrl(context)}": it must be a single path segment (no path separator, not "." or "..", not absolute).`,

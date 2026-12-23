@@ -6,7 +6,7 @@
  * Idempotent: a key not found is reported, never refused.
  */
 
-import { isVatError, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { isVatError, safePath, shownUrl, VatError } from '@vibe-agent-toolkit/utils';
 import { type TreePlan, type PlannedChange, applyTreePlanOrLeftover, type Ownership, type TreeChange, entryIdentities, type OwnershipVerdict, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
@@ -86,7 +86,7 @@ export interface UninstallPluginResult {
 export function parsePluginKey(pluginKey: string): { pluginName: string; marketplace: string } {
   const halves = splitPluginKey(pluginKey);
   if (halves === undefined) {
-    throw new VatError(PLUGIN_KEY_INVALID_CODE, `Invalid plugin key "${pluginKey}" — expected "<plugin>@<marketplace>".`);
+    throw new VatError(PLUGIN_KEY_INVALID_CODE, `Invalid plugin key "${shownUrl(pluginKey)}" — expected "<plugin>@<marketplace>".`);
   }
   requirePluginPathSegment(halves.pluginName, 'plugin name', pluginKey);
   requirePluginPathSegment(halves.marketplace, 'marketplace name', pluginKey);
