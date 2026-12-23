@@ -69,6 +69,17 @@ describe('vat audit settings — one stated root (system test)', () => {
     cleanupTestTempDir(tempDir);
   });
 
+  it('says of a marketplace on GitHub what is known: its repository may be public', async () => {
+    const home = safePath.join(tempDir, 'home-github');
+    mkdirSyncReal(safePath.join(home, '.claude'), { recursive: true });
+    writeTestFile(safePath.join(home, '.claude', 'settings.json'), JSON.stringify({ extraKnownMarketplaces: { m: { source: { source: 'github', repo: 'o/r' } } } }));
+    const { stdout } = await executeCli(binPath, ['audit', 'settings'], { cwd: projectDir, env: { ...process.env, ...fakeHomeEnv(home), GITHUB_TOKEN: '' } });
+    const { findings } = AUDIT_SETTINGS_REPORT_SCHEMA.parse(yaml.parse(stdout));
+    expect(findings.filter(({ code }) => code === 'SETTINGS_MARKETPLACE_TOKEN_MISSING').map(({ severity, message }) => [severity, message])).toEqual([
+      ['warning', expect.stringContaining("Marketplace 'm' is on GitHub and GITHUB_TOKEN is not set, which a private repository would need")],
+    ]);
+  });
+
   it('states the working directory as data.root and spells every path in the effective report against it', async () => {
     const { result, report } = await runSettings(projectDir, fakeHome, []);
 

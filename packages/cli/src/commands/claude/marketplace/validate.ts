@@ -22,7 +22,7 @@ import {
   validateSkill,
   type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
-import { type ClaudePluginInventory, collectAssetParseErrors, validatePlugin } from '@vibe-agent-toolkit/claude-marketplace';
+import { SHIPPED_JSON_FILES, shippedJsonErrors, validatePlugin } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   anchoredAt,
   buildReport,
@@ -47,6 +47,7 @@ import { createLogger } from '../../../utils/logger.js';
 import { assertReadableDirectoryArgument } from '../../../utils/project-root-policy.js';
 import { relativizePath } from '../../../utils/relativize-paths.js';
 import { runIntegrityFinding } from '../../../utils/run-integrity.js';
+import { inventoryRowIssue } from '../../audit/inventory-findings.js';
 import type { PhaseOutcome } from '../../phase-utils.js';
 
 import type { MarketplaceValidateData, MarketplaceValidateReport } from './validate-schema.js';
@@ -153,14 +154,15 @@ class WalkBoundary {
   unreadable(abs: string, error: unknown): ValidationIssue {
     const fault = fsFaultOf(error);
     if (fault === undefined) throw error;
-    return this.notRead(abs, `read refused with ${fault.errno}`);
+    const location = this.notRead(abs);
+    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: read refused with ${fault.errno}` });
   }
 
-  /** {@link unreadable}, for a refusal its reader has already put into words. */
-  notRead(abs: string, why: string): ValidationIssue {
+  /** Record `abs` as {@link unreadable} does, for a refusal its reader has already made a finding of. */
+  notRead(abs: string): string {
     const location = issueLocation(abs, this.marketplacePath);
     this.unread.push(location);
-    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}` });
+    return location;
   }
 }
 
@@ -497,13 +499,19 @@ async function validateContainedPlugin(
 
 /** What is wrong with the plugin's `hooks/hooks.json` and `.mcp.json`: with either one broken, Claude does not load the plugin. */
 async function assetFindings(pluginDir: string, marketplacePath: string, boundary: WalkBoundary): Promise<ValidationIssue[]> {
-  const rows: ClaudePluginInventory['parseErrors'] = [];
-  await collectAssetParseErrors(pluginDir, rows, 'operatorPath', (path) => boundary.contains(path));
-  return rows.map(({ path, message, unreadable }) => {
-    const location = issueLocation(path, marketplacePath);
-    const why = message.replaceAll(path, location);
-    return unreadable === true ? boundary.notRead(path, why) : { severity: 'error', code: 'PLUGIN_INVALID_JSON', message: why, location };
+  // In order: `boundary` records refused and unread paths in the order the run names them.
+  const perFile = await mapInOrder(SHIPPED_JSON_FILES, async (file) => {
+    const path = safePath.join(pluginDir, file);
+    try {
+      if (!boundary.contains(path)) return [];
+    } catch (error) {
+      return [boundary.unreadable(path, error)];
+    }
+    const rows = await shippedJsonErrors(pluginDir, file, 'operatorPath');
+    if (rows.some(({ unreadable }) => unreadable === true)) boundary.notRead(path);
+    return rows.map((row) => inventoryRowIssue(row, marketplacePath));
   });
+  return perFile.flat();
 }
 
 /** One contained plugin directory's validation, and whether its manifest was opened at all. */

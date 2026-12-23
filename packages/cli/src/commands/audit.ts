@@ -130,6 +130,7 @@ import {
 } from './audit/distributed-tree.js';
 import { withClonedRepo } from './audit/git-url-clone.js';
 import { addMisconfigurationIssues, buildHierarchicalOutput, type HierarchicalOutput } from './audit/hierarchical-output.js';
+import { inventoryRowIssue, withRelativePath } from './audit/inventory-findings.js';
 import {
   renderProvenanceHeader,
   rewritePathsInResults,
@@ -1682,11 +1683,7 @@ function fileReadFailures(
         { locationRoot, consequence: SKILL_REACHED_REFUSAL_CONSEQUENCE },
       );
     }
-    const message = withRelativePath(row.message, row.path, locationRoot);
-    if (row.unreadable !== true) return [{ severity: 'error', code: 'PLUGIN_INVALID_JSON', message, location }];
-    // A path the system refused was not examined: the run degrades, and the plugin is not at fault.
-    if (isBeneathRefused(row.path)) return [];
-    return [materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${message}` })];
+    return row.unreadable === true && isBeneathRefused(row.path) ? [] : [inventoryRowIssue(row, locationRoot)];
   });
   appendIssues(result, failures);
 }
@@ -2107,15 +2104,6 @@ type CompatibilityBlock = CompatibilityResult | CompatibilityUnavailable;
 interface PluginCompatEntry {
   compat: CompatibilityBlock;
   settings?: SettingsCheck;
-}
-
-/**
- * `message`, with `absolutePath` spelled root-relative wherever it appears.
- * An OS refusal names the path it refused, absolutely; every other path in
- * the document is relative to `root`, and this one leaks the build host.
- */
-function withRelativePath(message: string, absolutePath: string, locationRoot: string): string {
-  return message.replaceAll(absolutePath, issueLocation(absolutePath, locationRoot) || '.');
 }
 
 /**

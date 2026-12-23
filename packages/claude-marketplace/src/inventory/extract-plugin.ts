@@ -128,7 +128,10 @@ export async function extractClaudePluginInventory(
 	);
 	const unexpected = await buildUnexpected(absolute, shape, list);
 
-	await collectAssetParseErrors(absolute, parseErrors, purpose, () => true);
+	// In order: `parseErrors` order.
+	await forEachInOrder(SHIPPED_JSON_FILES, async (file) => {
+		for (const row of await shippedJsonErrors(absolute, file, purpose)) addOnce(parseErrors, row);
+	});
 
 	return new ClaudePluginInventory({
 		path: absolute,
@@ -551,37 +554,29 @@ async function buildUnexpected(
 	return { skillManifests, pluginManifests };
 }
 
-/**
- * Try parsing hooks/hooks.json and .mcp.json. Any JSON syntax error is
- * appended to `parseErrors` as a PLUGIN_INVALID_JSON-compatible record;
- * missing files are silently skipped. A file that is there and cannot be READ
- * is recorded too — it used to be skipped like a missing one, which passed an
- * unreadable hooks.json as valid.
- *
- * @param mayRead - Asked of each path before anything opens it; one it declines is passed over
- */
-export async function collectAssetParseErrors(absolute: string, parseErrors: ParseErrors, purpose: InputPurpose, mayRead: (path: string) => boolean): Promise<void> {
-	const checks: Array<{ path: string; label: string }> = [
-		{ path: safePath.join(absolute, 'hooks', 'hooks.json'), label: 'hooks/hooks.json' },
-		{ path: safePath.join(absolute, '.mcp.json'), label: '.mcp.json' },
-	];
+/** The JSON files a plugin ships as they are, relative to it. With either one broken, Claude does not load the plugin. */
+export const SHIPPED_JSON_FILES = ['hooks/hooks.json', '.mcp.json'] as const;
 
-	// In order: `parseErrors` order.
-	await forEachInOrder(checks, async ({ path, label }) => {
-		if (!mayRead(path) || presenceOrRecord(path, absolute, parseErrors) !== 'present') return;
-		let raw: string;
-		try {
-			raw = await readTreeText(purpose, path);
-		} catch (e) {
-			parseErrors.push(recordedFailure(path, `${label} could not be read: ${(e as Error).message}`, e));
-			return;
-		}
-		try {
-			parseShippedJson(raw, 'claude-refuses-a-mark');
-		} catch (e) {
-			parseErrors.push({ path, message: `${label} is not valid JSON: ${(e as Error).message}` });
-		}
-	});
+/**
+ * What is wrong with one of the plugin's {@link SHIPPED_JSON_FILES}: no row when it is absent or sound,
+ * and one when it is there and cannot be read, or is not JSON that Claude loads.
+ */
+export async function shippedJsonErrors(pluginDir: string, file: typeof SHIPPED_JSON_FILES[number], purpose: InputPurpose): Promise<ParseErrors> {
+	const path = safePath.join(pluginDir, file);
+	const refused: ParseErrors = [];
+	if (presenceOrRecord(path, pluginDir, refused) !== 'present') return refused;
+	let raw: string;
+	try {
+		raw = await readTreeText(purpose, path);
+	} catch (e) {
+		return [recordedFailure(path, `${file} could not be read: ${(e as Error).message}`, e)];
+	}
+	try {
+		parseShippedJson(raw, 'claude-refuses-a-mark');
+		return [];
+	} catch (e) {
+		return [{ path, message: `${file} is not valid JSON: ${(e as Error).message}` }];
+	}
 }
 
 /**
