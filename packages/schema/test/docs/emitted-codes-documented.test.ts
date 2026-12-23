@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { constants } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
@@ -81,6 +82,8 @@ function emittedCodes(): Map<string, string[]> {
     const text = readFileSync(file, 'utf8');
     for (const match of text.matchAll(CODE_LITERAL)) {
       const code = match[1] ?? '';
+      // The operating system's own name for a refusal, raised as the system raises it.
+      if (code in constants.errno) continue;
       const list = sites.get(code) ?? [];
       list.push(safePath.relative(REPO_ROOT, file));
       sites.set(code, list);
