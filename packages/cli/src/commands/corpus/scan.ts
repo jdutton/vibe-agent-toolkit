@@ -18,7 +18,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildReport, toFindings, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { forEachInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, safePath, shownUrl, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
@@ -173,7 +173,7 @@ async function scanSeed(
 
   // One plugin at a time: each spawns a heavy audit and appends to the progress file.
   await forEachInOrder(seed.plugins, async (entry) => {
-    logger.info(`[${entry.name}] auditing ${entry.source}`);
+    logger.info(`[${entry.name}] auditing ${shownUrl(entry.source)}`);
     const row = await auditOnePlugin(entry, {
       runDir,
       withReview: options.withReview === true,

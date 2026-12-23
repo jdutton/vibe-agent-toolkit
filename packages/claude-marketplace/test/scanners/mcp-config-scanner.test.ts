@@ -65,6 +65,12 @@ describe('scanMcpConfig', () => {
     expect(result[0]?.matchText).toContain('https://example.com/mcp');
   });
 
+  it('leaves the login and the query of a server url out of the evidence', () => {
+    const url = 'https://operator:s3cret@example.com/mcp?api_key=s3cret';
+    const [record] = scanMcpConfig({ mcpServers: { remote: { url } } }, '.mcp.json', TEST_LOCATION_ROOT);
+    expect(record?.matchText).toBe('MCP server "remote" url: https://example.com/mcp?***');
+  });
+
   it('handles multiple servers', () => {
     const config = {
       mcpServers: {

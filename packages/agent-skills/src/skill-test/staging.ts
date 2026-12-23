@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { classifyFsFault, forEachInOrder, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, forEachInOrder, hideUrlSecrets, isFsFaultError, recordSuppressedFault, safePath, suppressedFaultsOf, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { applyTreePlan, copyTree, requireFollowedStatSync, planTreeChanges, proveTreeReadable, readdirSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from '../skill-source/content-hash.js';
-import { hideUrlSecrets } from '../skill-source/shown-url.js';
 import type {
   ResolveSkillSourceContext,
   ResolvedSkillSource,
@@ -354,7 +353,7 @@ export async function stageHarness(opts: StageHarnessOptions): Promise<StageHarn
         entries.push({ name: item.name, identity: resolved.identity, contentHash: await stagedContentHash(staged) });
         pluginDirs.push(staged.pluginDir);
       } catch (error) {
-        skippedOptional.push({ name: item.name, reason: error instanceof Error ? error.message : String(error) });
+        skippedOptional.push({ name: item.name, reason: hideUrlSecrets(error instanceof Error ? error.message : String(error)) });
         // What the failed item could not clean up is still on disk: the skip keeps it for the run to report.
         appendAll(leftovers, suppressedFaultsOf(error));
       }

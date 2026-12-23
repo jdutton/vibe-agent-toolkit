@@ -1,9 +1,11 @@
 import { buildEvidence, type EvidenceRecord } from '@vibe-agent-toolkit/agent-skills';
+import { shownUrl } from '@vibe-agent-toolkit/utils';
 
 /**
  * Scan an MCP config object for server runtime requirements.
  * Each server with a `command` field yields an MCP_SERVER_COMMAND record;
- * each server with a `url` field yields an MCP_SERVER_URL record.
+ * each server with a `url` field yields an MCP_SERVER_URL record, without the URL's login or query,
+ * where such a config holds its key.
  */
 export function scanMcpConfig(
   config: Record<string, unknown>,
@@ -38,7 +40,7 @@ export function scanMcpConfig(
           'MCP_SERVER_URL',
           filePath,
           locationRoot,
-          `MCP server "${serverName}" url: ${url}`,
+          `MCP server "${serverName}" url: ${shownUrl(url)}`,
         ),
       );
     }

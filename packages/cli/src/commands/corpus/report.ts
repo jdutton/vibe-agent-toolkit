@@ -55,7 +55,7 @@ export interface ReviewOutcome {
 }
 
 export interface PluginRow {
-  source: string;
+  source: string;                // the seed's, without a URL's login or query
   name: string;
   validation_applied: boolean;
   audit: AuditOutcome;

@@ -48,6 +48,9 @@ export function marksOperandRefusalByHand(command: Command): Command {
  *    Commands marked with {@link marksOperandRefusalByHand} are skipped — their
  *    action refuses operands with a diagnostic commander's message lacks.
  *
+ * 3. **The root's `configureOutput()`, so every command's usage error is written as the root's is**:
+ *    without the login or query of a URL in the argument it quotes. Same per-node reason.
+ *
  * This must run AFTER the lazy dispatcher in `bin.ts` has added whichever
  * commands this invocation needs, and after `loadDoctor()`, or it walks a tree
  * that is still empty and the very commands being invoked keep commander's
@@ -58,5 +61,8 @@ export function marksOperandRefusalByHand(command: Command): Command {
 export function applyCommandTreePolicy(command: Command): void {
   command.exitOverride();
   if (!refusesOperandsByHand.has(command)) command.allowExcessArguments(false);
-  for (const sub of command.commands) applyCommandTreePolicy(sub);
+  for (const sub of command.commands) {
+    sub.configureOutput(command.configureOutput());
+    applyCommandTreePolicy(sub);
+  }
 }

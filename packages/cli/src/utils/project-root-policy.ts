@@ -21,6 +21,7 @@ import { findProjectRoot, requireFollowedStatSync } from '@vibe-agent-toolkit/ut
 
 import { CommandRefusalError } from './command-refusal.js';
 import type { Logger } from './logger.js';
+import { hideTypedUrlSecrets } from './typed-urls.js';
 
 /**
  * `required` policy — refuse to run if no projectRoot can be discovered.
@@ -50,7 +51,7 @@ export function projectRootOrLoudCwd(startDir: string, logger: Logger): string {
   if (root !== null) return root;
   const cwd = safePath.resolve(startDir);
   logger.warn(
-    `no vibe-agent-toolkit.config.yaml or .git/ ancestor found; using ${cwd} as projectRoot`,
+    hideTypedUrlSecrets(`no vibe-agent-toolkit.config.yaml or .git/ ancestor found; using ${cwd} as projectRoot`),
   );
   return cwd;
 }

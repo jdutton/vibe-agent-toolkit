@@ -7,7 +7,7 @@ import { toForwardSlash } from '@vibe-agent-toolkit/utils';
  * (independent of the random tempdir name).
  */
 export interface Provenance {
-  /** The URL the user typed, preserved as-is for reproducibility. */
+  /** The URL cloned, without its login or query ({@link shownUrl}). */
   url: string;
   /** Branch or tag name (the actual ref cloned). */
   ref: string;

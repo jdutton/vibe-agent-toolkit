@@ -25,6 +25,10 @@
   sooner: 10 seconds to connect, 15 for the headers, 30 with no data.
 - **The hashes in `vat skill test run`'s `provenance.json` change once for the same skill.** Do not compare
   them with those of an earlier version.
+- **`vat claude marketplace publish` shows an `ssh://` remote with its user** (`ssh://git@host/...`), so the
+  `git push` it suggests works, and shows any URL as you wrote it, less its login and query.
+- **`vat skill test run` keeps the harness directory and starter `evals.json` of a `url:` skill with a login or
+  query under a new name.** Move an `evals.json` you filled in to the path the next run prints.
 - **`vat audit --warn-unreferenced-files` no longer reports a directory whose name ends in `.md`**, nor
   the files behind a link with such a name.
 - **`@vibe-agent-toolkit/utils` now depends on `glob`**, so every package that uses it installs it.
@@ -35,16 +39,20 @@
   directory. It throws on a directory it cannot list.
 - **`@vibe-agent-toolkit/utils/io`: `operatorEnvironment`**, the live environment, to look names up in.
 - **`@vibe-agent-toolkit/utils/process`: `spawnSync`**, counted.
+- **`@vibe-agent-toolkit/utils`: `shownUrl` and `hideUrlSecrets`**, a URL, or a text that quotes some, without
+  logins and http(s) queries.
 - **`@vibe-agent-toolkit/utils/path`: `nodeModulesAbove`**, the `node_modules` directories Node searches
   from a directory upwards.
 - **`@vibe-agent-toolkit/agent-skills`: the type `UnreadableGlobPath`**, a row of that `unreadable` list.
 
 ### Fixed
 
-- **A login or an http(s) query in the URL of a `url:` skill source is no longer written to
-  `staged.manifest.json`, the entries of `provenance.json`, or the message of a failed fetch.** If you
-  shared those, change the login. Known gap: when that URL is the skill `vat skill test run` tests, the
-  report's `data.skill` and the harness directory's name still show it: use a git credential helper.
+- **A login in a URL, or the query of an http(s) URL, no longer reaches what VAT prints, names or writes.**
+  If you shared any of these, change the login: the report, harness directory, `staged.manifest.json` and
+  `provenance.json` of `vat skill test run`; `data.provenance.url` of `vat audit <git-url>`, and the clone
+  `--debug` keeps; the sources in `vat corpus scan`'s `summary.yaml`; the commit message
+  `vat claude marketplace publish` writes from `publish.sourceRepo`; the URL of an MCP server in audit
+  evidence; and the refusal of any command given such a URL. The query is shown as `?***`.
 - **A `.zip` skill source with a query after its name (`https://host/skill.zip?signature=...`) is
   downloaded.** It was taken for a git repository and refused.
 - **`vat audit --warn-unreferenced-files` reports a directory it cannot list as `SCAN_PATH_UNREADABLE`.**

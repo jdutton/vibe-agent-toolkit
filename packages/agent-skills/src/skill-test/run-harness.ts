@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type RefusalCode } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, direntKind, everyInOrder, everywhere, isPathAbsentError, isVatError, mapInOrder, prefixMessageOnce, recordSuppressedFault, safePath, toForwardSlashAnyPlatform, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, direntKind, everyInOrder, everywhere, isPathAbsentError, isVatError, mapInOrder, prefixMessageOnce, recordSuppressedFault, safePath, shownUrl, toForwardSlashAnyPlatform, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { pathPresent, applyTreePlan, disposeTempDir, homeDirectory, operatorEnvironment, readFileSync, readdirSync, renameFileAtomic, rmSync, planTreeChanges, mkdirSyncReal, ASSET_REFERENCE_UNRESOLVED_CODE, lstatSync, normalizedTmpdir, resolveAssetReference, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import {
   getToolVersion,
@@ -2972,8 +2972,17 @@ export async function runSkillTestHarness(opts: RunHarnessOptions): Promise<RunH
   }
 }
 
+/**
+ * `opts` with the subject named as VAT shows it. A subject given as a url names the harness
+ * directory, the staged records and the starter suite: only its source keeps the url as written.
+ */
+function withShownSubject(opts: RunHarnessOptions): RunHarnessOptions {
+  return { ...opts, subject: shownUrl(opts.subject), subjectSource: opts.subjectSource ?? { path: opts.subject } };
+}
+
 /** {@link runSkillTestHarness}, pushing every leftover onto `leftovers` as it is found. */
-async function runHarnessCollecting(opts: RunHarnessOptions, leftovers: unknown[]): Promise<HarnessRunBody> {
+async function runHarnessCollecting(given: RunHarnessOptions, leftovers: unknown[]): Promise<HarnessRunBody> {
+  const opts = withShownSubject(given);
   const { harnessRoot, harnessCreated, rootOwner } = resolveHarnessLocation(opts);
   const repoRoot = opts.repoRoot ?? harnessRoot;
   // Two distinct questions, deliberately not one value. `evalsRef` is what the

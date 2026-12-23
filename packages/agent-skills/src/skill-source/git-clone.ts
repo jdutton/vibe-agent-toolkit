@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-import { compareCodeUnits, decodeUtf8Exactly, isTimedOutError, safePath, shownName, toForwardSlashAnyPlatform, VatError, visibleText, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, decodeUtf8Exactly, hideUrlSecrets, isTimedOutError, safePath, shownName, shownUrl, toForwardSlashAnyPlatform, VatError, visibleText, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import {
   frameBatchRecord,
   nonInteractiveGitOverrides,
@@ -13,8 +13,6 @@ import {
   type ParsedGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
 import { treeContainment, treeChain, untrustedLinkRefusal, COPY_LINK_ESCAPES_SOURCE_CODE, refuseEscapingLinks, isWithinUnder, HOST_PATH_FLAVOR, outside } from '@vibe-agent-toolkit/utils/io';
-
-import { hideUrlSecrets, shownUrl } from './shown-url.js';
 
 /** Hard wall-clock cap on any single git invocation (clone or rev-parse). */
 const GIT_TIMEOUT_MS = 60_000;

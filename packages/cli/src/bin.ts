@@ -20,6 +20,7 @@ import { setDebugDiagnostics } from './utils/debug-diagnostics.js';
 import { loadVerboseHelp, writeHelpSync } from './utils/help-loader.js';
 import { createLogger } from './utils/logger.js';
 import { createRootArgvGrammar } from './utils/root-argv.js';
+import { hideTypedUrlSecrets } from './utils/typed-urls.js';
 import { version, getVersionString, type VersionContext } from './version.js';
 
 // Before ANY output: a piped stdio is non-blocking, and every command here exits
@@ -96,7 +97,7 @@ program
   .showHelpAfterError()
   .configureOutput({
     writeOut: (str) => process.stdout.write(str), // Help goes to stdout (pipeable)
-    writeErr: (str) => process.stderr.write(str), // Errors go to stderr
+    writeErr: (str) => process.stderr.write(hideTypedUrlSecrets(str)), // Errors go to stderr, and quote a mistyped argument
   })
   .addHelpText(
     'after',

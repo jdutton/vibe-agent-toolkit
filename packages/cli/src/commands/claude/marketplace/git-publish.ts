@@ -8,14 +8,13 @@
 import { readdirSync } from 'node:fs';
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
-import { isTimedOutError, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { hideUrlSecrets, isTimedOutError, safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import type { Logger } from '../../../utils/logger.js';
 import { makeStagingDir } from '../../../utils/staging-dir.js';
-import { redactUrlCredentials, redactUrlCredentialsInText } from '../../../utils/url-redact.js';
 
 export interface CommitMetadata {
   sourceRepo?: string;
@@ -54,7 +53,7 @@ export function createCommitMessage(
   }
 
   if (metadata?.sourceRepo) {
-    lines.push('', `Source: ${metadata.sourceRepo}`);
+    lines.push('', `Source: ${shownUrl(metadata.sourceRepo)}`);
     if (metadata.commitRange) {
       lines.push(`Commits: ${metadata.commitRange}`);
     }
@@ -74,7 +73,7 @@ function git(args: string[], options: GitStepOptions): GitStepResult {
   if (!LOCAL_COMMANDS.some((command) => command.every((word, index) => args[index] === word))) {
     throw new Error(`git ${JSON.stringify(args.slice(0, 2))} is not a local git command this module runs: a remote goes through gitAtRemote, and git() runs only ${LOCAL_COMMANDS.map((command) => command.join(' ')).join(', ')}`);
   }
-  return gitStep(args, options, NO_REMOTE_ENV);
+  return gitStep(args, options, NO_REMOTE_ENV, []);
 }
 
 /** An allow list (a deny list let `-c k=v push`, `clone`, `pull` through); no entry starts with `-`. */
@@ -85,12 +84,12 @@ const LOCAL_COMMANDS: readonly (readonly string[])[] = [
 
 /** The one route to the network: `<before> -- <url> <after>`, with the remote's auth environment. */
 function gitAtRemote(remote: PublishRemote, before: string[], after: string[], options: GitStepOptions): GitStepResult {
-  return gitStep([...before, '--', remote.url, ...after], options, remote.authEnv());
+  return gitStep([...before, '--', remote.url, ...after], options, remote.authEnv(), [remote.url]);
 }
 
 /** `--no-push`: fetch `refspec` from the staging repo, a local path with nothing to authenticate. */
 function fetchFromStaging(tmpRepo: string, refspec: string, cwd: string): void {
-  gitStep(['fetch', '--', tmpRepo, refspec], { cwd }, NO_REMOTE_ENV);
+  gitStep(['fetch', '--', tmpRepo, refspec], { cwd }, NO_REMOTE_ENV, []);
 }
 
 interface GitStepOptions { cwd: string; allowFailure?: boolean; timeout?: number; input?: string; trim?: boolean; refusal?: RefusalCode }
@@ -98,7 +97,8 @@ interface GitStepOptions { cwd: string; allowFailure?: boolean; timeout?: number
 /** The environment of a git call that does not talk to the remote: nothing beyond `runGit`'s scrubbed base. */
 const NO_REMOTE_ENV: Readonly<Record<string, string>> = {};
 
-function gitStep(args: string[], options: GitStepOptions, env: Readonly<Record<string, string>>): GitStepResult {
+/** @param urls - The URLs in `args`, which a refusal hides however git quotes them */
+function gitStep(args: string[], options: GitStepOptions, env: Readonly<Record<string, string>>, urls: readonly string[]): GitStepResult {
   const result = runGit(args, {
     cwd: options.cwd,
     env: { ...env },
@@ -118,13 +118,13 @@ function gitStep(args: string[], options: GitStepOptions, env: Readonly<Record<s
   // symptom is a confident "exit 1" with empty stderr.
   const refusal = options.refusal ?? 'RUN_INCOMPLETE';
   if (result.error && !options.allowFailure) {
-    throw new CommandRefusalError(refusal, `git ${label} could not run: ${redactUrlCredentialsInText(result.error.message)}`, { cause: result.error });
+    throw new CommandRefusalError(refusal, `git ${label} could not run: ${hideUrlSecrets(result.error.message, ...urls)}`, { cause: result.error });
   }
 
   const status = result.status === -1 ? 1 : result.status;
   if (status !== 0 && !options.allowFailure) {
     // git's stderr echoes the remote URL as given — credentials written into publish.remote included.
-    throw new CommandRefusalError(refusal, `git ${label} failed (exit ${status}):\n${redactUrlCredentialsInText(result.stderr)}`);
+    throw new CommandRefusalError(refusal, `git ${label} failed (exit ${status}):\n${hideUrlSecrets(result.stderr, ...urls)}`);
   }
 
   return { stdout: result.stdout, stderr: result.stderr, status, ...(result.error === undefined ? {} : { error: result.error }) };
@@ -251,7 +251,7 @@ function inheritedConfigCount(): number {
 
 /** `publish.remote` as a URL: a remote name is asked of the repository, a URL is taken as-is. */
 function resolveRemoteUrl(remote: string, remoteFromConfig: boolean, cwd: string): string {
-  refuseOptionShaped(remote, `publish.remote "${redactUrlCredentials(remote)}"`);
+  refuseOptionShaped(remote, `publish.remote "${shownUrl(remote)}"`);
   let url: string;
   if (remote.includes('/') || remote.includes(':')) {
     url = remote;
@@ -265,7 +265,7 @@ function resolveRemoteUrl(remote: string, remoteFromConfig: boolean, cwd: string
       );
     }
     url = urlResult.stdout;
-    refuseOptionShaped(url, `Git remote "${remote}" names the URL "${redactUrlCredentials(url)}", which`);
+    refuseOptionShaped(url, `Git remote "${remote}" names the URL "${shownUrl(url)}", which`);
   }
   return url;
 }
@@ -300,12 +300,12 @@ function deliverCommit(
   if (noPush) {
     fetchFromStaging(tmpRepo, force ? `+${refspec}` : refspec, cwd);
     logger.info(`   Created local branch "${branch}" (not pushed)`);
-    logger.info(`   To push later: git push ${redactUrlCredentials(remote)} ${refspec}`);
+    logger.info(`   To push later: git push ${shownUrl(remote)} ${refspec}`);
     return;
   }
 
   gitAtRemote(target, force ? ['push', '--force'] : ['push'], [refspec], { cwd: tmpRepo, refusal: 'EXTERNAL_API_FAILED' });
-  logger.info(`   Pushed to ${redactUrlCredentials(target.url)} branch ${branch}`);
+  logger.info(`   Pushed to ${shownUrl(target.url)} branch ${branch}`);
 }
 
 /**
@@ -331,7 +331,7 @@ export async function publishToGitBranch(options: PublishGitOptions): Promise<un
   const cwd = process.cwd();
   const target = resolveRemote(options.remote, options.remoteFromConfig, cwd);
 
-  logger.info(`   Remote: ${redactUrlCredentials(target.url)}`);
+  logger.info(`   Remote: ${shownUrl(target.url)}`);
   logger.info(`   Branch: ${branch}`);
 
   // Through the one classified creation: a temp directory the OS will not make is the environment's fault.
@@ -349,14 +349,14 @@ export async function publishToGitBranch(options: PublishGitOptions): Promise<un
 
 /**
  * Why the ls-remote probe failed, as the tail of its refusal: killed by its timeout, never run,
- * or git's exit status with its (redacted) stderr. A killed child reports `status` 1 — an exit
+ * or git's exit status with its stderr, the secrets of `url` hidden. A killed child reports `status` 1 — an exit
  * git never made — so the spawn failure is asked first.
  */
-function probeFailure(probe: GitStepResult): string {
+function probeFailure(probe: GitStepResult, url: string): string {
   if (probe.error !== undefined) {
-    return isTimedOutError(probe.error) ? '(timed out)' : `(could not run: ${redactUrlCredentialsInText(probe.error.message)})`;
+    return isTimedOutError(probe.error) ? '(timed out)' : `(could not run: ${hideUrlSecrets(probe.error.message, url)})`;
   }
-  return `(exit ${probe.status}):\n${redactUrlCredentialsInText(probe.stderr)}`;
+  return `(exit ${probe.status}):\n${hideUrlSecrets(probe.stderr, url)}`;
 }
 
 /** `git ls-remote --exit-code` exits 2 when the remote holds no matching ref. */
@@ -394,7 +394,7 @@ function buildOnRemoteTip(tmpRepo: string, remote: PublishRemote, options: Pick<
   if (fetched !== tip) {
     throw new CommandRefusalError(
       'RUN_INCOMPLETE',
-      `Branch ${options.branch} on ${redactUrlCredentials(remote.url)} was at ${tip} when asked, but the fetch brought ${fetched}. Run the publish again.`,
+      `Branch ${options.branch} on ${shownUrl(remote.url)} was at ${tip} when asked, but the fetch brought ${fetched}. Run the publish again.`,
     );
   }
   git(['reset', '--soft', tip], { cwd: tmpRepo });
@@ -413,7 +413,7 @@ function remoteTipOf(tmpRepo: string, remote: PublishRemote, ref: string, onClas
     return undefined;
   }
   if (probe.status !== 0) {
-    throw new CommandRefusalError('EXTERNAL_API_FAILED', `git ls-remote could not read ${redactUrlCredentials(remote.url)} ${probeFailure(probe)}`);
+    throw new CommandRefusalError('EXTERNAL_API_FAILED', `git ls-remote could not read ${shownUrl(remote.url)} ${probeFailure(probe, remote.url)}`);
   }
   const listed = new Map<string, string>();
   for (const line of probe.stdout.split('\n')) {
@@ -424,7 +424,7 @@ function remoteTipOf(tmpRepo: string, remote: PublishRemote, ref: string, onClas
   }
   const clashes = pushDestinationAliases(ref, listed.has(ref)).filter((name) => listed.has(name));
   if (clashes.length > 0) {
-    onClash(`${redactUrlCredentials(remote.url)} holds ${clashes.join(', ')}, which git push also matches for ${ref}: the push would update it instead of the branch, or be refused as ambiguous.`);
+    onClash(`${shownUrl(remote.url)} holds ${clashes.join(', ')}, which git push also matches for ${ref}: the push would update it instead of the branch, or be refused as ambiguous.`);
   }
   return listed.get(ref);
 }

@@ -48,6 +48,7 @@ import { debugDiagnosticsEnabled } from './debug-diagnostics.js';
 import { formatFindingLine, isLeftover, reportFindings, reportLeftovers } from './issue-rendering.js';
 import { renderYamlDocument, writeStdoutSync } from './output.js';
 import { findingsAddedByRunIntegrity, withRunIntegrity } from './run-integrity.js';
+import { hideTypedUrlSecrets } from './typed-urls.js';
 
 /**
  * The generic `--format text` rendering: one line per finding, then the status
@@ -269,13 +270,13 @@ export function endWithLeftoverRefusal(verb: ReportVerb, leftover: unknown, form
 
 /**
  * A refusal's message — the code's own description when the thrown value carries
- * none — and the stack, for a VAT defect or under `--debug`.
+ * none — and the stack, for a VAT defect or under `--debug`. Neither holds the login or query of a URL.
  */
 export function refusalText(code: RefusalCode, error: unknown): { message: string; diagnostics: string | undefined } {
   const raw = errorMessageOf(error);
   return {
-    message: raw === '' ? CODE_REGISTRY[code].description : withFsFaultRemedy(raw, error),
-    diagnostics: code === 'INTERNAL_ERROR' || debugDiagnosticsEnabled() ? errorDiagnostics(error) : undefined,
+    message: raw === '' ? CODE_REGISTRY[code].description : hideTypedUrlSecrets(withFsFaultRemedy(raw, error)),
+    diagnostics: code === 'INTERNAL_ERROR' || debugDiagnosticsEnabled() ? hideTypedUrlSecrets(errorDiagnostics(error)) : undefined,
   };
 }
 

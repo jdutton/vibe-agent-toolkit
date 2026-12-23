@@ -1,3 +1,5 @@
+import { shownUrl, URL_NOT_SHOWN } from './shown-url.js';
+
 /**
  * Parsed representation of a git URL accepted by `vat audit`.
  *
@@ -72,12 +74,18 @@ function splitFragment(input: string): { base: string; ref?: string; subpath?: s
  *  - `git@host:owner/repo.git`
  *  - `ssh://git@host/owner/repo.git`
  *
- * Throws on malformed input.
+ * Throws on malformed input, and on a URL whose login cannot be told from the rest of it. The message
+ * holds the input without its login or query.
  */
 export function parseGitUrl(input: string): ParsedGitUrl {
   const trimmed = input.trim();
   if (trimmed === '') {
     throw new Error(`Invalid git URL or path: <empty>.`);
+  }
+
+  const shown = shownUrl(trimmed);
+  if (shown === URL_NOT_SHOWN) {
+    throw new Error(`Invalid git URL ${shown}: where its login ends cannot be told. Percent-encode a #, ? or / in the login.`);
   }
 
   // file:// form: file:///path/to/repo[#ref[:subpath]] — used primarily by
@@ -140,7 +148,7 @@ export function parseGitUrl(input: string): ParsedGitUrl {
   }
 
   throw new Error(
-    `Invalid git URL or path: ${input}. Accepted forms: ` +
+    `Invalid git URL or path: ${shown}. Accepted forms: ` +
       `https://<host>/<owner>/<repo>.git, ` +
       `git@<host>:<owner>/<repo>.git, ` +
       `<owner>/<repo>, or a local filesystem path.`

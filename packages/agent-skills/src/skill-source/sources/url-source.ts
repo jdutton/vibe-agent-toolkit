@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { safePath, withFsFault } from '@vibe-agent-toolkit/utils';
+import { safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { isGitUrl, parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { applyTreePlan, planTreeChanges, withTempDir, openForReading } from '@vibe-agent-toolkit/utils/io';
@@ -9,7 +9,6 @@ import { fetch, NetError, type NetRequest } from '@vibe-agent-toolkit/utils/net'
 
 import { withCachedFetch } from '../fetch-cache.js';
 import { cloneGitSource } from '../git-clone.js';
-import { hideUrlSecrets, shownUrl, URL_NOT_SHOWN } from '../shown-url.js';
 import { SkillSourceDigestRequiredError, SkillSourceFetchError } from '../source-errors.js';
 import { copySkillSource, stageDirInto } from '../stage.js';
 import type { ResolvedSkillSource, ResolveSkillSourceContext } from '../types.js';
@@ -70,15 +69,11 @@ function isZipUrl(url: string): boolean {
  *
  * @throws SkillSourceFetchError when it is none, or when its login cannot be told from the rest of it
  */
-function gitUrlOf(url: string, shown: string): ReturnType<typeof parseGitUrl> {
-  if (shown === URL_NOT_SHOWN) {
-    throw new SkillSourceFetchError(`Refusing ${shown}: where its login ends cannot be told. Percent-encode a #, ? or / in the login.`);
-  }
+function gitUrlOf(url: string): ReturnType<typeof parseGitUrl> {
   try {
     return parseGitUrl(url);
   } catch (error: unknown) {
-    // Its message quotes the url as written, so the error itself is not kept as the cause.
-    throw new SkillSourceFetchError(hideUrlSecrets(error instanceof Error ? error.message : String(error), url));
+    throw new SkillSourceFetchError(error instanceof Error ? error.message : String(error), { cause: error });
   }
 }
 
@@ -87,7 +82,7 @@ async function resolveGitUrl(
   ctx: ResolveSkillSourceContext,
 ): Promise<ResolvedSkillSource> {
   const shown = shownUrl(url);
-  const parsed = gitUrlOf(url, shown);
+  const parsed = gitUrlOf(url);
   // Clone once into a throwaway tempdir to learn the commit, then cache by commit. The tempdir
   // is disposed of however this ends — its content has been staged into the cache by then.
   const { value, leftover } = await withTempDir('vat-url-git-', async (probe) => {

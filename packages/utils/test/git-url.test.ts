@@ -222,6 +222,19 @@ describe('parseGitUrl — malformed inputs throw with helpful message', () => {
     });
   }
 
+  it.each([
+    ['a page', 'https://operator:s3cret@host.example/page?sig=s3cret', /^Invalid git URL or path: https:\/\/host\.example\/page\?\*\*\*\. Accepted/],
+    ['a login that cannot be placed', 'https://operator:s3cret#more@host.example/repo.git', /Percent-encode/],
+  ])('refuses %s without its login or query', (_what, url, said) => {
+    expect(() => parseGitUrl(url)).toThrow(said);
+    expect(() => parseGitUrl(url)).not.toThrow(/s3cret|operator|more/);
+  });
+
+  it('keeps the login of a url it accepts: git needs it', () => {
+    const url = 'https://operator:s3cret@host.example/repo.git';
+    expect(parseGitUrl(`${url}#main`)).toMatchObject({ cloneUrl: url, ref: 'main' });
+  });
+
   it('reports empty input clearly', () => {
     expect(() => parseGitUrl('')).toThrow(/empty/);
   });

@@ -5,6 +5,7 @@
  * source's config while the entry is scanned; the source itself is never written.
  */
 
+import { shownUrl } from '@vibe-agent-toolkit/utils';
 import * as yaml from 'yaml';
 import { z } from 'zod';
 
@@ -84,7 +85,7 @@ export function loadSeedFile(path: string): Seed {
   const names = new Set<string>();
   for (const entry of seed.plugins) {
     if (sources.has(entry.source)) {
-      throw seedInvalid(path, `duplicate source: ${entry.source}`);
+      throw seedInvalid(path, `duplicate source: ${shownUrl(entry.source)}`);
     }
     if (names.has(entry.name)) {
       throw seedInvalid(path, `duplicate name: ${entry.name}`);

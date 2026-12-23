@@ -8,14 +8,13 @@
 
 import type { ClaudeMarketplaceConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Finding, type Gate } from '@vibe-agent-toolkit/schema';
-import { forEachInOrder, appendAll } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, shownUrl, appendAll } from '@vibe-agent-toolkit/utils';
 import { withTempDir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { refusalCodeOf } from '../../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, leftoverIssueOf, NOTHING_FINISHED } from '../../../utils/document-writer.js';
 import { createLogger, type Logger } from '../../../utils/logger.js';
-import { redactUrlCredentials } from '../../../utils/url-redact.js';
 import { assertMarketplaceDeclared, loadClaudeProjectConfig } from '../claude-config.js';
 
 import { createCommitMessage, publishToGitBranch } from './git-publish.js';
@@ -225,7 +224,7 @@ async function publishFromStaging(ctx: PublishOneOptions, staging: string): Prom
   );
 
   if (options.dryRun) {
-    logger.info(`[dry-run] Would publish to ${redactUrlCredentials(remote)}/${branch}`);
+    logger.info(`[dry-run] Would publish to ${shownUrl(remote)}/${branch}`);
     logger.info(`[dry-run] Version: ${labelVersion ?? '(multi-plugin — no aggregate version)'}`);
     logger.info(`[dry-run] Files: ${composeResult.files.join(', ')}`);
   } else if (options.push === false) {

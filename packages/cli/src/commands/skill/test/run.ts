@@ -32,7 +32,7 @@ import {
 } from '@vibe-agent-toolkit/agent-skills';
 import type { ProjectConfig, SkillSourceDescriptor, TestConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, ExitCode, toFindings, type Gate, type RefusalCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, fsFaultOf, issueLocation, isVatError, prefixMessageOnce, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, fsFaultOf, issueLocation, isVatError, prefixMessageOnce, safePath, shownUrl, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { followedKindSync, pathPresent, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
@@ -250,10 +250,11 @@ export function deriveDeclaredExecutableNames(
  */
 function parseWithPair(pair: string): [string, SkillSourceSpec] {
   const eq = pair.indexOf('=');
-  if (eq <= 0) {
+  // A url before the first `=` is a source with no name, and that `=` one of its query's.
+  if (eq <= 0 || pair.slice(0, eq).includes('://')) {
     throw new CommandRefusalError(
       'USAGE_INVALID',
-      `--with entries must be "name=<src>" (e.g. mydep=workspace:foo, bar=npm:@scope/s@1.2.3, baz=path:../baz). Got: ${pair}`,
+      `--with entries must be "name=<src>" (e.g. mydep=workspace:foo, bar=npm:@scope/s@1.2.3, baz=path:../baz). Got: ${shownUrl(pair)}`,
     );
   }
   const name = pair.slice(0, eq);
@@ -261,7 +262,7 @@ function parseWithPair(pair: string): [string, SkillSourceSpec] {
     return [name, parseSourceSpec(pair.slice(eq + 1))];
   } catch (e) {
     // A source spec that does not parse is the flag's mistake, whatever parseSourceSpec threw.
-    throw new CommandRefusalError('USAGE_INVALID', `--with: ${e instanceof Error ? e.message : String(e)} (in ${pair})`, { cause: e });
+    throw new CommandRefusalError('USAGE_INVALID', `--with: ${e instanceof Error ? e.message : String(e)} (in ${shownUrl(pair)})`, { cause: e });
   }
 }
 
@@ -780,7 +781,7 @@ export async function resolveSubjectForTest(
   const resolved = await resolveSkillReference(ref, cwd);
   switch (resolved.kind) {
     case 'source':
-      requireSourceLocatable(resolved.source, resolveRepoRoot(), 'USAGE_INVALID', `the skill reference '${ref}'`);
+      requireSourceLocatable(resolved.source, resolveRepoRoot(), 'USAGE_INVALID', `the skill reference '${shownUrl(ref)}'`);
       return {
         subjectSource: resolved.source,
         rebuilt: false,
@@ -1493,7 +1494,7 @@ function endWithHarnessResult(subject: string, result: RunHarnessResult, allowEv
     examined: result.examined,
     findings: toFindings([...failed.map((outcome) => evalFailedIssue(outcome.id, suiteLocation, allowEvalFailure)), ...leftovers]),
     data: {
-      skill: subject,
+      skill: shownUrl(subject),
       description: result.description,
       evals: result.evals.map(({ id, passed }) => ({ id, passed })),
       artifacts: {

@@ -673,7 +673,7 @@ The `#ref[:subpath]` fragment form works on every URL form above.
 
 ### Output
 
-The report names its source in `data.provenance` — the URL, the ref, the resolved commit SHA and any subpath — and `data.root` is `null`: every path is relative to the cloned repo (or the subpath). stderr carries the same provenance as a human line (`Audited: <url> @ <ref> (commit abc123de)`), and stdout is the report alone:
+The report names its source in `data.provenance` — the URL (without a login, and with `?***` for an http(s) query), the ref, the resolved commit SHA and any subpath — and `data.root` is `null`: every path is relative to the cloned repo (or the subpath). stderr carries the same provenance as a human line (`Audited: <url> @ <ref> (commit abc123de)`), and stdout is the report alone:
 
 ```yaml
 status: ok

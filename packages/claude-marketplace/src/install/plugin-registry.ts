@@ -11,7 +11,7 @@
 
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 
-import { classifyFsFault, everywhere, type FsSide, isPathAbsentError, isSingleFsSegment, safePath, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, everywhere, type FsSide, isPathAbsentError, isSingleFsSegment, safePath, shownUrl, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { requireConfirmedAbsent, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
@@ -83,9 +83,11 @@ export const PLUGIN_KEY_INVALID_CODE = 'PLUGIN_KEY_INVALID';
  */
 export function requirePluginPathSegment(value: string, what: string, context: string): void {
   if (!isSingleFsSegment(value)) {
+    // A url given as a key is cut at its `@`: the half before it is a login, and is not quoted.
+    const named = value.includes('://') ? what : `${what} "${value}"`;
     throw new VatError(
       PLUGIN_KEY_INVALID_CODE,
-      `Invalid ${what} "${value}" in "${context}": it must be a single path segment (no path separator, not "." or "..", not absolute).`,
+      `Invalid ${named} in "${shownUrl(context)}": it must be a single path segment (no path separator, not "." or "..", not absolute).`,
     );
   }
 }
