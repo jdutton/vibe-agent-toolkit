@@ -12,7 +12,8 @@ import { ExternalLinkCache } from '../../src/external-link-cache.js';
 
 const [cacheDir = '', name = '', count = '0'] = process.argv.slice(2);
 const cache = new ExternalLinkCache(cacheDir);
-const store = (which: number | 'last'): Promise<void> => cache.set(`https://${name}.example.com/${String(which)}`, 200);
+const store = (which: number | 'last'): Promise<void> =>
+  cache.set({ url: `https://${name}.example.com/${String(which)}`, headers: null }, 200);
 
 /** Say `message` and wait for the parent's answer, listened for first so that it cannot be missed. */
 async function say(message: string): Promise<void> {

@@ -408,9 +408,9 @@ Codes that fire when `vat resources validate` checks external `http(s)://` links
 ### `EXTERNAL_URL_ERROR`
 
 - **Default:** `warning`
-- **What:** An external URL got no usable answer: DNS failure, connection refused or reset, TLS error, a proxy that failed or refused, too many redirects or a redirect to something that is not an http or https URL, or a link that is not a valid URL.
+- **What:** An external URL got no usable answer: DNS failure, connection refused or reset, TLS error, a proxy that failed or refused, too many redirects or a redirect to something that is not an http or https URL, a link that is not a valid URL, or a [`resources.linkAuth`](#authenticated-external-link-codes) header that cannot be sent.
 - **Why it matters:** This often reflects a transient DNS or connectivity problem on the validating machine rather than a genuinely broken link, so it is surfaced as a warning rather than blocking the build.
-- **Fix:** Read the message: it names the cause. If the link is not a valid URL, correct it. For `proxy failed`, check the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`). For anything else, check the name of the host, whether this machine can reach it, its certificate and where it redirects. Then run again, since a failure is not cached; or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is meant to be unreachable from here.
+- **Fix:** Read the message: it names the cause. If the link is not a valid URL, correct it. For a request `not sent` because of a header, correct the headers or the token that the host's `resources.linkAuth` provider sends. For `proxy failed`, check the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`). For anything else, check the name of the host, whether this machine can reach it, its certificate and where it redirects. Then run again, since a failure is not cached; or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is meant to be unreachable from here.
 
 ## Authenticated External Link Codes
 
@@ -421,7 +421,7 @@ Codes that fire when `vat resources validate` checks external links whose host i
 - **Default:** `error`
 - **What:** An authenticated external link returned `404` or `410` from a host whose provider declares `notFoundMeaning: dead` (i.e. honest-404 hosts like SharePoint). The request was authenticated, so `404` here is not a permissions problem — the resource is missing.
 - **Why it matters:** Unlike the anonymous external-URL check, an authenticated 404 against an honest-404 host is high-confidence evidence of link rot, which is why this is the only `LINK_AUTH_*` code that defaults to `error`. The provider declares this property; hosts that mask access-denied as 404 instead use [`LINK_AUTH_DEAD_OR_UNAUTHORIZED`](#link_auth_dead_or_unauthorized).
-- **Fix:** Fix or remove the link; or set `severity.LINK_AUTH_DEAD` to `ignore` if the path is expected to be transient.
+- **Fix:** Fix or remove the link; once the page is back, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set `severity.LINK_AUTH_DEAD` to `ignore` if the path is expected to be transient.
 
 ### `LINK_AUTH_DEAD_OR_UNAUTHORIZED`
 

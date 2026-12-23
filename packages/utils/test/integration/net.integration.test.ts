@@ -7,6 +7,7 @@
 import nodeDns from 'node:dns';
 import type { ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
+import nodeTls from 'node:tls';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +15,7 @@ import { ioTimer } from '../../src/io/place/io-timing.js';
 import { fetch, type NetRequest, type NetResponse } from '../../src/net.js';
 import { readIoIntent, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
 import { ioDeltaSinceReset } from '../helpers/io-delta.js';
-import { CHECK, type Listening, LocalServers, over, READ, stubProxyEnv, trust } from '../helpers/net-servers.js';
+import { CHECK, type Listening, LocalServers, over, pacNaming, READ, resolveNoNames, stubProxyEnv, trust } from '../helpers/net-servers.js';
 
 const TOKEN = 'Bearer token';
 const WITH_TOKEN: NetRequest = { ...CHECK, headers: { Authorization: TOKEN, 'X-Key': 'key' } };
@@ -104,6 +105,28 @@ describe('an answer', () => {
     });
     expect((await check(server.origin, { ...READ, method: 'HEAD' })).body).toEqual(new Uint8Array());
     expect(server.received[0]?.method).toBe('HEAD');
+  });
+});
+
+describe('a direct connection', () => {
+  it('is made to an IPv6 address, which a URL brackets', async ({ skip }) => {
+    const server = (await servers.httpOnIpv6(ok)) ?? skip('this machine has no IPv6 loopback address');
+    expect((await check(`${server.origin}/x`)).status).toBe(200);
+    expect(server.received.map(({ url, headers }) => [url, headers.host])).toEqual([['/x', server.at]]);
+  });
+
+  it('is made to port 443 for an https URL that names none', async () => {
+    const server = await servers.https(ok);
+    const connect = nodeTls.connect.bind(nodeTls) as (options: nodeTls.ConnectionOptions) => nodeTls.TLSSocket;
+    const asked: unknown[] = [];
+    // Nothing here may listen on 443, so the connection that asks for it is made to the server's port.
+    vi.spyOn(nodeTls, 'connect').mockImplementation(((options: nodeTls.ConnectionOptions) => {
+      asked.push([options.host, options.port]);
+      return connect({ ...options, port: server.port, ca: servers.tls.cert });
+    }) as never);
+    expect((await check('https://127.0.0.1/x')).status).toBe(200);
+    expect(asked).toEqual([['127.0.0.1', 443]]);
+    expect(server.received.map(({ url, headers }) => [url, headers.host])).toEqual([['/x', '127.0.0.1']]);
   });
 });
 
@@ -347,6 +370,49 @@ describe('an abort', () => {
   });
 });
 
+/** Settles as the library's walk through the PAC file's answers does. */
+async function walked(): Promise<() => Promise<unknown>> {
+  const { proxies } = await import('proxy-agent');
+  const { prototype } = await proxies['pac+http'][0]();
+  const walk = vi.spyOn(prototype, 'connect');
+  return async () => await walk.mock.results[0]?.value;
+}
+
+describe('an abort while a PAC file\'s SOCKS proxy is being tried', () => {
+  it('ends the walk: the proxies after it are never asked', async () => {
+    const stop = new AbortController();
+    const first = await servers.raw((socket) => socket.once('data', () => stop.abort()));
+    const next = await servers.raw((socket) => socket.destroy());
+    const walk = await walked();
+    stubProxyEnv({ ALL_PROXY: await pacNaming(servers, [`SOCKS ${first.at}`, `SOCKS ${next.at}`, `SOCKS4 ${next.at}`]) });
+    await expect(check('https://127.0.0.1:1/', { ...CHECK, signal: stop.signal })).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    first.hangUp();
+    await expect(walk()).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    expect([first.connections(), next.connections()]).toEqual([1, 0]);
+  });
+
+  it('leaves the one connection being opened, which is closed once it is made', async () => {
+    const stop = new AbortController();
+    const greeted = Promise.withResolvers<Socket>();
+    const target = await servers.http(ok);
+    const proxy = await servers.raw((socket) => {
+      socket.once('data', () => {
+        greeted.resolve(socket);
+        stop.abort();
+      });
+    });
+    const walk = await walked();
+    stubProxyEnv({ ALL_PROXY: await pacNaming(servers, [`SOCKS ${proxy.at}`]) });
+    await expect(check(target.origin, { ...CHECK, signal: stop.signal })).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    const socket = await greeted.promise;
+    socket.once('data', () => socket.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])));
+    socket.write(Buffer.from([5, 0]));
+    expect(await walk()).toBeInstanceOf(Socket);
+    await proxy.allClosed();
+    expect(target.connections()).toBe(0);
+  });
+});
+
 describe('a proxy', () => {
   /** Addresses, so nothing looks a name up on the way to the proxy. Nothing listens there. */
   const TARGET = 'https://127.0.0.1:1/';
@@ -440,9 +506,7 @@ describe('a proxy', () => {
 
   it.each(['socks5', 'socks4'])('of scheme %s is not blamed for a target whose name does not resolve here', async (scheme) => {
     const proxy = await servers.silent();
-    vi.spyOn(nodeDns, 'lookup').mockImplementation(((name: string, _options: unknown, done: (error: Error) => void) => {
-      done(Object.assign(new Error(name), { code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname: name }));
-    }) as never);
+    resolveNoNames();
     stubProxyEnv({ ALL_PROXY: `${scheme}://${proxy.at}` });
     await expect(check('https://target.invalid/')).rejects.toMatchObject({ code: 'NET_FAILED', message: 'getaddrinfo ENOTFOUND target.invalid:443' });
     stubProxyEnv({ ALL_PROXY: `${scheme}://proxy.invalid` });
@@ -513,7 +577,8 @@ describe('counting and timing', () => {
   });
 
   it('counts a remote host as one, refused or not', async () => {
-    await expect(check(over('http', 'nothing.invalid/'), { ...CHECK, connectTimeoutMs: 10_000 })).rejects.toMatchObject({ message: expect.stringContaining('nothing.invalid:80') });
+    resolveNoNames();
+    await expect(check(over('http', 'nothing.invalid/'))).rejects.toMatchObject({ message: 'getaddrinfo ENOTFOUND nothing.invalid:80' });
     expect(ioDeltaSinceReset()).toEqual({ 'io.net.requests': 1, 'io.net.requests.remote': 1, 'io.place.network': 1 });
   });
 

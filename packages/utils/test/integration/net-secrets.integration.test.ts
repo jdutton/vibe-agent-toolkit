@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ioTimer } from '../../src/io/place/io-timing.js';
 import { fetch, NetError, type NetErrorCode, type NetRequest } from '../../src/net.js';
 import { readIoIntent, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
-import { CHECK, type Listening, LocalServers, READ, stubProxyEnv } from '../helpers/net-servers.js';
+import { CHECK, type Listening, LocalServers, READ, resolveNoNames, stubProxyEnv } from '../helpers/net-servers.js';
 
 const HEADER = 'MARKheader';
 const LOGIN = 'MARKlogin';
@@ -123,6 +123,7 @@ const WAYS_TO_FAIL: Readonly<Record<string, { readonly code: NetErrorCode; reado
 };
 
 beforeEach(() => {
+  resolveNoNames();
   resetWorkCounterState();
   ioTimer.reset();
   ioTimer.start();

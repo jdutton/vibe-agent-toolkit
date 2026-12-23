@@ -9,7 +9,7 @@ import type { ServerResponse } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetch, type NetRequest, type NetResponse } from '../../src/net.js';
-import { CHECK, type Listening, LocalServers, over, pacNaming, stubProxyEnv, trust } from '../helpers/net-servers.js';
+import { CHECK, type Listening, LocalServers, over, pacNaming, pacRunning, resolveNoNames, stubProxyEnv, trust } from '../helpers/net-servers.js';
 
 const TOKEN = 'Bearer token';
 const WITH_TOKEN: NetRequest = { ...CHECK, headers: { Authorization: TOKEN } };
@@ -17,7 +17,10 @@ const BASIC = `Basic ${Buffer.from('bob:pw').toString('base64')}`;
 
 const servers = new LocalServers();
 
-beforeEach(() => stubProxyEnv());
+beforeEach(() => {
+  stubProxyEnv();
+  resolveNoNames();
+});
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -112,6 +115,54 @@ describe('every way of writing a path reaches the host that was checked, as it w
   });
 });
 
+/** Start a server of `scheme` whose certificate, if it has one, is trusted. */
+async function targetOver(scheme: 'http' | 'https'): Promise<Listening> {
+  if (scheme === 'http') return await servers.http(ok);
+  trust(servers.tls.cert);
+  return await servers.https(ok);
+}
+
+describe('over https, every way of writing a path reaches the host that was checked', () => {
+  it.each([
+    ['directly', async () => undefined],
+    ['through a SOCKS proxy', async () => `socks5://${(await servers.socks()).at}`],
+  ])('%s', async (_what, setting) => {
+    const target = await targetOver('https');
+    stubProxyEnv({ HTTPS_PROXY: (await setting()) ?? '' });
+    await askAll(target.origin);
+    expect(asked(target)).toEqual(ASKED.map((path) => [path, target.at, TOKEN]));
+  });
+});
+
+/** Ask a `scheme` target for every way of writing a path, and say what the script was given each time. */
+async function scriptSees(scheme: 'http' | 'https', route: (scheme: string) => Promise<string>): Promise<{ readonly target: Listening; readonly seen: unknown[] }> {
+  const target = await targetOver(scheme);
+  const told = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  stubProxyEnv({ ALL_PROXY: await pacRunning(servers, `alert(JSON.stringify([url, host])); return ${JSON.stringify(await route(scheme))};`) });
+  await askAll(target.origin);
+  return { target, seen: told.mock.calls.map(([, said]) => JSON.parse(String(said)) as unknown) };
+}
+
+describe('a PAC file\'s script', () => {
+  /** Each route a script can choose, and the answer that chooses it. */
+  const ROUTES: readonly (readonly [string, (scheme: string) => Promise<string>])[] = [
+    ['to go directly', async () => 'DIRECT'],
+    ['an HTTP proxy', async (scheme) => `PROXY ${(await (scheme === 'https' ? servers.tunnel(200) : servers.http(ok))).at}`],
+    ['a SOCKS proxy', async () => `SOCKS ${(await servers.socks()).at}`],
+  ];
+
+  it.each(ROUTES)('that names %s is given an https URL without its path and query, which the target is still asked for', async (_what, route) => {
+    const { target, seen } = await scriptSees('https', route);
+    expect(seen).toEqual(ASKED.map(() => [`${target.origin}/`, '127.0.0.1']));
+    expect(asked(target)).toEqual(ASKED.map((path) => [path, target.at, TOKEN]));
+  });
+
+  it.each(ROUTES)('that names %s is given a plain http URL whole', async (_what, route) => {
+    const { target, seen } = await scriptSees('http', route);
+    expect(seen).toEqual(ASKED.map((path) => [`${target.origin}${path}`, '127.0.0.1']));
+  });
+});
+
 describe('through a forwarding proxy', () => {
   it('a login in the URL goes to its own host after a 401', async () => {
     const proxy = await servers.http((_request, response) => {
@@ -142,12 +193,15 @@ describe('through a forwarding proxy', () => {
 describe('a target that is not the one checked', () => {
   const misread = (at: string): object => ({ code: 'NET_FAILED', message: `request to ${at} not sent: the proxy library read another address from it` });
 
-  it('is refused before a route is chosen, when the library reads another one', async () => {
-    const target = await servers.http(ok);
+  it.each([
+    ['http', over('http', 'evil.invalid/x')],
+    ['https', 'https://evil.invalid/'],
+  ] as const)('is refused before a route is chosen, when the library reads another one over %s', async (scheme, other) => {
+    const target = await targetOver(scheme);
     const { ProxyAgent } = await import('proxy-agent');
     const connect = ProxyAgent.prototype.connect;
     vi.spyOn(ProxyAgent.prototype, 'connect').mockImplementation(async function (this: InstanceType<typeof ProxyAgent>, request, options) {
-      request.path = over('http', 'evil.invalid/x');
+      request.path = other;
       return await connect.call(this, request, options);
     });
     await expect(check(target.origin, WITH_TOKEN)).rejects.toMatchObject(misread(target.at));
@@ -166,6 +220,16 @@ describe('a target that is not the one checked', () => {
     expect(proxy.received).toEqual([]);
   });
 
+  it('is refused before anything is sent, when the library would have a proxy ask for an https one', async () => {
+    const proxy = await servers.http(ok);
+    const { ProxyAgent } = await import('proxy-agent');
+    const { HttpProxyAgent } = await httpProxyAgent();
+    vi.spyOn(ProxyAgent.prototype, 'connect').mockImplementation(async () => new HttpProxyAgent(proxy.origin) as never);
+    await expect(check('https://wiki.invalid/', WITH_TOKEN)).rejects.toMatchObject(misread('wiki.invalid:443'));
+    await proxy.allClosed();
+    expect(proxy.received).toEqual([]);
+  });
+
   it.each(['Host', 'host'])('cannot be named by a caller\'s %s header', async (name) => {
     const target = await servers.http(ok);
     await expect(check(target.origin, { ...CHECK, headers: { [name]: 'evil.invalid' } })).rejects.toMatchObject({ code: 'NET_FAILED', message: `request to ${target.at} not sent: a Host header cannot be set` });
@@ -174,7 +238,7 @@ describe('a target that is not the one checked', () => {
 });
 
 /** The library's class for a forwarding proxy, as the library itself loads it. */
-async function httpProxyAgent(): Promise<{ readonly HttpProxyAgent: { readonly prototype: { setRequestProps: (request: { path: string }) => void } } }> {
+async function httpProxyAgent(): Promise<{ readonly HttpProxyAgent: { new (proxy: string): object; readonly prototype: { setRequestProps: (request: { path: string }) => void } } }> {
   const { proxies } = await import('proxy-agent');
   return { HttpProxyAgent: (await proxies.http[0]()) as never };
 }

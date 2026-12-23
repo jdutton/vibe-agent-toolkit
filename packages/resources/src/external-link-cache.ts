@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { outside, renameFileAtomicAs } from '@vibe-agent-toolkit/utils/io';
 
 import {
@@ -33,7 +33,7 @@ const CACHE_DIR_MODE = 0o700;
  */
 type CacheEntry = ExternalLinkCacheEntry;
 
-/** Entries by cache key: a hash of the URL, never the URL itself. */
+/** Entries by {@link requestKey}: a hash of the request, never the request itself. */
 type CacheEntries = Map<string, CacheEntry>;
 
 /**
@@ -71,7 +71,7 @@ function isOutside(entry: CacheEntry, hours: number): boolean {
  * reject the map wholesale, which — on a cache shared by every VAT version on
  * the host, none of them namespaced — turns one bad neighbour into a full
  * internet re-fetch. Each entry stands or falls alone; a rejected one is simply
- * absent, and the next `set` for that URL rewrites it.
+ * absent, and the next `set` for that request rewrites it.
  *
  * ⚠️ Rejected entries are dropped as they are read, not eagerly rewritten to
  * disk: the next write leaves them out, and a read-only run leaves them where
@@ -99,7 +99,7 @@ function readEntries(value: unknown): CacheEntries {
 
 /**
  * What the file should hold: the newer entry of each key, since another process
- * may have checked the same URL later than this one did, and none that expired.
+ * may have made the same request later than this one did, and none that expired.
  */
 function mergeNewest(stored: CacheEntries, own: CacheEntries): CacheEntries {
 	const merged: CacheEntries = new Map();
@@ -116,7 +116,7 @@ function mergeNewest(stored: CacheEntries, own: CacheEntries): CacheEntries {
  * Nothing else is dropped, since two URLs that make different requests, such as
  * `/docs` and `/docs/`, can have different answers.
  */
-export function requestedUrl(url: string): string {
+function requestedUrl(url: string): string {
 	try {
 		const parsed = new URL(url);
 		parsed.hash = '';
@@ -126,6 +126,33 @@ export function requestedUrl(url: string): string {
 		if (!isInvalidUrlError(error)) throw error;
 		return url;
 	}
+}
+
+/** What an answer depends on. Links that agree on both can share one. */
+export interface LinkRequest {
+	readonly url: string;
+	/** The headers a `linkAuth` provider sends, its login included; `null` for an anonymous request. */
+	readonly headers: Readonly<Record<string, string>> | null;
+}
+
+/**
+ * The key of a request: a SHA-256 hash of its URL and headers, so that neither can be read
+ * back. They are hashed together, because a hash of a login alone would be the same in
+ * every entry it was used for.
+ *
+ * The spelling of a header's name and the order of the headers do not change the key.
+ */
+export function requestKey({ url, headers }: LinkRequest): string {
+	const requested = requestedUrl(url);
+	// JSON, so that no header's text can be taken for another header.
+	const request = headers === null ? requested : JSON.stringify([requested, sortedHeaders(headers)]);
+	return createHash('sha256').update(request).digest('hex');
+}
+
+function sortedHeaders(headers: Readonly<Record<string, string>>): Array<[string, string]> {
+	return Object.entries(headers)
+		.map(([name, value]): [string, string] => [name.toLowerCase(), value])
+		.toSorted(([one], [other]) => compareCodeUnits(one, other));
 }
 
 /** Remove a temporary file after a failed write, whose own fault is the one that matters. */
@@ -143,8 +170,8 @@ async function removeTempQuietly(path: string): Promise<void> {
  * Stores results of external URL checks to minimize redundant network requests.
  * Uses file-based storage for persistence across runs.
  *
- * Cache keys are SHA-256 hashes of normalized URLs, so the file never spells out
- * a URL, which may carry a login or a token.
+ * Entries are filed under {@link requestKey}, so the file never spells out a URL or a
+ * header, which may carry a login or a token.
  *
  * Many checks finish at once, and other processes share the file. So one load
  * serves every caller, one write runs at a time and takes every result waiting
@@ -161,10 +188,11 @@ async function removeTempQuietly(path: string): Promise<void> {
  * const cache = new ExternalLinkCache('/tmp/cache', 24);
  *
  * // Store a result
- * await cache.set('https://example.com', 200);
+ * const request = { url: 'https://example.com', headers: null };
+ * await cache.set(request, 200);
  *
  * // Retrieve a result
- * const result = await cache.get('https://example.com');
+ * const result = await cache.get(request);
  * if (result) {
  *   console.log(`Status: ${result.statusCode}`);
  * }
@@ -188,7 +216,8 @@ export class ExternalLinkCache {
 	 * Create a new external link cache
 	 *
 	 * @param cacheDir - Directory to store cache files
-	 * @param ttlHours - Oldest result this run may read, in hours (default: 24)
+	 * @param ttlHours - Oldest result this run may read, in hours: at most 24, the default,
+	 *   since the file keeps none longer
 	 */
 	constructor(cacheDir: string, ttlHours = FILE_LIFETIME_HOURS) {
 		this.cacheDir = cacheDir;
@@ -283,15 +312,6 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * Generate cache key for URL
-	 *
-	 * Uses SHA-256 hash to handle long URLs and special characters.
-	 */
-	private getCacheKey(url: string): string {
-		return createHash('sha256').update(requestedUrl(url)).digest('hex');
-	}
-
-	/**
 	 * Check if cache entry is expired.
 	 *
 	 * The TTL and the schema are orthogonal gates and neither subsumes the
@@ -312,21 +332,21 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * Get cached result for URL.
+	 * Get the stored result of a request.
 	 *
 	 * There is no version field to check. Shape is settled before an entry ever
 	 * reaches here — {@link readEntries} ran at load, so anything still in
 	 * `entries` is an entry this build can account for, and the only question
 	 * left at lookup time is age. Ordering the two that way is deliberate: a
-	 * foreign entry is not merely unusable for *this* URL, it is unusable for
+	 * foreign entry is not merely unusable for *this* request, it is unusable for
 	 * every reader, so rejecting it per-lookup would have been the narrower fix.
 	 *
-	 * @param url - URL to look up
+	 * @param request - The request to look up
 	 * @returns Cache entry or null if not found/expired
 	 */
-	async get(url: string): Promise<CacheEntry | null> {
+	async get(request: LinkRequest): Promise<CacheEntry | null> {
 		await this.load();
-		const key = this.getCacheKey(url);
+		const key = requestKey(request);
 		const entry = this.entries.get(key);
 
 		if (!entry) {
@@ -346,12 +366,12 @@ export class ExternalLinkCache {
 	 * Store validation result in cache. Resolves when a write holding the result
 	 * has finished, or the disk has refused it.
 	 *
-	 * @param url - URL to cache
+	 * @param request - The request that was answered
 	 * @param statusCode - HTTP status code
 	 */
-	async set(url: string, statusCode: number): Promise<void> {
+	async set(request: LinkRequest, statusCode: number): Promise<void> {
 		await this.load();
-		const key = this.getCacheKey(url);
+		const key = requestKey(request);
 		const entry: CacheEntry = { statusCode, timestamp: Date.now() };
 
 		this.entries.set(key, entry);

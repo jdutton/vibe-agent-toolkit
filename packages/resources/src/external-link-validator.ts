@@ -3,7 +3,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { operatorUserName } from '@vibe-agent-toolkit/utils/io';
 import { fetch, NetError, type NetErrorCode, type NetRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 
-import { ExternalLinkCache, requestedUrl } from './external-link-cache.js';
+import { ExternalLinkCache, type LinkRequest, requestKey } from './external-link-cache.js';
 import {
   resolveAuthenticatedUrl,
   type LinkAuthConfig,
@@ -87,7 +87,7 @@ const QUOTA_REMAINING_HEADERS: readonly string[] = [
 /**
  * Is this an answer that may soon pass, so that it must not be stored or read back?
  *
- * An entry answers for `cacheTtlHours`, 24 by default. Storing an answer that
+ * An entry answers for `cacheTtlHours`: at most 24, the default. Storing an answer that
  * passes gives a day of "broken link" findings that running again cannot clear;
  * not storing one that stays costs a request per run. Both lanes ask this one
  * function, for a new answer and for a stored one.
@@ -215,19 +215,19 @@ type Reply =
  */
 class Replies {
 	readonly #cache: ExternalLinkCache;
-	/** By the URL as it is requested, which is also what an entry is stored under. */
+	/** By the key an entry is stored under, so a link shares a reply in progress exactly when it would share a stored one. */
 	readonly #inProgress = new Map<string, Promise<Reply>>();
 
 	constructor(cache: ExternalLinkCache) {
 		this.#cache = cache;
 	}
 
-	/** The reply for `url`: stored, on its way for another link, or what `ask` finds out. */
-	async for(url: string, ask: () => Promise<Checked>): Promise<Reply> {
-		const key = requestedUrl(url);
+	/** The reply to `request`: stored, on its way for another link, or what `ask` finds out. */
+	async for(request: LinkRequest, ask: () => Promise<Checked>): Promise<Reply> {
+		const key = requestKey(request);
 		const inProgress = this.#inProgress.get(key);
 		if (inProgress !== undefined) return await inProgress;
-		const reply = this.#storedOrAsked(url, ask);
+		const reply = this.#storedOrAsked(request, ask);
 		this.#inProgress.set(key, reply);
 		try {
 			return await reply;
@@ -236,7 +236,7 @@ class Replies {
 		}
 	}
 
-	async #storedOrAsked(url: string, ask: () => Promise<Checked>): Promise<Reply> {
+	async #storedOrAsked(request: LinkRequest, ask: () => Promise<Checked>): Promise<Reply> {
 		// An entry the write below would refuse is a miss: an earlier version may have
 		// stored it, and reading it would let a blip answer for the rest of its life.
 		//
@@ -244,7 +244,7 @@ class Replies {
 		// an earlier version stored cannot be told from a permission denial, and
 		// refusing every one would ask again for each private link on every run.
 		// `--no-cache` once clears such an entry.
-		const stored = await this.#cache.get(url);
+		const stored = await this.#cache.get(request);
 		if (stored !== null && !isTransientRefusal(stored.statusCode, null)) {
 			return { statusCode: stored.statusCode, failure: null, cached: true };
 		}
@@ -252,7 +252,7 @@ class Replies {
 		if (checked.failure !== null) return checked;
 		// Not stored at all, rather than stored briefly: a second lifetime would be an
 		// expiry rule nobody can see in the file.
-		if (!isTransientRefusal(checked.statusCode, checked.answer)) await this.#cache.set(url, checked.statusCode);
+		if (!isTransientRefusal(checked.statusCode, checked.answer)) await this.#cache.set(request, checked.statusCode);
 		return { statusCode: checked.statusCode, failure: null, cached: false };
 	}
 }
@@ -266,7 +266,7 @@ function withScheme(url: string): string {
  * Configuration options for external link validation
  */
 export interface ExternalLinkValidatorOptions {
-	/** Time-to-live for cache entries in hours (default: 24) */
+	/** Oldest stored answer to use, in hours: at most 24, the default, since no entry is kept longer */
 	cacheTtlHours?: number;
 	/** Time a server gets to answer each request, in milliseconds (default: 3000) */
 	timeout?: number;
@@ -448,7 +448,7 @@ export class ExternalLinkValidator {
 			// 'unsupported' → fall through to the anonymous path
 		}
 
-		const reply = await this.replies.for(target, async () => await this.checkLink(target));
+		const reply = await this.replies.for({ url: target, headers: null }, async () => await this.checkLink(target));
 		return reply.failure === null ? anonymousResult(url, reply.statusCode, reply.cached) : failedResult(url, reply);
 	}
 
@@ -465,7 +465,8 @@ export class ExternalLinkValidator {
 	/**
 	 * Check `originalUrl` with the engine's plan: its rewritten URL, its headers and
 	 * the provider's `check` block. The reply is stored and shared under the rewritten
-	 * URL (§6.3), which is the one requested; the original `blob/` URL is a 404.
+	 * URL (§6.3), which is the one requested, together with the headers: another login
+	 * can get another answer.
 	 *
 	 * Only the status is stored or shared. Each link classifies it under its own
 	 * provider as that is configured now (§7), so a stored answer gets the code a new
@@ -477,10 +478,11 @@ export class ExternalLinkValidator {
 	): Promise<LinkValidationResult> {
 		// The provider's headers go to `fetchUrl`'s own origin and to no other a
 		// redirect names. A 429 that does not say how long to wait is the answer.
-		const reply = await this.authReplies.for(plan.fetchUrl, async () => await check(plan.fetchUrl, {
+		const { fetchUrl, headers } = plan;
+		const reply = await this.authReplies.for({ url: fetchUrl, headers }, async () => await check(fetchUrl, {
 			method: 'GET',
 			userAgent: this.options.userAgent,
-			headers: plan.headers,
+			headers,
 			maxRedirects: MAX_AUTHENTICATED_REDIRECTS,
 			responseTimeoutMs: this.options.timeout,
 			retry429: { times: this.options.retries },
@@ -512,9 +514,9 @@ export class ExternalLinkValidator {
 	/**
 	 * Clear both validation caches (anonymous + authenticated).
 	 *
-	 * Adopters call this after rotating a token or invalidating link data —
-	 * the operation must wipe both surfaces or stale auth results survive
-	 * (a real bug: a 401 cached under the old token would haunt the new one).
+	 * Adopters call this when what they are allowed to see, or the pages themselves,
+	 * have changed. It must wipe both, or a stored 403 or 404 of an authenticated link
+	 * would go on answering for up to a day.
 	 */
 	async clearCache(): Promise<void> {
 		await Promise.all([this.cache.clear(), this.authCache.clear()]);

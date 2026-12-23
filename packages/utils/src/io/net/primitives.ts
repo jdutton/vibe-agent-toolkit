@@ -3,14 +3,16 @@
  * is made and timed on its own ({@link performAtNetwork}): each redirect, each retry of a 429 and
  * the answer to a login challenge. What a hop is and what it may carry is decided in `policy.ts`.
  *
- * Each request has connections of its own, closed before {@link fetch} answers, whatever it answers,
- * so nothing here keeps a process alive. An unwanted body is not read: its connection is closed once
- * the headers are in.
+ * Each request has connections of its own, closed before {@link fetch} answers, whatever it answers.
+ * One can be left: a connection a SOCKS agent is still opening hears no signal. It is closed once it is
+ * made, or fails when the time to connect runs out, and until then keeps the process alive. An unwanted
+ * body is not read: its connection is closed once the headers are in.
  *
  * The URL that was checked is the only authority on where a request goes. The proxy library parses the
  * request's path again, against the `Host` header, in three places, and a path such as `//other.test/x`
- * is another host to it. So it is given the whole URL as the path, which reads the same against
+ * is another host to it. So it is given a whole URL as the path, which reads the same against
  * anything; the path a server is asked for is put in once the route is known, just before sending.
+ * For https that URL is only the origin: a PAC file's script is shown it, and is no party to the rest.
  *
  * `node:http` and `node:https` are looked up at call time on their default objects, so a test's
  * double is seen. TLS checks are Node's own: VAT has no setting that turns them off, and Node's
@@ -68,7 +70,10 @@ export interface NetRequest {
   readonly headers?: Readonly<Record<string, string>>;
   /** One redirect more fails. */
   readonly maxRedirects: number;
-  /** Per request: the time to connect, a proxy's tunnel and TLS included. */
+  /**
+   * Per request: the time to connect, a proxy's tunnel and TLS included. A PAC file's script runs on
+   * this thread, so one that never returns is ended by neither this nor any other bound, nor by `signal`.
+   */
   readonly connectTimeoutMs: number;
   /** Per request: from the connection to the headers. */
   readonly responseTimeoutMs: number;
@@ -124,7 +129,9 @@ function plainHeaders(message: IncomingMessage): Record<string, string> {
 class Exchange {
   readonly #hop: Hop;
   readonly #request: NetRequest;
-  /** Closes every connection opened for this request, one a proxy agent has not handed over yet included. */
+  /** The URL the proxy library is given to read: all of it for plain http, which a proxy is asked for; the origin alone for https. */
+  readonly #shown: string;
+  /** Closes every connection opened for this request, one a proxy agent has not handed over yet included, unless it is a SOCKS agent's. */
   readonly #connections = new AbortController();
   /** Settled by whichever comes first, the answer or a failure: what follows is only what closing causes. */
   readonly #ended = Promise.withResolvers<Exchanged>();
@@ -142,6 +149,7 @@ class Exchange {
   constructor(hop: Hop, request: NetRequest) {
     this.#hop = hop;
     this.#request = request;
+    this.#shown = hop.url.protocol === 'https:' ? `${hop.url.origin}/` : hop.url.href;
   }
 
   async run(library: typeof ProxyLibrary): Promise<Exchanged> {
@@ -183,8 +191,8 @@ class Exchange {
     agent.protocol = url.protocol;
     const settingFor = agent.getProxyForUrl;
     agent.getProxyForUrl = async (read, request) => {
-      if (read !== url.href) throw misread(url);
-      const setting = await settingFor(url.href, request);
+      if (read !== this.#shown) throw misread(url);
+      const setting = await settingFor(read, request);
       if (setting === '') return setting;
       this.#proxy = proxyRouteOf(setting, Object.keys(library.proxies));
       if (this.#proxy.needsTimeout) agent.connectOpts = { ...options, timeout: this.#request.connectTimeoutMs };
@@ -207,7 +215,7 @@ class Exchange {
         port: url.port === '' ? defaultPort : Number(url.port),
         defaultPort,
         // For the proxy library to read; {@link Exchange.#dispatch} puts in what the server is asked.
-        path: url.href,
+        path: this.#shown,
         headers: headersOf(this.#hop, this.#request.userAgent, this.#request.body !== 'discard'),
         agent,
         // Node's own check, told the host: through a tunnel to an address it is otherwise given the proxy's.
@@ -229,9 +237,10 @@ class Exchange {
 
   /** Send the request, now that its route is known: a proxy that forwards is asked for the whole URL, any other server for its path. */
   #dispatch(sent: ClientRequest): void {
-    const { href, origin } = this.#hop.url;
+    const { href, origin, protocol } = this.#hop.url;
     if (!this.#forwarding) sent.path = href.slice(origin.length);
-    else if (sent.path !== href) {
+    // Only plain http is ever forwarded: an https request sent this way would show the proxy its headers.
+    else if (protocol === 'https:' || sent.path !== href) {
       this.#ended.reject(misread(this.#hop.url));
       return;
     }
@@ -246,6 +255,8 @@ class Exchange {
       else if (this.#proxy !== null && statusCode !== 200) this.#ended.reject(proxyRefused(this.#proxy, statusCode));
     });
     sent.on('proxy', ({ proxy, socket, error }: { readonly proxy: string; readonly socket?: Socket; readonly error?: unknown }) => {
+      // Thrown into the library's walk through a PAC file's answers, which would otherwise go on to the next.
+      if (error !== undefined && this.#connections.signal.aborted) throw aborted();
       // Without a connection, it is one of a PAC file's answers that failed, and the next is tried.
       this.#direct = socket === undefined && proxy === 'DIRECT' ? { error } : null;
       if (socket === undefined) return;
@@ -332,6 +343,8 @@ class Exchange {
 
 /** Wait `ms`, or until `signal` aborts. */
 async function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  // A signal that has already aborted raises no event.
+  if (signal?.aborted === true) throw aborted();
   if (ms === 0) return;
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   const cancel = (): void => reject(aborted());

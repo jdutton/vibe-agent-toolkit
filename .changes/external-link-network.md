@@ -3,6 +3,9 @@
 - **`resources.linkAuth.cache` is removed; delete it from your config.** Fetched content is no longer
   cached, so `ttlMinutes` had nothing left to set. A config that still has it loads with a warning, as
   does any other unknown key directly under `linkAuth`, which was accepted in silence.
+- **`ProjectConfigSchema.parse` and the published `project-config.json` refuse an unknown key directly
+  under `linkAuth`**, the removed `cache` included. To drop the key with a warning instead, use
+  `parseConfigFile` or `parseConfigAllowingUnknownKeys` (`@vibe-agent-toolkit/resources`).
 - **`ContentCache` (`@vibe-agent-toolkit/resources`) is removed** (library only), with no replacement:
   keep the bytes `fetchAuthenticated` returns if you need them again.
 - **`fetchAuthenticated` takes only `deps` and `signal`** (library only). `cache`, `forceRefresh`,
@@ -14,6 +17,11 @@
 - **`fetchAuthenticated` throws where it used to return** (library only): more than 5 redirects
   (`NET_REDIRECT`; it returned the last 3xx), a body over 100 MiB (`NET_TOO_LARGE`), and a successful
   answer whose body is sent encoded, such as gzip, although it was asked for plain (`NET_ENCODED`).
+- **`fetchAuthenticated` gives up on a slow server** (library only): after 10 seconds to connect or 15
+  seconds for the headers, on each request, and after 30 seconds with no data or 300 seconds in all for
+  the body. It throws `NET_TIMEOUT`, or `NET_PROXY` when it was a proxy that could not be connected to.
+- **`fetchAuthenticated` uses the proxy your environment names** (library only): `HTTP_PROXY`,
+  `HTTPS_PROXY` or `ALL_PROXY`. To reach a host directly, list it in `NO_PROXY`.
 - **`fetchAuthenticated`'s `bytes` can be `null`** (library only): the body was encoded and the status
   was not 2xx, so it was not read. Check for `null` before you use it.
 - **`vat resources validate --check-external-urls` reports a server that never answers as
@@ -38,6 +46,9 @@
 - **More answers are asked again on the next run instead of being kept for 24 hours:** 401, 408 and every
   5xx except 501. A 403 for a plain `http:` link behind an HTTP proxy is not kept either.
 - **Links that differ only in the `#fragment` are requested once**, and each still gets its own finding.
+- **A PAC file's script is given only the scheme, host and port of an `https:` link**, never its path or
+  query. A rule that matches on an https path no longer applies: match on the host. Plain `http:` links
+  are still given whole.
 - **A stored answer dated in the future counts as expired.**
 - **A `linkAuth` provider that sets a `Host` header is refused:** its links are `EXTERNAL_URL_ERROR`.
 - **A `--no-cache` run that ends in a timeout or a 429 keeps the link's old answer.** Run it again.
@@ -57,6 +68,9 @@
 
 ### Fixed
 
+- **A `linkAuth` link could get the answer to another login.** Links that providers rewrite to one URL
+  shared an answer whatever headers they sent, and a stored one outlived a change of token. They now share
+  it only when the headers are the same too, so the first run after upgrading asks for each again.
 - **External links are requested as you wrote them.** `%2F`, `%23`, `%3F` and `%26` were decoded first,
   and a URL holding `)` or a space was cut short, so working links were reported dead.
 - **One bad link no longer ends the whole external-link check:** a malformed URL (`/100%`,

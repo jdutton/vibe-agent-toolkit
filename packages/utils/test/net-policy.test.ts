@@ -124,6 +124,10 @@ describe('headers', () => {
     expect(headersOf(hop, 'ua', true)).toEqual({ accept: 'text/markdown', 'user-agent': 'ua', 'accept-encoding': 'identity' });
   });
 
+  it.each(['User-Agent', 'uSeR-aGeNt', 'user-agent'])('sends the caller\'s %s instead of VAT\'s', (name) => {
+    expect(headersOf(firstHop(START, { [name]: 'theirs' }), 'ua', false)).toEqual({ accept: '*/*', 'user-agent': 'theirs' });
+  });
+
   it.each([over('http', 'a.test/'), 'https://b.test/', 'https://a.test:8443/', 'https://sub.a.test/', '//b.test/'])('drops every caller header on a redirect to %s, for good', (location) => {
     const away = after(firstHop(START, TOKEN), redirect(location));
     expect(headersOf(away, 'ua', false)).toEqual({ accept: '*/*', 'user-agent': 'ua' });

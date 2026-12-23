@@ -927,14 +927,14 @@ export const CODE_REGISTRY = {
     'finding',
     'warning',
     'An external URL got no usable answer: a DNS, connection, TLS, proxy or redirect failure, or a link that is not a valid URL.',
-    'Read the message: it names the cause. If the link is not a valid URL, correct it. For `proxy failed`, check the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`). For anything else, check the name of the host, whether this machine can reach it, its certificate and where it redirects. Then run again, since a failure is not cached; or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is meant to be unreachable from here.',
+    'Read the message: it names the cause. If the link is not a valid URL, correct it. For a request `not sent` because of a header, correct the headers or the token that the host\'s `resources.linkAuth` provider sends. For `proxy failed`, check the proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`). For anything else, check the name of the host, whether this machine can reach it, its certificate and where it redirects. Then run again, since a failure is not cached; or set `severity.EXTERNAL_URL_ERROR` to `ignore` if the host is meant to be unreachable from here.',
     'external_url_error',
   ),
   LINK_AUTH_DEAD: entry(
     'finding',
     'error',
     'Authenticated external link returned 404/410 from a host that gives honest 404s (notFoundMeaning: dead). Genuine link rot.',
-    'Fix or remove the link; or set severity.LINK_AUTH_DEAD to ignore if the path is expected to be transient.',
+    'Fix or remove the link; once the page is back, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set severity.LINK_AUTH_DEAD to ignore if the path is expected to be transient.',
     'link_auth_dead',
   ),
   LINK_AUTH_DEAD_OR_UNAUTHORIZED: entry(

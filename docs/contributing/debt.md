@@ -183,6 +183,12 @@ companies. Line numbers drift: search for the symbol.
 - **Removed by:** returning the origin that finally answered, and judging by it. Origin only: a full URL
   may be signed. **Effort:** M.
 
+### A PAC script that never returns hangs VAT
+- **Where:** `proxy-agent`, called in `utils/src/io/net/primitives.ts`, runs the operator's PAC script on
+  the main thread. While it runs no timer can fire, so `connectTimeoutMs` does not end it.
+- **Survives:** the library, and the time limit on everything else about a request.
+- **Removed by:** running the script where it can be stopped, such as a worker thread. **Effort:** M.
+
 ## Caching
 
 ### Stored schema verdicts use their own key instead of recorded calls

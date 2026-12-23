@@ -69,6 +69,10 @@ under `<cacheDir>/auth-${sanitizedOsUser}/external-links.json`. An entry is two 
 codes — only the raw `statusCode`; re-classify on every cache hit under the current
 provider's `check` block.
 
+An entry is filed under `requestKey`: one hash of the rewritten URL and the headers sent, because
+another login can get another answer. Links checked at the same time share a request by the same key.
+Never store a hash of a token or a header on its own.
+
 An answer that may soon change is not cached: `isTransientRefusal` in `external-link-validator.ts`
 keeps these out of a store whose TTL is 24 hours: no response (`statusCode: 0`), 401, 408, 429, every
 5xx except 501, a 403 with a rate-limit or `Retry-After` signal, and a 403 to a plain `http:` link that

@@ -15,7 +15,7 @@ import { ResourceRegistry } from '../../src/resource-registry.js';
 import { probeLink, recordRetryWaits, type ProbeOutcome, type ProbeRequest } from './external-link-parity-probe.js';
 import { DEFAULT_TIMEOUT_MS, siteAnswers, type ParityRow } from './external-link-parity-rows.js';
 import { startParityServers } from './external-link-parity-servers.js';
-import { PROXY_VARIABLES } from './proxy-variables.js';
+import { childProxyEnvironment, stubProxySettings } from './proxy-variables.js';
 
 /** Everything a row records. A field that does not apply to the outcome is `null`. */
 export interface Observation {
@@ -78,9 +78,17 @@ const FIELDS = ['outcome', 'alive', 'status', 'code', 'message', 'requests', 'wa
 const nameOf = (because: NamedDifference['because']): string =>
   because === 'text only' ? because : `${because} (${CHANGE_NAMES[because]})`;
 
-/** Windows words a connection failure its own way, so there the code speaks for the message. */
-function comparesMessage(captured: Observation): boolean {
-  return process.platform !== 'win32' || captured.status !== 0;
+/** The name of a system error, such as `ECONNRESET`: the rest of its text is the system's too. */
+const SYSTEM_ERROR = /\bECONN[A-Z]+\b/;
+
+/**
+ * Whether a run on `platform` must give the row's message. The data was captured elsewhere, and
+ * Windows words a connection failure its own way, so there the code speaks for such a message.
+ */
+export function comparesMessage(row: CapturedRow, platform: NodeJS.Platform): boolean {
+  const named = row.differences.find((difference) => difference.field === 'message');
+  const expected = named === undefined ? row.captured.message : named.now;
+  return platform !== 'win32' || !SYSTEM_ERROR.test(expected ?? '');
 }
 
 /**
@@ -92,7 +100,7 @@ export function unexplained(row: CapturedRow, now: Observation): string[] {
     row.otherNodeMessage !== null && now.message === row.otherNodeMessage
       ? { ...row.captured, message: row.otherNodeMessage }
       : row.captured;
-  const fields = FIELDS.filter((field) => field !== 'message' || comparesMessage(captured));
+  const fields = FIELDS.filter((field) => field !== 'message' || comparesMessage(row, process.platform));
   return fields.flatMap((field) => {
     const [named, ...repeats] = row.differences.filter((difference) => difference.field === field);
     if (repeats.length > 0) return [`${field}: named more than once`];
@@ -105,13 +113,10 @@ export function unexplained(row: CapturedRow, now: Observation): string[] {
   });
 }
 
-/** This process's environment with only the row's own proxy settings in it. */
-function proxyEnvironment(settings: Readonly<Record<string, string>>): Record<string, string | undefined> {
-  return { ...Object.fromEntries(PROXY_VARIABLES.map((name) => [name, undefined])), ...settings };
-}
+type ProxySettings = Readonly<Record<string, string>>;
 
-async function probeHere(request: ProbeRequest, env: Record<string, string | undefined>): Promise<ProbeOutcome> {
-  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+async function probeHere(request: ProbeRequest, proxySettings: ProxySettings): Promise<ProbeOutcome> {
+  stubProxySettings(proxySettings);
   const { waitsMs, restore } = recordRetryWaits(request);
   try {
     return await probeLink(request, waitsMs);
@@ -127,9 +132,9 @@ const PACKAGE_DIR = safePath.resolve(import.meta.dirname, '..', '..');
 /** Only stops a runaway child. A check that never settles ends by itself, well before this. */
 const CHILD_BOUND_MS = 50_000;
 
-async function probeInChild(request: ProbeRequest, env: Record<string, string | undefined>): Promise<ProbeOutcome> {
+async function probeInChild(request: ProbeRequest, proxySettings: ProxySettings): Promise<ProbeOutcome> {
   const args = ['--import', 'tsx', CHILD_SCRIPT, JSON.stringify(request)];
-  const options = { cwd: PACKAGE_DIR, env: { ...process.env, ...env }, timeout: CHILD_BOUND_MS };
+  const options = { cwd: PACKAGE_DIR, env: childProxyEnvironment(proxySettings), timeout: CHILD_BOUND_MS };
   const ending = await new Promise<{ failed: boolean; stdout: string; stderr: string }>((resolve) => {
     execFile(NODE_EXECUTABLE, args, options, (error, stdout, stderr) => {
       resolve({ failed: error !== null, stdout, stderr });
@@ -184,7 +189,7 @@ export async function observe(row: ParityRow, scratch: string): Promise<Observat
       timeoutMs: row.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     };
     const probe = row.ownProcess === true ? probeInChild : probeHere;
-    const outcome = await probe(request, proxyEnvironment(row.env?.(servers.at) ?? {}));
+    const outcome = await probe(request, row.env?.(servers.at) ?? {});
     const seen = { outcome: outcome.outcome, requests: servers.requests(), waitsMs: outcome.waitsMs };
     if (outcome.outcome !== 'answered') {
       const message = 'message' in outcome ? servers.normalise(outcome.message) : null;

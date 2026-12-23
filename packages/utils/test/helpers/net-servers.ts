@@ -4,14 +4,20 @@
  * every connection made to it has closed, which is how a test sees that the client let go.
  */
 
+import nodeDns from 'node:dns';
 import nodeHttp, { type IncomingHttpHeaders, type RequestListener } from 'node:http';
 import nodeHttps from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 import nodeNet, { type AddressInfo, type Server, type Socket } from 'node:net';
+import { networkInterfaces } from 'node:os';
 
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 
 import type { NetRequest } from '../../src/net.js';
 import { selfSignedCert } from '../../src/testing/self-signed-cert.js';
+
+const LOOPBACK = '127.0.0.1';
+const LOOPBACK_6 = '::1';
 
 /** One request a server received. */
 export interface Received {
@@ -30,6 +36,8 @@ export interface Listening {
   readonly received: Received[];
   /** How many connections were made to it. */
   readonly connections: () => number;
+  /** Close every connection made to it. */
+  readonly hangUp: () => void;
   /** Resolves when no connection made to it is open. */
   readonly allClosed: () => Promise<void>;
 }
@@ -69,6 +77,13 @@ export class LocalServers {
 
   async http(answer: RequestListener): Promise<Listening> {
     return await this.#web('http', nodeHttp.createServer(), answer);
+  }
+
+  /** One on the IPv6 loopback address; `null` where the machine has none. */
+  async httpOnIpv6(answer: RequestListener): Promise<Listening | null> {
+    const addresses = Object.values(networkInterfaces()).flatMap((named) => named ?? []);
+    if (!addresses.some(({ address }) => address === LOOPBACK_6)) return null;
+    return await this.#web('http', nodeHttp.createServer(), answer, LOOPBACK_6);
   }
 
   async https(answer: RequestListener): Promise<Listening> {
@@ -126,25 +141,26 @@ export class LocalServers {
     await Promise.all(this.#closers.splice(0).map((close) => close()));
   }
 
-  async #web(scheme: string, server: nodeHttp.Server | nodeHttps.Server, answer: RequestListener): Promise<Listening> {
+  async #web(scheme: string, server: nodeHttp.Server | nodeHttps.Server, answer: RequestListener, address = LOOPBACK): Promise<Listening> {
     const received: Received[] = [];
     server.on('request', (request, response) => {
       received.push({ method: request.method, url: request.url, headers: request.headers });
       answer(request, response);
     });
-    return await this.#listen(scheme, server, received);
+    return await this.#listen(scheme, server, received, address);
   }
 
-  async #listen(scheme: string, server: Server, received: Received[]): Promise<Listening> {
+  async #listen(scheme: string, server: Server, received: Received[], address = LOOPBACK): Promise<Listening> {
     const accepted = new Accepted();
     server.on('connection', (socket) => accepted.add(socket));
-    const { port } = await listening(server);
+    const { port } = await listening(server, address);
     this.#closers.push(async () => {
       accepted.destroyAll();
       await closed(server);
     });
-    const at = `127.0.0.1:${port}`;
-    return { port, at, origin: `${scheme}://${at}`, received, connections: () => accepted.count, allClosed: async () => await accepted.allClosed() };
+    const host = address === LOOPBACK_6 ? '[::1]' : address;
+    const at = `${host}:${port}`;
+    return { port, at, origin: `${scheme}://${at}`, received, connections: () => accepted.count, hangUp: () => accepted.destroyAll(), allClosed: async () => await accepted.allClosed() };
   }
 }
 
@@ -160,9 +176,10 @@ function openTunnel(client: Socket, target: { readonly host: string; readonly po
   client.on('close', () => upstream.destroy());
 }
 
-async function listening(server: Server): Promise<AddressInfo> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  server.listen(0, '127.0.0.1', resolve);
+async function listening(server: Server, address = LOOPBACK): Promise<AddressInfo> {
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  server.once('error', reject);
+  server.listen(0, address, resolve);
   await promise;
   return server.address() as AddressInfo;
 }
@@ -183,9 +200,29 @@ export function stubProxyEnv(named: Readonly<Record<string, string>> = {}): void
 
 /** The proxy setting of a PAC file that `servers` serves, whose every answer is `answers` in turn. */
 export async function pacNaming(servers: LocalServers, answers: readonly string[]): Promise<string> {
-  const file = `function FindProxyForURL() { return ${JSON.stringify(answers.join('; '))}; }`;
+  return await pacRunning(servers, `return ${JSON.stringify(answers.join('; '))};`);
+}
+
+/** The proxy setting of a PAC file that `servers` serves, whose function's body is `script`. */
+export async function pacRunning(servers: LocalServers, script: string): Promise<string> {
+  const file = `function FindProxyForURL(url, host) { ${script} }`;
   const { origin } = await servers.http((_request, response) => response.end(file));
   return `pac+${origin}/proxy.pac`;
+}
+
+/** For this test, no name resolves, and none is looked up for real. An address is still its own answer. */
+export function resolveNoNames(): void {
+  const lookup = nodeDns.lookup.bind(nodeDns) as (...asked: unknown[]) => void;
+  const spy = vi.spyOn(nodeDns, 'lookup').mockImplementation(((name: string, options: unknown, done: (error: Error) => void) => {
+    if (nodeNet.isIP(name) === 0) process.nextTick(done, Object.assign(new Error(name), { code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname: name }));
+    else lookup(name, options, done);
+  }) as never);
+  // The SOCKS agent reads it as a named import, which keeps the real one until told.
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  });
 }
 
 /** Let `node:https` trust `cert`, which no caller of `fetch` can ask for. */

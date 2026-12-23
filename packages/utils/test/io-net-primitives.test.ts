@@ -4,7 +4,7 @@
  * servers see is `integration/net.integration.test.ts`.
  */
 
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 import nodeHttp from 'node:http';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -179,6 +179,33 @@ describe('between requests', () => {
     await vi.advanceTimersByTimeAsync(1);
     stop.abort();
     await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED' });
+  });
+
+  it('an abort made before the wait begins ends it at once', async () => {
+    const stop = new AbortController();
+    const answer = start({ retry429: { times: 1, withoutHeaderMs: 5000 }, signal: stop.signal });
+    const first = await request();
+    // The last thing a request does is let go of its connection, when it no longer hears the signal.
+    first.destroy.mockImplementation(() => stop.abort());
+    await first.answer(429);
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED' });
+  });
+
+  it('the signal is listened to by what is going on, and by nothing once it is over', async () => {
+    const stop = new AbortController();
+    const listeners = (): number => getEventListeners(stop.signal, 'abort').length;
+    const answer = start({ body: 'discard', retry429: { times: 1, withoutHeaderMs: 5000 }, signal: stop.signal });
+    const first = await request();
+    expect(listeners()).toBe(1);
+    await first.answer(429);
+    expect(listeners()).toBe(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    const second = await request(1);
+    expect(listeners()).toBe(1);
+    await second.answer(200);
+    await answer;
+    expect(listeners()).toBe(0);
   });
 
   it('a redirect is followed at once, and counted', async () => {

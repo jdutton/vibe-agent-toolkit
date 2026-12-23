@@ -5,7 +5,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { ExternalLinkCache } from '../src/external-link-cache.js';
+import { ExternalLinkCache, type LinkRequest } from '../src/external-link-cache.js';
 import { ExternalLinkCacheEntrySchema } from '../src/schemas/external-link-cache.js';
 import { schemaShapeSource } from '../src/schemas/parse-facts.js';
 
@@ -16,7 +16,10 @@ const GITHUB_URL = 'https://github.com';
 const BROKEN_URL = 'https://broken.com';
 const CACHE_FILE = 'external-links.json';
 
-/** The key `ExternalLinkCache` files a URL under: SHA-256 of the URL as it is requested. */
+/** The request for `url` that sends no provider's headers. */
+const anonymous = (url: string): LinkRequest => ({ url, headers: null });
+
+/** The key `ExternalLinkCache` files an anonymous request under: SHA-256 of the URL as it is requested. */
 function entryKey(url: string): string {
 	return createHash('sha256').update(new URL(url).href).digest('hex');
 }
@@ -37,7 +40,7 @@ const RUN_URLS = Array.from({ length: RUN_SIZE }, (_, index) => `https://site-${
 
 /** Store every URL at once, the way a run of link checks does. */
 async function setAll(target: ExternalLinkCache): Promise<void> {
-	await Promise.all(RUN_URLS.map((url) => target.set(url, 200)));
+	await Promise.all(RUN_URLS.map((url) => target.set(anonymous(url), 200)));
 }
 
 /** How many of the run's URLs a cache that starts from the file can answer. */
@@ -49,8 +52,8 @@ async function countOnDisk(dir: string): Promise<number> {
 /** A cache that starts from the file can answer for both of the tests' own URLs. */
 async function expectBothStored(dir: string): Promise<void> {
 	const reader = new ExternalLinkCache(dir, 24);
-	expect(await reader.get(EXAMPLE_URL)).not.toBeNull();
-	expect(await reader.get(GITHUB_URL)).not.toBeNull();
+	expect(await reader.get(anonymous(EXAMPLE_URL))).not.toBeNull();
+	expect(await reader.get(anonymous(GITHUB_URL))).not.toBeNull();
 }
 
 /** Hold the first file write open until `release`, and say when it has begun. */
@@ -85,9 +88,9 @@ describe('ExternalLinkCache', () => {
 	afterEach(suite.afterEach);
 
 	it('should store and retrieve link status', async () => {
-		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
 
-		const result = await cache.get(EXAMPLE_URL);
+		const result = await cache.get(anonymous(EXAMPLE_URL));
 		expect(result).toEqual({
 			statusCode: 200,
 			timestamp: expect.any(Number),
@@ -95,7 +98,7 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should return null for non-existent links', async () => {
-		const result = await cache.get('https://nonexistent.com');
+		const result = await cache.get(anonymous('https://nonexistent.com'));
 		expect(result).toBeNull();
 	});
 
@@ -106,10 +109,10 @@ describe('ExternalLinkCache', () => {
 		['an escape', 'https://example.com/a/b', 'https://example.com/a%2Fb'],
 		['the scheme', `${'http'}://example.com/docs`, 'https://example.com/docs'],
 	])('keeps apart two URLs that differ in %s', async (_label, one, other) => {
-		await cache.set(one, 404);
+		await cache.set(anonymous(one), 404);
 
-		expect(await cache.get(other)).toBeNull();
-		expect(await cache.get(one)).not.toBeNull();
+		expect(await cache.get(anonymous(other))).toBeNull();
+		expect(await cache.get(anonymous(one))).not.toBeNull();
 	});
 
 	it.each([
@@ -118,9 +121,29 @@ describe('ExternalLinkCache', () => {
 		['the default port', 'https://example.com:443/docs'],
 		['dot segments', 'https://example.com/a/../docs'],
 	])('shares one entry between URLs that differ only in %s, which make one request', async (_label, url) => {
-		await cache.set('https://example.com/docs', 200);
+		await cache.set(anonymous('https://example.com/docs'), 200);
 
-		expect(await cache.get(url)).not.toBeNull();
+		expect(await cache.get(anonymous(url))).not.toBeNull();
+	});
+
+	it.each<[string, LinkRequest['headers'], LinkRequest['headers']]>([
+		['no headers and some', null, { Accept: 'a' }],
+		['the value of one', { Accept: 'a', 'X-Key': 'one' }, { Accept: 'a', 'X-Key': 'two' }],
+		['the case of a value', { 'X-Key': 'one' }, { 'X-Key': 'One' }],
+		['one header more', { Accept: 'a' }, { Accept: 'a', 'X-Key': '' }],
+		['whose value is whose', { Accept: 'a', 'X-Key': 'b' }, { Accept: 'b', 'X-Key': 'a' }],
+		['a value that spells out another header', { Accept: 'a', 'X-Key': 'b' }, { Accept: 'a","x-key":"b' }],
+	])('keeps apart two requests for one URL that differ in %s', async (_label, one, other) => {
+		await cache.set({ url: EXAMPLE_URL, headers: one }, 404);
+
+		expect(await cache.get({ url: EXAMPLE_URL, headers: other })).toBeNull();
+		expect(await cache.get({ url: EXAMPLE_URL, headers: one })).not.toBeNull();
+	});
+
+	it('shares one entry between requests whose headers differ only in order and in the case of the names', async () => {
+		await cache.set({ url: EXAMPLE_URL, headers: { Accept: 'a', 'X-Key': 'b' } }, 200);
+
+		expect(await cache.get({ url: `${EXAMPLE_URL}/#part`, headers: { 'x-key': 'b', accept: 'a' } })).not.toBeNull();
 	});
 
 	it('should expire old entries', async () => {
@@ -128,12 +151,12 @@ describe('ExternalLinkCache', () => {
 		try {
 			const shortLivedCache = new ExternalLinkCache(tempDir, 0); // 0 hours TTL
 
-			await shortLivedCache.set(EXAMPLE_URL, 200);
+			await shortLivedCache.set(anonymous(EXAMPLE_URL), 200);
 
 			// Advance time by 1ms to ensure TTL=0 entry expires
 			vi.advanceTimersByTime(1);
 
-			const result = await shortLivedCache.get(EXAMPLE_URL);
+			const result = await shortLivedCache.get(anonymous(EXAMPLE_URL));
 			expect(result).toBeNull();
 		} finally {
 			vi.useRealTimers();
@@ -141,16 +164,16 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should not expire fresh entries', async () => {
-		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
 
-		const result = await cache.get(EXAMPLE_URL);
+		const result = await cache.get(anonymous(EXAMPLE_URL));
 		expect(result).not.toBeNull();
 	});
 
 	it('should handle error status codes', async () => {
-		await cache.set(BROKEN_URL, 404);
+		await cache.set(anonymous(BROKEN_URL), 404);
 
-		const result = await cache.get(BROKEN_URL);
+		const result = await cache.get(anonymous(BROKEN_URL));
 		expect(result).toEqual({
 			statusCode: 404,
 			timestamp: expect.any(Number),
@@ -158,10 +181,10 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should overwrite existing entries', async () => {
-		await cache.set(EXAMPLE_URL, 200);
-		await cache.set(EXAMPLE_URL, 404);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
+		await cache.set(anonymous(EXAMPLE_URL), 404);
 
-		const result = await cache.get(EXAMPLE_URL);
+		const result = await cache.get(anonymous(EXAMPLE_URL));
 		expect(result).toEqual({
 			statusCode: 404,
 			timestamp: expect.any(Number),
@@ -169,13 +192,13 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should handle multiple links', async () => {
-		await cache.set(EXAMPLE_URL, 200);
-		await cache.set(GITHUB_URL, 200);
-		await cache.set(BROKEN_URL, 404);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
+		await cache.set(anonymous(GITHUB_URL), 200);
+		await cache.set(anonymous(BROKEN_URL), 404);
 
-		const result1 = await cache.get(EXAMPLE_URL);
-		const result2 = await cache.get(GITHUB_URL);
-		const result3 = await cache.get(BROKEN_URL);
+		const result1 = await cache.get(anonymous(EXAMPLE_URL));
+		const result2 = await cache.get(anonymous(GITHUB_URL));
+		const result3 = await cache.get(anonymous(BROKEN_URL));
 
 		expect(result1).not.toBeNull();
 		expect(result2).not.toBeNull();
@@ -183,11 +206,11 @@ describe('ExternalLinkCache', () => {
 	});
 
 	it('should persist cache to disk', async () => {
-		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
 
 		// Create new cache instance with same directory
 		const newCache = new ExternalLinkCache(tempDir, 24);
-		const result = await newCache.get(EXAMPLE_URL);
+		const result = await newCache.get(anonymous(EXAMPLE_URL));
 
 		expect(result).not.toBeNull();
 		expect(result?.statusCode).toBe(200);
@@ -213,7 +236,7 @@ describe('ExternalLinkCache', () => {
 		});
 
 		it('writes no version field to disk', async () => {
-			await cache.set(EXAMPLE_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
 
 			const cacheFile = safePath.join(tempDir, CACHE_FILE);
 			const written: unknown = JSON.parse(await fs.readFile(cacheFile, 'utf-8'));
@@ -230,9 +253,9 @@ describe('ExternalLinkCache', () => {
 				[entryKey(url)]: { statusCode: 200, statusMessage: 'OK', timestamp, version: 1 },
 			});
 
-			expect(await cache.get(url)).toEqual({ statusCode: 200, timestamp });
+			expect(await cache.get(anonymous(url))).toEqual({ statusCode: 200, timestamp });
 
-			await cache.set(EXAMPLE_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
 			const written = JSON.parse(await fs.readFile(safePath.join(tempDir, CACHE_FILE), 'utf-8')) as Record<string, unknown>;
 			expect(written[entryKey(url)]).toEqual({ statusCode: 200, timestamp });
 		});
@@ -302,12 +325,12 @@ describe('ExternalLinkCache', () => {
 			await writeRawCache(tempDir, {
 				[entryKey(url)]: { statusCode: 200, timestamp: Date.now() },
 			});
-			expect(await new ExternalLinkCache(tempDir, 24).get(url)).not.toBeNull();
+			expect(await new ExternalLinkCache(tempDir, 24).get(anonymous(url))).not.toBeNull();
 
 			await writeRawCache(tempDir, {
 				[entryKey(url)]: { statusCode: 200, timestamp: 'today' },
 			});
-			expect(await new ExternalLinkCache(tempDir, 24).get(url)).toBeNull();
+			expect(await new ExternalLinkCache(tempDir, 24).get(anonymous(url))).toBeNull();
 		});
 	});
 
@@ -322,14 +345,14 @@ describe('ExternalLinkCache', () => {
 				[entryKey(url)]: { statusCode: '200', timestamp: Date.now() },
 			});
 
-			expect(await cache.get(url)).toBeNull();
+			expect(await cache.get(anonymous(url))).toBeNull();
 		});
 
 		it('treats an entry missing a required field as a miss', async () => {
 			const url = 'https://truncated.example.com';
 			await writeRawCache(tempDir, { [entryKey(url)]: { statusCode: 200 } });
 
-			expect(await cache.get(url)).toBeNull();
+			expect(await cache.get(anonymous(url))).toBeNull();
 		});
 
 		it('does not count a timestamp-less entry as a live cached result', async () => {
@@ -353,14 +376,14 @@ describe('ExternalLinkCache', () => {
 				[entryKey(BROKEN_URL)]: { statusCode: 404, timestamp: 'yesterday' },
 			});
 
-			expect(await cache.get(EXAMPLE_URL)).not.toBeNull();
-			expect(await cache.get(BROKEN_URL)).toBeNull();
+			expect(await cache.get(anonymous(EXAMPLE_URL))).not.toBeNull();
+			expect(await cache.get(anonymous(BROKEN_URL))).toBeNull();
 		});
 
 		it('degrades a non-object cache file to an empty cache', async () => {
 			await writeRawCache(tempDir, ['not', 'a', 'map']);
 
-			expect(await cache.get(EXAMPLE_URL)).toBeNull();
+			expect(await cache.get(anonymous(EXAMPLE_URL))).toBeNull();
 			expect(await cache.getStats()).toEqual({ total: 0, expired: 0 });
 		});
 	});
@@ -371,12 +394,12 @@ describe('ExternalLinkCache', () => {
 		await fs.writeFile(cacheFile, 'invalid json {{{');
 
 		// Should handle gracefully and return null
-		const result = await cache.get(EXAMPLE_URL);
+		const result = await cache.get(anonymous(EXAMPLE_URL));
 		expect(result).toBeNull();
 
 		// Should be able to write after corruption
-		await cache.set(EXAMPLE_URL, 200);
-		const newResult = await cache.get(EXAMPLE_URL);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
+		const newResult = await cache.get(anonymous(EXAMPLE_URL));
 		expect(newResult).not.toBeNull();
 	});
 
@@ -395,13 +418,13 @@ describe('ExternalLinkCache', () => {
 			// Per #125 review: cache IO must degrade, not abort the whole run.
 			// Seed an entry, then revoke read permission on the cache file —
 			// the next get() call should return null rather than throw EACCES.
-			await cache.set(EXAMPLE_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
 			const cacheFile = safePath.join(tempDir, CACHE_FILE);
 			await fs.chmod(cacheFile, MODE_NO_PERMS);
 			try {
 				// Fresh instance to force re-read from disk.
 				const newCache = new ExternalLinkCache(tempDir, 24);
-				const result = await newCache.get(EXAMPLE_URL);
+				const result = await newCache.get(anonymous(EXAMPLE_URL));
 				expect(result).toBeNull();
 			} finally {
 				// Restore perms so afterEach cleanup succeeds.
@@ -418,7 +441,7 @@ describe('ExternalLinkCache', () => {
 			// the entry for the rest of this run, but the disk write is lost.
 			await fs.chmod(tempDir, MODE_RO_OWNER);
 			try {
-				await expect(cache.set(EXAMPLE_URL, 200)).resolves.toBeUndefined();
+				await expect(cache.set(anonymous(EXAMPLE_URL), 200)).resolves.toBeUndefined();
 			} finally {
 				await fs.chmod(tempDir, MODE_RW_OWNER);
 			}
@@ -433,7 +456,7 @@ describe('ExternalLinkCache', () => {
 		const bug = new TypeError('simulated defect inside readFile');
 		const readFile = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(bug);
 		try {
-			await expect(cache.get(EXAMPLE_URL)).rejects.toBe(bug);
+			await expect(cache.get(anonymous(EXAMPLE_URL))).rejects.toBe(bug);
 		} finally {
 			readFile.mockRestore();
 		}
@@ -443,7 +466,7 @@ describe('ExternalLinkCache', () => {
 		const bug = new TypeError('simulated defect inside writeFile');
 		const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(bug);
 		try {
-			await expect(cache.set(EXAMPLE_URL, 200)).rejects.toBe(bug);
+			await expect(cache.set(anonymous(EXAMPLE_URL), 200)).rejects.toBe(bug);
 		} finally {
 			writeFile.mockRestore();
 		}
@@ -461,9 +484,9 @@ describe('ExternalLinkCache', () => {
 		it('keeps a later result when an earlier write is slow', async () => {
 			const write = holdFirstWrite();
 			try {
-				const slow = cache.set(EXAMPLE_URL, 200);
+				const slow = cache.set(anonymous(EXAMPLE_URL), 200);
 				await write.begun;
-				const later = cache.set(GITHUB_URL, 200);
+				const later = cache.set(anonymous(GITHUB_URL), 200);
 				// Give a writer that does not wait its turn every chance to finish first.
 				for (let turn = 0; turn < 50; turn += 1) await fs.stat(tempDir);
 				write.release();
@@ -504,7 +527,7 @@ describe('ExternalLinkCache', () => {
 		it('reads the file once for lookups that overlap', async () => {
 			const readFile = vi.spyOn(fs, 'readFile');
 			try {
-				await Promise.all(RUN_URLS.map((url) => cache.get(url)));
+				await Promise.all(RUN_URLS.map((url) => cache.get(anonymous(url))));
 				expect(readFile).toHaveBeenCalledTimes(1);
 			} finally {
 				readFile.mockRestore();
@@ -524,7 +547,7 @@ describe('ExternalLinkCache', () => {
 		it('combines results that arrive during a write into the next one', async () => {
 			const write = holdFirstWrite();
 			try {
-				const first = cache.set(EXAMPLE_URL, 200);
+				const first = cache.set(anonymous(EXAMPLE_URL), 200);
 				await write.begun;
 				const later = setAll(cache);
 				write.release();
@@ -541,8 +564,8 @@ describe('ExternalLinkCache', () => {
 			const other = new ExternalLinkCache(tempDir, 24);
 			await Promise.all([cache.getStats(), other.getStats()]);
 
-			await cache.set(EXAMPLE_URL, 200);
-			await other.set(GITHUB_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
+			await other.set(anonymous(GITHUB_URL), 200);
 
 			await expectBothStored(tempDir);
 		});
@@ -552,9 +575,9 @@ describe('ExternalLinkCache', () => {
 			const write = holdFirstWrite();
 			try {
 				// The other one has read the file and not yet replaced it when this one stores.
-				const overwriting = other.set(GITHUB_URL, 200);
+				const overwriting = other.set(anonymous(GITHUB_URL), 200);
 				await write.begun;
-				await cache.set(EXAMPLE_URL, 200);
+				await cache.set(anonymous(EXAMPLE_URL), 200);
 				write.release();
 				await overwriting;
 			} finally {
@@ -562,26 +585,26 @@ describe('ExternalLinkCache', () => {
 			}
 			expect(await countOnDisk(tempDir)).toBe(1);
 
-			await cache.set(BROKEN_URL, 404);
+			await cache.set(anonymous(BROKEN_URL), 404);
 
 			await expectBothStored(tempDir);
 			expect(await countOnDisk(tempDir)).toBe(3);
 		});
 
 		it('does not store again what it cleared', async () => {
-			await cache.set(EXAMPLE_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
 			await cache.clear();
-			await cache.set(GITHUB_URL, 200);
+			await cache.set(anonymous(GITHUB_URL), 200);
 
 			const reader = new ExternalLinkCache(tempDir, 24);
-			expect(await reader.get(EXAMPLE_URL)).toBeNull();
-			expect(await reader.get(GITHUB_URL)).not.toBeNull();
+			expect(await reader.get(anonymous(EXAMPLE_URL))).toBeNull();
+			expect(await reader.get(anonymous(GITHUB_URL))).not.toBeNull();
 		});
 
 		it('clears a result whose write is still in flight', async () => {
 			const write = holdFirstWrite();
 			try {
-				const storing = cache.set(EXAMPLE_URL, 200);
+				const storing = cache.set(anonymous(EXAMPLE_URL), 200);
 				await write.begun;
 				const clearing = cache.clear();
 				write.release();
@@ -590,13 +613,13 @@ describe('ExternalLinkCache', () => {
 				write.restore();
 			}
 
-			expect(await cache.get(EXAMPLE_URL)).toBeNull();
+			expect(await cache.get(anonymous(EXAMPLE_URL))).toBeNull();
 			expect(await countOnDisk(tempDir)).toBe(0);
 		});
 
 		it('clears what another instance stored since this one loaded', async () => {
 			await cache.getStats();
-			await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200);
+			await new ExternalLinkCache(tempDir, 24).set(anonymous(EXAMPLE_URL), 200);
 
 			await cache.clear();
 
@@ -610,8 +633,8 @@ describe('ExternalLinkCache', () => {
 		it('resolves, and a later write stores its result too', async () => {
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
 			try {
-				await cache.set(EXAMPLE_URL, 200);
-				await cache.set(GITHUB_URL, 200);
+				await cache.set(anonymous(EXAMPLE_URL), 200);
+				await cache.set(anonymous(GITHUB_URL), 200);
 			} finally {
 				writeFile.mockRestore();
 			}
@@ -623,26 +646,26 @@ describe('ExternalLinkCache', () => {
 			const bug = new TypeError('simulated defect inside writeFile');
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(bug);
 			try {
-				const failing = cache.set(EXAMPLE_URL, 200);
+				const failing = cache.set(anonymous(EXAMPLE_URL), 200);
 				await expect(failing).rejects.toBe(bug);
-				await cache.set(GITHUB_URL, 200);
+				await cache.set(anonymous(GITHUB_URL), 200);
 			} finally {
 				writeFile.mockRestore();
 			}
 
-			expect(await new ExternalLinkCache(tempDir, 24).get(GITHUB_URL)).not.toBeNull();
+			expect(await new ExternalLinkCache(tempDir, 24).get(anonymous(GITHUB_URL))).not.toBeNull();
 		});
 
 		it('keeps the newer result another instance stored in the meantime', async () => {
 			vi.useFakeTimers({ toFake: ['Date'] });
 			const writeFile = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(refusal());
 			try {
-				await cache.set(EXAMPLE_URL, 404);
+				await cache.set(anonymous(EXAMPLE_URL), 404);
 				vi.setSystemTime(Date.now() + 1000);
-				await new ExternalLinkCache(tempDir, 24).set(EXAMPLE_URL, 200);
-				await cache.set(GITHUB_URL, 200);
+				await new ExternalLinkCache(tempDir, 24).set(anonymous(EXAMPLE_URL), 200);
+				await cache.set(anonymous(GITHUB_URL), 200);
 
-				const stored = await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL);
+				const stored = await new ExternalLinkCache(tempDir, 24).get(anonymous(EXAMPLE_URL));
 				expect(stored?.statusCode).toBe(200);
 			} finally {
 				writeFile.mockRestore();
@@ -651,31 +674,31 @@ describe('ExternalLinkCache', () => {
 		});
 
 		it('leaves the file whole and no temporary file behind', async () => {
-			await cache.set(EXAMPLE_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
 			const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(refusal());
 			try {
-				await cache.set(GITHUB_URL, 200);
+				await cache.set(anonymous(GITHUB_URL), 200);
 				expect(rename).toHaveBeenCalledTimes(1);
 			} finally {
 				rename.mockRestore();
 			}
 
 			expect(await fs.readdir(tempDir)).toEqual([CACHE_FILE]);
-			expect(await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL)).not.toBeNull();
+			expect(await new ExternalLinkCache(tempDir, 24).get(anonymous(EXAMPLE_URL))).not.toBeNull();
 		});
 
 		it('does not replace a file it could not read back', async () => {
-			await cache.set(EXAMPLE_URL, 200);
+			await cache.set(anonymous(EXAMPLE_URL), 200);
 			const refused = Object.assign(new Error('refused'), { code: 'EACCES', syscall: 'open' });
 			const readFile = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(refused);
 			try {
-				await cache.set(GITHUB_URL, 200);
+				await cache.set(anonymous(GITHUB_URL), 200);
 				expect(readFile).toHaveBeenCalledTimes(1);
 			} finally {
 				readFile.mockRestore();
 			}
 
-			expect(await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL)).not.toBeNull();
+			expect(await new ExternalLinkCache(tempDir, 24).get(anonymous(EXAMPLE_URL))).not.toBeNull();
 		});
 	});
 
@@ -686,14 +709,14 @@ describe('ExternalLinkCache', () => {
 		});
 		const writeFile = vi.spyOn(fs, 'writeFile');
 		try {
-			expect(await cache.get(BROKEN_URL)).toBeNull();
+			expect(await cache.get(anonymous(BROKEN_URL))).toBeNull();
 			expect(await cache.getStats()).toEqual({ total: 0, expired: 0 });
 			expect(writeFile).not.toHaveBeenCalled();
 		} finally {
 			writeFile.mockRestore();
 		}
 
-		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
 		expect(await new ExternalLinkCache(tempDir, 24).getStats()).toEqual({ total: 1, expired: 0 });
 	});
 
@@ -708,12 +731,12 @@ describe('ExternalLinkCache', () => {
 		});
 		const uncached = new ExternalLinkCache(tempDir, 0);
 
-		expect(await uncached.get(EXAMPLE_URL)).toBeNull();
-		expect(await uncached.get(GITHUB_URL)).toBeNull();
-		await uncached.set(EXAMPLE_URL, 404);
+		expect(await uncached.get(anonymous(EXAMPLE_URL))).toBeNull();
+		expect(await uncached.get(anonymous(GITHUB_URL))).toBeNull();
+		await uncached.set(anonymous(EXAMPLE_URL), 404);
 
-		expect(await cache.get(GITHUB_URL)).toEqual(fresh);
-		expect((await cache.get(EXAMPLE_URL))?.statusCode).toBe(404);
+		expect(await cache.get(anonymous(GITHUB_URL))).toEqual(fresh);
+		expect((await cache.get(anonymous(EXAMPLE_URL)))?.statusCode).toBe(404);
 		expect(await cache.getStats()).toEqual({ total: 2, expired: 0 });
 	});
 
@@ -722,9 +745,9 @@ describe('ExternalLinkCache', () => {
 		await writeRawCache(tempDir, { [entryKey(EXAMPLE_URL)]: checked });
 
 		expect(await cache.getStats()).toEqual({ total: 1, expired: 1 });
-		expect(await cache.get(EXAMPLE_URL)).toBeNull();
+		expect(await cache.get(anonymous(EXAMPLE_URL))).toBeNull();
 
-		await cache.set(GITHUB_URL, 200);
+		await cache.set(anonymous(GITHUB_URL), 200);
 		expect(await countOnDisk(tempDir)).toBe(1);
 	});
 
@@ -734,23 +757,23 @@ describe('ExternalLinkCache', () => {
 			[entryKey(EXAMPLE_URL)]: { statusCode: 404, timestamp: Date.now() + 1e9 },
 		});
 
-		await cache.set(EXAMPLE_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
 
-		const stored = await new ExternalLinkCache(tempDir, 24).get(EXAMPLE_URL);
+		const stored = await new ExternalLinkCache(tempDir, 24).get(anonymous(EXAMPLE_URL));
 		expect(stored?.statusCode).toBe(200);
 	});
 
 	it('should clear all cache entries', async () => {
 		// Add some entries
-		await cache.set(EXAMPLE_URL, 200);
-		await cache.set(GITHUB_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
+		await cache.set(anonymous(GITHUB_URL), 200);
 
 		// Clear cache
 		await cache.clear();
 
 		// All entries should be gone
-		expect(await cache.get(EXAMPLE_URL)).toBeNull();
-		expect(await cache.get(GITHUB_URL)).toBeNull();
+		expect(await cache.get(anonymous(EXAMPLE_URL))).toBeNull();
+		expect(await cache.get(anonymous(GITHUB_URL))).toBeNull();
 	});
 
 	it('should get cache statistics', async () => {
@@ -760,8 +783,8 @@ describe('ExternalLinkCache', () => {
 		expect(stats.expired).toBe(0);
 
 		// Add fresh entries
-		await cache.set(EXAMPLE_URL, 200);
-		await cache.set(GITHUB_URL, 200);
+		await cache.set(anonymous(EXAMPLE_URL), 200);
+		await cache.set(anonymous(GITHUB_URL), 200);
 
 		stats = await cache.getStats();
 		expect(stats.total).toBe(2);
@@ -771,7 +794,7 @@ describe('ExternalLinkCache', () => {
 		vi.useFakeTimers();
 		try {
 			const shortCache = new ExternalLinkCache(tempDir, 0);
-			await shortCache.set(BROKEN_URL, 404);
+			await shortCache.set(anonymous(BROKEN_URL), 404);
 
 			// Advance time by 1ms to ensure TTL=0 entry expires
 			vi.advanceTimersByTime(1);
@@ -790,8 +813,8 @@ describe('ExternalLinkCache', () => {
 		const newCache = new ExternalLinkCache(newDir, 24);
 
 		// Should create directory and work normally
-		await newCache.set(EXAMPLE_URL, 200);
-		const result = await newCache.get(EXAMPLE_URL);
+		await newCache.set(anonymous(EXAMPLE_URL), 200);
+		const result = await newCache.get(anonymous(EXAMPLE_URL));
 
 		expect(result).not.toBeNull();
 		expect(result?.statusCode).toBe(200);

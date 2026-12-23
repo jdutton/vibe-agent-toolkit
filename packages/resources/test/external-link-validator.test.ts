@@ -219,7 +219,7 @@ describe('ExternalLinkValidator', () => {
 		});
 
 		it('says the status of a stored dead link', async () => {
-			await new ExternalLinkCache(suite.tempDir).set(EXAMPLE_URL, 404);
+			await new ExternalLinkCache(suite.tempDir).set({ url: EXAMPLE_URL, headers: null }, 404);
 
 			const result = await suite.validator.validateLink(EXAMPLE_URL);
 
@@ -230,7 +230,7 @@ describe('ExternalLinkValidator', () => {
 		it.each([0, 401, 408, 429, 500, 503])('does not READ a %i an earlier build already wrote', async (status) => {
 			// Refusing to write one repairs no row already on disk, which would otherwise answer
 			// for the rest of its life.
-			await new ExternalLinkCache(suite.tempDir).set(EXAMPLE_URL, status);
+			await new ExternalLinkCache(suite.tempDir).set({ url: EXAMPLE_URL, headers: null }, status);
 			answerAlways(200);
 
 			const result = await suite.validator.validateLink(EXAMPLE_URL);

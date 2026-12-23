@@ -115,6 +115,13 @@ Link to `https:`, or list the host in `NO_PROXY`. The same goes for a proxy that
 written in the PAC file's own answer is not sent for a plain `http:` link, so a proxy that needs one
 answers 407, which is reported as `proxy failed`.
 
+A PAC file's script is given only the scheme, host and port of an `https:` link, so a rule in it that
+matches on an https path or query never applies. A plain `http:` link is given whole, without its
+`#fragment` or login.
+
+⚠️ With `DEBUG=*`, or a `DEBUG` that names them, the proxy libraries print the proxy setting, password
+included, and the full URL of every plain `http:` link. Do not share that output, and do not set it in CI.
+
 ## Cache
 
 Answers are kept for 24 hours, working and dead alike, in
@@ -134,8 +141,10 @@ These are never kept, so the next run asks again:
 All but the first are still reported by their status. Every other answer is kept, such as a 404, a 410,
 a 501 or any other 403.
 
-An entry holds a status and a time, under a hash of the URL. The URL itself is not stored. Two URLs that
-differ only in the fragment share an entry. `/docs` and `/docs/` do not. Runs at the same time share the
+An entry holds a status and a time, under a hash of the request: the URL and, for a `linkAuth` link, the
+headers its provider sends. Neither is stored itself. Two URLs that differ only in the fragment share an
+entry. `/docs` and `/docs/` do not. Two `linkAuth` links share one only when their headers are the same
+too, so a new token asks again. Runs at the same time share the
 file: if two write it at once, each puts its own results back the next time it stores one. An entry
 dated in the future, as after a clock change, counts as expired.
 

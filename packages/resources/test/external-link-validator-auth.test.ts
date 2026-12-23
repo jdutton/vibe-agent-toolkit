@@ -2,14 +2,20 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 
+import { CODE_REGISTRY } from '@vibe-agent-toolkit/schema';
 import { isSingleFsSegment, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
 import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ExternalLinkCache } from '../src/external-link-cache.js';
-import { ExternalLinkValidator, type ExternalLinkValidatorOptions, isTransientRefusal } from '../src/external-link-validator.js';
+import { ExternalLinkCache, type LinkRequest, requestKey } from '../src/external-link-cache.js';
+import {
+  ExternalLinkValidator,
+  type ExternalLinkValidatorOptions,
+  isTransientRefusal,
+  type LinkValidationResult,
+} from '../src/external-link-validator.js';
 import type { LinkAuthConfig, Provider } from '../src/link-auth/resolve.js';
 
 import { netAnswer } from './helpers/net-answers.js';
@@ -52,6 +58,12 @@ function buildProvider(notFoundMeaning: 'ambiguous' | 'dead' = 'ambiguous'): Pro
   };
 }
 
+/** What {@link buildProvider} asks for {@link HOST}. */
+const PROVIDER_REQUEST: LinkRequest = {
+  url: REWRITTEN,
+  headers: { Authorization: `Bearer ${TEST_TOKEN}`, Accept: 'application/vnd.github+json' },
+};
+
 function configWithProvider(notFoundMeaning: 'ambiguous' | 'dead' = 'ambiguous'): LinkAuthConfig {
   return { providers: [buildProvider(notFoundMeaning)] };
 }
@@ -59,6 +71,14 @@ function configWithProvider(notFoundMeaning: 'ambiguous' | 'dead' = 'ambiguous')
 /** Every request gets this answer. */
 function answerAlways(status: number, headers: Record<string, string> = {}): void {
   mockedFetch.mockResolvedValue(netAnswer(status, headers));
+}
+
+const OTHER_LOGIN = 'Bearer another-login';
+
+/** A server that judges by the login alone, and does not find the page for {@link OTHER_LOGIN}. */
+function answerByLogin(): void {
+  mockedFetch.mockImplementation((_purpose, _url, { headers }) =>
+    Promise.resolve(netAnswer(headers?.['Authorization'] === OTHER_LOGIN ? 404 : 200)));
 }
 
 const ENV_WITH_TOKEN = { TEST_GH_TOKEN: TEST_TOKEN };
@@ -171,7 +191,7 @@ describe('ExternalLinkValidator — what the authenticated branch requests', () 
         {
           method: 'GET',
           userAgent: expect.stringContaining('VAT-LinkChecker'),
-          headers: { Authorization: `Bearer ${TEST_TOKEN}`, Accept: 'application/vnd.github+json' },
+          headers: PROVIDER_REQUEST.headers,
           maxRedirects: 5,
           connectTimeoutMs: 10_000,
           responseTimeoutMs: 15_000,
@@ -207,6 +227,65 @@ describe('ExternalLinkValidator — links a provider rewrites to one URL', () =>
       [urls[1], 'LINK_AUTH_DEAD'],
     ]);
     expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  const MIRROR = 'https://mirror.example.com/file.md';
+  /** The provider of {@link HOST}, and one that rewrites {@link MIRROR} to the same URL and sends `headers`. */
+  const twoProviders = (headers: Record<string, string>): LinkAuthConfig => ({
+    providers: [
+      buildProvider('dead'),
+      {
+        ...buildProvider('dead'),
+        match: { host: 'mirror.example.com' },
+        rewrite: [{ when: '^https://mirror', to: REWRITTEN }],
+        auth: { headers },
+      },
+    ],
+  });
+
+  const inTurn = async (validator: ExternalLinkValidator, urls: readonly string[]): Promise<LinkValidationResult[]> => {
+    const results: LinkValidationResult[] = [];
+    for (const url of urls) results.push(await validator.validateLink(url));
+    return results;
+  };
+  const together = (validator: ExternalLinkValidator, urls: readonly string[]): Promise<LinkValidationResult[]> =>
+    validator.validateLinks([...urls]);
+
+  it.each([
+    ['together', together, [HOST, MIRROR]],
+    ['together, the other first', together, [MIRROR, HOST]],
+    ['in turn', inTurn, [HOST, MIRROR]],
+    ['in turn, the other first', inTurn, [MIRROR, HOST]],
+  ] as const)('each get the answer to their own headers when one differs, asked %s', async (_label, ask, urls) => {
+    answerByLogin();
+    const linkAuthConfig = twoProviders({ Authorization: OTHER_LOGIN, Accept: 'application/vnd.github+json' });
+
+    const results = await ask(authValidator({ linkAuthConfig }), urls);
+
+    expect(Object.fromEntries(results.map(({ url, statusCode }) => [url, statusCode]))).toEqual({ [HOST]: 200, [MIRROR]: 404 });
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('share it when their headers differ only in order and in the case of the names', async () => {
+    answerAlways(200);
+    const linkAuthConfig = twoProviders({ accept: 'application/vnd.github+json', authorization: BEARER_TOKEN_TEMPLATE });
+    const validator = authValidator({ linkAuthConfig });
+
+    await validator.validateLinks([HOST, MIRROR]);
+
+    expect(await validator.validateLink(MIRROR)).toMatchObject({ cached: true });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('are asked for again with a changed token, and not with the same one', async () => {
+    answerAlways(404);
+    await authValidator().validateLink(HOST);
+    answerAlways(200);
+
+    const changed = authValidator({ linkAuthDeps: { env: { TEST_GH_TOKEN: 'a-token-with-access' } } });
+
+    expect(await changed.validateLink(HOST)).toMatchObject({ status: 'ok', cached: false });
+    expect(await authValidator().validateLink(HOST)).toMatchObject({ statusCode: 404, cached: true });
   });
 });
 
@@ -324,6 +403,22 @@ describe('ExternalLinkValidator — a transient refusal is never cached', () => 
     expect(calls).toBe(1);
   });
 
+  // An answer that is kept outlives its cause, so whoever fixed that must be told how to ask again.
+  it.each([
+    [403, 'dead', 'LINK_AUTH_FORBIDDEN'],
+    [404, 'dead', 'LINK_AUTH_DEAD'],
+    [410, 'dead', 'LINK_AUTH_DEAD'],
+    [404, 'ambiguous', 'LINK_AUTH_DEAD_OR_UNAUTHORIZED'],
+  ] as const)('a kept %i with notFoundMeaning=%s has a remedy that names --no-cache', async (status, notFoundMeaning, code) => {
+    answerAlways(status);
+    const validator = authValidator({ linkAuthConfig: configWithProvider(notFoundMeaning) });
+
+    await validator.validateLink(HOST);
+
+    expect(await validator.validateLink(HOST)).toMatchObject({ code, cached: true });
+    expect(CODE_REGISTRY[code].fix).toContain('`--no-cache`');
+  });
+
   it('refetches after a 403 that a forwarding proxy may have given itself', async () => {
     mockedFetch.mockResolvedValue({ ...netAnswer(403), forwarded: true });
     const validator = authValidator();
@@ -335,13 +430,13 @@ describe('ExternalLinkValidator — a transient refusal is never cached', () => 
 
   it('refetches a 401 an earlier build stored', async () => {
     answerAlways(200);
-    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 401);
+    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(PROVIDER_REQUEST, 401);
 
     expect(await authValidator({ osUser: 'tester' }).validateLink(HOST)).toMatchObject({ status: 'ok', cached: false });
   });
 
   it('says the status of a stored dead link', async () => {
-    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 404);
+    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(PROVIDER_REQUEST, 404);
 
     expect(await authValidator({ osUser: 'tester' }).validateLink(HOST)).toMatchObject({ error: 'HTTP 404', cached: true });
   });
@@ -373,19 +468,19 @@ describe('isTransientRefusal', () => {
 });
 
 describe('ExternalLinkValidator — auth cache scoping (#113 §6.3)', () => {
-  it('cache key is the REWRITTEN URL, not the original', async () => {
+  it('files the answer under the rewritten request, and under no hash of a part of it', async () => {
     answerAlways(200);
     const validator = authValidator({ osUser: 'testuser' });
     await validator.validateLink(HOST);
 
-    const cacheFile = safePath.join(tempDir, 'auth-testuser', CACHE_FILE);
-    expect(fsExists(cacheFile)).toBe(true);
+    const written = readFileSync(safePath.join(tempDir, 'auth-testuser', CACHE_FILE), 'utf8');
 
-    const cacheData = JSON.parse(readFileSync(cacheFile, 'utf8')) as Record<string, unknown>;
-    const expectedKey = createHash('sha256').update(REWRITTEN).digest('hex');
-    const originalKey = createHash('sha256').update(HOST).digest('hex');
-    expect(Object.hasOwn(cacheData, expectedKey)).toBe(true);
-    expect(Object.hasOwn(cacheData, originalKey)).toBe(false);
+    expect(Object.keys(JSON.parse(written) as object)).toEqual([requestKey(PROVIDER_REQUEST)]);
+    // A hash of a login alone could be compared with another file's, or guessed at by itself.
+    for (const part of [HOST, REWRITTEN, TEST_TOKEN, `Bearer ${TEST_TOKEN}`]) {
+      expect(written).not.toContain(part);
+      expect(written).not.toContain(createHash('sha256').update(part).digest('hex'));
+    }
   });
 
   it('auth cache lives under cacheDir/auth-${osUser} (not the shared anonymous cache)', async () => {

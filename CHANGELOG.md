@@ -737,10 +737,8 @@ with a regression test.
 
 - **A `linkAuth` credential in any header could reach stdout, and followed a cross-origin
   redirect to another host.** Only `authorization` was redacted, so a malformed `PRIVATE-TOKEN` or
-  `X-API-Key` value was printed verbatim in the thrown `TypeError`. Every rendered header value is
-  now redacted from any thrown error — including the hex/decimal spellings of a token held as bytes and
-  a `toJSON` on a nested `cause`/`AggregateError` member — and a cross-origin redirect carries **no**
-  adopter headers.
+  `X-API-Key` value was printed verbatim in the thrown `TypeError`. A failed request's error now holds
+  no header value at all, and a cross-origin redirect carries **no** adopter headers.
 
 - **`VAT_LINKAUTH_ALLOW_COMMAND` now fails closed**: `0`, `false`, `no`, `off` and any unreadable
   value disable command-sourced tokens (only the literal `0` did before); unset, `1`, `true`,

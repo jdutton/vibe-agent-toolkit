@@ -23,6 +23,7 @@ import {
   createTestTempDir,
   executeCliAndParseYaml,
   getBinPath,
+  NO_PROXY_ENV,
   writeTestFile,
 } from '../system/test-common.js';
 
@@ -108,7 +109,7 @@ describe('vat resources validate honours resources.linkAuth without resources.co
   it('sends the authenticated request to the rewritten host when a token resolves', async () => {
     const { result, parsed } = await executeCliAndParseYaml(binPath, [...VALIDATE_ARGS, tempDir], {
       cwd: tempDir,
-      env: { [TOKEN_ENV]: TOKEN },
+      env: { ...NO_PROXY_ENV, [TOKEN_ENV]: TOKEN },
     });
 
     // The lane's own footprint: a request at the provider's origin carrying the
@@ -123,7 +124,7 @@ describe('vat resources validate honours resources.linkAuth without resources.co
   it('reports the link as LINK_AUTH_UNVERIFIED when no token source resolves', async () => {
     const { parsed } = await executeCliAndParseYaml(binPath, [...VALIDATE_ARGS, tempDir], {
       cwd: tempDir,
-      env: { [TOKEN_ENV]: '' },
+      env: { ...NO_PROXY_ENV, [TOKEN_ENV]: '' },
     });
 
     // The code family that only the authenticated lane emits. Without the
