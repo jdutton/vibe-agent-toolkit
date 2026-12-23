@@ -373,7 +373,6 @@ export const NO_UNSAFE_BACKLOG = [
   'packages/agent-skills/src/skill-test/pipeline.ts', // 1
   'packages/cli/src/bin.ts', // 1
   'packages/cli/src/utils/config-loader.ts', // 1
-  'packages/cli/src/version.ts', // 3
   BUMP_VERSION_FILE, // 15
   'packages/dev-tools/src/determine-publish-tags.ts', // 3
   PRE_PUBLISH_CHECK_FILE, // 3

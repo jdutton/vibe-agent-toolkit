@@ -18,7 +18,7 @@
  * - PATH searches, module resolution, dynamic imports, thread starts, bytes and places, which are no
  *   `node:fs` call and are not compared.
  *
- * No command here reaches the primitives `accessSync`, `openForReadingNoFollowSync`, `opendirNamesSync`, `rmSync`,
+ * No command here reaches the primitives `openForReadingNoFollowSync`, `opendirNamesSync`, `rmSync`,
  * `rmdir`, `unlink`, `unlinkSync`, `symlinkSync`, `spawnSync`, `openChildOutput` and
  * `zipOfLocalFolder`.
  *
