@@ -270,7 +270,8 @@ const provider = await LanceDBRAGProvider.create({
 });
 ```
 
-`OpenAIEmbeddingProvider` needs nothing installed. A missing or unusable key fails its first embed.
+`OpenAIEmbeddingProvider` needs nothing installed. When `apiKey` is `undefined` it reads
+`OPENAI_API_KEY`. A missing or unusable key fails its first embed.
 
 A database is bound to the embedding model that built it. Changing the provider means re-indexing
 into a fresh path (or `vat rag clear` first).

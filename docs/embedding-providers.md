@@ -302,7 +302,8 @@ rather than over-claims. (The ada-002 off-by-one is the entire provenance of the
 8191 that used to be hardcoded into the chunker and applied to every provider.)
 
 **Details:**
-- **API key required** - Get from https://platform.openai.com/api-keys
+- **API key required** - Get from https://platform.openai.com/api-keys. `OPENAI_API_KEY` is read when
+  `apiKey` is `undefined`; an empty one is an error
 - **Cost**: ~$0.0001/1K tokens (text-embedding-3-small)
 - **Network latency** - API call per batch
 - **Rate limits** - 3,000 RPM (tier 1), 5,000 RPM (tier 2+)

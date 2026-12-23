@@ -35,6 +35,8 @@ vi.mock('node:timers/promises', () => {
 });
 
 const KEY = 'sk-a/secret+key';
+/** What a caller without types can pass. */
+const MISSING = undefined as unknown as string;
 const FAILED = 'EMBEDDING_REQUEST_FAILED';
 const servers: LocalServer[] = [];
 
@@ -80,7 +82,7 @@ beforeEach(() => {
   state.responseTimeoutMs = undefined;
   state.refuse = undefined;
   stubNoProxy();
-  for (const name of ['OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID']) vi.stubEnv(name, '');
+  for (const name of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID']) vi.stubEnv(name, '');
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -118,6 +120,18 @@ describe('what is sent', () => {
       url: '/v1/embeddings',
       headers: { authorization: `Bearer ${KEY}`, 'openai-organization': 'org-1', 'openai-project': 'proj_1' },
     });
+  });
+});
+
+describe('the key', () => {
+  it.each([
+    ['of the environment, when none is given', MISSING, ' sk-environment ', 'sk-environment'],
+    ['that is given, whatever the environment has', KEY, 'sk-environment', KEY],
+  ])('is the one %s', async (_what, apiKey, inEnvironment, sent) => {
+    const { asked } = await serve(good);
+    vi.stubEnv('OPENAI_API_KEY', inEnvironment);
+    await provider({ apiKey }).embed('hello');
+    expect(asked[0]?.headers.authorization).toBe(`Bearer ${sent}`);
   });
 });
 
@@ -159,8 +173,14 @@ describe('what is not sent at all', () => {
     expect(state.requests).toEqual([]);
   });
 
-  it('a missing key, which a caller without types can pass', async () => {
-    expect(await failure({ apiKey: undefined as unknown as string })).toMatchObject({ code: FAILED });
+  it('a missing key, when the environment has none either', async () => {
+    expect(await failure({ apiKey: MISSING })).toMatchObject({ code: FAILED });
+    expect(state.requests).toEqual([]);
+  });
+
+  it('an empty key, whatever the environment has', async () => {
+    vi.stubEnv('OPENAI_API_KEY', KEY);
+    expect(await failure({ apiKey: '' })).toMatchObject({ code: FAILED });
     expect(state.requests).toEqual([]);
   });
 });

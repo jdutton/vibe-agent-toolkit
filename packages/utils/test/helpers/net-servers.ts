@@ -118,6 +118,19 @@ export class LocalServers {
     return await this.#listen('http', server, received);
   }
 
+  /** A proxy that asks the target itself, with the headers it was sent. */
+  async forward(): Promise<Listening> {
+    return await this.http((request, response) => {
+      const asked = nodeHttp.request(request.url ?? '', { method: request.method, headers: request.headers, agent: false }, (answer) => {
+        response.writeHead(answer.statusCode ?? 0, answer.headers);
+        answer.pipe(response);
+      });
+      asked.on('error', () => response.destroy());
+      response.once('close', () => asked.destroy());
+      request.pipe(asked);
+    });
+  }
+
   /** A SOCKS5 proxy that asks for no login and connects to whatever IPv4 address it is told. */
   async socks(): Promise<Listening> {
     return await this.raw((client) => {
@@ -145,6 +158,8 @@ export class LocalServers {
 
   async #web(scheme: string, server: nodeHttp.Server | nodeHttps.Server, answer: RequestListener, address = LOOPBACK): Promise<Listening> {
     const received: Received[] = [];
+    // It would otherwise close a connection the client forgot, and hide that it did.
+    server.keepAliveTimeout = 0;
     server.on('request', (request, response) => {
       received.push({ method: request.method, url: request.url, headers: request.headers });
       answer(request, response);

@@ -60,6 +60,8 @@ describe('the built network entry', () => {
     // An address, so nothing looks a name up on the way to the proxy.
     const proxied = 'https://127.0.0.1:1';
     const socks = await servers.silent();
+    const carrier = await servers.socks();
+    const carried = await servers.http((_request, response) => response.end('body'));
     const requests = [
       [endless.origin, CHECK],
       [whole.origin, READ],
@@ -69,12 +71,14 @@ describe('the built network entry', () => {
       [`https://${silent.at}`, { ...CHECK, connectTimeoutMs: 20 }],
       [`http://127.0.0.1:${await servers.refusedPort()}`, CHECK],
       [proxied, { ...CHECK, connectTimeoutMs: 300 }],
+      [carried.origin, READ],
     ];
     const script = `
       import { fetch } from ${JSON.stringify(NET)};
       const ended = [];
       for (const [url, request] of ${JSON.stringify(requests)}) {
         if (url === ${JSON.stringify(proxied)}) process.env.HTTPS_PROXY = ${JSON.stringify(`socks5://${socks.at}`)};
+        if (url === ${JSON.stringify(carried.origin)}) process.env.HTTP_PROXY = ${JSON.stringify(`socks5://${carrier.at}`)};
         ended.push(await fetch('webCheck', url, request).then(({ status }) => status, ({ code }) => code));
       }
       const stop = new AbortController();
@@ -82,7 +86,8 @@ describe('the built network entry', () => {
       setTimeout(() => stop.abort(), 50);
       ended.push(await waiting.catch(({ code }) => code));
       console.log(JSON.stringify(ended));`;
-    expect(JSON.parse(await outputOf(script))).toEqual([200, 200, 'NET_TOO_LARGE', 'NET_TIMEOUT', 'NET_TIMEOUT', 'NET_TIMEOUT', 'NET_FAILED', 'NET_PROXY', 'NET_ABORTED']);
+    expect(JSON.parse(await outputOf(script))).toEqual([200, 200, 'NET_TOO_LARGE', 'NET_TIMEOUT', 'NET_TIMEOUT', 'NET_TIMEOUT', 'NET_FAILED', 'NET_PROXY', 200, 'NET_ABORTED']);
     expect(socks.connections()).toBe(1);
+    expect(carrier.connections()).toBeGreaterThan(0);
   });
 });

@@ -67,7 +67,7 @@ describe('an answer', () => {
       {
         method: 'GET',
         url: '/a%2Fb?q=1',
-        headers: { accept: '*/*', 'accept-encoding': 'identity', connection: 'close', host: server.at, 'user-agent': 'vat-test' },
+        headers: { accept: '*/*', 'accept-encoding': 'identity', connection: 'keep-alive', host: server.at, 'user-agent': 'vat-test' },
       },
     ]);
     await server.allClosed();
@@ -130,6 +130,65 @@ describe('a direct connection', () => {
   });
 });
 
+/** Each way a request can go: the scheme it asks for, and the setting that sends it through a proxy. */
+const ROUTES = {
+  'directly, http': { scheme: 'http', proxy: null },
+  'directly, https': { scheme: 'https', proxy: null },
+  'through a proxy that forwards': { scheme: 'http', proxy: async () => await via(await servers.forward(), 'http') },
+  'through a tunnel': { scheme: 'https', proxy: async () => await via(await servers.tunnel(200), 'http') },
+  'through a SOCKS proxy, http': { scheme: 'http', proxy: async () => await via(await servers.socks(), 'socks5') },
+  'through a SOCKS proxy, https': { scheme: 'https', proxy: async () => await via(await servers.socks(), 'socks5') },
+  'through a SOCKS proxy a PAC file names': {
+    scheme: 'http',
+    proxy: async () => {
+      const proxy = await servers.socks();
+      return { proxy, setting: await pacNaming(servers, [`SOCKS ${proxy.at}`]) };
+    },
+  },
+} as const;
+const via = async (proxy: Listening, scheme: string): Promise<{ proxy: Listening; setting: string }> => await Promise.resolve({ proxy, setting: over(scheme, proxy.at) });
+
+describe.each(Object.entries(ROUTES))('a request that goes %s', (_route, { scheme, proxy: start }) => {
+  /** A server reached this way, and what waits until neither it nor the proxy has a connection open. */
+  const reached = async (answer: (request: unknown, response: ServerResponse) => void): Promise<{ server: Listening; allClosed: () => Promise<unknown> }> => {
+    if (scheme === 'https') trust(servers.tls.cert);
+    const server = await servers[scheme](answer);
+    const started = await start?.();
+    if (started !== undefined) stubProxyEnv({ ALL_PROXY: started.setting });
+    return {
+      server,
+      allClosed: async () => {
+        expect(started?.proxy.connections() ?? 1).toBe(1);
+        await Promise.all([server.allClosed(), started?.proxy.allClosed()]);
+      },
+    };
+  };
+
+  it('does not ask for the connection to be closed, which cuts a long body short at some servers, and closes it once answered', async () => {
+    const { server, allClosed } = await reached(ok);
+    expect(Buffer.from((await check(server.origin, READ)).body ?? []).toString()).toBe('body');
+    expect(server.received.map(({ headers }) => [headers.connection, headers['proxy-connection']?.toString().toLowerCase() ?? 'keep-alive'])).toEqual([['keep-alive', 'keep-alive']]);
+    await allClosed();
+  });
+
+  it('leaves no connection open when it is cancelled', async () => {
+    const stop = new AbortController();
+    const { server, allClosed } = await reached((_request, response) => {
+      response.write('x', () => stop.abort());
+    });
+    await expect(check(server.origin, { ...READ, signal: stop.signal })).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    await allClosed();
+  });
+
+  it('leaves no connection open when it fails', async () => {
+    const { server, allClosed } = await reached((_request, response) => {
+      response.write('x'.repeat(1001));
+    });
+    await expect(check(server.origin, READ)).rejects.toMatchObject({ code: 'NET_TOO_LARGE' });
+    await allClosed();
+  });
+});
+
 describe('a hop to another origin', () => {
   it('drops every caller header and keeps the user agent, and a hop back restores nothing', async () => {
     const home = await servers.http((request, response) => {
@@ -142,7 +201,7 @@ describe('a hop to another origin', () => {
       [TOKEN, 'key', 'vat-test'],
       [undefined, undefined, 'vat-test'],
     ]);
-    expect(away.received[0]?.headers).toEqual({ accept: '*/*', connection: 'close', host: away.at, 'user-agent': 'vat-test' });
+    expect(away.received[0]?.headers).toEqual({ accept: '*/*', connection: 'keep-alive', host: away.at, 'user-agent': 'vat-test' });
   });
 
   it('from https to http drops them too', async () => {
@@ -410,7 +469,7 @@ async function walked(): Promise<() => Promise<unknown>> {
   return async () => await walk.mock.results[0]?.value;
 }
 
-describe('an abort while a PAC file\'s SOCKS proxy is being tried', () => {
+describe('an abort while a SOCKS proxy is being tried', () => {
   it('ends the walk: the proxies after it are never asked', async () => {
     const stop = new AbortController();
     const first = await servers.raw((socket) => socket.once('data', () => stop.abort()));
@@ -423,10 +482,15 @@ describe('an abort while a PAC file\'s SOCKS proxy is being tried', () => {
     expect([first.connections(), next.connections()]).toEqual([1, 0]);
   });
 
-  it('leaves the one connection being opened, which is closed once it is made', async () => {
+  it.each([
+    ['http', 'a PAC file names'],
+    ['https', 'a PAC file names'],
+    ['http', 'the environment names'],
+    ['https', 'the environment names'],
+  ] as const)('leaves the one connection being opened, which is closed once it is made: %s, by a proxy %s', async (scheme, named) => {
     const stop = new AbortController();
     const greeted = Promise.withResolvers<Socket>();
-    const target = await servers.http(ok);
+    const target = await servers[scheme](ok);
     const proxy = await servers.raw((socket) => {
       socket.once('data', () => {
         greeted.resolve(socket);
@@ -434,12 +498,13 @@ describe('an abort while a PAC file\'s SOCKS proxy is being tried', () => {
       });
     });
     const walk = await walked();
-    stubProxyEnv({ ALL_PROXY: await pacNaming(servers, [`SOCKS ${proxy.at}`]) });
+    const byPac = named === 'a PAC file names';
+    stubProxyEnv({ ALL_PROXY: byPac ? await pacNaming(servers, [`SOCKS ${proxy.at}`]) : `socks5://${proxy.at}` });
     await expect(check(target.origin, { ...CHECK, signal: stop.signal })).rejects.toMatchObject({ code: 'NET_ABORTED' });
     const socket = await greeted.promise;
     socket.once('data', () => socket.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])));
     socket.write(Buffer.from([5, 0]));
-    expect(await walk()).toBeInstanceOf(Socket);
+    if (byPac) expect(await walk()).toBeInstanceOf(Socket);
     await proxy.allClosed();
     expect(target.connections()).toBe(0);
   });

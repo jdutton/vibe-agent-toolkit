@@ -53,12 +53,12 @@ const notSent = (why: string): VatError => new VatError(EMBEDDING_REQUEST_FAILED
 /**
  * The service the environment names (`OPENAI_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`), or OpenAI's own.
  *
- * @param apiKey - The key to send; an absent one is refused by the request, not here
+ * @param apiKey - The key to send, or `undefined` for that of `OPENAI_API_KEY`; without one the request is refused, not this
  */
 export function embeddingService(apiKey: string | undefined): EmbeddingService {
   const stated = (value: string | undefined): string | undefined => (value?.trim() === '' ? undefined : value?.trim());
   return {
-    key: apiKey?.trim() ?? '',
+    key: (apiKey ?? readEnv('OPENAI_API_KEY'))?.trim() ?? '',
     base: stated(readEnv('OPENAI_BASE_URL')) ?? 'https://api.openai.com/v1',
     organization: stated(readEnv('OPENAI_ORG_ID')),
     project: stated(readEnv('OPENAI_PROJECT_ID')),

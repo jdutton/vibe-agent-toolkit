@@ -77,7 +77,7 @@ describe('a write', () => {
         headers: {
           accept: '*/*',
           'accept-encoding': 'identity',
-          connection: 'close',
+          connection: 'keep-alive',
           'content-length': '200001',
           host: server.at,
           'user-agent': 'vat-test',
@@ -240,6 +240,6 @@ describe('through a tunnel', () => {
     stubProxyEnv({ HTTPS_PROXY: proxy.origin });
     expect((await write(`${target.origin}/x`)).status).toBe(201);
     expect(contents.map((content) => content.equals(CONTENT))).toEqual([true]);
-    expect(proxy.received).toEqual([{ method: 'CONNECT', url: target.at, headers: { host: target.at, 'proxy-connection': 'close' } }]);
+    expect(proxy.received).toEqual([{ method: 'CONNECT', url: target.at, headers: { host: target.at, 'proxy-connection': 'Keep-Alive' } }]);
   });
 });

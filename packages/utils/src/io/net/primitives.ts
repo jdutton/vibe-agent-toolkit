@@ -231,7 +231,8 @@ class Exchange {
     const { url } = this.#hop;
     const request = this.#request;
     const direct = isWrite(request) && request.route === 'direct';
-    const options = { signal: this.#connections.signal };
+    // Without `keepAlive` the request says `Connection: close`, and some servers then cut a long body short.
+    const options = { signal: this.#connections.signal, keepAlive: true };
     const agent = new library.ProxyAgent(options);
     // Said, not left to the library, which otherwise reads it off a stack trace.
     agent.protocol = url.protocol;
@@ -362,6 +363,8 @@ class Exchange {
       this.#routed = true;
       // The library leaves this one with no error listener, and closing it raises one.
       socket.on('error', this.#fail);
+      // A SOCKS agent hands it over however late, and the pool would keep it.
+      if (this.#connections.signal.aborted) socket.destroy();
       // The bound on opening the tunnel is not one on what then goes through it.
       sent.once('socket', () => socket.setTimeout(0));
     });
