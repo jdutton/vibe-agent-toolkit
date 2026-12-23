@@ -45,6 +45,8 @@ const said = (): string[] => [...new Set(stated.map(({ purpose, path }) => `${pu
 
 describe('a settings file', () => {
   const OWN = ['claudeSettings claude/managed.json', 'claudeSettings claude/settings.json'];
+  /** Looked at on Windows only, to say that it is no longer read. */
+  const LEGACY = process.platform === 'win32' ? ['claudeSettings claude/legacy.json'] : [];
   const PROJECT = ['operatorPath project/.claude/settings.json', 'operatorPath project/.claude/settings.local.json'];
   beforeEach(() => {
     plantFiles(root, { 'given.json': '{}', 'claude/settings.json': '{}', 'project/.claude/settings.json': '{}', 'project/.claude/settings.local.json': '{}' });
@@ -53,7 +55,7 @@ describe('a settings file', () => {
   it.each<[string, () => Promise<unknown>, string[]]>([
     ['each layer read', () => readSettingsLayers({ projectDir: at('project') }), [...OWN, ...PROJECT]],
     ['each layer read, the managed one named', () => readSettingsLayers({ projectDir: at('project'), settingsFile: at('given.json') }), [...OWN.slice(1), 'operatorPath given.json', ...PROJECT]],
-    ['each layer looked at', () => resolveSettingsPaths(at('project')), [...OWN, ...PROJECT]],
+    ['each layer looked at', () => resolveSettingsPaths(at('project')), [...LEGACY, ...OWN, ...PROJECT]],
     ['one to validate', () => validateSettingsFile(at('given.json')), ['operatorPath given.json']],
   ])('%s', async (_what, read, expected) => {
     await read();
