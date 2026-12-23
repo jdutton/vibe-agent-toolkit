@@ -149,6 +149,7 @@ describe('vat corpus scan — integration', () => {
 
     const summary = yaml.parse(readFileSync(summaryPath, 'utf-8')) as Record<string, unknown>;
     expect(summary['plugins'] as unknown[]).toHaveLength(2);
+    expect(summary['vat_version']).toBe((JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version: string }).version);
     expect((summary['totals'] as Record<string, number>)['plugins']).toBe(2);
 
     const cleanAudit = safePath.join(runDir, 'clean-audit.yaml');

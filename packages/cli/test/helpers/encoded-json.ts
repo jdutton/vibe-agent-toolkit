@@ -20,8 +20,8 @@ export const TEXT_ENCODINGS: ReadonlyArray<readonly [name: string, encode: Encod
   ['UTF-16BE with a byte-order mark', marked(utf16be)],
 ];
 
-/** Those Claude does not load, each with the name a refusal gives it. */
-export const ENCODINGS_CLAUDE_REFUSES: ReadonlyArray<readonly [name: string, encode: Encode, named: string]> = [
+/** Those a file that ships as it is is refused in, each with the name a refusal gives it. */
+export const ENCODINGS_REFUSED_AS_SHIPPED: ReadonlyArray<readonly [name: string, encode: Encode, named: string]> = [
   ['UTF-8 with a byte-order mark', marked(utf8), 'UTF-8 with a byte-order mark'],
   ['UTF-16LE with a byte-order mark', marked(utf16le), 'UTF-16'],
   ['UTF-16BE with a byte-order mark', marked(utf16be), 'UTF-16'],

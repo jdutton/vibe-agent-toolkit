@@ -13,7 +13,7 @@ import {
   verifyPluginDirCaseMatch,
 } from '../../../../src/commands/claude/plugin/plugin-validators.js';
 import { refusalCodeOf } from '../../../../src/utils/command-refusal.js';
-import { ENCODINGS_CLAUDE_REFUSES, TEXT_ENCODINGS } from '../../../helpers/encoded-json.js';
+import { ENCODINGS_REFUSED_AS_SHIPPED, TEXT_ENCODINGS } from '../../../helpers/encoded-json.js';
 import { createTempDirTracker } from '../../../system/test-common.js';
 
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-plugin-val-');
@@ -118,7 +118,7 @@ describe('plugin-validators', () => {
   });
 
   // These ship byte for byte, and Claude refuses to load them.
-  describe.each(ENCODINGS_CLAUDE_REFUSES)('a plugin file the build copies as it is, in %s', (_name, encode, named) => {
+  describe.each(ENCODINGS_REFUSED_AS_SHIPPED)('a plugin file the build copies as it is, in %s', (_name, encode, named) => {
     it.each(['hooks/hooks.json', '.mcp.json'])('refuses %s, naming the encoding', async (file) => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });

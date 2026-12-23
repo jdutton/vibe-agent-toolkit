@@ -311,6 +311,9 @@ function claimAgrees(e: CaseEvidence): string[] {
   return [];
 }
 
+/** The calls on a file that has opened, written out: read from the product, the matrix would agree with any set it held. */
+const OPEN_FILE_CALLS: ReadonlySet<string> = new Set(['fstat', 'read', 'close']);
+
 /**
  * I8: a refused run whose refusal was built from a classified fault refuses as the table says for
  * what was injected. A wrapper that carries the fault as a cause and re-codes it is judged the same
@@ -320,7 +323,8 @@ function refusalOwedByTable(e: CaseEvidence): string[] {
   const { injected, outcome } = e;
   const thrown = classifiedFaultIn(outcome.thrown);
   if ((outcome.exitCode ?? 0) === 0 || injected === undefined || thrown === undefined) return [];
-  const faultClass = fsFaultOf({ code: injected.errno, syscall: injected.syscall })?.faultClass;
+  const byErrno = fsFaultOf({ code: injected.errno })?.faultClass;
+  const faultClass = byErrno === 'absent' && OPEN_FILE_CALLS.has(injected.syscall) ? 'device' : byErrno;
   if (faultClass === undefined) throw new Error(`fault matrix: injected errno ${injected.errno} has no fault class`);
   const owed = owedRefusals(injected, faultClass, thrown, e.shapeFromSource === true);
   const refusal = e.refusalOfRecord ?? outcome.refusal;

@@ -158,7 +158,7 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 
 	let parsed: Record<string, unknown> | undefined;
 	try {
-		parsed = parseShippedJson(raw) as Record<string, unknown>;
+		parsed = parseShippedJson(raw, 'claude-loads-a-mark') as Record<string, unknown>;
 	} catch (e) {
 		parseErrors.push({ path: manifestFilePath, message: (e as Error).message });
 	}
@@ -571,7 +571,7 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 			return;
 		}
 		try {
-			parseShippedJson(raw);
+			parseShippedJson(raw, 'claude-refuses-a-mark');
 		} catch (e) {
 			parseErrors.push({ path, message: `${label} is not valid JSON: ${(e as Error).message}` });
 		}

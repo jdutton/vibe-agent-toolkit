@@ -146,6 +146,15 @@ describe('extractClaudeMarketplaceInventory', () => {
 			expect(inv.parseErrors[0]?.path).toContain('marketplace.json');
 		});
 
+		it('names the encoding of a marketplace.json with a byte-order mark', async () => {
+			const root = writeMarketplaceJson(safePath.join(tempDir, 'marked'), '\uFEFF{"name":"m","plugins":[],"owner":{"name":"X"}}');
+
+			const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+
+			expect(inv.parseErrors).toHaveLength(1);
+			expect(inv.parseErrors[0]?.message).toContain('it is written as UTF-8 with a byte-order mark, which VAT does not accept');
+		});
+
 		it('records schema validation error but still extracts data when manifest violates schema', async () => {
 			// Valid JSON but `name` is a number (must be string) — schema fails.
 			// We pass `plugins: []` so post-schema iteration succeeds.

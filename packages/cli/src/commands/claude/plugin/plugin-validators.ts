@@ -106,7 +106,7 @@ export function verifyNoCaseCollidingPluginNames(names: readonly string[]): void
 /** Refuse the file at `path`, which the build copies as it is, unless Claude can load it as JSON. */
 async function parseJsonFileIfPresent(path: string, label: string): Promise<void> {
   const raw = await unlessAbsent(path, () => readShippedText(path));
-  if (raw !== undefined) parseJsonInput(raw, label, parseShippedJson);
+  if (raw !== undefined) parseJsonInput(raw, label, (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
 }
 
 /**

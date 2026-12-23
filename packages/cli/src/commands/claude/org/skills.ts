@@ -858,10 +858,10 @@ async function sendSkillUpload(
  * title and the top-level directory the API keys it by.
  *
  * @param content - The bytes that will be uploaded: read from the file again, it could declare another
- * @throws {CommandRefusalError} `INPUT_UNREADABLE` when Claude could not read those bytes: the upload sends them as they are
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE` when those bytes are not plain UTF-8: the upload sends them as they are
  */
 async function requireDeclaredName(skillMdPath: string, content: Buffer): Promise<string> {
-	const problem = plainUtf8Problem(content.toString('utf8'));
+	const problem = plainUtf8Problem(content.toString('utf8'), 'claude-loads-a-mark');
 	if (problem !== undefined) throw new CommandRefusalError('INPUT_UNREADABLE', `${skillMdPath} cannot be uploaded: ${problem}.`);
 	const declared = await nameDeclaredIn(skillMdPath, safePath.join(skillMdPath, '..', '..'), content.length, () => content);
 	if (declared === undefined) {

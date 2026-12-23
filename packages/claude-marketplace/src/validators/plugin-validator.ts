@@ -143,7 +143,7 @@ function validatePluginNow(
 
 	let pluginData: unknown;
 	try {
-		pluginData = parseShippedJson(content);
+		pluginData = parseShippedJson(content, 'claude-loads-a-mark');
 	} catch (error) {
 		issues.push({
 			severity: 'error',

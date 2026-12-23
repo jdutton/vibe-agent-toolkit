@@ -67,7 +67,7 @@ export async function extractClaudeMarketplaceInventory(
 
 	let raw: unknown;
 	try {
-		raw = parseShippedJson((await readFile(manifestFilePath)).toString('utf-8'));
+		raw = parseShippedJson((await readFile(manifestFilePath)).toString('utf-8'), 'claude-loads-a-mark');
 	} catch (e) {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return new ClaudeMarketplaceInventory({

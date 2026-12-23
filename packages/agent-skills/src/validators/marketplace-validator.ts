@@ -58,7 +58,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 
 	let marketplaceData: unknown;
 	try {
-		marketplaceData = parseShippedJson(content);
+		marketplaceData = parseShippedJson(content, 'claude-loads-a-mark');
 	} catch (error) {
 		issues.push({
 			severity: 'error',

@@ -7,8 +7,8 @@
  * blocks its whole thread, so nothing inside a test worker could end it.
  */
 
-import { execFileSync } from 'node:child_process';
-import { closeSync, constants, openSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { closeSync, constants, lstatSync, openSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { commitAllAndPushMain, executeCliAndParseYaml, fakeHomeEnv, getBinPath, initGitRepoWithRemote, writeFileTree } from './test-common.js';
+import { parseYamlOutput } from './test-helpers/index.js';
 
 const binPath = getBinPath(import.meta.url);
 const scratch = useScratchTmpdir('vat-named-pipe-input-');
@@ -86,6 +87,26 @@ async function runWithPipeAt(root: string, pipe: string, args: string[], written
   }
 }
 
+/** A plugin with one skill that needs Bash, and settings that deny it. */
+function writePluginNeedingBash(): string {
+  const root = safePath.join(scratch(), 'plugin');
+  writeFileTree(root, {
+    '.claude-plugin/plugin.json': '{"name":"p","version":"1.0.0","description":"A plugin with one skill that needs Bash"}',
+    'skills/run/SKILL.md': '---\nname: run\ndescription: Runs a build script when the user asks for a build\nallowed-tools: Bash\n---\n\n# Run\n',
+  });
+  return root;
+}
+const DENY_BASH = '{"permissions":{"deny":["Bash"]}}';
+
+/** Expect the settings check to have met {@link DENY_BASH} in the plugin of {@link writePluginNeedingBash}. */
+function expectBashConflict(document: Record<string, unknown>): void {
+  const { files } = document['data'] as { files: Array<{ settings?: { conflicts: Array<{ detail: string }> } }> };
+  expect(files.flatMap((file) => file.settings?.conflicts ?? []).map(({ detail }) => detail)).toEqual([expect.stringContaining('Tool "Bash"')]);
+}
+
+/** Whether `/dev/fd` is a link, as on Linux, where `/dev/fd/N` leads to a name such as `pipe:[7]` that is no path. */
+const DEV_FD_IS_A_LINK = lstatSync('/dev/fd', { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 /** Expect `run` to have refused its input, reading none of it, with `named` in the message. */
 function expectRefusedUnread({ status, parsed }: { status: number | null; parsed: Record<string, unknown> }, named: string): void {
   expect(status).toBe(2);
@@ -135,17 +156,34 @@ describe.skipIf(process.platform === 'win32')('a named pipe where a command read
   });
 
   it('audit --settings reads one to its end, once, and checks the plugin against it', async () => {
-    const root = safePath.join(scratch(), 'plugin');
-    writeFileTree(root, {
-      '.claude-plugin/plugin.json': '{"name":"p","version":"1.0.0","description":"A plugin with one skill that needs Bash"}',
-      'skills/run/SKILL.md': '---\nname: run\ndescription: Runs a build script when the user asks for a build\nallowed-tools: Bash\n---\n\n# Run\n',
-    });
+    const root = writePluginNeedingBash();
     const pipe = safePath.join(scratch(), 'settings');
 
-    const { parsed } = await runWithPipeAt(root, pipe, ['audit', root, '--compat', '--settings', pipe], '{"permissions":{"deny":["Bash"]}}');
+    const { parsed } = await runWithPipeAt(root, pipe, ['audit', root, '--compat', '--settings', pipe], DENY_BASH);
 
-    const { files } = parsed['data'] as { files: Array<{ settings?: { conflicts: Array<{ detail: string }> } }> };
-    expect(files.flatMap((file) => file.settings?.conflicts ?? []).map(({ detail }) => detail)).toEqual([expect.stringContaining('Tool "Bash"')]);
+    expectBashConflict(parsed);
+  });
+
+  it.skipIf(!DEV_FD_IS_A_LINK)('audit --settings reads what a shell gives it as <(...)', () => {
+    const root = writePluginNeedingBash();
+    const script = '"$0" "$1" audit "$2" --compat --settings <(printf %s "$3")';
+    const { stdout } = spawnSync(resolveExecutable('bash'), ['-c', script, process.execPath, binPath, root, DENY_BASH], { cwd: root, encoding: 'utf-8', env: { ...process.env, ...fakeHomeEnv(scratch()) } });
+    expectBashConflict(parseYamlOutput(stdout) as Record<string, unknown>);
+  });
+
+  it('inventory of a SKILL.md that links to a device says so once', async ({ skip }) => {
+    const root = safePath.join(scratch(), 'linked-skill');
+    writeFileTree(root, { 'README.md': '# Skill\n' });
+    const skillMd = safePath.join(root, 'SKILL.md');
+    createSymlink(symlinkCapability() ?? skip(), '/dev/null', skillMd, 'file');
+    // Listed by git, the link is one more file the crawl reads.
+    execFileSync(resolveExecutable('git'), ['init', '-q', root]);
+    execFileSync(resolveExecutable('git'), ['-C', root, 'add', '-A']);
+
+    const { parsed } = await executeCliAndParseYaml(binPath, ['inventory', skillMd], { cwd: root, env: fakeHomeEnv(scratch()) });
+
+    const { inventory } = parsed['data'] as { inventory: { parseErrors: unknown[] } };
+    expect(inventory.parseErrors).toEqual([{ path: skillMd, message: expect.stringContaining('EFTYPE') as string, unreadable: true }]);
   });
 
   it('corpus scan reads one to its end and scans what it names', async () => {

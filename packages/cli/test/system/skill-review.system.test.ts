@@ -124,10 +124,13 @@ describe('vat skill review (system test)', () => {
     // number it needs from `summary` rather than decoding the word.
     const tempDir = ctx.createTempDir();
     const skillDir = setupProblemSkillDir(tempDir);
+    writeTestFile(safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml'), 'version: 1\nskills:\n  include: ["*/SKILL.md"]\n  defaults:\n    validation:\n      severity:\n        SKILL_DESCRIPTION_FILLER_OPENER: info\n');
 
     const result = await executeCli(ctx.binPath, ['skill', 'review', skillDir, '--yaml']);
 
     expect(result.status).toBe(0);
+    // Found the other way round: the milder one is listed last.
+    expect(result.stdout).toMatch(/- SKILL_DESCRIPTION_WRONG_PERSON\s+- SKILL_DESCRIPTION_FILLER_OPENER/);
     expect(result.stdout).toContain('status: findings');
     expect(result.stdout).not.toContain('status: ok');
     // The distribution rides beside the status, so `findings` is readable as

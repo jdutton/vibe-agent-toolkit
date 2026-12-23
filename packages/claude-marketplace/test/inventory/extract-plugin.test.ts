@@ -252,6 +252,19 @@ describe('extractClaudePluginInventory', () => {
 			expect(inv.parseErrors[0]?.path).toContain('plugin.json');
 		});
 
+		it.each([
+			[safePath.join(CLAUDE_PLUGIN_DIR, PLUGIN_JSON), 'which VAT does not accept'],
+			[safePath.join('hooks', 'hooks.json'), 'which Claude does not load'],
+		])('names the encoding of a %s with a byte-order mark', async (file, reason) => {
+			const root = makePluginWithManifest(safePath.join(tempDir, `marked-${file.endsWith(PLUGIN_JSON) ? 'manifest' : 'hooks'}`), '{"name":"p"}');
+			mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
+			writeFileSync(safePath.join(root, file), '\uFEFF{"name":"p"}');
+
+			const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+
+			expect(inv.parseErrors).toEqual([{ path: safePath.join(root, file), message: expect.stringContaining(`it is written as UTF-8 with a byte-order mark, ${reason}`) }]);
+		});
+
 		it('records schema validation error and falls back to raw fields', async () => {
 			// `name` is required to be a string — make it a number.
 			// Other fields (version, description) are also numbers to exercise the typeof guards.

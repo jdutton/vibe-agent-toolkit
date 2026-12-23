@@ -72,7 +72,7 @@ describe('validatePlugin', () => {
 		assertSingleError(result, 'PLUGIN_INVALID_JSON');
 	});
 
-	it('names the encoding of a plugin.json Claude does not load', async () => {
+	it('names the encoding of a plugin.json with a byte-order mark, not blaming Claude, which loads it', async () => {
 		const pluginPath = createTestPlugin(getTempDir(), { name: 'p', version: '1.0.0' });
 		const { writeFileSync } = await import('node:fs');
 		writeFileSync(safePath.join(pluginPath, CLAUDE_PLUGIN_DIR, 'plugin.json'), '\uFEFF{"name":"p"}');
@@ -80,7 +80,7 @@ describe('validatePlugin', () => {
 		const result = await validatePlugin(pluginPath);
 
 		assertSingleError(result, 'PLUGIN_INVALID_JSON');
-		expect(result.issues[0]?.message).toContain('UTF-8 with a byte-order mark');
+		expect(result.issues[0]?.message).toContain('it is written as UTF-8 with a byte-order mark, which VAT does not accept');
 	});
 
 	it('reports a plugin.json the OS will not read as unreadable, not as invalid JSON', async () => {

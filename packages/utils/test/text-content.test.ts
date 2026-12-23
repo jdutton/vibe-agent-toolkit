@@ -367,10 +367,12 @@ function asPlainReader(text: string, encoding: 'utf-8' | 'utf-16le' | 'utf-16be'
 }
 
 describe('a file judged by the bytes it ships', () => {
+  const CLAUDE_REFUSES = 'claude-refuses-a-mark';
+
   it('parses plain UTF-8, whatever it says', () => {
-    expect(plainUtf8Problem(asPlainReader('{"a":"d\u00e9j\u00e0"}', 'utf-8', false))).toBeUndefined();
-    expect(parseShippedJson('{"a":"d\u00e9j\u00e0"}')).toEqual({ a: 'd\u00e9j\u00e0' });
-    expect(plainUtf8Problem('')).toBeUndefined();
+    expect(plainUtf8Problem(asPlainReader('{"a":"d\u00e9j\u00e0"}', 'utf-8', false), CLAUDE_REFUSES)).toBeUndefined();
+    expect(parseShippedJson('{"a":"d\u00e9j\u00e0"}', CLAUDE_REFUSES)).toEqual({ a: 'd\u00e9j\u00e0' });
+    expect(plainUtf8Problem('', CLAUDE_REFUSES)).toBeUndefined();
   });
 
   it.each([
@@ -381,13 +383,17 @@ describe('a file judged by the bytes it ships', () => {
     ['utf-16be', false, 'UTF-16'],
   ] as const)('refuses %s (marked: %s), naming the encoding and how to save it', (encoding, marked, named) => {
     const raw = asPlainReader('{"a":1}', encoding, marked);
-    expect(() => parseShippedJson(raw)).toThrow(SyntaxError);
-    expect(() => parseShippedJson(raw)).toThrow(`it is written as ${named}`);
-    expect(() => parseShippedJson(raw)).toThrow('Save it as UTF-8 without a byte-order mark');
+    expect(() => parseShippedJson(raw, CLAUDE_REFUSES)).toThrow(SyntaxError);
+    expect(() => parseShippedJson(raw, CLAUDE_REFUSES)).toThrow(`it is written as ${named}, which Claude does not load. Save it as UTF-8 without a byte-order mark`);
+  });
+
+  it('says a mark Claude does load is VAT\'s to refuse, and still that Claude does not load UTF-16', () => {
+    expect(plainUtf8Problem('\uFEFF{}', 'claude-loads-a-mark')).toBe('it is written as UTF-8 with a byte-order mark, which VAT does not accept. Save it as UTF-8 without a byte-order mark');
+    expect(plainUtf8Problem('{\0}\0', 'claude-loads-a-mark')).toContain('UTF-16, which Claude does not load');
   });
 
   it('leaves text that is not JSON to the parser, in its words', () => {
-    expect(() => parseShippedJson('{ not json')).toThrow(/JSON/);
-    expect(() => parseShippedJson('{ not json')).not.toThrow(/byte-order/);
+    expect(() => parseShippedJson('{ not json', CLAUDE_REFUSES)).toThrow(/JSON/);
+    expect(() => parseShippedJson('{ not json', CLAUDE_REFUSES)).not.toThrow(/byte-order/);
   });
 });

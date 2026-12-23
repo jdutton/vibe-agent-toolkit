@@ -58,7 +58,7 @@ import {
 import { exitCodeForExternal, type ExternalOutcome } from '../src/report-schemas.js';
 import { refusalCodeOf } from '../src/utils/command-refusal.js';
 
-import { ENCODINGS_CLAUDE_REFUSES } from './helpers/encoded-json.js';
+import { ENCODINGS_REFUSED_AS_SHIPPED } from './helpers/encoded-json.js';
 import { recordingLogger } from './helpers/upload-logger.js';
 import { skillMdBytes, writeZipFixture } from './helpers/zip-fixtures.js';
 
@@ -228,8 +228,8 @@ describe('collectSkillUploadFiles', () => {
     }
   });
 
-  // The directory's bytes are what is published, and Claude reads them as plain UTF-8.
-  it.each(ENCODINGS_CLAUDE_REFUSES)('refuses a directory whose SKILL.md is in %s, before contacting the API', async (name, encode, named) => {
+  // The directory's bytes are what is published.
+  it.each(ENCODINGS_REFUSED_AS_SHIPPED)('refuses a directory whose SKILL.md is in %s, before contacting the API', async (name, encode, named) => {
     const root = safePath.join(tempDir, name.replaceAll(' ', '-'));
     writeSkillContent(root, 'sample');
     writeFileSync(safePath.join(root, 'SKILL.md'), encode('---\nname: sample\ndescription: Sample.\n---\n\n# Sample\n'));

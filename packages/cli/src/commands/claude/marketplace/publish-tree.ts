@@ -91,7 +91,7 @@ function deriveLabelVersion(
 }
 
 /**
- * Read the configured changelog, copy it byte-for-byte into outputDir, and
+ * Read the configured changelog, write its text to outputDir as plain UTF-8, and
  * return the release-note string for the commit body. Accepts both Keep a
  * Changelog workflows:
  *   (B) pre-stamped `## [version]` section — preferred when a label version
@@ -149,7 +149,7 @@ async function readBuiltMarketplaceJson(outputDir: string, marketplaceName: stri
   });
   let parsed: unknown;
   try {
-    parsed = parseShippedJson(raw);
+    parsed = parseShippedJson(raw, 'claude-loads-a-mark');
   } catch (error) {
     throw new CommandRefusalError(
       'INPUT_UNREADABLE',

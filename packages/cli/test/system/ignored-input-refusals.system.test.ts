@@ -108,6 +108,15 @@ describe('input a verb used to ignore is refused (system test)', () => {
       expect(parseYamlOutput(cloning.stdout)).toMatchObject({ error: { code: 'INPUT_UNREADABLE', message: expect.stringContaining('settings-dir') as string } });
     });
 
+    it.skipIf(CANNOT_DENY_READS)('naming a file the OS refuses is INPUT_UNREADABLE, before any clone', () => {
+      const locked = safePath.join(pluginDir, 'locked-settings.json');
+      writeFileTree(pluginDir, { 'locked-settings.json': '{}' });
+      fs.chmodSync(locked, 0o000);
+      const cloning = run(['audit', pathToFileURL(safePath.join(tempDir, 'no-repo.git')).href, '--compat', '--settings', 'locked-settings.json']);
+      fs.rmSync(locked, { force: true });
+      expect(parseYamlOutput(cloning.stdout)).toMatchObject({ error: { code: 'INPUT_UNREADABLE', message: expect.stringContaining('locked-settings.json') as string } });
+    });
+
     it('naming a file that does not parse is INPUT_UNREADABLE, not a warning beside an unchecked report', () => {
       expectAuditRefusal(['--compat', '--settings', 'malformed-settings.json'], 'INPUT_UNREADABLE', 'malformed-settings.json');
     });

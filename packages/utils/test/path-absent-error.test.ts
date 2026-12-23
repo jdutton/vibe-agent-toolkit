@@ -49,13 +49,15 @@ describe('isPathAbsentError', () => {
     }
   });
 
-  // One decider: a class that said "absent" of a file the predicates call there would tell a reader it does not exist.
-  it.each(['open', 'stat', 'lstat', 'scandir', 'readlink', 'realpath', 'access', 'fstat', 'read', 'close', undefined])('agrees with the class for every listed errno of %s', (syscall) => {
+  // The class and both predicates: one that said "absent" where another did not would tell a reader a file that is there does not exist.
+  it.each(['open', 'stat', 'lstat', 'scandir', 'readlink', 'realpath', 'access', 'fstat', 'read', 'close', undefined])('says absent, as the class does, only of ENOENT and ENOTDIR from a call that is not on an open file: %s', (syscall) => {
     for (const errnos of Object.values(FS_FAULT_ERRNOS_BY_CLASS)) {
       for (const code of errnos) {
         const error = Object.assign(errno(code), { path: '/p', ...(syscall !== undefined && { syscall }) });
-        expect(isPathAbsentError(error), code).toBe(fsFaultOf(error)?.faultClass === 'absent');
-        expect(isNoSuchEntryError(error), code).toBe(code === 'ENOENT' && fsFaultOf(error)?.faultClass === 'absent');
+        const absent = ['ENOENT', 'ENOTDIR'].includes(code) && !['fstat', 'read', 'close'].includes(syscall ?? '');
+        expect(fsFaultOf(error)?.faultClass === 'absent', code).toBe(absent);
+        expect(isPathAbsentError(error), code).toBe(absent);
+        expect(isNoSuchEntryError(error), code).toBe(absent && code === 'ENOENT');
       }
     }
   });
