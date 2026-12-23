@@ -26,8 +26,9 @@ import ts from 'typescript';
 
 import { nodesOf, packageNameOf, sourceOf as parsed } from '../typescript-ast.cjs';
 
-import { labelOf, type PermanentEntry, type TemporaryEntries } from './entries.js';
+import type { PermanentEntry, TemporaryEntries } from './entries.js';
 import { classifyModule } from './io-set.cjs';
+import { labelOf } from './only-in-io-files.cjs';
 
 /** Calls to one node function from one place in the built code. */
 export interface CallSite {

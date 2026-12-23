@@ -10,8 +10,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../../src/common.js';
-import { labelOf, networkNameIn } from '../../src/io-boundary/entries.js';
-import { NETWORK } from '../../src/io-boundary/network-set.cjs';
+import { NETWORK } from '../../src/io-boundary/io-set.cjs';
+import { labelOf, networkNameIn } from '../../src/io-boundary/only-in-io-files.cjs';
 import { readScanSources, scanSources } from '../../src/io-boundary/scan.js';
 import { readWorkspaceGraph } from '../../src/workspace-graph.js';
 import { syntaxRuleLinter } from '../eslint-clean-files.js';

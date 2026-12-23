@@ -53,7 +53,7 @@ import { nonDeletedGitListing } from './comment-density.js';
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
 import { formatTsconfig } from './generate-tsconfig-refs.js';
 import { ERROR_TYPES, type ValidationError } from './structure-finding.js';
-import { nodesOf, packageNameOf } from './typescript-ast.cjs';
+import { loadedSpecifier, nodesOf, packageNameOf } from './typescript-ast.cjs';
 import { readWorkspaceGraph } from './workspace-graph.js';
 
 /**
@@ -301,6 +301,8 @@ export function gitignoredLintFindings(repoRoot: string, plans: readonly Package
   });
 }
 
+const ESLINT_CONFIG = 'eslint.config.js';
+
 function parsedScript(repoRoot: string, fileRel: string): ts.SourceFile {
   return ts.createSourceFile(fileRel, readFileSync(safePath.join(repoRoot, fileRel), 'utf8'), ts.ScriptTarget.Latest);
 }
@@ -311,7 +313,7 @@ function staticImports(repoRoot: string, fileRel: string): string[] {
 }
 
 function configImports(repoRoot: string): string[] {
-  return staticImports(repoRoot, 'eslint.config.js');
+  return staticImports(repoRoot, ESLINT_CONFIG);
 }
 
 /**
@@ -355,20 +357,39 @@ function lintTaskInputs(repoRoot: string, task: string, prefix: string): string[
 
 /** The files `eslint.config.js` names as `new URL('<path>', import.meta.url)`, to read them; a path built from a variable is not seen. */
 function configReads(repoRoot: string): string[] {
-  return nodesOf(parsedScript(repoRoot, 'eslint.config.js')).flatMap((node) => {
+  return nodesOf(parsedScript(repoRoot, ESLINT_CONFIG)).flatMap((node) => {
     const [path, base] = ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL' ? node.arguments ?? [] : [];
     return path !== undefined && base !== undefined && ts.isStringLiteral(path) ? [path.text] : [];
   });
 }
 
+/** The specifier `node` loads: an import, a re-export, `import('x')` or `require('x')`. */
+function loadedBy(node: ts.Node): string | undefined {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 'require') return loadedSpecifier(node);
+  const [argument] = node.arguments;
+  return argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : undefined;
+}
+
+/** Every file `eslint.config.js` loads by a relative path, and what each loads in turn; a path built from a variable is not seen. */
+function configLoads(repoRoot: string): string[] {
+  const reached = new Set([ESLINT_CONFIG]);
+  // A set's iterator visits what is added while it runs.
+  for (const file of reached) {
+    for (const specifier of nodesOf(parsedScript(repoRoot, file)).map((node) => loadedBy(node))) {
+      if (specifier?.startsWith('.') === true) reached.add(safePath.join(file, '..', specifier));
+    }
+  }
+  return [...reached].slice(1);
+}
+
 /**
- * Rule: every file `eslint.config.js` loads by a relative import, or reads by a fixed path, is an
- * input of both lint tasks. The config itself is a `globalDependency`; these are not, and every lint
+ * Rule: every file `eslint.config.js` loads by a relative path, directly or through another, or reads
+ * by a fixed path, is an input of both lint tasks. The config itself is a `globalDependency`; these are not, and every lint
  * reads them. The root manifest is left out: the config reads its dependency names, which `bun.lock` holds.
  */
 export function configFileFindings(repoRoot: string): ValidationError[] {
   const isGlobalDependency = globalDependencyMatcher(repoRoot);
-  const relative = [...configImports(repoRoot).filter((name) => name.startsWith('./')), ...configReads(repoRoot)]
+  const relative = [...configLoads(repoRoot), ...configReads(repoRoot)]
     .map((name) => name.replace(/^\.\//, ''))
     .filter((rel) => rel !== 'package.json' && !isGlobalDependency(rel));
   return LINT_TASKS.flatMap(([task, prefix]) => {

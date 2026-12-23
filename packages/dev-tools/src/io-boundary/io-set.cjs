@@ -1,5 +1,6 @@
 /**
- * The closed I/O set: which Node built-ins, npm packages, globals and `process` members do I/O.
+ * The closed I/O set: which Node built-ins, npm packages, globals and `process` members do I/O, and
+ * {@link IO_FILES}, the only shipping files that may use them.
  *
  * Hand-written, one column per name. `ioSetFindings` (`io-set-findings.ts`) holds it closed: a published package's
  * dependency, or a module that scanned code loads, that is in no column fails until someone
@@ -19,7 +20,12 @@ const { isBuiltin } = require('node:module');
 
 const { packageNameOf } = require('../typescript-ast.cjs');
 
-const { NETWORK } = require('./network-set.cjs');
+/** What reaches the network directly. A use of one is told to go through `fetch` of `utils/net`. */
+const NETWORK = {
+  builtins: ['http', 'https', 'http2', 'net', 'tls', 'dgram', 'dns', 'dns/promises'],
+  packages: ['proxy-agent', 'undici'],
+  globals: ['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource'],
+};
 
 /**
  * TypeScript's I/O members: `sys`, what builds a host or a program on it, and the config-file readers.
@@ -80,13 +86,70 @@ const IO_SET = {
 /** The `load` use that reaching `utils`' test support is: raw I/O that no run may make. */
 const TEST_SUPPORT_LOAD = "utils' test support";
 
+const WHOLE_FS = 'builtin node:fs#*';
+const PRIMITIVE = 'defines this I/O: the io module counts and bounds every call made here';
+
+/**
+ * The only shipping files that may use the I/O set, each by its path, with every use it makes and why.
+ * A use is `<kind> <member>` as `scan-file.cjs` spells it. The rule `io/only-in-io-files` and the
+ * boundary test hold it both ways: a use no row names is refused, and so is a name its file does not
+ * use. A file belongs here only when it defines the I/O, or runs where the io module cannot be used.
+ */
+const IO_FILES = [
+  { file: 'packages/utils/src/io/env.ts', reason: 'the one reader and writer of the environment', uses: ['process env'] },
+  { file: 'packages/utils/src/io/archive/primitives.ts', reason: PRIMITIVE, uses: ['package adm-zip', 'package tar'] },
+  { file: 'packages/utils/src/io/expand/primitives.ts', reason: PRIMITIVE, uses: ['package glob'] },
+  {
+    file: 'packages/utils/src/io/fs/primitives.ts',
+    reason: PRIMITIVE,
+    uses: [WHOLE_FS, 'builtin node:os#homedir', 'builtin node:os#tmpdir', 'builtin node:os#userInfo', 'process chdir', 'process cwd'],
+  },
+  { file: 'packages/utils/src/io/git/primitives.ts', reason: PRIMITIVE, uses: ['package @vibe-validate/git', 'process cwd'] },
+  {
+    file: 'packages/utils/src/io/net/primitives.ts',
+    reason: PRIMITIVE,
+    uses: ['builtin node:http#*', 'builtin node:https#*', 'builtin node:tls#*', 'package proxy-agent'],
+  },
+  {
+    file: 'packages/utils/src/io/place/primitives.ts',
+    reason: PRIMITIVE,
+    uses: [WHOLE_FS, 'builtin node:os#homedir', 'builtin node:os#tmpdir'],
+  },
+  {
+    file: 'packages/utils/src/io/process/primitives.ts',
+    reason: PRIMITIVE,
+    uses: [
+      'builtin node:child_process#*', WHOLE_FS, 'builtin node:worker_threads#Worker', 'package which',
+      'process kill', 'process stdin', 'value process',
+    ],
+  },
+  { file: 'packages/utils/src/io/resolve/primitives.ts', reason: PRIMITIVE, uses: ['builtin node:module#createRequire', 'load import()'] },
+  { file: 'packages/utils/src/io/sqlite/primitives.ts', reason: PRIMITIVE, uses: ['builtin node:sqlite#*'] },
+  {
+    file: 'packages/rag-lancedb/src/lancedb-primitives.ts',
+    reason: 'the native addon opens its own files; no other file may load it',
+    uses: ['package @lancedb/lancedb'],
+  },
+  {
+    file: 'packages/rag/src/onnx-primitives.ts',
+    reason: 'the library loads its own WebAssembly file; no other file may load it',
+    uses: ['package onnxruntime-web'],
+  },
+  {
+    file: 'packages/utils/eslint/index.cjs',
+    reason: 'published, and loaded by eslint.config.js before anything is built, so it lists and loads its rules before the io module can',
+    uses: [WHOLE_FS, 'load require()'],
+  },
+];
+
 /** `specifier` (never a relative one) against the real I/O set. */
 function classifyModule(specifier) {
   // The prefix decides before the runtime does: Bun's `isBuiltin` does not know `node:sqlite`.
   const table = specifier.startsWith('node:') || isBuiltin(specifier) ? 'builtins' : 'packages';
   const name = table === 'builtins' ? specifier.replace(/^node:/, '') : packageNameOf(specifier);
   const columns = IO_SET[table];
-  if (columns.io.includes(name)) return { table, name, rule: 'io' };
+  // `undici` has no row, because nothing here depends on it; loading it is a use all the same.
+  if (columns.io.includes(name) || NETWORK[table].includes(name)) return { table, name, rule: 'io' };
   if (columns.pure.includes(name)) return { table, name, rule: 'pure' };
   return { table, name, rule: Object.hasOwn(columns.perMember, name) ? columns.perMember[name] : undefined };
 }
@@ -96,4 +159,4 @@ function memberDoesIo(rule, member) {
   return 'io' in rule ? rule.io.includes(member) : !rule.pure.includes(member);
 }
 
-module.exports = { classifyModule, IO_SET, memberDoesIo, TEST_SUPPORT_LOAD, TYPESCRIPT_IO };
+module.exports = { classifyModule, IO_FILES, IO_SET, memberDoesIo, NETWORK, TEST_SUPPORT_LOAD, TYPESCRIPT_IO };

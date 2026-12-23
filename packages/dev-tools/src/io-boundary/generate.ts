@@ -22,7 +22,8 @@ import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import { isEntrypoint, log, PROJECT_ROOT } from '../common.js';
 import { readWorkspaceGraph } from '../workspace-graph.js';
 
-import { countByPackage, EMPTY_SCAN, keyOf, labelOf, networkNameIn, type PermanentEntry, type TemporaryEntries, temporaryRefusal } from './entries.js';
+import { countByPackage, EMPTY_SCAN, keyOf, type PermanentEntry, type TemporaryEntries, temporaryRefusal } from './entries.js';
+import { labelOf, networkNameIn } from './only-in-io-files.cjs';
 import { IO_BOUNDARY_PERMANENT } from './permanent.js';
 import { purposeCallers, renderPurposeCallers } from './purposes.js';
 import type { Use } from './scan-file.cjs';

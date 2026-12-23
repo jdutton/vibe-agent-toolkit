@@ -29,7 +29,28 @@ export declare const TYPESCRIPT_IO: readonly [
   'findConfigFile', 'readConfigFile', 'readJsonConfigFile', 'getParsedCommandLineOfConfigFile',
 ];
 
+/** Every name that reaches the network directly. */
+export declare const NETWORK: {
+  /** Node built-ins, spelled without `node:`. */
+  readonly builtins: readonly string[];
+  /** npm packages. One nothing here depends on has no row in {@link IO_SET}, and its use is refused all the same. */
+  readonly packages: readonly string[];
+  readonly globals: readonly string[];
+};
+
 export declare const IO_SET: IoSet;
+
+/** A shipping file that may use the I/O set. */
+export interface IoFile {
+  /** Repo-relative, forward slashes. */
+  readonly file: string;
+  /** Every use it makes, as `<kind> <member>`. */
+  readonly uses: readonly string[];
+  /** Why it does this itself. */
+  readonly reason: string;
+}
+
+export declare const IO_FILES: readonly IoFile[];
 
 /** The `load` use that reaching `utils`' test support is: raw I/O that no run may make. */
 export declare const TEST_SUPPORT_LOAD: string;

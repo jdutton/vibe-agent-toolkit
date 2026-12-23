@@ -15,7 +15,7 @@
 import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 
 import { TEST_SUPPORT_LOAD } from './io-set.cjs';
-import { NETWORK } from './network-set.cjs';
+import { labelOf } from './only-in-io-files.cjs';
 import type { Use, UseKind } from './scan-file.cjs';
 
 /** Each file's temporary entries, as {@link labelOf} spells them. */
@@ -50,20 +50,6 @@ const PERMANENT_MARK = '(permanent exception)';
 
 /** Said of an empty scan, which would otherwise pass as a tree with no I/O. */
 export const EMPTY_SCAN = 'io-boundary: the scan found no use, so nothing was checked; pass the scan of the real sources';
-
-/** A use or an entry within its file: `<kind> <member>`. */
-export function labelOf({ kind, member }: Pick<Use, 'kind' | 'member'>): string {
-  return `${kind} ${member}`;
-}
-
-const NETWORK_NAMES = Object.values(NETWORK).flat();
-const NAMED = /^(?:builtin|package|global) (?:node:)?([^#]+)/;
-
-/** The name of `NETWORK` that `label` uses: `https` for `builtin node:https#get`. */
-export function networkNameIn(label: string): string | undefined {
-  const used = NAMED.exec(label)?.[1];
-  return NETWORK_NAMES.find((name) => name === used);
-}
 
 const FILE_LINE = /^\S+$/;
 const ENTRY_LINE = /^ {2}(\S+ \S.*)$/;

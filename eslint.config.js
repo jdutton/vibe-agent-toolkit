@@ -11,7 +11,8 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import unicorn from 'eslint-plugin-unicorn';
 
 import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefusal, workspacePackages } from './eslint-config-support.js';
-import { NETWORK } from './packages/dev-tools/src/io-boundary/network-set.cjs';
+import { IO_FILES, NETWORK } from './packages/dev-tools/src/io-boundary/io-set.cjs';
+import { rule as onlyInIoFiles } from './packages/dev-tools/src/io-boundary/only-in-io-files.cjs';
 import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
 
@@ -209,6 +210,8 @@ const BUMP_VERSION_FILE = 'packages/dev-tools/src/bump-version.ts';
 const PRE_PUBLISH_CHECK_FILE = 'packages/dev-tools/src/pre-publish-check.ts';
 /** Every package's TypeScript product source — the scope of the `src`-only blocks below. */
 const PRODUCT_SOURCE_TS = 'packages/*/src/**/*.ts';
+/** The same, whatever the script's extension. */
+const PACKAGE_SOURCE_SCRIPTS = 'packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}';
 
 /** `local/no-raw-signal-listener` over product source; `allow` names the one helper that listens. */
 const NO_RAW_SIGNAL_LISTENER = ['error', { allow: ['packages/utils/src/terminating-signals.ts'] }];
@@ -809,7 +812,7 @@ const restrictedImports = (lifted) => ['error', {
 const noRestrictedImportsConfig = restrictedImports(null);
 
 // The network ban: in a published package's `src`, a request VAT makes in this process is made with
-// `fetch` from `@vibe-agent-toolkit/utils/net`, and the names of `NETWORK` (`network-set.cjs`, which the
+// `fetch` from `@vibe-agent-toolkit/utils/net`, and the names of `NETWORK` (`io-set.cjs`, which the
 // boundary scan reads too) are refused everywhere but in the primitives file that wraps them. What a
 // child process such as git or npm requests is not covered: it is counted as a process start. Types are
 // let through, as the scan lets them.
@@ -833,12 +836,12 @@ const NETWORK_RULES = {
   'no-restricted-globals': ['error', ...NETWORK.globals.map((name) => ({ name, message: NETWORK_MESSAGE }))],
   'no-restricted-properties': ['error', ...['globalThis', 'global'].flatMap((object) => NETWORK.globals.map((property) => ({ object, property, message: NETWORK_MESSAGE })))],
 };
-/** What the network ban does not cover under a `src/`: the primitives, `utils`' test support and the private packages. */
-const NETWORK_BAN_IGNORES = [
-  NETWORK_PRIMITIVES_FILE,
+/** What ships to no user under a `src/`: `utils`' test support, whose load is a use itself, and the private packages. */
+const NOT_SHIPPED = [
   'packages/utils/src/testing/**', 'packages/utils/src/testing.ts', 'packages/utils/src/test-helpers.ts',
   ...privatePackageSources(),
 ];
+const NETWORK_BAN_IGNORES = [NETWORK_PRIMITIVES_FILE, ...NOT_SHIPPED];
 
 // No dispatch on error PROSE, and no bare `Error` subclass: the `src`-only
 // restrictions, named so the archive module's block below can keep them while
@@ -1101,10 +1104,26 @@ export default [
       'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX],
     },
   },
+  // Direct I/O, in every file VAT ships and whatever its extension, is for the files `IO_FILES` lists
+  // (`io-set.cjs`), each with its reason. There is no backlog: move the code onto the io module. The
+  // rule is the boundary scan run on one file, so the two cannot disagree on what a use is.
+  //
+  // A disable comment that names it, or names no rule, is refused. ESLint cannot refuse the comment that
+  // sets it to `off`, or one that disables the refusal first; `io-boundary.integration.test.ts` reads
+  // the source, so it sees the use whatever a comment says, and the extensionless bins as well.
+  {
+    files: [PACKAGE_SOURCE_SCRIPTS, 'packages/utils/eslint/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    ignores: NOT_SHIPPED,
+    plugins: { io: { rules: { 'only-in-io-files': onlyInIoFiles } }, 'eslint-comments': eslintComments },
+    rules: {
+      'io/only-in-io-files': ['error', { files: IO_FILES }],
+      'eslint-comments/no-restricted-disable': ['error', 'io/only-in-io-files'],
+    },
+  },
   // The network ban (see NETWORK_MESSAGE): its static half, then its dynamic half beside what the block
   // above restricts. The blocks below that restate `no-restricted-syntax` for one published file carry it too.
   {
-    files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    files: [PACKAGE_SOURCE_SCRIPTS],
     ignores: NETWORK_BAN_IGNORES,
     plugins: { '@typescript-eslint': tseslint },
     rules: NETWORK_RULES,
@@ -1160,7 +1179,7 @@ export default [
   // modules are where a purpose is threaded and a computed path is loaded; the private packages
   // are not covered by those checks. No backlog, no allowlist.
   {
-    files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    files: [PACKAGE_SOURCE_SCRIPTS],
     ignores: ['packages/utils/src/io/**', ...privatePackageSources()],
     plugins: { local: localRules },
     rules: { 'local/io-shape': 'error' },

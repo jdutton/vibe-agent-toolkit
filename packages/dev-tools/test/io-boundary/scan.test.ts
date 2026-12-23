@@ -7,10 +7,8 @@ import { createRequire } from 'node:module';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { ioSetFindings } from '../../src/io-boundary/io-set-findings.js';
-import { IO_SET, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
+import { NETWORK, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
 import type * as LexicalScope from '../../src/io-boundary/lexical-scope.cjs';
-import { NETWORK } from '../../src/io-boundary/network-set.cjs';
 import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
 
 // The class the scanner itself holds: an import would load the test runner's own copy of the module.
@@ -319,10 +317,8 @@ describe('scanSources: the network', () => {
     expect(usesIn(`function f(${name}) { ${name}(); }`)).toEqual([]);
   });
 
-  it.each(NETWORK.packages)('refuses the package %s, as a use or as a package nobody classified', (name) => {
-    const { uses, specifiers } = scanSources(new Map([[FILE, `import { taken } from '${name}';`]]));
-    const unclassified = ioSetFindings({ ioSet: IO_SET, packages: [], specifiers }).filter((finding) => finding.includes(`loads '${name}'`));
-    expect([...uses.map(({ member }) => member), ...unclassified]).toEqual([expect.stringContaining(name)]);
+  it.each(NETWORK.packages)('refuses the package %s, whether or not anything here depends on it', (name) => {
+    expect(usesIn(`import { taken } from '${name}';`)).toEqual([`package ${name}`]);
   });
 
   it('is let through in the network primitives alone, not beside them', () => {
