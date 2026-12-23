@@ -14,6 +14,7 @@ import {
   densityPercent,
   measureSource,
   renderCeilingsModule,
+  SOURCE_FILE,
   type CommentDensity,
 } from '../src/comment-density.js';
 
@@ -40,6 +41,12 @@ describe('classifyLine', () => {
     ['*', 'comment'],
   ] as const)('%j → %s', (line, expected) => {
     expect(classifyLine(line)).toBe(expected);
+  });
+});
+
+describe('SOURCE_FILE', () => {
+  it.each(['a.ts', 'io/a.cts', 'a.mts', 'a.cjs'])('measures packages/cli/src/%s', (file) => {
+    expect(SOURCE_FILE.test(`packages/cli/src/${file}`)).toBe(true);
   });
 });
 

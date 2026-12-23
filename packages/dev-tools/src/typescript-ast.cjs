@@ -108,17 +108,6 @@ function loadedSpecifier(node) {
   return undefined;
 }
 
-/**
- * Every specifier `body` loads at runtime, in source order: value imports, value re-exports and
- * literal dynamic imports. A type-only import or re-export is erased and loads nothing.
- * `file`'s extension picks the script kind, as for {@link sourceOf}.
- */
-function valueSpecifiers(body, file = 'module.ts') {
-  return nodesOf(sourceOf(body, file))
-    .map((node) => loadedSpecifier(node))
-    .filter((specifier) => specifier !== undefined);
-}
-
 /** The package a bare specifier names: `glob/x` is `glob`, `@a/b/x` is `@a/b`. */
 function packageNameOf(specifier) {
   const first = specifier.indexOf('/');
@@ -127,5 +116,5 @@ function packageNameOf(specifier) {
 }
 
 module.exports = {
-  importIsTypeOnly, isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, packageNameOf, parse, sourceOf, valueSpecifiers,
+  importIsTypeOnly, isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, packageNameOf, parse, sourceOf,
 };

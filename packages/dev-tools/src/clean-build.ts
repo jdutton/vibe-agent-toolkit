@@ -1,114 +1,41 @@
 /**
  * Builds a package with tsc while keeping its `dist/` continuously readable.
  *
- * A package's `dist/` is read by other processes *while* it is being written.
- * Turbo runs `build` tasks concurrently; every package's build script itself
- * imports `@vibe-agent-toolkit/utils` out of `dist/` just to start up; and the
- * generated CLI binary that some build steps invoke loads a dozen packages'
- * `dist/`. Deleting `dist/` and re-emitting it therefore opens a window seconds
- * wide in which a reader sees no module at all (`ERR_MODULE_NOT_FOUND`) or a
- * barrel whose re-export target has not been written back yet ("does not
- * provide an export named X").
+ * Other processes read a package's `dist/` while it is written: turbo builds concurrently, and every
+ * build script imports `@vibe-agent-toolkit/utils` out of `dist/` to start. Deleting `dist/` first gives
+ * them `ERR_MODULE_NOT_FOUND`; letting `tsc` overwrite in place gives them a zero-byte file, since it
+ * truncates and then writes ("does not provide an export named X").
  *
- * So this script never deletes `dist/`, and it never lets the compiler write
- * into `dist/` either. Overwriting in place is not enough: `tsc` writes an
- * output file with a plain truncate-then-write, so between the truncate and the
- * write the file is **zero bytes on disk**, and a reader that imports it in that
- * instant gets the very "does not provide an export named X" this script exists
- * to prevent.
+ * So the compiler emits into a staging directory, and each file is `rename(2)`d into place: a reader
+ * opens the old complete file or the new one. It can still see a mixture of the two while promotion
+ * runs, so the barrels (`index.*`) go last, deepest first. Never swap the `dist/` directory itself: a
+ * reader keeps a detached inode, and Windows refuses (`EPERM`/`EBUSY`) while any file in it is open.
  *
- * Instead the compiler emits into a staging directory beside `dist/`, and each
- * emitted file is then `rename(2)`d into place. A rename within one filesystem
- * is atomic: a concurrent reader opens either the previous complete file or the
- * new complete file, never a half-written one. What a reader can still observe
- * is a *mixture* of old and new complete files while promotion runs — so
- * promotion orders the compiler's own barrels (`index.*`) last, deepest paths
- * first, which is the order that keeps a barrel from pointing at a re-export
- * target that has not landed yet.
+ * The staging directory is:
+ *   - **inside the package**: a rename is atomic only within one filesystem;
+ *   - at the **same depth as `dist/`**: `sources` in the maps are relative to the map file, which
+ *     {@link pruneStaleEmit} reads, and TypeScript derives the `tsBuildInfoFile` turbo caches from it;
+ *   - **dot-prefixed**: a wildcard `include` skips it, so staged `.d.ts` files never become sources.
  *
- * This is a per-FILE rename, never a swap of the `dist/` directory itself. A
- * directory swap looks equivalent and is not: a reader that already resolved a
- * path into the old directory keeps reading a detached inode and silently
- * diverges from the build, and on Windows renaming or removing a directory whose
- * files another process holds open fails outright with `EPERM`/`EBUSY`.
+ * What it cannot keep is `outDir` identity. With `outDir` at `dist`, TypeScript redirects an import of
+ * the package's own `dist/index.d.ts` back to `src`; with staging it does not, and a tree never built
+ * fails with TS2307. So no file may import its own package by name (the `no-self-package-import` check
+ * in `vibe-agent-toolkit.config.yaml`). A tree that has built before hides the failure behind its stale
+ * `dist/`, and a nested worktree behind the parent checkout's: only a pristine clone or CI shows it.
  *
- * Three properties of the staging directory are load-bearing, not incidental:
+ * Dead output is pruned because TypeScript never removes the emit of a deleted source, and turbo would
+ * cache the orphan under `dist/**` and restore it for good. The test is the declaration map: when the
+ * source it records is gone, its `y.{js,js.map,d.ts,d.ts.map}` group is dead. Output without a map is no
+ * compiler emit (copied YAML, generated schemas, the CLI's bin shim) and is left alone.
  *
- *   - It sits **beside `dist/`, inside the package** — same filesystem, because
- *     `rename(2)` is only atomic within one, and a temp-dir staging area may
- *     well be on another.
- *   - It sits at the **same depth as `dist/`**, so nothing about a file's
- *     contents depends on which of the two it was written to. `sources` inside
- *     `*.js.map`/`*.d.ts.map` are relative to the map file (`../src/x.ts` either
- *     way) — and `pruneStaleEmit` below reads exactly that field. Same depth also
- *     leaves the default `tsBuildInfoFile` where it already was: TypeScript
- *     derives it as `resolve(outDir, relative(rootDir, <config path minus
- *     extension>))`, which for every package here resolves to
- *     `<package>/tsconfig.tsbuildinfo` whether `outDir` is `dist` or the staging
- *     directory. That is the path turbo caches.
- *   - Its name **starts with a dot**, so TypeScript's wildcard `include`
- *     resolution — which skips dot-prefixed directories — cannot sweep the staged
- *     `.d.ts` files back into the program as sources.
+ * `*.tsbuildinfo` is kept, so an unchanged rebuild emits nothing. It is dropped only when `dist/` is
+ * missing: tsc trusts it and would not emit the files that are not on disk.
  *
- * A fourth property is load-bearing and this design **cannot** preserve it:
- * `outDir` IDENTITY. While `outDir` is `dist`, TypeScript recognises
- * `dist/index.d.ts` as the running project's own declaration output and redirects
- * any import of it back to `src` — so a file that imports its OWN package by name
- * resolves with no `dist/` on disk at all. Overriding `--outDir` to the staging
- * directory moves the project's output path, the redirect is gone, tsc looks for
- * a literal `dist/index.d.ts`, and a tree that has never been built has none:
+ * Invoked through `tsc-clean-build.ts`. `--compiler=<name>` selects a PATH-resolved drop-in tsc
+ * replacement (e.g. `tspc`); it defaults to `tsc`.
  *
- *   error TS2307: Cannot find module '@scope/foo' …            (plus knock-on TS2339s)
- *
- * Depth, filesystem and dot-prefix are all preserved above; this one is not, and
- * it cannot be — the whole point is that emit lands somewhere other than `dist`.
- * So the constraint lands on the SOURCES instead: no file may import the package
- * it lives in by that package's own name. The `no-self-package-import` check in
- * `vibe-agent-toolkit.config.yaml` (`vat resources check`, over every package's
- * compiled `src` tree) is what holds that line.
- *
- * That failure is also invisible to any tree that has built before — a stale
- * `dist/` satisfies the literal lookup, so the build passes by typechecking
- * against the PREVIOUS build's declarations. In a worktree nested inside the main
- * checkout it is worse: resolution walks up past the worktree and satisfies the
- * lookup from the PARENT checkout's `dist/`. Neither tree can reproduce it. Only
- * a pristine clone, or CI, can.
- *
- * Because the compiler is incremental, a rebuild with no source change emits
- * nothing, staging stays empty, and not one file in `dist/` is touched. A
- * rebuild with one changed module emits only what that change invalidated. The
- * staging directory does not make a build less incremental; it only decides where
- * the emit lands first.
- *
- * Pruning is what the delete was really for. TypeScript's incremental build
- * (and even `tsc --build --clean`) cannot remove the emitted output of a source
- * file that has been deleted from the project, because the compiler only tracks
- * files still in its graph. Left alone, that orphan is captured verbatim into
- * turbo's `dist/**` cache, and no later `rm -rf dist` can dislodge it: the input
- * hash is unchanged, so turbo simply restores the poisoned entry.
- *
- * The orphan test is the declaration map rather than a guess about layout.
- * Every package compiles with `declarationMap`, so `dist/x/y.d.ts.map` records
- * the source it came from; if that source is gone, the whole
- * `y.{js,js.map,d.ts,d.ts.map}` group is dead. Output with no declaration map
- * is by construction not a compiler emit — the YAML assets `copy-yaml-assets.ts`
- * copies, the JSON schemas `generate:schemas` writes, the CLI's `dist/bin/vat`
- * shim from `prepare-bin.ts` — and is left alone. Those steps run *after* this
- * one and write into the same `dist/`, so anything that discarded their output
- * would break the build outright.
- *
- * `*.tsbuildinfo` is kept for the same reason: deleting it forces tsc to rewrite
- * every output file even when nothing changed, which is exactly the traffic that
- * makes the window above easy to hit. It is dropped only when `dist/` is missing,
- * because an incremental build trusts a leftover buildinfo and would then skip
- * re-emitting files that are not on disk.
- *
- * Invoked through `tsc-clean-build.ts`, the thin CLI beside this module. `--compiler=<name>`
- * selects a PATH-resolved drop-in tsc replacement (e.g. `tspc`); it defaults to `tsc`.
- *
- * 🔑 **Dependency-free on purpose.** `@vibe-agent-toolkit/utils` is built by this
- * script too, and on a clean clone its `dist/` does not exist until it has been —
- * so this module imports nothing from the workspace.
+ * **Dependency-free on purpose:** this builds `@vibe-agent-toolkit/utils` too, whose `dist/` a clean
+ * clone does not have yet, so this module imports nothing from the workspace.
  */
 
 /* eslint-disable local/no-raw-node-path, local/no-fs-mkdirSync -- Bootstrap: this is the build script of `@vibe-agent-toolkit/utils` itself, so it cannot import `safePath`/`mkdirSyncReal` from a `dist/` it has not produced yet; `fwd()` below does the forward-slash normalisation those wrappers exist for */

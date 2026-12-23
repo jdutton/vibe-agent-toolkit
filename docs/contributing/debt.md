@@ -115,22 +115,6 @@ companies. Line numbers drift: search for the symbol.
 - **Removed by:** moving test support onto the io module, if its counts are ever wanted.
   **Effort:** M.
 
-### The ESLint plugin lists its rule directory
-- **Where:** `packages/utils/eslint/index.cjs` reads its `rules/` directory with `readdirSync`
-  when ESLint loads it; the plugin runs inside ESLint and is outside the io-boundary scan.
-- **Survives:** the plugin.
-- **Removed by:** a generated rule index. **Effort:** S.
-
-### LanceDB's native addon does its own I/O (permanent exception)
-- **Where:** `@lancedb/lancedb`, reached only through `rag-lancedb/src/lancedb-primitives.ts`, whose
-  calls are counted (`io.library.calls`) and timed. What the addon reads and writes is not.
-- **Survives:** the addon. **Removed by:** nothing planned. **Effort:** L.
-
-### onnxruntime-web reads its own files (permanent exception)
-- **Where:** `onnxruntime-web`, reached only through `rag/src/onnx-primitives.ts`, whose calls are
-  counted (`io.library.calls`) and timed. The library's read of its own WebAssembly file is not.
-- **Survives:** the library. **Removed by:** nothing planned. **Effort:** L.
-
 ## Network
 
 ### External checks have no limit on simultaneous requests to one host

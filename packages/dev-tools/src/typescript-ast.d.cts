@@ -9,5 +9,4 @@ export declare function isTypeScript(specifier: string, file: string): boolean;
 export declare function nodesOf(source: ts.SourceFile): ts.Node[];
 export declare function importIsTypeOnly(clause: ts.ImportClause | undefined): boolean;
 export declare function loadedSpecifier(node: ts.Node): string | undefined;
-export declare function valueSpecifiers(body: string, file?: string): string[];
 export declare function packageNameOf(specifier: string): string;
