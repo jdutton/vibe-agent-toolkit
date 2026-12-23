@@ -17,8 +17,18 @@
  * A module judged by member (`node:os`, `node:module`, `node:process`, `typescript`) is followed
  * through its import, its `require`, a `const` and a destructuring to the members used; handed on
  * whole, it is `#*`. A `require` made by `createRequire` is followed the same way; its own
- * `.resolve()` is covered by the file's `node:module#createRequire`. Types are erased and are never
- * uses. A local that shares a global's name is not the global.
+ * `.resolve()` is covered by the file's `node:module#createRequire`. A local that shares a global's
+ * name is not the global.
+ *
+ * Types are erased and are never uses, with one exception: the type of the whole TypeScript module.
+ * VAT's code holds the vendored copy (`resources/src/vendor/typescript.cjs`) as `VendoredTypeScript`,
+ * which omits TypeScript's I/O members, so the compiler refuses `sys` off it in any shape of code.
+ * `typeof ts` is how a cast gives them back, so naming it is `typescript#*`, and `typeof ts.sys` is
+ * `typescript#sys`, everywhere but in the module that defines the narrowed type. TypeScript is the
+ * `typescript` package, any file inside it, or the vendored copy and its declaration file. The type is
+ * read off the file's own import declarations, so these are `typescript#*` themselves: a re-export of
+ * the vendored module, of any name imported from it, or of the package's own type; and any
+ * `import x = require()` of TypeScript. Importing it for its node types (`ts.Node`) is no use.
  *
  * What the scan does NOT see, by construction:
  * - code held in a string: `eval`, `new Function`, `node:vm`;
@@ -28,9 +38,15 @@
  *   function is reported where it is named, and `process` as a `value`;
  * - I/O inside a package listed as pure in `io-set.ts`, or through a method of an object an
  *   approved module returned;
- * - a relative import of any other file outside the scope ({@link inScope}). The vendored TypeScript
- *   (`resources/src/vendor/typescript.cjs`) is one: `sys` read off it, or off what its loader
- *   `loadVendoredTypeScript()` returns, is no use here, while the `typescript` package's `sys` is;
+ * - the vendored TypeScript widened without naming its type: a cast to `any`, to a record, or to a
+ *   type written by hand that declares `sys`, and a member read by reflection. ESLint refuses an
+ *   explicit `any` in `src`; nothing refuses the others;
+ * - what is read off the vendored TypeScript in the file that imports it. Only its loader,
+ *   `resources/src/vendored-typescript.ts`, may (`parser-import-boundary.test.ts`), and that file may
+ *   also name the whole type and export it;
+ * - the whole module inside another of TypeScript's own types, such as
+ *   `Parameters<ts.server.PluginModuleFactory>[0]['typescript']`;
+ * - a relative import of any other file outside the scope ({@link inScope});
  * - I/O through a global that `io-set.ts` does not list.
  */
 
@@ -42,7 +58,7 @@ import ts from 'typescript';
 
 import { PROJECT_ROOT } from '../common.js';
 import { shippingCodeSources } from '../package-sources.js';
-import { loadedSpecifier, sourceOf } from '../typescript-ast.js';
+import { isTypeScript, isVendoredTypeScript, loadedSpecifier, sourceOf } from '../typescript-ast.js';
 import type { WorkspacePackage } from '../workspace-graph.js';
 
 import { classifyModule, IO_SET, memberDoesIo, type MemberRule, TEST_SUPPORT_LOAD } from './io-set.js';
@@ -51,12 +67,12 @@ import { type Declaration, isAmbient, type Scope, scopeInside } from './lexical-
 // Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
 const {
   isAwaitExpression, isBinaryExpression, isBindingElement, isCallExpression, isComputedPropertyName,
-  isDeleteExpression, isElementAccessExpression, isExportDeclaration, isExpressionWithTypeArguments,
+  isDeleteExpression, isElementAccessExpression, isExportAssignment, isExportDeclaration, isExpressionWithTypeArguments,
   isExternalModuleReference, isHeritageClause, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
-  isImportSpecifier, isInterfaceDeclaration, isMetaProperty, isNamedExports, isNamedImports, isNonNullExpression,
+  isImportSpecifier, isImportTypeNode, isInterfaceDeclaration, isLiteralTypeNode, isMetaProperty, isNamedExports, isNamedImports, isNonNullExpression,
   isObjectBindingPattern, isParameter, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
   isPropertyAccessExpression, isQualifiedName, isShorthandPropertyAssignment, isStringLiteralLike,
-  isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isVariableDeclaration,
+  isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isTypeQueryNode, isVariableDeclaration,
 } = ts;
 
 /** How a use reaches I/O; see the module header. */
@@ -87,8 +103,11 @@ export type ScopePackage = Pick<WorkspacePackage, 'dir' | 'isPrivate' | 'manifes
 const APPROVED = /^packages\/utils\/src\/io\/(?:[^/]+\/primitives|env)\.ts$/;
 
 /** `utils`' shipped test support: out of scope, because loading it from a scanned file is a use. */
-const TEST_SUPPORT = /^packages\/utils\/src\/(?:testing\/|testing\.[jt]s$|test-helpers\.[jt]s$)/;
+const TEST_SUPPORT = /^packages\/utils\/(?:src|dist)\/(?:testing\/|testing\.[jt]s$|test-helpers\.[jt]s$)/;
 const TEST_SUPPORT_ENTRY = '@vibe-agent-toolkit/utils/testing';
+
+/** The module that defines `VendoredTypeScript`, so the one that names the type it narrows. */
+const NARROWS_TYPESCRIPT = 'packages/resources/src/vendored-typescript.ts';
 
 const SOURCE_FILE = /^packages\/([^/]+)\/src\/.*\.[cm]?[jt]s$/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
@@ -246,6 +265,32 @@ function wholeOf(origin: Origin): Found | undefined {
     case 'commonJsModule':
       return undefined;
   }
+}
+
+/** The module an `import('x')` type names. */
+function literalOf({ argument }: ts.ImportTypeNode): string | undefined {
+  return isLiteralTypeNode(argument) && isStringLiteralLike(argument.literal) ? argument.literal.text : undefined;
+}
+
+/** The names of `a.b.c`, outermost first. */
+function namesOf(name: ts.EntityName | undefined): string[] {
+  if (name === undefined) return [];
+  return isIdentifier(name) ? [name.text] : [...namesOf(name.left), name.right.text];
+}
+
+/** What an import binds a name to: `members` of the module `specifier` names, the whole of it when there is none. */
+interface Imported {
+  readonly specifier: string;
+  readonly members: readonly string[];
+}
+
+/** What `name` is imported as, when an import binds it. */
+function importOf(name: string, scope: Scope): Imported | undefined {
+  const declaration = scope.lookup(name);
+  const specifier = declaration?.importedBy?.moduleSpecifier;
+  if (declaration === undefined || specifier === undefined || !isStringLiteralLike(specifier)) return undefined;
+  const { node: binding } = declaration;
+  return { specifier: specifier.text, members: isImportSpecifier(binding) ? [(binding.propertyName ?? binding.name).text] : [] };
 }
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -441,10 +486,40 @@ class FileScan {
   }
 
   private visit(node: ts.Node, outer: Scope, consumer: Consumer): void {
-    if (isErased(node)) return;
+    if (isErased(node)) {
+      this.erased(node, outer);
+      return;
+    }
     if (this.moduleSyntax(node, outer) || this.expression(node, outer, consumer) || this.operator(node, outer)) return;
     if (isVariableDeclaration(node) || isParameter(node) || isBindingElement(node)) this.declaration(node, outer);
     else this.children(node, scopeInside(node, outer));
+  }
+
+  /** Report each type under `node` that is the whole TypeScript module's, or one of its I/O members'. */
+  private erased(node: ts.Node, scope: Scope): void {
+    if (this.file === NARROWS_TYPESCRIPT) return;
+    if (isTypeQueryNode(node)) this.typeQuery(node, scope);
+    else if (isImportTypeNode(node) && node.isTypeOf) this.moduleType(literalOf(node), namesOf(node.qualifier), node);
+    ts.forEachChild(node, (child) => this.erased(child, scope));
+  }
+
+  private typeQuery(node: ts.TypeQueryNode, scope: Scope): void {
+    const [root = '', ...members] = namesOf(node.exprName);
+    const imported = importOf(root, scope);
+    this.moduleType(imported?.specifier, [...(imported?.members ?? []), ...members], node);
+  }
+
+  /** Report a type that leaves the file, or enters it by `import x =`: anything of the vendored copy, or the package's own type or I/O member. */
+  private typeRoute({ specifier, members }: Imported, node: ts.Node): void {
+    if (this.file !== NARROWS_TYPESCRIPT) this.moduleType(specifier, isVendoredTypeScript(specifier, this.file) ? [] : members, node);
+  }
+
+  /** The type of `members` of the module `specifier` names, when that module is TypeScript. */
+  private moduleType(specifier: string | undefined, members: readonly string[], node: ts.Node): void {
+    if (specifier === undefined || !isTypeScript(specifier, this.file)) return;
+    const name = members.find((member) => member !== 'default');
+    const origin = moduleOrigin('typescript');
+    if (origin !== undefined) this.report(name === undefined ? wholeOf(origin) : memberOf(origin, name).found, node);
   }
 
   /** An import, an export or an `import x =`. @returns Whether `node` was one */
@@ -454,8 +529,16 @@ class FileScan {
       if (specifier !== undefined) this.take(specifier, importedNames(node.importClause), node);
     } else if (isExportDeclaration(node)) this.exported(node, scope);
     else if (isImportEqualsDeclaration(node)) this.importEquals(node, scope);
-    else return false;
+    else {
+      if (isExportAssignment(node) && isIdentifier(node.expression)) this.localExported(node.expression.text, scope, node);
+      return false;
+    }
     return true;
+  }
+
+  private localExported(name: string, scope: Scope, node: ts.Node): void {
+    const imported = importOf(name, scope);
+    if (imported !== undefined) this.typeRoute(imported, node);
   }
 
   private exported(node: ts.ExportDeclaration, scope: Scope): void {
@@ -463,7 +546,20 @@ class FileScan {
     if (node.moduleSpecifier === undefined && !node.isTypeOnly) {
       for (const { isTypeOnly, propertyName, name } of elements ?? []) if (!isTypeOnly) this.visit(propertyName ?? name, scope, 'whole');
     }
+    this.typesExported(node, elements, scope);
     this.reexported(node, elements);
+  }
+
+  /** TypeScript's type leaving the file by an export declaration, marked `type` or not. */
+  private typesExported(node: ts.ExportDeclaration, elements: readonly ts.ExportSpecifier[] | undefined, scope: Scope): void {
+    const { moduleSpecifier } = node;
+    const names = elements?.map(({ propertyName, name }) => (propertyName ?? name).text);
+    if (moduleSpecifier === undefined) {
+      for (const name of names ?? []) this.localExported(name, scope, node);
+    } else if (isStringLiteralLike(moduleSpecifier)) {
+      const { text: specifier } = moduleSpecifier;
+      for (const members of names?.map((name) => [name]) ?? [[]]) this.typeRoute({ specifier, members }, node);
+    }
   }
 
   private reexported(node: ts.ExportDeclaration, elements: ts.NodeArray<ts.ExportSpecifier> | undefined): void {
@@ -477,8 +573,11 @@ class FileScan {
   }
 
   private importEquals(node: ts.ImportEqualsDeclaration, scope: Scope): void {
-    if (node.isTypeOnly) return;
     const reference = node.moduleReference;
+    if (isExternalModuleReference(reference) && isStringLiteralLike(reference.expression)) {
+      this.typeRoute({ specifier: reference.expression.text, members: [] }, node);
+    }
+    if (node.isTypeOnly) return;
     if (!isExternalModuleReference(reference)) {
       let root: ts.EntityName = reference;
       while (isQualifiedName(root)) root = root.left;
@@ -537,7 +636,7 @@ class FileScan {
   private call(node: ts.CallExpression, scope: Scope, consumer: Consumer): void {
     const load = this.loadOf(node, scope);
     this.visit(node.expression, scope, load === undefined ? 'whole' : 'followed');
-    for (const argument of node.arguments) this.visit(argument, scope, 'whole');
+    for (const argument of [...(node.typeArguments ?? []), ...node.arguments]) this.visit(argument, scope, 'whole');
     if (load !== undefined && load.specifier === undefined) this.report(['load', load.by], node);
     if (load?.specifier === undefined) {
       this.release(this.originOf(node, scope), consumer, node);
@@ -564,7 +663,9 @@ class FileScan {
     if (node.initializer !== undefined) this.initialized(node.name, node.initializer, node, scope);
     if (isParameter(node)) for (const modifier of node.modifiers ?? []) this.visit(modifier, scope, 'whole');
     this.children(node.name, scope);
-    if (isBindingElement(node) && node.propertyName !== undefined && isComputedPropertyName(node.propertyName)) this.visit(node.propertyName, scope, 'whole');
+    if (!isBindingElement(node)) {
+      if (node.type !== undefined) this.erased(node.type, scope);
+    } else if (node.propertyName !== undefined && isComputedPropertyName(node.propertyName)) this.visit(node.propertyName, scope, 'whole');
   }
 
   private initialized(name: ts.BindingName, initializer: ts.Expression, node: ts.Node, scope: Scope): void {

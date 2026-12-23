@@ -24,10 +24,18 @@ function specifierOf({ moduleSpecifier }: ts.ImportDeclaration | ts.ExportDeclar
   return moduleSpecifier !== undefined && ts.isStringLiteral(moduleSpecifier) ? moduleSpecifier.text : undefined;
 }
 
+/** Whether `node` is its operand's value, or a member of it. */
+function leadsOn(node: ts.Expression): node is ts.Expression & { readonly expression: ts.Expression } {
+  return (
+    ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)
+  );
+}
+
 /** The identifier a chain of members starts from, or undefined. */
 function rootName(node: ts.Expression | undefined): string | undefined {
   if (node === undefined) return undefined;
-  if (ts.isPropertyAccessExpression(node) || ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) return rootName(node.expression);
+  if (leadsOn(node)) return rootName(node.expression);
   return ts.isIdentifier(node) ? node.text : undefined;
 }
 

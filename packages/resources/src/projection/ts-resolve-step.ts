@@ -50,8 +50,7 @@ import type { TsconfigClosureRow } from '../schemas/projection-tsconfig.js';
 import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import { ResolveDocumentSchema, type ResolveDocument, type ResolveOutcome, type RootlessRows } from '../schemas/stored-reduce.js';
 import { tsFacadeOver, type TsFacade } from '../ts-facade.js';
-import type ts from '../vendor/typescript.cjs';
-import { loadVendoredTypeScript, vendoredTypeScriptLacks, vendoredTypeScriptVersion } from '../vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptLacks, vendoredTypeScriptVersion } from '../vendored-typescript.js';
 
 import type { DeclaredAnswer, DeclaredPair, DeclaredReads, DeclaredReadsFor } from './declared-reads.js';
 import { DERIVED_TABLES } from './derived-table-registry.js';
@@ -140,7 +139,7 @@ interface TsResolveInput {
   /** The handle over a declared set: the step builds one per root, and one more to read a refusal's absence. */
   readonly declaredReads: DeclaredReadsFor;
   /** The TypeScript to resolve with; the vendored loader's module when absent. A test passes a wrapped module here. */
-  readonly typescript?: typeof ts;
+  readonly typescript?: VendoredTypeScript;
   /** The run's reduce tier: the reader and the write scan. Absent: the store is off, and every demanded config is walked. */
   readonly reduce?: ReduceStage;
 }
@@ -237,7 +236,7 @@ async function resolveRoots(input: TsResolveInput, tsconfig: Extract<TsconfigAns
 export function writeScanFactory(): WriteScanFactory {
   let loaded: Promise<TsFacade> | undefined;
   return async (root, foldsCase) => {
-    loaded ??= loadVendoredTypeScript().then((typescript) => tsFacadeOver(typescript));
+    loaded ??= (async () => tsFacadeOver(await loadVendoredTypeScript()))();
     const facade = await loaded;
     const edge = rootEdgeOf(facade.internals, root.path, foldsCase);
     const pathOptions: ReadonlySet<string> = new Set(pathOptionNames(facade));

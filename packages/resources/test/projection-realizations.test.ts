@@ -242,10 +242,8 @@ describe('collectRealization', () => {
  *
  * A change whose whole effect is "one syscall no longer happens" cannot be
  * guarded by asserting the columns: a correct `lstat` produces the same answers,
- * so an accidental revert stays green. Nor can it be guarded here by spying —
- * `realizations.ts` imports `lstatSync` as an ESM named binding, which
- * `vi.spyOn` cannot replace, and the module-mocking needed to reach it would
- * pin the mechanism rather than the property.
+ * so an accidental revert stays green. A spy on `lstatSync` would pin the
+ * mechanism rather than the property.
  *
  * So each case below hands `observedShape` a fixture the filesystem CONTRADICTS,
  * and asserts that git's answer survives. A row claiming `exists: true` for a
@@ -287,6 +285,14 @@ describe('collectRealization observed shape', () => {
     // stat, not an absent file.
     expect(row.mtime).toBeNull();
     expect(() => ResourceRealizationRowSchema.parse(row)).not.toThrow();
+  });
+
+  it('takes mtime from the look an enumerator made, without looking', async () => {
+    const mtime = new Date('2001-02-03T04:05:06.000Z');
+
+    const row = await realize(UNWRITTEN, { observedShape: { shape: 'directory', mtime } });
+
+    expect(row).toMatchObject({ exists: true, isDirectory: true, isSymlink: false, symlinkResolves: null, mtime });
   });
 
   it('still reads the bytes: the shape replaces the stat, never the content key', async () => {

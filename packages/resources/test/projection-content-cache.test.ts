@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import nodeFs, { mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { MAX_DECODABLE_BYTES, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readContentWithKey } from '../src/content-key.js';
 import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache, readKeyedContent } from '../src/projection/content-cache.js';
@@ -160,6 +161,36 @@ describe('RunContentCache', () => {
     expect(held.bytes === null ? null : Buffer.from(held.bytes)).toEqual(readFileSync(bom));
     expect((await cache.readWithBytes(docPath(), 'markdown')).bytes, 'a plain UTF-8 read holds no bytes').toBeNull();
     expect(cache.stats).toMatchObject({ misses: 2, hits: 1 });
+  });
+});
+
+describe('RunContentCache.openRefusal', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens the file for reading once per run, closes it, and reads nothing', async () => {
+    const opened = vi.spyOn(nodeFs.promises, 'open');
+    const cache = new RunContentCache(NO_GIT_MEMBERS);
+
+    const moved = await ioMovedBy(async () => {
+      expect(await cache.openRefusal(docPath())).toBeNull();
+      expect(await cache.openRefusal(docPath())).toBeNull();
+    });
+
+    expect(moved).toMatchObject({ 'io.fs.open': 1, 'io.fs.reads': 0 });
+    expect(opened.mock.calls.map(([path, flags]) => [path, flags])).toEqual([[docPath(), 'r']]);
+    const handle = await (opened.mock.results[0]?.value as ReturnType<typeof nodeFs.promises.open>);
+    expect(handle.fd, 'a closed handle has no descriptor').toBe(-1);
+  });
+
+  it('answers what the open threw, for a file whose permissions allow it: a lock refuses only an open', async () => {
+    // Windows refuses to open a file another process holds without sharing; a permission check allows it.
+    const locked = Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    vi.spyOn(nodeFs.promises, 'open').mockRejectedValue(locked);
+
+    expect(await new RunContentCache(NO_GIT_MEMBERS).openRefusal(docPath())).toEqual({ refused: locked });
+    await expect(nodeFs.promises.access(docPath(), nodeFs.constants.R_OK)).resolves.toBeUndefined();
   });
 });
 

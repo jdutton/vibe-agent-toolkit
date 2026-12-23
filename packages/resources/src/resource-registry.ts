@@ -2200,7 +2200,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * @returns The compiled schema, or its load failure
    */
   private collectionSchema(specifier: string, validation: CollectionValidation): LoadedSchema {
-    const baseDir = this.baseDir ?? process.cwd();
+    const baseDir = locationRoot(this.baseDir);
     let resolved: string;
     try {
       resolved = resolveAssetReference(specifier, baseDir);

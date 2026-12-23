@@ -54,8 +54,9 @@ sources, and neither is a clean fifth sink:
   directory (guarded by `isDirectory` and by the entry not being a symlink). Untracked-but-not-ignored
   territory contributes the collapsed entry alone and takes no descent. So a repository with no
   submodule and no collapsed ignored directory reaches `crawl` **not at all** on this arm. It makes
-  one filesystem call of its own outside every sink: `› symlinkShape()` `lstat`s each collapsed
-  entry, because that listing carries no mode bits and a symlink's own path must not become a member.
+  one filesystem call of its own outside every sink: `› collapsedShape()` `lstat`s each collapsed
+  entry, because that listing carries no mode bits and a symlink's own path must not become a member;
+  the same look gives a plain entry's row its shape and mtime.
   `vat resources query` and `check` add one more git read, also un-modelled: a statement naming
   `git_content` or a `tsconfig_*` relation takes the run's memoized tree snapshot
   (`projection/git-content.ts › gitContentListing`), and a run served its extent from the store adds

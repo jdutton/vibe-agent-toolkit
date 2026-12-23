@@ -27,6 +27,7 @@
 
 import type { TsImportRow } from '../schemas/projection-ts.js';
 import type ts from '../vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../vendored-typescript.js';
 
 import { positionOf } from './line-index.js';
 
@@ -95,7 +96,7 @@ export interface CollectedImports {
  * @param child - The child node
  * @returns The child's scope
  */
-export function childScope(typescript: typeof ts, parent: ts.Node, parentScope: ImportScope, child: ts.Node): ImportScope {
+export function childScope(typescript: VendoredTypeScript, parent: ts.Node, parentScope: ImportScope, child: ts.Node): ImportScope {
   const kinds = typescript.SyntaxKind;
   if (parent.kind === kinds.SourceFile) return 'module';
   // The parse sets no parent links, so the body of a `declare module 'm'` carries the scope down.
@@ -113,7 +114,7 @@ export function childScope(typescript: typeof ts, parent: ts.Node, parentScope: 
  *   index signature, a JSDoc signature or `@callback`, and a body-less (ambient or overload) declaration are
  *   types, and a reference in one runs at the scope it is written in
  */
-function opensRuntimeBody(typescript: typeof ts, node: ts.Node): boolean {
+function opensRuntimeBody(typescript: VendoredTypeScript, node: ts.Node): boolean {
   return (
     (typescript.isFunctionDeclaration(node) || typescript.isFunctionExpression(node) || typescript.isArrowFunction(node) ||
       typescript.isMethodDeclaration(node) || typescript.isGetAccessorDeclaration(node) || typescript.isSetAccessorDeclaration(node) ||
@@ -126,14 +127,14 @@ function opensRuntimeBody(typescript: typeof ts, node: ts.Node): boolean {
  * @param node - A node
  * @returns Whether it is a statement or a body that holds statements
  */
-function isNestingStatement(typescript: typeof ts, node: ts.Node): boolean {
+function isNestingStatement(typescript: VendoredTypeScript, node: ts.Node): boolean {
   const kinds = typescript.SyntaxKind;
   if (node.kind >= kinds.FirstStatement && node.kind <= kinds.LastStatement) return true;
   return node.kind === kinds.Block || node.kind === kinds.ModuleBlock || node.kind === kinds.CaseBlock || node.kind === kinds.ClassStaticBlockDeclaration;
 }
 
 /** The ESTree view of an expression: parentheses dropped, and undefined where ESTree has a `ChainExpression`. */
-export function estree(typescript: typeof ts, expression: ts.Expression, chainEnds: boolean): ts.Expression | undefined {
+export function estree(typescript: VendoredTypeScript, expression: ts.Expression, chainEnds: boolean): ts.Expression | undefined {
   let inner = expression;
   let parenthesized = false;
   while (typescript.isParenthesizedExpression(inner)) {
@@ -144,14 +145,14 @@ export function estree(typescript: typeof ts, expression: ts.Expression, chainEn
 }
 
 /** The text and form of a string literal or substitution-free template, else nulls. */
-function specifierOf(typescript: typeof ts, node: ts.Node | undefined): Pick<ImportRow, 'specifier' | 'specifierForm'> {
+function specifierOf(typescript: VendoredTypeScript, node: ts.Node | undefined): Pick<ImportRow, 'specifier' | 'specifierForm'> {
   if (node !== undefined && typescript.isStringLiteral(node)) return { specifier: node.text, specifierForm: 'string' };
   if (node !== undefined && typescript.isNoSubstitutionTemplateLiteral(node)) return { specifier: node.text, specifierForm: 'template' };
   return { specifier: null, specifierForm: null };
 }
 
 /** The clause columns of an import clause (absent: none). */
-function importClauseColumns(typescript: typeof ts, clause: ts.ImportClause | undefined): Partial<ImportRow> {
+function importClauseColumns(typescript: VendoredTypeScript, clause: ts.ImportClause | undefined): Partial<ImportRow> {
   if (clause === undefined) return {};
   const bindings = clause.namedBindings;
   const named = bindings !== undefined && typescript.isNamedImports(bindings) ? bindings.elements : undefined;
@@ -171,8 +172,8 @@ function namedColumns(elements: readonly (ts.ImportSpecifier | ts.ExportSpecifie
 
 /** Collects `ts__imports` rows as the extractor's walk visits each node. */
 export class TsImportCollector {
-  readonly #typescript: typeof ts;
-  readonly #internals: TsImportInternals;
+  readonly #typescript: VendoredTypeScript;
+  readonly #internals: VendoredTypeScript & TsImportInternals;
   readonly #sourceFile: ts.SourceFile;
   readonly #starts: readonly number[];
   readonly #candidates: { candidate: Candidate; seq: number }[] = [];
@@ -183,7 +184,7 @@ export class TsImportCollector {
   readonly #bindings: { readonly name: string; readonly call: ts.CallExpression }[] = [];
   #seq = 0;
 
-  constructor(typescript: typeof ts, internals: TsImportInternals, sourceFile: ts.SourceFile, starts: readonly number[]) {
+  constructor(typescript: VendoredTypeScript, internals: VendoredTypeScript & TsImportInternals, sourceFile: ts.SourceFile, starts: readonly number[]) {
     this.#typescript = typescript;
     this.#internals = internals;
     this.#sourceFile = sourceFile;

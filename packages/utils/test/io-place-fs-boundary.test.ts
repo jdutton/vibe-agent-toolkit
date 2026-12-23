@@ -8,17 +8,18 @@
 
 import nodeFs from 'node:fs';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
 import { classifyFsFault, everywhere } from '../src/errors/fs-fault.js';
 import { probeCaseFolding } from '../src/io/fs/case-rule.js';
 import { requireConfirmedAbsent } from '../src/io/fs/confirmed-absent.js';
 import { fsBoundary } from '../src/io/fs/fs-boundary.js';
 import { followedStatSync, withPlaceKindSnapshot, withWalkPlaceKindSnapshot } from '../src/io/fs/link-following.js';
-import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
-import { pathPresent } from '../src/io/fs/path-present.js';
+import { mkdirSyncReal, mkdirSyncRealAs, normalizedTmpdir } from '../src/io/fs/path-io.js';
+import { entryPresentAs, pathPresent } from '../src/io/fs/path-present.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { gitFindRoot } from '../src/io/git/git-root.js';
+import type { IoPurpose } from '../src/io/place/purposes.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
@@ -90,6 +91,12 @@ describe('the guarded walk and its probes count and classify their io (S2)', () 
     expect(delta).toEqual({ 'io.fs.lstat': 1, 'io.place.root': 1 });
   });
 
+  it('entryPresentAs counts its one lstat at the place its purpose states, there or not', () => {
+    const outside = measuredIn(at('src'), () => [entryPresentAs('vatState', at('out'), everywhere('destination')), entryPresentAs('vatState', at('gone'), everywhere('destination'))]);
+    expect(outside.answer).toEqual([true, false]);
+    expect(outside.delta).toEqual({ 'io.fs.lstat': 2, 'io.place.vatState': 2 });
+  });
+
   it('a followed stat counts its stat against the tree it is crawled in, with no frame open', () => {
     const { answer, delta } = measuredIo(() => followedStatSync(at('src/dir/file.txt'), at('src'))?.isFile());
     expect(answer).toBe(true);
@@ -134,6 +141,19 @@ describe('the guarded walk and its probes count and classify their io (S2)', () 
     expect(toForwardSlash(answer).endsWith('/scratch/deep')).toBe(true);
     expect(delta['io.fs.mkdir']).toBe(1);
     expect(delta['io.place.unintended']).toBe(1);
+    expect(delta['io.place.purposeMismatch']).toBeUndefined();
+  });
+
+  it('mkdirSyncRealAs takes a stated purpose only: with none there is mkdirSyncReal', () => {
+    expectTypeOf(mkdirSyncRealAs).parameter(0).toEqualTypeOf<IoPurpose>();
+  });
+
+  it('mkdirSyncRealAs states its purpose: the same directory outside the root is not unintended', () => {
+    const { answer, delta } = measuredIn(at('src'), () => mkdirSyncRealAs('vatState', at('scratch/deep'), { recursive: true }));
+    expect(toForwardSlash(answer).endsWith('/scratch/deep')).toBe(true);
+    expect(delta['io.fs.mkdir']).toBe(1);
+    expect(delta['io.place.vatState']).toBeGreaterThan(0);
+    expect(delta['io.place.unintended']).toBeUndefined();
     expect(delta['io.place.purposeMismatch']).toBeUndefined();
   });
 

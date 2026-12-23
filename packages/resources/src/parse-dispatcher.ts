@@ -22,6 +22,7 @@
  */
 
 import { countWork, deepFreeze, type FsSide, withFsFault } from '@vibe-agent-toolkit/utils';
+import { readEnv } from '@vibe-agent-toolkit/utils/io';
 
 import {
   type KeyedContent,
@@ -306,13 +307,12 @@ function positiveWhole(value: number | undefined): number | undefined {
 }
 
 /**
- * A positive whole number named by the environment, or `undefined`.
+ * The positive whole number an environment variable holds, or `undefined`.
  *
- * @param name - The variable to read
+ * @param raw - The variable's value, if it is set
  * @returns The value, or `undefined` when absent, empty or not a positive whole
  */
-function positiveWholeFromEnv(name: string): number | undefined {
-  const raw = process.env[name];
+function positiveWholeIn(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === '') return undefined;
   return positiveWhole(Number(raw));
 }
@@ -334,12 +334,12 @@ function positiveWholeFromEnv(name: string): number | undefined {
  * working number is exactly how a value nobody chose ends up in a measurement.
  *
  * @param fromPolicy - What the caller named, if anything
- * @param envName - The variable the lab varies this knob through
+ * @param fromEnv - The value of the variable the lab varies this knob through, if it is set
  * @param fallback - The measured default, when no route names a usable value
  * @returns The value in force
  */
-function resolveKnob(fromPolicy: number | undefined, envName: string, fallback: number): number {
-  return positiveWhole(fromPolicy) ?? positiveWholeFromEnv(envName) ?? fallback;
+function resolveKnob(fromPolicy: number | undefined, fromEnv: string | undefined, fallback: number): number {
+  return positiveWhole(fromPolicy) ?? positiveWholeIn(fromEnv) ?? fallback;
 }
 
 /**
@@ -436,7 +436,7 @@ export class ParseDispatcher {
     // off-thread and then again on it. Fall back to the wire rather than let a
     // `VAT_CACHE=0` run silently do twice the work.
     const asked =
-      policy.transport ?? (process.env['VAT_PARSE_TRANSPORT'] === 'cache' ? 'cache' : 'wire');
+      policy.transport ?? (readEnv('VAT_PARSE_TRANSPORT') === 'cache' ? 'cache' : 'wire');
     this.#transport = cache.enabled ? asked : 'wire';
     // Explicit policy BEATS the environment, for every numeric knob: a caller
     // that has already decided must not have its decision overridden by an
@@ -446,14 +446,14 @@ export class ParseDispatcher {
     // {@link resolveKnob}.
     this.#missThreshold = resolveKnob(
       policy.missThreshold,
-      'VAT_PARSE_POOL_MIN_MISSES',
+      readEnv('VAT_PARSE_POOL_MIN_MISSES'),
       PARSES_BEFORE_SIZING,
     );
-    this.#lookAhead = resolveKnob(policy.lookAhead, 'VAT_PARSE_LOOK_AHEAD', PREPARATION_LOOK_AHEAD);
+    this.#lookAhead = resolveKnob(policy.lookAhead, readEnv('VAT_PARSE_LOOK_AHEAD'), PREPARATION_LOOK_AHEAD);
     // The size has no eager default — the width it falls back to is priced from
     // a sample this run has not taken yet — so its two named routes resolve here
     // and `considerActivation` asks the pool only when neither named one.
-    this.#pinnedSize = positiveWhole(policy.size) ?? positiveWholeFromEnv('VAT_PARSE_POOL_SIZE');
+    this.#pinnedSize = positiveWhole(policy.size) ?? positiveWholeIn(readEnv('VAT_PARSE_POOL_SIZE'));
     this.#createPool = policy.createPool ?? createParsePool;
     // DELTAS, because `ParseCacheStats` is cumulative for the cache instance's
     // life and the default instance is process-wide: absolute counts would let

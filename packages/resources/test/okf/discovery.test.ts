@@ -9,6 +9,7 @@
  */
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { discoverOkfBundle } from '../../src/okf/discovery.js';
@@ -39,6 +40,12 @@ describe('discoverOkfBundle', () => {
       'tables/deep/nested/orders.md',
     ]);
     expect(found.reservedDocuments).toEqual([]);
+  });
+
+  it('lists each directory once, counted', async () => {
+    const root = plantOkfBundle({ 'a.md': conceptDoc(TABLE_TYPE), 'one/b.md': conceptDoc(TABLE_TYPE), 'one/two/c.md': conceptDoc(TABLE_TYPE) });
+
+    expect(await ioMovedBy(() => discoverOkfBundle(root))).toMatchObject({ 'io.fs.readdir': 3 });
   });
 
   it('separates the two reserved filenames at every level, root included', async () => {

@@ -47,7 +47,7 @@
  * one of the two bounds as if it were the value.
  */
 
-import { PARSE_TIMING_SPLIT_ENV } from '@vibe-agent-toolkit/utils/io';
+import { PARSE_TIMING_SPLIT_ENV, readEnv } from '@vibe-agent-toolkit/utils/io';
 import { parse, postprocess, preprocess } from 'micromark';
 
 import { createMarkdownProcessor } from './markdown-processor.js';
@@ -85,7 +85,7 @@ export function parseTokenizeProbeOrder(raw: string | undefined): TokenizeProbeO
  * `parse-timing.ts` reads its own gate there: this sits on a path taken 1,364+
  * times per command, and `process.env` access in Node is a native call.
  */
-let probeOrder: TokenizeProbeOrder | null = parseTokenizeProbeOrder(process.env[PARSE_TIMING_SPLIT_ENV]);
+let probeOrder: TokenizeProbeOrder | null = parseTokenizeProbeOrder(readEnv(PARSE_TIMING_SPLIT_ENV));
 
 /**
  * The extension list the measured parse tokenizes with.

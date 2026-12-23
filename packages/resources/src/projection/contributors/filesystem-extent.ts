@@ -114,13 +114,12 @@
  * It can be re-sourced.
  */
 
-import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 
 import { assertUnresolvableLink, forEachInOrder, type FsFaultFacts, fsFaultOf, isAbsoluteAnyPlatform, isInvalidArgumentError, isPathAbsentError, linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { followedKindSync, realpathNativeSync, transientRefusalClause } from '@vibe-agent-toolkit/utils/io';
+import { followedKindSync, lstatSync, opendirNamesSync, readlinkSync, realpathNativeSync, transientRefusalClause } from '@vibe-agent-toolkit/utils/io';
 
 import {
   CONDITION_WITHOUT_REFERENCE,
@@ -401,7 +400,8 @@ export class FilesystemExtentContributor implements ExtentContributor {
         // so the git source's constant-cost enumeration is no longer undone one
         // layer down. Absent for every path the walk found, which is why the two
         // sources now have genuinely different cost models rather than the same
-        // one with different spawn counts.
+        // one with different spawn counts. A source that looked hands its `mtime`
+        // over with the shape.
         ...(shape !== null && { observedShape: shape }),
       });
       realizations.push(realization);
@@ -1302,8 +1302,8 @@ function quotedPath(path: string): string {
  * The served row then says the directory could not be listed while it lists
  * perfectly, and the rows beneath it — enumerated around the gap — are missing
  * from the served population with no finding. The driver asks this of every
- * such row on a hit and treats a `false` as a miss; the cost is one `readdir`
- * attempt per ROW, and a row is by nature rare.
+ * such row on a hit and treats a `false` as a miss; the cost is one attempt to
+ * open the directory per ROW, and a row is by nature rare.
  *
  * A directory that is GONE also answers `false`: a row about a directory that
  * no longer exists is not a true row, and the population beneath it changed.
@@ -1326,13 +1326,18 @@ export function unlistableRowStillHolds(row: RealizationConditionRow, root: stri
     linkResolutionFault(error);
     return false;
   }
+  const names = opendirNamesSync(directory);
   try {
-    readdirSync(directory);
+    // The first step is what opens the directory; whether it answers is all that is asked.
+    names.next();
     return false;
   } catch (error) {
     // Gone between the probe and the listing: not a true row either.
     // Anything else — EACCES, ELOOP, a dead mount — is the refusal the row
     // records, still refusing.
     return !isPathAbsentError(error);
+  } finally {
+    // Closes the directory when names remain unread.
+    names.return();
   }
 }

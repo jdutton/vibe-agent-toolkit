@@ -136,18 +136,20 @@
  *   first.)
  */
 
-import { type ChildProcess, spawn } from 'node:child_process';
-import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import type { ChildProcess } from 'node:child_process';
 import { dirname } from 'node:path';
 
 import { ExitCode, exitCodeForReport, type Report, toFindings, withAddedFindings } from '@vibe-agent-toolkit/schema';
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { disposeTempDirSync, type TempDirOutcome, requireFollowedStatSync, withTempDir } from '@vibe-agent-toolkit/utils/io';
+import { disposeTempDirSync, outside, type TempDirOutcome, requireFollowedStatSync, withTempDir } from '@vibe-agent-toolkit/utils/io';
 import {
+  type ChildOutput,
   handleTerminatingSignals,
   killProcessTree,
   type KillProcessTreeOptions,
   observeContinueSignal,
+  openChildOutput,
+  spawn,
 } from '@vibe-agent-toolkit/utils/process';
 
 import { CommandRefusalError, errorMessageOf } from '../../utils/command-refusal.js';
@@ -789,83 +791,45 @@ export type SupervisedRun =
     readonly elapsedMs: number;
   };
 
-/** Where an overlapped child's stderr goes: an open write fd on a file at `path`. */
-type OverlapSink = { fd: number; path: string };
-
 /**
- * An overlapped run's stderr: the sink the child writes, the turn the post-exit stdout grace
+ * An overlapped run's stderr: the sink the child writes (`stderr.log`, whose read
+ * end the turn copies from), the turn the post-exit stdout grace
  * waits for, and the run's abandonment. The grace starts at the later of the child's exit and
  * `graceFrom`, so a parent busy with an earlier phase cannot spend it before the turn reads the run.
  * `abandoned` settling kills the child through the watchdog's own kill, so a refused kill is
  * counted and retried as the watchdog's are, never read as a spawn failure.
  */
-type OverlapStderr = { sink: OverlapSink; graceFrom: Promise<void>; abandoned: Promise<void> };
-
-/** An overlapped run's `stderr.log`: the write fd the child inherits and the read fd the turn copies from. */
-export type OverlapSinkFds = { writeFd: number; readFd: number; path: string };
-
-/** The sink's mode: the child's stderr can carry tree content, so only this user reads it. */
-const OVERLAP_SINK_MODE = 0o600;
-
-/** The most one read of `stderr.log` copies; a larger backlog takes several. */
-const OVERLAP_SINK_READ_BYTES = 64 * 1024;
+type OverlapStderr = { sink: ChildOutput; graceFrom: Promise<void>; abandoned: Promise<void> };
 
 /**
- * Create `stderr.log` beside the progress log, and open it twice. Its file I/O lives here, beside
- * the progress log's, so the supervisor stays the one command module that touches its directory.
+ * Create `stderr.log` beside the progress log, readable by this user alone, and open both its ends.
  *
  * @param logPath - The progress log
- * @returns Both fds and the file's path
+ * @returns The open output: the child's end to write, this process's to read
  */
-export function openOverlapSink(logPath: string): OverlapSinkFds {
-  const path = safePath.join(dirname(logPath), 'stderr.log');
-  const writeFd = openSync(path, 'w', OVERLAP_SINK_MODE);
-  try {
-    return { writeFd, readFd: openSync(path, 'r'), path };
-  } catch (error) {
-    closeSync(writeFd);
-    throw error;
-  }
+export function openOverlapSink(logPath: string): ChildOutput {
+  return openChildOutput('vatState', safePath.join(dirname(logPath), 'stderr.log'));
 }
 
 /**
- * Close both of a sink's fds, for a spawn given up before either had an owner ({@link superviseRun}
- * closes the write fd, the guard the read fd, only once handed them).
+ * Close both of a sink's ends, for a spawn given up before either had an owner ({@link superviseRun}
+ * closes the write end, the guard the read end, only once handed them).
  *
  * @param sink - From {@link openOverlapSink}
  */
-export function closeOverlapSink(sink: OverlapSinkFds): void {
+export function closeOverlapSink(sink: ChildOutput): void {
   try {
-    closeSync(sink.writeFd);
+    sink.closeWriteEnd();
   } finally {
-    // The read fd closes even when the write fd's close throws.
-    closeSync(sink.readFd);
-  }
-}
-
-/**
- * Copy everything `stderr.log` holds past `position` through `write`, as raw bytes.
- *
- * @param fd - The read fd
- * @param position - The offset already copied
- * @param write - Where the bytes go; each chunk is a fresh buffer it may keep
- * @returns The new offset
- */
-export function copyOverlapSink(fd: number, position: number, write: (chunk: Buffer) => void): number {
-  let at = position;
-  for (;;) {
-    const buffer = Buffer.allocUnsafe(OVERLAP_SINK_READ_BYTES);
-    const read = readSync(fd, buffer, 0, OVERLAP_SINK_READ_BYTES, at);
-    if (read === 0) return at;
-    at += read;
-    write(buffer.subarray(0, read));
+    // The read end closes even when the write end's close throws.
+    sink.closeReadEnd();
   }
 }
 
 /**
  * Run a supervised verb as a child, bounded by the budget.
  *
- * `stdio` is `['pipe', 'pipe', 'inherit']`, or the sink's fd in place of `'inherit'` for an
+ * `stdio` is `['pipe', 'pipe', 'inherit']`, or the sink's slot in place of `'inherit'` for an
  * overlapped run (`options.stderr`). Its stdin is a pipe this process
  * holds open and NEVER writes to or ends: it exists only so that the child reads
  * end-of-file the moment this process is gone, however it went (see
@@ -936,7 +900,7 @@ export function copyOverlapSink(fd: number, position: number, write: (chunk: Buf
  * @param options.log - The progress log both sides agreed on, and the guard {@link withProgressLog} holds over it
  * @param options.budgetMs - How long silence is allowed to last
  * @param options.format - The format the child was asked for, to read its document in
- * @param options.stderr - `'inherit'` leaves the child's stderr on this process's; a sink makes its fd the child's stderr, and this process closes its own write fd right after the spawn. The sink's `graceFrom` holds the stdout grace until the turn
+ * @param options.stderr - `'inherit'` leaves the child's stderr on this process's; a sink makes its write end the child's stderr, and this process closes its own copy right after the spawn. The sink's `graceFrom` holds the stdout grace until the turn
  * @returns How the child ended, and what it left behind
  */
 export async function superviseRun(options: {
@@ -961,7 +925,7 @@ export async function superviseRun(options: {
         // does not stop it, and under `stty tostop` its stderr write stops it with SIGTTOU, so the
         // watchdog false-kills a healthy run. In this process's group it receives a terminal Ctrl-C
         // itself — see `CHECKS_CHILD_TREE` for what that costs.
-        stdio: ['pipe', 'pipe', options.stderr === 'inherit' ? 'inherit' : options.stderr.sink.fd],
+        stdio: ['pipe', 'pipe', options.stderr === 'inherit' ? 'inherit' : options.stderr.sink.slot],
       });
     } catch (error) {
       // The `error` event's ending, through the same resolver: nothing was started.
@@ -970,13 +934,13 @@ export async function superviseRun(options: {
       return { outcome: 'abnormal', death: failed.death, ...wreckage() };
     }
     // The guard `withProgressLog` installed now takes this child down with the process too. It is
-    // told before the write fd closes below, so a close that throws leaves no unwatched child.
+    // told before the write end closes below, so a close that throws leaves no unwatched child.
     options.log.guard.watch(child);
   } finally {
-    // The child holds its own copy of the sink's fd now (or never started, or the binary could not
+    // The child holds its own copy of the sink's write end now (or never started, or the binary could not
     // be resolved): the parent's write end closes either way, so the sink file's only writer is
     // the child.
-    if (options.stderr !== 'inherit') closeSync(options.stderr.sink.fd);
+    if (options.stderr !== 'inherit') options.stderr.sink.closeWriteEnd();
   }
 
   const chunks: Buffer[] = [];
@@ -1189,12 +1153,11 @@ export interface SupervisionGuard {
   /** From now on, every ending of this process takes `child` down with it. */
   watch(child: ChildProcess): void;
   /**
-   * Hold `fd`, a file in the progress directory, so a takedown closes it BEFORE it removes the
-   * directory: on Windows an open handle refuses the removal.
-   *
-   * @returns The one way the holder closes it: idempotent, and a no-op once a takedown closed it
+   * Hold `output`, a file in the progress directory, so a takedown closes its read end BEFORE it
+   * removes the directory: on Windows an open handle refuses the removal. The holder still closes
+   * the read end itself when it is done; whichever comes second does nothing.
    */
-  adoptFd(fd: number): () => void;
+  holdOutput(output: ChildOutput): void;
 }
 
 /** A progress log, and the guard over its whole life — one value, so neither travels without the other. */
@@ -1257,7 +1220,7 @@ export interface ProgressLog {
 function guardSupervision(): SupervisionGuard & { cover(logPath: string): void; release(): void } {
   let child: ChildProcess | undefined;
   let logPath: string | undefined;
-  const heldFds = new Set<number>();
+  const held = new Set<ChildOutput>();
   let takenDown = false;
   // Synchronous, so a signal ends this process inside its own turn — nothing publishes meanwhile.
   const takeDown = (): void => {
@@ -1266,9 +1229,8 @@ function guardSupervision(): SupervisionGuard & { cover(logPath: string): void; 
     // 🚨 Only a child still running: one that has exited may be reaped, and its pid reused by a
     // stranger the kill would then reach.
     if (isStillRunning(child)) killProcessTree(child, CHECKS_CHILD_TREE);
-    // Before the removal: an fd still open in the directory refuses it on Windows.
-    for (const fd of heldFds) closeSync(fd);
-    heldFds.clear();
+    // Before the removal: a file still open in the directory refuses it on Windows.
+    for (const output of held) output.closeReadEnd();
     if (logPath !== undefined) disposeProgressDir(logPath);
   };
   const signals = handleTerminatingSignals({ cleanup: takeDown, fallbackExitCode: ExitCode.ERROR });
@@ -1285,11 +1247,8 @@ function guardSupervision(): SupervisionGuard & { cover(logPath: string): void; 
     watch: (spawned) => {
       child = spawned;
     },
-    adoptFd: (fd) => {
-      heldFds.add(fd);
-      return () => {
-        if (heldFds.delete(fd)) closeSync(fd);
-      };
+    holdOutput: (output) => {
+      held.add(output);
     },
     release: () => {
       // Still running: hold every handler until it is gone — its `exit`, not its `close`, which a
@@ -1389,7 +1348,7 @@ function logSize(path: string): number {
  */
 function readLog(path: string): string {
   try {
-    return readFileSync(path, 'utf-8');
+    return outside.readFileSync('vatState', path).toString('utf-8');
   } catch (error) {
     if (isPathAbsentError(error)) return '';
     throw error;

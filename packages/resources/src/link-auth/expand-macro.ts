@@ -8,16 +8,16 @@
  *
  * The shipped macro file is at `link-auth/macros.yaml`, copied into the dist
  * tree by `packages/dev-tools/src/copy-yaml-assets.ts` during build so the
- * runtime `fs.readFileSync(new URL('./macros.yaml', import.meta.url))`
+ * runtime read of `new URL('./macros.yaml', import.meta.url)`
  * resolves in both source-mode (vitest) and built-mode (dist).
  *
  * Per the linkAuth design §5 (macros are config, not a privileged code path).
  */
 
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { VatError } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
 let macrosCache: Record<string, Record<string, unknown>> | undefined;
@@ -44,12 +44,9 @@ function getMacros(): Record<string, Record<string, unknown>> {
   const macrosPath = fileURLToPath(new URL('./macros.yaml', import.meta.url));
   // Not a content read: `macros.yaml` is an asset THIS PACKAGE authors, commits
   // and publishes beside this module, so the encoding was chosen at the write
-  // rather than discovered at the read. Left on the raw reader deliberately —
-  // the lazy-load note above documents that tests elsewhere mock
-  // `readFileSync`, and routing this through another module's import of it is
-  // gratuitous risk for a file whose bytes we control.
+  // rather than discovered at the read.
   // eslint-disable-next-line local/no-raw-text-decode -- our own published asset; writer is this package
-  const macrosFileContent = readFileSync(macrosPath, 'utf8');
+  const macrosFileContent = outside.readFileSync('vatAsset', macrosPath).toString('utf8');
   const parsed = parseYaml(macrosFileContent) as unknown;
 
   if (!isPlainObject(parsed)) {

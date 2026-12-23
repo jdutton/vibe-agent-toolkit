@@ -678,7 +678,7 @@ imports allowed) to the registry module, its
 allowlist asserted both ways; the loadable set is exactly the built-ins plus config-named
 manifests. I11 holds per parser as each one migrates; a parser not yet migrated keeps its current
 path until its migration deletes it. The `data` instance's parsers are loaded only in the parse
-worker: `jsonc-parser` by a literal `createRequire` in `data-extractor.ts`, and `yaml` through
+worker: `jsonc-parser` by a static import in `data-extractor.ts`, and `yaml` through
 `data-yaml.ts`, whose one importer is `data-extractor.ts`. VAT's vendored TypeScript
 (`resources`' `vendor/typescript.cjs`) is loaded only by the literal `import()` inside its loader,
 `vendored-typescript.ts`, whose three importers are the tsconfig parse job (`projection/tsconfig-parse.ts`)

@@ -14,6 +14,7 @@ import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import { assertJsDocAttached, extractTsRows, type ExtractedTsImport } from '../src/projection/ts-extractor.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 import type ts from '../src/vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { at, loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
 
@@ -365,8 +366,8 @@ describe('createRequire, recognised as the boundary rule recognises it', () => {
 });
 
 /** The vendored module with one property replaced. */
-function withProperty(name: string, value: unknown): typeof ts {
-  return Object.create(vendoredTypeScript(), { [name]: { value } }) as typeof ts;
+function withProperty(name: string, value: unknown): VendoredTypeScript {
+  return Object.create(vendoredTypeScript(), { [name]: { value } }) as VendoredTypeScript;
 }
 
 describe('the internals the import rows read', () => {

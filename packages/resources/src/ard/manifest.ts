@@ -8,8 +8,9 @@
  * artifact, host it yourself.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
 import { ArdManifestSchema, type ArdEntry, type ArdManifest } from './entry-schema.js';
 
@@ -51,6 +52,6 @@ export async function writeArdManifest(
   manifest: ArdManifest,
   outputPath: string
 ): Promise<void> {
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, `${JSON.stringify(manifest, undefined, 2)}\n`, 'utf-8');
+  await outside.mkdir('operatorPath', dirname(outputPath), { recursive: true });
+  await outside.writeFile('operatorPath', outputPath, `${JSON.stringify(manifest, undefined, 2)}\n`, { encoding: 'utf-8' });
 }

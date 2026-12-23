@@ -3,7 +3,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
 import { loadConfig, parseConfigFile, readConfigText, readConfigTextSync } from '../src/config-parser.js';
 import { ClaudeMarketplaceSchema, ProjectConfigSchema } from '../src/schemas/project-config.js';
@@ -217,6 +217,10 @@ resources:
     const config = await loadConfig(subDir);
 
     expect(config).toBeDefined();
+  });
+
+  it('requires the directory the search starts from', () => {
+    expectTypeOf(loadConfig).parameter(0).toEqualTypeOf<string>();
   });
 
   it('should return undefined when no config exists', async () => {

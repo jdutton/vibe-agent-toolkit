@@ -16,6 +16,9 @@ function usesIn(body: string, file = FILE): string[] {
   return scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
 }
 
+const SYS = 'package typescript#sys';
+const WHOLE = 'package typescript#*';
+
 describe('scanSources: loading a module', () => {
   it.each([
     ['named', "import { readFileSync } from 'node:fs';", ['builtin node:fs#readFileSync']],
@@ -83,6 +86,9 @@ describe('scanSources: loading a module', () => {
     ['a relative file', 'packages/utils/src/a.ts', "import { x } from './testing/plant-files.js';"],
     ['a relative entry', 'packages/utils/src/io/fs/a.ts', "import { x } from '../../testing.js';"],
     ['the older helpers', 'packages/utils/src/a.ts', "const x = require('./test-helpers.js');"],
+    ['its built entry, by path', FILE, "import { x } from '../../utils/dist/testing.js';"],
+    ['a built file, by path', FILE, "await import('../../utils/dist/testing/plant-files.js');"],
+    ['the built older helpers, by path', FILE, "export * from '../../utils/dist/test-helpers.js';"],
   ])("utils' test support is a load, by %s", (_form, file, body) => {
     expect(usesIn(body, file)).toEqual([`load ${TEST_SUPPORT_LOAD}`]);
   });
@@ -123,9 +129,89 @@ describe('scanSources: a module judged member by member', () => {
     ['node:module, pure members', "import { isBuiltin, builtinModules } from 'node:module';", []],
     ['node:module, any other member', "import { register } from 'node:module';", ['builtin node:module#register']],
     ['ts.sys', "import ts from 'typescript'; ts.resolveModuleName(a, b, c, ts.sys);", ['package typescript#sys']],
+    ['a config parsed through a host', "import ts from 'typescript'; ts.parseJsonConfigFileContent(a, host, b); ts.parseJsonSourceFileConfigFileContent(a, host, b);", []],
+    ['ts.sys as the host of a config parse', "import ts from 'typescript'; ts.parseJsonConfigFileContent(a, ts.sys, b);", [SYS]],
+    ['ts.sys as the host of a config source parse', "import ts from 'typescript'; ts.parseJsonSourceFileConfigFileContent(a, ts.sys, b);", [SYS]],
     ['ts.factory', "import ts from 'typescript'; ts.factory.createNull();", []],
   ])('%s', (_form, body, expected) => {
     expect(usesIn(body)).toEqual(expected);
+  });
+});
+
+describe('scanSources: the type of the whole TypeScript module', () => {
+  const HOLDER = 'packages/resources/src/projection/a.ts';
+  const TS = "import type ts from '../vendor/typescript.cjs';";
+
+  it.each([
+    ['a cast', `${TS} (loaded as typeof ts).sys;`, [WHOLE]],
+    ['a cast through unknown', `${TS} const a = loaded as unknown as typeof ts;`, [WHOLE]],
+    ['an angle-bracket cast', `${TS} const a = <typeof ts>loaded;`, [WHOLE]],
+    ['a cast to more than it', `${TS} const a = loaded as typeof ts & { more: string };`, [WHOLE]],
+    ['a type argument', `${TS} const a = widen<typeof ts>(loaded);`, [WHOLE]],
+    ['an alias of it', `${TS} type Compiler = typeof ts;`, [WHOLE]],
+    ['a field', `${TS} interface Input { readonly typescript?: typeof ts }`, [WHOLE]],
+    ['a type predicate', `${TS} function f(a: unknown): a is typeof ts { return true; }`, [WHOLE]],
+    ['a pick of an I/O member', `${TS} type Host = Pick<typeof ts, 'sys'>;`, [WHOLE]],
+    ['its namespace', "import type * as ts from '../vendor/typescript.cjs'; let a: typeof ts.default;", [WHOLE]],
+    ['its default by name', "import { type default as compiler } from '../vendor/typescript.cjs'; let a: typeof compiler;", [WHOLE]],
+    ['an inline import', "let a: typeof import('../vendor/typescript.cjs');", [WHOLE]],
+    ['the built copy', "import type ts from '../../dist/vendor/typescript.cjs'; let a: typeof ts;", [WHOLE]],
+    ["the package's type", "import type ts from 'typescript'; let a: typeof ts;", [WHOLE]],
+    ['the type of an I/O member', `${TS} const a = loaded as unknown as { sys: typeof ts.sys };`, [SYS]],
+    ['the type of an I/O member, inline', "let a: typeof import('../vendor/typescript.cjs').sys;", [SYS]],
+    ['the type of a named I/O member', "import type { sys } from '../vendor/typescript.cjs'; let a: typeof sys;", [SYS]],
+    // Under another file's name the type could not be told from any other: leaving the file is the use.
+    ['a re-export of the imported type', `${TS} export type { ts };`, [WHOLE]],
+    ['a re-export of it, renamed and marked by name', `${TS} export { type ts as Compiler };`, [WHOLE]],
+    ['its default export', `${TS} export default ts;`, [WHOLE]],
+    ['a re-export from the module', "export type { default as Compiler } from '../vendor/typescript.cjs';", [WHOLE]],
+    ['a re-export of one of its types', "export type { Node } from '../vendor/typescript.cjs';", [WHOLE]],
+    ['a star re-export', "export type * from '../vendor/typescript.cjs';", [WHOLE]],
+    ['a namespace re-export', "export type * as Compiler from '../vendor/typescript.cjs';", [WHOLE]],
+    ["a type re-export from the package", "export type { default as Compiler } from 'typescript';", [WHOLE]],
+    ['an import-equals', "import type ts = require('../vendor/typescript.cjs'); const a = loaded as typeof ts;", [WHOLE]],
+    ['an import-equals of the package', "import ts = require('typescript'); const a = loaded as typeof ts;", [WHOLE]],
+    ['an import-equals of the package, re-exported', "import ts = require('typescript'); export type { ts };", [WHOLE]],
+    ['an import-equals of the package, of its type', "import type ts = require('typescript'); const a = loaded as typeof ts;", [WHOLE]],
+  ])('reports %s', (_form, body, expected) => {
+    expect(usesIn(`${body} export {};`, HOLDER)).toEqual(expected);
+  });
+
+  it.each([
+    'typescript/lib/typescript.js',
+    'typescript/lib/typescript',
+    '../vendor/typescript.d.cts',
+    '../../dist/vendor/typescript.d.cts',
+  ])('knows TypeScript by the specifier %s', (specifier) => {
+    const imported = `import type ts from '${specifier}';`;
+    const found = {
+      cast: `${imported} const a = loaded as typeof ts; export {};`,
+      inline: `let a: typeof import('${specifier}'); export {};`,
+      reExport: `${imported} export type { ts };`,
+      reExportFrom: `export type { default as Compiler } from '${specifier}';`,
+      importEquals: `import type ts = require('${specifier}'); export {};`,
+      nodeTypes: `${imported} export function f(a: ts.Node): ts.SyntaxKind { return a.kind; }`,
+    };
+    expect(Object.fromEntries(Object.entries(found).map(([form, body]) => [form, usesIn(body, HOLDER)])))
+      .toEqual({ cast: [WHOLE], inline: [WHOLE], reExport: [WHOLE], reExportFrom: [WHOLE], importEquals: [WHOLE], nodeTypes: [] });
+  });
+
+  it.each([
+    ['the narrowed type', "import type { VendoredTypeScript } from '../vendored-typescript.js'; function f(a: VendoredTypeScript) { a.version; }"],
+    ['its other types', `${TS} let a: ts.Node; let b: typeof ts.createSourceFile; let c: import('../vendor/typescript.cjs').Node;`],
+    ['a local of that name', `${TS} function f(ts: string) { let a: typeof ts; }`],
+    ['an import of it for its node types', `${TS} export function f(a: ts.Node): ts.SyntaxKind { return a.kind; }`],
+    ["another module's type", "import type ts from './typescript.js'; let a: typeof ts;"],
+    ["another package's type", "import type ts from 'typescript-eslint'; export type { ts }; let a: typeof ts;"],
+    ["a re-export of another module's type", "import type ts from './typescript.js'; export type { ts }; export type { default as b } from './typescript.js';"],
+  ])('is no use: %s', (_form, body) => {
+    expect(usesIn(`${body} export {};`, HOLDER)).toEqual([]);
+  });
+
+  it('is no use in the module that narrows it', () => {
+    const narrows = "import type ts from './vendor/typescript.cjs'; export type VendoredTypeScript = Omit<typeof ts, 'sys'>;";
+    expect(usesIn(narrows, 'packages/resources/src/vendored-typescript.ts')).toEqual([]);
+    expect(usesIn(narrows, 'packages/resources/src/other.ts')).toEqual([WHOLE]);
   });
 });
 

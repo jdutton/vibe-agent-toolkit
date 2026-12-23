@@ -928,9 +928,6 @@
     and `RunHarnessResult` carries `leftovers` beside the run.
   - The `onSignal` callback `installSignalCleanup()` takes is async; the process exits once it
     settles, so an interrupted `vat skill test run` finishes removing what it made.
-- **The resource parse cache's `clear()` moves the cache off its path whole, then deletes it**: a
-  deletion the OS stops throws a classified `FS_FAULT` naming the moved-aside tree, not the raw
-  errno.
 
 - **`vat claude plugin install` refuses a marketplace directory VAT did not install from the same
   package** (`USAGE_INVALID`, exit 2, nothing changed). What stands at
@@ -1329,7 +1326,6 @@
   settings path whose name is too long for the host (`ENAMETOOLONG`) is reported `undetermined`,
   never skipped as absent.
 
-
 - **The fix text of a `TREE_CLEANUP_INCOMPLETE` warning from `vat claude plugin install` now reads "…;
   nothing VAT made uses it."** (was "…; the installed plugin does not use it."): every verb names a
   leftover with the one sentence.
@@ -1397,7 +1393,6 @@
 - **A full or read-only temp directory is reported as that** (`RUN_INCOMPLETE`) by `vat audit
   <git-url>` and `vat claude marketplace publish` (was `INTERNAL_ERROR`), and by `vat skill test run`
   while it stages eval inputs (was "Eval input error", `INPUT_UNREADABLE`).
-
 
 - **`vat skill test run` reports a `workspace:` companion the packager refuses as the
   `SKILL_PACKAGING_FAILED` finding, `RUN_INCOMPLETE`** — a broken link in that skill, a `files:`

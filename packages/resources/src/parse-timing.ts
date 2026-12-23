@@ -103,7 +103,7 @@
  *
  * The two concerns are reconciled rather than traded off:
  *
- * - `process.env['VAT_PARSE_TIMING']` is read exactly once, at module load,
+ * - `VAT_PARSE_TIMING` is read exactly once, at module load,
  *   into a module-level binding.
  * - The hot path reads that binding — a memory load — and never `process.env`.
  * - {@link __setParseTimingForTest} lets a test enable, disable and reset the
@@ -119,7 +119,7 @@
 import { isMainThread, threadId } from 'node:worker_threads';
 
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
-import { ensureTimingDirectory, writeTimingDump, readTimingProcess, type TimingProcess, normalizeTimingDirectory } from '@vibe-agent-toolkit/utils/io';
+import { ensureTimingDirectory, readEnv, writeTimingDump, readTimingProcess, type TimingProcess, normalizeTimingDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import type { DocumentParserKind } from './mime-type.js';
 import { OUTPUT_LIMIT_NAMES, type OutputLimitName, type ReuseCheck } from './parse-limits.js';
@@ -632,8 +632,8 @@ const reportedThreads: ParseThreadTiming[] = [];
  * deliberately differs from `parse-cache.ts`'s per-construction rule.
  */
 let dumpDirectory: string | null = isMainThread
-  ? ensureTimingDirectory(DUMP_NOUN, normalizeTimingDirectory(process.env['VAT_PARSE_TIMING']))
-  : normalizeTimingDirectory(process.env['VAT_PARSE_TIMING']);
+  ? ensureTimingDirectory(DUMP_NOUN, normalizeTimingDirectory(readEnv('VAT_PARSE_TIMING')))
+  : normalizeTimingDirectory(readEnv('VAT_PARSE_TIMING'));
 
 /**
  * The hot path's gate. A plain boolean rather than `dumpDirectory !== null` so

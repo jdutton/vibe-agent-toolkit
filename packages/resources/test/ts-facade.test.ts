@@ -21,12 +21,12 @@ import { ParserUnavailableError } from '../src/parse-cache.js';
 import type { TsPathFunctions } from '../src/projection/synthetic-root.js';
 import { TsFacadeError, tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
 /** A resolution host over nothing: every file is absent. */
 const EMPTY_HOST: ts.ModuleResolutionHost = { fileExists: () => false, readFile: () => undefined };
 
-let typescript: typeof ts;
+let typescript: VendoredTypeScript;
 let facade: TsFacade;
 
 beforeAll(async () => {
@@ -116,9 +116,9 @@ describe('tsFacadeOver', () => {
   });
 
   it('throws the loader\'s lacking refusal, naming the member, for an admitted member the module lacks', () => {
-    const lacking = { ...typescript } as Partial<typeof ts>;
+    const lacking = { ...typescript } as Partial<VendoredTypeScript>;
     delete lacking.resolveModuleName;
-    const error = thrownBy(() => tsFacadeOver(lacking as typeof ts));
+    const error = thrownBy(() => tsFacadeOver(lacking as VendoredTypeScript));
     expect(error).toBeInstanceOf(ParserUnavailableError);
     expect(String((error as ParserUnavailableError).loaderError)).toContain('resolveModuleName');
   });
@@ -126,7 +126,7 @@ describe('tsFacadeOver', () => {
   it('throws the same refusal for a missing internal', () => {
     const lacking = { ...typescript } as unknown as Record<string, unknown>;
     delete lacking['getCommonSourceDirectoryOfConfig'];
-    const error = thrownBy(() => tsFacadeOver(lacking as unknown as typeof ts));
+    const error = thrownBy(() => tsFacadeOver(lacking as unknown as VendoredTypeScript));
     expect(error).toBeInstanceOf(ParserUnavailableError);
     expect(String((error as ParserUnavailableError).loaderError)).toContain('getCommonSourceDirectoryOfConfig');
   });

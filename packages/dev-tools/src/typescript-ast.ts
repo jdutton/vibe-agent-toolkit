@@ -3,6 +3,7 @@
  * loads at runtime.
  */
 
+import { safePath } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 
 /** Each text's AST per script kind, once parsed — see {@link sourceOf}. */
@@ -31,6 +32,19 @@ export function sourceOf(body: string, file = 'module.ts'): ts.SourceFile {
     byBody.set(body, source);
   }
   return source;
+}
+
+/** VAT's vendored copy of TypeScript or its declaration file, as written and as built. */
+const VENDORED_TYPESCRIPT = /(?:^|\/)vendor\/typescript(?:\.cjs|\.d\.cts)?$/;
+
+/** Whether `specifier`, written in `file`, names VAT's vendored copy of TypeScript. */
+export function isVendoredTypeScript(specifier: string, file: string): boolean {
+  return specifier.startsWith('.') && VENDORED_TYPESCRIPT.test(safePath.join(file, '..', specifier));
+}
+
+/** Whether `specifier`, written in `file`, names TypeScript: the package, a file inside it, or VAT's vendored copy. */
+export function isTypeScript(specifier: string, file: string): boolean {
+  return specifier === 'typescript' || specifier.startsWith('typescript/') || isVendoredTypeScript(specifier, file);
 }
 
 /** Every node of `source`, depth first. */

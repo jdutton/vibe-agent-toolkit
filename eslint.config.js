@@ -234,7 +234,6 @@ const COMMANDS_IMPORT_BOUNDARY_RATCHET = { allowFiles: [
   'packages/cli/src/commands/corpus/scan.ts',                         // mkdirSync/readFileSync
   DOCTOR_COMMAND_FILE,                                                // readFileSync/existsSync probes
   'packages/cli/src/commands/resources/check-progress.ts',            // appendFileSync — cost log
-  'packages/cli/src/commands/resources/check-supervisor.ts',          // stat/readFileSync — child supervision (audit-A §1.2)
   'packages/cli/src/commands/skills/source-resolvers.ts',             // ENUM: readdirSync of an install/list source dir; existsSync — source staging
 ] };
 

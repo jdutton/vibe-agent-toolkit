@@ -20,8 +20,7 @@ import { rootTreeOf, type RootFacts, type TreeCall } from '../src/projection/roo
 import { parseTsconfigs, type TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import type { WorkspaceLink, WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import { tsFacadeOver } from '../src/ts-facade.js';
-import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
 const LISTING = [
   'tsconfig.json',
@@ -156,7 +155,7 @@ function jobOf(): TsconfigJobInput {
 }
 
 describe('one listing, one job', () => {
-  let typescript: typeof ts;
+  let typescript: VendoredTypeScript;
 
   beforeAll(async () => {
     typescript = await loadVendoredTypeScript();

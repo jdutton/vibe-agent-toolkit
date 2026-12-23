@@ -37,6 +37,7 @@
 import type { TsImportsRow, TsVariant } from '../schemas/projection-ts.js';
 import type { TsFacade, TsInternals } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../vendored-typescript.js';
 
 /** The placeholder specifier every mode template carries: a fixed string, never a document's. */
 export const STAND_IN_SPECIFIER = 'vat-stand-in';
@@ -160,8 +161,8 @@ export const RESOLVE_INTERNALS: readonly (keyof TsInternals)[] = [
  * @param typescript - The loaded TypeScript
  * @returns The first internal these rules call that it lacks, or undefined when it has them all
  */
-export function missingResolveInternal(typescript: typeof ts): string | undefined {
-  const candidate = typescript as unknown as Partial<Record<keyof TsInternals, unknown>>;
+export function missingResolveInternal(typescript: VendoredTypeScript): string | undefined {
+  const candidate = typescript as VendoredTypeScript & Partial<Record<keyof TsInternals, unknown>>;
   return RESOLVE_INTERNALS.find((name) => typeof candidate[name] !== 'function');
 }
 

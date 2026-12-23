@@ -1,11 +1,11 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import nodeFs, { chmodSync, type Dir, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { withReaddirSyncRefused , CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import { extentDigest, type ExtentContribution } from '../src/projection/contributor.js';
@@ -494,8 +494,8 @@ describe('unlistableRowStillHolds', () => {
   it.skipIf(CANNOT_DENY_READS)(
     'holds while the directory still refuses a listing (POSIX, not root)',
     () => {
-      // A real mode bit: the check reads through a named `readdirSync` import,
-      // which `withReaddirSyncRefused`'s patch on the default object does not reach.
+      // A real mode bit: the check opens the directory without listing it, which
+      // `withReaddirSyncRefused`'s patch on `readdirSync` does not reach.
       const locked = safePath.join(root, NESTED_DIR);
       chmodSync(locked, 0o000);
       try {
@@ -510,6 +510,39 @@ describe('unlistableRowStillHolds', () => {
     expect(unlistableRowStillHolds(unlistableRowFor(NESTED_DIR), root)).toBe(false);
   });
 
+  it('opens the directory once, reads at most one name, and closes it', () => {
+    writeFixtureFile(`${NESTED_DIR}/second.md`, '# second\n');
+    const realOpen = nodeFs.opendirSync;
+    let reads: MockInstance<Dir['readSync']> | undefined;
+    const opened = vi.spyOn(nodeFs, 'opendirSync').mockImplementation((...args) => {
+      const directory = realOpen(...args);
+      reads = vi.spyOn(directory, 'readSync');
+      return directory;
+    });
+    try {
+      expect(unlistableRowStillHolds(unlistableRowFor(NESTED_DIR), root)).toBe(false);
+
+      expect(opened.mock.calls.map(([path]) => path)).toEqual([safePath.resolve(root, NESTED_DIR)]);
+      expect(reads?.mock.calls.length, 'names read').toBe(1);
+      const directory = opened.mock.results[0]?.value as Dir;
+      expect(() => directory.readSync(), 'the directory is closed').toThrow(/closed/i);
+    } finally {
+      opened.mockRestore();
+    }
+  });
+
+  it.each([['EACCES', true], ['EIO', true], ['ENOENT', false]])('a listing refused with %s: holds is %s', (code, holds) => {
+    const opened = vi.spyOn(nodeFs, 'opendirSync').mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: refused`), { code });
+    });
+    try {
+      expect(unlistableRowStillHolds(unlistableRowFor(NESTED_DIR), root)).toBe(holds);
+      expect(opened).toHaveBeenCalledTimes(1);
+    } finally {
+      opened.mockRestore();
+    }
+  });
+
   it('does not hold for a directory that is gone', () => {
     rmSync(safePath.join(root, NESTED_DIR), { recursive: true, force: true });
 
@@ -518,7 +551,7 @@ describe('unlistableRowStillHolds', () => {
 
   it('does not hold for a path that is now a FILE — ENOTDIR is absence, not a refusal', () => {
     // The `no-blind-catch` split: `existsSync` is true for a file, and
-    // `readdirSync` on it throws — ENOTDIR. Read as "still refusing", the
+    // opening it as a directory throws — ENOTDIR. Read as "still refusing", the
     // stored row would be served about a directory that no longer exists,
     // which is exactly the stale population the check is there to prevent.
     rmSync(safePath.join(root, NESTED_DIR), { recursive: true, force: true });

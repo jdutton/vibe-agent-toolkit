@@ -16,7 +16,7 @@ import type { IoPurpose } from '../place/purposes.js';
 
 import { requireConfirmedAbsent } from './confirmed-absent.js';
 import { requireFollowedStatSync } from './link-following.js';
-import { lstatSync } from './primitives.js';
+import { lstatSync, outside } from './primitives.js';
 import { walkHostChain } from './tree-change/host-chain.js';
 import { HOST_PATH_FLAVOR, type LinkChain } from './tree-change/link-chain.js';
 
@@ -62,17 +62,44 @@ export type PresenceMode = 'entry' | { readonly follow: string };
  * @throws {FsFaultError} when the OS refuses the probe, or (`'confirmed'`) the parent lists what it called absent
  */
 export function pathPresent(path: string, mode: PresenceMode, sideOf: SideOfPath, absence: 'confirmed' | 'probe'): boolean {
-  const ctx = { origin: 'content', action: 'examine the path', path } as const;
-  try {
-    if (mode === 'entry') lstatSync(path);
-    else requireFollowedStatSync(path, mode.follow);
-    return true;
-  } catch (error) {
+  const follows = mode !== 'entry';
+  const missed = follows
     // Followed, a chain that leads to nothing — a dangle or a cycle — is absent, as a missing path is.
-    const absent = mode === 'entry' ? isPathAbsentError(error) : isUnresolvableLinkError(error);
-    if (!absent) throw classifyFsFault(error, { ...ctx, side: sideOf(refusedPathOf(error, path)) });
-    if (absence === 'confirmed') requireConfirmedAbsent(path, error, ctx, { follows: mode !== 'entry', sideOf });
-    return false;
+    ? absenceOf(path, sideOf, isUnresolvableLinkError, () => requireFollowedStatSync(path, mode.follow))
+    : absenceOf(path, sideOf, isPathAbsentError, () => lstatSync(path));
+  if (missed === null) return true;
+  if (absence === 'confirmed') requireConfirmedAbsent(path, missed.error, examining(path), { follows, sideOf });
+  return false;
+}
+
+/**
+ * {@link pathPresent}'s `'entry'` mode, its absence the probe's own word, with its purpose stated:
+ * whether VAT's own file is already where VAT keeps it, asked before an open that would create it.
+ * One `lstat`, and a dangling link is there.
+ *
+ * @param purpose - Why the probe may look outside the root
+ * @param path - The entry
+ * @param sideOf - As {@link pathPresent}
+ * @returns Whether a directory entry is at `path`
+ * @throws {FsFaultError} when the OS refuses the probe
+ */
+export function entryPresentAs(purpose: IoPurpose, path: string, sideOf: SideOfPath): boolean {
+  return absenceOf(path, sideOf, isPathAbsentError, () => outside.lstatSync(purpose, path)) === null;
+}
+
+/** What a presence probe of `path` is doing, for its fault. */
+function examining(path: string): { readonly origin: 'content'; readonly action: string; readonly path: string } {
+  return { origin: 'content', action: 'examine the path', path };
+}
+
+/** `null` when `look` finds something at `path`, else the absence it met. A refusal is thrown classified. */
+function absenceOf(path: string, sideOf: SideOfPath, isAbsent: (error: unknown) => boolean, look: () => unknown): { readonly error: unknown } | null {
+  try {
+    look();
+    return null;
+  } catch (error) {
+    if (!isAbsent(error)) throw classifyFsFault(error, { ...examining(path), side: sideOf(refusedPathOf(error, path)) });
+    return { error };
   }
 }
 

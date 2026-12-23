@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
@@ -57,6 +58,15 @@ describe('writeArdManifest', () => {
     expect(text.endsWith('\n')).toBe(true);
     expect(text).toContain('\n  "entries"');
     expect(oracle.validateManifest(JSON.parse(text))).toBe(true);
+  });
+
+  it('makes one mkdir and one write, both counted', async () => {
+    const moved = await ioMovedBy(() => writeArdManifest(buildArdManifest([entry]), safePath.join(workDir, 'counted', 'ard.json')));
+    expect(moved).toMatchObject({ 'io.fs.mkdir': 1, 'io.fs.writes': 1 });
+  });
+
+  it('throws the raw error of a refused write', async () => {
+    await expect(writeArdManifest(buildArdManifest([entry]), workDir)).rejects.toMatchObject({ code: expect.stringMatching(/^(?:EISDIR|EPERM|EACCES)$/u) });
   });
 
   it('round-trips through disk without changing the document', async () => {

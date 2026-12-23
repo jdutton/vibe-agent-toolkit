@@ -23,6 +23,7 @@ import {
   outside,
   readdir,
   readdirSync,
+  readFile,
   readFileSync,
   realpath,
   realpathSync,
@@ -30,6 +31,7 @@ import {
   rmSync,
   statSync,
   tempDirectoryName,
+  unlinkSync,
   writeFile,
   writeFileSync,
 } from '../src/io/fs/primitives.js';
@@ -134,6 +136,8 @@ describe('io/fs/primitives', () => {
       ['lstat', () => lstat(at('absent')), 'io.fs.lstat'],
       ['readdirSync', () => readdirSync(at('absent')), 'io.fs.readdir'],
       ['readFileSync', () => readFileSync(at('absent')), 'io.fs.reads'],
+      ['readFile', () => readFile(at('absent')), 'io.fs.reads'],
+      ['unlinkSync', () => unlinkSync(at('absent')), 'io.fs.remove'],
       ['realpath.native', () => realpath.native(at('absent')), 'io.fs.realpath'],
       ['rename', () => rename(at('absent'), at('elsewhere')), 'io.fs.rename'],
     ])('%s', async (_name, run, op) => {
@@ -142,6 +146,12 @@ describe('io/fs/primitives', () => {
 
     it('the throw is the node error itself', () => {
       expect(() => lstatSync(at('absent'))).toThrow(expect.objectContaining({ code: 'ENOENT' }));
+    });
+
+    // `rmSync` refuses a directory with its own ERR_FS_EISDIR, which the errno table does not hold.
+    it('unlinkSync of a directory is refused with the OS errno, and the directory stays', () => {
+      expect(() => unlinkSync(at('dir'))).toThrow(expect.objectContaining({ code: expect.stringMatching(/^(?:EISDIR|EPERM)$/u) as string, syscall: 'unlink' }));
+      expect(nodeFs.existsSync(at('dir/inner.txt'))).toBe(true);
     });
   });
 
@@ -328,6 +338,14 @@ describe('io/fs/primitives', () => {
       const spy = vi.spyOn(nodeFs.promises, 'readdir');
       await readdir(at('dir'));
       expect(spy).toHaveBeenCalledOnce();
+    });
+
+    it('readFile is one call of the promise member, and answers its bytes', async () => {
+      const read = vi.spyOn(nodeFs.promises, 'readFile');
+      const open = vi.spyOn(nodeFs.promises, 'open');
+      expect(await readFile(at('file.txt'))).toEqual(Buffer.from(FILE_TEXT));
+      expect(read.mock.calls).toEqual([[at('file.txt')]]);
+      expect(open).not.toHaveBeenCalled();
     });
 
     it('a spy on a .native member sees the call', () => {

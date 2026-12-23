@@ -6,7 +6,7 @@
 import path from 'node:path';
 
 import { type FsFaultContext, LINK_CHAIN_REFUSED_CODE, linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash, toForwardSlashAnyPlatform, toNfc } from '@vibe-agent-toolkit/utils';
-import { type RealpathTable, realpathRowFrom, isLinkChainRefusedError, followedRealpathSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, type RealpathTable, realpathRowFrom, isLinkChainRefusedError, followedRealpathSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 /**
@@ -20,7 +20,7 @@ import picomatch from 'picomatch';
  * root, so this only ever applies to direct library consumers.
  */
 export function locationRoot(projectRoot: string | undefined): string {
-  return projectRoot ?? process.cwd();
+  return projectRoot ?? currentDirectory();
 }
 
 /**

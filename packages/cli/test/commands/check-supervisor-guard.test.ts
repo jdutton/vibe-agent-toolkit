@@ -13,20 +13,22 @@
 
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, writeFileSync } from 'node:fs';
+import nodeFs, { existsSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import type * as Utils from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { __internal, isStillRunning, type ProgressLog, superviseRun, withProgressLog } from '../../src/commands/resources/check-supervisor.js';
+import { __internal, closeOverlapSink, isStillRunning, openOverlapSink, type ProgressLog, superviseRun, withProgressLog } from '../../src/commands/resources/check-supervisor.js';
+import { startOverlappedSupervision } from '../../src/commands/resources/overlapped-supervision.js';
 import { interruptedQueryRefusal } from '../../src/commands/resources/query-supervision.js';
+import { sinkDescriptorsOf } from '../helpers/overlap-sink-descriptors.js';
 
 const { spawnMock, spawnSyncMock, statMock } = vi.hoisted(() => ({ spawnMock: vi.fn(), spawnSyncMock: vi.fn(), statMock: vi.fn() }));
 // `spawnSync` is the Windows tree kill (`taskkill /T /F` in `killProcessTree`): stubbed so a stand-in
 // pid is never handed to a real taskkill. The stand-in's own `kill` stays what each case asserts.
-// Both routes: the supervisor imports `spawn` by name, and utils' process primitives call
-// `spawnSync` on the module's default object.
+// The io module calls both on the module's default object, so the stubs are its default too.
 vi.mock('node:child_process', () => {
   const stubs = { spawn: spawnMock, spawnSync: spawnSyncMock };
   return { ...stubs, default: stubs };
@@ -92,6 +94,15 @@ function spawnedStandInThatDiesOnKill(): StandInChild {
   return child;
 }
 
+/** Hand out a stand-in that ends well by itself, a turn after the next spawn. */
+function spawnedStandInThatFinishes(): void {
+  const child = new StandInChild();
+  spawnMock.mockImplementationOnce(() => {
+    setImmediate(() => child.end({ code: 0, signal: null }));
+    return child;
+  });
+}
+
 /** Install the guard, watching a stand-in child; returns its release. */
 function guard(child: StandInChild): () => void {
   const installed = __internal.guardSupervision();
@@ -124,6 +135,29 @@ function signalTheGuard(
 /** A progress log for `superviseRun`, under a guard that watches nothing until it is spawned. */
 function progressLog(): ProgressLog & { guard: ReturnType<typeof __internal.guardSupervision> } {
   return { path: 'progress.jsonl', guard: __internal.guardSupervision() };
+}
+
+/** Make the next spawn throw, as Node does for an argument list the OS will not take. */
+function nextSpawnThrows(): void {
+  spawnMock.mockImplementationOnce(() => {
+    throw Object.assign(new Error('spawn E2BIG'), { code: 'E2BIG' });
+  });
+}
+
+/** Every process started so far, as the io module counted it: a Windows tree kill (`taskkill`) is one too. */
+function spawnsCounted(): number {
+  return readWorkCounters()['io.process.spawns'];
+}
+
+/** Run a supervision whose spawn throws `E2BIG`, with its progress log at `path`. */
+async function refusedSpawn(path: string): ReturnType<typeof superviseRun> {
+  nextSpawnThrows();
+  const log = progressLog();
+  try {
+    return await superviseRun({ verb: 'resources check', args: [], log: { ...log, path }, budgetMs: 100, format: 'json', stderr: 'inherit' });
+  } finally {
+    log.guard.release();
+  }
 }
 
 describe('the supervision guard — its lifetime', () => {
@@ -368,9 +402,7 @@ describe('a spawn that THROWS synchronously', () => {
   // line, so the throw is reachable from the operator's own input; it escaped the supervisor and
   // became whatever refusal the escaped error mapped to. It is the `spawn-failed` ending now.
   it('settles as spawn-failed naming the binary, and the query refusal names `--budget 0`', async () => {
-    spawnMock.mockImplementationOnce(() => {
-      throw Object.assign(new Error('spawn E2BIG'), { code: 'E2BIG' });
-    });
+    nextSpawnThrows();
     statMock.mockImplementation(() => ({ size: 0 }));
     const baseline = listenerCounts();
     const log = progressLog();
@@ -385,6 +417,121 @@ describe('a spawn that THROWS synchronously', () => {
     expect(refusal.refusal).toBe('RUN_INCOMPLETE');
     expect(refusal.message).toContain('`--budget 0`');
     expect(refusal.message).not.toMatch(/\bchecks?\b/i);
+  });
+});
+
+describe('what a supervision counts and closes', () => {
+  it('counts a started child once, given an open stdin pipe', async () => {
+    spawnedStandInThatFinishes();
+    statMock.mockImplementation(() => ({ size: 0 }));
+    const log = progressLog();
+    const before = spawnsCounted();
+
+    await superviseRun({ verb: 'resources check', args: ['--x'], log, budgetMs: 60_000, format: 'json', stderr: 'inherit' });
+    log.guard.release();
+
+    expect(spawnsCounted() - before).toBe(1);
+    expect(spawnMock.mock.lastCall).toStrictEqual([process.execPath, ['vat-bin.js', '--x'], { stdio: ['pipe', 'pipe', 'inherit'] }]);
+  });
+
+  it.each([
+    { platform: 'win32', starts: 2, why: 'the child and the taskkill that ends its tree' },
+    { platform: 'linux', starts: 1, why: 'the child alone: the kill is a signal' },
+  ])('counts $starts on $platform when the watchdog kills: $why', async ({ platform, starts }) => {
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    vi.stubEnv('SystemRoot', String.raw`C:\Windows`);
+    Object.defineProperty(process, 'platform', { value: platform });
+    try {
+      spawnedStandInThatDiesOnKill();
+      statMock.mockImplementation(() => ({ size: 0 }));
+      const log = progressLog();
+      const before = spawnsCounted();
+
+      await superviseRun({ verb: 'resources check', args: [], log, budgetMs: 100, format: 'json', stderr: 'inherit' });
+      log.guard.release();
+
+      expect(spawnsCounted() - before).toBe(starts);
+    } finally {
+      Object.defineProperty(process, 'platform', realPlatform);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('ends on an `error` event before any kill as spawn-failed, and kills nothing', async () => {
+    const child = new StandInChild();
+    child.pid = undefined;
+    spawnMock.mockReturnValue(child);
+    const log = progressLog();
+
+    const run = superviseRun({ verb: 'resources check', args: [], log, budgetMs: 60_000, format: 'json', stderr: 'inherit' });
+    child.emit('error', Object.assign(new Error('spawn EAGAIN'), { code: 'EAGAIN' }));
+
+    await expect(run).resolves.toMatchObject({ outcome: 'abnormal', death: { kind: 'spawn-failed', binary: 'vat-bin.js', detail: 'spawn EAGAIN' } });
+    log.guard.release();
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it('counts a spawn that throws once, and reads a progress log no child wrote as empty', async () => {
+    const before = readWorkCounters();
+
+    const run = await refusedSpawn('/no-such-directory/progress.jsonl');
+
+    const after = readWorkCounters();
+    expect(run).toMatchObject({ outcome: 'abnormal', death: { kind: 'spawn-failed' }, log: '' });
+    expect(after['io.process.spawns'] - before['io.process.spawns']).toBe(1);
+    expect(after['io.fs.reads'] - before['io.fs.reads']).toBe(1);
+  });
+
+  it('hands back the whole progress log, decoded, and rethrows a log it may not read', async () => {
+    const read = vi.spyOn(nodeFs, 'readFileSync');
+    read.mockReturnValueOnce(Buffer.from('{"unit":"d\u00e9j\u00e0"}\n', 'utf-8'));
+    await expect(refusedSpawn('progress.jsonl')).resolves.toMatchObject({ log: '{"unit":"d\u00e9j\u00e0"}\n' });
+
+    const refusal = Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+    read.mockImplementationOnce(() => {
+      throw refusal;
+    });
+    await expect(refusedSpawn('progress.jsonl')).rejects.toBe(refusal);
+  });
+
+  it('ends an overlapped spawn that throws as spawn-failed, its write end closed at once and its read end before the directory goes', async () => {
+    const opened = vi.spyOn(nodeFs, 'openSync');
+    const closed = vi.spyOn(nodeFs, 'closeSync');
+    nextSpawnThrows();
+    const before = spawnsCounted();
+
+    const run = await startOverlappedSupervision({
+      verb: 'resources check', args: () => [], budgetMs: 100, format: 'json', isArmed: () => true,
+    });
+    if (run === 'disarmed') throw new Error('expected an armed run');
+    const { writeEnd, readEnd } = sinkDescriptorsOf(opened);
+    const dir = dirname(String(opened.mock.calls.find(([path]) => String(path).endsWith('stderr.log'))?.[0]));
+    expect(closed.mock.calls).toStrictEqual([[writeEnd]]);
+    expect(existsSync(dir)).toBe(true);
+    const turn = await run.atTurn(() => undefined);
+
+    expect(turn).toMatchObject({ value: { outcome: 'abnormal', death: { kind: 'spawn-failed' } }, stderrBytesAtTurn: 0 });
+    expect(spawnsCounted() - before).toBe(1);
+    expect(closed.mock.calls.slice(0, 2)).toStrictEqual([[writeEnd], [readEnd]]);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('closes the held output before a takedown removes the directory, and gives up a sink once per end', () => {
+    // Real numbers are never closed here: both calls are stubbed.
+    const opened = vi.spyOn(nodeFs, 'openSync').mockReturnValueOnce(101).mockReturnValueOnce(102);
+    const closed = vi.spyOn(nodeFs, 'closeSync').mockImplementation(() => undefined);
+    const sink = openOverlapSink('/minted/progress.jsonl');
+    expect(opened.mock.calls).toStrictEqual([['/minted/stderr.log', 'wx', 0o600], ['/minted/stderr.log', 'r', undefined]]);
+    const installed = __internal.guardSupervision();
+    const takeDown = process.listeners('exit').at(-1);
+    installed.holdOutput(sink);
+
+    takeDown?.(0);
+
+    expect(closed.mock.calls).toStrictEqual([[102]]);
+    closeOverlapSink(sink);
+    expect(closed.mock.calls).toStrictEqual([[102], [101]]);
+    installed.release();
   });
 });
 

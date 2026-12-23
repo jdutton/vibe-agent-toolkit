@@ -106,7 +106,6 @@
  * than a partial projection.
  */
 
-import { unlinkSync } from 'node:fs';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import {
@@ -152,7 +151,7 @@ import {
   vatCacheNamespaceRoot,
 } from '@vibe-agent-toolkit/resources';
 import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isPathAbsentError, isVatError, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
-import { markVatCacheRoot, mkdirSyncReal, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { entryPresentAs, markVatCacheRoot, mkdirSyncRealAs, outside } from '@vibe-agent-toolkit/utils/io';
 
 import {
   BLOB_KEYS_TABLE,
@@ -495,11 +494,11 @@ export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
   // a corpus that may be private. The mode is a POSIX mechanism — on Windows it
   // only toggles the read-only bit — so it narrows exposure rather than
   // eliminating it.
-  mkdirSyncReal(directory, { recursive: true, mode: 0o700 });
+  mkdirSyncRealAs('vatState', directory, { recursive: true, mode: 0o700 });
   const databasePath = safePath.join(directory, DATABASE_FILENAME);
   // Asked before the open, which creates the file: only a file that was already
   // there can be damaged, and only one that was there may ever be discarded.
-  const existed = pathPresent(databasePath, 'entry', everywhere('destination'), 'probe');
+  const existed = entryPresentAs('vatState', databasePath, everywhere('destination'));
   try {
     return openStoreAt(databasePath, options);
   } catch (error) {
@@ -786,7 +785,7 @@ export function isStoreUnavailableNow(error: unknown): boolean {
 export function discardStoreDatabase(databasePath: string): void {
   for (const file of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
     try {
-      unlinkSync(file);
+      outside.unlinkSync('vatState', file);
     } catch (error) {
       if (isPathAbsentError(error)) continue;
       throw classifyFsFault(error, { side: 'destination', action: 'discard the unopenable projection store', path: file });
@@ -817,7 +816,7 @@ export function discardStoreDatabase(databasePath: string): void {
  */
 export function isStoreInUse(directory: string): boolean {
   const databasePath = safePath.join(directory, DATABASE_FILENAME);
-  if (!pathPresent(databasePath, 'entry', everywhere('destination'), 'probe')) return false;
+  if (!entryPresentAs('vatState', databasePath, everywhere('destination'))) return false;
   let probe: DatabaseSync | undefined;
   try {
     probe = new DatabaseSync(databasePath);

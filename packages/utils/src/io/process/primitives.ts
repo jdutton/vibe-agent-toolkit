@@ -6,6 +6,8 @@
  *   none is given); a git spawn counts `io.place.git` by construction instead. The child's own I/O
  *   is counted once, as its spawn (design 1.5).
  * - {@link whichSync} counts `io.resolve.calls` and the place of the executable it found.
+ * - {@link openChildOutput} counts its two opens and every read it copies with, at the place of its
+ *   file. No file descriptor leaves: {@link spawn} alone unwraps the slot a child's output goes to.
  * - {@link kill} counts nothing: it is process control, not I/O.
  *
  * Each node function is looked up at call time on the module's default object, so a patch of that
@@ -18,13 +20,17 @@ import nodeChildProcess, {
   type SpawnOptions,
   type SpawnSyncOptions,
   type SpawnSyncReturns,
+  type StdioOptions,
 } from 'node:child_process';
+import nodeFs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import which from 'which';
 
+import { countIo } from '../../work-counters.js';
 import { CHILD_RUNNING, ioTimer, type TimedPlace } from '../place/io-timing.js';
-import { performAtGit, performLookup, performSync } from '../place/primitives.js';
+import { performAtGit, performLater, performLookup, performSync } from '../place/primitives.js';
+import type { IoPurpose } from '../place/purposes.js';
 
 /**
  * Where a spawn is counted: `git` by construction (the long-lived object reader; its cwd is never
@@ -67,16 +73,132 @@ export function spawnAt(place: SpawnPlace, command: string, args: readonly strin
   return performSync('spawn', SPAWNS, cwdOf(options.cwd), null, (at) => timedRunning(start(), at));
 }
 
+/** A place in a child's `stdio` for the write end of a {@link ChildOutput}: opaque, and good only for {@link spawn}. */
+export interface ChildOutputSlot {
+  readonly kind: 'childOutput';
+}
+
+/** Node's `stdio`, whose array may also hold a {@link ChildOutputSlot}. */
+type ChildStdio = StdioOptions | (Extract<StdioOptions, readonly unknown[]>[number] | ChildOutputSlot)[];
+
+/** Node's spawn options, with a {@link ChildOutputSlot} allowed in `stdio`. */
+export interface ChildSpawnOptions extends Omit<SpawnOptions, 'stdio'> {
+  stdio?: ChildStdio | undefined;
+}
+
+/** Each slot's write descriptor, `null` once its write end is closed. The one way from a slot to a descriptor. */
+const slotDescriptors = new WeakMap<object, number | null>();
+
+/** Whether a `stdio` entry is a slot {@link openChildOutput} made, its write end open or closed. */
+function isSlot(entry: unknown): entry is ChildOutputSlot {
+  return typeof entry === 'object' && entry !== null && slotDescriptors.has(entry);
+}
+
+/** The descriptor `slot` stands for; a closed one is refused, as its number may name another file by now. */
+function descriptorOf(slot: ChildOutputSlot): number {
+  const descriptor = slotDescriptors.get(slot);
+  if (typeof descriptor === 'number') return descriptor;
+  throw new Error('a child cannot be given this output: its write end is closed');
+}
+
 /**
- * `child_process.spawn`, counted at the place of the child's cwd.
+ * `child_process.spawn`, counted at the place of the child's cwd. It does not launch a Windows
+ * `.cmd`/`.bat`/`.ps1` wrapper, which is what an npm-installed CLI is there: `spawnHardened` does.
  *
  * @param command - The executable
  * @param args - Its arguments
- * @param options - Passed through
+ * @param options - Passed through, each {@link ChildOutputSlot} in `stdio` as the open file it stands for
  * @returns The child
+ * @throws What Node throws, and an `Error` for a slot whose write end is closed: nothing was started
  */
-export function spawn(command: string, args: readonly string[], options: SpawnOptions): ChildProcess {
-  return spawnAt('classify', command, args, options);
+export function spawn(command: string, args: readonly string[], options: ChildSpawnOptions): ChildProcess {
+  const { stdio, ...rest } = options;
+  if (stdio === undefined) return spawnAt('classify', command, args, rest);
+  return spawnAt('classify', command, args, { ...rest, stdio: Array.isArray(stdio) ? stdio.map((entry) => (isSlot(entry) ? descriptorOf(entry) : entry)) : stdio });
+}
+
+/** A file one child writes its output to and this process copies from: open twice, no descriptor shown. */
+export interface ChildOutput {
+  /** Where the child's `stdio` takes the write end, until it is closed. */
+  readonly slot: ChildOutputSlot;
+  /** Close this process's write end; a child already spawned holds its own copy. Closes once: a later call does nothing. */
+  closeWriteEnd(): void;
+  /**
+   * Hand `write` everything the file holds past `position`, read until a read finds the end. When
+   * `write` throws, so does this, and no new offset is answered: a copy asked again from the same
+   * `position` hands over again the chunks `write` had already taken.
+   *
+   * @param position - The offset already copied
+   * @param write - Where the bytes go; each chunk is a fresh buffer it may keep
+   * @returns The new offset
+   */
+  copyFrom(position: number, write: (chunk: Buffer) => void): number;
+  /** Close the read end. Closes once: a later call does nothing. */
+  closeReadEnd(): void;
+}
+
+/** The mode of a child's output: it can carry tree content, so only this user reads it. Windows ignores it: there the directory's permissions decide. */
+const CHILD_OUTPUT_MODE = 0o600;
+
+/** The most bytes one read of {@link ChildOutput.copyFrom} asks for. */
+const CHILD_OUTPUT_READ_BYTES = 64 * 1024;
+
+/** The entry point a child output's operations are listed under. */
+const OPEN_CHILD_OUTPUT = 'openChildOutput';
+
+/**
+ * Create the file at `path` for a child to write its output to, readable by this user alone where
+ * files have modes, and open it a second time to read it from here. A file or link already there is refused: a file would
+ * keep its own mode, and a link would send the output elsewhere. Counts two opens; each read of a
+ * copy counts one. Both ends must be closed: Windows refuses to remove the directory of an open file.
+ *
+ * @param purpose - Why the file may be outside the root
+ * @param path - The file
+ * @returns The open output
+ * @throws What either open throws (`EEXIST` when something is at `path` already); the write end is closed first when it is the second
+ */
+export function openChildOutput(purpose: IoPurpose, path: string): ChildOutput {
+  const open = (flags: 'wx' | 'r', mode?: number): number =>
+    performSync(OPEN_CHILD_OUTPUT, 'io.fs.open', path, purpose, () => nodeFs.openSync(path, flags, mode));
+  const writeEnd = open('wx', CHILD_OUTPUT_MODE);
+  let readEnd: number | null;
+  try {
+    readEnd = open('r');
+  } catch (error: unknown) {
+    nodeFs.closeSync(writeEnd);
+    throw error;
+  }
+  const slot: ChildOutputSlot = Object.freeze({ kind: 'childOutput' });
+  slotDescriptors.set(slot, writeEnd);
+  const later = performLater(OPEN_CHILD_OUTPUT, path, purpose);
+  return {
+    slot,
+    // Each end is forgotten before its close: its number may name another file from then on.
+    closeWriteEnd: () => {
+      if (slotDescriptors.get(slot) === null) return;
+      slotDescriptors.set(slot, null);
+      nodeFs.closeSync(writeEnd);
+    },
+    copyFrom: (position, write) => {
+      const descriptor = readEnd;
+      if (descriptor === null) throw new Error("a child's output cannot be copied: its read end is closed");
+      let at = position;
+      for (;;) {
+        const chunk = Buffer.allocUnsafe(CHILD_OUTPUT_READ_BYTES);
+        const bytesRead = later.sync('io.fs.reads', () => nodeFs.readSync(descriptor, chunk, 0, chunk.byteLength, at));
+        countIo('io.fs.readBytes', bytesRead);
+        if (bytesRead === 0) return at;
+        at += bytesRead;
+        write(chunk.subarray(0, bytesRead));
+      }
+    },
+    closeReadEnd: () => {
+      const descriptor = readEnd;
+      if (descriptor === null) return;
+      readEnd = null;
+      nodeFs.closeSync(descriptor);
+    },
+  };
 }
 
 /**

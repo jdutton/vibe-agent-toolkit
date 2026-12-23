@@ -26,10 +26,9 @@ import { NO_WORKSPACE_LINKS, workspaceLinks, type WorkspaceLinkTable } from '../
 import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../src/schemas/projection-workspace.js';
 import type { TsconfigDocument } from '../src/schemas/stored-reduce.js';
 import { tsFacadeOver } from '../src/ts-facade.js';
-import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptVersion } from '../src/vendored-typescript.js';
 
-let typescript: typeof ts;
+let typescript: VendoredTypeScript;
 
 beforeAll(async () => {
   typescript = await loadVendoredTypeScript();
@@ -289,7 +288,7 @@ describe('the tsconfig parse job', () => {
 
   it('refuses as parser-unavailable, rather than guessing, when TypeScript lacks an internal the parse calls', () => {
     for (const missing of ['matchFiles', 'optionDeclarations']) {
-      const lacking = { ...typescript, [missing]: undefined } as typeof ts;
+      const lacking = { ...typescript, [missing]: undefined } as VendoredTypeScript;
       let thrown: unknown;
       try {
         tsFacadeOver(lacking);

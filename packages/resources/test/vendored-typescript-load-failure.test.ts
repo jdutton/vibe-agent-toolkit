@@ -29,14 +29,14 @@ const loader = vi.hoisted(() => ({
   failure: undefined as Error | undefined,
   attempts: 0,
   /** What `default` holds instead of {@link STUB}, when set: a module of the wrong shape. */
-  shape: undefined as object | undefined,
+  shape: undefined as object | null | undefined,
 }));
 
 vi.mock('../src/vendor/typescript.cjs', () => ({
   get default() {
     loader.attempts += 1;
     if (loader.failure) throw loader.failure;
-    return loader.shape ?? STUB;
+    return loader.shape === undefined ? STUB : loader.shape;
   },
 }));
 
@@ -112,6 +112,9 @@ describe('loadVendoredTypeScript when the vendored file imports but is not TypeS
     ['an empty module (a 0-byte or wrong-format file)', {}],
     ['a module with createSourceFile but no version', { createSourceFile: stubCreateSourceFile }],
     ['a module with a version but no createSourceFile', { version: 'stub' }],
+    ['a module whose version is not a string', { ...STUB, version: 6 }],
+    ['a module whose createSourceFile is not a function', { ...STUB, createSourceFile: 'stub' }],
+    ['a module that is null', null],
   ])('rejects %s with ParserUnavailableError, never handing callers a module that cannot parse', async (_name, shape) => {
     loader.shape = shape;
     const mod = await freshLoader();
@@ -123,7 +126,9 @@ describe('loadVendoredTypeScript when the vendored file imports but is not TypeS
 
     expect(thrown).toBeInstanceOf(mod.ParserUnavailableError);
     expectNamesVendoredFileByAbsolutePath(thrown);
-    expect((thrown as InstanceType<typeof mod.ParserUnavailableError>).loaderError).toBeInstanceOf(Error);
+    expect((thrown as InstanceType<typeof mod.ParserUnavailableError>).loaderError).toEqual(new Error(
+      'the file imported, but its default export has no createSourceFile function and string version (an empty, truncated or wrong-format file)',
+    ));
   });
 
   it('drops a wrong-shape load from the memo too, so a repaired file loads on the next call', async () => {

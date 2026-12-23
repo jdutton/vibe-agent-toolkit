@@ -109,10 +109,15 @@ const BINARY_SNIFF_CHARS = 8000;
  * test — usually, not always. The consequence of a miss is a slow parse of
  * garbage, which is the cost this function exists to avoid, not a wrong answer.
  *
+ * ## The one test for "are these bytes text"
+ *
+ * {@link contentRoute} decides its `not-text` route with it, and the row-set stage (`extractOne`,
+ * `data-stage.ts`), which has its own extractors and no use for the route's facts, asks it alone.
+ *
  * @param content - The decoded content, as the parser would receive it
  * @returns `true` when the content is binary
  */
-function looksBinary(content: string): boolean {
+export function looksBinary(content: string): boolean {
   const limit = Math.min(content.length, BINARY_SNIFF_CHARS);
   for (let index = 0; index < limit; index += 1) {
     if (content.codePointAt(index) === 0) return true;

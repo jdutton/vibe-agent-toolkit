@@ -44,7 +44,7 @@ import { allDerivedSpecs } from '../../src/projection/derived-table-registry.js'
 import type { RowSetExtractor } from '../../src/projection/row-set-instances.js';
 import { standInTexts } from '../../src/projection/ts-stand-ins.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../../src/schemas/projection-tsconfig.js';
-import type ts from '../../src/vendor/typescript.cjs';
+import type { VendoredTypeScript } from '../../src/vendored-typescript.js';
 import * as VendoredLoader from '../../src/vendored-typescript.js';
 import { extractorOf, inProcessTsconfigParse, stage, staged, type Realized } from '../helpers/data-stage-fixture.js';
 // The resolved import graph's I0 workspace; the CLI arms add their config and markdown to it.
@@ -94,14 +94,14 @@ const stageThread = vi.hoisted(() => ({ calls: [] as Array<{ fn: string; thread:
 vi.mock('../../src/vendored-typescript.js', async (importOriginal) => {
   const original = await importOriginal<typeof VendoredLoader>();
   const { threadId: stageThreadId } = await import('node:worker_threads');
-  let wrapped: Promise<typeof ts> | undefined;
+  let wrapped: Promise<VendoredTypeScript> | undefined;
   return {
     ...original,
-    loadVendoredTypeScript: (): Promise<typeof ts> => {
+    loadVendoredTypeScript: (): Promise<VendoredTypeScript> => {
       stageThread.loads += 1;
       wrapped ??= original.loadVendoredTypeScript().then((module) => wrapTypeScript(module, HOOKED, (fn, text) => {
         stageThread.calls.push({ fn, thread: stageThreadId, text });
-      }) as typeof ts);
+      }) as VendoredTypeScript);
       return wrapped;
     },
   };

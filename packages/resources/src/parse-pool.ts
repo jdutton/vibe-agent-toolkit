@@ -110,7 +110,8 @@ import {
   forbiddenWorkCountPolicy,
   type ForbiddenWorkCountPolicy,
 } from '@vibe-agent-toolkit/utils';
-import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { envSnapshot, followedKindSync, readEnv } from '@vibe-agent-toolkit/utils/io';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import { ioIsTimed, settleWorkerIo, type WorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
 import { type ContentKey, DOCUMENT_PARSER_KINDS } from './content-key.js';
@@ -1194,7 +1195,7 @@ class WorkerParsePool implements ParsePool {
    * The process-wide V8 heap flags every thread of this pool runs under, read once: its threads
    * inherit this process's `execArgv` and environment. See `workerHeapGeometry`.
    */
-  readonly #heapFlags: V8HeapFlags = v8HeapFlags(process.env['NODE_OPTIONS'], process.execArgv);
+  readonly #heapFlags: V8HeapFlags = v8HeapFlags(readEnv('NODE_OPTIONS'), process.execArgv);
 
   constructor(size: number, workerData: PoolWorkerData, parkCap: number) {
     this.size = size;
@@ -2414,7 +2415,8 @@ const parkedWorkers: ParkedWorker[] = [];
  * @returns A string equal for two threads exactly when either may serve the other's pool
  */
 function workerKey(entry: string, workerData: Omit<ParseWorkerData, 'startedAt'>): string {
-  const env = Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b));
+  // By code unit, a total order: collation holds some distinct names equal, and would leave those as listed.
+  const env = Object.entries(envSnapshot()).sort(([a], [b]) => compareCodeUnits(a, b));
   return JSON.stringify([entry, workerData, process.execArgv, env]);
 }
 

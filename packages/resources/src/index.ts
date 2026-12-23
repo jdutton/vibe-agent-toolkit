@@ -296,9 +296,11 @@ export {
   resolveRealPath,
   COLLECTION_MIME_CONFLICT,
   type ContentDemand,
+  type ObservedShape,
   type PathShape,
   type RealizationContext,
   type RealPathResolution,
+  type StatedShape,
 } from './projection/realizations.js';
 export { relativize } from './projection/root-relative-path.js';
 

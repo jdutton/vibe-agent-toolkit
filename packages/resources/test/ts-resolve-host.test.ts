@@ -19,9 +19,9 @@ import { workspaceLinks, type WorkspaceLinkTable } from '../src/projection/works
 import type { WorkspaceDependencyRow, WorkspacePackageRow } from '../src/schemas/projection-workspace.js';
 import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
-let typescript: typeof ts;
+let typescript: VendoredTypeScript;
 
 const ROOT = '/vat/vat-root';
 const EXPORT_SOURCE = 'export const x = 1;\n';

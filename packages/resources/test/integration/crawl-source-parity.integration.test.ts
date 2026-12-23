@@ -31,7 +31,7 @@
  * wrongly included it would still be equal.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
@@ -49,7 +49,6 @@ import {
   type EnumeratedPath,
 } from '../../src/projection/crawl-source.js';
 import { ProjectionBuilder } from '../../src/projection/projection.js';
-import type { PathShape } from '../../src/projection/realizations.js';
 import type { ResourceRealizationRow } from '../../src/schemas/projection-resources.js';
 import { writeFileIn as writeIn } from '../test-helpers.js';
 
@@ -132,7 +131,7 @@ function relativePaths(enumerated: readonly EnumeratedPath[]): string[] {
 function shapeFor(
   enumerated: readonly EnumeratedPath[],
   relativePath: string,
-): PathShape | null | undefined {
+): EnumeratedPath['shape'] | undefined {
   const absolutePath = safePath.resolve(root, relativePath);
   return enumerated.find((entry) => entry.absolutePath === absolutePath)?.shape;
 }
@@ -241,11 +240,11 @@ describe('crawl sources agree on the population', () => {
  *
  * Everything else in this file asserts parity. `shape` is the deliberate
  * exception: it is what lets a realization skip its `lstat`, the git source can
- * answer it from the index for the paths git describes, and the walk declines to
- * answer it at all so that the two cost models stay distinguishable. Asserting
- * it per path rather than in aggregate is what makes the boundary visible —
- * `null` on the git side is not a gap, it is the line where git's knowledge
- * stops and a walk began.
+ * answer it from the index for the paths git describes and from its own look for
+ * the entries git collapsed, and the walk declines to answer it at all so that
+ * the two cost models stay distinguishable. Asserting it per path rather than in
+ * aggregate is what makes the boundary visible — `null` on the git side is not a
+ * gap, it is the line where git's knowledge stops and a walk began.
  */
 describe('path shapes', () => {
   it.each([
@@ -259,13 +258,17 @@ describe('path shapes', () => {
   });
 
   it.each([
-    // A collapsed `ls-files --others --ignored --directory` entry: git spelled
-    // it by `lstat`ing it, and a symlink to a directory is spelled exactly like
-    // a file, so nothing here may be believed.
-    [IGNORED_FILE],
+    [IGNORED_FILE, 'file'],
+    [EMPTY_DIR, 'directory'],
+  ])('the git source carries its own look at the collapsed entry %s, a %s, with its mtime', (relativePath, shape) => {
+    // git spells a symlink to a directory exactly like a file, so a collapsed
+    // `ls-files --others --directory` entry is `lstat`ed rather than believed.
+    expect(shapeFor(gitted, relativePath)).toEqual({ shape, mtime: lstatSync(safePath.resolve(root, relativePath)).mtime });
+  });
+
+  it.each([
     [BURIED],
     ['ignored-dir/deep'],
-    [EMPTY_DIR],
   ])('the git source declines to describe %s, which it walked rather than held', (relativePath) => {
     expect(shapeFor(gitted, relativePath)).toBeNull();
   });

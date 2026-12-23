@@ -216,12 +216,6 @@ packages/cli/src/commands/rag/query-command.ts
   process cwd
 packages/cli/src/commands/resources/check-progress.ts
   builtin node:fs#appendFileSync
-packages/cli/src/commands/resources/check-supervisor.ts
-  builtin node:child_process#spawn
-  builtin node:fs#closeSync
-  builtin node:fs#openSync
-  builtin node:fs#readFileSync
-  builtin node:fs#readSync
 packages/cli/src/commands/resources/check.ts
   process cwd
   process stdin
@@ -291,10 +285,6 @@ packages/cli/src/utils/validate-help-files.ts
   builtin node:fs#readdirSync
 packages/cli/src/version.ts
   builtin node:fs#readFileSync
-packages/discovery/src/scanners/local-scanner.ts
-  builtin node:fs#*
-packages/projection-sqlite/src/store.ts
-  builtin node:fs#unlinkSync
 packages/rag-lancedb/src/chunk-table-failure.ts
   builtin node:fs#*
 packages/rag-lancedb/src/database-directory.ts
@@ -331,13 +321,6 @@ packages/resource-compiler/src/transformer/module-generator.ts
   builtin node:fs#readFileSync
 packages/resource-compiler/src/transformer/path-resolver.ts
   package typescript#sys
-packages/resources/src/ard/manifest.ts
-  builtin node:fs/promises#mkdir
-  builtin node:fs/promises#writeFile
-packages/resources/src/cache-namespace.ts
-  builtin node:fs#readFileSync
-packages/resources/src/config-parser.ts
-  process cwd
 packages/resources/src/content-cache.ts
   builtin node:fs#promises
 packages/resources/src/external-link-cache.ts
@@ -350,46 +333,4 @@ packages/resources/src/external-link-validator.ts
   process env:USERNAME
 packages/resources/src/link-auth-content-fetch.ts
   global fetch
-packages/resources/src/link-auth/expand-macro.ts
-  builtin node:fs#readFileSync
-packages/resources/src/link-auth/resolve-token.ts
-  process env
-packages/resources/src/okf/discovery.ts
-  builtin node:fs/promises#readdir
-packages/resources/src/parse-cache.ts
-  builtin node:fs#promises
-  process env
-packages/resources/src/parse-dispatcher.ts
-  process env
-  process env:VAT_PARSE_TRANSPORT
-packages/resources/src/parse-pool.ts
-  process env
-  process env:NODE_OPTIONS
-packages/resources/src/parse-timing.ts
-  process env:VAT_PARSE_TIMING
-packages/resources/src/parse-tokenize-probe.ts
-  process env
-packages/resources/src/parse-worker.ts
-  process env:NODE_OPTIONS
-packages/resources/src/projection/content-cache.ts
-  builtin node:fs/promises#open
-packages/resources/src/projection/contributors/filesystem-extent.ts
-  builtin node:fs#lstatSync
-  builtin node:fs#readdirSync
-  builtin node:fs#readlinkSync
-packages/resources/src/projection/crawl-source.ts
-  builtin node:fs#lstatSync
-  process env
-packages/resources/src/projection/harness/claude-code.ts
-  builtin node:os#homedir
-packages/resources/src/projection/realizations.ts
-  builtin node:fs#lstatSync
-packages/resources/src/projection/reduce-outcomes-dump.ts
-  process env
-packages/resources/src/resource-registry.ts
-  process cwd
-packages/resources/src/schema-loader.ts
-  builtin node:os#homedir
-packages/resources/src/utils.ts
-  process cwd
 `);

@@ -8,6 +8,7 @@
  * that files were read.
  */
 import { chmodSync, existsSync } from 'node:fs';
+import nodeOs from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -312,6 +313,18 @@ describe('loadSchema', () => {
     expect(error.ref).toBe(ref);
     expect(error.referrer).toBe(safePath.join(suite.tempDir, ROOT));
     expect(error.message).toContain('network or device path');
+  });
+
+  it('shows a path under the home directory by its last segment, a space in the home included', () => {
+    vi.spyOn(nodeOs, 'homedir').mockReturnValue('/planted/ho me');
+    writeSchemaFiles(suite.tempDir, { [ROOT]: { type: 'string', pattern: '( /planted/ho me/deep/x.json ' } });
+    try {
+      const { message } = sanitizedLoadError(suite.tempDir);
+      expect(message).toContain('.../x.json');
+      expect(message).not.toContain('me/deep');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('shows a $ref exactly as written, however path-like, while sanitizing the rest', () => {

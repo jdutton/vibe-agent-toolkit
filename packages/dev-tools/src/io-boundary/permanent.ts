@@ -18,10 +18,6 @@ const RESOURCES = 'packages/resources/src';
 const PARSE_WORKER = 'parse-worker';
 const VAT_BIN = 'packages/vibe-agent-toolkit/bin/vat';
 
-function loads(file: string, reason: string): PermanentEntry {
-  return { file, kind: 'builtin', member: 'node:module#createRequire', reason, debt: CODE_LOADING };
-}
-
 function thread(module: string, binding: string, reason: string): PermanentEntry {
   return { file: `${RESOURCES}/${module}.ts`, kind: 'builtin', member: `node:worker_threads#${binding}`, reason, debt: WORKERS };
 }
@@ -35,9 +31,7 @@ function onGlobalThis(file: string, reason: string): PermanentEntry {
 }
 
 export const IO_BOUNDARY_PERMANENT: readonly PermanentEntry[] = [
-  loads(`${RESOURCES}/projection/data-extractor.ts`, 'loads `jsonc-parser` on first use'),
-  loads(`${RESOURCES}/projection/data-ini.ts`, 'loads `ini` on first use'),
-  loads(VAT_BIN, 'finds the installed cli before any of VAT is loaded'),
+  { file: VAT_BIN, kind: 'builtin', member: 'node:module#createRequire', reason: 'finds the installed cli before any of VAT is loaded', debt: CODE_LOADING },
   { file: VAT_BIN, kind: 'load', member: 'import()', reason: 'runs the cli it found, whose path is known only then', debt: CODE_LOADING },
 
   thread('parse-cache', 'threadId', 'keeps two threads from writing one temporary file name'),

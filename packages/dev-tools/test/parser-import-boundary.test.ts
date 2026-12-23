@@ -12,8 +12,8 @@
  *
  * Parser modules are:
  *
- * - the parser libraries themselves ({@link isParserLibrary}), the npm
- *   `typescript` among them: VAT's one TypeScript is the vendored copy, so a
+ * - the parser libraries themselves ({@link isParserLibrary}) and the npm
+ *   `typescript` ({@link isTypeScript}): VAT's one TypeScript is the vendored copy, so a
  *   second load path to the project's own `typescript` is red;
  * - this repository's own parser modules in `resources` ({@link isParserModule}),
  *   reached by a relative import or a package subpath, the vendored TypeScript
@@ -40,15 +40,15 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { shippingCodeSources } from '../src/package-sources.js';
-import { loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.js';
+import { isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.js';
 
 import { shippingImporters } from './shipping-importers.js';
 
-/** Parser libraries named exactly. */
-const PARSER_LIBRARY_NAMES: ReadonlySet<string> = new Set(['remark', 'unified', 'marked', 'jsonc-parser', 'ini', 'typescript']);
+/** Parser libraries named exactly; TypeScript is {@link isTypeScript}'s. */
+const PARSER_LIBRARY_NAMES: ReadonlySet<string> = new Set(['remark', 'unified', 'marked', 'jsonc-parser', 'ini']);
 
-/** Prefixes of parser libraries and their parts (`remark-parse`, `mdast-util-…`, `micromark/lib/…`, `typescript/lib/…`). */
-const PARSER_LIBRARY_PREFIXES = ['remark-', 'mdast-', 'micromark', 'parse5', 'markdown-it', 'typescript/'] as const;
+/** Prefixes of parser libraries and their parts (`remark-parse`, `mdast-util-…`, `micromark/lib/…`). */
+const PARSER_LIBRARY_PREFIXES = ['remark-', 'mdast-', 'micromark', 'parse5', 'markdown-it'] as const;
 
 /** This repository's own parser modules in `resources`, by base name. */
 const PARSER_MODULES: ReadonlySet<string> = new Set([
@@ -71,14 +71,6 @@ const PARSER_MODULES: ReadonlySet<string> = new Set([
   'ts-export-rows',
 ]);
 
-/** The vendored TypeScript's path ending; with {@link isVendoredTypeScript}'s relative-path test, never a bare `typescript`. */
-const VENDORED_TYPESCRIPT = /\/vendor\/typescript(?:\.cjs)?$/;
-
-/** Whether `specifier` reaches the vendored TypeScript: a relative path into a `vendor/` directory. */
-function isVendoredTypeScript(specifier: string): boolean {
-  return specifier.startsWith('.') && VENDORED_TYPESCRIPT.test(specifier);
-}
-
 /** A module specifier's base name without its runtime extension (`.js` or `.cjs`). */
 function baseName(specifier: string): string {
   return specifier.slice(specifier.lastIndexOf('/') + 1).replace(/\.c?js$/, '');
@@ -91,7 +83,6 @@ function isParserLibrary(specifier: string): boolean {
 
 /** Whether `specifier` reaches one of resources' own parser modules: relatively, or by the package subpath. */
 function isParserModule(specifier: string): boolean {
-  if (isVendoredTypeScript(specifier)) return true;
   if (!specifier.startsWith('.') && !specifier.startsWith('@vibe-agent-toolkit/resources/')) return false;
   return PARSER_MODULES.has(baseName(specifier));
 }
@@ -127,8 +118,7 @@ function literalArgument(node: ts.CallExpression): string | undefined {
 
 /**
  * The specifier a CommonJS load evaluates, or undefined: `createRequire(…)('x')`
- * on the spot (how a module reaches a library with no `exports` map,
- * `jsonc-parser`), or `<name>('x')` for a {@link requireNames} name.
+ * on the spot, or `<name>('x')` for a {@link requireNames} name.
  *
  * `require.resolve('x')` is NOT a load: it finds the file and evaluates nothing,
  * so its callee — a property access, not one of the names — never matches.
@@ -192,7 +182,7 @@ function parserImports(body: string, file = 'module.ts'): string[] {
   return nodes
     .map((node) => valueSpecifier(node, names))
     .filter((specifier): specifier is string => specifier !== undefined)
-    .filter((specifier) => isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && specifier === 'yaml'));
+    .filter((specifier) => isTypeScript(specifier, file) || isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && specifier === 'yaml'));
 }
 
 /** Why the `resource-compiler` transformer may import the npm `typescript`. */
@@ -230,9 +220,9 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resources/src/projection/claude-memory.ts':
     'Claude Code\'s memory-file reader (`marked` lexer and its `gB` frontmatter split), the harness facts lane the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/data-extractor.ts':
-    'the `data` instance\'s extractor (`jsonc-parser`, by `createRequire`, the YAML variant\'s `data-yaml` and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
+    'the `data` instance\'s extractor (`jsonc-parser`, the YAML variant\'s `data-yaml` and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/data-ini.ts':
-    'the `.npmrc` variant\'s extractor (npm\'s `ini`, by `createRequire`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
+    'the `.npmrc` variant\'s extractor (npm\'s `ini`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/vendored-typescript.ts':
     'the one loader of the vendored TypeScript (`vendor/typescript.cjs`), deferred inside its load function; the only importer of that file, and imported by the two worker jobs that run TypeScript (the tsconfig parse and the ts extractor) by the resolve step, its one main-thread importer, by the TypeScript facade (for its refusal of a missing member), and by the tsconfig step (for `vendoredTypeScriptVersion`, which loads nothing), alone.',
   'packages/resources/src/projection/tsconfig-parse.ts':
@@ -316,7 +306,8 @@ describe('only the parse worker\'s closure imports a parser', () => {
   });
 
   it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the tsconfig parse, the ts extractor, the resolve step, the tsconfig step (for the version alone) and the TypeScript facade, nor either job but the parser loader, nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
-    expect(importersOf(VENDORED_TYPESCRIPT)).toEqual(['packages/resources/src/vendored-typescript.ts']);
+    const vendored = [...importers].filter(([file, found]) => found.some((specifier) => isVendoredTypeScript(specifier, file)));
+    expect(vendored.map(([file]) => file)).toEqual(['packages/resources/src/vendored-typescript.ts']);
     expect(importersOf(/vendored-typescript(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
       'packages/resources/src/projection/ts-extractor.ts',
       RESOLVE_STEP,

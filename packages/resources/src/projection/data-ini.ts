@@ -48,7 +48,10 @@
  * names the (allowlisted) key and never a value.
  */
 
-import { createRequire } from 'node:module';
+// The ambient types of `ini` (it ships none), referenced here so they travel with this import into
+// any program that reaches this file, not only resources' own.
+/// <reference path="../types/ini.d.ts" />
+import ini from 'ini';
 
 import type { OutputLimitName, ParseLimits } from '../parse-limits.js';
 import type { DataNodeType } from '../schemas/projection-data.js';
@@ -57,17 +60,6 @@ import { encodeJsonPointerSegment } from '../utils.js';
 import type { DataExtraction, ExtractedDataCondition, ExtractedDataNode } from './data-extractor.js';
 import { loneSurrogateDefect, memberOrder, pushNodeConditions, settleRows } from './data-row-rules.js';
 import { lineStarts, positionOf } from './line-index.js';
-
-/** The slice of `ini`'s API read here (it ships no types). */
-interface IniLibrary {
-  decode(text: string): Record<string, unknown>;
-}
-
-/**
- * `ini`, loaded by a literal `createRequire`: it is CommonJS with no `exports`
- * map and no types, as `jsonc-parser` is in `data-extractor.ts`.
- */
-const ini = createRequire(import.meta.url)('ini') as IniLibrary;
 
 /**
  * The reviewed list of the only top-level `.npmrc` keys stored. Adding a key is

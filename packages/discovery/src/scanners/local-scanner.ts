@@ -1,10 +1,10 @@
-import * as fs from 'node:fs';
+import type { Stats } from 'node:fs';
 import * as path from 'node:path';
 
 import { fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot, GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { followedKindSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { direntKindFollowingSync, readdirSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { detectFormat } from '../detectors/format-detector.js';
 import { createPatternFilter } from '../filters/pattern-filter.js';
@@ -29,7 +29,7 @@ const PERFORMANCE_POISON: readonly string[] = NEVER_CRAWL_GLOBS;
  * caller classifying by errno (`fsFaultOf`) still sees it. The root is the operator's own
  * argument, so it is its own `within` (`link-following.ts`).
  */
-function statScanRoot(absolutePath: string): fs.Stats {
+function statScanRoot(absolutePath: string): Stats {
   try {
     return requireFollowedStatSync(absolutePath, absolutePath);
   } catch (error) {
@@ -80,11 +80,12 @@ export async function scan(options: ScanOptions): Promise<ScanSummary> {
         unreadable: { degrade: (refusal) => unreadable.push(refusal) },
       });
     } else {
-      // Non-recursive: only immediate children, a linked one followed with its chain read
-      // beneath the scan root first (`link-following.ts`). A dangling link is not a file.
-      filePaths = fs.readdirSync(absolutePath)
-        .map(name => safePath.join(absolutePath, name))
-        .filter(p => followedKindSync(p, absolutePath) === 'file');
+      // Non-recursive: only immediate children. The listing says what a plain entry is; only a
+      // link is followed, its chain read beneath the scan root first (`link-following.ts`). A
+      // dangling link is not a file.
+      filePaths = readdirSync(absolutePath, { withFileTypes: true })
+        .filter((entry) => direntKindFollowingSync(absolutePath, entry, absolutePath) === 'file')
+        .map((entry) => safePath.join(absolutePath, entry.name));
     }
   } else {
     throw new Error(`Path is neither file nor directory: ${absolutePath}`);

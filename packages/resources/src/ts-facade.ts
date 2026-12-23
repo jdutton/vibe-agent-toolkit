@@ -29,7 +29,7 @@ import { VatError } from '@vibe-agent-toolkit/utils';
 
 import type { TsPathFunctions } from './projection/synthetic-root.js';
 import type ts from './vendor/typescript.cjs';
-import { vendoredTypeScriptLacks } from './vendored-typescript.js';
+import { type VendoredTypeScript, vendoredTypeScriptLacks } from './vendored-typescript.js';
 
 /** A member TypeScript's public API exports, called through the facade as is. */
 const ADMITTED_FUNCTIONS = [
@@ -117,7 +117,7 @@ export interface TsInternals extends TsPathFunctions {
 }
 
 /** The admitted view of the vendored TypeScript. */
-export type TsFacade = Readonly<Pick<typeof ts, AdmittedMember>> & {
+export type TsFacade = Readonly<Pick<VendoredTypeScript, AdmittedMember>> & {
   readonly internals: Readonly<Pick<TsInternals, AdmittedInternal>>;
 };
 
@@ -175,15 +175,14 @@ function requiringHost<A extends readonly unknown[], R>(member: string, hostInde
 }
 
 /**
- * @param holder - The loaded module, or its internals
+ * @param value - What the module holds under `name`
  * @param name - The member
  * @param type - What the member must be
  * @param caller - Who relies on it, as the refusal names it
  * @returns The member
  * @throws {ParserUnavailableError} If the module lacks it
  */
-function admitted(holder: Record<string, unknown>, name: string, type: 'function' | 'string' | 'object', caller: string): unknown {
-  const value = holder[name];
+function admitted(value: unknown, name: string, type: 'function' | 'string' | 'object', caller: string): unknown {
   if (typeof value !== type || value === null) throw vendoredTypeScriptLacks(name, caller);
   return value;
 }
@@ -195,22 +194,22 @@ function admitted(holder: Record<string, unknown>, name: string, type: 'function
  * @returns The frozen facade; every member it does not admit throws naming itself
  * @throws {ParserUnavailableError} If the module lacks an admitted member
  */
-export function tsFacadeOver(typescript: typeof ts): TsFacade {
-  const holder = typescript as unknown as Record<string, unknown>;
+export function tsFacadeOver(typescript: VendoredTypeScript): TsFacade {
+  const holder = typescript as VendoredTypeScript & Readonly<Record<string, unknown>>;
   const caller = 'the TypeScript facade';
   const internals: Record<string, unknown> = {};
-  for (const name of ADMITTED_INTERNAL_FUNCTIONS) internals[name] = admitted(holder, name, 'function', caller);
+  for (const name of ADMITTED_INTERNAL_FUNCTIONS) internals[name] = admitted(holder[name], name, 'function', caller);
   for (const name of ADMITTED_INTERNAL_VALUES) {
-    internals[name] = Object.freeze([...admitted(holder, name, 'object', caller) as readonly unknown[]]);
+    internals[name] = Object.freeze([...admitted(holder[name], name, 'object', caller) as readonly unknown[]]);
   }
   const members: Record<string, unknown> = {};
   for (const name of ADMITTED_FUNCTIONS) {
-    const call = admitted(holder, name, 'function', caller) as (...args: unknown[]) => unknown;
+    const call = admitted(holder[name], name, 'function', caller) as (...args: unknown[]) => unknown;
     const hostIndex = HOST_ARGUMENT[name];
     members[name] = hostIndex === undefined ? call : requiringHost(name, hostIndex, call);
   }
-  for (const name of ADMITTED_VALUES) members[name] = admitted(holder, name, 'string', caller);
-  for (const name of ADMITTED_ENUMS) members[name] = Object.freeze({ ...admitted(holder, name, 'object', caller) as object });
+  for (const name of ADMITTED_VALUES) members[name] = admitted(holder[name], name, 'string', caller);
+  for (const name of ADMITTED_ENUMS) members[name] = Object.freeze({ ...admitted(holder[name], name, 'object', caller) as object });
   members['internals'] = guarded(internals, 'internals.');
   return guarded(members, '') as unknown as TsFacade;
 }

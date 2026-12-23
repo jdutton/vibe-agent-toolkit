@@ -153,7 +153,8 @@ let baseDirectory: string;
 let foldsCase: boolean;
 
 beforeAll(async () => {
-  typescript = await loadVendoredTypeScript();
+  // The whole module: this compares against TypeScript's own reads of a real tree.
+  typescript = await loadVendoredTypeScript() as typeof ts;
   sweepTs = typescript as unknown as SweepTs;
   baseDirectory = mkdirSyncReal(safePath.join(normalizedTmpdir(), `vat-sweep-${randomUUID()}`), { recursive: true });
   rootName = 'sweep-root';

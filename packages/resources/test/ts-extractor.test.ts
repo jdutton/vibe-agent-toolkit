@@ -22,9 +22,9 @@ import {
 } from '../src/projection/ts-extractor.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
-let typescript: typeof ts;
+let typescript: VendoredTypeScript;
 
 beforeAll(async () => {
   typescript = await loadVendoredTypeScript();
@@ -33,19 +33,19 @@ beforeAll(async () => {
 const VARIANTS: readonly TsVariant[] = ['ts', 'dts', 'tsx', 'js'];
 
 /** The vendored module with `createSourceFile` wrapped to record the name of every call. */
-function recordingModule(): { readonly module: typeof ts; readonly names: string[] } {
+function recordingModule(): { readonly module: VendoredTypeScript; readonly names: string[] } {
   const names: string[] = [];
   const original = typescript.createSourceFile.bind(typescript);
   const wrapped: typeof ts.createSourceFile = (fileName, ...rest) => {
     names.push(fileName);
     return original(fileName, ...rest);
   };
-  const module = Object.create(typescript, { createSourceFile: { value: wrapped } }) as typeof ts;
+  const module = Object.create(typescript, { createSourceFile: { value: wrapped } }) as VendoredTypeScript;
   return { module, names };
 }
 
 /** Extract under the default limits. */
-function extract(text: string, variant: TsVariant, module: typeof ts = typescript): TsExtraction {
+function extract(text: string, variant: TsVariant, module: VendoredTypeScript = typescript): TsExtraction {
   return extractTsRows(module, { text, variant }, DEFAULT_PARSE_LIMITS);
 }
 

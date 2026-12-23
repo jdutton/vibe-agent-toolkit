@@ -22,8 +22,7 @@ import type { TsconfigJobAnswer, TsconfigJobInput } from '../src/projection/tsco
 import { jsonTextOf, resolveTsconfig, type TsconfigAnswer, type TsconfigRefusal, type TsconfigRows } from '../src/projection/tsconfig-step.js';
 import { NO_WORKSPACE_LINKS, workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
-import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { evictingFirstDeclaredRead, extractorOf, inProcessTsconfigParse, stage, staged, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
@@ -42,7 +41,7 @@ const PARSE_ERRORS = 'TSCONFIG_PARSE_ERRORS';
 /** Only `data__routes`: the step's reads are its own. */
 const ROUTES_ONLY: RowSetDemand = { tables: [], dataRoutes: true, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false };
 
-let typescript: typeof ts;
+let typescript: VendoredTypeScript;
 
 beforeAll(async () => {
   typescript = await loadVendoredTypeScript();

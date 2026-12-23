@@ -13,11 +13,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { combineOutputMaps, isEmittingConfig, outputMapOf, type OutputMapConfig } from '../src/projection/ts-output-map.js';
 import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { parseInMemoryTsconfig } from './helpers/in-memory-tsconfig.js';
 
-let typescript: typeof ts;
+let typescript: VendoredTypeScript;
 let facade: TsFacade;
 
 beforeAll(async () => {
@@ -54,7 +54,7 @@ function parsedFixture(name: string): ts.ParsedCommandLine {
 }
 
 /** The map the plain (quadratic) call gives: output to its inputs, one call per input on `parsed` itself. */
-function plainMap(module: typeof ts, parsed: ts.ParsedCommandLine): Map<string, string[]> {
+function plainMap(module: VendoredTypeScript, parsed: ts.ParsedCommandLine): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const input of parsed.fileNames) {
     for (const output of module.getOutputFileNames(parsed, input, false)) map.set(output, [...(map.get(output) ?? []), input]);
@@ -68,8 +68,8 @@ function entriesOf(map: ReadonlyMap<string, readonly string[]> | undefined): Rec
 }
 
 /** A module whose `getCommonSourceDirectoryOfConfig` answers the seeded rule instead of TypeScript's. */
-function withCommonSourceDirectory(module: typeof ts, rule: (parsed: OutputMapConfig) => string): typeof ts {
-  return { ...module, getCommonSourceDirectoryOfConfig: rule } as typeof ts;
+function withCommonSourceDirectory(module: VendoredTypeScript, rule: (parsed: OutputMapConfig) => string): VendoredTypeScript {
+  return { ...module, getCommonSourceDirectoryOfConfig: rule } as VendoredTypeScript;
 }
 
 describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input answer', () => {
@@ -130,7 +130,7 @@ describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input ans
         commonCalls += 1;
         return internals.getCommonSourceDirectoryOfConfig(config, ignoreCase);
       },
-    } as typeof ts);
+    } as VendoredTypeScript);
     outputMapOf(watched, parsed, false);
     expect(parsed.fileNames).toHaveLength(2);
     expect(fileNameCounts).toEqual([1, 1]);
@@ -147,7 +147,7 @@ describe('outputMapOf: the shadow build equals TypeScript\'s plain per-input ans
   });
 
   it('refuses at the facade, naming the internal, when the one it calls is missing', () => {
-    const lacking = { ...typescript, getCommonSourceDirectoryOfConfig: undefined } as unknown as typeof ts;
+    const lacking = { ...typescript, getCommonSourceDirectoryOfConfig: undefined } as unknown as VendoredTypeScript;
     expect(() => tsFacadeOver(lacking)).toThrow('has no getCommonSourceDirectoryOfConfig');
   });
 });
