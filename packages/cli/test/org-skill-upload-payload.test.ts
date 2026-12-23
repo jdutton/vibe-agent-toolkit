@@ -1358,6 +1358,7 @@ describe('what installFromLocal reads from a directory', () => {
     beforeRead.then = () => writeFileSync(safePath.join(tempDir, 'swapped-after', 'SKILL.md'), '---\nname: second-name\ndescription: d\n---\n');
     const { sent, error } = await uploadAfter('swapped-after', () => undefined);
 
+    expect(beforeRead.then, 'SKILL.md was never read, so nothing was swapped').toBeUndefined();
     expect(error).toBeUndefined();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('filename="sample/SKILL.md"');

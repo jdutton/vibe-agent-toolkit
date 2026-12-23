@@ -1038,7 +1038,7 @@ function discoverPluginLocalSkills(
   // Gitignored dirs are excluded from this list — ignoring one IS the instruction.
   for (const dir of untrackedSkillDirs) {
     logger.info(
-      `warning: skills/${dir}/SKILL.md exists but is not tracked by git, so it was NOT packaged ` +
+      `warning: ${shownName(safePath.join('skills', dir, 'SKILL.md'))} exists but is not tracked by git, so it was NOT packaged ` +
         `into this plugin (the plugin build ships tracked files only). Run \`git add\` on it, or ` +
         `add it to .gitignore to silence this.`,
     );
