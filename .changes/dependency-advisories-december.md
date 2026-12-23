@@ -14,13 +14,5 @@
   name record are listed as types VAT does not read, so they are refused as such. A file or directory
   header that carries a link name is now accepted. A metadata record too large to read is refused as
   unreadable, where it was refused as a special entry.
-- **`@vibe-agent-toolkit/resources` still installs css-what 6.x** (three moderate selector-parsing
-  advisories, fixed only in 8.1.0) through `markdown-link-check`, whose `cheerio-select` accepts no
-  newer. VAT hands it fixed selectors only; no action needed.
-- **`@vibe-agent-toolkit/resources` still installs domutils 3.x** (two high and four moderate advisories,
-  GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762,
-  GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w, fixed only in 4.1.0) through `markdown-link-check`, whose `cheerio` 1.2.0 (its newest
-  release) stops working on domutils 4, so do not override it. It is used only by
-  `vat resources validate --check-external-urls` and `ExternalLinkValidator`, on one URL at a time from the
-  files you check. A link written to carry very deep markup can make that run slow, never wrong: check
-  external URLs only in files you trust until a fixed `cheerio` is out.
+- **`@vibe-agent-toolkit/resources` no longer installs css-what 6.x or domutils 3.x**, which have open
+  advisories: they came only through `markdown-link-check`, which is removed. Reinstall to pick it up.

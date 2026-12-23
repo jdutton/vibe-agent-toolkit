@@ -593,13 +593,12 @@ directories are last: a fixture written and read as UTF-8 by the same test is a 
 content read.
 
 Inside the scope the whole exemption set is **one `exemptFiles` entry** — the seam's own
-`text-content.ts` — plus **six call sites**, each naming its category:
+`text-content.ts` — plus these call sites, each naming its category:
 
 | site | category | what the justification names |
 |---|---|---|
 | `resources/parse-cache.ts` | 2 | its own `set()` wrote the entry as UTF-8 |
-| `resources/content-cache.ts` | 2 | its own writer, five lines up |
-| `resources/external-link-cache.ts` | 2 | its own `save()` |
+| `resources/external-link-cache.ts` | 2 | its own `replaceFile()` |
 | `resources/cache-namespace.ts` | 2 | VAT's own published manifest |
 | `resources/link-auth/expand-macro.ts` | 2 | `macros.yaml`, an asset this package authors and publishes |
 | `resources/link-auth/resolve-token.ts` | 3 | stdout of the credential helper spawned above |

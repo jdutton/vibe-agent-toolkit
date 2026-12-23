@@ -278,7 +278,7 @@ When a collection's frontmatter schema declares a URI-family `format` on a field
 - Relative paths are resolved against the source file's directory and checked for existence.
 - `#anchor` fragments are validated against the target file's headings.
 - Gitignore safety is enforced: non-ignored files cannot reference gitignored targets.
-- Absolute `http(s)://` URLs feed into the existing external URL health check (when `checkUrlLinks: true` is set on the collection); otherwise they're silently skipped.
+- Absolute `http(s)://` URLs are requested only when you run `vat resources validate --check-external-urls` (see [External URL Validation](../external-url-validation.md)); otherwise they're silently skipped.
 - `mailto:` values are silently skipped.
 - Unknown URI schemes (`tel:`, `javascript:`, etc.) emit `FRONTMATTER_UNKNOWN_LINK` (a `warning` by default).
 

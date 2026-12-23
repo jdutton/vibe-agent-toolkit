@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type Answer,
   connectionFailure,
+  encodedBody,
   endpointOf,
   firstHop,
   headersOf,
@@ -188,6 +189,25 @@ describe('a 429', () => {
     expect(retried.headers).toEqual({ authorization: 'Bearer t', 'x-key': 'k' });
     const last = after(after(retried, redirect('/moved'), RETRY), answer(429), RETRY);
     expect(nextHop(last, answer(429), RETRY, NOW)).toBeNull();
+  });
+});
+
+describe('encodedBody', () => {
+  const FROM = new URL(START);
+
+  it.each([undefined, '', 'identity', 'Identity', 'identity, identity'])('takes a body sent as %j', (encoding) => {
+    expect(encodedBody(encoding === undefined ? {} : { 'content-encoding': encoding }, FROM)).toBeNull();
+  });
+
+  it.each([
+    ['gzip', ' (gzip)'],
+    ['BR', ' (br)'],
+    ['identity, x-gzip', ' (x-gzip)'],
+    ['gzip,zstd', ' (gzip, zstd)'],
+    ['secret', ''],
+    ['gzip, secret', ''],
+  ])('refuses one sent as %j, naming registered encodings only', (encoding, named) => {
+    expect(encodedBody({ 'content-encoding': encoding }, FROM)).toMatchObject({ code: 'NET_ENCODED', message: `the body from a.test:443 is encoded${named}` });
   });
 });
 

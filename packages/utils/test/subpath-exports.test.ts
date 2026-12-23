@@ -403,6 +403,7 @@ const TESTING_EXPORTS = [
   'resolveExecutable',
   'scratchTmpdirEnv',
   'seededRandom',
+  'selfSignedCert',
   'setupAsyncTempDirSuite',
   'setupSyncTempDirSuite',
   'snapshotTree',

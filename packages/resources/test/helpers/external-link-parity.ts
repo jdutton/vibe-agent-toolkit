@@ -1,6 +1,7 @@
 /** Runs one parity row and compares what it did with what the captured data says it did. */
 
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -8,7 +9,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { vi } from 'vitest';
 
-import type { LinkValidationResult } from '../../src/external-link-validator.js';
+import { ExternalLinkValidator, type LinkValidationResult } from '../../src/external-link-validator.js';
 import { ResourceRegistry } from '../../src/resource-registry.js';
 
 import { probeLink, recordRetryWaits, type ProbeOutcome, type ProbeRequest } from './external-link-parity-probe.js';
@@ -45,6 +46,8 @@ const CHANGE_NAMES = {
   V6: 'Retry-After dates are honoured and the wait is capped',
   V9: 'only Basic answers a challenge',
   V10: 'a proxy that refuses or fails is an error, never stored',
+  V11: 'an answer that may pass is never stored',
+  V12: 'a dead link says its status',
 } as const;
 
 type ChangeName = keyof typeof CHANGE_NAMES;
@@ -146,33 +149,33 @@ async function probeInChild(request: ProbeRequest, env: Record<string, string | 
   return outcome;
 }
 
-/** Stands in for the document's link, so a URL that Markdown cannot carry still gets its finding. */
-const PLACEHOLDER_URL = 'https://page.invalid/';
-const VALIDATOR_MODULE = '../../src/external-link-validator.js';
+/** The answer each document's link gets. Every document has a link of its own, so rows can run together. */
+const answers = new Map<string, LinkValidationResult>();
+vi.spyOn(ExternalLinkValidator.prototype, 'validateLinks').mockImplementation((urls) =>
+  Promise.resolve(
+    urls.map((url) => {
+      const answer = answers.get(url);
+      if (answer === undefined) throw new Error(`no row gave an answer for ${url}`);
+      return { ...answer, url };
+    }),
+  ),
+);
 
 /** The finding a validation run makes of `result`, from the registry itself. */
 async function findingFor(
   result: LinkValidationResult,
   directory: string,
 ): Promise<Pick<Observation, 'code' | 'message'>> {
+  // Stands in for the row's URL, so one that Markdown cannot carry still gets its finding.
+  const url = `https://page.invalid/${randomUUID()}`;
+  answers.set(url, result);
   const document = safePath.join(directory, 'page.md');
-  writeFileSync(document, `[link](${PLACEHOLDER_URL})\n`);
-  vi.doMock(VALIDATOR_MODULE, () => ({
-    ExternalLinkValidator: class {
-      validateLinks(): Promise<LinkValidationResult[]> {
-        return Promise.resolve([{ ...result, url: PLACEHOLDER_URL }]);
-      }
-    },
-  }));
-  try {
-    const registry = new ResourceRegistry({ baseDir: directory });
-    await registry.addResource(document);
-    const { issues } = await registry.validate({ checkExternalUrls: true });
-    if (issues.length > 1) throw new Error(`one link made ${String(issues.length)} findings`);
-    return { code: issues[0]?.code ?? null, message: issues[0]?.message ?? null };
-  } finally {
-    vi.doUnmock(VALIDATOR_MODULE);
-  }
+  writeFileSync(document, `[link](${url})\n`);
+  const registry = new ResourceRegistry({ baseDir: directory });
+  await registry.addResource(document);
+  const { issues } = await registry.validate({ checkExternalUrls: true });
+  if (issues.length > 1) throw new Error(`one link made ${String(issues.length)} findings`);
+  return { code: issues[0]?.code ?? null, message: issues[0]?.message ?? null };
 }
 
 /** Run `row` against servers of its own and record what happened. */

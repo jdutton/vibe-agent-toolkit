@@ -15,7 +15,7 @@
 ### Added
 
 - **ESLint rule `io-shape` (`@vibe-agent-toolkit/utils/eslint`)**, not in the recommended set: a
-  purpose passed to `outside.*`, and the module named by `import()`, `require()` or
-  `import.meta.resolve()`, must be a string literal.
+  purpose passed to `outside.*` or to `fetch` from `@vibe-agent-toolkit/utils/net`, and the module
+  named by `import()`, `require()` or `import.meta.resolve()`, must be a string literal.
 - **`currentDirectory()` (`@vibe-agent-toolkit/utils/io`)**, and four names in `ENV_NAMES`:
   `ANTHROPIC_AUTH_TOKEN`, `VAT_BIN`, `VAT_LINKAUTH_ALLOW_COMMAND` and `VAT_ROOT_DIR`.

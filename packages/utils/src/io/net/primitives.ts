@@ -26,6 +26,7 @@ import type { IoPurpose } from '../place/purposes.js';
 import {
   type Answer,
   connectionFailure,
+  encodedBody,
   endpointOf,
   firstHop,
   headersOf,
@@ -73,7 +74,15 @@ export interface NetRequest {
 
 /** The last answer: any status, a 404 or a 500 included. */
 export interface NetResponse extends Answer {
-  /** `null` when it was discarded. As sent: nothing here decodes a `content-encoding`. */
+  /**
+   * Whether it came from a proxy that answers in the target's place, as one does for plain http. Then
+   * a refusal may be the proxy's own, and nothing here can tell.
+   */
+  readonly forwarded: boolean;
+  /**
+   * `null` when it was discarded, or when an answer outside 2xx has an encoded one: its status is what
+   * it says, and nothing here decodes a `content-encoding`. Empty for `HEAD`.
+   */
   readonly body: Uint8Array | null;
 }
 
@@ -252,8 +261,20 @@ class Exchange {
     if (this.#proxy !== null && answer.status === 407 && this.#hop.url.protocol === 'http:') throw proxyRefused(this.#proxy, answer.status);
     const next = nextHop(this.#hop, answer, this.#request, Date.now());
     if (next !== null) return { next };
-    const { body } = this.#request;
-    return { next, response: { ...answer, body: body === 'discard' ? null : await this.#orFailed(this.#read(message, body)) } };
+    const bounds = this.#boundsFor(answer);
+    const body = bounds === null ? null : await this.#orFailed(this.#read(message, bounds));
+    return { next, response: { ...answer, forwarded: this.#proxy?.forwards ?? false, body } };
+  }
+
+  /** The bounds to read `answer`'s body under; `null` leaves it unread. An encoded one is never handed over as if it were plain. */
+  #boundsFor(answer: Answer): BodyBounds | null {
+    const { body, method } = this.#request;
+    if (body === 'discard') return null;
+    const encoded = method === 'HEAD' ? null : encodedBody(answer.headers, this.#hop.url);
+    if (encoded === null) return body;
+    // A failure's status matters more than its text, so it is not lost to the refusal.
+    if (answer.status >= 200 && answer.status < 300) throw encoded;
+    return null;
   }
 
   async #read(message: IncomingMessage, { maxBytes, idleMs, totalMs }: BodyBounds): Promise<Uint8Array> {

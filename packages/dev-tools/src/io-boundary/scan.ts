@@ -25,10 +25,12 @@
  * which omits TypeScript's I/O members, so the compiler refuses `sys` off it in any shape of code.
  * `typeof ts` is how a cast gives them back, so naming it is `typescript#*`, and `typeof ts.sys` is
  * `typescript#sys`, everywhere but in the module that defines the narrowed type. TypeScript is the
- * `typescript` package, any file inside it, or the vendored copy and its declaration file. The type is
+ * `typescript` package, any file inside it by the package's name, or the vendored copy and its
+ * declaration file as `typescript.d.cts`. The type is
  * read off the file's own import declarations, so these are `typescript#*` themselves: a re-export of
  * the vendored module, of any name imported from it, or of the package's own type; and any
- * `import x = require()` of TypeScript. Importing it for its node types (`ts.Node`) is no use.
+ * `import x = require()` of TypeScript, whatever it is for. An import declaration that takes it for its
+ * node types (`ts.Node`) is no use.
  *
  * What the scan does NOT see, by construction:
  * - code held in a string: `eval`, `new Function`, `node:vm`;
@@ -44,6 +46,8 @@
  * - what is read off the vendored TypeScript in the file that imports it. Only its loader,
  *   `resources/src/vendored-typescript.ts`, may (`parser-import-boundary.test.ts`), and that file may
  *   also name the whole type and export it;
+ * - TypeScript by a specifier it does not know: the vendored declarations as
+ *   `../vendor/typescript.d.cjs`, or a relative path into `node_modules/typescript`;
  * - the whole module inside another of TypeScript's own types, such as
  *   `Parameters<ts.server.PluginModuleFactory>[0]['typescript']`;
  * - a relative import of any other file outside the scope ({@link inScope});

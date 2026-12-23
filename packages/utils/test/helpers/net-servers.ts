@@ -11,8 +11,7 @@ import nodeNet, { type AddressInfo, type Server, type Socket } from 'node:net';
 import { vi } from 'vitest';
 
 import type { NetRequest } from '../../src/net.js';
-
-import { selfSignedCert } from './self-signed-cert.js';
+import { selfSignedCert } from '../../src/testing/self-signed-cert.js';
 
 /** One request a server received. */
 export interface Received {

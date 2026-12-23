@@ -3,11 +3,12 @@
  * site whose certificate nobody trusts, and a proxy. Together they keep one log, in arrival order.
  */
 
-import { generateKeyPairSync, sign } from 'node:crypto';
 import { createServer, type IncomingMessage, type RequestListener, type Server } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
+
+import { selfSignedCert } from '@vibe-agent-toolkit/utils/testing';
 
 /** Each server's origin, such as `http://127.0.0.1:<port>`. */
 export interface ParityAddresses {
@@ -25,38 +26,10 @@ export interface ParityServers {
   close(): Promise<void>;
 }
 
-/** The host name the proxy refuses a tunnel to; it opens one to the TLS site for any other. */
-export const TUNNEL_REFUSED_HOST = 'refused.invalid';
+/** The host name the proxy refuses with a 403 of its own, tunnel or not; it serves any other. */
+export const PROXY_REFUSED_HOST = 'refused.invalid';
 
-function der(tag: number, ...parts: Uint8Array[]): Buffer {
-  const body = Buffer.concat(parts);
-  const length = body.length < 0x80 ? Buffer.from([body.length]) : Buffer.from([0x82, body.length >> 8, body.length % 0x1_00]);
-  return Buffer.concat([Buffer.from([tag]), length, body]);
-}
-
-/**
- * A self-signed certificate, built here because Node has no call that makes one and a committed
- * private key is a finding in every secret scanner.
- */
-function selfSignedCertificate(): { key: string; cert: string } {
-  const SEQUENCE = 0x30;
-  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const ecdsaWithSha256 = der(SEQUENCE, Buffer.from('06082a8648ce3d040302', 'hex'));
-  const commonName = der(SEQUENCE, Buffer.from('0603550403', 'hex'), der(0x0c, Buffer.from('untrusted')));
-  const name = der(SEQUENCE, der(0x31, commonName));
-  const validity = der(SEQUENCE, der(0x17, Buffer.from('250101000000Z')), der(0x17, Buffer.from('490101000000Z')));
-  const serial = der(0x02, Buffer.from([1]));
-  const subjectKey = publicKey.export({ type: 'spki', format: 'der' });
-  const body = der(SEQUENCE, serial, ecdsaWithSha256, name, validity, name, subjectKey);
-  const signature = der(0x03, Buffer.from([0]), sign('sha256', body, privateKey));
-  const certificate = der(SEQUENCE, body, ecdsaWithSha256, signature);
-  return {
-    key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-    cert: `-----BEGIN CERTIFICATE-----\n${certificate.toString('base64')}\n-----END CERTIFICATE-----\n`,
-  };
-}
-
-const TLS_IDENTITY = selfSignedCertificate();
+const TLS_IDENTITY = selfSignedCert();
 
 /** Method, target and, when the request carries a login, its scheme. Never the login itself. */
 function describeRequest(request: IncomingMessage): string {
@@ -76,7 +49,7 @@ function close(server: Server): Promise<void> {
   });
 }
 
-/** Start the servers. `site` answers the site's requests; the other two only ever answer 200. */
+/** Start the servers. `site` answers the site's requests; the other two answer 200, but for the host the proxy refuses. */
 export async function startParityServers(site: RequestListener): Promise<ParityServers> {
   const log: string[] = [];
   const open = new Set<Socket>();
@@ -94,6 +67,10 @@ export async function startParityServers(site: RequestListener): Promise<ParityS
   });
   const proxyServer = createServer((request, response) => {
     log.push(`proxy ${describeRequest(request)}`);
+    if (request.url?.startsWith(`http://${PROXY_REFUSED_HOST}/`) === true) {
+      response.writeHead(403).end();
+      return;
+    }
     answer(request, response);
   });
   const servers: Server[] = [siteServer, tlsServer, proxyServer];
@@ -110,7 +87,7 @@ export async function startParityServers(site: RequestListener): Promise<ParityS
   proxyServer.on('connect', (request: IncomingMessage, client: Duplex) => {
     log.push(`proxy ${describeRequest(request)}`);
     client.on('error', () => client.destroy());
-    if (request.url?.startsWith(TUNNEL_REFUSED_HOST) === true) {
+    if (request.url?.startsWith(PROXY_REFUSED_HOST) === true) {
       client.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
     }

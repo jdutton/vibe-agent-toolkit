@@ -321,16 +321,4 @@ packages/resource-compiler/src/transformer/module-generator.ts
   builtin node:fs#readFileSync
 packages/resource-compiler/src/transformer/path-resolver.ts
   package typescript#sys
-packages/resources/src/content-cache.ts
-  builtin node:fs#promises
-packages/resources/src/external-link-cache.ts
-  builtin node:fs#promises
-packages/resources/src/external-link-validator.ts
-  builtin node:os#userInfo
-  global fetch
-  package markdown-link-check
-  process env:USER
-  process env:USERNAME
-packages/resources/src/link-auth-content-fetch.ts
-  global fetch
 `);

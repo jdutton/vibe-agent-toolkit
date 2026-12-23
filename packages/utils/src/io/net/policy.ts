@@ -19,6 +19,8 @@ export type NetErrorCode =
   | 'NET_ABORTED'
   /** Not an absolute http or https URL. */
   | 'NET_BAD_URL'
+  /** The body is compressed, though it was asked for as it is: nothing here decodes one. */
+  | 'NET_ENCODED'
   /** The connection was refused, reset or never made, or the answer was not HTTP. */
   | 'NET_FAILED'
   /** The proxy setting is unusable, or the proxy failed or refused: nothing is known of the target. */
@@ -214,6 +216,27 @@ export function nextHop(hop: Hop, answer: Answer, limits: HopLimits, nowMs: numb
 export function endpointOf(url: URL): string {
   const port = url.port === '' ? { 'http:': '80', 'https:': '443' }[url.protocol] : url.port;
   return port === undefined ? url.hostname : `${url.hostname}:${port}`;
+}
+
+/** The registered content codings: any other text is the server's own, and is not repeated. */
+const CONTENT_CODINGS: ReadonlySet<string> = new Set(
+  ['aes128gcm', 'br', 'compress', 'dcb', 'dcz', 'deflate', 'exi', 'gzip', 'pack200-gzip', 'x-compress', 'x-gzip', 'zstd'],
+);
+
+/**
+ * Why a body from `url` cannot be read as it is: its `content-encoding` is anything but `identity`.
+ *
+ * @param headers - The answer's
+ * @returns The refusal, or `null` when the body is what it seems
+ */
+export function encodedBody(headers: Answer['headers'], url: URL): NetError | null {
+  const codings = (headers['content-encoding'] ?? '')
+    .split(',')
+    .map((coding) => coding.trim().toLowerCase())
+    .filter((coding) => coding !== '' && coding !== 'identity');
+  if (codings.length === 0) return null;
+  const named = codings.every((coding) => CONTENT_CODINGS.has(coding)) ? ` (${codings.join(', ')})` : '';
+  return new NetError('NET_ENCODED', `the body from ${endpointOf(url)} is encoded${named}`);
 }
 
 /** The proxy one hop goes through. */

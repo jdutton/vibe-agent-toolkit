@@ -42,8 +42,8 @@ const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..')
  */
 const CEILINGS: Readonly<Record<string, number>> = {
   '@typescript-eslint/explicit-module-boundary-types': 6,
-  '@typescript-eslint/no-explicit-any': 9,
-  '@typescript-eslint/prefer-nullish-coalescing': 2,
+  '@typescript-eslint/no-explicit-any': 8,
+  '@typescript-eslint/prefer-nullish-coalescing': 1,
   'import/order': 1,
   'local/no-bare-symlink-in-tests': 1,
   // `failure-reason.ts`: a property read that throws IS "declared nothing";
@@ -68,7 +68,7 @@ const CEILINGS: Readonly<Record<string, number>> = {
   'local/no-manual-path-normalize': 1,
   'local/no-path-startswith': 10,
   'local/no-raw-node-path': 2,
-  'local/no-raw-text-decode': 6,
+  'local/no-raw-text-decode': 5,
   // `git-object-reader.ts`: the long-lived `cat-file --batch` child streams its
   // bytes, so it cannot be `runGitBytes`; they are framed by count, never decoded.
   'local/no-text-git-object-read': 1,

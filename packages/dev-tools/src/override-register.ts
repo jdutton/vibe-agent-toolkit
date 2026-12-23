@@ -45,13 +45,8 @@ const ESLINT_MINIMATCH_3 = 'outside GHSA-g3hv-75wg-m249 (introduced 7.0.0); OSV 
 
 /** One row per root `overrides` key. */
 export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
-  undici: { reach: 'published', reason: 'GHSA-2m5v-pch6-74hx, GHSA-4qv8-2p9j-2685, GHSA-4w7w-5xrc-9h26, GHSA-55wc-3pg8-jfw6, GHSA-9fm3-97px-rjf6, GHSA-f72v-6w45-q472, GHSA-qrxm-fqhp-jwvm and GHSA-xjj6-f33q-929c, fixed in 7.30.1', outsideRanges: {} },
   'fast-uri': { reach: 'published', reason: 'GHSA-333x-w4r6-6crp, GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr and GHSA-xhq7-xmqj-769h, fixed in 3.1.9', outsideRanges: {} },
   tar: { reach: 'published', reason: 'GHSA-r292-9mhp-454m (fixed in 7.5.21), GHSA-23hp-3jrh-7fpw (7.5.19) and the 23 node-tar advisories OSV published from 1 to 7 December 2026, fixed in 8.0.0 (GHSA-7c32-79xj-j3jp in 8.0.2); 7.x has no release past them, so the pin is the 8.x line. utils declares ^8.1.2, the first release tested to give the verdicts the archive reader pins: 8.0.2 and 8.0.3 skip an oversized metadata record without an event and accept a volume header with a body, and 8.0.4 to 8.1.0 list a PAX GNU sparse file as a regular file', outsideRanges: { 'onnxruntime-node ^7.0.1': 'onnxruntime-node 1.19.2 (the copy @huggingface/transformers pins) uses tar only in its install script, to unpack the binary archive it downloads from its own release host, never on adopter-supplied archives; its newest release, 1.31.1, no longer depends on tar' } },
-  'css-what': { reach: 'published', reason: 'GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff, fixed only in 8.1.0; markdown-link-check reaches it through cheerio-select and css-select 5, whose ^6.1.0 ranges exclude it, and neither has a release that admits it (cheerio-select 2.1.0 and css-select 5.2.2 are each the newest on their line; css-select 7 takes css-what ^8 but cheerio-select does not take css-select 7). The parser is handed the fixed selectors markdown-link-check writes, never a selector from adopter input', outsideRanges: {
-      'cheerio-select ^6.1.0': 'cheerio-select 2.1.0 is its newest release and takes css-what ^6.1.0; the advisories concern selectors an attacker supplies, and markdown-link-check hands cheerio only fixed selectors',
-      'css-select ^6.1.0': 'css-select 5.2.2 is the newest on the line cheerio-select takes; the same fixed selectors as for cheerio-select',
-    } },
   'js-yaml': { reach: 'published', reason: 'GHSA-2883-xcg3-v3hh, fixed in 4.3.2', outsideRanges: {} },
   'ip-address': { reach: 'published', reason: 'GHSA-rxp7-6hxx-x8q5, fixed in 10.7.4', outsideRanges: {} },
   'form-data': { reach: 'published', reason: 'GHSA-hmw2-7cc7-3qxx, fixed in 4.0.6', outsideRanges: {} },
@@ -86,15 +81,6 @@ export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
     },
   },
   'source-map-js': { reach: 'dev-only', reason: 'GHSA-68fv-2mgg-jv7q, fixed in 1.2.2' },
-  parse5: {
-    reach: 'published',
-    reason: 'GHSA-wp8c-jm64-5g84 (CVE-2026-133245), fixed in 8.1.1; resources declares ^8.1.1 itself. markdown-link-check reaches 7.x through html-link-extractor and cheerio 1.2.0 (its newest release), which with its parse5 adapters declares ^7; 7.x has no fixed release. cheerio runs on 8.1.1: parse5 8 is ESM-only, and require(esm) is unflagged on every Node the engines field admits (>=22.16.0)',
-    outsideRanges: {
-      'cheerio ^7.3.0': 'cheerio 1.2.0 is its newest release; it parses only the HTML marked renders from the operator\'s own markdown for external link checking, never input from a remote party, and the advisory is a thrown crash (a loud failure of that run), not a silent wrong result',
-      'parse5-htmlparser2-tree-adapter ^7.0.0': 'cheerio\'s tree adapter for the same parse; 8.x needs domhandler ^6, which cheerio 1.2.0 (domhandler ^5.0.3) does not take. Same operator-owned input as for cheerio',
-      'parse5-parser-stream ^7.0.0': 'cheerio\'s streaming entry point, which html-link-extractor never calls (it uses cheerio.load); same operator-owned input as for cheerio',
-    },
-  },
   'vibe-agent-toolkit': { reach: 'dev-only', reason: 'resolves the umbrella package to its workspace, never the registry' },
 };
 

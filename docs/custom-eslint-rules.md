@@ -87,10 +87,10 @@ Most are listed with their exempt files in `eslint.config.js`. These need more t
   append goes through `appendAll(target, items)` from `@vibe-agent-toolkit/utils`; a spread into an
   array literal (`appendAll(lines, ['header', ...rows])`) is not an argument list and is allowed.
 - **`io-shape`**, over the `src/` of every published package except `packages/utils/src/io/`: the
-  purpose given to an `outside.*` operation, and the module name given to `import()`, `require()` or
+  purpose given to an `outside.*` operation or to `utils/net`'s `fetch`, and the module name given to `import()`, `require()` or
   `import.meta.resolve()`, is a string literal written in the call, so that a search of the source
   finds it. The repo-wide I/O checks also fail on a purpose or a module name they cannot read; this
-  rule says so in the editor. An `outside.*` operation handed on as a value is reported too, which
+  rule says so in the editor. Either operation handed on as a value is reported too, which
   only this rule does. It does not follow a copy of the namespace (`const o = outside`). The io modules are left out because they thread a purpose and load
   a computed path by design; everything else goes through them (`dynamicImportPath(path)`).
 - **`content-key-opaque`**, type-aware, over every package's `.ts`/`.cts`, `src` and `test` alike:

@@ -2,7 +2,7 @@
 
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 
-import { TUNNEL_REFUSED_HOST, type ParityAddresses } from './external-link-parity-servers.js';
+import { PROXY_REFUSED_HOST, type ParityAddresses } from './external-link-parity-servers.js';
 
 export interface ParityRow {
   readonly url: (at: ParityAddresses) => string;
@@ -12,7 +12,7 @@ export interface ParityRow {
    * the suite can afford: the request must still reach the log on a busy machine.
    */
   readonly timeoutMs?: number;
-  /** The library ends or outlives its caller here, so the row needs a process of its own. */
+  /** The captured check ended or outlived its caller here, so the row needs a process of its own. */
   readonly ownProcess?: true;
 }
 
@@ -63,6 +63,9 @@ const ROUTES: Readonly<Record<string, Answer>> = {
   '/no-location': reply(302),
   '/to-ftp': reply(302, { location: 'ftp://127.0.0.1/x' }),
   '/to-unparsable': reply(302, { location: 'https://[bad' }),
+  '/403-quota-spent': reply(403, { 'x-ratelimit-remaining': '0' }),
+  '/403-retry-after': reply(403, { 'retry-after': '60' }),
+  '/503-retry-after': reply(503, { 'retry-after': '300' }),
   '/429-zero': reply(429, { 'retry-after': '0' }),
   '/429-past-date': reply(429, { 'retry-after': LONG_AGO }),
   '/429-far-date': reply(429, { 'retry-after': FAR_AHEAD }),
@@ -122,7 +125,7 @@ const viaProxy = (url: ParityRow['url']): ParityRow => ({
   env: (at) => ({ HTTP_PROXY: at.proxy, HTTPS_PROXY: at.proxy }),
 });
 
-const STATUSES = [200, 201, 204, 206, 300, 303, 304, 404, 410, 500, 503] as const;
+const STATUSES = [200, 201, 204, 206, 300, 303, 304, 403, 404, 408, 410, 500, 501, 503] as const;
 
 export const PARITY_ROWS: Readonly<Record<string, ParityRow>> = {
   ...Object.fromEntries(STATUSES.map((status) => [`status ${String(status)}`, onSite(`/status/${String(status)}`)])),
@@ -135,6 +138,9 @@ export const PARITY_ROWS: Readonly<Record<string, ParityRow>> = {
   'redirect with no Location': onSite('/no-location'),
   'redirect to ftp': ownProcess(onSite('/to-ftp')),
   'redirect to an unparsable Location': ownProcess(onSite('/to-unparsable')),
+  '403 with no quota left': onSite('/403-quota-spent'),
+  '403 with Retry-After': onSite('/403-retry-after'),
+  '503 with Retry-After': onSite('/503-retry-after'),
   '429 with Retry-After 0': onSite('/429-zero'),
   '429 with a past date': onSite('/429-past-date'),
   '429 with a far date': onSite('/429-far-date'),
@@ -149,7 +155,8 @@ export const PARITY_ROWS: Readonly<Record<string, ParityRow>> = {
   'bad gzip': onSite('/bad-gzip'),
   'proxy, http link': viaProxy(pageLink('http', PAGE_HOST)),
   'proxy, https link': viaProxy(pageLink('https', PAGE_HOST)),
-  'proxy refuses CONNECT with 403': viaProxy(pageLink('https', TUNNEL_REFUSED_HOST)),
+  'proxy refuses CONNECT with 403': viaProxy(pageLink('https', PROXY_REFUSED_HOST)),
+  'proxy refuses an http link with 403': viaProxy(pageLink('http', PROXY_REFUSED_HOST)),
   'proxy is down': {
     url: pageLink('http', PAGE_HOST),
     env: () => ({ HTTP_PROXY: CLOSED_PORT }),

@@ -161,6 +161,28 @@ describe('a body that is read', () => {
     await server.allClosed();
   });
 
+  it('is refused when it is encoded, and none of it is read', async () => {
+    const server = await servers.http((_request, response) => {
+      response.writeHead(200, { 'content-encoding': 'gzip' }).write('compressed');
+    });
+    await expect(check(server.origin, READ)).rejects.toMatchObject({ code: 'NET_ENCODED', message: `the body from ${server.at} is encoded (gzip)` });
+    expect(readWorkCounters()['io.net.bytes']).toBe(0);
+    await server.allClosed();
+  });
+
+  it.each([
+    ['an error, its body unread', 503, READ, null],
+    ['an answer that has no body', 304, READ, null],
+    ['HEAD, whose body is empty', 200, { ...READ, method: 'HEAD' as const }, new Uint8Array()],
+    ['a discarded body', 200, CHECK, null],
+  ])('keeps the status when it is encoded: %s', async (_what, status, request, body) => {
+    const server = await servers.http((_request, response) => {
+      response.writeHead(status, { 'content-encoding': 'gzip' }).end(status === 503 ? 'compressed' : undefined);
+    });
+    expect(await check(server.origin, request)).toMatchObject({ status, body });
+    expect(readWorkCounters()['io.net.bytes']).toBe(0);
+  });
+
   it('counts its bytes', async () => {
     const server = await servers.http((_request, response) => {
       response.end('x'.repeat(1000));
@@ -316,6 +338,21 @@ describe('a proxy', () => {
     stubProxyEnv({ HTTP_PROXY: proxy.origin, NO_PROXY: '127.0.0.1' });
     await check(`${target.origin}/x`);
     expect([proxy.received.length, target.received.length]).toEqual([1, 1]);
+  });
+
+  it('that forwards plain http marks its answers, which may be its own', async () => {
+    trust(servers.tls.cert);
+    const target = await servers.http(ok);
+    const secure = await servers.https(ok);
+    const forwarding = await servers.http((_request, response) => {
+      response.writeHead(403).end();
+    });
+    const tunnel = await servers.tunnel(200);
+    stubProxyEnv({ HTTP_PROXY: forwarding.origin, HTTPS_PROXY: tunnel.origin });
+    expect(await check(target.origin)).toMatchObject({ status: 403, forwarded: true });
+    expect(await check(secure.origin)).toMatchObject({ status: 200, forwarded: false });
+    stubProxyEnv();
+    expect(await check(target.origin)).toMatchObject({ status: 200, forwarded: false });
   });
 
   it('opens a tunnel to an https target, and is told no caller header', async () => {

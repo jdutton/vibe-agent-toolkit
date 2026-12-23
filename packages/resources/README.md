@@ -1137,7 +1137,7 @@ Validated by checking:
 [Docs](https://example.com/docs)
 ```
 
-Not validated (returns info level issue). External URL validation is planned for future releases.
+Not requested by default. `vat resources validate --check-external-urls`, or `checkExternalUrls: true` in the options of `validate()`, requests each one: see [External URL Validation](../../docs/external-url-validation.md).
 
 ### Email Links
 
@@ -1173,7 +1173,6 @@ Planned features for future releases:
 
 - Front matter parsing (title, description, tags)
 - ID override via front matter
-- External URL validation (opt-in HTTP HEAD requests)
 - Circular reference detection
 - Link rewriting for bundling resources
 - Performance optimization for large projects

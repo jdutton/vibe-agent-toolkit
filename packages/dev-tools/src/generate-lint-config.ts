@@ -53,6 +53,7 @@ import { nonDeletedGitListing } from './comment-density.js';
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
 import { formatTsconfig } from './generate-tsconfig-refs.js';
 import { ERROR_TYPES, type ValidationError } from './structure-finding.js';
+import { nodesOf } from './typescript-ast.js';
 import { packageNameOf, readWorkspaceGraph } from './workspace-graph.js';
 
 /**
@@ -301,10 +302,13 @@ export function gitignoredLintFindings(repoRoot: string, plans: readonly Package
   });
 }
 
+function parsedScript(repoRoot: string, fileRel: string): ts.SourceFile {
+  return ts.createSourceFile(fileRel, readFileSync(safePath.join(repoRoot, fileRel), 'utf8'), ts.ScriptTarget.Latest);
+}
+
 /** Every static import specifier of the root-level script `fileRel`. */
 function staticImports(repoRoot: string, fileRel: string): string[] {
-  const source = ts.createSourceFile(fileRel, readFileSync(safePath.join(repoRoot, fileRel), 'utf8'), ts.ScriptTarget.Latest);
-  return source.statements.flatMap((statement) => (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) ? [statement.moduleSpecifier.text] : []));
+  return parsedScript(repoRoot, fileRel).statements.flatMap((statement) => (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) ? [statement.moduleSpecifier.text] : []));
 }
 
 /** Every static import specifier of `eslint.config.js`. */
@@ -351,16 +355,28 @@ function lintTaskInputs(repoRoot: string, task: string, prefix: string): string[
   return (tasks[task]?.inputs ?? []).filter((input) => !input.startsWith('!') && input.startsWith(prefix)).map((input) => input.slice(prefix.length));
 }
 
+/** The files `eslint.config.js` names as `new URL('<path>', import.meta.url)`, to read them; a path built from a variable is not seen. */
+function configReads(repoRoot: string): string[] {
+  return nodesOf(parsedScript(repoRoot, 'eslint.config.js')).flatMap((node) => {
+    const [path, base] = ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL' ? node.arguments ?? [] : [];
+    return path !== undefined && base !== undefined && ts.isStringLiteral(path) ? [path.text] : [];
+  });
+}
+
 /**
- * Rule: every file `eslint.config.js` loads by a relative import is an input of both lint tasks.
- * The config itself is a `globalDependency`; what it imports is not, and every lint reads it.
+ * Rule: every file `eslint.config.js` loads by a relative import, or reads by a fixed path, is an
+ * input of both lint tasks. The config itself is a `globalDependency`; these are not, and every lint
+ * reads them. The root manifest is left out: the config reads its dependency names, which `bun.lock` holds.
  */
-export function configImportFindings(repoRoot: string): ValidationError[] {
-  const relative = configImports(repoRoot).filter((name) => name.startsWith('./')).map((name) => name.slice(2));
+export function configFileFindings(repoRoot: string): ValidationError[] {
+  const isGlobalDependency = globalDependencyMatcher(repoRoot);
+  const relative = [...configImports(repoRoot).filter((name) => name.startsWith('./')), ...configReads(repoRoot)]
+    .map((name) => name.replace(/^\.\//, ''))
+    .filter((rel) => rel !== 'package.json' && !isGlobalDependency(rel));
   return LINT_TASKS.flatMap(([task, prefix]) => {
     const matchers = lintTaskInputs(repoRoot, task, prefix).map((glob) => picomatch(glob, { dot: true }));
     return relative.filter((rel) => !matchers.some((matches) => matches(rel))).map((rel) =>
-      finding(TURBO_JSON, `eslint.config.js imports ./${rel}, which no input of the "${task}" task matches, so an edit to it would replay a cached lint.`));
+      finding(TURBO_JSON, `eslint.config.js reads ${rel}, which no input of the "${task}" task matches, so an edit to it would replay a cached lint.`));
   });
 }
 
@@ -479,7 +495,7 @@ export async function collectLintConfigFindings(repoRoot: string): Promise<Valid
     ...lintScriptFindings(repoRoot, plans),
     ...gitignoredLintFindings(repoRoot, plans),
     ...linterInputFindings(repoRoot),
-    ...configImportFindings(repoRoot),
+    ...configFileFindings(repoRoot),
     ...typecheckInputFindings(repoRoot),
     ...rootTypecheckInputFindings(repoRoot),
     ...ignoreFileFindings(repoRoot, await declaredIgnoreFiles(repoRoot)),

@@ -9,16 +9,15 @@
  * cannot be made to do on demand: a 500, a 429 that clears on the third try,
  * a request that never answers.
  *
- * The anonymous lane is markdown-link-check (link-check + needle): HEAD first,
- * GET when HEAD is not 200, redirects followed, and a retry only on a 429.
- * Every `Retry-After` here is `0`, because link-check waits 60 s on a 429 that
- * carries none.
+ * The anonymous lane asks with HEAD first, then GET when HEAD is not 200,
+ * follows redirects, and retries only a 429. Every `Retry-After` here is `0`,
+ * because a 429 that carries none is waited on for 60 s.
  */
 import type { ServerResponse } from 'node:http';
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ExternalLinkValidator } from '../../src/external-link-validator.js';
+import { ExternalLinkValidator, type LinkValidationResult } from '../../src/external-link-validator.js';
 import {
 	setupExternalLinkValidatorSuite,
 	startLinkTestServer,
@@ -71,13 +70,18 @@ function gets(server: LinkTestServer, routePath: string): number {
  * cached. A no-answer is refused at both ends of the cache, never written and
  * never read back: the stats see the write side, `second.cached` the two together.
  */
-async function expectNoAnswerNeverCached(validator: ExternalLinkValidator, url: string): Promise<void> {
+async function expectNoAnswerNeverCached(
+	validator: ExternalLinkValidator,
+	url: string,
+	failure: LinkValidationResult['failure'],
+): Promise<void> {
 	const first = await validator.validateLink(url);
 	const second = await validator.validateLink(url);
 
 	expect(first.url).toBe(url);
 	expect(first.status).toBe('error');
 	expect(first.statusCode).toBe(0);
+	expect(first.failure).toBe(failure);
 	expect(first.error).toBeDefined();
 	expect(second.cached).toBe(false);
 	expect(await validator.getCacheStats()).toEqual({ total: 0, expired: 0 });
@@ -120,7 +124,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		const url = server.url('/ok');
 		const result = await suite.validator.validateLink(url);
 
-		expect(result).toEqual({ url, status: 'ok', statusCode: 200, cached: false });
+		expect(result).toEqual({ url, status: 'ok', statusCode: 200, failure: null, cached: false });
 	});
 
 	it.each([
@@ -132,6 +136,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 
 		expect(result.url).toBe(url);
 		expect(result.status).toBe('error');
+		expect(result.failure).toBeNull();
 		expect(result.statusCode).toBe(statusCode);
 		expect(result.cached).toBe(false);
 		expect(result.error).toBeDefined();
@@ -160,7 +165,7 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		const second = await suite.validator.validateLink(url);
 
 		expect(first.cached).toBe(false);
-		expect(second).toEqual({ url, status: 'ok', statusCode: 200, cached: true });
+		expect(second).toEqual({ url, status: 'ok', statusCode: 200, failure: null, cached: true });
 		expect(server.requests('/ok')).toHaveLength(requestsAfterFirst);
 	});
 
@@ -174,13 +179,38 @@ describe('ExternalLinkValidator (integration, local HTTP server)', () => {
 		expect(second.statusCode).toBe(404);
 	});
 
-	it('reports a server that never answers as an error, and does not cache it', async () => {
+	it('does not remember a refusal by the proxy in front of a plain http link', async () => {
+		const proxy = await startLinkTestServer({ '/ok': (_request, response) => response.writeHead(403).end() });
+		const url = server.url('/ok');
+		try {
+			for (const [name, value] of [['HTTP_PROXY', proxy.origin], ['NO_PROXY', '']] as const) {
+				vi.stubEnv(name, value);
+				vi.stubEnv(name.toLowerCase(), value);
+			}
+			expect(await suite.validator.validateLink(url)).toMatchObject({ status: 'error', statusCode: 403 });
+			expect(proxy.requests('/ok')).toEqual(['HEAD', 'GET']);
+		} finally {
+			vi.unstubAllEnvs();
+			await proxy.close();
+		}
+
+		// The next run, reading the same file.
+		vi.stubEnv('NO_PROXY', '127.0.0.1');
+		vi.stubEnv('no_proxy', '127.0.0.1');
+		try {
+			expect(await validatorIn(suite.tempDir, {}).validateLink(url)).toMatchObject({ status: 'ok', statusCode: 200, cached: false });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it('reports a server that never answers as a timeout, and does not cache it', async () => {
 		const validator = validatorIn(suite.tempDir, { timeout: SHORT_TIMEOUT_MS });
-		await expectNoAnswerNeverCached(validator, server.url('/never-answers'));
+		await expectNoAnswerNeverCached(validator, server.url('/never-answers'), 'NET_TIMEOUT');
 	});
 
 	it('reports a name that can never resolve as an error, and does not cache it', async () => {
-		await expectNoAnswerNeverCached(suite.validator, UNRESOLVABLE_URL);
+		await expectNoAnswerNeverCached(suite.validator, UNRESOLVABLE_URL, 'NET_FAILED');
 	});
 
 	it('retries a 429 and succeeds once the server answers', async () => {

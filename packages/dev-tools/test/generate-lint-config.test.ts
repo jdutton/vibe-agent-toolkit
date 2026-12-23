@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  configFileFindings,
   LINT_SCRIPT,
   linterInputFindings,
   lintScriptFindings,
@@ -165,6 +166,30 @@ describe('linterInputFindings', () => {
     });
     expect(linterInputFindings(tempRoot()).map((f) => f.message)).toEqual([
       expect.stringMatching(/"lint" task.*Missing: @scope\/eslint-plugin-b\. Not imported: stale-plugin\./),
+    ]);
+  });
+});
+
+describe('configFileFindings', () => {
+  const tempRoot = useTempRoot();
+
+  const CONFIG = [
+    "import local from './rules/local.cjs';",
+    "const list = readFileSync(new URL('data/list.ts', import.meta.url), 'utf8');",
+    "const shared = readFileSync(new URL('./shared.json', import.meta.url), 'utf8');",
+    "const each = names.map((name) => new URL(`data/${name}`, import.meta.url));",
+    "const page = new URL('https://example.com/');",
+  ].join('\n');
+
+  it('wants each file the config imports or reads by a fixed path hashed by both lint tasks, or globally', () => {
+    const withInputs = (lint: string[], rootLint: string[]): string => turbo(lint, rootLint).replace('{"tasks"', '{"globalDependencies":["shared.json"],"tasks"');
+    writeFiles(tempRoot(), { 'eslint.config.js': CONFIG, 'turbo.json': withInputs(['$TURBO_ROOT$/rules/**', '$TURBO_ROOT$/data/list.ts'], ['rules/**', 'data/list.ts']) });
+    expect(configFileFindings(tempRoot())).toEqual([]);
+
+    writeFiles(tempRoot(), { 'turbo.json': withInputs(['$TURBO_ROOT$/data/list.ts'], ['rules/**']) });
+    expect(configFileFindings(tempRoot()).map((f) => f.message)).toEqual([
+      expect.stringMatching(/reads rules\/local\.cjs, which no input of the "lint" task/),
+      expect.stringMatching(/reads data\/list\.ts, which no input of the "\/\/#lint:root" task/),
     ]);
   });
 });

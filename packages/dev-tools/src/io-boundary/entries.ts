@@ -130,7 +130,7 @@ function rowsOf({ temporary, permanent }: EntryInputs): Row[] {
 function unlistedUses(uses: readonly Use[], listed: ReadonlySet<string>): string[] {
   return uses.filter((use) => !listed.has(keyOf(use.file, labelOf(use)))).map((use) => {
     const label = labelOf(use);
-    return temporaryRefusal(use.file, label) ?? `${use.file}:${String(use.line)}: uses '${label}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead (network I/O has no approved path there yet)`;
+    return temporaryRefusal(use.file, label) ?? `${use.file}:${String(use.line)}: uses '${label}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead, or a network request through @vibe-agent-toolkit/utils/net`;
   });
 }
 

@@ -29,9 +29,10 @@ export interface ReachedModules {
  *
  * `\b(?:from|import|require)` then `[\s(]*` then the quote: one unnested
  * quantifier, so there is no backtracking to pay for. `export ... from` is covered
- * by `from`; `import.meta.url` is not, because `.` is not in `[\s(]`.
+ * by `from`; `import.meta.url` is not, because `.` is not in `[\s(]`. A `from` after a dot is a
+ * method, such as `Buffer.from('text')`, and never an edge.
  */
-const IMPORT_SPECIFIER = /\b(?:from|require|import)[\s(]*['"]([^'"]+)['"]/gu;
+const IMPORT_SPECIFIER = /(?:(?<!\.)\bfrom|\b(?:require|import))[\s(]*['"]([^'"]+)['"]/gu;
 
 /**
  * The character set a module specifier is drawn from.

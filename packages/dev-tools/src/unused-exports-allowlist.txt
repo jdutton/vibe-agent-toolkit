@@ -286,10 +286,7 @@ packages/resource-compiler/src/language-service/utils.ts enhanceLanguageServiceO
 packages/resource-compiler/src/language-service/utils.ts getPropertyNameNode dead
 packages/resource-compiler/src/language-service/utils.ts resolveAndLoadFragment dead
 packages/resource-compiler/src/language-service/utils.ts withFragmentResolution dead
-packages/resources/src/content-cache.ts ContentCacheEntry dead
-packages/resources/src/external-link-validator.ts ExternalLinkValidatorOptions dead
 packages/resources/src/external-link-validator.ts isAliveStatus dead
-packages/resources/src/external-link-validator.ts LinkValidationResult dead
 packages/resources/src/frontmatter-link-validator.ts FrontmatterLinkValidationResult dead
 packages/resources/src/html-link-parser.ts HtmlDocument dead
 packages/resources/src/html-link-parser.ts P5Attribute test-only
@@ -318,7 +315,6 @@ packages/resources/src/reference-lexer.ts stripLeadingDelimiters dead
 packages/resources/src/reference-lexer.ts stripTrailingPunctuation test-only
 packages/resources/src/resource-registry.ts ValidateOptions dead
 packages/resources/src/scan-lines.ts MAX_SCANNED_LINE_LENGTH dead
-packages/resources/src/schemas/link-auth.ts LinkAuthCacheSchema dead
 packages/resources/src/schemas/link-auth.ts ProviderAuthSchema dead
 packages/resources/src/schemas/link-auth.ts ProviderCheckSchema dead
 packages/resources/src/schemas/link-auth.ts ProviderFetchSchema dead

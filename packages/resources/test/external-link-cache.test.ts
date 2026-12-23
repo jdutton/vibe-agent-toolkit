@@ -16,9 +16,9 @@ const GITHUB_URL = 'https://github.com';
 const BROKEN_URL = 'https://broken.com';
 const CACHE_FILE = 'external-links.json';
 
-/** The key `ExternalLinkCache` files a URL under — SHA-256 of the normalized URL. */
+/** The key `ExternalLinkCache` files a URL under: SHA-256 of the URL as it is requested. */
 function entryKey(url: string): string {
-	return createHash('sha256').update(url).digest('hex');
+	return createHash('sha256').update(new URL(url).href).digest('hex');
 }
 
 /**
@@ -44,6 +44,13 @@ async function setAll(target: ExternalLinkCache): Promise<void> {
 async function countOnDisk(dir: string): Promise<number> {
 	const { total } = await new ExternalLinkCache(dir, 24).getStats();
 	return total;
+}
+
+/** A cache that starts from the file can answer for both of the tests' own URLs. */
+async function expectBothStored(dir: string): Promise<void> {
+	const reader = new ExternalLinkCache(dir, 24);
+	expect(await reader.get(EXAMPLE_URL)).not.toBeNull();
+	expect(await reader.get(GITHUB_URL)).not.toBeNull();
 }
 
 /** Hold the first file write open until `release`, and say when it has begun. */
@@ -91,6 +98,30 @@ describe('ExternalLinkCache', () => {
 	it('should return null for non-existent links', async () => {
 		const result = await cache.get('https://nonexistent.com');
 		expect(result).toBeNull();
+	});
+
+	it.each([
+		['a trailing slash', 'https://example.com/docs', 'https://example.com/docs/'],
+		['a slash that ends the query', 'https://example.com/docs?next=', 'https://example.com/docs?next=/'],
+		['the case of the path', 'https://example.com/docs', 'https://example.com/Docs'],
+		['an escape', 'https://example.com/a/b', 'https://example.com/a%2Fb'],
+		['the scheme', `${'http'}://example.com/docs`, 'https://example.com/docs'],
+	])('keeps apart two URLs that differ in %s', async (_label, one, other) => {
+		await cache.set(one, 404, 'HTTP 404');
+
+		expect(await cache.get(other)).toBeNull();
+		expect(await cache.get(one)).not.toBeNull();
+	});
+
+	it.each([
+		['a fragment', 'https://example.com/docs#part'],
+		['the case of the host', 'https://EXAMPLE.com/docs'],
+		['the default port', 'https://example.com:443/docs'],
+		['dot segments', 'https://example.com/a/../docs'],
+	])('shares one entry between URLs that differ only in %s, which make one request', async (_label, url) => {
+		await cache.set('https://example.com/docs', 200, 'OK');
+
+		expect(await cache.get(url)).not.toBeNull();
 	});
 
 	it('should expire old entries', async () => {
@@ -528,9 +559,7 @@ describe('ExternalLinkCache', () => {
 			await cache.set(EXAMPLE_URL, 200, 'OK');
 			await other.set(GITHUB_URL, 200, 'OK');
 
-			const reader = new ExternalLinkCache(tempDir, 24);
-			expect(await reader.get(EXAMPLE_URL)).not.toBeNull();
-			expect(await reader.get(GITHUB_URL)).not.toBeNull();
+			await expectBothStored(tempDir);
 		});
 
 		it('clears a result whose write is still in flight', async () => {
@@ -571,9 +600,7 @@ describe('ExternalLinkCache', () => {
 				writeFile.mockRestore();
 			}
 
-			const reader = new ExternalLinkCache(tempDir, 24);
-			expect(await reader.get(EXAMPLE_URL)).not.toBeNull();
-			expect(await reader.get(GITHUB_URL)).not.toBeNull();
+			await expectBothStored(tempDir);
 		});
 
 		it('does not stop the writes waiting behind a defect', async () => {
@@ -652,6 +679,26 @@ describe('ExternalLinkCache', () => {
 
 		await cache.set(EXAMPLE_URL, 200, 'OK');
 		expect(await new ExternalLinkCache(tempDir, 24).getStats()).toEqual({ total: 1, expired: 0 });
+	});
+
+	it('leaves the entries a zero-lifetime run may not read, and stores its own results', async () => {
+		const hour = 60 * 60 * 1000;
+		const fresh = { statusCode: 200, statusMessage: 'OK', timestamp: Date.now() - hour };
+		const old = { ...fresh, timestamp: Date.now() - 25 * hour };
+		await writeRawCache(tempDir, {
+			[entryKey(EXAMPLE_URL)]: fresh,
+			[entryKey(GITHUB_URL)]: fresh,
+			[entryKey('https://old.example.com')]: old,
+		});
+		const uncached = new ExternalLinkCache(tempDir, 0);
+
+		expect(await uncached.get(EXAMPLE_URL)).toBeNull();
+		expect(await uncached.get(GITHUB_URL)).toBeNull();
+		await uncached.set(EXAMPLE_URL, 404, 'Not Found');
+
+		expect(await cache.get(GITHUB_URL)).toEqual(fresh);
+		expect((await cache.get(EXAMPLE_URL))?.statusCode).toBe(404);
+		expect(await cache.getStats()).toEqual({ total: 2, expired: 0 });
 	});
 
 	it('replaces a stored entry dated in the future', async () => {

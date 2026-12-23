@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { threadId } from 'node:worker_threads';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { outside, renameFileAtomicAs } from '@vibe-agent-toolkit/utils/io';
@@ -44,8 +43,16 @@ interface UnsavedChanges {
 	readonly entries: CacheEntries;
 }
 
-/** Tells apart the temporary files of one thread; the process and thread ids do the rest. */
-let tempFileCounter = 0;
+/**
+ * How long an entry stays in the file. Every run on the host shares the file, so
+ * a run with a shorter lifetime of its own reads less but removes no more.
+ */
+const FILE_LIFETIME_HOURS = 24;
+
+/** Whether `entry` was checked longer than `hours` ago. */
+function isOlderThan(entry: CacheEntry, hours: number): boolean {
+	return Date.now() - entry.timestamp > hours * 60 * 60 * 1000;
+}
 
 /**
  * Keep only the entries this build can account for.
@@ -163,9 +170,9 @@ export class ExternalLinkCache {
 	 * Create a new external link cache
 	 *
 	 * @param cacheDir - Directory to store cache files
-	 * @param ttlHours - Time-to-live in hours (default: 24)
+	 * @param ttlHours - Oldest result this run may read, in hours (default: 24)
 	 */
-	constructor(cacheDir: string, ttlHours = 24) {
+	constructor(cacheDir: string, ttlHours = FILE_LIFETIME_HOURS) {
 		this.cacheDir = cacheDir;
 		this.ttlHours = ttlHours;
 		this.cacheFile = safePath.join(cacheDir, 'external-links.json');
@@ -238,7 +245,7 @@ export class ExternalLinkCache {
 			// A file that cannot be read fails the write: replacing it would drop
 			// entries this process never saw.
 			const stored = changes.replacesFile ? new Map<string, CacheEntry>() : await this.readFile();
-			const live = [...mergeNewest(stored, changes.entries)].filter(([, entry]) => !this.isExpired(entry));
+			const live = [...mergeNewest(stored, changes.entries)].filter(([, entry]) => !isOlderThan(entry, FILE_LIFETIME_HOURS));
 			await this.replaceFile(JSON.stringify(Object.fromEntries(live), null, 2));
 		} catch (error) {
 			if (!this.unsaved.replacesFile) {
@@ -253,8 +260,7 @@ export class ExternalLinkCache {
 
 	/** Replace the file in one step, so no reader ever sees half of it. */
 	private async replaceFile(json: string): Promise<void> {
-		tempFileCounter += 1;
-		const tempPath = `${this.cacheFile}.${String(process.pid)}.${String(threadId)}.${String(tempFileCounter)}.tmp`;
+		const tempPath = `${this.cacheFile}.${randomUUID()}.tmp`;
 		try {
 			await outside.writeFile('vatState', tempPath, json, { encoding: 'utf-8' });
 			await renameFileAtomicAs('vatState', tempPath, this.cacheFile);
@@ -265,21 +271,15 @@ export class ExternalLinkCache {
 	}
 
 	/**
-	 * Normalize URL for caching
-	 *
-	 * Removes trailing slashes and anchors to treat variations as the same URL.
+	 * The URL as it is requested: spelled by the URL parser, without its fragment.
+	 * Nothing else is dropped, since two URLs that make different requests, such as
+	 * `/docs` and `/docs/`, can have different answers.
 	 */
 	private normalizeUrl(url: string): string {
 		try {
 			const parsed = new URL(url);
-			// Remove hash/anchor
 			parsed.hash = '';
-			// Remove trailing slash
-			let normalized = parsed.toString();
-			if (normalized.endsWith('/')) {
-				normalized = normalized.slice(0, -1);
-			}
-			return normalized;
+			return parsed.href;
 		} catch (error) {
 			// Not a URL the parser accepts: key it as written.
 			if (!isInvalidUrlError(error)) throw error;
@@ -314,10 +314,7 @@ export class ExternalLinkCache {
 	 * a day rather than being detected. Bounded, not immediate.
 	 */
 	private isExpired(entry: CacheEntry): boolean {
-		const now = Date.now();
-		const age = now - entry.timestamp;
-		const ttlMs = this.ttlHours * 60 * 60 * 1000;
-		return age > ttlMs;
+		return isOlderThan(entry, this.ttlHours);
 	}
 
 	/**
@@ -343,7 +340,7 @@ export class ExternalLinkCache {
 		}
 
 		if (this.isExpired(entry)) {
-			// From memory only: the next write leaves it out of the file too.
+			// From memory only: what leaves the file is decided at the next write.
 			this.entries.delete(key);
 			return null;
 		}

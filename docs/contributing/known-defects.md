@@ -118,6 +118,22 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide before 0.2.0 stable. Either publish a `USAGE_INVALID` document from the ending
   handler, or state the exception in the report contract.
 
+### The per-collection external-URL settings are accepted and read by nothing
+
+- **Severity:** Important · **Effort:** M (choose: wire them up or remove them) · **User-visible:** yes
+- **Mechanism:** the config schema accepts `resources.collections.<id>.validation.checkUrlLinks` and
+  `validation.externalUrls` (`enabled`, `timeout`, `retryOn429`, `ignorePatterns`) with no warning, and
+  no code reads any of them. Only `--check-external-urls` turns the check on, for every collection, and
+  its limits are fixed. A URL that `ignorePatterns` names is still requested and reported.
+- **Reproduce:** in a collection, set `checkUrlLinks: false` and `externalUrls: { enabled: false,
+  ignorePatterns: ["127"] }`, and link to `http://127.0.0.1:1/x`. `vat resources validate
+  --check-external-urls` reports `EXTERNAL_URL_ERROR` for it.
+- **Where:** `ExternalUrlValidationSchema` and `CollectionValidationSchema` in
+  [`project-config.ts`](../../packages/resources/src/schemas/project-config.ts);
+  `ResourceRegistry.validateExternalUrls`, which would read them.
+- **Fix:** read them per collection, or remove them so the schema names them as unknown keys. Then
+  update [External URL Validation](../external-url-validation.md), which says they do nothing.
+
 ### A config warning is headed "Invalid configuration in …"
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes

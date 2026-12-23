@@ -6,9 +6,7 @@
  * is invisible to `bun run lint`: the entry stays, the list looks as long as
  * the day it was seeded, and the ratchet's only promise — that the number
  * falls as the work is done — silently lapses. Two of three lists had drifted
- * that way before this table existed (`content-cache.test.ts` and
- * `external-link-cache.test.ts` were clean under `no-io-in-unit-tier` for
- * hours while listed). This test lints each listed file with the exemption
+ * that way before this table existed. This test lints each listed file with the exemption
  * REMOVED and requires the rule to fire, so a clean file fails here until its
  * entry is deleted. The other direction (an unlisted file offending) is the
  * gate itself.

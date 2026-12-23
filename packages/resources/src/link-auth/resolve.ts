@@ -93,15 +93,6 @@ export interface Provider {
 
 export interface LinkAuthConfig {
   readonly providers: readonly Provider[];
-  /**
-   * Optional content-cache config (consumed by the slice-3 content-fetch
-   * primitive, not by the engine itself). The engine stays stateless; this
-   * field rides along on the config object so the primitive doesn't need a
-   * second source of truth.
-   */
-  readonly cache?: {
-    readonly ttlMinutes?: number;
-  };
 }
 
 export type ResolveOutcome =
@@ -208,8 +199,8 @@ export function resolveAuthenticatedUrl(
  * `URIError` nothing), so the resolved token and the URL captures cannot enter
  * this text. That property is pinned by test rather than guarded by a scrub:
  * a scrub here had no input that could contain a token, and its guard test
- * passed with the call deleted. Rendered header values meet outside error
- * text in exactly one place, the transport, which owns that redaction.
+ * passed with the call deleted. Rendered header values leave this package only
+ * for `@vibe-agent-toolkit/utils/net`, whose errors never quote one.
  */
 function describeProviderFailure(provider: Provider | undefined, error: unknown): string {
   const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);

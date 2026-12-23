@@ -133,7 +133,7 @@ describe('collectLintConfigFindings', () => {
     expect(found).toEqual(expect.arrayContaining([
       expect.stringMatching(/^packages\/a\/tsconfig\.eslint\.json: Generated from what ESLint lints/),
       expect.stringMatching(/^packages\/a\/package\.json: `lint` must be exactly/),
-      expect.stringMatching(/^turbo\.json: eslint\.config\.js imports \.\/more\.js, which no input of the "lint" task matches/),
+      expect.stringMatching(/^turbo\.json: eslint\.config\.js reads more\.js, which no input of the "lint" task matches/),
       expect.stringMatching(/^turbo\.json: The "\/\/#lint:root" task lints files that "tools\/\*\*\/\*\.\{js,/),
     ]));
     expect(found).toHaveLength(4);

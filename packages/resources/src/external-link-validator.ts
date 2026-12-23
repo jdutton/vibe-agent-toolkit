@@ -1,11 +1,7 @@
-// The ambient types of `markdown-link-check` (it ships none), referenced here so they travel with
-// this import into any program that reaches this file, not only resources' own.
-/// <reference path="./types/markdown-link-check.d.ts" />
-import { userInfo } from 'node:os';
-
 import type { IssueCode } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import markdownLinkCheck from 'markdown-link-check';
+import { operatorUserName } from '@vibe-agent-toolkit/utils/io';
+import { fetch, NetError, type NetErrorCode, type NetRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 
 import { ExternalLinkCache } from './external-link-cache.js';
 import {
@@ -15,31 +11,13 @@ import {
 } from './link-auth/resolve.js';
 import { classifyAuthenticatedResponse } from './link-auth-classify.js';
 import { type LinkAuthDeps, wrapLinkAuthDepsWithMemo } from './link-auth-deps-memo.js';
-import { authTransport } from './link-auth-transport.js';
 
-/**
- * Resolve the OS user for cache scoping. Falls back through several layers
- * because `os.userInfo()` throws when the running user has no /etc/passwd
- * entry (common in container environments) — that's recoverable, not fatal.
- */
+/** The user the authenticated cache belongs to. */
 function resolveOsUser(): string {
-  try {
-    const u = userInfo().username;
-    if (u !== '') return u;
-  } catch (error) {
-    // userInfo() throws a SystemError (`ERR_SYSTEM_ERROR`) when the running
-    // user has no /etc/passwd entry — recover via env vars below. That is the
-    // only failure it documents; anything else is a bug and stays loud.
-    if ((error as { code?: unknown }).code !== 'ERR_SYSTEM_ERROR') throw error;
-  }
-  // Use `||` (not `??`) so an empty-string USER/USERNAME also falls through.
-  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- || on purpose: an empty-string USER must fall through to USERNAME
-  const fromEnv = process.env['USER'] || process.env['USERNAME'];
-  if (fromEnv) return fromEnv;
-  // Last resort: two distinct OS users on the same host both end up here
-  // would share the auth cache (cross-user leak). Warn once so the
-  // collision is at least observable. Adopters whose container clears
-  // these env vars deliberately can set `USER=container-name` to scope.
+  const name = operatorUserName();
+  if (name !== undefined) return name;
+  // Two users on one host who both end up here share the cache, so say it once.
+  // An adopter whose container clears these variables can set `USER=container-name`.
   warnDefaultUserFallbackOnce();
   return 'default';
 }
@@ -70,10 +48,9 @@ function sanitizeOsUser(user: string): string {
 
 /**
  * The single definition of "this HTTP status means the link is alive" for the
- * anonymous (markdown-link-check) path.
+ * anonymous path.
  *
- * This is an exact-membership allowlist, not a range: link-check tests
- * `aliveStatusCodes.some((c) => c === statusCode)`. Statuses inside [200,400)
+ * This is an exact-membership allowlist, not a range. Statuses inside [200,400)
  * but absent here (201, 202, 204, 300, 303, 304, …) are deliberately *not*
  * alive — a 304 or a 300 is not evidence the target exists in the form the
  * link claims.
@@ -83,8 +60,7 @@ const ALIVE_STATUS_CODES: ReadonlySet<number> = new Set([200, 206, 301, 302, 307
 /**
  * Is this status "alive" on the anonymous path?
  *
- * Used by BOTH the fresh-fetch path (fed to markdown-link-check as
- * `aliveStatusCodes`) and the cache-read path. These must never diverge: the
+ * Used by BOTH the fresh-fetch path and the cache-read path. These must never diverge: the
  * cache is persistent with a multi-hour TTL, so two definitions means a link
  * fails on the first run and silently self-heals on the second — the flip
  * disappears on exactly the retry you would run to reproduce it.
@@ -99,7 +75,7 @@ export function isAliveStatus(statusCode: number): boolean {
  * Three spellings because three families ship: GitHub and most of the REST
  * ecosystem use `x-ratelimit-remaining`, the RFC 9239 draft standardised
  * `ratelimit-remaining`, and X/Twitter-lineage APIs hyphenate `rate-limit`.
- * Each is looked up through `Headers.get`, which is case-insensitive.
+ * In lower case, as an answer's header names are.
  */
 const QUOTA_REMAINING_HEADERS: readonly string[] = [
 	'x-ratelimit-remaining',
@@ -107,73 +83,50 @@ const QUOTA_REMAINING_HEADERS: readonly string[] = [
 	'x-rate-limit-remaining',
 ];
 
-/** The subset of `Headers` this module needs; lets the anonymous path pass nothing. */
-type ResponseHeaderLookup = Pick<Headers, 'get'>;
-
 /**
- * Is this result one that must NOT answer from the cache — a refusal the
- * server says is TEMPORARY, or no answer at all?
+ * Is this an answer that may soon pass, so that it must not be stored or read back?
  *
- * 🚨 **A cache entry answers for `cacheTtlHours` — 24 by default — so the cost
- * of getting this wrong is asymmetric and not symmetric.** Cache a throttle and
- * a rate limit that lasted ninety seconds becomes a day of "broken link"
- * findings that re-running cannot clear, because the re-run reads the cache.
- * Fail to cache a durable denial and you pay one extra request per run. So the
- * rule refuses only what a server has actually SAID is temporary, and treats
- * silence as durable.
+ * An entry answers for `cacheTtlHours`, 24 by default. Storing an answer that
+ * passes gives a day of "broken link" findings that running again cannot clear;
+ * not storing one that stays costs a request per run. Both lanes ask this one
+ * function, for a new answer and for a stored one.
  *
- * The line, and why it falls there:
+ * - No answer at all (`0`) says nothing about the link.
+ * - 401: the fix is to sign in, and a stored one would hide that it worked.
+ * - 408, 429 and every 5xx are about the server at that moment. 501 is not: it
+ *   does not support the request.
+ * - 403 is mostly a standing refusal, and is stored. It may pass when it says
+ *   "rate limited": GitHub sends `x-ratelimit-remaining: 0` for its primary limit
+ *   and `retry-after` for its secondary one. It may also be the refusal of a proxy
+ *   that answers in the target's place, which says nothing about the link.
  *
- * - **No response at all (`statusCode: 0`) is always transient.** That is the
- *   shape both lanes give a DNS, connect, TLS or timeout failure — nothing was
- *   said about the link, so there is nothing to remember. 🔑 This arm is what
- *   keeps the two lanes honest with each other: the authenticated lane never
- *   reached its cache write on that path by construction, while the anonymous
- *   lane wrote a ten-second blip as a day of "broken link". One predicate,
- *   read by both, so they cannot disagree again.
- * - **429 is always transient.** RFC 6585 §4 defines it as "too many requests
- *   in a given amount of time" — the status itself is the statement.
- * - **403 is transient only with a rate-limit signal.** A 403 is overwhelmingly
- *   a standing answer about this credential, and reading every one as transient
- *   would refetch every private link on every run. But two documented shapes
- *   are throttles wearing a 403: GitHub's primary limit sends
- *   `x-ratelimit-remaining: 0`, and its secondary limit sends `retry-after`.
- *   Either signal flips it.
- * - **503 is transient only with `Retry-After`.** 503 is DEFINED as temporary
- *   overload or maintenance (RFC 9110 §15.6.4), and `Retry-After` on it is
- *   "how long the service is expected to be unavailable" (§10.2.3) — a stated
- *   window, the same signal the 403 arm reads. A bare 503 stays durable: the
- *   server said nothing about when, and silence is durable.
- * - **Everything else is durable**, including any other 5xx carrying
- *   `Retry-After`. A server error is not a rate limit, and widening this
- *   predicate into "any refusal that might clear" is how it stops being
- *   decidable.
+ * Only the status and the headers are read: a body's wording changes without notice.
  *
- * ⚠️ **Headers only — the body is never read.** A body sniff would mean
- * consuming a stream this path does not otherwise touch, and matching on prose
- * a vendor rewrites without notice; the shapes GitHub documents are headers.
- *
- * @param statusCode - The HTTP status of the result, or `0` for no response
- * @param headers - The response's headers, or `undefined` where the caller has
- *   only a status (the anonymous markdown-link-check path). Absent headers mean
- *   no signal, which reads as durable.
- * @returns `true` when the result must NOT be written to the cache
+ * @param statusCode - The status, or `0` for no answer
+ * @param answer - The answer itself; `null` for a stored entry, which keeps only
+ *   the status, so a stored 403 reads as a standing one
  */
 export function isTransientRefusal(
 	statusCode: number,
-	headers: ResponseHeaderLookup | undefined,
+	answer: Pick<NetResponse, 'headers' | 'forwarded'> | null,
 ): boolean {
-	if (statusCode === 0 || statusCode === 429) return true;
-	if (headers === undefined) return false;
-
-	const signalledWindow = headers.get('retry-after') !== null;
-	if (statusCode === 503) return signalledWindow;
-	if (statusCode !== 403) return false;
-	if (signalledWindow) return true;
-	return QUOTA_REMAINING_HEADERS.some((name) => headers.get(name)?.trim() === '0');
+	if (TRANSIENT_STATUS_CODES.has(statusCode)) return true;
+	if (statusCode >= 500 && statusCode < 600) return statusCode !== 501;
+	if (statusCode !== 403 || answer === null) return false;
+	const { headers, forwarded } = answer;
+	return forwarded || headers['retry-after'] !== undefined || QUOTA_REMAINING_HEADERS.some((name) => headers[name]?.trim() === '0');
 }
 
+/** The statuses below 500 that may pass whatever else the answer says; `0` is no answer. */
+const TRANSIENT_STATUS_CODES: ReadonlySet<number> = new Set([0, 401, 408, 429]);
+
 type VerifiedPlan = Extract<ResolveOutcome, { fetchUrl: string }>;
+
+/**
+ * What is wrong with a link that was answered. Made from the status every time: a
+ * stored entry's text may be another version's.
+ */
+const deadMessage = (statusCode: number): string => `HTTP ${String(statusCode)}`;
 
 /**
  * Build a LinkValidationResult from a status code by re-classifying it under
@@ -187,62 +140,74 @@ function buildAuthResult(
 	statusCode: number,
 	plan: VerifiedPlan,
 	cached: boolean,
-	cachedStatusMessage?: string,
 ): LinkValidationResult {
 	const classified = classifyAuthenticatedResponse(statusCode, plan.check);
 	const result: LinkValidationResult = {
 		url: originalUrl,
 		status: classified?.outcome === 'alive' ? 'ok' : 'error',
 		statusCode,
+		failure: null,
 		cached,
 	};
 	if (classified?.code != null) {
 		result.code = classified.code;
 	}
 	if (result.status === 'error') {
-		result.error = cachedStatusMessage ?? `HTTP ${statusCode}`;
+		result.error = deadMessage(statusCode);
 	}
 	return result;
 }
 
+/** The anonymous lane's result for a status, the same whether it was just given or cached. */
+function anonymousResult(url: string, statusCode: number, cached: boolean): LinkValidationResult {
+	const answered = { url, statusCode, failure: null, cached };
+	if (isAliveStatus(statusCode)) return { ...answered, status: 'ok' };
+	return { ...answered, status: 'error', error: deadMessage(statusCode) };
+}
+
+/** The result of a check that got no answer, on either lane. */
+function failedResult(url: string, { statusCode, failure, error }: Extract<Checked, { error: string }>): LinkValidationResult {
+	return { url, status: 'error', statusCode, failure, error, cached: false };
+}
+
+/** The time allowed to connect, a proxy's tunnel and TLS included. */
+const CONNECT_TIMEOUT_MS = 10_000;
+/** How long to wait on a 429 that does not say. */
+const UNSPECIFIED_RETRY_MS = 60_000;
+/** Redirects followed on each lane; one more is a failure. */
+const MAX_REDIRECTS = 8;
+const MAX_AUTHENTICATED_REDIRECTS = 5;
+
 /**
- * Safely serialize an error to a string, preventing [object Object] issues.
- * Handles Error objects, strings, objects, and edge cases.
+ * An answer's status, or why there is none. Nothing said about the link is not
+ * something to remember, so a failure (`statusCode: 0`) is never cached.
+ *
+ * A proxy that fails or refuses is a failure only where it can be told from the
+ * target. For a plain `http:` link the proxy answers in the target's place, so a
+ * 403 or a 502 of its own is reported as the target's, but not stored.
  */
-function safeSerializeError(err: unknown): string | undefined {
-	if (!err) {
-		return undefined;
-	}
+type Checked =
+	| { readonly statusCode: number; readonly answer: NetResponse; readonly failure: null }
+	| { readonly statusCode: 0; readonly failure: NetErrorCode; readonly error: string };
 
-	if (typeof err === 'string') {
-		// Return undefined for empty strings so fallback message is used
-		return err.trim() || undefined;
-	}
-
-	if (err instanceof Error) {
-		// Return undefined for empty messages so fallback is used
-		return err.message.trim() || undefined;
-	}
-
-	// For objects, try JSON.stringify with fallback
+/** Make one check's request. A `NetError`'s text holds no URL, header or login, so it can be shown as it is. */
+async function check(url: string, request: Omit<NetRequest, 'body' | 'connectTimeoutMs'>): Promise<Checked> {
 	try {
-		const serialized = JSON.stringify(err);
-		// Avoid returning literal "{}" which isn't helpful
-		if (serialized === '{}') {
-			// Try to extract something useful from the object
-			const msg = (err as { message?: unknown }).message;
-			return typeof msg === 'string' && msg.trim() ? msg : 'Unknown error';
-		}
-		return serialized;
-	} catch (serializeError) {
-		// JSON.stringify fails on a circular reference or a BigInt, or because the
-		// object's own `toJSON` threw. Prefer its message; failing that, say WHY
-		// it could not be serialized rather than only that it could not.
-		const msg = (err as { message?: unknown }).message;
-		if (typeof msg === 'string' && msg.trim()) return msg;
-		const why = serializeError instanceof Error ? serializeError.message : String(serializeError);
-		return `Error (unserializable: ${why})`;
+		const answer = await fetch('webCheck', url, {
+			...request,
+			connectTimeoutMs: CONNECT_TIMEOUT_MS,
+			body: 'discard',
+		});
+		return { statusCode: answer.status, answer, failure: null };
+	} catch (error) {
+		if (!(error instanceof NetError)) throw error;
+		return { statusCode: 0, failure: error.code, error: error.message };
 	}
+}
+
+/** `url` as it is requested: a link that names no scheme (`//host/x`) is asked for over https. */
+function withScheme(url: string): string {
+	return url.startsWith('//') ? `https:${url}` : url;
 }
 
 /**
@@ -251,25 +216,18 @@ function safeSerializeError(err: unknown): string | undefined {
 export interface ExternalLinkValidatorOptions {
 	/** Time-to-live for cache entries in hours (default: 24) */
 	cacheTtlHours?: number;
-	/** Request timeout in milliseconds (default: 3000) */
+	/** Time a server gets to answer each request, in milliseconds (default: 3000) */
 	timeout?: number;
-	/** Number of retries for failed requests (default: 2) */
+	/** How often a 429 is asked again (default: 2) */
 	retries?: number;
 	/** User agent string for requests (default: generic) */
 	userAgent?: string;
 	/**
 	 * Optional linkAuth config. When set, URLs whose host is
-	 * claimed by a provider in this config bypass the anonymous markdown-link-check
-	 * path and use an authenticated direct fetch instead. URLs no provider claims
-	 * continue to use markdown-link-check.
+	 * claimed by a provider in this config are requested with its headers. URLs no
+	 * provider claims are checked anonymously.
 	 */
 	linkAuthConfig?: LinkAuthConfig;
-	/**
-	 * Override the `fetch` implementation used by the authenticated branch.
-	 * Defaults to `globalThis.fetch`. Tests inject a stub; advanced adopters
-	 * may inject a wrapper for corporate proxies, custom TLS, or telemetry.
-	 */
-	fetchImpl?: typeof fetch;
 	/**
 	 * Override the linkAuth engine's token-resolution dependencies (env map +
 	 * runCommand). Defaults to reading `process.env` and running real commands
@@ -278,14 +236,8 @@ export interface ExternalLinkValidatorOptions {
 	 */
 	linkAuthDeps?: LinkAuthDeps;
 	/**
-	 * Override the sleep used between 429 retries. Defaults to `setTimeout`.
-	 * Test-only — production benefits from real wall-clock delay so Retry-After
-	 * hints are honored.
-	 */
-	sleep?: (ms: number) => Promise<void>;
-	/**
 	 * OS user to scope the authenticated cache by (design §6.3). Defaults to
-	 * `os.userInfo().username` with env-var fallbacks. Tests inject a fixed
+	 * the account's name with env-var fallbacks. Tests inject a fixed
 	 * value; production callers omit.
 	 */
 	osUser?: string;
@@ -299,24 +251,26 @@ export interface LinkValidationResult {
 	url: string;
 	/** Validation status: 'ok' = working, 'error' = broken */
 	status: 'ok' | 'error';
-	/** HTTP status code (e.g., 200, 404) */
+	/** HTTP status code (e.g., 200, 404), or 0 when there was no answer */
 	statusCode: number;
+	/** Why there was no answer; `null` when there was one, or when none was asked for */
+	failure: NetErrorCode | null;
 	/** Error message if validation failed */
 	error?: string;
 	/** Whether result came from cache */
 	cached: boolean;
 	/**
 	 * Set when the authenticated branch classified the response (design §7).
-	 * Consumers use this directly instead of mapping `statusCode` to a code, so
+	 * Consumers use this directly instead of mapping `failure` to a code, so
 	 * `notFoundMeaning`-dependent routing (404 → `LINK_AUTH_DEAD` vs
 	 * `LINK_AUTH_DEAD_OR_UNAUTHORIZED`) reflects the matched provider's config.
 	 *
 	 * Invariant: `code` is set iff the URL hit the authenticated branch AND
 	 * the outcome maps to a `LINK_AUTH_*` code per §7 (`unverified`, or any
 	 * classified status: `unauthorized`, `forbidden`, `dead`,
-	 * `dead_or_unauthorized`). Unset on the anonymous markdown-link-check path,
+	 * `dead_or_unauthorized`). Unset on the anonymous path,
 	 * on `unsupported` (no provider claimed the host), and on classifier-`null`
-	 * statuses (5xx, unclassified) where the consumer's status-code mapping
+	 * statuses (5xx, unclassified) where the consumer's own mapping
 	 * (`EXTERNAL_URL_*`) is the correct fallback.
 	 */
 	code?: IssueCode;
@@ -325,8 +279,8 @@ export interface LinkValidationResult {
 /**
  * Validates external URLs in markdown content
  *
- * Uses markdown-link-check library with caching to efficiently validate
- * external links. Respects cache TTL and provides detailed error information.
+ * Each link is requested through the one network path, `utils/net`, and its
+ * answer is kept for the cache's life.
  *
  * Example:
  * ```typescript
@@ -347,7 +301,7 @@ export class ExternalLinkValidator {
 	 * Auth-branch cache — scoped to a per-OS-user subdirectory of `cacheDir`
 	 * (design §6.3) so two users on a shared machine never read each other's
 	 * authenticated results. Distinct from `cache` (the anonymous cache, which
-	 * stays shared across users for the markdown-link-check path).
+	 * stays shared across users).
 	 */
 	private readonly authCache: ExternalLinkCache;
 	private readonly options: {
@@ -357,9 +311,7 @@ export class ExternalLinkValidator {
 		userAgent: string;
 	};
 	private readonly linkAuthConfig: LinkAuthConfig | undefined;
-	private readonly fetchImpl: typeof fetch;
 	private readonly linkAuthDeps: LinkAuthDeps;
-	private readonly sleep: ((ms: number) => Promise<void>) | undefined;
 
 	/**
 	 * Create a new external link validator
@@ -378,7 +330,6 @@ export class ExternalLinkValidator {
 		};
 
 		this.linkAuthConfig = options.linkAuthConfig;
-		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
 		// Wrap the configured runCommand (or the engine's default) with a memo
 		// keyed by stringified argv so each unique token-resolution command runs
 		// at most once per validator instance. Validating N links to the same
@@ -386,7 +337,6 @@ export class ExternalLinkValidator {
 		// spawns for `command` sources. Treat all token
 		// resolvers as expensive; the memo's lifetime equals one validate() run.
 		this.linkAuthDeps = wrapLinkAuthDepsWithMemo(options.linkAuthDeps);
-		this.sleep = options.sleep;
 
 		this.cache = new ExternalLinkCache(cacheDir, this.options.cacheTtlHours);
 
@@ -402,11 +352,11 @@ export class ExternalLinkValidator {
 	 * @returns Validation result
 	 */
 	async validateLink(url: string): Promise<LinkValidationResult> {
-		// Authenticated branch: if a provider in linkAuthConfig
-		// claims this URL's host, bypass markdown-link-check and do a direct
-		// authenticated fetch + per-§7 classify.
+		// Authenticated branch: if a provider in linkAuthConfig claims this URL's
+		// host, request it with that provider's headers and classify per §7.
+		const target = withScheme(url);
 		if (this.linkAuthConfig) {
-			const plan = resolveAuthenticatedUrl(url, this.linkAuthConfig, this.linkAuthDeps);
+			const plan = resolveAuthenticatedUrl(target, this.linkAuthConfig, this.linkAuthDeps);
 			if ('fetchUrl' in plan) {
 				return this.validateAuthenticatedLink(url, plan);
 			}
@@ -417,6 +367,7 @@ export class ExternalLinkValidator {
 					url,
 					status: 'error',
 					statusCode: 0,
+					failure: null,
 					error: plan.reason,
 					cached: false,
 					code: 'LINK_AUTH_UNVERIFIED',
@@ -432,12 +383,13 @@ export class ExternalLinkValidator {
 					url,
 					status: 'error',
 					statusCode: 0,
+					failure: null,
 					error: plan.reason,
 					cached: false,
 					code: 'LINK_AUTH_PROVIDER_ERROR',
 				};
 			}
-			// 'unsupported' → fall through to anonymous markdown-link-check path
+			// 'unsupported' → fall through to the anonymous path
 		}
 
 		// Check cache first — a row the write side below would refuse is a
@@ -445,56 +397,21 @@ export class ExternalLinkValidator {
 		// already left on disk, and reading one keeps a blip answering for
 		// the rest of its TTL.
 		//
-		// ⚠️ Repairs only the HEADER-FREE arms. The cache stores `statusCode`
-		// and `statusMessage`, so the read side asks `isTransientRefusal` with
-		// `headers: undefined` and can recognise `0` and `429` — not a
-		// throttled 403, which is only distinguishable from a permission denial
-		// by the rate-limit headers the row never kept. On this lane that is no
-		// loss: markdown-link-check hands back no headers either, so the write
-		// side never had them and never wrote a 403 it could have refused.
+		// ⚠️ A stored 403 is always read: a row keeps no headers, so a throttled one
+		// an earlier build wrote cannot be told from a permission denial.
 		const cached = await this.cache.get(url);
-		if (cached && !isTransientRefusal(cached.statusCode, undefined)) {
-			// Same predicate the fresh-fetch path hands to markdown-link-check.
-			// Cache-hit semantics must match cache-miss semantics.
-			const isOk = isAliveStatus(cached.statusCode);
-
-			// Return success result without error property (exactOptionalPropertyTypes)
-			if (isOk) {
-				return {
-					url,
-					status: 'ok' as const,
-					statusCode: cached.statusCode,
-					cached: true,
-				};
-			}
-
-			// Return error result with error property
-			return {
-				url,
-				status: 'error' as const,
-				statusCode: cached.statusCode,
-				cached: true,
-				error: cached.statusMessage,
-			};
+		if (cached && !isTransientRefusal(cached.statusCode, null)) {
+			return anonymousResult(url, cached.statusCode, true);
 		}
 
-		// Validate using markdown-link-check
-		const result = await this.checkLink(url);
+		const checked = await this.checkLink(target);
+		if (checked.failure !== null) return failedResult(url, checked);
 
-		// Store in cache — unless the answer was transient. This path sees a
-		// status and nothing else (markdown-link-check hands back no headers),
-		// so only the header-free arms of {@link isTransientRefusal} can fire
-		// here: 429, and `statusCode: 0` for a DNS/connect/timeout blip. A
-		// rate-limited 403 is indistinguishable from a permission denial
-		// without the headers, and guessing would uncache every private link.
-		if (!isTransientRefusal(result.statusCode, undefined)) {
-			await this.cache.set(url, result.statusCode, result.error ?? 'OK');
+		const result = anonymousResult(url, checked.statusCode, false);
+		if (!isTransientRefusal(checked.statusCode, checked.answer)) {
+			await this.cache.set(url, checked.statusCode, result.error ?? 'OK');
 		}
-
-		return {
-			...result,
-			cached: false,
-		};
+		return result;
 	}
 
 	/**
@@ -540,127 +457,58 @@ export class ExternalLinkValidator {
 		// refetch every genuinely private link on every run. The remedy for such
 		// a row is `--no-cache` once (`VAT_CACHE` off); the guard cannot see it.
 		const cached = await this.authCache.get(plan.fetchUrl);
-		if (cached && !isTransientRefusal(cached.statusCode, undefined)) {
-			return buildAuthResult(originalUrl, cached.statusCode, plan, true, cached.statusMessage);
+		if (cached && !isTransientRefusal(cached.statusCode, null)) {
+			return buildAuthResult(originalUrl, cached.statusCode, plan, true);
 		}
 
-		// Fresh fetch via the auth-aware transport (handles cross-origin redirect
-		// Authorization stripping + 429/Retry-After per §5.2 §8). The conditional
-		// spread builds the object in one pass — AuthTransportOptions.sleep is
-		// readonly so post-construction assignment would be a TS error.
-		const transportOptions: Parameters<typeof authTransport>[3] = {
-			signal: AbortSignal.timeout(this.options.timeout),
-			...(this.sleep === undefined ? {} : { sleep: this.sleep }),
-		};
+		// The provider's headers go to `fetchUrl`'s own origin and to no other a
+		// redirect names. A 429 that does not say how long to wait is the answer.
+		const checked = await check(plan.fetchUrl, {
+			method: 'GET',
+			userAgent: this.options.userAgent,
+			headers: plan.headers,
+			maxRedirects: MAX_AUTHENTICATED_REDIRECTS,
+			responseTimeoutMs: this.options.timeout,
+			retry429: { times: this.options.retries },
+		});
+		// No `code`: a failure says nothing about the credential, so the consumer
+		// maps it as it does on the anonymous lane.
+		if (checked.failure !== null) return failedResult(originalUrl, checked);
 
-		let response: Response;
-		try {
-			response = await authTransport(
-				plan.fetchUrl,
-				plan.headers,
-				this.fetchImpl,
-				transportOptions,
-			);
-		} catch (err) {
-			// Network-level failure (DNS/connect/TLS/timeout) — return error with
-			// no code so the consumer's existing statusCode→IssueCode mapping
-			// (EXTERNAL_URL_ERROR / EXTERNAL_URL_TIMEOUT) applies.
-			const message = safeSerializeError(err) ?? 'Authenticated fetch failed';
-			return {
-				url: originalUrl,
-				status: 'error',
-				statusCode: 0,
-				error: message,
-				cached: false,
-			};
-		}
-
-		const result = buildAuthResult(originalUrl, response.status, plan, false);
+		const result = buildAuthResult(originalUrl, checked.statusCode, plan, false);
 		// Persist by rewritten URL so subsequent runs hit the cache. The cache
 		// only stores statusCode + statusMessage; the `code` is re-derived on
 		// read by re-running classifyAuthenticatedResponse against the current
 		// provider (see the authCache.get branch above).
 		//
-		// …unless the server said "not now" — the same predicate the anonymous
-		// lane reads, so the two cannot drift. See {@link isTransientRefusal}: a
+		// …unless the server said "not now", or the answer may pass. See {@link isTransientRefusal}: a
 		// throttle written here would answer for `cacheTtlHours`, turning a
 		// minute of rate limiting into a day of false findings that a re-run
 		// cannot clear. Not cached at all rather than cached briefly — a second
 		// TTL would be a second, invisible expiry rule on entries that are
 		// indistinguishable on disk.
-		if (!isTransientRefusal(response.status, response.headers)) {
+		if (!isTransientRefusal(checked.statusCode, checked.answer)) {
 			await this.authCache.set(plan.fetchUrl, result.statusCode, result.error ?? 'OK');
 		}
 		return result;
 	}
 
 	/**
-	 * Check a link using markdown-link-check
+	 * Ask for `url` anonymously: HEAD first, and GET decides unless HEAD got a 200,
+	 * since many servers refuse or mishandle HEAD. A 429 is waited out on the GET only.
 	 */
-	private checkLink(
-		url: string,
-	): Promise<Pick<LinkValidationResult, 'url' | 'status' | 'statusCode' | 'error'>> {
-		return new Promise((resolve) => {
-			const markdown = `[link](${url})`;
-
-			markdownLinkCheck(
-				markdown,
-				{
-					timeout: `${this.options.timeout}ms`,
-					retryOn429: true,
-					retryCount: this.options.retries,
-					// Same allowlist `isAliveStatus` reads — one definition, two consumers.
-					aliveStatusCodes: [...ALIVE_STATUS_CODES],
-					ignorePatterns: [],
-					httpHeaders: [
-						{
-							urls: [url],
-							headers: {
-								'User-Agent': this.options.userAgent,
-							},
-						},
-					],
-				},
-				(error: Error | null, results: Array<{ link: string; status: string; statusCode: number; err?: string | Error | object }>) => {
-					if (error) {
-						resolve({
-							url,
-							status: 'error',
-							statusCode: 0,
-							error: error.message,
-						});
-						return;
-					}
-
-					const result = results[0];
-					if (!result) {
-						resolve({
-							url,
-							status: 'error',
-							statusCode: 0,
-							error: 'No result from markdown-link-check',
-						});
-						return;
-					}
-
-					if (result.status === 'alive') {
-						resolve({
-							url,
-							status: 'ok',
-							statusCode: result.statusCode,
-						});
-					} else {
-						const errorMessage = safeSerializeError(result.err) ?? `Link status: ${result.status}`;
-
-						resolve({
-							url,
-							status: 'error',
-							statusCode: result.statusCode,
-							error: errorMessage,
-						});
-					}
-				},
-			);
+	private async checkLink(url: string): Promise<Checked> {
+		const request = {
+			userAgent: this.options.userAgent,
+			maxRedirects: MAX_REDIRECTS,
+			responseTimeoutMs: this.options.timeout,
+		};
+		const head = await check(url, { ...request, method: 'HEAD' });
+		if (head.statusCode === 200) return head;
+		return await check(url, {
+			...request,
+			method: 'GET',
+			retry429: { times: this.options.retries, withoutHeaderMs: UNSPECIFIED_RETRY_MS },
 		});
 	}
 

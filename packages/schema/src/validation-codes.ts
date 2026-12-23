@@ -941,14 +941,14 @@ export const CODE_REGISTRY = {
     'finding',
     'warning',
     'Authenticated external link returned 404 from a host that masks access-denied as 404 (notFoundMeaning: ambiguous, e.g. GitHub). The link is either rotted or inaccessible to the current identity — cannot tell which.',
-    'Verify the URL by hand (or with a more-privileged token) to disambiguate; fix or remove if rotted; or set severity.LINK_AUTH_DEAD_OR_UNAUTHORIZED to ignore if cross-identity ambiguity is expected.',
+    'Verify the URL by hand (or with a more-privileged token) to disambiguate; fix or remove if rotted; once access is fixed, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set severity.LINK_AUTH_DEAD_OR_UNAUTHORIZED to ignore if cross-identity ambiguity is expected.',
     'link_auth_dead_or_unauthorized',
   ),
   LINK_AUTH_FORBIDDEN: entry(
     'finding',
     'warning',
     'Authenticated external link returned 403: the configured identity is authenticated but lacks access to that resource. Not link rot.',
-    'Grant the identity access to the resource; switch to an identity that has access; or set severity.LINK_AUTH_FORBIDDEN to ignore if cross-identity inaccessibility is expected.',
+    'Grant the identity access to the resource; switch to an identity that has access; once access is fixed, run once with `--no-cache`, because the answer is cached for up to 24 hours; or set severity.LINK_AUTH_FORBIDDEN to ignore if cross-identity inaccessibility is expected.',
     'link_auth_forbidden',
   ),
   LINK_AUTH_UNAUTHORIZED: entry(

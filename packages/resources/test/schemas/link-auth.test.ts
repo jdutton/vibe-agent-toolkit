@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { formatConfigValidationError } from '../../src/config-issues.js';
 import {
   LinkAuthConfigSchema,
   ProviderEntrySchema,
@@ -185,30 +186,22 @@ describe('LinkAuthConfigSchema — top-level', () => {
     expect(LinkAuthConfigSchema.safeParse(config).success).toBe(true);
   });
 
-  it('accepts a cache config', () => {
-    const config = {
-      cache: { ttlMinutes: 60 },
-      providers: [{ use: 'github' }],
-    };
-    expect(LinkAuthConfigSchema.safeParse(config).success).toBe(true);
+  // A setting that is accepted and does nothing reads as one that took effect.
+  it.each(['cache', 'cachees'])('refuses the unknown key `%s`, by name', (key) => {
+    const config = { providers: [], [key]: { ttlMinutes: 30 } };
+    expect(LinkAuthConfigSchema.safeParse(config).error?.issues).toMatchObject([{ code: 'unrecognized_keys', keys: [key] }]);
   });
 
-  it('passthrough: unknown top-level keys parse (adopter input is read liberally)', () => {
-    const config = { providers: [], cachees: { ttlMinutes: 30 } };
-    expect(LinkAuthConfigSchema.safeParse(config).success).toBe(true);
+  it('has the config refusal name the removed `cache` key, its place and what is accepted there', () => {
+    const { error } = ResourcesConfigSchema.safeParse({ linkAuth: { providers: [], cache: { ttlMinutes: 30 } } });
+    if (error === undefined) throw new Error('expected a refusal');
+    const message = formatConfigValidationError(error, { schema: ResourcesConfigSchema });
+    expect(message).toContain('linkAuth: unrecognized key "cache"');
+    expect(message).toContain('Accepted here: providers.');
   });
 
   it('rejects a missing `providers` field', () => {
     expect(LinkAuthConfigSchema.safeParse({}).success).toBe(false);
-  });
-
-  it('rejects a negative or zero cache TTL', () => {
-    expect(
-      LinkAuthConfigSchema.safeParse({ cache: { ttlMinutes: 0 }, providers: [] }).success,
-    ).toBe(false);
-    expect(
-      LinkAuthConfigSchema.safeParse({ cache: { ttlMinutes: -5 }, providers: [] }).success,
-    ).toBe(false);
   });
 });
 

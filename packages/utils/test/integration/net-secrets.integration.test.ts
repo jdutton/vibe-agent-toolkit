@@ -70,6 +70,13 @@ const WAYS_TO_FAIL: Readonly<Record<string, { readonly code: NetErrorCode; reado
       return { url: secretUrl(server.at), request: { headers: { 'X-Key': HEADER }, body: READ.body } };
     },
   },
+  'an encoded body': {
+    code: 'NET_ENCODED',
+    attempt: async () => ({
+      url: secretUrl((await servers.http((_request, response) => response.writeHead(200, { 'content-encoding': HEADER }).end('x'))).at),
+      request: { body: READ.body },
+    }),
+  },
   'too many redirects': {
     code: 'NET_REDIRECT',
     attempt: async () => {
@@ -141,6 +148,7 @@ describe('a request that fails', () => {
     const every: Readonly<Record<NetErrorCode, true>> = {
       NET_ABORTED: true,
       NET_BAD_URL: true,
+      NET_ENCODED: true,
       NET_FAILED: true,
       NET_PROXY: true,
       NET_REDIRECT: true,

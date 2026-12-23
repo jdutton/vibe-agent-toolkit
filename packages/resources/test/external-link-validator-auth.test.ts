@@ -4,19 +4,23 @@ import { mkdtemp } from 'node:fs/promises';
 
 import { isSingleFsSegment, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
 import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ExternalLinkValidator, isTransientRefusal } from '../src/external-link-validator.js';
+import { ExternalLinkCache } from '../src/external-link-cache.js';
+import { ExternalLinkValidator, type ExternalLinkValidatorOptions, isTransientRefusal } from '../src/external-link-validator.js';
 import type { LinkAuthConfig, Provider } from '../src/link-auth/resolve.js';
 
-import {
-  capturingFetch,
-  countingFetch,
-  LEAK_CANARY,
-  NUL,
-  undiciHeaderValidatingFetch,
-} from './auth-fetch-mocks.js';
+import { netAnswer } from './helpers/net-answers.js';
+
+// No request leaves this file.
+vi.mock('@vibe-agent-toolkit/utils/net', async (importOriginal) => {
+  const { netWithStubbedFetch } = await import('./helpers/net-answers.js');
+  return netWithStubbedFetch(importOriginal);
+});
+
+const mockedFetch = vi.mocked(fetch);
 
 const TEST_TOKEN = 'gh_test_token_abc';
 const GITHUB_HOST = 'github.com';
@@ -52,101 +56,58 @@ function configWithProvider(notFoundMeaning: 'ambiguous' | 'dead' = 'ambiguous')
   return { providers: [buildProvider(notFoundMeaning)] };
 }
 
-function stubFetch(status: number, extraHeaders: Record<string, string> = {}): typeof fetch {
-  return (async () => new Response(null, { status, headers: extraHeaders })) as typeof fetch;
+/** Every request gets this answer. */
+function answerAlways(status: number, headers: Record<string, string> = {}): void {
+  mockedFetch.mockResolvedValue(netAnswer(status, headers));
 }
 
 const ENV_WITH_TOKEN = { TEST_GH_TOKEN: TEST_TOKEN };
 const ENV_EMPTY = {};
+
+/** A validator over `tempDir` whose provider claims {@link HOST} and has a token. */
+function authValidator(options: ExternalLinkValidatorOptions = {}): ExternalLinkValidator {
+  return new ExternalLinkValidator(tempDir, {
+    linkAuthConfig: configWithProvider(),
+    linkAuthDeps: { env: ENV_WITH_TOKEN },
+    ...options,
+  });
+}
 
 let tempDir: string;
 beforeEach(async () => {
   tempDir = await mkdtemp(safePath.join(normalizedTmpdir(), 'link-auth-validator-'));
 });
 afterEach(async () => {
+  mockedFetch.mockReset();
   await removeScratchDir(tempDir);
 });
 
 describe('ExternalLinkValidator — authenticated branch (verified)', () => {
-  it('200 → status=ok, no code, statusCode=200', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(200),
-    });
-    const result = await validator.validateLink(HOST);
-    expect(result.status).toBe('ok');
-    expect(result.statusCode).toBe(200);
-    expect(result.code).toBeUndefined();
-  });
+  it.each([
+    [200, 'ambiguous', 'ok', undefined],
+    [401, 'ambiguous', 'error', 'LINK_AUTH_UNAUTHORIZED'],
+    [403, 'ambiguous', 'error', 'LINK_AUTH_FORBIDDEN'],
+    [404, 'ambiguous', 'error', 'LINK_AUTH_DEAD_OR_UNAUTHORIZED'],
+    [404, 'dead', 'error', 'LINK_AUTH_DEAD'],
+    // Not classified: the consumer names it, as it does an anonymous link's.
+    [500, 'ambiguous', 'error', undefined],
+  ] as const)('%i with notFoundMeaning=%s is %s, code %s', async (status, notFoundMeaning, verdict, code) => {
+    answerAlways(status);
 
-  it('401 → status=error, code=LINK_AUTH_UNAUTHORIZED', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(401),
-    });
-    const result = await validator.validateLink(HOST);
-    expect(result.status).toBe('error');
-    expect(result.statusCode).toBe(401);
-    expect(result.code).toBe('LINK_AUTH_UNAUTHORIZED');
-  });
+    const result = await authValidator({ linkAuthConfig: configWithProvider(notFoundMeaning) }).validateLink(HOST);
 
-  it('403 → code=LINK_AUTH_FORBIDDEN', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(403),
-    });
-    const result = await validator.validateLink(HOST);
-    expect(result.code).toBe('LINK_AUTH_FORBIDDEN');
-  });
-
-  it('404 with notFoundMeaning=ambiguous → code=LINK_AUTH_DEAD_OR_UNAUTHORIZED', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider('ambiguous'),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(404),
-    });
-    const result = await validator.validateLink(HOST);
-    expect(result.code).toBe('LINK_AUTH_DEAD_OR_UNAUTHORIZED');
-  });
-
-  it('404 with notFoundMeaning=dead → code=LINK_AUTH_DEAD', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider('dead'),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(404),
-    });
-    const result = await validator.validateLink(HOST);
-    expect(result.code).toBe('LINK_AUTH_DEAD');
-  });
-
-  it('500 (unclassified) → status=error, no code (consumer falls through to statusCode-mapping)', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(500),
-    });
-    const result = await validator.validateLink(HOST);
-    expect(result.status).toBe('error');
-    expect(result.statusCode).toBe(500);
-    expect(result.code).toBeUndefined();
+    expect(result).toMatchObject({ url: HOST, status: verdict, statusCode: status, failure: null });
+    expect(result.code).toBe(code);
   });
 });
 
 describe('ExternalLinkValidator — authenticated branch (unverified, no token)', () => {
   it('returns LINK_AUTH_UNVERIFIED without calling fetch', async () => {
-    const { fetchImpl, calls } = countingFetch();
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_EMPTY },
-      fetchImpl,
-    });
+    const validator = authValidator({ linkAuthDeps: { env: ENV_EMPTY } });
     const result = await validator.validateLink(HOST);
     expect(result.code).toBe('LINK_AUTH_UNVERIFIED');
     expect(result.status).toBe('error');
-    expect(calls()).toBe(0);
+    expect(mockedFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -181,19 +142,13 @@ function providerFailingOnThisUrl(): LinkAuthConfig {
 
 describe('ExternalLinkValidator — authenticated branch (provider failed on this link)', () => {
   it('returns LINK_AUTH_PROVIDER_ERROR without calling fetch, and does not cache it', async () => {
-    const { fetchImpl, calls } = countingFetch();
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: providerFailingOnThisUrl(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-      osUser: 'testuser',
-    });
+    const validator = authValidator({ linkAuthConfig: providerFailingOnThisUrl(), osUser: 'testuser' });
     const result = await validator.validateLink(HOST);
     expect(result.code).toBe('LINK_AUTH_PROVIDER_ERROR');
     expect(result.status).toBe('error');
     expect(result.error).toContain(GITHUB_HOST);
     expect(result.cached).toBe(false);
-    expect(calls()).toBe(0);
+    expect(mockedFetch).not.toHaveBeenCalled();
     // Nothing written under either cache: the answer is about the provider,
     // not the URL, and flips the moment the config is fixed.
     expect(fsExists(safePath.join(tempDir, CACHE_FILE))).toBe(false);
@@ -201,49 +156,47 @@ describe('ExternalLinkValidator — authenticated branch (provider failed on thi
   });
 });
 
-describe('ExternalLinkValidator — engine sends rewritten URL + auth headers', () => {
-  it('passes the rewritten URL (not the original) to fetchImpl', async () => {
-    const { fetchImpl, getCaptured } = capturingFetch((url) =>
-      typeof url === 'string' ? url : url.toString(),
-    );
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-    });
-    await validator.validateLink(HOST);
-    expect(getCaptured()).toBe(REWRITTEN);
+describe('ExternalLinkValidator — what the authenticated branch requests', () => {
+  it('is one GET of the rewritten URL with the headers and the limits', async () => {
+    answerAlways(200);
+
+    await authValidator({ timeout: 15_000 }).validateLink(HOST);
+
+    // No signal: the limit is on each request, so a long redirect chain or a
+    // Retry-After does not use up the time a server has to answer.
+    expect(mockedFetch.mock.calls).toEqual([
+      [
+        'webCheck',
+        REWRITTEN,
+        {
+          method: 'GET',
+          userAgent: expect.stringContaining('VAT-LinkChecker'),
+          headers: { Authorization: `Bearer ${TEST_TOKEN}`, Accept: 'application/vnd.github+json' },
+          maxRedirects: 5,
+          connectTimeoutMs: 10_000,
+          responseTimeoutMs: 15_000,
+          // No wait of its own for a 429 that names none: that 429 is the answer.
+          retry429: { times: 2 },
+          body: 'discard',
+        },
+      ],
+    ]);
   });
 
-  it('passes the auth headers (with resolved token) to fetchImpl', async () => {
-    const { fetchImpl, getCaptured } = capturingFetch(
-      (_url, init) => (init?.headers ?? {}) as Record<string, string>,
-    );
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-    });
-    await validator.validateLink(HOST);
-    const headers = getCaptured() ?? {};
-    expect(headers['Authorization']).toBe(`Bearer ${TEST_TOKEN}`);
-    expect(headers['Accept']).toBe('application/vnd.github+json');
+  it('claims a link written with no scheme too', async () => {
+    answerAlways(200);
+
+    const result = await authValidator().validateLink(HOST.replace('https:', ''));
+
+    expect(result).toMatchObject({ url: HOST.replace('https:', ''), status: 'ok' });
+    expect(mockedFetch.mock.calls.map(([, url]) => url)).toEqual([REWRITTEN]);
   });
 });
 
 describe('ExternalLinkValidator — cache hit preserves LINK_AUTH_* code (regression: do not silently demote to EXTERNAL_URL_DEAD)', () => {
   it('two consecutive 404 fetches yield the same code on cache hit as on miss', async () => {
-    let fetchCount = 0;
-    const fetchImpl = (async () => {
-      fetchCount++;
-      return new Response(null, { status: 404 });
-    }) as typeof fetch;
-
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider('ambiguous'),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-    });
+    answerAlways(404);
+    const validator = authValidator();
 
     const first = await validator.validateLink(HOST);
     const second = await validator.validateLink(HOST);
@@ -258,29 +211,21 @@ describe('ExternalLinkValidator — cache hit preserves LINK_AUTH_* code (regres
     expect(second.statusCode).toBe(404);
 
     // Only one network call — the second result really came from cache.
-    expect(fetchCount).toBe(1);
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 
   it('cache hit re-classifies under the current provider (notFoundMeaning change between runs)', async () => {
-    const fetchImpl = (async () => new Response(null, { status: 404 })) as typeof fetch;
+    answerAlways(404);
 
     // First run: notFoundMeaning='ambiguous' → cache-write LINK_AUTH_DEAD_OR_UNAUTHORIZED.
-    const v1 = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider('ambiguous'),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-    });
+    const v1 = authValidator({ linkAuthConfig: configWithProvider('ambiguous') });
     const ambiguous = await v1.validateLink(HOST);
     expect(ambiguous.code).toBe('LINK_AUTH_DEAD_OR_UNAUTHORIZED');
 
     // Second run: same cacheDir, but provider's notFoundMeaning flipped to 'dead'.
     // The cache hit must re-classify under the NEW provider, not return the
     // cached cassette's interpretation.
-    const v2 = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider('dead'),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-    });
+    const v2 = authValidator({ linkAuthConfig: configWithProvider('dead') });
     const dead = await v2.validateLink(HOST);
     expect(dead.cached).toBe(true);
     expect(dead.code).toBe('LINK_AUTH_DEAD');
@@ -296,39 +241,26 @@ describe('ExternalLinkValidator — cache hit preserves LINK_AUTH_* code (regres
  * in-memory map is the same cache the file backs.
  */
 async function refuseTwice(
-  cacheDir: string,
   status: number,
   headers: Record<string, string> = {},
 ): Promise<{ secondWasCached: boolean; calls: number }> {
-  let calls = 0;
-  const fetchImpl = (async () => {
-    calls++;
-    return new Response(null, { status, headers });
-  }) as typeof fetch;
-
-  const validator = new ExternalLinkValidator(cacheDir, {
-    linkAuthConfig: configWithProvider(),
-    linkAuthDeps: { env: ENV_WITH_TOKEN },
-    fetchImpl,
-    osUser: 'throttled',
-    // 429s carry a Retry-After in two of the rows below; without this the
-    // suite would sleep for real.
-    sleep: async () => {},
-  });
+  answerAlways(status, headers);
+  const validator = authValidator({ osUser: 'throttled' });
 
   await validator.validateLink(HOST);
   const second = await validator.validateLink(HOST);
-  return { secondWasCached: second.cached === true, calls };
+  return { secondWasCached: second.cached, calls: mockedFetch.mock.calls.length };
 }
 
 describe('ExternalLinkValidator — a transient refusal is never cached', () => {
   // 🚨 The defect this pins: a rate-limited response was written into a cache
   // whose TTL is 24 HOURS, so a throttle that lasts a minute became a day of
   // "broken link" findings that no re-run could clear. The line drawn is
-  // between a refusal the SERVER SAYS is temporary and one that is a standing
-  // answer about this credential:
+  // between an answer that may pass and one that is a standing answer:
   //
   //   • 429 is transient by definition (RFC 6585 §4) — always.
+  //   • 401 is answered by signing in, which a stored one would hide for a day.
+  //   • 408 and every 5xx but 501 are about the server at that moment.
   //   • 403 is transient ONLY when the response carries a rate-limit signal.
   //     GitHub documents both shapes it uses: a primary-limit refusal sets
   //     `x-ratelimit-remaining: 0`, a secondary-limit refusal sets
@@ -350,8 +282,12 @@ describe('ExternalLinkValidator — a transient refusal is never cached', () => 
     ['403 with x-ratelimit-remaining: 0 (GitHub primary limit)', 403, { 'x-ratelimit-remaining': '0' }],
     ['403 with ratelimit-remaining: 0 (RFC 9239 draft spelling)', 403, { 'ratelimit-remaining': '0' }],
     ['503 carrying Retry-After (a maintenance window)', 503, { 'retry-after': '300' }],
+    ['a bare 503', 503, {}],
+    ['a 500', 500, {}],
+    ['a 408', 408, {}],
+    ['a 401 (sign in and it is gone)', 401, {}],
   ])('refetches after %s instead of answering from cache', async (_label, status, headers) => {
-    const { secondWasCached } = await refuseTwice(tempDir, status, headers);
+    const { secondWasCached } = await refuseTwice(status, headers);
 
     expect(secondWasCached).toBe(false);
     // And nothing was left on disk for the next RUN to read either.
@@ -362,69 +298,67 @@ describe('ExternalLinkValidator — a transient refusal is never cached', () => 
     ['a bare 403 (permission denied)', 403, {}],
     ['a 403 whose quota is not exhausted', 403, { 'x-ratelimit-remaining': '4999' }],
     ['a 404', 404, {}],
-    ['a bare 503 (no Retry-After — the server said nothing about when)', 503, {}],
+    ['a 410', 410, {}],
+    ['a 501', 501, {}],
   ])('still caches %s', async (_label, status, headers) => {
-    const { secondWasCached, calls } = await refuseTwice(tempDir, status, headers);
+    const { secondWasCached, calls } = await refuseTwice(status, headers);
 
     expect(secondWasCached).toBe(true);
     expect(calls).toBe(1);
   });
+
+  it('refetches after a 403 that a forwarding proxy may have given itself', async () => {
+    mockedFetch.mockResolvedValue({ ...netAnswer(403), forwarded: true });
+    const validator = authValidator();
+
+    await validator.validateLink(HOST);
+
+    expect(await validator.validateLink(HOST)).toMatchObject({ statusCode: 403, cached: false });
+  });
+
+  it('refetches a 401 an earlier build stored', async () => {
+    answerAlways(200);
+    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 401, 'HTTP 401');
+
+    expect(await authValidator({ osUser: 'tester' }).validateLink(HOST)).toMatchObject({ status: 'ok', cached: false });
+  });
+
+  it('says the status of a stored dead link, whatever words were stored with it', async () => {
+    await new ExternalLinkCache(safePath.join(tempDir, 'auth-tester')).set(REWRITTEN, 404, 'other words');
+
+    expect(await authValidator({ osUser: 'tester' }).validateLink(HOST)).toMatchObject({ error: 'HTTP 404', cached: true });
+  });
 });
 
 describe('isTransientRefusal', () => {
-  const headers = (init: Record<string, string>): Headers => new Headers(init);
+  it.each([0, 401, 408, 429, 500, 502, 503, 504, 599])('calls %i transient, stored or just given', (status) => {
+    expect(isTransientRefusal(status, null)).toBe(true);
+    expect(isTransientRefusal(status, netAnswer(status))).toBe(true);
+  });
 
-  it.each([
-    [429, {}],
-    [429, { 'retry-after': '30' }],
-    [403, { 'Retry-After': '30' }],
-    [403, { 'X-RateLimit-Remaining': '0' }],
-    [403, { 'RateLimit-Remaining': '0' }],
-    [403, { 'x-rate-limit-remaining': '0' }],
-    [503, { 'Retry-After': '300' }],
-    [0, {}],
-  ])('calls %i with %o transient', (status, init) => {
-    expect(isTransientRefusal(status, headers(init))).toBe(true);
+  it.each([200, 403, 404, 410, 501])('calls a plain %i durable, stored or just given', (status) => {
+    expect(isTransientRefusal(status, null)).toBe(false);
+    expect(isTransientRefusal(status, netAnswer(status))).toBe(false);
   });
 
   it.each([
-    [403, {}],
-    [403, { 'x-ratelimit-remaining': '17' }],
-    [401, { 'retry-after': '30' }],
-    [404, {}],
-    [200, {}],
-    [500, { 'retry-after': '30' }],
-    [502, { 'retry-after': '30' }],
-    [503, {}],
-  ])('calls %i with %o durable', (status, init) => {
-    expect(isTransientRefusal(status, headers(init))).toBe(false);
+    { 'retry-after': '30' },
+    { 'x-ratelimit-remaining': '0' },
+    { 'ratelimit-remaining': '0' },
+    { 'x-rate-limit-remaining': '0' },
+  ])('calls a 403 with %o transient', (headers) => {
+    expect(isTransientRefusal(403, netAnswer(403, headers))).toBe(true);
   });
 
-  it('reads a 403 with no headers available as durable', () => {
-    // The anonymous path has a status code and nothing else. Guessing
-    // "transient" there would uncache every genuine permission denial.
-    expect(isTransientRefusal(403, undefined)).toBe(false);
-    expect(isTransientRefusal(429, undefined)).toBe(true);
-  });
-
-  it('reads "no response at all" as transient on both lanes', () => {
-    // `statusCode: 0` is what a DNS/connect/TLS/timeout failure looks like
-    // from either lane. The authenticated lane never reached `cache.set` on
-    // that path by construction; the anonymous lane wrote it. One predicate,
-    // so the two cannot disagree again.
-    expect(isTransientRefusal(0, undefined)).toBe(true);
-    expect(isTransientRefusal(0, headers({}))).toBe(true);
+  it('calls a 403 with quota left durable', () => {
+    expect(isTransientRefusal(403, netAnswer(403, { 'x-ratelimit-remaining': '17' }))).toBe(false);
   });
 });
 
 describe('ExternalLinkValidator — auth cache scoping (#113 §6.3)', () => {
   it('cache key is the REWRITTEN URL, not the original', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(200),
-      osUser: 'testuser',
-    });
+    answerAlways(200);
+    const validator = authValidator({ osUser: 'testuser' });
     await validator.validateLink(HOST);
 
     const cacheFile = safePath.join(tempDir, 'auth-testuser', CACHE_FILE);
@@ -438,12 +372,8 @@ describe('ExternalLinkValidator — auth cache scoping (#113 §6.3)', () => {
   });
 
   it('auth cache lives under cacheDir/auth-${osUser} (not the shared anonymous cache)', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(200),
-      osUser: 'alice',
-    });
+    answerAlways(200);
+    const validator = authValidator({ osUser: 'alice' });
     await validator.validateLink(HOST);
 
     // Auth cache file written under the user-scoped sub-directory.
@@ -453,35 +383,20 @@ describe('ExternalLinkValidator — auth cache scoping (#113 §6.3)', () => {
   });
 
   it('two validators with different osUser do NOT share auth-cache state', async () => {
-    let fetchCount = 0;
-    const fetchImpl = (async () => {
-      fetchCount++;
-      return new Response(null, { status: 200 });
-    }) as typeof fetch;
-
-    const aliceValidator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-      osUser: 'alice',
-    });
-    const bobValidator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-      osUser: 'bob',
-    });
+    answerAlways(200);
+    const aliceValidator = authValidator({ osUser: 'alice' });
+    const bobValidator = authValidator({ osUser: 'bob' });
 
     const aliceFirst = await aliceValidator.validateLink(HOST);
     const bobFirst = await bobValidator.validateLink(HOST);
     expect(aliceFirst.cached).toBe(false);
     expect(bobFirst.cached).toBe(false); // Bob does NOT see Alice's cache.
-    expect(fetchCount).toBe(2); // Both ran the network call.
+    expect(mockedFetch).toHaveBeenCalledTimes(2); // Both ran the network call.
 
     // But Alice's second call hits Alice's own cache.
     const aliceSecond = await aliceValidator.validateLink(HOST);
     expect(aliceSecond.cached).toBe(true);
-    expect(fetchCount).toBe(2);
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
   });
 
   // Table-driven sanitizer test: every pathological osUser must produce a
@@ -500,12 +415,8 @@ describe('ExternalLinkValidator — auth cache scoping (#113 §6.3)', () => {
   ];
   for (const badUser of SANITIZER_INPUTS) {
     it(`sanitizes path-traversal-shaped osUser ${JSON.stringify(badUser)} (stays inside cacheDir)`, async () => {
-      const validator = new ExternalLinkValidator(tempDir, {
-        linkAuthConfig: configWithProvider(),
-        linkAuthDeps: { env: ENV_WITH_TOKEN },
-        fetchImpl: stubFetch(200),
-        osUser: badUser,
-      });
+      answerAlways(200);
+      const validator = authValidator({ osUser: badUser });
       await validator.validateLink(HOST);
       // Whatever the sanitized name is, the resulting auth-* directory must
       // be a direct child of tempDir (no `..` escape, no slash-injected
@@ -528,12 +439,8 @@ describe('ExternalLinkValidator — auth cache scoping (#113 §6.3)', () => {
     // OS usernames are normally ASCII, but Windows can produce DOMAIN\user
     // forms. The cache directory derivation must not allow '..' or
     // separators to escape the cacheDir.
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(200),
-      osUser: '../escaped',
-    });
+    answerAlways(200);
+    const validator = authValidator({ osUser: '../escaped' });
     await validator.validateLink(HOST);
 
     // Security property: cache must NOT be written outside tempDir, even
@@ -583,8 +490,8 @@ describe('ExternalLinkValidator — runCommand memoization (#125 review)', () =>
           return { success: true, stdout: `tok-${argv.join('-')}` };
         },
       },
-      fetchImpl: stubFetch(200),
     });
+    answerAlways(200);
 
     await validator.validateLink('https://github.com/owner/repo/blob/main/a.md');
     await validator.validateLink('https://github.com/owner/repo/blob/main/b.md');
@@ -617,8 +524,8 @@ describe('ExternalLinkValidator — runCommand memoization (#125 review)', () =>
           return { success: true, stdout: 'tok' };
         },
       },
-      fetchImpl: stubFetch(200),
     });
+    answerAlways(200);
 
     await validator.validateLink('https://a.example.com/path');
     await validator.validateLink('https://b.example.com/path');
@@ -628,84 +535,40 @@ describe('ExternalLinkValidator — runCommand memoization (#125 review)', () =>
 });
 
 describe('ExternalLinkValidator — unsupported host falls through', () => {
-  it('a URL no provider claims uses the anonymous markdown-link-check path (no code set)', async () => {
-    // Wire a config with a provider that only claims github.com; validate an unrelated host.
-    // The unsupported branch falls through to the existing markdown-link-check path, which
-    // we don't mock here — the test just confirms we DON'T crash and the auth fetchImpl
-    // is not invoked.
-    const { fetchImpl, calls } = countingFetch();
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-      timeout: 100, // Fast bail when markdown-link-check tries to reach the URL.
-      retries: 0,
-    });
-    // Use a host no provider claims; the real markdown-link-check will try to fetch and
-    // either error or return some status — either way, the auth fetchImpl must not fire.
-    await validator
-      .validateLink('https://this-host-not-claimed.example.invalid/')
-      .catch(() => undefined);
-    expect(calls()).toBe(0);
+  it('a URL no provider claims is checked anonymously: no headers, no code', async () => {
+    answerAlways(404);
+
+    const result = await authValidator().validateLink('https://not-claimed.example.com/');
+
+    expect(mockedFetch.mock.calls.map(([, , { method, headers }]) => [method, headers])).toEqual([
+      ['HEAD', undefined],
+      ['GET', undefined],
+    ]);
+    expect(result.statusCode).toBe(404);
+    expect(result.code).toBeUndefined();
   });
 });
 
-// Shared helper for the "network-level failure" describe block: construct a
-// validator whose only variable is the fetchImpl, run validateLink, return result.
-async function validateWithThrowingFetch(fetchImpl: typeof fetch) {
-  return new ExternalLinkValidator(tempDir, {
-    linkAuthConfig: configWithProvider(),
-    linkAuthDeps: { env: ENV_WITH_TOKEN },
-    fetchImpl,
-  }).validateLink(HOST);
-}
+describe('ExternalLinkValidator — no answer on the authenticated branch', () => {
+  it('is reported by its failure, with no LINK_AUTH_* code, and never cached', async () => {
+    mockedFetch.mockRejectedValue(new NetError('NET_PROXY', 'proxy failed: said so'));
+    const validator = authValidator();
 
-describe('ExternalLinkValidator — network-level failure (catch block)', () => {
-  it('fetchImpl throws Error → status=error, statusCode=0, cached=false, no code', async () => {
-    const result = await validateWithThrowingFetch((async () => {
-      throw new Error('ECONNREFUSED: connection refused');
-    }) as typeof fetch);
-    expect(result.status).toBe('error');
-    expect(result.statusCode).toBe(0);
-    expect(result.cached).toBe(false);
-    expect(result.code).toBeUndefined();
-    expect(result.error).toBe('ECONNREFUSED: connection refused');
-  });
+    const first = await validator.validateLink(HOST);
+    const second = await validator.validateLink(HOST);
 
-  it('fetchImpl rejects with null (falsy) → fallback message "Authenticated fetch failed"', async () => {
-    const result = await validateWithThrowingFetch(
-      (async () => Promise.reject(null)) as typeof fetch,
-    );
-    expect(result.status).toBe('error');
-    expect(result.statusCode).toBe(0);
-    expect(result.error).toBe('Authenticated fetch failed');
-  });
-
-  it('fetchImpl rejects with serializable plain object → JSON in error message', async () => {
-    const result = await validateWithThrowingFetch(
-      (async () => Promise.reject({ code: 'ETIMEDOUT', host: 'api.github.com' })) as typeof fetch,
-    );
-    expect(result.status).toBe('error');
-    expect(result.error).toContain('ETIMEDOUT');
-  });
-
-  it('fetchImpl rejects with empty object {} → "Unknown error" fallback', async () => {
-    const result = await validateWithThrowingFetch(
-      (async () => Promise.reject({})) as typeof fetch,
-    );
-    expect(result.status).toBe('error');
-    expect(result.error).toBe('Unknown error');
+    expect(first).toEqual({
+      url: HOST, status: 'error', statusCode: 0, failure: 'NET_PROXY', error: 'proxy failed: said so', cached: false,
+    });
+    expect(second).toEqual(first);
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('ExternalLinkValidator — clearCache and getCacheStats', () => {
   it('getCacheStats returns combined totals from both caches', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(200),
-      osUser: 'statsuser',
-    });
+    answerAlways(200);
+    const validator = authValidator({ osUser: 'statsuser' });
     // Prime the auth cache with one validated URL.
     await validator.validateLink(HOST);
     const stats = await validator.getCacheStats();
@@ -714,88 +577,30 @@ describe('ExternalLinkValidator — clearCache and getCacheStats', () => {
   });
 
   it('clearCache wipes both caches — next validateLink is a fresh fetch, not a hit', async () => {
-    let fetchCount = 0;
-    const fetchImpl = (async () => {
-      fetchCount++;
-      return new Response(null, { status: 200 });
-    }) as typeof fetch;
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl,
-      osUser: 'clearuser',
-    });
+    answerAlways(200);
+    const validator = authValidator({ osUser: 'clearuser' });
     // First call — cache miss.
     const first = await validator.validateLink(HOST);
     expect(first.cached).toBe(false);
-    expect(fetchCount).toBe(1);
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
     // Second call — cache hit.
     const second = await validator.validateLink(HOST);
     expect(second.cached).toBe(true);
-    expect(fetchCount).toBe(1);
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
     // Clear, then re-validate — cache gone, must fetch again.
     await validator.clearCache();
     const third = await validator.validateLink(HOST);
     expect(third.cached).toBe(false);
-    expect(fetchCount).toBe(2);
-  });
-});
-
-describe('ExternalLinkValidator — the token never reaches the emitted result (§8)', () => {
-  // The end-to-end version of the transport-level redaction test: what
-  // `vat resources validate` actually prints for a failing authenticated
-  // request. Before the fix, undici's `Headers.append: "<value>" is an
-  // invalid header value.` arrived here verbatim via `safeSerializeError`.
-  // The canary, the NUL and the header-validating fetch are shared with
-  // `link-auth-transport.test.ts` via `auth-fetch-mocks.ts`: this suite and
-  // that one are the emit end and the transport end of the same §8 claim.
-
-  it('a token with a NUL (or a multi-line credential-helper payload) is not emitted', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      // A `git credential fill` style helper emits several lines; `resolveToken`
-      // only trims the ends, so the interior separator survives into the header.
-      linkAuthDeps: { env: { TEST_GH_TOKEN: `${LEAK_CANARY}${NUL}` } },
-      fetchImpl: undiciHeaderValidatingFetch,
-      osUser: 'leakcheck',
-    });
-
-    const result = await validator.validateLink(HOST);
-
-    expect(result.status).toBe('error');
-    // The whole emitted record, not just `error` — nothing on it may carry it.
-    expect(JSON.stringify(result)).not.toContain(LEAK_CANARY);
-    expect(result.error).toBeDefined();
-  });
-
-  it('the cache file written for that run does not carry the token either', async () => {
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: { TEST_GH_TOKEN: `${LEAK_CANARY}${NUL}` } },
-      fetchImpl: undiciHeaderValidatingFetch,
-      osUser: 'leakcheck',
-    });
-    await validator.validateLink(HOST);
-
-    const authDir = safePath.join(tempDir, 'auth-leakcheck');
-    const cachePath = safePath.join(authDir, CACHE_FILE);
-    if (fsExists(cachePath)) {
-      expect(readFileSync(cachePath, 'utf8')).not.toContain(LEAK_CANARY);
-    }
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('ExternalLinkValidator — resolveOsUser (no osUser option)', () => {
   it('omitting osUser does not throw — an auth-* directory is created under cacheDir', async () => {
-    // When osUser is omitted the constructor calls resolveOsUser(), which reads
-    // os.userInfo() or falls back to USER/USERNAME env. This verifies the
+    // When osUser is omitted the constructor asks who runs this process. This verifies the
     // default path runs without error and produces the expected directory layout.
-    const validator = new ExternalLinkValidator(tempDir, {
-      linkAuthConfig: configWithProvider(),
-      linkAuthDeps: { env: ENV_WITH_TOKEN },
-      fetchImpl: stubFetch(200),
-      // osUser intentionally omitted — exercises resolveOsUser()
-    });
+    answerAlways(200);
+    const validator = authValidator();
     await validator.validateLink(HOST);
     const { readdirSync } = await import('node:fs');
     const entries = readdirSync(tempDir);

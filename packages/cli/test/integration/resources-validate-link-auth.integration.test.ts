@@ -4,7 +4,7 @@
  *
  * 🪤 The loader used to hand the registry its config only when `collections`
  * was declared, so a project that configured `linkAuth` and nothing else got the
- * anonymous `markdown-link-check` lane for every URL: no rewrite, no token, no
+ * anonymous lane for every URL: no rewrite, no token, no
  * `LINK_AUTH_*` code, and nothing said so. A configured feature that checks
  * nothing and reports success is the green-without-running shape, so these
  * tests assert that the authenticated lane RAN — a request arrived at the

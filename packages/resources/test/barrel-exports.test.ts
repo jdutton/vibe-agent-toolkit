@@ -85,7 +85,6 @@ const BARREL_EXPORTS = [
   'ClaudeRulesScopeContributor',
   'ClosureExtentContributor',
   'ClosureNonConvergenceError',
-  'ContentCache',
   'ContentKeySchema',
   'ContentStateSchema',
   'ContributorRegistry',

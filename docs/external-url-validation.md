@@ -1,317 +1,153 @@
 # External URL Validation
 
-The VAT Resources package supports optional validation of external URLs referenced in markdown documents. This feature helps maintain link integrity by detecting dead links, timeouts, and HTTP errors.
+`vat resources validate --check-external-urls` requests every `http(s)://` link in your resources
+and reports the ones that do not work. It is off by default, because it needs the network and can
+be slow.
 
-## Overview
-
-External URL validation is **opt-in** via the `--check-external-urls` flag. When enabled, VAT:
-
-1. Extracts all `http://` and `https://` URLs from markdown content
-2. Checks each URL's availability via HTTP requests
-3. Caches results to avoid redundant network calls
-4. Reports issues: dead links (404/410), timeouts, or HTTP errors
-
-**Key Benefits:**
-- **Performance:** Filesystem-based cache with intelligent TTLs
-- **Configurable:** Per-collection timeout, retry, and ignore patterns
-- **Reliable:** Uses proven `markdown-link-check` library
-- **CI-Friendly:** Deterministic caching for consistent builds
-
-## Basic Usage
+## Usage
 
 ```bash
-# Validate resources and check external URLs
+# Check external links as well as local ones
 vat resources validate docs/ --check-external-urls
 
-# Output shows external URL findings (warnings by default)
-⚠️  docs/guide.md
-   EXTERNAL_URL_DEAD: https://example.com/old-page (404 Not Found)
-
-# Use JSON format for CI integration
-vat resources validate docs/ --check-external-urls --format json
+# Ask every link again instead of using stored answers
+vat resources validate docs/ --check-external-urls --no-cache
 ```
+
+It checks links in the text of your resources, and URLs in frontmatter fields whose schema declares a
+[URI format](guides/collection-validation.md#frontmatter-link-validation). A URL that appears many
+times is requested once and reported at every place it appears. A `//host/path` link is checked over
+https.
+
+A finding looks like this in the report:
+
+```yaml
+- code: EXTERNAL_URL_ERROR
+  severity: warning
+  link: http://127.0.0.1:1/other
+  line: 5
+  message: "External URL failed: connect ECONNREFUSED 127.0.0.1:1"
+  location: docs/a.md
+```
+
+## Findings
+
+| Code | Meaning |
+|------|---------|
+| [`EXTERNAL_URL_DEAD`](validation-codes.md#external_url_dead) | A server answered, and its status does not count as a working link. |
+| [`EXTERNAL_URL_TIMEOUT`](validation-codes.md#external_url_timeout) | No connection or no answer in the time allowed. |
+| [`EXTERNAL_URL_ERROR`](validation-codes.md#external_url_error) | No usable answer for another reason: DNS, a refused connection, TLS, a proxy, a bad redirect, or a URL that cannot be parsed. |
+
+All three are warnings by default, so they do not change the exit code: a failed request can be the
+fault of the network you run on. Links to a host that `resources.linkAuth` claims are requested with
+that provider's login and can also report the
+[`LINK_AUTH_*` codes](validation-codes.md#authenticated-external-link-codes).
 
 ## Configuration
 
-Configure external URL validation in `vibe-agent-toolkit.config.yaml`:
-
-```yaml
-resources:
-  collections:
-    - path: docs/
-      externalUrlValidation:
-        enabled: true           # Enable by default for this collection
-        timeout: 10000          # Request timeout in milliseconds (default: 10000)
-        retryOn429: true        # Retry on 429 Too Many Requests (default: true)
-        ignorePatterns:         # Regex patterns to skip validation
-          - "localhost"
-          - "127\\.0\\.0\\.1"
-          - "example\\.com"
-```
-
-**Configuration Options:**
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `enabled` | boolean | `false` | Enable external URL checking for this collection |
-| `timeout` | number | `10000` | HTTP request timeout in milliseconds |
-| `retryOn429` | boolean | `true` | Retry on rate-limiting (429 status) |
-| `ignorePatterns` | string[] | `[]` | Regex patterns to skip (e.g., localhost URLs) |
-
-**Note:** CLI flag `--check-external-urls` overrides `enabled` config. When flag is present, validation runs regardless of config.
-
-## Caching Behavior
-
-External URL validation uses a filesystem-based cache to minimize network requests:
-
-**Cache Location:** System temp directory (`<tmpdir>/.vat-link-cache/external-links.json`), never under `VAT_CACHE_DIR`
-- No `.gitignore` entry needed (not in project directory)
-- Automatically cleaned by OS periodically
-- Shared across all projects (URLs are universal)
-
-**Cache TTLs:**
-- **Alive URLs (2xx status):** 24 hours
-- **Dead URLs (4xx/5xx status):** 1 hour
-- **Timeouts/Errors:** 1 hour
-
-**Cache Strategy:**
-- **Hit:** Use cached result if not expired
-- **Miss:** Make HTTP request, cache new result
-- **Expired:** Treat as cache miss, re-validate URL
-
-**Example Cache Entry:**
-```json
-{
-  "8be7c631ca29...": {
-    "statusCode": 200,
-    "statusMessage": "OK",
-    "timestamp": 1770683496057
-  }
-}
-```
-
-**Cache Invalidation:**
-- CLI flag: `--no-cache` bypasses this cache — but note it is **not external-URL-specific**. It
-  disables *every* VAT on-disk cache for the run, including the markdown parse cache, so the run
-  also re-parses the whole corpus. Use it to force fresh URL checks; do not reach for it as a
-  general-purpose flag.
-- Command: `vat cache clear` removes VAT's on-disk caches, this one included
-- Automatic: Entries expire based on TTL
-- Per-URL: Cache is per-URL (hashed), not per-file
-
-## Issue Codes
-
-External URL validation reports three registry **codes**. All three default to
-`severity: warning` and **do not flip the exit code** — a failed network request
-may reflect a transient outage, a rate limit, or a network condition on the
-validating machine rather than a genuinely broken link.
-
-| Code | Description | Example |
-|------|-------------|---------|
-| `EXTERNAL_URL_DEAD` | URL returns 4xx or 5xx status | `404 Not Found`, `410 Gone`, `500 Internal Server Error` |
-| `EXTERNAL_URL_TIMEOUT` | Request exceeds timeout limit | `Request timeout after 10000ms` |
-| `EXTERNAL_URL_ERROR` | Network or protocol error | `ENOTFOUND`, `ECONNREFUSED`, `SSL certificate error` |
-
-**Promoting or silencing findings:** Because these default to `warning`, they
-surface in output but never fail the build on their own. To make a class of
-external-URL finding a hard error, promote it per-code in config; to silence it,
-set its severity to `ignore`:
+There is no setting that turns the check on: pass the flag. Use `resources.validation` to change
+what a finding does:
 
 ```yaml
 resources:
   validation:
     severity:
-      EXTERNAL_URL_DEAD: error    # promote dead links to a build-failing error
-      EXTERNAL_URL_TIMEOUT: ignore # silence timeouts entirely
+      EXTERNAL_URL_DEAD: error        # fail the run on a dead link, or on a rate limit (429)
+      EXTERNAL_URL_TIMEOUT: ignore    # never report a slow host
+    allow:
+      EXTERNAL_URL_ERROR:
+        - paths: ["http://intranet.example/**"]   # matched against the link or the file
+          reason: "only reachable on the office network"
 ```
 
-**Findings carry the unified `ValidationIssue` shape:**
-- `code` — the registry code (e.g. `EXTERNAL_URL_DEAD`)
-- `severity` — the resolved severity (`warning` by default; `error`/`ignore` if overridden)
-- `message` — human-readable description (e.g. `404 Not Found`)
-- `link` — the external URL that was checked
-- `location` — the project-relative path of the file containing the link
+An allowed or ignored link is still requested. It is only left out of the findings.
 
-**JSON Output Format:**
-```json
-{
-  "issues": [
-    {
-      "code": "EXTERNAL_URL_DEAD",
-      "severity": "warning",
-      "message": "404 Not Found",
-      "link": "https://example.com/missing",
-      "location": "docs/guide.md"
-    }
-  ]
-}
-```
+⚠️ The collection settings `validation.checkUrlLinks` and `validation.externalUrls` (`enabled`,
+`timeout`, `retryOn429`, `ignorePatterns`) are accepted, but nothing reads them. The limits below are
+fixed.
 
-## Performance Characteristics
+## How a link is checked
 
-**Initial Validation (Cold Cache):**
-- **Time:** ~5-15 seconds per 10 URLs (network-bound)
-- **Network:** 1 HTTP request per unique URL
-- **Example:** 100 unique URLs = ~60 seconds max
+1. VAT sends `HEAD`. A 200 means the link works.
+2. After anything else it sends `GET`, and that answer decides, because many servers refuse `HEAD`.
+   The body is not read.
 
-**Subsequent Validations (Warm Cache):**
-- **Time:** < 100ms for cache hits (disk-bound)
-- **Network:** 0 requests for non-expired entries
-- **Example:** 100 cached URLs = instant validation
+| Topic | What happens |
+|-------|--------------|
+| Working | 200, 206, 301, 302, 307 and 308. Every other status is dead, including 201, 204, 300, 303 and 304. A redirect to a sign-in page that answers 200 counts as working, so a private page can pass without being seen. |
+| Redirects | Up to 8 are followed. One more is an `EXTERNAL_URL_ERROR`, and so is a redirect to something that is not an http or https URL. A 3xx with no `Location` is judged by its status, and so is one whose `Location` is the full URL just requested: a 302 to itself counts as working. When a relative `Location` leads back to the same URL, it is followed until the limit, so it is an error. |
+| Time limits | 10 seconds to connect, then 15 seconds for the headers. Both apply to each request, so to each redirect. |
+| 429 | The `GET` is sent again up to twice, after the time `Retry-After` gives (seconds or a date), or after 60 seconds when it gives none. If it asks for more than 60 seconds, the 429 is the answer. |
+| The URL | Requested as it is written, without its `#fragment`. |
+| A login in the URL | Sent only after the server answers 401 asking for Basic, and only to that scheme, host and port. Digest is not supported. |
+| TLS | Node's own checks, which cannot be turned off. For a private certificate authority, set `NODE_EXTRA_CA_CERTS`. |
+| User agent | VAT's own, which names VAT and links to its repository. A `linkAuth` provider's headers can replace it. |
+| Number at once | No limit: all links not in the cache are requested together. |
 
-**Optimization Tips:**
-1. **Use `ignorePatterns`** to skip known-good domains (e.g., localhost)
-2. **Commit cache** in CI for faster builds (if URLs rarely change)
-3. **Run validation** during off-peak hours to avoid rate limits
-4. **Increase timeout** for slow servers (max recommended: 30000ms)
+Links with a `linkAuth` provider differ in four ways: only `GET` is sent, at most 5 redirects are
+followed, a 429 with no `Retry-After` is the answer, and the provider's headers are dropped when a
+redirect leaves the first URL's scheme, host or port.
 
-## Best Practices
+## Proxies
 
-### Development Workflow
+Every request uses the proxy your environment names: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and
+`NO_PROXY`. HTTP, HTTPS, SOCKS and PAC proxies work.
 
-```bash
-# Initial validation (slow, but caches results)
-vat resources validate docs/ --check-external-urls
+For an `https:` link, a proxy that fails or refuses is an `EXTERNAL_URL_ERROR` whose message starts
+with `proxy failed`. It says nothing about the link and is not cached.
 
-# Subsequent validations (fast, uses cache)
-vat resources validate docs/ --check-external-urls
-```
+⚠️ **Known gap: a plain `http:` link behind a proxy.** The proxy answers in the server's place, so a
+403 or 502 of the proxy's own looks like the server's. The link is reported as `EXTERNAL_URL_DEAD`, but
+neither answer is cached. Only a 407, or a proxy that cannot be reached, is recognised as the proxy's.
+Link to `https:`, or list the host in `NO_PROXY`.
 
-### CI/CD Integration
+## Cache
 
-**Recommended: Use CLI flag (Simple)**
-```yaml
-# .github/workflows/validate.yml
-- name: Validate resources with external URLs
-  run: vat resources validate docs/ --check-external-urls
-  # Cache is in system temp, automatically managed
-```
+Answers are kept for 24 hours, working and dead alike, in
+`<tmpdir>/.vat-link-cache/external-links.json`. All projects on the machine share the file. Answers
+for `linkAuth` links are in `auth-<user>/external-links.json` beside it. The cache is never under
+`VAT_CACHE_DIR`, so a saved CI cache does not carry old answers.
 
-**Alternative: Force fresh checks (Slower, but always current)**
-```yaml
-# .github/workflows/validate.yml
-- name: Validate resources (no cache)
-  run: vat resources validate docs/ --check-external-urls --no-cache
-```
+These are never kept, so the next run asks again:
 
-> `--no-cache` disables **all** of VAT's on-disk caches, not just the external-URL one, so this job
-> also re-parses every markdown file from scratch. That is usually fine in CI (a fresh runner is
-> cold anyway), but it is a real cost on a warm machine — reach for it when you specifically want
-> fresh URL checks, not as a routine "be safe" flag.
+- no answer: a timeout, or a DNS, connection, TLS, proxy or redirect failure
+- a 401, 408 or 429
+- any 5xx except 501
+- a 403 that says you are rate limited: one with `Retry-After`, or with a header such as
+  `x-ratelimit-remaining` at 0
+- a 403 for a plain `http:` link that went through a proxy, which may be the proxy's own
 
-### Ignore Patterns
+All but the first are still reported by their status. Every other answer is kept, such as a 404, a 410,
+a 501 or any other 403.
 
-**Common Patterns:**
-```yaml
-externalUrlValidation:
-  ignorePatterns:
-    - "localhost"           # Local development servers
-    - "127\\.0\\.0\\.1"     # Localhost IP
-    - "example\\.com"       # Placeholder domains
-    - "todo-api\\.example"  # Internal/mock APIs
-    - "github\\.com/.+/compare" # GitHub compare URLs (often 404)
-```
+An entry holds a status, a short message and a time, under a hash of the URL. The URL itself is not
+stored. Two URLs that differ only in the fragment share an entry. `/docs` and `/docs/` do not.
 
-**Regex Tips:**
-- Escape dots: `\\.` (matches literal `.`)
-- Use anchors: `^https://internal\\.` (start of URL)
-- Match subdomains: `.*\\.example\\.com` (any subdomain)
+To ask again sooner:
 
-### Handling Rate Limits
-
-If you encounter 429 (Too Many Requests):
-
-1. **Enable retry** (default): `retryOn429: true`
-2. **Increase timeout**: Allow time for retry backoff
-3. **Use ignorePatterns**: Skip rate-limited domains
-4. **Stagger validation**: Run validation less frequently
-
-**Example:**
-```yaml
-externalUrlValidation:
-  timeout: 15000        # Allow time for retry
-  retryOn429: true      # Retry with exponential backoff
-  ignorePatterns:
-    - "rate-limited-api\\.example" # Skip known rate-limited domains
-```
+- `--no-cache` ignores stored answers for the run and stores the new ones for later runs. Other stored
+  answers stay, and so does the old answer of a link whose new one is never kept. It turns off
+  **every** VAT disk cache, so the run also parses every file again.
+- `vat cache clear` deletes all of VAT's caches, this one included.
 
 ## Troubleshooting
 
-### Issue: "All external URLs timing out"
+**Every link fails.** The machine cannot reach the network, or needs a proxy. Try
+`curl -I https://example.com`, and set `HTTPS_PROXY` if your network needs it.
 
-**Cause:** Firewall or network restrictions blocking HTTP requests
+**A link works in the browser but is reported dead.** Some sites refuse automated requests. Add the
+link under `validation.allow`.
 
-**Solution:**
-1. Test URL manually: `curl -I https://example.com`
-2. Check network/VPN settings
-3. Use `ignorePatterns` for inaccessible domains
-4. Disable external URL validation in restricted environments
+**A fixed link is still reported.** The dead answer is cached for up to 24 hours. Run once with
+`--no-cache`. If that run ends in a timeout or a 429 for the link, the old answer stays: run it again.
 
-### Issue: "Cache not persisting between runs"
+**A working link is still reported after an upgrade.** An answer an older version stored is used for up
+to a day. Run once with `--no-cache`.
 
-**Cause:** Cache directory (in system temp) not writable
+**The run takes minutes.** A 429 with no `Retry-After` waits 60 seconds before each of two retries.
 
-**Solution:**
-1. Verify system temp is writable
-2. Check disk space
-3. Use `--no-cache` to run without any on-disk cache (this disables the parse cache too), or
-   `vat cache clear` to remove the cache directory and let it be recreated
+## Related documentation
 
-### Issue: "Validation slow despite cache"
-
-**Cause:** Cache entries expired or URLs changed
-
-**Solution:**
-1. Check cache hit rate: Look for "Using cached result" in debug logs
-2. Increase TTL by modifying `CacheTTL` constants (requires code change)
-3. Use `ignorePatterns` to skip frequently-changing URLs
-4. Run validation less frequently (e.g., nightly instead of per-commit)
-
-### Issue: "False positives for working URLs"
-
-**Cause:** Server returns 4xx/5xx for automated requests (bot detection)
-
-**Solution:**
-1. Test URL in browser to confirm it works
-2. Add to `ignorePatterns` if consistently flagged
-3. Report issue if legitimate URL should work (might be server-side issue)
-4. Use `retryOn429: true` for rate-limited APIs
-
-### Issue: "SSL certificate errors"
-
-**Cause:** Invalid or expired SSL certificates on target server
-
-**Solution:**
-1. Verify certificate: `openssl s_client -connect example.com:443`
-2. Contact domain owner if certificate is expired
-3. Add to `ignorePatterns` if certificate issue is known/persistent
-
-## Implementation Details
-
-**Library Used:** `markdown-link-check` (v3.x)
-- Industry-standard link checker
-- Handles redirects (3xx) automatically
-- Supports custom headers and retry logic
-- Well-maintained, battle-tested
-
-**Cache Implementation:**
-- **Format:** JSON file with URL → result mapping
-- **Atomicity:** Write to temp file, then rename (crash-safe)
-- **Concurrency:** Single-threaded validation (no race conditions)
-- **Portability:** Works across all platforms (Windows/Linux/macOS)
-
-**HTTP Request Behavior:**
-- **Method:** HEAD (falls back to GET if HEAD not supported)
-- **Redirects:** Followed automatically (max 5 hops)
-- **User-Agent:** `vibe-agent-toolkit/x.x.x`
-- **Timeout:** Configurable per collection (default: 10s)
-
-**Error Handling:**
-- **Network errors:** Reported as `EXTERNAL_URL_ERROR`
-- **Timeouts:** Reported as `EXTERNAL_URL_TIMEOUT`
-- **HTTP errors:** Reported as `EXTERNAL_URL_DEAD` (4xx/5xx)
-- **Retries:** Automatic on 429 if `retryOn429: true`
-
-## Related Documentation
-
-- [Resources Package](../packages/resources/README.md)
+- [Validation codes](validation-codes.md#external-url-codes)
+- [Resources package](../packages/resources/README.md)
+- [linkAuth engine](contributing/vat-linkauth-contributing.md), for work on VAT itself

@@ -51,7 +51,7 @@ describe('entryFindings', () => {
 
   it('red: a use with no entry', () => {
     expect(findings({ uses: [...CLEAN.uses, use(OTHER, READ)] })).toEqual([
-      `${OTHER}:7: uses 'builtin ${READ}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead (network I/O has no approved path there yet)`,
+      `${OTHER}:7: uses 'builtin ${READ}' and has no entry; do it through @vibe-agent-toolkit/utils/io instead, or a network request through @vibe-agent-toolkit/utils/net`,
     ]);
   });
 
