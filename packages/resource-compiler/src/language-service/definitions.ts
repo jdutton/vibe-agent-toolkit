@@ -27,11 +27,12 @@ export function markdownDefinition(
   position: number,
 ): { definitions: any[]; textSpan: { start: number; length: number } } | undefined {
   try {
-    const sourceFile = info.languageService.getProgram()?.getSourceFile(fileName);
+    const program = info.languageService.getProgram();
+    const sourceFile = program?.getSourceFile(fileName);
     const node = sourceFile && findNodeAtPosition(ts, sourceFile, position);
     if (!node) return undefined;
 
-    const definitions = definitionsOf(ts, info, node, sourceFile, fileName);
+    const definitions = definitionsOf(ts, info, node, program.getTypeChecker(), fileName);
     const start = node.getStart(sourceFile);
     return definitions && { definitions, textSpan: { start, length: node.getEnd() - start } };
   } catch (error) {
@@ -43,11 +44,11 @@ export function markdownDefinition(
 }
 
 /** The definition of what `node` names: the path of a markdown import, or a fragment of one. */
-function definitionsOf(ts: any, info: any, node: any, sourceFile: any, fileName: string): any[] | undefined {
+function definitionsOf(ts: any, info: any, node: any, checker: any, fileName: string): any[] | undefined {
   const importPath = getMarkdownPathFromImport(ts, ts.isStringLiteral(node) ? node.parent : node);
   if (importPath) return createMarkdownFileDefinition(importPath, fileName);
   // The cursor is on the fragment's name, a part of the expression.
-  const expression = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, sourceFile);
+  const expression = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, checker);
   return expression ? createMarkdownFragmentDefinition(info, expression.markdownPath, expression.fragmentName, fileName) : undefined;
 }
 

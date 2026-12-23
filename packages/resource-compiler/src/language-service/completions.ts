@@ -44,7 +44,7 @@ export function enhanceCompletions(
     let parent = context.node.parent;
     while (parent) {
       if (ts.isPropertyAccessExpression(parent)) {
-        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.sourceFile);
+        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.checker);
         if (expressionInfo) {
           // Found markdown fragment access - add completions
           return addMarkdownFragmentCompletions(
@@ -147,7 +147,7 @@ export function getCompletionEntryDetails(
     let parent = context.node.parent;
     while (parent) {
       if (ts.isPropertyAccessExpression(parent)) {
-        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.sourceFile);
+        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.checker);
         if (expressionInfo) {
           // Resolve and load the markdown file
           const result = resolveAndLoadMarkdown(expressionInfo.markdownPath, fileName);

@@ -1613,7 +1613,8 @@ async function auditSurfaces(surfaces: readonly Surface[], scan: SubjectScan): P
 async function auditPlugin(dir: string, result: ValidationResult, scan: SubjectScan, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
   const inv = await pluginInventoryAt(dir, scan.options.purpose);
   const results = [result, ...await validatePluginSkills(inv, scan, validated)];
-  fileInventoryFindings(result, inv, { results, locationRoot: scan.locationRoot, isLeftOut: (path) => validated.has(path) });
+  appendIssues(result, detectorFindings(inv, scan.locationRoot));
+  fileReadFailures(result, inv.parseErrors.filter(({ path }) => !validated.has(path)), results, scan.locationRoot);
   return results;
 }
 
@@ -1624,7 +1625,8 @@ async function auditPlugin(dir: string, result: ValidationResult, scan: SubjectS
 async function auditMarketplace(dir: string, result: ValidationResult, scan: SubjectScan): Promise<ValidationResult[]> {
   const { recursive, options, logger, locationRoot } = scan;
   const inv = await extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose });
-  fileInventoryFindings(result, inv, { results: [result], locationRoot, isLeftOut: () => false });
+  appendIssues(result, detectorFindings(inv, locationRoot));
+  fileReadFailures(result, inv.parseErrors, [result], locationRoot);
   const results = [result, ...await auditOwnPlugin(dir, scan, new Set())];
   const seen = new Set<string>([safePath.resolve(dir)]);
   // In order: the `seen` dedupe must see each plugin before the next one starts.
@@ -1649,36 +1651,25 @@ function hasPluginManifest(dir: string): boolean {
   return pathPresent(safePath.join(dir, '.claude-plugin', 'plugin.json'), { follow: dir }, everywhere('source'), 'probe');
 }
 
-/** Where an inventory's findings are filed, and what was filed before them. */
-interface InventoryFiling {
-  /** Every result of the same audit so far: a skill's own finding is on the skill's result. */
-  readonly results: readonly ValidationResult[];
-  readonly locationRoot: string;
-  /** Whether a path is one this audit was not to look at. */
-  readonly isLeftOut: (path: string) => boolean;
-}
-
 /**
- * File on `result` what `inv` found: what its detectors say, and each file or directory of it that could not be read or
- * used. The one way an inventory's findings reach a result.
+ * File on `result` each file or directory of an inventory that could not be read or used: the one way `rows` reach a result.
  *
- * One file, one finding: a file that already has one is not filed again (a manifest its validator refused, a SKILL.md
- * the skill's own validation reported), nor is a path beneath a directory the system refused.
+ * One file, one finding: a file that already has one in `results`, all of this audit so far, is not filed again (a
+ * manifest its validator refused, a SKILL.md the skill's own validation reported), nor is a path beneath a directory
+ * the system refused.
  */
-function fileInventoryFindings(
+function fileReadFailures(
   result: ValidationResult,
-  inv: ClaudePluginInventory | ClaudeMarketplaceInventory,
-  { results, locationRoot, isLeftOut }: InventoryFiling,
+  rows: ClaudePluginInventory['parseErrors'],
+  results: readonly ValidationResult[],
+  locationRoot: string,
 ): void {
-  const refused = inv.parseErrors.filter(({ unreadable }) => unreadable === true).map(({ path }) => path);
-  // What the system refused to show is not known to be missing.
-  const refusedLocations = new Set(refused.map((path) => issueLocation(path, locationRoot)));
-  appendIssues(result, detectorFindings(inv, locationRoot).filter(({ location }) => location === undefined || !refusedLocations.has(location)));
+  const refused = rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path);
   const filed = new Set(results.flatMap(({ issues }) => issues.map(({ location }) => location)));
   const isBeneathRefused = (path: string): boolean => refused.some((directory) => directory !== path && isWithin(directory, path));
-  const failures = inv.parseErrors.flatMap((row): ValidationIssue[] => {
+  const failures = rows.flatMap((row): ValidationIssue[] => {
     const location = issueLocation(row.path, locationRoot);
-    if (filed.has(location) || isLeftOut(row.path)) return [];
+    if (filed.has(location)) return [];
     if (row.parseRefused !== undefined) {
       // Read but never parsed: its own code, and the one refusal sentence, located against this report's root.
       return notAdmittedIssues(
@@ -1695,15 +1686,17 @@ function fileInventoryFindings(
   appendIssues(result, failures);
 }
 
-/** What the detectors say of an inventory. */
+/** What the detectors say of the plugin or marketplace the audit was told of. One met from above is not judged by them. */
 function detectorFindings(inv: ClaudePluginInventory | ClaudeMarketplaceInventory, locationRoot: string): ValidationIssue[] {
-  if (inv.kind === 'marketplace') return detectMarketplacePluginSourceMissing(inv, locationRoot);
-  return [
+  const findings = inv.kind === 'marketplace' ? detectMarketplacePluginSourceMissing(inv, locationRoot) : [
     ...detectDeclaredButMissing(inv, locationRoot),
     ...detectPresentButUndeclared(inv, locationRoot),
     ...detectReferenceTargetMissing(inv, locationRoot),
     ...(inv.vendor === 'claude-code' ? detectSkillClaudePluginNameMismatch(inv, locationRoot) : []),
   ];
+  // What the system refused to show is not known to be missing.
+  const refused = new Set(inv.parseErrors.filter(({ unreadable }) => unreadable === true).map(({ path }) => issueLocation(path, locationRoot)));
+  return findings.filter(({ location }) => location === undefined || !refused.has(location));
 }
 
 /**
@@ -2158,6 +2151,11 @@ export async function runCompatAnalysis(
   return compatMap;
 }
 
+/** The entry of a plugin's own result: a marketplace that is its own plugin has a result at the same path. */
+function compatEntryOf(result: ValidationResult, compatMap: ReadonlyMap<string, PluginCompatEntry>): PluginCompatEntry | undefined {
+  return result.type === RESOURCE_TYPE_CLAUDE_PLUGIN ? compatMap.get(result.path) : undefined;
+}
+
 /**
  * File what the lanes found, and what they could not look at, as findings on each plugin's own
  * result — so the envelope's status, the row's status and the file counts say what the
@@ -2168,7 +2166,7 @@ function fileLaneFindings(results: ValidationResult[], compatMap: ReadonlyMap<st
   const locationOf = (absolutePath: string): string => issueLocation(absolutePath, locationRoot) || '.';
   const filed: FiledFinding[] = results.flatMap((result) => result.issues.map((issue) => ({ code: issue.code, location: issue.location ?? locationOf(result.path) })));
   for (const result of results) {
-    const entry = compatMap.get(result.path);
+    const entry = compatEntryOf(result, compatMap);
     if (entry === undefined) continue;
     const issues = compatLaneIssues(locationOf(result.path), {
       compatibility: entry.compat,
@@ -2282,7 +2280,7 @@ function mergeCompatIntoResults(
   locationRoot: string,
 ): ResultWithCompat[] {
   return results.map(r => {
-    const entry = compatMap.get(r.path);
+    const entry = compatEntryOf(r, compatMap);
     if (entry === undefined) return r;
     const merged: ResultWithCompat = { ...r, compatibility: entry.compat };
     if (entry.settings !== undefined) merged.settings = renderSettingsBlock(entry.settings, locationRoot);
@@ -2850,7 +2848,7 @@ async function handleFileEntry(
   return null;
 }
 
-/** An inventory whose findings are filed on `result` once the walk has validated every skill. */
+/** An inventory whose read failures are filed on `result` once the walk has validated every skill. */
 interface PendingInventory {
   readonly result: ValidationResult;
   readonly inv: ClaudePluginInventory;
@@ -3198,7 +3196,7 @@ async function scanDirectory(
   const isLeftOut = (path: string): boolean =>
     basename(path) === 'SKILL.md' && (population.isExcluded(path) || (respectGitignore && scanCtx.gitTracker?.isIgnored(path) === true));
   for (const { result, inv } of inventories) {
-    fileInventoryFindings(result, inv, { results, locationRoot: scanCtx.locationRoot, isLeftOut });
+    fileReadFailures(result, inv.parseErrors.filter(({ path }) => !isLeftOut(path)), results, scanCtx.locationRoot);
   }
   return results;
 }

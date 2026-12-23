@@ -19,6 +19,8 @@
   itself** (library only): drop the loader, and pass the directory of the file that imports it. It throws for a file
   that is not there. `loadMarkdownResource` is removed, being the same thing; import `resolveMarkdownPath` from
   `@vibe-agent-toolkit/resource-compiler/transformer`.
+- **`getMarkdownPathFromExpression` (`@vibe-agent-toolkit/resource-compiler/language-service`) takes the program's type
+  checker, not the source file** (library only): pass `program.getTypeChecker()`.
 - **`probePathAccess` (`@vibe-agent-toolkit/claude-marketplace`) requires a second argument** (library only):
   `'claudeSettings'` for Claude's own managed or user file, `'operatorPath'` for any other.
 - **`extractClaudePluginInventory` and `extractClaudeMarketplaceInventory` (`@vibe-agent-toolkit/claude-marketplace`)
@@ -43,8 +45,6 @@
   or a named pipe.** It passed over a directory, and waited for ever on a pipe it had to read.
 - **`vat audit --compat --settings` no longer takes a `hooks.json` in the plugin's own directory for hooks when it is a
   directory**, nor a `Hooks.json` on a disk that ignores case.
-- **`vat audit` of a directory with several plugins reports the files a plugin declares that are not there**, and what else
-  an audit of that plugin alone reports. It may report more than before: correct the plugin's `plugin.json`.
 - **`vat audit` of a marketplace that is its own plugin (`"./"`, with a `plugin.json`) audits that plugin too**: its
   manifest, its skills and the files it declares.
 - **`vat audit` of a marketplace no longer says that a plugin's directory does not exist when the system refuses to show
@@ -60,8 +60,9 @@
 
 - **`vat audit` did not report a `hooks/hooks.json` or `.mcp.json` it could not parse when the plugin's directory also
   holds a `SKILL.md` or a `marketplace.json`.** It reports each such file, once.
-- **The compiler's editor plugin never loaded in an editor** (`Could not resolve JS module`). Set up as its README says, it
-  loads.
+- **The compiler's editor plugin never loaded in an editor** (`Could not resolve JS module`). It loads in an editor that
+  runs the project's own TypeScript. VS Code runs its own until you choose "TypeScript: Select TypeScript Version", then
+  "Use Workspace Version".
 - **An import of a package's markdown (`import * as Doc from 'pkg/doc.md'`) inlined the text of `doc.md.d.ts` when the
   package ships one.** It now inlines the document: the one the package's `exports` map the path to (`import` before
   `require`), or the file at that path when they do not map it. An import they map to anything but a `.md` file stays as
@@ -81,7 +82,10 @@
 - **`vat-compile-resources compile` and `generate-types` waited for ever on a markdown file that is a named pipe.** They
   fail, naming it (`EFTYPE`), and take the other files.
 - **`vat audit` ended in an internal error on a `plugin.json` or `marketplace.json` that holds only `null`.** It says the
-  file has the wrong shape.
+  file has the wrong shape. `vat inventory` ended so too: it lists the manifest under `parseErrors`, as it does one that
+  is not JSON, and stays `ok`.
+- **`vat inventory` waited for ever on a named pipe in place of a plugin's `plugin.json`, `hooks/hooks.json` or
+  `.mcp.json`.** It reports a file it could not read (`EFTYPE`).
 - **`vat audit --compat` left out the plugin's compatibility block, without a word, for a `hooks/hooks.json` or `.mcp.json`
   that holds only `null`.** It reports the file as unchecked (`COMPAT_NOT_CHECKED`).
 - **`vat-compile-resources compile` failed (`ENOENT`) on every file of an absolute pattern that leads outside the input's

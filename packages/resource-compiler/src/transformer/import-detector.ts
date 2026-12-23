@@ -68,7 +68,7 @@ export function extractImportInfo(node: ts.ImportDeclaration): MarkdownImportInf
 
   // An import of a type is gone when the program runs: there is nothing to put in its place.
   const importClause = node.importClause;
-  if (!importClause || importClause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
+  if (!importClause || ts.isTypeOnlyImportDeclaration(importClause)) {
     return null;
   }
 

@@ -54,5 +54,7 @@ describe('exportedPath', () => {
     for (const exports of [undefined, null, './index.js', ['./index.js'], { import: './index.js' }, { './b.md': './b.md' }, { './deep/*': './*' }, { './a*.md': './b.md' }]) {
       expect(exportedPath(exports, './a.md')).toBeUndefined();
     }
+    // A key with a `*` is a pattern, also to a path spelled the same; one with two is none.
+    expect(exportedPath({ './*/*.md': './b.md' }, './*/*.md')).toBeUndefined();
   });
 });

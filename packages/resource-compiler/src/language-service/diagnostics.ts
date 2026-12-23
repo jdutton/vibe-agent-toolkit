@@ -39,6 +39,7 @@ export function enhanceDiagnostics(
       return baseDiagnostics;
     }
 
+    const checker = program.getTypeChecker();
     const additionalDiagnostics: any[] = [];
 
     // Traverse AST to find markdown-related nodes
@@ -57,7 +58,7 @@ export function enhanceDiagnostics(
       }
 
       // Check fragment accesses
-      const expressionInfo = getMarkdownPathFromExpression(ts, node, sourceFile);
+      const expressionInfo = getMarkdownPathFromExpression(ts, node, checker);
       if (expressionInfo) {
         const diagnostic = checkFragmentExists(
           info,

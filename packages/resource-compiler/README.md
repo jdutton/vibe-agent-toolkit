@@ -464,6 +464,9 @@ diagnostics in the editor. Enable it in `tsconfig.json`:
 }
 ```
 
+The plugin loads only in an editor that runs the project's own TypeScript. VS Code runs its own until you choose
+**TypeScript: Select TypeScript Version**, then **Use Workspace Version**.
+
 ## Development
 
 `src/compiler/` and `src/transformer/` are the compile pass, `src/cli/` the `vat-compile-resources`

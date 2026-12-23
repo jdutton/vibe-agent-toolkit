@@ -18,7 +18,8 @@ const LINES = [
   "import * as Whole from 'prompts/core.md';",
   "import Mapped from 'mapped/core.md';",
   'const plain = 1;',
-  'export const text = [Core.fragments.second, Whole.fragments.second, Mapped.fragments.first, plain];',
+  'const shadowed = (Core: { fragments: { other: string } }): string => Core.fragments.other;',
+  'export const text = [shadowed, Core.fragments.second, Whole.fragments.second, Mapped.fragments.first, plain];',
 ];
 const FRAGMENTS = '{ readonly first: string; readonly second: string }';
 const DECLARATION = `export declare const fragments: ${FRAGMENTS};\ndeclare const core: { readonly fragments: ${FRAGMENTS} };\nexport default core;\n`;
@@ -125,7 +126,7 @@ describe.skipIf(capability === null)('the editor plugin, named in tsconfig.json'
     const document = safePath.join(root, 'node_modules/prompts/core.md');
     expect(await definitions(command, at('prompts/core.md'))).toMatchObject([{ file: document, start: { line: 1 } }]);
     for (const name of ['Core.fragments.', 'Whole.fragments.']) {
-      expect(await definitions(command, at(name, name.length)), name).toMatchObject([{ file: document, start: { line: 7 } }]);
+      expect(await definitions(command, at(`${name}second`, name.length)), name).toMatchObject([{ file: document, start: { line: 7 } }]);
     }
   });
 
@@ -135,16 +136,17 @@ describe.skipIf(capability === null)('the editor plugin, named in tsconfig.json'
   });
 
   it('shows the text of a fragment under the cursor, and what TypeScript says of anything else', async () => {
-    expect(JSON.stringify(await ask('quickinfo', at('Core.fragments.', 15)))).toContain('Two.');
+    expect(JSON.stringify(await ask('quickinfo', at('Core.fragments.second', 15)))).toContain('Two.');
+    expect(await ask('quickinfo', at('Mapped.fragments.', 17))).toMatchObject({ displayString: '(property) first: string' });
     expect(await ask('quickinfo', at(', plain', 2))).toMatchObject({ displayString: 'const plain: 1' });
   });
 
   it.each(['Core.fragments.', 'Whole.fragments.'])('offers each fragment of %s once', async (name) => {
-    const { entries } = await ask('completionInfo', at(name, name.length)) as { entries: { name: string }[] };
+    const { entries } = await ask('completionInfo', at(`${name}second`, name.length)) as { entries: { name: string }[] };
     expect(entries.map((entry) => entry.name).filter((entry) => ['first', 'second'].includes(entry))).toEqual(['first', 'second']);
   });
 
-  it('finds nothing wrong with an import its package maps to a module', async () => {
+  it('finds nothing wrong with an import its package maps to a module, nor with a parameter of the same name as an import', async () => {
     expect(await ask('semanticDiagnosticsSync', {})).toEqual([]);
   });
 });

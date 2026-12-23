@@ -95,10 +95,19 @@ describe.each(Object.keys(ROUTES))('vat audit of %s', (route) => {
     expect(elsewhere).toEqual([]);
   });
 
-  it('says once that a file the plugin declares is not there', async () => {
+  // What a plugin declares is judged where the plugin, or a marketplace that holds it, is what was named.
+  it('says that a file the plugin declares is not there, once, unless the plugin was met from above', async () => {
     const manifest = { ...JSON.parse(PLUGIN_FILES[PLUGIN] ?? '') as object, commands: ['./commands/gone.md'] };
     const issues = (await runAudit(treeOf(route, { [PLUGIN]: JSON.stringify(manifest) }).root)).flatMap((result) => result.issues);
-    expect(issues.filter((issue) => issue.code === 'COMPONENT_DECLARED_BUT_MISSING')).toHaveLength(1);
+    expect(issues.filter((issue) => issue.code === 'COMPONENT_DECLARED_BUT_MISSING')).toHaveLength(route.startsWith('a directory above') ? 0 : 1);
+  });
+
+  it.skipIf(CANNOT_DENY_READS).each(['commands', 'hooks'])('files one finding on %s it may not list, in a repository, and none on a skill it read', async (directory) => {
+    const { root, at } = treeOf(route, { 'commands/a.md': '# A\n', 'skills/two/SKILL.md': skillNamed('two') });
+    initTestGitRepo(root);
+    denied.push(safePath.join(root, at, directory));
+    chmodSync(safePath.join(root, at, directory), 0o000);
+    expect(await findingsOn(root, `${at}${directory}`)).toEqual({ codes: ['SCAN_PATH_UNREADABLE'], elsewhere: [] });
   });
 
   // The walk knows a plugin by the files of its .claude-plugin directory, so one that holds none is no plugin to it.
@@ -179,7 +188,54 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a marketplace that may not look
   });
 });
 
+describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin whose skills link into a directory outside it that may not be listed', () => {
+  it('says so once', async () => {
+    const { root } = treeOf('a directory above it');
+    const write = writerUnder(root);
+    for (const skill of ['one', 'two']) write(`plug/skills/${skill}/${ROOT_SKILL}`, `${skillNamed(skill)}\n[Notes](../../../shut/notes.md)\n`);
+    write('shut/notes.md', '# Notes\n');
+    initTestGitRepo(root);
+    chmodSync(safePath.join(root, 'shut'), 0o000);
+    try {
+      const issues = (await runAudit(safePath.join(root, 'plug'))).flatMap((result) => result.issues);
+      expect(issues.filter((issue) => issue.code === 'SCAN_PATH_UNREADABLE').map((issue) => issue.message)).toEqual([expect.stringContaining('../shut')]);
+    } finally {
+      chmodSync(safePath.join(root, 'shut'), 0o755);
+    }
+  });
+});
+
+describe('vat audit of what a marketplace or a plugin names', () => {
+  it('files a broken SKILL.md beside the plugin once', async () => {
+    const { root } = treeOf('a skill beside the plugin', { [ROOT_SKILL]: BROKEN[SKILL] ?? '' });
+    expect((await findingsOn(root, ROOT_SKILL)).codes).toHaveLength(1);
+  });
+
+  it('audits a plugin it lists twice once', async () => {
+    const { root } = treeOf('a marketplace that holds it', { [`../../${MARKETPLACE}`]: marketplaceOf('./plugins/plug', './plugins/plug') });
+    expect((await runAudit(root)).filter((result) => result.type === 'claude-plugin')).toHaveLength(1);
+  });
+
+  it('names a document a skill links to that is too deep to parse by its own code', async () => {
+    const deep = `---\nnested: ${'['.repeat(1001)}${']'.repeat(1001)}\n---\n# Deep\n`;
+    const { root } = treeOf('the plugin itself', { [SKILL]: `${skillNamed('one')}\n[Deep](../../docs/deep.md)\n`, 'docs/deep.md': deep });
+    initTestGitRepo(root);
+    expect(await findingsOn(root, 'docs/deep.md')).toEqual({ codes: ['RESOURCE_PARSE_LIMIT_EXCEEDED'], elsewhere: [] });
+  });
+});
+
 describe('vat audit of a directory, a skill of a plugin left out', () => {
+  it.each(['git ignores it', '--exclude names it'])('does not call a skill undeclared when %s', async (how) => {
+    const { root } = treeOf('a directory above it', { [PLUGIN]: JSON.stringify({ ...JSON.parse(PLUGIN_FILES[PLUGIN] ?? '') as object, skills: [] }) });
+    const isIgnored = how === 'git ignores it';
+    if (isIgnored) {
+      writerUnder(root)('.gitignore', 'skills/\n');
+      initTestGitRepo(root);
+    }
+    const issues = (await runAudit(root, isIgnored ? {} : { exclude: ['plug/skills/**'] })).flatMap((result) => result.issues);
+    expect(issues).toEqual([]);
+  });
+
   it('says nothing of a broken SKILL.md that git ignores', async () => {
     const { root } = treeOf('a directory above it', { [SKILL]: BROKEN[SKILL] ?? '' });
     writerUnder(root)('.gitignore', 'skills/\n');

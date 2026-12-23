@@ -2,7 +2,7 @@
  * Utility functions for TypeScript AST traversal and markdown path resolution
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types, sonarjs/cognitive-complexity, security/detect-non-literal-regexp -- TypeScript Language Service plugin API requires any and complex AST traversal */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types, security/detect-non-literal-regexp -- TypeScript Language Service plugin API requires any and complex AST traversal */
 
 import { dirname } from 'node:path';
 
@@ -80,20 +80,20 @@ export function getMarkdownPathFromImport(
  *
  * @param ts - TypeScript module
  * @param node - AST node to check
- * @param sourceFile - Source file containing the node
+ * @param checker - The program's type checker, which knows what the name stands for
  * @returns Object with markdown path and fragment name, or null
  *
  * @example
  * ```typescript
  * // For: Core.fragments.purposeDriven
- * getMarkdownPathFromExpression(node, sourceFile)
+ * getMarkdownPathFromExpression(ts, node, checker)
  * // → { markdownPath: './core.md', fragmentName: 'purposeDriven' }
  * ```
  */
 export function getMarkdownPathFromExpression(
   ts: any,
   node: any,
-  sourceFile: any,
+  checker: any,
 ): { markdownPath: string; fragmentName: string } | null {
   // Look for patterns like: Core.fragments.purposeDriven
   if (!ts.isPropertyAccessExpression(node)) {
@@ -119,8 +119,7 @@ export function getMarkdownPathFromExpression(
     return null;
   }
 
-  // Find the import declaration for this identifier
-  const importPath = findImportPathForIdentifier(ts, identifier.text, sourceFile);
+  const importPath = importPathOf(ts, identifier, checker);
   if (!importPath || !isMarkdownPath(importPath)) {
     return null;
   }
@@ -128,66 +127,10 @@ export function getMarkdownPathFromExpression(
   return { markdownPath: importPath, fragmentName };
 }
 
-/**
- * Find the import path for a given identifier in the source file
- *
- * @param ts - TypeScript module
- * @param identifierName - Name of the imported identifier
- * @param sourceFile - Source file to search
- * @returns Import path string, or null if not found
- */
-function findImportPathForIdentifier(
-  ts: any,
-  identifierName: string,
-  sourceFile: any,
-): string | null {
-  let importPath: string | null = null;
-
-  function visit(node: any): void {
-    if (importPath) {
-      return;
-    }
-
-    // Check import declarations
-    if (ts.isImportDeclaration(node)) {
-      const clause = node.importClause;
-      if (!clause) {
-        return;
-      }
-
-      const moduleSpecifier = node.moduleSpecifier;
-      if (!ts.isStringLiteral(moduleSpecifier)) {
-        return;
-      }
-
-      // Check default import
-      const defaultName = clause.name;
-      if (defaultName?.text === identifierName) {
-        importPath = moduleSpecifier.text;
-        return;
-      }
-
-      // Check namespace and named imports
-      const namedBindings = clause.namedBindings;
-      if (namedBindings?.kind === ts.SyntaxKind.NamespaceImport && namedBindings.name.text === identifierName) {
-        importPath = moduleSpecifier.text;
-        return;
-      }
-      if (namedBindings?.kind === ts.SyntaxKind.NamedImports) {
-        for (const element of namedBindings.elements) {
-          if (element.name.text === identifierName) {
-            importPath = moduleSpecifier.text;
-            return;
-          }
-        }
-      }
-    }
-
-    ts.forEachChild(node, visit);
-  }
-
-  visit(sourceFile);
-  return importPath;
+/** The path of the import `identifier` stands for; undefined when it is something else, a parameter of the same name say. */
+function importPathOf(ts: any, identifier: any, checker: any): string | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return ts.findAncestor(declaration, ts.isImportDeclaration)?.moduleSpecifier.text;
 }
 
 /**
@@ -231,14 +174,14 @@ function escapeRegex(str: string): string {
  * @param info - Plugin create info
  * @param fileName - File being edited
  * @param position - Cursor position
- * @returns Object with sourceFile and node, or null
+ * @returns Object with the program's type checker and the node, or null
  */
 export function getSourceFileAndNode(
   ts: any,
   info: any,
   fileName: string,
   position: number,
-): { sourceFile: any; node: any } | null {
+): { checker: any; node: any } | null {
   const program = info.languageService.getProgram();
   if (!program) {
     return null;
@@ -254,7 +197,7 @@ export function getSourceFileAndNode(
     return null;
   }
 
-  return { sourceFile, node };
+  return { checker: program.getTypeChecker(), node };
 }
 
 /**
@@ -339,7 +282,7 @@ export function enhanceLanguageServiceOperation(
   fileName: string,
   position: number,
   operationName: string,
-  enhancer: (context: { sourceFile: any; node: any }) => any,
+  enhancer: (context: { checker: any; node: any }) => any,
 ): any {
   try {
     // Get the source file and find the node at cursor

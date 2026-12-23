@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { markdownDefinition } from '../../src/language-service/definitions.js';
 import { clearCache } from '../../src/language-service/markdown-cache.js';
 
+import { programOf } from './program-of.js';
+
 const CODE = "import Core from './core.md';\nCore.fragments.second;\n";
 const MARKDOWN = '---\ntitle: Core\n---\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n';
 
@@ -24,7 +26,7 @@ describe('markdownDefinition', () => {
     const root = suite.create();
     plantFiles(root, { 'core.md': MARKDOWN });
     const fileName = safePath.join(root, 'index.ts');
-    const program = { getSourceFile: () => ts.createSourceFile(fileName, CODE, ts.ScriptTarget.ES2024, true) };
+    const program = programOf(fileName, CODE);
     const info = { languageService: { getProgram: () => program } };
 
     let answer: unknown;
@@ -44,7 +46,7 @@ describe('markdownDefinition', () => {
   ])("has no answer for %s when the document is not found", (_what, at) => {
     const fileName = safePath.join(suite.create(), 'index.ts');
     const code = CODE.replace('./core.md', '@alias/core.md');
-    const program = { getSourceFile: () => ts.createSourceFile(fileName, code, ts.ScriptTarget.ES2024, true) };
+    const program = programOf(fileName, code);
     const info = { languageService: { getProgram: () => program } };
     expect(markdownDefinition(ts, info, fileName, code.indexOf(at))).toBeUndefined();
   });

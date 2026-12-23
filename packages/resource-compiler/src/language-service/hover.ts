@@ -46,7 +46,7 @@ export function enhanceHover(
     }
 
     // The cursor is on the fragment's name, a part of the expression.
-    const expressionInfo = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, sourceFile);
+    const expressionInfo = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, program.getTypeChecker());
     if (expressionInfo) {
       return createMarkdownFragmentHover(
         ts,

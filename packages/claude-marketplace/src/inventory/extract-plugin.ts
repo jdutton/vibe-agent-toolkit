@@ -20,7 +20,7 @@ import {
 	type SharedRegistrySource,
 } from './extract-skill.js';
 import { type InventoryPopulation, type SharedPopulationSource } from './inventory-population.js';
-import { presenceOrRecord, recordedFailure, recordOnce } from './recorded-failure.js';
+import { addOnce, presenceOrRecord, recordedFailure, recordOnce } from './recorded-failure.js';
 import { ClaudePluginInventory, type ClaudeSkillInventory } from './types.js';
 
 type ParseErrors = ClaudePluginInventory['parseErrors'];
@@ -388,7 +388,7 @@ async function discoverSkills(
 				dispatcher,
 				...(population !== undefined && { sharedPopulation: population }),
 			});
-			for (const err of inv.parseErrors) parseErrors.push(err);
+			for (const err of inv.parseErrors) addOnce(parseErrors, err);
 			skillInventories.push(inv);
 		}),
 	);

@@ -13,6 +13,8 @@ import {
   findHeadingPosition,
 } from '../../src/language-service/utils.js';
 
+import { programOf } from './program-of.js';
+
 /**
  * Helper to find markdown path in AST by visiting all nodes
  */
@@ -43,33 +45,17 @@ function testMarkdownPathFinder(
   return findMarkdownPathInAST(sourceFile, finder);
 }
 
-/**
- * Helper to create source file and find expression info using a finder function
- */
-function testExpressionFinder(
-  sourceCode: string,
-  finder: (node: ts.Node) => { markdownPath: string; fragmentName: string } | null,
-): { markdownPath: string; fragmentName: string } | null {
-  const sourceFile = ts.createSourceFile('test.ts', sourceCode, ts.ScriptTarget.ES2024, true);
-  return findExpressionInfoInAST(sourceFile, finder);
-}
-
-/**
- * Helper to find expression info in AST by visiting all nodes
- */
-function findExpressionInfoInAST(
-  sourceFile: ts.SourceFile,
-  finder: (node: ts.Node) => { markdownPath: string; fragmentName: string } | null,
-): { markdownPath: string; fragmentName: string } | null {
+/** What `getMarkdownPathFromExpression` answers in a program of this one file. */
+function expressionIn(sourceCode: string): { markdownPath: string; fragmentName: string } | null {
+  const program = programOf('test.ts', sourceCode);
+  const checker = program.getTypeChecker();
   let result: { markdownPath: string; fragmentName: string } | null = null;
-  function visit(node: ts.Node): void {
-    const info = finder(node);
-    if (info) {
-      result = info;
-    }
+  const visit = (node: ts.Node): void => {
+    result = getMarkdownPathFromExpression(ts, node, checker) ?? result;
     ts.forEachChild(node, visit);
-  }
-  visit(sourceFile);
+  };
+  const sourceFile = program.getSourceFile('test.ts');
+  if (sourceFile !== undefined) visit(sourceFile);
   return result;
 }
 
@@ -147,50 +133,19 @@ describe('language-service utils', () => {
   });
 
   describe('getMarkdownPathFromExpression', () => {
-    it('should extract path and fragment from property access', () => {
-      const sourceCode = `
-        import Core from './core.md';
-        const frag = Core.fragments.purposeDriven;
-      `;
-      const sourceFile = ts.createSourceFile('test.ts', sourceCode, ts.ScriptTarget.ES2024, true);
+    const answer = { markdownPath: './core.md', fragmentName: 'purposeDriven' };
 
-      const result = findExpressionInfoInAST(sourceFile, (node) =>
-        getMarkdownPathFromExpression(ts, node, sourceFile),
-      );
-
-      expect(result).not.toBeNull();
-      expect(result?.markdownPath).toBe('./core.md');
-      expect(result?.fragmentName).toBe('purposeDriven');
-    });
-
-    it('should return null for non-fragment property access', () => {
-      const result = testExpressionFinder(
-        `
-        const obj = { prop: 123 };
-        const val = obj.prop;
-      `,
-        (node) => {
-          const sourceFile = node.getSourceFile();
-          return getMarkdownPathFromExpression(ts, node, sourceFile);
-        },
-      );
-
-      expect(result).toBeNull();
-    });
-
-    it('should return null when accessing non-markdown import', () => {
-      const result = testExpressionFinder(
-        `
-        import Module from './module.ts';
-        const val = Module.fragments.something;
-      `,
-        (node) => {
-          const sourceFile = node.getSourceFile();
-          return getMarkdownPathFromExpression(ts, node, sourceFile);
-        },
-      );
-
-      expect(result).toBeNull();
+    it.each([
+      ['a default import', "import Core from './core.md'; Core.fragments.purposeDriven;", answer],
+      ['a namespace import', "import * as Core from './core.md'; Core.fragments.purposeDriven;", answer],
+      ['a named import', "import { core as Core } from './core.md'; Core.fragments.purposeDriven;", answer],
+      ['a property that is no fragment', 'const obj = { prop: 123 }; obj.prop;', null],
+      ['an import that is not markdown', "import Module from './module.ts'; Module.fragments.something;", null],
+      ['a name that is no import', 'const Core = { fragments: { a: 1 } }; Core.fragments.a;', null],
+      ['a parameter that hides an import', "import Core from './core.md'; (Core: any) => Core.fragments.other;", null],
+      ['a name that stands for nothing', 'Core.fragments.other;', null],
+    ])('answers %s', (_what, sourceCode, expected) => {
+      expect(expressionIn(sourceCode)).toEqual(expected);
     });
   });
 
