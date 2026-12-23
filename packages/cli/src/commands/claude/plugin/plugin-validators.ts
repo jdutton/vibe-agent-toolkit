@@ -13,10 +13,11 @@
  * refuses `INPUT_UNREADABLE`.
  */
 
-import { classifyFsFault, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { direntKindFollowing, readdir, readTextContent, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowing, readdir, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
+import { readShippedText } from '../../../utils/shipped-text.js';
 
 /**
  * The value `read` returns, or `undefined` when there is nothing at `path`.
@@ -42,10 +43,10 @@ async function unlessAbsent<T>(path: string, read: () => Promise<T>): Promise<T 
   }
 }
 
-/** Parse `text` as JSON, refusing text that is not JSON as `INPUT_UNREADABLE` under `label`. */
-function parseJsonInput(text: string, label: string): unknown {
+/** What `parse` makes of `text`, refusing text that is not JSON as `INPUT_UNREADABLE` under `label`. */
+function parseJsonInput(text: string, label: string, parse: (text: string) => unknown): unknown {
   try {
-    return JSON.parse(text);
+    return parse(text);
   } catch (e) {
     throw new CommandRefusalError('INPUT_UNREADABLE', `${label} is not valid JSON: ${(e as Error).message}`, { cause: e });
   }
@@ -102,14 +103,15 @@ export function verifyNoCaseCollidingPluginNames(names: readonly string[]): void
   }
 }
 
+/** Refuse the file at `path`, which the build copies as it is, unless Claude can load it as JSON. */
 async function parseJsonFileIfPresent(path: string, label: string): Promise<void> {
-  const content = await unlessAbsent(path, () => readTextContent(path));
-  if (content !== undefined) parseJsonInput(content.text, label);
+  const raw = await unlessAbsent(path, () => readShippedText(path));
+  if (raw !== undefined) parseJsonInput(raw, label, parseShippedJson);
 }
 
 /**
  * The author-supplied `.claude-plugin/plugin.json` in a plugin source dir, or
- * `undefined` when there is none.
+ * `undefined` when there is none. In any encoding: the build writes the merged one itself.
  *
  * @throws {CommandRefusalError} `INPUT_UNREADABLE` when it cannot be read or is not JSON
  */
@@ -120,7 +122,7 @@ export function readAuthorPluginJson(
   const content = unlessAbsentSync(path, () => readTextContentSync(path));
   return content === undefined
     ? undefined
-    : parseJsonInput(content.text, 'Author .claude-plugin/plugin.json') as Record<string, unknown>;
+    : parseJsonInput(content.text, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;
 }
 
 export async function parsePluginJsonFiles(pluginSourceDir: string): Promise<void> {

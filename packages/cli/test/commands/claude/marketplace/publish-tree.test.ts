@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { composePublishTree, type ComposeOptions } from '../../../../src/commands/claude/marketplace/publish-tree.js';
 import { refusalCodeOf } from '../../../../src/utils/command-refusal.js';
+import { ENCODINGS_CLAUDE_REFUSES } from '../../../helpers/encoded-json.js';
 
 function makeTempDir(tempDirs: string[]): string {
   const dir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-publish-tree-'));
@@ -138,7 +139,8 @@ describe('publish-tree', () => {
 
   // A damaged manifest is the project's state — whether it is not JSON at all, or
   // valid JSON that is not a manifest — never a SyntaxError or TypeError out of VAT.
-  it.each([
+  it.each<[what: string, body: string | Buffer, why: string]>([
+    ...ENCODINGS_CLAUDE_REFUSES.map(([name, encode, named]): [string, Buffer, string] => [`in ${name}`, encode('{"name":"test-mp"}'), `is not valid JSON: it is written as ${named}`]),
     ['not JSON', '{ "name": ', 'is not valid JSON'],
     ['null', 'null', 'is not a marketplace manifest'],
     ['an array', '[]', 'is not a marketplace manifest'],

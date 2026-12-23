@@ -29,9 +29,9 @@ const skillMd = (name: string): string => `---\nname: ${name}\ndescription: Shor
 
 /**
  * A project where each of `shippers` has a pattern over `base`, whose `locked/` nobody may list.
- * `failing` is the one that rates an unreadable path an error, `mode` what `locked/` has instead of none.
+ * `rated` is the severity a skill gives an unreadable path, `mode` what `locked/` has instead of none.
  */
-function lockedProject(base: string, shippers: readonly string[], { failing, mode = 0o000 }: { failing?: string; mode?: number } = {}): string {
+function lockedProject(base: string, shippers: readonly string[], { rated = {}, mode = 0o000 }: { rated?: Readonly<Record<string, string>>; mode?: number } = {}): string {
   const root = fs.mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-files-unreadable-'));
   const files: Record<string, string> = {
     'vibe-agent-toolkit.config.yaml': [
@@ -41,7 +41,7 @@ function lockedProject(base: string, shippers: readonly string[], { failing, mod
       '  config:',
       '    unused: {}',
       ...shippers.flatMap((name) => [`    ${name}:`, '      files:', `        - source: "${base}/**/*"`, '          dest: data',
-        ...(name === failing ? ['      validation:', '        severity:', `          ${UNREADABLE_CODE}: error`] : [])]),
+        ...(rated[name] === undefined ? [] : ['      validation:', '        severity:', `          ${UNREADABLE_CODE}: ${rated[name]}`])]),
       '',
     ].join('\n'),
     [SHIPPER]: skillMd('shipper'),
@@ -60,6 +60,8 @@ function removeProject(root: string, base: string): void {
   fs.chmodSync(safePath.join(root, base, 'locked'), 0o755);
   fs.rmSync(root, { recursive: true, force: true });
 }
+
+const ON_THE_SKILL = { type: 'agent-skill', severity: 'warning' };
 
 /** The exit code of `vat <args>` in `cwd`, and the code of its refusal. */
 function refusalOf(args: readonly string[], cwd: string): { status: number | null; refusal: string | undefined } {
@@ -120,15 +122,15 @@ describe.skipIf(CANNOT_DENY_READS).each(['dist/gen', 'assets/gen'])('vat audit, 
   });
 });
 
-/** The type of each result that names `<base>/locked`, refused to every listing, when the skill alone is audited. */
-async function holders(projectDir: string, base: string, exclude: readonly string[]): Promise<string[]> {
+/** Each finding on `<base>/locked`, refused to every listing, when the skill alone is audited: whose it is, and its severity. */
+async function filed(projectDir: string, base: string, exclude: readonly string[]): Promise<Array<{ type: string; severity: string }>> {
   const locked = safePath.join(projectDir, base, 'locked');
   // One rule fails one call, so there is one for each listing the audit may make of it.
   const refusals = Array.from({ length: 4 }, () => ({ family: 'list' as const, path: (path: string) => path === locked, errno: 'EACCES' as const }));
   const session = installFaultFs({ within: projectDir, faults: refusals });
   try {
     return (await runAudit(safePath.join(projectDir, 'skills/shipper'), { exclude: [...exclude] }))
-      .flatMap((result) => result.issues.filter(({ code }) => code === UNREADABLE_CODE).map(() => result.type));
+      .flatMap(({ type, issues }) => issues.filter(({ code }) => code === UNREADABLE_CODE).map(({ severity }) => ({ type, severity })));
   } finally {
     session.restore();
   }
@@ -150,16 +152,28 @@ describe('vat audit of the skill alone, whose files: pattern needs an unreadable
   });
 
   it('files it once, on the skill', async () => {
-    expect(await holders(projectDir, base, [])).toEqual(['agent-skill']);
+    expect(await filed(projectDir, base, [])).toEqual([ON_THE_SKILL]);
   });
 
   it.each([`${base}/**`, `../../${base}/locked`, '**/locked'])('says nothing of it under --exclude %s', async (pattern) => {
-    expect(await holders(projectDir, base, [pattern])).toEqual([]);
+    expect(await filed(projectDir, base, [pattern])).toEqual([]);
   });
 
   // Every path outside is under the directories the scan itself is in, so their names exclude nothing.
   it('still files it when a pattern matches only a directory that holds the scan', async () => {
-    expect(await holders(projectDir, base, [`**/${basename(projectDir)}/**`, 'gen/**'])).toEqual(['agent-skill']);
+    expect(await filed(projectDir, base, [`**/${basename(projectDir)}/**`, 'gen/**'])).toEqual([ON_THE_SKILL]);
+  });
+
+  // The skill's own, milder rating is no answer to the project's finding.
+  it('files the project\'s warning too when the skill rates it info', async () => {
+    const root = lockedProject(base, ['shipper'], { mode: 0o755, rated: { shipper: 'info' } });
+    try {
+      const found = await filed(root, base, []);
+      expect(found).toHaveLength(2);
+      expect(found).toEqual(expect.arrayContaining([{ type: 'agent-skill', severity: 'info' }, { type: 'unknown', severity: 'warning' }]));
+    } finally {
+      removeProject(root, base);
+    }
   });
 });
 
@@ -210,7 +224,7 @@ describe.skipIf(CANNOT_DENY_READS)('an unreadable directory the skills of a proj
 
   // Neither skill can be built, and each may rate it differently.
   it('is a vat audit finding of each skill that names it, at that skill\'s severity', () => {
-    const root = lockedProject(base, ['shipper', 'neighbour'], { failing: 'shipper' });
+    const root = lockedProject(base, ['shipper', 'neighbour'], { rated: { shipper: 'error' } });
     try {
       const { status, stdout } = runAuditCli(root);
       const report = parseYaml(stdout) as {

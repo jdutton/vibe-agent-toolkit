@@ -11,7 +11,7 @@ import {
 	type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { issueLocation, promised, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { issueLocation, parseShippedJson, promised, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { readFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
@@ -143,7 +143,7 @@ function validatePluginNow(
 
 	let pluginData: unknown;
 	try {
-		pluginData = JSON.parse(content);
+		pluginData = parseShippedJson(content);
 	} catch (error) {
 		issues.push({
 			severity: 'error',

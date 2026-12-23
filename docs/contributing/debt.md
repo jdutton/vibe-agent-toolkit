@@ -17,14 +17,14 @@ companies. Line numbers drift: search for the symbol.
 
 ## Filesystem and I/O
 
-### File I/O is done directly in most of the code, not through one counted module
-- **Where:** every entry of `IO_BOUNDARY_TEMPORARY`
+### `rag` and `rag-lancedb` do file I/O directly, not through the one counted module
+- **Where:** `packages/rag` and `packages/rag-lancedb`, every file with an entry in `IO_BOUNDARY_TEMPORARY`
   (`packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`): a shipping file outside the
   io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
 - **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
   `/crawl`, `/archive`, `/net`).
 - **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
-  **Effort:** L.
+  **Effort:** S.
 
 ### Real-path containment is computed in several places
 - **Where:** `isUnderRoot` (`utils/src/io/fs/path-containment.ts`) is the relation; these compare real

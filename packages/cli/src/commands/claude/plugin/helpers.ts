@@ -115,7 +115,7 @@ export function detectSource(input: string): SkillSource {
  * is the input, so everything wrong with what it HOLDS is the input's refusal (`INPUT_UNREADABLE`),
  * nothing changed: no `package.json` at all (naming `packageLabel`, since for an archive `dir` is
  * VAT's staging and names nothing the user has), not JSON, or a field of the wrong shape (naming
- * it). A read the OS refuses propagates for the caller to classify by path.
+ * it). A read the OS refuses is refused on `from.side`, wherever a link of the package's led it.
  *
  * @param dir - The package directory
  * @param from - The side `dir` is on (the operator's tree, or VAT's staging of an archive or a
@@ -128,9 +128,7 @@ export async function readPackageJson(dir: string, from: { readonly side: FsSide
   if (!pathPresent(packageJsonPath, { follow: dir }, everywhere(from.side), 'confirmed')) {
     throw new CommandRefusalError('INPUT_UNREADABLE', `${from.label} holds no package.json, so it is not a package VAT can install; nothing was changed.`);
   }
-  // A read the OS refuses propagates as the errno: the install classifies it by the path it
-  // names (the package the operator named, or VAT's staging of an archive or a download).
-  const { text } = await readTextContent(packageJsonPath);
+  const { text } = await withFsFault({ side: from.side, origin: 'content', action: 'read package.json', path: packageJsonPath }, () => readTextContent(packageJsonPath));
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

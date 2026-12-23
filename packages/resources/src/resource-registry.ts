@@ -11,7 +11,7 @@
 import path from 'node:path';
 
 import { CODE_REGISTRY, createRegistryIssue, type IssueCode, runSingleUnitValidation, type ValidationConfig, type ValidationIssue, type ValidationIssueCode } from '@vibe-agent-toolkit/schema';
-import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, forEachInOrder, issueLocation, isVatError, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll } from '@vibe-agent-toolkit/utils';
+import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, everywhere, forEachInOrder, issueLocation, isVatError, onCrawlOutput, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll, type SideOfPath } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { vatLinkCacheDirectory, requireFollowedStat, FsLookupCache, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
 import type { NetErrorCode } from '@vibe-agent-toolkit/utils/net';
@@ -1174,7 +1174,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // reach the parser through exactly one code path: a miss parses in a bounded
     // worker (I8). A hit spawns nothing.
     try {
-      const prepared = await this.#admission.withDispatcher((dispatcher) => this.prepareAdmission(filePath, dispatcher));
+      const prepared = await this.#admission.withDispatcher((dispatcher) => this.prepareAdmission(filePath, dispatcher, everywhere('source')));
       // ⛔ Deliberately NOT routed through `emitPreparedResource`. This entry
       // point has no finding list to route into — it throws, as it always has —
       // and sending a read failure through emission would additionally record a
@@ -1208,11 +1208,13 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    *
    * @param filePath - Path to the file (will be normalized to absolute)
    * @param dispatcher - Decides whether the parse runs here or on a worker
+   * @param sideOf - Whose the file is, for a fault that refuses the run: a crawl's own outputs are not inputs
    * @returns What this file turned out to be, for the caller to emit in order
    */
   private async prepareAdmission(
     filePath: string,
     dispatcher: ParseDispatcher,
+    sideOf: SideOfPath,
   ): Promise<PreparedResource> {
     try {
       const prepared = await this.readAndKey(filePath, dispatcher);
@@ -1254,7 +1256,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       // of descriptors, disk or quota; a failing device) — classified here, at the
       // read, so it refuses by the table rather than as a raw errno. Carried, not
       // thrown — see the docblock.
-      return { outcome: 'failed', error: classifyFsFault(error, { side: 'source', origin: 'content', action: `read ${filePath}`, path: filePath }) };
+      return { outcome: 'failed', error: classifyFsFault(error, { side: sideOf(filePath), origin: 'content', action: `read ${filePath}`, path: filePath }) };
     }
   }
 
@@ -1563,7 +1565,12 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * ]);
    * ```
    */
-  async addResources(filePaths: readonly string[]): Promise<ResourceMetadata[]> {
+  addResources(filePaths: readonly string[]): Promise<ResourceMetadata[]> {
+    return this.#addAll(filePaths, everywhere('source'));
+  }
+
+  /** {@link addResources}, over files that may be the run's own output. */
+  async #addAll(filePaths: readonly string[], sideOf: SideOfPath): Promise<ResourceMetadata[]> {
     const ordered = admissionOrder(filePaths);
     // ⛔ Nothing is pre-loaded here, deliberately. A `loadParsersFor(filePaths)`
     // hoist stood on this line to keep a broken INSTALL out of the demotion
@@ -1579,7 +1586,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       await this.#admission.withDispatcher((dispatcher) => driveInOrder(
         ordered,
         dispatcher,
-        (filePath) => this.prepareAdmission(filePath, dispatcher),
+        (filePath) => this.prepareAdmission(filePath, dispatcher, sideOf),
         (prepared) => {
           try {
             const admitted = this.emitPreparedResource(prepared);
@@ -1667,7 +1674,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     recordRegistryPass(CRAWL_REGISTRY_ENUMERATE_ID, enumerationStartedAt);
 
     const population: CrawlPopulation = { outcome: enumeration.outcome, extentSource: enumeration.extentSource };
-    return { resources: await this.addResources(admitted), population };
+    return { resources: await this.#addAll(admitted, (path) => (onCrawlOutput(path, outputs) ? 'destination' : 'source')), population };
   }
 
   /**

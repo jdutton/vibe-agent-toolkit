@@ -507,3 +507,31 @@ export function decodeUtf8Exactly(bytes: Uint8Array): string | undefined {
     throw error;
   }
 }
+
+/**
+ * What keeps Claude from loading a file of these bytes, for a message, or `undefined` for plain UTF-8.
+ * Claude reads its files as UTF-8 and does not take a byte-order mark off.
+ *
+ * @param raw - The file's bytes read as UTF-8 and nothing taken off, never {@link decodeTextContent}'s text
+ */
+export function plainUtf8Problem(raw: string): string | undefined {
+  let found: string;
+  if (raw.startsWith('\uFEFF')) found = 'UTF-8 with a byte-order mark';
+  // Half the bytes of UTF-16 text in a Latin script are NUL, the first within its first four.
+  else if (raw.slice(0, 4).includes('\0')) found = 'UTF-16';
+  else return undefined;
+  return `it is written as ${found}, which Claude does not read. Save it as UTF-8 without a byte-order mark`;
+}
+
+/**
+ * Parse a JSON file that ships as it is, judged as it is: one Claude would refuse for its encoding is
+ * not JSON here either.
+ *
+ * @param raw - As {@link plainUtf8Problem} takes it
+ * @throws SyntaxError for text that is not JSON, or that {@link plainUtf8Problem} finds fault with, in its words
+ */
+export function parseShippedJson(raw: string): unknown {
+  const problem = plainUtf8Problem(raw);
+  if (problem !== undefined) throw new SyntaxError(problem);
+  return JSON.parse(raw);
+}

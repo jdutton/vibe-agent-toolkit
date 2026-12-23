@@ -13,7 +13,7 @@ import {
   verifyPluginDirCaseMatch,
 } from '../../../../src/commands/claude/plugin/plugin-validators.js';
 import { refusalCodeOf } from '../../../../src/utils/command-refusal.js';
-import { TEXT_ENCODINGS } from '../../../helpers/encoded-json.js';
+import { ENCODINGS_CLAUDE_REFUSES, TEXT_ENCODINGS } from '../../../helpers/encoded-json.js';
 import { createTempDirTracker } from '../../../system/test-common.js';
 
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-plugin-val-');
@@ -109,21 +109,23 @@ describe('plugin-validators', () => {
     });
   });
 
-  // PowerShell writes UTF-16 and several editors a byte-order mark; `JSON.parse` refuses both as text.
-  describe.each(TEXT_ENCODINGS)('a plugin file in %s', (_name, encode) => {
-    it('parses, and one that is not JSON is still refused', async () => {
+  // The build writes plugin.json again, merged, so it may read any encoding.
+  it.each(TEXT_ENCODINGS)('reads a plugin.json in %s', async (_name, encode) => {
+    const root = createTempDir();
+    mkdirSyncReal(safePath.join(root, '.claude-plugin'), { recursive: true });
+    await writeFile(safePath.join(root, '.claude-plugin', 'plugin.json'), encode('{"name":"d\u00e9j\u00e0"}'));
+    expect(readAuthorPluginJson(root)).toStrictEqual({ name: 'd\u00e9j\u00e0' });
+  });
+
+  // These ship byte for byte, and Claude refuses to load them.
+  describe.each(ENCODINGS_CLAUDE_REFUSES)('a plugin file the build copies as it is, in %s', (_name, encode, named) => {
+    it.each(['hooks/hooks.json', '.mcp.json'])('refuses %s, naming the encoding', async (file) => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
-      mkdirSyncReal(safePath.join(root, '.claude-plugin'), { recursive: true });
-      const hooks = safePath.join(root, 'hooks', 'hooks.json');
-      await writeFile(hooks, encode('{"events":{}}'));
-      await writeFile(safePath.join(root, '.mcp.json'), encode('{"mcpServers":{}}'));
-      await writeFile(safePath.join(root, '.claude-plugin', 'plugin.json'), encode('{"name":"d\u00e9j\u00e0"}'));
-      await expect(parsePluginJsonFiles(root)).resolves.toBeUndefined();
-      expect(readAuthorPluginJson(root)).toStrictEqual({ name: 'd\u00e9j\u00e0' });
-
-      await writeFile(hooks, encode('{ not json'));
-      await expect(parsePluginJsonFiles(root)).rejects.toThrow('hooks/hooks.json is not valid JSON');
+      await writeFile(safePath.join(root, file), encode('{}'));
+      const error = await refusedWith(() => undefined, () => parsePluginJsonFiles(root));
+      expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
+      expect((error as Error).message).toContain(`${file} is not valid JSON: it is written as ${named}`);
     });
   });
 

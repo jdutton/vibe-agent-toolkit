@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { normalizedTmpdir } from '../src/io/fs/path-io.js';
 import { readTextContent, readTextContentSync } from '../src/io/fs/text-file.js';
 import { safePath } from '../src/path.js';
-import { decodeTextContent, decodeUtf8Exactly, type TextEncoding } from '../src/text-content.js';
+import { decodeTextContent, decodeUtf8Exactly, parseShippedJson, plainUtf8Problem, type TextEncoding } from '../src/text-content.js';
 
 /** One heading and one link — enough that a wrong decode cannot parse as markdown. */
 const DOC = '# Doc\n\n[b](./b.md)\n';
@@ -356,5 +356,38 @@ describe('decodeUtf8Exactly', () => {
     { name: 'a truncated sequence', bytes: [0xc3], text: undefined },
   ])('decodes $name to exactly what the bytes spell, or nothing', ({ bytes, text }) => {
     expect(decodeUtf8Exactly(Uint8Array.from(bytes))).toBe(text);
+  });
+});
+
+/** A document as `encoding` bytes, read back the way a reader that knows only UTF-8 reads them. */
+function asPlainReader(text: string, encoding: 'utf-8' | 'utf-16le' | 'utf-16be', marked: boolean): string {
+  const units = Buffer.from(text, encoding === 'utf-8' ? 'utf-8' : 'utf16le');
+  const body = encoding === 'utf-16be' ? swap16(units) : units;
+  return Buffer.concat([Buffer.from(marked ? BOM[encoding] : []), body]).toString('utf-8');
+}
+
+describe('a file judged by the bytes it ships', () => {
+  it('parses plain UTF-8, whatever it says', () => {
+    expect(plainUtf8Problem(asPlainReader('{"a":"d\u00e9j\u00e0"}', 'utf-8', false))).toBeUndefined();
+    expect(parseShippedJson('{"a":"d\u00e9j\u00e0"}')).toEqual({ a: 'd\u00e9j\u00e0' });
+    expect(plainUtf8Problem('')).toBeUndefined();
+  });
+
+  it.each([
+    ['utf-8', true, 'UTF-8 with a byte-order mark'],
+    ['utf-16le', true, 'UTF-16'],
+    ['utf-16be', true, 'UTF-16'],
+    ['utf-16le', false, 'UTF-16'],
+    ['utf-16be', false, 'UTF-16'],
+  ] as const)('refuses %s (marked: %s), naming the encoding and how to save it', (encoding, marked, named) => {
+    const raw = asPlainReader('{"a":1}', encoding, marked);
+    expect(() => parseShippedJson(raw)).toThrow(SyntaxError);
+    expect(() => parseShippedJson(raw)).toThrow(`it is written as ${named}`);
+    expect(() => parseShippedJson(raw)).toThrow('Save it as UTF-8 without a byte-order mark');
+  });
+
+  it('leaves text that is not JSON to the parser, in its words', () => {
+    expect(() => parseShippedJson('{ not json')).toThrow(/JSON/);
+    expect(() => parseShippedJson('{ not json')).not.toThrow(/byte-order/);
   });
 });

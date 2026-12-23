@@ -20,6 +20,7 @@ import {
 import type { Target } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   buildReport,
+  compareSeverity,
   countBySeverity,
   toFindings,
   withDurationMs,
@@ -120,9 +121,8 @@ function groupIssuesBySection(
     grouped.get(section)?.push(issue);
   }
 
-  const severityRank: Record<string, number> = { error: 0, warning: 1, info: 2 };
   for (const list of grouped.values()) {
-    list.sort((a, b) => (severityRank[a.severity] ?? 3) - (severityRank[b.severity] ?? 3));
+    list.sort((a, b) => compareSeverity(a.severity, b.severity));
   }
   return grouped;
 }

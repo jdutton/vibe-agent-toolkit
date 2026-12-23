@@ -70,6 +70,8 @@ import {
   type SeverityConfig,
   type SeverityCounts,
   resolveFindings,
+  compareSeverity,
+  type IssueSeverity,
   type ValidationIssue,
   withAddedFindings,
   type ValidationConfig,
@@ -1892,25 +1894,25 @@ async function auditSubject(
  * warning carries the latter either way.
  */
 function dedupeUnreadablePathResults(results: ValidationResult[]): ValidationResult[] {
-	const filed = new Map<string, number>();
-	const pathsOnSkills: { path: string; rank: number }[] = [];
+	const filed: FiledSeverities = new Map();
+	const pathsOnSkills: { path: string; severity: IssueSeverity }[] = [];
 	const hosted = results.map((result) => {
 		if (result.type === 'unknown') return result;
-		const inThisResult = new Map<string, number>();
+		const inThisResult: FiledSeverities = new Map();
 		const kept = withoutRefusals(result, (issue) => isFiled(inThisResult, issue));
 		for (const issue of kept.issues) {
 			if (issue.code !== 'SCAN_PATH_UNREADABLE') continue;
 			isFiled(filed, issue);
 			const path = refusedPathOf(result, issue);
-			if (path !== undefined) pathsOnSkills.push({ path, rank: SEVERITY_RANK[issue.severity] });
+			if (path !== undefined) pathsOnSkills.push({ path, severity: issue.severity });
 		}
 		return kept;
 	});
 	return hosted.flatMap((result) => {
 		if (result.type !== 'unknown') return [result];
 		// By `relative`: on Windows two spellings of one path can differ in the case of the drive letter.
-		const rankOnSkills = Math.max(0, ...pathsOnSkills.filter(({ path }) => safePath.relative(path, result.path) === '').map(({ rank }) => rank));
-		const kept = withoutRefusals(result, (issue) => rankOnSkills >= SEVERITY_RANK[issue.severity] || isFiled(filed, issue));
+		const onSkills = pathsOnSkills.filter(({ path }) => safePath.relative(path, result.path) === '');
+		const kept = withoutRefusals(result, (issue) => onSkills.some(({ severity }) => compareSeverity(severity, issue.severity) <= 0) || isFiled(filed, issue));
 		return kept.issues.length === 0 ? [] : [kept];
 	});
 }
@@ -1920,18 +1922,17 @@ function refusedPathOf(result: ValidationResult, { message }: ValidationIssue): 
 	return refusedPathsOfSkills.get(result.path)?.find((refused) => refused.message === message)?.absPath;
 }
 
-/** How severe a finding is, against another of the same fact. */
-const SEVERITY_RANK: Record<ValidationIssue['severity'], number> = { error: 3, warning: 2, info: 1, ignore: 0 };
+/** The severity a finding was filed at, by its location. */
+type FiledSeverities = Map<string, IssueSeverity>;
 
 /**
  * Whether `filed` holds the location of `issue` at its severity or a worse one; it does from now on.
  * An issue with no location is never filed: nothing says of what.
  */
-function isFiled(filed: Map<string, number>, { location, severity }: ValidationIssue): boolean {
+function isFiled(filed: FiledSeverities, { location, severity }: ValidationIssue): boolean {
 	if (location === undefined) return false;
-	const rank = SEVERITY_RANK[severity];
-	if ((filed.get(location) ?? 0) >= rank) return true;
-	filed.set(location, rank);
+	if (compareSeverity(filed.get(location) ?? 'ignore', severity) <= 0) return true;
+	filed.set(location, severity);
 	return false;
 }
 

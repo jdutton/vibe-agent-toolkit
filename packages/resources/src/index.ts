@@ -578,6 +578,7 @@ export {
   formatContentKey,
   inMemoryContent,
   isParsableContent,
+  keyContent,
   orderContentKeys,
   parseContentKey,
   readContentWithKey,

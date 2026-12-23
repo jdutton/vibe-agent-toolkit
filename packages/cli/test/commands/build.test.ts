@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { __internal, checkShippedPluginSkillLinks } from '../../src/commands/build.js';
@@ -48,6 +49,20 @@ describe('checkShippedPluginSkillLinks', () => {
     const { findings: issues } = await checkShippedPluginSkillLinks(cwd);
 
     expect(issues).toHaveLength(0);
+  });
+
+  it.each(['', 'mp1/plugins', 'mp1/plugins/plugin-a/skills'])('stops at a built directory it could not list (marketplaces/%s), never passing the skills under it', async (refused) => {
+    const cwd = createTempDir();
+    const skillDir = skillDirPath(cwd, 'mp1', 'plugin-a', 'skill-a');
+    mkdirSyncReal(skillDir, { recursive: true });
+    await writeFile(safePath.join(skillDir, 'SKILL.md'), '---\nname: skill-a\ndescription: test\n---\n\nBody.\n');
+    const dir = safePath.join(cwd, 'dist', '.claude', 'plugins', 'marketplaces', refused);
+    const session = installFaultFs({ within: cwd, faults: [{ family: 'list', path: (path) => path === dir, errno: 'EACCES' }] });
+    try {
+      await expect(checkShippedPluginSkillLinks(cwd)).rejects.toMatchObject({ code: 'EACCES' });
+    } finally {
+      session.restore();
+    }
   });
 
   it('examines nothing, and finds nothing, when no plugin tree has been built', async () => {

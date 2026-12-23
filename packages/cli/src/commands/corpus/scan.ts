@@ -148,7 +148,9 @@ async function scanSeed(
   const vatCommit = readVatCommit();
   const runDirName = runDirectoryName({ generated_at: generatedAt, vat_commit: vatCommit });
   const runDir = safePath.join(outDir, runDirName);
-  writeRunOutput(outDir, () => mkdirSyncReal(runDir, { recursive: true }));
+  // Two steps: only the first can say that a file already stands where `--out` names a directory.
+  writeRunOutput(outDir, () => mkdirSyncReal(outDir, { recursive: true }));
+  writeRunOutput(runDir, () => mkdirSyncReal(runDir, { recursive: true }));
   progress.run = { outDir, runDirName };
 
   // One plugin at a time: each spawns a heavy audit and appends to the progress file.

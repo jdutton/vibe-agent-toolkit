@@ -72,6 +72,17 @@ describe('validatePlugin', () => {
 		assertSingleError(result, 'PLUGIN_INVALID_JSON');
 	});
 
+	it('names the encoding of a plugin.json Claude does not load', async () => {
+		const pluginPath = createTestPlugin(getTempDir(), { name: 'p', version: '1.0.0' });
+		const { writeFileSync } = await import('node:fs');
+		writeFileSync(safePath.join(pluginPath, CLAUDE_PLUGIN_DIR, 'plugin.json'), '\uFEFF{"name":"p"}');
+
+		const result = await validatePlugin(pluginPath);
+
+		assertSingleError(result, 'PLUGIN_INVALID_JSON');
+		expect(result.issues[0]?.message).toContain('UTF-8 with a byte-order mark');
+	});
+
 	it('reports a plugin.json the OS will not read as unreadable, not as invalid JSON', async () => {
 		const pluginPath = createTestPlugin(getTempDir(), { name: 'unreadable-manifest' });
 		const manifest = safePath.join(pluginPath, CLAUDE_PLUGIN_DIR, 'plugin.json');

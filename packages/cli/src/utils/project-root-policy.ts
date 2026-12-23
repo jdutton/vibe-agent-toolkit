@@ -17,7 +17,7 @@ import type { Stats } from 'node:fs';
 
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, decodeTextContent, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
-import { findProjectRoot, outside, readTextContentSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { findProjectRoot, followedKindSync, isLinkChainRefusedError, outside, readTextContentSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 import type { Logger } from './logger.js';
@@ -186,14 +186,30 @@ export function readOperatorFile(resolved: string, absent: AbsentInput): string 
 }
 
 /**
- * Refuse a file the operator named that is absent or not readable, leaving its content unread: a pipe
- * gives it once, to the later read that uses it. That read is what refuses a directory.
+ * Whether `resolved`, which the OS lets this process read, is a directory. `false` for what the walk of
+ * its links cannot follow (a pipe under `/dev/fd` on Linux, a network link): the read of it decides.
+ */
+function isKnownDirectory(resolved: string): boolean {
+  try {
+    return followedKindSync(resolved, resolved) === 'directory';
+  } catch (error) {
+    if (isLinkChainRefusedError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Refuse a file the operator named that is absent, a directory or not readable, leaving its content
+ * unread: a pipe gives it once, to the later read that uses it.
  *
  * @throws as {@link readOperatorFile}
  */
 export function refuseUnreadableOperatorFile(resolved: string, absent: AbsentInput): void {
   try {
     outside.accessSync('operatorPath', resolved, ['read']);
+    if (isKnownDirectory(resolved)) {
+      throw Object.assign(new Error('EISDIR: illegal operation on a directory, read'), { code: 'EISDIR', syscall: 'read', path: resolved });
+    }
   } catch (error) {
     throw classifyInputFault(resolved, error, absent);
   }

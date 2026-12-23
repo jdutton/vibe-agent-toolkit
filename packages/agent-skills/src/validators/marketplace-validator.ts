@@ -1,5 +1,5 @@
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, isFsFaultError, issueLocation, promised, safePath } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, isFsFaultError, issueLocation, parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
 import { readFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { isMachineFault } from '../packaging-errors.js';
@@ -58,7 +58,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 
 	let marketplaceData: unknown;
 	try {
-		marketplaceData = JSON.parse(content);
+		marketplaceData = parseShippedJson(content);
 	} catch (error) {
 		issues.push({
 			severity: 'error',

@@ -26,6 +26,7 @@ import { ApiRequestError, ApiTransportError, buildMultipartFormData } from '@vib
 import type { ApiOutcome, MultipartFile, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { classifyFsFault, safePath } from '@vibe-agent-toolkit/utils';
 import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildOrgCommandEnding } from '../src/commands/claude/org/helpers.js';
@@ -57,6 +58,7 @@ import {
 import { exitCodeForExternal, type ExternalOutcome } from '../src/report-schemas.js';
 import { refusalCodeOf } from '../src/utils/command-refusal.js';
 
+import { ENCODINGS_CLAUDE_REFUSES } from './helpers/encoded-json.js';
 import { recordingLogger } from './helpers/upload-logger.js';
 import { skillMdBytes, writeZipFixture } from './helpers/zip-fixtures.js';
 
@@ -213,6 +215,27 @@ describe('collectSkillUploadFiles', () => {
 
     expect(collected.files.map((f) => f.relativePath)).toEqual(['SKILL.md']);
     expect(collected.excluded).toContain(safePath.join('resources', 'evals'));
+  });
+
+  it('refuses a skill whose directory it could not list, never publishing it without those files', async () => {
+    const root = safePath.join(tempDir, 'unlistable');
+    writeSkillContent(root, 'sample');
+    const session = installFaultFs({ within: root, faults: [{ family: 'list', path: (path) => path === safePath.join(root, 'resources'), errno: 'EACCES' }] });
+    try {
+      await expect(collectSkillUploadFiles(root)).rejects.toMatchObject({ code: 'EACCES' });
+    } finally {
+      session.restore();
+    }
+  });
+
+  // The directory's bytes are what is published, and Claude reads them as plain UTF-8.
+  it.each(ENCODINGS_CLAUDE_REFUSES)('refuses a directory whose SKILL.md is in %s, before contacting the API', async (name, encode, named) => {
+    const root = safePath.join(tempDir, name.replaceAll(' ', '-'));
+    writeSkillContent(root, 'sample');
+    writeFileSync(safePath.join(root, 'SKILL.md'), encode('---\nname: sample\ndescription: Sample.\n---\n\n# Sample\n'));
+    const upload = installFromLocal(root, undefined, {} as unknown as OrgApiClient, recordingLogger());
+    await expect(upload).rejects.toMatchObject({ refusal: 'INPUT_UNREADABLE' });
+    await expect(upload).rejects.toThrow(`it is written as ${named}`);
   });
 
   it('leaves a correctly built skill directory untouched', async () => {

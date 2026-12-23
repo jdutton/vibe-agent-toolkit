@@ -31,7 +31,7 @@ import type {
 import { parseInputRefusal, SKILL_TEXT_DECLARATION, skillTextFactsOf, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { createAllowUsageLedger, runValidationFramework } from '@vibe-agent-toolkit/schema';
 import type { RefusalCode, ValidationConfig, ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll, visibleText } from '@vibe-agent-toolkit/utils';
+import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll, plainUtf8Problem, visibleText } from '@vibe-agent-toolkit/utils';
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
@@ -858,8 +858,11 @@ async function sendSkillUpload(
  * title and the top-level directory the API keys it by.
  *
  * @param content - The bytes that will be uploaded: read from the file again, it could declare another
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE` when Claude could not read those bytes: the upload sends them as they are
  */
 async function requireDeclaredName(skillMdPath: string, content: Buffer): Promise<string> {
+	const problem = plainUtf8Problem(content.toString('utf8'));
+	if (problem !== undefined) throw new CommandRefusalError('INPUT_UNREADABLE', `${skillMdPath} cannot be uploaded: ${problem}.`);
 	const declared = await nameDeclaredIn(skillMdPath, safePath.join(skillMdPath, '..', '..'), content.length, () => content);
 	if (declared === undefined) {
 		throw new CommandRefusalError(

@@ -85,16 +85,16 @@ describe('readPackageJson — the file itself', () => {
     await expect(readPackageJson(packageDir('{ not json'), FROM)).rejects.toMatchObject({ refusal: 'INPUT_UNREADABLE' });
   });
 
-  // The caller classifies these by path, so the errno itself must reach it.
-  it('hands on the errno of a directory in its place, and of a read the OS refuses', async () => {
+  // Classified here: only this read knows the file is the package's, wherever its link leads.
+  it('refuses a directory in its place, and a read the OS refuses, on the side the package is on', async () => {
     const dir = scratch.create();
     mkdirSyncReal(safePath.join(dir, 'package.json'));
-    await expect(readPackageJson(dir, FROM)).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(readPackageJson(dir, FROM)).rejects.toMatchObject({ side: 'source', errno: 'EISDIR' });
 
     const refused = packageDir('{}');
     const restore = refuseAsyncFs('open', safePath.join(refused, 'package.json'), 'EACCES');
     try {
-      await expect(readPackageJson(refused, FROM)).rejects.toMatchObject({ code: 'EACCES' });
+      await expect(readPackageJson(refused, FROM)).rejects.toMatchObject({ side: 'source', errno: 'EACCES' });
     } finally {
       restore();
     }

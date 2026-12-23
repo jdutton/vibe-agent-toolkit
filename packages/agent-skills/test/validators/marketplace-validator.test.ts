@@ -60,6 +60,17 @@ describe('validateMarketplace', () => {
     assertSingleError(result, 'MARKETPLACE_INVALID_JSON');
   });
 
+  it('names the encoding of a marketplace.json Claude does not load', async () => {
+    const marketplacePath = createTestMarketplace(getTempDir(), validMarketplaceData);
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json'), Buffer.from('\uFEFF{"name":"m"}', 'utf16le'));
+
+    const result = await validateMarketplace(marketplacePath);
+
+    assertSingleError(result, 'MARKETPLACE_INVALID_JSON');
+    expect(result.issues[0]?.message).toContain('it is written as UTF-16');
+  });
+
   it('reports a marketplace.json the OS will not read as unreadable, not as invalid JSON', async () => {
     const marketplacePath = createTestMarketplace(getTempDir(), validMarketplaceData);
     const manifest = safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json');

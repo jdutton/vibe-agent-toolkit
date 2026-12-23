@@ -86,6 +86,7 @@ export {
   withFsFaultSync,
 } from './errors/fs-fault.js';
 export type { FsFaultContext, FsSide, SideOfPath, SourceOrigin } from './errors/fs-fault.js';
+export { onCrawlOutput } from './listing-refusal.js';
 // The one fold for "are these two names one entry on some volume".
 export { foldedSegment } from './name-fold.js';
 // Faults raised while a failure was being handled, recorded beside it (never on its cause chain).

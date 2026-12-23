@@ -8,7 +8,7 @@ import type {
 	McpRef,
 } from '@vibe-agent-toolkit/agent-skills';
 import { type ResourceRegistry, withParseDispatcher } from '@vibe-agent-toolkit/resources';
-import { forEachInOrder, memoized, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, memoized, parseShippedJson, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { readdir, readFile } from '@vibe-agent-toolkit/utils/io';
 
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
@@ -158,7 +158,7 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 
 	let parsed: Record<string, unknown> | undefined;
 	try {
-		parsed = JSON.parse(raw) as Record<string, unknown>;
+		parsed = parseShippedJson(raw) as Record<string, unknown>;
 	} catch (e) {
 		parseErrors.push({ path: manifestFilePath, message: (e as Error).message });
 	}
@@ -571,7 +571,7 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 			return;
 		}
 		try {
-			JSON.parse(raw);
+			parseShippedJson(raw);
 		} catch (e) {
 			parseErrors.push({ path, message: `${label} is not valid JSON: ${(e as Error).message}` });
 		}

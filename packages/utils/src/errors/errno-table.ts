@@ -138,6 +138,18 @@ export function filesystemErrnoClass(errno: string): FsFaultClass {
  */
 export const LINK_CHAIN_REFUSED_CODE = 'LINK_CHAIN_REFUSED';
 
+/** The calls a read makes on a file it has already opened. */
+const OPEN_FILE_READ_SYSCALLS: ReadonlySet<string> = new Set(['fstat', 'read', 'close']);
+
+/**
+ * The class of the errno `code` that `node` carries. A file that opened is there, so an absence a call
+ * on it answers (a share that lost it) is a failed device: the one decider the predicates ask too.
+ */
+function raisedClass({ node, code }: { node: object; code: string }): FsFaultClass {
+  const faultClass = filesystemErrnoClass(code);
+  return faultClass === 'absent' && OPEN_FILE_READ_SYSCALLS.has(stringField(node, 'syscall') ?? '') ? 'device' : faultClass;
+}
+
 /** What `fsFaultOf` learned from the error that carried the errno. */
 export interface FsFaultFacts {
   readonly errno: string;
@@ -199,7 +211,7 @@ export function fsFaultOf(error: unknown): FsFaultFacts | undefined {
   if (found === undefined) return undefined;
   return {
     errno: found.code,
-    faultClass: filesystemErrnoClass(found.code),
+    faultClass: raisedClass(found),
     path: reportedPath(found.node, 'path'),
     dest: reportedPath(found.node, 'dest'),
     syscall: stringField(found.node, 'syscall'),
@@ -241,16 +253,10 @@ function hasAnyErrno(error: unknown, errnos: readonly string[]): boolean {
   return findCoded(error, (code) => errnos.includes(code)) !== undefined;
 }
 
-/** The calls a read makes on a file it has already opened. */
-const OPEN_FILE_READ_SYSCALLS: ReadonlySet<string> = new Set(['fstat', 'read', 'close']);
-
-/**
- * Whether one of `errnos` was raised by a call that looked a path UP. A file that opened is there,
- * so an `ENOENT` a call on it answers (a share that lost it) is a failed read, never an absence.
- */
-function isLookupErrno(error: unknown, errnos: readonly string[]): boolean {
+/** Whether `error` carries one of `errnos`, of the `absent` class as it was raised ({@link raisedClass}). */
+function isAbsence(error: unknown, errnos: readonly string[]): boolean {
   const found = findCoded(error, (code) => errnos.includes(code));
-  return found !== undefined && !OPEN_FILE_READ_SYSCALLS.has(stringField(found.node, 'syscall') ?? '');
+  return found !== undefined && raisedClass(found) === 'absent';
 }
 
 /**
@@ -261,7 +267,7 @@ function isLookupErrno(error: unknown, errnos: readonly string[]): boolean {
  * bug is rethrown.
  */
 export function isPathAbsentError(error: unknown): boolean {
-  return isLookupErrno(error, FS_FAULT_ERRNOS_BY_CLASS.absent);
+  return isAbsence(error, FS_FAULT_ERRNOS_BY_CLASS.absent);
 }
 
 /**
@@ -271,7 +277,7 @@ export function isPathAbsentError(error: unknown): boolean {
  * folds the two together).
  */
 export function isNoSuchEntryError(error: unknown): boolean {
-  return isLookupErrno(error, ['ENOENT']);
+  return isAbsence(error, ['ENOENT']);
 }
 
 /**

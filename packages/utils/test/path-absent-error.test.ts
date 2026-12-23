@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { fsFaultOf, isNoSuchEntryError, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../src/errors/errno-table.js';
+import { FS_FAULT_ERRNOS_BY_CLASS, fsFaultOf, isNoSuchEntryError, isPathAbsentError, nativeRealpathNeedsJsWalk } from '../src/errors/errno-table.js';
 
 /** Shape of a real `node:fs` rejection: an Error carrying an errno `code`. */
 function errno(code: string): Error & { code: string } {
@@ -46,6 +46,23 @@ describe('isPathAbsentError', () => {
     }
     for (const syscall of ['open', 'stat', 'lstat', 'scandir']) {
       expect(isPathAbsentError(Object.assign(errno('ENOENT'), { syscall })), syscall).toBe(true);
+    }
+  });
+
+  // One decider: a class that said "absent" of a file the predicates call there would tell a reader it does not exist.
+  it.each(['open', 'stat', 'lstat', 'scandir', 'readlink', 'realpath', 'access', 'fstat', 'read', 'close', undefined])('agrees with the class for every listed errno of %s', (syscall) => {
+    for (const errnos of Object.values(FS_FAULT_ERRNOS_BY_CLASS)) {
+      for (const code of errnos) {
+        const error = Object.assign(errno(code), { path: '/p', ...(syscall !== undefined && { syscall }) });
+        expect(isPathAbsentError(error), code).toBe(fsFaultOf(error)?.faultClass === 'absent');
+        expect(isNoSuchEntryError(error), code).toBe(code === 'ENOENT' && fsFaultOf(error)?.faultClass === 'absent');
+      }
+    }
+  });
+
+  it('classes a file lost after it opened as a failed device, under its own errno', () => {
+    for (const syscall of ['fstat', 'read', 'close']) {
+      expect(fsFaultOf(Object.assign(errno('ENOENT'), { syscall })), syscall).toMatchObject({ errno: 'ENOENT', faultClass: 'device' });
     }
   });
 
