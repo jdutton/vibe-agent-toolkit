@@ -116,6 +116,7 @@ export const IO_COUNTER_NAMES = [
   'io.fs.rename',
   'io.fs.symlink',
   'io.fs.chmod',
+  'io.fs.watch',
   'io.process.spawns',
   'io.net.requests',
   'io.net.requests.loopback',

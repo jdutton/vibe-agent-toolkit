@@ -8,7 +8,7 @@ import * as fs from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
+import { ioBesideProject, removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { getClaudeUserPaths } from '../../src/paths/claude-paths.js';
@@ -40,5 +40,16 @@ describe('readSettingsLayers user layer', () => {
     const user = (await readSettingsLayers()).find((layer) => layer.level === 'user');
 
     expect(user?.file).toBe(getClaudeUserPaths().userSettingsPath);
+  });
+
+  it("reads Claude's own files outside the project on purpose, and a file the operator named as ordinary input", async () => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    const settingsFile = safePath.join(configDir, 'settings.json');
+
+    const own = await ioBesideProject(configDir, () => readSettingsLayers());
+    const named = await ioBesideProject(configDir, () => readSettingsLayers({ settingsFile }));
+
+    expect(own['io.place.unintended']).toBeUndefined();
+    expect(named['io.place.unintended']).toBe(1);
   });
 });

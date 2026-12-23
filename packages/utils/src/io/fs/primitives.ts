@@ -54,6 +54,7 @@ const OP = {
   rename: 'io.fs.rename',
   symlink: 'io.fs.symlink',
   chmod: 'io.fs.chmod',
+  watch: 'io.fs.watch',
 } as const satisfies Readonly<Record<string, IoOperation>>;
 
 /** The purpose an operation was called with: `null` for an ordinary call. */
@@ -300,6 +301,32 @@ const symlinkAs = async (purpose: CalledWith, target: string, path: string, type
 
 const chmodAs = async (purpose: CalledWith, path: string, mode: number): Promise<void> => {
   await performAsync('chmod', OP.chmod, path, purpose, () => nodeFs.promises.chmod(path, mode));
+};
+
+// ---- watch ----------------------------------------------------------------------------------
+
+/** What a watched directory tells its watcher. */
+interface DirectoryListener {
+  /** Something in the directory changed. What, the OS says differently on each system, so it is not passed on. */
+  readonly changed: () => void;
+  /** The OS stopped watching: the directory tells nothing more. */
+  readonly failed: (error: Error) => void;
+}
+
+/** One directory's watch. */
+export interface WatchedDirectory {
+  close(): void;
+}
+
+/** Watches one directory, never those below it. Counted once, when the watch is asked for. */
+const watchDirectoryAs = (purpose: CalledWith, path: string, listener: DirectoryListener): WatchedDirectory => {
+  const watcher = performSync('watchDirectory', OP.watch, path, purpose, () => nodeFs.watch(path, listener.changed));
+  watcher.on('error', listener.failed);
+  return {
+    close() {
+      watcher.close();
+    },
+  };
 };
 
 // ---- open files -----------------------------------------------------------------------------
@@ -632,6 +659,7 @@ export const rename = ordinary(renameAs);
 export const symlinkSync = ordinary(symlinkSyncAs);
 export const symlink = ordinary(symlinkAs);
 export const chmod = ordinary(chmodAs);
+export const watchDirectory = ordinary(watchDirectoryAs);
 export const openFile = ordinary(openFileAs);
 export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
@@ -673,6 +701,7 @@ export const outside = Object.freeze({
   symlinkSync: purposed(symlinkSyncAs),
   symlink: purposed(symlinkAs),
   chmod: purposed(chmodAs),
+  watchDirectory: purposed(watchDirectoryAs),
   openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),

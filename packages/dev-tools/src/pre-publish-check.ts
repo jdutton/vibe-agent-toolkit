@@ -433,7 +433,6 @@ try {
   for (const { name: pkg, pkgJson } of publishablePackages) {
     const files = pkgJson['files'] as string[] | undefined;
 
-    // Check if files field exists
     if (!files || files.length === 0) {
       missingFiles.push(pkg);
       continue;
@@ -508,7 +507,6 @@ try {
   for (const { name: pkg, pkgJson } of publishablePackages) {
     const missing: string[] = [];
 
-    // Check for repository field
     const repository = pkgJson['repository'];
     if (!repository) {
       missing.push('repository');
@@ -519,12 +517,10 @@ try {
       }
     }
 
-    // Check for author field
     if (!pkgJson['author']) {
       missing.push('author');
     }
 
-    // Check for license field
     if (!pkgJson['license']) {
       missing.push('license');
     }
@@ -590,7 +586,6 @@ try {
 }
 
 try {
-  // Read CHANGELOG.md
   const changelogPath = safePath.join(projectRoot, 'CHANGELOG.md');
   if (!existsSync(changelogPath)) {
     log('✗ CHANGELOG.md not found', 'red');

@@ -3,9 +3,8 @@
  * built skill linked into the plugin tree being staged, so a rebuild is picked up live.
  */
 
-import fs from 'node:fs/promises';
-
 import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
 /** One `--dev` skill link: its name under the plugin's `skills/`, and the build it points at. */
 export interface DevSkillLink {
@@ -26,6 +25,6 @@ export async function linkDevSkills(into: string, links: readonly DevSkillLink[]
   const skillsDir = safePath.join(into, 'skills');
   // Plain, not recursive: `into` is the copy just made, and nothing may stand at `skills` in it — the
   // copy leaves that name out. A recursive `mkdir` would adopt a link there and link through it.
-  await fs.mkdir(skillsDir);
-  await forEachInOrder(links, ({ name, target }) => fs.symlink(target, safePath.join(skillsDir, name), 'dir'));
+  await outside.mkdir('claudeSettings', skillsDir);
+  await forEachInOrder(links, ({ name, target }) => outside.symlink('claudeSettings', target, safePath.join(skillsDir, name), 'dir'));
 }

@@ -65,11 +65,9 @@ function getCloneSignature(clone: Clone) {
 function checkNewDuplications() {
   console.log('🔍 Checking for new code duplication...\n');
 
-  // Run current scan
   const currentReport = runJscpd<Clone>(JSCPD_ARGS);
   const currentClones = currentReport.duplicates ?? [];
 
-  // Load baseline
   if (!existsSync(BASELINE_FILE)) {
     console.log('📝 No baseline found. Creating baseline from current state...');
     writeFileSync(BASELINE_FILE, JSON.stringify({ duplicates: currentClones }, null, 2));
@@ -82,15 +80,12 @@ function checkNewDuplications() {
   const baseline = JSON.parse(readFileSync(BASELINE_FILE, 'utf-8')) as { duplicates?: Clone[] };
   const baselineClones = baseline.duplicates ?? [];
 
-  // Build baseline signature set for comparison
   const baselineSignatures = new Set(baselineClones.map(getCloneSignature));
 
-  // Find new clones (not in baseline)
   const newClones = currentClones.filter((clone: Clone) =>
     !baselineSignatures.has(getCloneSignature(clone))
   );
 
-  // Report results
   if (newClones.length === 0) {
     console.log('✅ No new code duplication detected!');
     console.log(`   Current: ${String(currentClones.length)} clones (${String(currentReport.statistics.total.percentage.toFixed(2))}%)`);

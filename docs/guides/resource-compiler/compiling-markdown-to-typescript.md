@@ -387,7 +387,7 @@ npx vat-compile-resources compile resources/ generated/
 npx vat-compile-resources generate-types resources/
 
 # Watch mode (auto-recompile on changes)
-npx vat-compile-resources compile resources/ generated/ --watch
+npx vat-compile-resources watch resources/ generated/
 
 # Verbose output
 npx vat-compile-resources compile resources/ generated/ --verbose

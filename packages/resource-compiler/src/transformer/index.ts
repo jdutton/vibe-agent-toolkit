@@ -10,10 +10,7 @@ export {
   type MarkdownImportInfo,
 } from './import-detector.js';
 
-export {
-  resolveMarkdownPath,
-  createDefaultCompilerOptions,
-} from './path-resolver.js';
+export { resolveMarkdownPath } from './path-resolver.js';
 
 export {
   resourceToAst,

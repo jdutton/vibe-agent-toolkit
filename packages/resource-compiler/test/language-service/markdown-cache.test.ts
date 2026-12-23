@@ -11,12 +11,12 @@ import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-import type { MarkdownResource } from '../../src/compiler/types.js';
 import {
   getMarkdownResource,
   clearCache,
   invalidateFile,
   getCacheStats,
+  type SourcedMarkdown,
 } from '../../src/language-service/markdown-cache.js';
 
 // Test fixture constant
@@ -25,10 +25,11 @@ const TEST_MD_CONTENT = '## Fragment\nContent';
 /** `chmod 000` denies nothing to uid 0 and binds nothing on Windows. */
 
 // Test loader factory
-function createTestLoader(fragments: string): () => MarkdownResource {
+function createTestLoader(fragments: string): () => SourcedMarkdown {
   return () => ({
     frontmatter: {},
     content: fragments,
+    source: fragments,
     fragments: [
       {
         heading: 'Fragment',
@@ -43,8 +44,8 @@ function createTestLoader(fragments: string): () => MarkdownResource {
 }
 
 // Helper to create a loader that counts calls
-function createCountingLoader(baseLoader: () => MarkdownResource): {
-  loader: () => MarkdownResource;
+function createCountingLoader(baseLoader: () => SourcedMarkdown): {
+  loader: () => SourcedMarkdown;
   getCallCount: () => number;
 } {
   let calls = 0;
@@ -178,9 +179,10 @@ describe('markdown-cache', () => {
     it('should handle non-existent files gracefully', () => {
       const nonExistentFile = safePath.join(testDir, 'does-not-exist.md');
 
-      const emptyLoader = (): MarkdownResource => ({
+      const emptyLoader = (): SourcedMarkdown => ({
         frontmatter: {},
         content: '',
+        source: '',
         fragments: [],
       });
 

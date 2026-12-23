@@ -69,7 +69,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { compareCodeUnits, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { INVENTORY_CRAWL_ENV } from '@vibe-agent-toolkit/utils/io';
+import { INVENTORY_CRAWL_ENV, readEnv } from '@vibe-agent-toolkit/utils/io';
 
 import {
   InventorySkillExtentContributor,
@@ -139,7 +139,7 @@ export const INVENTORY_CRAWL_WALKER = 'walker';
  * @returns `true` when the projection lane is selected
  */
 export function projectionCrawlSelected(): boolean {
-  return process.env[INVENTORY_CRAWL_ENV] !== INVENTORY_CRAWL_WALKER;
+  return readEnv(INVENTORY_CRAWL_ENV) !== INVENTORY_CRAWL_WALKER;
 }
 
 /**

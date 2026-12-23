@@ -1,9 +1,8 @@
-import { readdir } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 import type { MarketplaceInventory, PluginInventory } from '@vibe-agent-toolkit/agent-skills';
 import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
-import { isTreeChangeResidue, direntKindFollowing, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
+import { isTreeChangeResidue, direntKindFollowing, direntKindFollowingSync, outside } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 import { buildClaudeUserPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
@@ -90,7 +89,7 @@ async function collectMarketplaces(
 	// The install's own directory, which the operator named (or is theirs): its own `within`.
 	if (presenceOrRecord(marketplacesDir, marketplacesDir, parseErrors) !== 'present') return;
 	try {
-		const entries = await readdir(marketplacesDir, { withFileTypes: true });
+		const entries = await outside.readdir('claudeSettings', marketplacesDir, { withFileTypes: true });
 		// In order: the git-tracker cache is shared, so its first users must not race.
 		await forEachInOrder(entries, async (entry) => {
 			// `vat claude plugin install` stages and parks a marketplace it replaces beside it.
@@ -122,7 +121,7 @@ async function collectMarketplaces(
  */
 async function subdirectoriesOrRecord(dir: string, within: string, parseErrors: ParseErrors): Promise<string[]> {
 	try {
-		return (await readdir(dir, { withFileTypes: true }))
+		return (await outside.readdir('claudeSettings', dir, { withFileTypes: true }))
 			// Followed: a `--dev` install puts a marketplace or plugin here AS a link.
 			.filter(e => direntKindFollowingSync(dir, e, within) === 'directory')
 			.map(e => safePath.join(dir, e.name));

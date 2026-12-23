@@ -89,7 +89,7 @@ function addMarkdownFragmentCompletions(
 ): any {
   try {
     // Resolve markdown path and load resource
-    const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+    const result = resolveAndLoadMarkdown(markdownPath, containingFile);
     if (!result) {
       return prior;
     }
@@ -149,7 +149,7 @@ export function getCompletionEntryDetails(
         const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.sourceFile);
         if (expressionInfo) {
           // Resolve and load the markdown file
-          const result = resolveAndLoadMarkdown(info, expressionInfo.markdownPath, fileName);
+          const result = resolveAndLoadMarkdown(expressionInfo.markdownPath, fileName);
           if (!result) {
             return undefined;
           }

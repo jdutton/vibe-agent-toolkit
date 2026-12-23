@@ -61,12 +61,11 @@
  * files — which is also the only representation a federated query can join.
  */
 
-import { readFileSync } from 'node:fs';
-
 import { MarketplaceManifestSchema, type MarketplaceManifest } from '@vibe-agent-toolkit/agent-skills';
 import {
   CONDITION_WITHOUT_REFERENCE,
   extentContextId,
+  parserKindForPath,
   type ContributorStratum,
   type ExtentContribution,
   type ExtentContributor,
@@ -75,7 +74,7 @@ import {
   type RealizationConditionRow,
   type ResourceRealizationRow,
 } from '@vibe-agent-toolkit/resources';
-import { compareCodeUnits, promised, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { appendAll, compareCodeUnits, forEachInOrder, fsFaultOf, isVatError, safePath } from '@vibe-agent-toolkit/utils';
 
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
 
@@ -191,12 +190,12 @@ export class PluginExtentContributor implements ExtentContributor {
    * @returns The contributed rows
    */
   contribute(base: ProjectionBase, _parameters: JsonValue): Promise<ExtentContribution> {
-    return promised(() => contributeEachManifest(base, {
+    return contributeEachManifest(base, {
       suffix: PLUGIN_MANIFEST,
       kind: PLUGIN_KIND,
       contributorId: PLUGIN_CONTRIBUTOR_ID,
       contribute: contributePlugin,
-    }));
+    });
   }
 }
 
@@ -223,12 +222,12 @@ export class MarketplaceExtentContributor implements ExtentContributor {
    * @returns The contributed rows
    */
   contribute(base: ProjectionBase, _parameters: JsonValue): Promise<ExtentContribution> {
-    return promised(() => contributeEachManifest(base, {
+    return contributeEachManifest(base, {
       suffix: MARKETPLACE_MANIFEST,
       kind: MARKETPLACE_KIND,
       contributorId: MARKETPLACE_CONTRIBUTOR_ID,
       contribute: contributeMarketplace,
-    }));
+    });
   }
 }
 
@@ -241,7 +240,7 @@ interface ManifestExtentSpec {
   /** The emitting contributor's id, recorded on every tag. */
   readonly contributorId: string;
   /** What to emit for one discovered manifest. */
-  readonly contribute: (scope: ExtentScope, directory: string, manifestPath: string) => void;
+  readonly contribute: (scope: ExtentScope, directory: string, manifestPath: string) => Promise<void>;
 }
 
 /**
@@ -251,7 +250,7 @@ interface ManifestExtentSpec {
  * @param spec - Which manifests to find and what to emit for each
  * @returns The accumulated rows
  */
-function contributeEachManifest(base: ProjectionBase, spec: ManifestExtentSpec): ExtentContribution {
+async function contributeEachManifest(base: ProjectionBase, spec: ManifestExtentSpec): Promise<ExtentContribution> {
   const byPath = indexFirstRealizationByPath(base);
   const out: ExtentContribution = {
     contexts: [], resources: [], realizations: [], memberships: [], tags: [], conditions: [],
@@ -260,10 +259,11 @@ function contributeEachManifest(base: ProjectionBase, spec: ManifestExtentSpec):
     claudeRulePatterns: [],
   };
 
-  for (const manifestPath of discoverManifests(byPath, spec.suffix)) {
+  // In order: the rows follow the manifests'.
+  await forEachInOrder(discoverManifests(byPath, spec.suffix), async (manifestPath) => {
     const directory = containingDirectoryOf(manifestPath, spec.suffix);
-    spec.contribute(openExtent(base, byPath, out, spec, directory), directory, manifestPath);
-  }
+    await spec.contribute(openExtent(base, byPath, out, spec, directory), directory, manifestPath);
+  });
 
   return out;
 }
@@ -276,8 +276,8 @@ function contributeEachManifest(base: ProjectionBase, spec: ManifestExtentSpec):
  * @param directory - Root-relative plugin directory
  * @param manifestPath - Root-relative path of `.claude-plugin/plugin.json`
  */
-function contributePlugin(scope: ExtentScope, directory: string, manifestPath: string): void {
-  const manifest = readPluginManifest(scope, manifestPath);
+async function contributePlugin(scope: ExtentScope, directory: string, manifestPath: string): Promise<void> {
+  const manifest = await readPluginManifest(scope, manifestPath);
   admitEntity(scope, directory, PLUGIN_KIND, manifest.name);
   admitPath(scope, manifestPath);
 
@@ -295,8 +295,8 @@ function contributePlugin(scope: ExtentScope, directory: string, manifestPath: s
  * @param directory - Root-relative marketplace directory
  * @param manifestPath - Root-relative path of `.claude-plugin/marketplace.json`
  */
-function contributeMarketplace(scope: ExtentScope, directory: string, manifestPath: string): void {
-  const manifest = readMarketplaceManifest(scope, manifestPath);
+async function contributeMarketplace(scope: ExtentScope, directory: string, manifestPath: string): Promise<void> {
+  const manifest = await readMarketplaceManifest(scope, manifestPath);
   admitEntity(scope, directory, MARKETPLACE_KIND, manifest?.name ?? null);
   admitPath(scope, manifestPath);
 
@@ -559,8 +559,8 @@ function componentDirectories(
  * @param manifestPath - Root-relative manifest path
  * @returns The declared name and component paths
  */
-function readPluginManifest(scope: ExtentScope, manifestPath: string): PluginManifestFacts {
-  const parsed = readManifest(scope, manifestPath, ClaudePluginSchema, PLUGIN_MANIFEST);
+async function readPluginManifest(scope: ExtentScope, manifestPath: string): Promise<PluginManifestFacts> {
+  const parsed = await readManifest(scope, manifestPath, ClaudePluginSchema, PLUGIN_MANIFEST);
   if (parsed === undefined) return { name: null, componentPaths: [] };
   return { name: parsed.name, componentPaths: componentPathsOf(parsed) };
 }
@@ -576,7 +576,7 @@ function readPluginManifest(scope: ExtentScope, manifestPath: string): PluginMan
 function readMarketplaceManifest(
   scope: ExtentScope,
   manifestPath: string,
-): MarketplaceManifest | undefined {
+): Promise<MarketplaceManifest | undefined> {
   return readManifest(scope, manifestPath, MarketplaceManifestSchema, MARKETPLACE_MANIFEST);
 }
 
@@ -589,13 +589,13 @@ function readMarketplaceManifest(
  *
  * @returns The validated manifest, or undefined once the condition is recorded
  */
-function readManifest<T>(
+async function readManifest<T>(
   scope: ExtentScope,
   manifestPath: string,
   schema: { safeParse(value: unknown): { success: true; data: T } | { success: false; error: { message: string } } },
   manifestKind: string,
-): T | undefined {
-  const read = readJson(absoluteOf(scope.base, manifestPath));
+): Promise<T | undefined> {
+  const read = await readJson(scope.base, manifestPath);
   const refuse = (reason: string): undefined => {
     scope.out.conditions.push(unreadableManifest(scope.extentId, manifestPath, manifestKind, reason));
     return undefined;
@@ -736,20 +736,34 @@ function absoluteOf(base: ProjectionBase, relativePath: string): string {
   return relativePath === '.' ? base.root : safePath.join(base.root, relativePath);
 }
 
+/** Why the content cache gave no text, free of any path: the OS's refusal, or VAT's own (too large, no such git object). */
+function readRefusal(error: unknown): string | undefined {
+  const fault = fsFaultOf(error);
+  if (fault !== undefined) return `${fault.errno}, ${fault.faultClass}`;
+  return isVatError(error) ? error.code : undefined;
+}
+
 /**
- * Parse a JSON file, or say why it could not be: the OS refusing it and the
- * text not being JSON are both facts about the corpus, and both are carried
- * into the condition the caller records rather than collapsed to `undefined`.
+ * Parse a manifest, or say why it could not be: the OS refusing it and the text not being JSON are
+ * both facts about the corpus, and both are carried into the condition the caller records.
  *
- * @param absolutePath - Absolute path of the manifest
+ * Read through the run's content cache, as the parser kind its own path routes to, so the extent
+ * describes the very bytes the manifest's realization is keyed by. A refusal is told by its errno and
+ * class: the OS's message holds an absolute path, and a row is root-relative.
+ *
+ * @param base - The projection built so far
+ * @param manifestPath - Root-relative manifest path
  * @returns The parsed value, or the reason it has none
  */
-function readJson(absolutePath: string): { value: unknown } | { reason: string } {
+async function readJson(base: ProjectionBase, manifestPath: string): Promise<{ value: unknown } | { reason: string }> {
+  const absolutePath = absoluteOf(base, manifestPath);
   let text: string;
   try {
-    text = readFileSync(absolutePath, 'utf8');
+    text = (await base.contentCache.read(absolutePath, parserKindForPath(absolutePath))).content;
   } catch (error) {
-    return { reason: error instanceof Error ? error.message : String(error) };
+    const reason = readRefusal(error);
+    if (reason === undefined) throw error;
+    return { reason };
   }
   try {
     return { value: JSON.parse(text) };

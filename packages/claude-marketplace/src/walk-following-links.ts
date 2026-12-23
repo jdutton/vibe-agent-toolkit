@@ -19,11 +19,10 @@
  */
 
 import type { Dirent } from 'node:fs';
-import * as fs from 'node:fs/promises';
 
 import { isPerRunParseRefusal, parseRefusal } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { realpathNative, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
+import { readdir, realpathNative, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
 
 /** A path the walk could not list, and the OS message for it. Absolute. */
 export interface WalkRefusal {
@@ -102,7 +101,7 @@ export async function walkFollowingLinks(rootDir: string, options: WalkOptions =
     const real = await realpathNative(dir, rootDir);
     if (visited.has(real)) return [];
     visited.add(real);
-    return fs.readdir(dir, { withFileTypes: true, encoding: 'utf-8' });
+    return readdir(dir, { withFileTypes: true });
   }
 
   async function scanEntries(dir: string, entries: Dirent<string>[]): Promise<void> {

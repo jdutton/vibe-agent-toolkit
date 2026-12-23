@@ -1,5 +1,4 @@
 import type { Dirent } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
 
 import type {
 	ComponentRef,
@@ -9,7 +8,8 @@ import type {
 	McpRef,
 } from '@vibe-agent-toolkit/agent-skills';
 import { type ResourceRegistry, withParseDispatcher } from '@vibe-agent-toolkit/resources';
-import { forEachInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { forEachInOrder, memoized, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readdir, readFile } from '@vibe-agent-toolkit/utils/io';
 
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
 
@@ -117,16 +117,14 @@ export async function extractClaudePluginInventory(
 		rawManifest !== undefined && hasRootSkill ? SHAPE_SKILL_CLAUDE_PLUGIN : 'claude-plugin';
 
 	const declared = buildDeclared({ base: absolute, parseErrors }, rawManifest);
+	const list = listingsOf(parseErrors);
 	const discovered = await buildDiscovered(
-		absolute,
-		shape,
-		rootSkillMd,
-		parseErrors,
+		{ absolute, shape, rootSkillMd, parseErrors, list },
 		memoizeSharedRegistry(sharedRegistry),
 		gitTrackerSource,
 		sharedPopulation,
 	);
-	const unexpected = await buildUnexpected(absolute, shape, parseErrors);
+	const unexpected = await buildUnexpected(absolute, shape, list);
 
 	await collectAssetParseErrors(absolute, parseErrors);
 
@@ -152,7 +150,7 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 		return { rawManifest: undefined, manifest: {} };
 	}
 
-	const raw = await readFile(manifestFilePath, 'utf-8').catch((e: unknown) => {
+	const raw = await readFile(manifestFilePath).then((bytes) => bytes.toString('utf-8')).catch((e: unknown) => {
 		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
 		return null;
 	});
@@ -271,38 +269,40 @@ function buildDeclared(
 	};
 }
 
+/** The plugin being read, as every step of discovery needs it. */
+interface PluginRead {
+	readonly absolute: string;
+	readonly shape: ClaudePluginInventory['shape'];
+	readonly rootSkillMd: string;
+	readonly parseErrors: ParseErrors;
+	readonly list: ListDirectory;
+}
+
 async function buildDiscovered(
-	absolute: string,
-	shape: ClaudePluginInventory['shape'],
-	rootSkillMd: string,
-	parseErrors: ParseErrors,
+	plugin: PluginRead,
 	resolveSharedRegistry: () => Promise<ResourceRegistry | undefined>,
 	gitTrackerSource: GitTrackerSource,
 	sharedPopulation: SharedPopulationSource | undefined,
 ): Promise<ClaudePluginInventory['discovered']> {
+	const { absolute, parseErrors, list } = plugin;
 	const skills = await discoverSkills(
-		absolute,
-		shape,
-		rootSkillMd,
-		parseErrors,
+		plugin,
 		resolveSharedRegistry,
 		gitTrackerSource,
 		sharedPopulation,
 	);
-	const commands = await discoverComponents(safePath.join(absolute, 'commands'), parseErrors);
-	const agents = await discoverComponents(safePath.join(absolute, 'agents'), parseErrors);
+	const commands = await discoverComponents(safePath.join(absolute, 'commands'), parseErrors, list);
+	const agents = await discoverComponents(safePath.join(absolute, 'agents'), parseErrors, list);
 	return { skills, commands, agents };
 }
 
 async function discoverSkills(
-	absolute: string,
-	shape: ClaudePluginInventory['shape'],
-	rootSkillMd: string,
-	parseErrors: ParseErrors,
+	plugin: PluginRead,
 	resolveSharedRegistry: () => Promise<ResourceRegistry | undefined>,
 	gitTrackerSource: GitTrackerSource,
 	sharedPopulation: SharedPopulationSource | undefined,
 ): Promise<ClaudeSkillInventory[]> {
+	const { absolute, parseErrors } = plugin;
 	const skillInventories: ClaudeSkillInventory[] = [];
 
 	// The provider is handed to the skill extractor UNRESOLVED, so the crawl happens
@@ -317,17 +317,9 @@ async function discoverSkills(
 	// different repositories), and the caller — not this package — owns the per-root
 	// cache behind it.
 	//
-	// It is passed STRAIGHT THROUGH, with no `?? NO_GIT_TRACKER` behind it. That
-	// coalesce used to live here, and it was the join where required-ness stopped:
-	// the skill extractor demanded a source, this function's own parameter was
-	// optional, and the fallback quietly turned every omission back into the
-	// tracker-less walk. The lanes that omitted it were the ones that matter —
-	// `extract-install.ts` (`vat inventory --user`, every cached plugin) and
-	// `extract-marketplace.ts` (which had no parameter to pass on at all) — so
-	// "the skill extractor requires a source" was a statement about one file
-	// rather than about the lane. Both now carry the obligation to their own
-	// callers, and a lane that wants no tracker names `NO_GIT_TRACKER`.
-	const skillMdPaths = await collectSkillMdPaths(absolute, shape, rootSkillMd, parseErrors);
+	// It is passed STRAIGHT THROUGH, with no `?? NO_GIT_TRACKER` behind it: a fallback here would
+	// turn a caller's omission into the tracker-less walk without anyone saying so.
+	const skillMdPaths = await collectSkillMdPaths(plugin);
 
 	// Resolved ONCE, here, because this is the first layer that knows the whole
 	// skill list — and a population must register a contributor per skill before it
@@ -455,44 +447,43 @@ function describePopulationFailure(absolute: string, error: unknown): string {
 	);
 }
 
+/** The entries of a directory, or `[]` when the OS refused it. */
+type ListDirectory = (dir: string) => Promise<Dirent<string>[]>;
+
 /**
- * The entries of `dir`, or `[]` with the listing failure recorded against `dir`.
+ * One extraction's directory listings: each directory is listed once, whoever asks. Discovery and the
+ * whole-tree crawl behind `unexpected` both walk `skills/`, `commands/` and `agents/`, and read the
+ * same listing, so they cannot describe two states of one tree.
  *
- * Every listing this extractor performs goes through here, because each of the
- * four used to `catch { return }` on its own — and a `skills/` the OS refused
- * to list then read as a plugin with no skills, which `vat audit` reported as
- * exactly that. The concurrent-deletion race lands here too, deliberately: a
- * directory `stat` saw a moment ago and `readdir` cannot find is worth a
- * row, not silence.
+ * A listing that failed is recorded against its directory, once, and reads as empty: a `skills/` the
+ * OS refused must not look like a plugin with no skills. So is a directory that was there a moment
+ * ago and is gone.
  */
-async function listOrRecord(dir: string, parseErrors: ParseErrors): Promise<Dirent<string>[]> {
-	try {
-		return await readdir(dir, { withFileTypes: true, encoding: 'utf8' });
-	} catch (e) {
-		// `skills/` and `commands/` are each listed twice — once by discovery and
-		// once by the whole-tree crawl behind `unexpected` — so one refusal is one row.
-		recordOnce(parseErrors, dir, e);
-		return [];
-	}
+function listingsOf(parseErrors: ParseErrors): ListDirectory {
+	const listings = new Map<string, Promise<Dirent<string>[]>>();
+	return (dir) =>
+		memoized(listings, dir, async () => {
+			try {
+				return await readdir(dir, { withFileTypes: true });
+			} catch (e) {
+				recordOnce(parseErrors, dir, e);
+				return [];
+			}
+		});
 }
 
 /**
  * Every SKILL.md this plugin owns, in extraction order: the root skill (skill-claude-plugin
  * shape only) first, then each `skills/<name>/SKILL.md`.
  */
-async function collectSkillMdPaths(
-	absolute: string,
-	shape: ClaudePluginInventory['shape'],
-	rootSkillMd: string,
-	parseErrors: ParseErrors,
-): Promise<string[]> {
+async function collectSkillMdPaths({ absolute, shape, rootSkillMd, parseErrors, list }: PluginRead): Promise<string[]> {
 	const paths: string[] = [];
 	if (shape === SHAPE_SKILL_CLAUDE_PLUGIN) paths.push(rootSkillMd);
 
 	const skillsDir = safePath.join(absolute, 'skills');
 	if (presenceOrRecord(skillsDir, absolute, parseErrors) !== 'present') return paths;
 
-	for (const { name: entry } of await listOrRecord(skillsDir, parseErrors)) {
+	for (const { name: entry } of await list(skillsDir)) {
 		const skillMd = safePath.join(skillsDir, entry, SKILL_MD);
 		if (presenceOrRecord(skillMd, absolute, parseErrors) === 'present') paths.push(skillMd);
 	}
@@ -504,11 +495,11 @@ async function collectSkillMdPaths(
  * Walk a component directory (commands/ or agents/) and return one ComponentRef per .md file,
  * recursing into subdirectories. Every .md file in the tree is treated as a component ref.
  */
-async function discoverComponents(dir: string, parseErrors: ParseErrors): Promise<ComponentRef[]> {
+async function discoverComponents(dir: string, parseErrors: ParseErrors, list: ListDirectory): Promise<ComponentRef[]> {
 	const pluginRoot = safePath.resolve(safePath.join(dir, '..'));
 	if (presenceOrRecord(dir, pluginRoot, parseErrors) !== 'present') return [];
 	const refs: ComponentRef[] = [];
-	await walkComponentDir(dir, pluginRoot, refs, parseErrors);
+	await walkComponentDir(dir, pluginRoot, refs, list);
 	return refs;
 }
 
@@ -516,16 +507,16 @@ async function walkComponentDir(
 	currentDir: string,
 	pluginRoot: string,
 	refs: ComponentRef[],
-	parseErrors: ParseErrors,
+	list: ListDirectory,
 ): Promise<void> {
 	// In order: `refs` order is listing order, depth-first.
-	await forEachInOrder(await listOrRecord(currentDir, parseErrors), async (entry) => {
+	await forEachInOrder(await list(currentDir), async (entry) => {
 		const fullPath = safePath.join(currentDir, entry.name);
 		const relPath = './' + safePath.relative(pluginRoot, fullPath);
 		if (entry.isFile() && entry.name.endsWith('.md')) {
 			refs.push({ manifestPath: relPath, resolvedPath: fullPath, exists: true });
 		} else if (entry.isDirectory()) {
-			await walkComponentDir(fullPath, pluginRoot, refs, parseErrors);
+			await walkComponentDir(fullPath, pluginRoot, refs, list);
 		}
 	});
 }
@@ -533,9 +524,9 @@ async function walkComponentDir(
 async function buildUnexpected(
 	absolute: string,
 	shape: ClaudePluginInventory['shape'],
-	parseErrors: ParseErrors,
+	list: ListDirectory,
 ): Promise<ClaudePluginInventory['unexpected']> {
-	const matches = await crawlForFilenames(absolute, [SKILL_MD, PLUGIN_JSON], parseErrors);
+	const matches = await crawlForFilenames(absolute, [SKILL_MD, PLUGIN_JSON], list);
 	const allSkillMds = matches.get(SKILL_MD) ?? [];
 	const allPluginJsons = matches.get(PLUGIN_JSON) ?? [];
 
@@ -574,7 +565,7 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 		if (presenceOrRecord(path, absolute, parseErrors) !== 'present') return;
 		let raw: string;
 		try {
-			raw = await readFile(path, 'utf-8');
+			raw = (await readFile(path)).toString('utf-8');
 		} catch (e) {
 			parseErrors.push(recordedFailure(path, `${label} could not be read: ${(e as Error).message}`, e));
 			return;
@@ -600,24 +591,24 @@ async function collectAssetParseErrors(absolute: string, parseErrors: ParseError
 async function crawlForFilenames(
 	dir: string,
 	filenames: readonly string[],
-	parseErrors: ParseErrors,
+	list: ListDirectory,
 ): Promise<Map<string, string[]>> {
 	const results = new Map<string, string[]>(filenames.map(name => [name, []]));
-	await crawlForFilenamesInner(dir, results, parseErrors);
+	await crawlForFilenamesInner(dir, results, list);
 	return results;
 }
 
 async function crawlForFilenamesInner(
 	currentDir: string,
 	results: Map<string, string[]>,
-	parseErrors: ParseErrors,
+	list: ListDirectory,
 ): Promise<void> {
 	// In order: each filename's match list is in walk order.
-	await forEachInOrder(await listOrRecord(currentDir, parseErrors), async (entry) => {
+	await forEachInOrder(await list(currentDir), async (entry) => {
 		const fullPath = safePath.join(currentDir, entry.name);
 		if (entry.isDirectory()) {
 			if (entry.name === 'node_modules' || entry.name === '.git') return;
-			await crawlForFilenamesInner(fullPath, results, parseErrors);
+			await crawlForFilenamesInner(fullPath, results, list);
 		} else if (entry.isFile()) {
 			results.get(entry.name)?.push(fullPath);
 		}

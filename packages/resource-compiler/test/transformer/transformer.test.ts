@@ -189,27 +189,6 @@ describe('createTransformer', () => {
 });
 
 describe('transformer options', () => {
-  it('should accept custom compiler options', () => {
-    const sourceFile = ts.createSourceFile(
-      'test.ts',
-      `import * as Sample from './sample.md';`,
-      ts.ScriptTarget.ES2024,
-      true,
-      ts.ScriptKind.TS,
-    );
-
-    const transformer = createTransformer(undefined, {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2024,
-        module: ts.ModuleKind.ESNext,
-      },
-    });
-
-    const result = ts.transform(sourceFile, [transformer]);
-
-    expect(result.transformed[0]).toBeDefined();
-  });
-
   it('should support verbose mode', () => {
     const sourceFile = ts.createSourceFile(
       'test.ts',

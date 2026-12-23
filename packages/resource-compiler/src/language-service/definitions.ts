@@ -4,8 +4,6 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types -- TypeScript Language Service plugin API requires any */
 
-import { readFileSync } from 'node:fs';
-
 import {
   findNodeAtPosition,
   getMarkdownPathFromImport,
@@ -51,7 +49,7 @@ export function enhanceDefinitions(
     // Check if clicking on a markdown import
     const importPath = getMarkdownPathFromImport(ts, node);
     if (importPath) {
-      return createMarkdownFileDefinition(info, importPath, fileName);
+      return createMarkdownFileDefinition(importPath, fileName);
     }
 
     // Check if clicking on a fragment property
@@ -78,18 +76,15 @@ export function enhanceDefinitions(
 /**
  * Create definition info for a markdown file
  *
- * @param info - Plugin create info
  * @param markdownPath - Import path to markdown file
  * @param containingFile - File containing the import
  * @returns Definition info array, or undefined if not found
  */
 function createMarkdownFileDefinition(
-  info: any,
   markdownPath: string,
   containingFile: string,
 ): any[] | undefined {
-  const compilerOptions = info.project.getCompilerOptions();
-  const absolutePath = resolveMarkdownPath(markdownPath, containingFile, compilerOptions);
+  const absolutePath = resolveMarkdownPath(markdownPath, containingFile);
 
   if (!absolutePath) {
     return undefined;
@@ -124,7 +119,7 @@ function createMarkdownFragmentDefinition(
 ): any[] | undefined {
   try {
     // Resolve markdown path and load resource
-    const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+    const result = resolveAndLoadMarkdown(markdownPath, containingFile);
     if (!result) {
       return undefined;
     }
@@ -137,8 +132,8 @@ function createMarkdownFragmentDefinition(
       return undefined;
     }
 
-    // Read markdown file content to find heading position
-    const content = readFileSync(absolutePath, 'utf-8');
+    // The text the fragments were read from, so the position is in the same version of the file
+    const content = resource.source;
     const position = findHeadingPosition(content, fragment.heading);
 
     if (!position) {

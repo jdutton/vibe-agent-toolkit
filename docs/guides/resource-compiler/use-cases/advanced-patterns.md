@@ -675,7 +675,7 @@ monorepo/
 // packages/shared-resources/package.json
 {
   "scripts": {
-    "dev": "vat-compile-resources compile resources/ generated/ --watch",
+    "dev": "vat-compile-resources watch resources/ generated/",
     "build": "npm run generate:resources && tsc",
     "generate:resources": "vat-compile-resources compile resources/ generated/resources/"
   }

@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 
 import { detectorFrontmatter, type EvidenceRecord, type Observation } from '@vibe-agent-toolkit/agent-skills';
 import { classifyParseFailure, type ParseDispatcher, type ParseFailureKind, readContentForParse, SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
 import { issueLocation, mapWithConcurrency, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { readFile } from '@vibe-agent-toolkit/utils/io';
 
 import { readMarketplaceDefaultTargets, resolveEffectiveTargets } from './marketplace-defaults.js';
 import {
@@ -45,7 +45,7 @@ interface FileCounts {
  */
 async function readPluginManifest(pluginDir: string): Promise<PluginManifest> {
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
-  const raw = await readFile(manifestPath, 'utf8');
+  const raw = (await readFile(manifestPath)).toString('utf-8');
   const parsed = JSON.parse(raw) as Record<string, unknown>;
 
   if (!parsed['name'] || typeof parsed['name'] !== 'string') {
@@ -133,10 +133,10 @@ async function scanFile(
     return { counter: 'scriptFiles', evidence: await scanScriptFile(fullPath, locationRoot) };
   }
   if (isHooksFile(relativePath)) {
-    return { counter: 'hookFiles', evidence: await scanHooksFile(fullPath, locationRoot) };
+    return { counter: 'hookFiles', evidence: await scanConfigFile(fullPath, locationRoot, scanHooksConfig) };
   }
   if (isMcpConfigFile(relativePath)) {
-    return { counter: 'mcpConfigs', evidence: await scanMcpFile(fullPath, locationRoot) };
+    return { counter: 'mcpConfigs', evidence: await scanConfigFile(fullPath, locationRoot, scanMcpConfig) };
   }
   return undefined;
 }
@@ -171,35 +171,21 @@ async function scanScriptFile(
   }
 
   if (extname(fullPath).toLowerCase() === '.py') {
-    const content = await readFile(fullPath, 'utf8');
+    const content = (await readFile(fullPath)).toString('utf-8');
     appendAll(evidence, scanPythonImports(content, fullPath, locationRoot));
   }
 
   return evidence;
 }
 
-/**
- * Scan a hooks JSON file for compatibility evidence.
- */
-async function scanHooksFile(
+/** Scan a JSON config file (hooks, MCP servers) for compatibility evidence, as `scan` reads its kind. */
+async function scanConfigFile(
   fullPath: string,
   locationRoot: string,
+  scan: typeof scanHooksConfig | typeof scanMcpConfig,
 ): Promise<EvidenceRecord[]> {
-  const raw = await readFile(fullPath, 'utf8');
-  const config = JSON.parse(raw) as Record<string, unknown>;
-  return scanHooksConfig(config, fullPath, locationRoot);
-}
-
-/**
- * Scan an MCP config file for compatibility evidence.
- */
-async function scanMcpFile(
-  fullPath: string,
-  locationRoot: string,
-): Promise<EvidenceRecord[]> {
-  const raw = await readFile(fullPath, 'utf8');
-  const config = JSON.parse(raw) as Record<string, unknown>;
-  return scanMcpConfig(config, fullPath, locationRoot);
+  const raw = (await readFile(fullPath)).toString('utf-8');
+  return scan(JSON.parse(raw) as Record<string, unknown>, fullPath, locationRoot);
 }
 
 /**

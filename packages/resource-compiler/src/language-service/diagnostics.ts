@@ -4,7 +4,6 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types -- TypeScript Language Service plugin API requires any */
 
-import { markdownPathPresent } from '../transformer/path-resolver.js';
 
 import {
   getMarkdownPathFromImport,
@@ -47,7 +46,6 @@ export function enhanceDiagnostics(
       const importPath = getMarkdownPathFromImport(ts, node);
       if (importPath) {
         const diagnostic = checkMarkdownFileExists(
-          info,
           importPath,
           fileName,
           node,
@@ -89,22 +87,17 @@ export function enhanceDiagnostics(
 /**
  * Check if a markdown file exists
  *
- * @param info - Plugin create info
  * @param markdownPath - Import path to markdown file
  * @param containingFile - File containing the import
  * @param node - AST node of the import
  * @returns Diagnostic if file doesn't exist, undefined otherwise
  */
 function checkMarkdownFileExists(
-  info: any,
   markdownPath: string,
   containingFile: string,
   node: any,
 ): any {
-  const compilerOptions = info.project.getCompilerOptions();
-  const absolutePath = resolveMarkdownPath(markdownPath, containingFile, compilerOptions);
-
-  if (!absolutePath || !markdownPathPresent(absolutePath, containingFile)) {
+  if (resolveMarkdownPath(markdownPath, containingFile) === null) {
     return {
       file: node.getSourceFile(),
       start: node.moduleSpecifier ? node.moduleSpecifier.getStart() : node.getStart(),
@@ -137,7 +130,7 @@ function checkFragmentExists(
 ): any {
   try {
     // Resolve markdown path and load resource
-    const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+    const result = resolveAndLoadMarkdown(markdownPath, containingFile);
     if (!result) {
       // File doesn't exist - this will be caught by checkMarkdownFileExists
       return undefined;

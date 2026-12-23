@@ -3,14 +3,19 @@
  * Prevents re-parsing markdown files on every IDE operation
  */
 
-
 import { followedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { MarkdownResource } from '../compiler/types.js';
 
+/** A parsed markdown file with the text it was parsed from. */
+export interface SourcedMarkdown extends MarkdownResource {
+  /** The whole file, frontmatter included. */
+  source: string;
+}
+
 interface CacheEntry {
   /** Parsed markdown resource */
-  resource: MarkdownResource;
+  resource: SourcedMarkdown;
   /** File modification time (milliseconds since epoch) */
   mtime: number;
 }
@@ -30,16 +35,16 @@ const cache = new Map<string, CacheEntry>();
  * @example
  * ```typescript
  * const resource = getMarkdownResource('/path/to/file.md', '/path/to', () => {
- *   const content = readFileSync('/path/to/file.md', 'utf-8');
- *   return toMarkdownResource(content);
+ *   const source = readFileSync('/path/to/file.md').toString('utf-8');
+ *   return { ...toMarkdownResource(source), source };
  * });
  * ```
  */
 export function getMarkdownResource(
   filePath: string,
   within: string,
-  loader: () => MarkdownResource,
-): MarkdownResource {
+  loader: () => SourcedMarkdown,
+): SourcedMarkdown {
   // Get current file modification time. A file that is not there caches under
   // mtime 0 (the loader decides what an absent file means). A file the OS
   // refuses to stat must NOT share that slot (it throws): cached once under

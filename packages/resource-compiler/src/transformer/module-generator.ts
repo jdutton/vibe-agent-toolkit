@@ -3,8 +3,7 @@
  * Replaces import statements with inline resource objects
  */
 
-import { readFileSync } from 'node:fs';
-
+import { readFileSync } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 
 import { toMarkdownResource } from '../compiler/markdown-parser.js';
@@ -30,7 +29,7 @@ export function generateModuleReplacement(
   resolvedPath: string,
 ): ts.VariableStatement {
   // Read and parse the markdown file
-  const markdownContent = readFileSync(resolvedPath, 'utf-8');
+  const markdownContent = readFileSync(resolvedPath).toString('utf-8');
   const resource = toMarkdownResource(markdownContent);
 
   // Convert resource to AST

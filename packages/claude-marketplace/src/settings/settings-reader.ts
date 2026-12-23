@@ -8,8 +8,6 @@
  * 4. user (`getClaudeUserPaths().userSettingsPath` — honours `CLAUDE_CONFIG_DIR`)
  */
 
-import * as fs from 'node:fs/promises';
-
 import { classifyFsFault, everyInOrder, isPathAbsentError, VatError } from '@vibe-agent-toolkit/utils';
 
 import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '../install/plugin-registry.js';
@@ -22,6 +20,7 @@ import {
 } from '../schemas/settings.js';
 import type { SettingsLevel } from '../types.js';
 
+import { INPUT_READS, readsForLevel, type SettingsFileReads } from './settings-file-reads.js';
 import { mergeSettingsLayers } from './settings-merger.js';
 import type { EffectiveSettings, SettingsLayer } from './settings-merger.js';
 
@@ -43,10 +42,10 @@ export interface ReadSettingsOptions {
  * @throws FsFaultError for a file the OS refuses; VatError {@link CLAUDE_USER_STATE_UNREADABLE_CODE}
  *   for one that is not JSON, naming the file
  */
-async function tryReadJson(filePath: string): Promise<unknown> {
+async function tryReadJson(filePath: string, reads: SettingsFileReads): Promise<unknown> {
   let content: string;
   try {
-    content = await fs.readFile(filePath, 'utf-8');
+    content = await reads.text(filePath);
   } catch (err) {
     if (isPathAbsentError(err)) return null;
     throw classifyFsFault(err, { side: 'source', origin: 'config', action: 'read a settings file', path: filePath });
@@ -66,9 +65,10 @@ function selectSettingsSchema(level: SettingsLevel) {
 
 async function tryReadLayer(
   filePath: string,
-  level: SettingsLevel
+  level: SettingsLevel,
+  reads: SettingsFileReads = readsForLevel(level),
 ): Promise<SettingsLayer | null> {
-  const raw = await tryReadJson(filePath);
+  const raw = await tryReadJson(filePath, reads);
   if (raw === null) return null;
 
   const schema = selectSettingsSchema(level);
@@ -99,7 +99,8 @@ async function tryAddLayer(
 
 async function readManagedLayer(options: ReadSettingsOptions): Promise<SettingsLayer | null> {
   if (options.settingsFile) {
-    return tryReadLayer(options.settingsFile, 'managed');
+    // The operator's file stands in for the managed one, wherever it is.
+    return tryReadLayer(options.settingsFile, 'managed', INPUT_READS);
   }
   let found: SettingsLayer | null = null;
   // In order: the first candidate present wins, and an unreadable one refuses before any later one is read.

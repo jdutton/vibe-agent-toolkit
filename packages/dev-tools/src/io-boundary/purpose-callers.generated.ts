@@ -29,6 +29,12 @@ export const PURPOSE_CALLERS: PurposeCallers = {
   ],
   claudeSettings: [
     'packages/agent-skills/src/validators/registry-validator.ts',
+    'packages/claude-marketplace/src/install/dev-skill-links.ts',
+    'packages/claude-marketplace/src/install/plugin-list.ts',
+    'packages/claude-marketplace/src/install/plugin-registry.ts',
+    'packages/claude-marketplace/src/install/registry-edit.ts',
+    'packages/claude-marketplace/src/inventory/extract-install.ts',
+    'packages/claude-marketplace/src/settings/settings-file-reads.ts',
   ],
   gitMetadata: [
     'packages/utils/src/io/git/git-changed-files.ts',
@@ -43,6 +49,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/utils/src/io/process/primitives.ts',
   ],
   projectRootSearch: [
+    'packages/claude-marketplace/src/marketplace-defaults.ts',
     'packages/utils/src/io/fs/project-utils.ts',
   ],
   webCheck: [

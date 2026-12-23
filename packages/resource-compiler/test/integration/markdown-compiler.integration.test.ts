@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
 import { compileMarkdownResources } from '../../src/compiler/markdown-compiler.js';
 import type { CompileResult } from '../../src/compiler/types.js';
-import { createMultipleMarkdownFiles, verifyOperationResults } from '../test-file-helpers.js';
+import { createMultipleMarkdownFiles, refusedListing, verifyOperationResults } from '../test-file-helpers.js';
 
 /**
  * Helper to compile a single markdown file and verify results
@@ -48,6 +48,25 @@ describe('compileMarkdownResources', () => {
     outputDir = safePath.join(tempDir, 'output');
     mkdirSyncReal(inputDir);
     mkdirSyncReal(outputDir);
+  });
+
+  describe('the files it takes', () => {
+    it('are compiled in a stable order', async () => {
+      createMultipleMarkdownFiles(inputDir, ['b.md', 'a/z.md', 'a.md']);
+      const results = await compileMarkdownResources({ inputDir, outputDir });
+      expect(results.map((result) => result.sourcePath)).toEqual(['a.md', 'a/z.md', 'b.md'].map((name) => safePath.join(inputDir, name)));
+    });
+
+    it('are none, loudly, when a directory cannot be read', async () => {
+      createMultipleMarkdownFiles(inputDir, ['a.md', 'shut/b.md']);
+      const session = refusedListing(inputDir, safePath.join(inputDir, 'shut'));
+      try {
+        await expect(compileMarkdownResources({ inputDir, outputDir })).rejects.toThrow('EACCES');
+      } finally {
+        session.restore();
+      }
+      expect(existsSync(safePath.join(outputDir, 'a.js'))).toBe(false);
+    });
   });
 
   describe('single file compilation', () => {

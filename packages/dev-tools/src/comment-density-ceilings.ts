@@ -34,5 +34,5 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   // with no prose added, as for `dev-tools` above.
   'resources': 54.8,
   'schema': 42,
-  'utils': 52.2,
+  'utils': 51.2,
 };

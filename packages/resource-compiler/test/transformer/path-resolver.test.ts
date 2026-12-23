@@ -2,24 +2,28 @@
  * Tests for path resolver
  */
 
-
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { describe, it, expect } from 'vitest';
+import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, describe, it, expect } from 'vitest';
 
-import {
-  resolveMarkdownPath,
-  createDefaultCompilerOptions,
-} from '../../src/transformer/path-resolver.js';
+import { resolveMarkdownPath } from '../../src/transformer/path-resolver.js';
 
 const FIXTURES_DIR = safePath.join(import.meta.dirname, '../transformer-fixtures');
 const SAMPLE_FILE = safePath.join(FIXTURES_DIR, 'namespace-import.ts');
 
-describe('resolveMarkdownPath', () => {
-  const compilerOptions = createDefaultCompilerOptions();
+const suite = tempDirTracker('path-resolver-');
 
+/** A project, the file that imports in it, and `packages`' files under its node_modules. */
+function projectWith(...files: string[]): { root: string; importer: string } {
+  const root = suite.create();
+  plantFiles(root, Object.fromEntries(files.map((file) => [file, file])));
+  return { root, importer: safePath.join(root, 'src', 'deep', 'index.ts') };
+}
+
+describe('resolveMarkdownPath', () => {
   describe('relative paths', () => {
     it('should resolve relative .md paths', () => {
-      const result = resolveMarkdownPath('./sample.md', SAMPLE_FILE, compilerOptions);
+      const result = resolveMarkdownPath('./sample.md', SAMPLE_FILE);
 
       expect(result).toBeDefined();
       expect(result).toContain('sample.md');
@@ -27,21 +31,21 @@ describe('resolveMarkdownPath', () => {
 
     it('should resolve parent directory paths', () => {
       const nestedFile = safePath.join(FIXTURES_DIR, 'nested', 'file.ts');
-      const result = resolveMarkdownPath('../sample.md', nestedFile, compilerOptions);
+      const result = resolveMarkdownPath('../sample.md', nestedFile);
 
       expect(result).toBeDefined();
       expect(result).toContain('sample.md');
     });
 
     it('should return null for non-existent files', () => {
-      const result = resolveMarkdownPath('./nonexistent.md', SAMPLE_FILE, compilerOptions);
+      const result = resolveMarkdownPath('./nonexistent.md', SAMPLE_FILE);
 
       expect(result).toBeNull();
     });
 
     it('should handle multiple parent directory traversals', () => {
       const deepFile = safePath.join(FIXTURES_DIR, 'a', 'b', 'c', 'file.ts');
-      const result = resolveMarkdownPath('../../../sample.md', deepFile, compilerOptions);
+      const result = resolveMarkdownPath('../../../sample.md', deepFile);
 
       expect(result).toBeDefined();
       expect(result).toContain('sample.md');
@@ -51,7 +55,7 @@ describe('resolveMarkdownPath', () => {
   describe('absolute paths', () => {
     it('should handle absolute paths that exist', () => {
       const absolutePath = safePath.join(FIXTURES_DIR, 'sample.md');
-      const result = resolveMarkdownPath(absolutePath, SAMPLE_FILE, compilerOptions);
+      const result = resolveMarkdownPath(absolutePath, SAMPLE_FILE);
 
       expect(result).toBe(absolutePath);
     });
@@ -59,47 +63,28 @@ describe('resolveMarkdownPath', () => {
     it('should return null for non-existent absolute paths', () => {
       // Use a path in fixtures dir to avoid publicly-writable /tmp warning
       const absolutePath = safePath.join(FIXTURES_DIR, 'nonexistent-12345.md');
-      const result = resolveMarkdownPath(absolutePath, SAMPLE_FILE, compilerOptions);
+      const result = resolveMarkdownPath(absolutePath, SAMPLE_FILE);
 
       expect(result).toBeNull();
     });
   });
 
   describe('node_modules paths', () => {
-    it('should attempt to resolve node_modules paths', () => {
-      // This will likely return null in tests, but should not throw
-      const result = resolveMarkdownPath(
-        '@vibe-agent-toolkit/prompts/core.md',
-        SAMPLE_FILE,
-        compilerOptions,
-      );
+    afterEach(suite.cleanupAll);
 
-      // Could be null if package isn't installed
-      expect(result === null || typeof result === 'string').toBe(true);
+    it('finds the document, not the declaration file shipped beside it', () => {
+      const { root, importer } = projectWith('node_modules/@acme/prompts/package.json', 'node_modules/@acme/prompts/core.md', 'node_modules/@acme/prompts/core.md.d.ts');
+      expect(resolveMarkdownPath('@acme/prompts/core.md', importer)).toBe(safePath.join(root, 'node_modules/@acme/prompts/core.md'));
     });
-  });
-});
 
-describe('createDefaultCompilerOptions', () => {
-  it('should create valid compiler options', () => {
-    const options = createDefaultCompilerOptions();
+    it('takes the nearest package that has it', () => {
+      const { root, importer } = projectWith('node_modules/prompts/core.md', 'src/node_modules/prompts/core.md', 'src/deep/node_modules/prompts/other.md');
+      expect(resolveMarkdownPath('prompts/core.md', importer)).toBe(safePath.join(root, 'src/node_modules/prompts/core.md'));
+    });
 
-    expect(options).toBeDefined();
-    expect(options.moduleResolution).toBeDefined();
-    expect(options.target).toBeDefined();
-    expect(options.module).toBeDefined();
-  });
-
-  it('should enable ESM interop', () => {
-    const options = createDefaultCompilerOptions();
-
-    expect(options.esModuleInterop).toBe(true);
-    expect(options.allowSyntheticDefaultImports).toBe(true);
-  });
-
-  it('should enable JSON module resolution', () => {
-    const options = createDefaultCompilerOptions();
-
-    expect(options.resolveJsonModule).toBe(true);
+    it('answers null for a document no package has, its declaration alone included', () => {
+      const { importer } = projectWith('node_modules/prompts/core.md.d.ts');
+      expect(resolveMarkdownPath('prompts/core.md', importer)).toBeNull();
+    });
   });
 });

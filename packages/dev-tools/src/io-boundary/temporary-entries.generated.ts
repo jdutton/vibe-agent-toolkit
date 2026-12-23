@@ -7,52 +7,10 @@
 import { parseTemporary, type TemporaryEntries } from './entries.js';
 
 export const IO_BOUNDARY_TEMPORARY: TemporaryEntries = parseTemporary(`
-packages/claude-marketplace/src/compatibility-analyzer.ts
-  builtin node:fs/promises#readFile
-packages/claude-marketplace/src/install/dev-skill-links.ts
-  builtin node:fs/promises#*
-packages/claude-marketplace/src/install/plugin-list.ts
-  builtin node:fs#lstatSync
-  builtin node:fs#readdirSync
-packages/claude-marketplace/src/install/plugin-registry.ts
-  builtin node:fs#lstatSync
-  builtin node:fs#readFileSync
-  builtin node:fs#readdirSync
-packages/claude-marketplace/src/install/registry-edit.ts
-  builtin node:fs/promises#*
-packages/claude-marketplace/src/inventory/extract-install.ts
-  builtin node:fs/promises#readdir
-packages/claude-marketplace/src/inventory/extract-marketplace.ts
-  builtin node:fs/promises#readFile
-packages/claude-marketplace/src/inventory/extract-plugin.ts
-  builtin node:fs/promises#readFile
-  builtin node:fs/promises#readdir
-packages/claude-marketplace/src/inventory/inventory-population.ts
-  process env
-packages/claude-marketplace/src/marketplace-defaults.ts
-  builtin node:fs/promises#readFile
 packages/claude-marketplace/src/org/org-api-client.ts
   builtin node:https#*
   process env:ANTHROPIC_ADMIN_API_KEY
   process env:ANTHROPIC_API_KEY
-packages/claude-marketplace/src/paths/claude-paths.ts
-  builtin node:os#homedir
-  process env:CLAUDE_CONFIG_DIR
-packages/claude-marketplace/src/projection/plugin-extent.ts
-  builtin node:fs#readFileSync
-packages/claude-marketplace/src/settings/permission-matcher.ts
-  builtin node:os#homedir
-  process cwd
-packages/claude-marketplace/src/settings/settings-auditor.ts
-  builtin node:fs/promises#*
-packages/claude-marketplace/src/settings/settings-compat-checker.ts
-  builtin node:fs/promises#*
-packages/claude-marketplace/src/settings/settings-reader.ts
-  builtin node:fs/promises#*
-packages/claude-marketplace/src/validators/plugin-validator.ts
-  builtin node:fs#readFileSync
-packages/claude-marketplace/src/walk-following-links.ts
-  builtin node:fs/promises#*
 packages/cli/src/bin.ts
   process env
   process env:VAT_CONTEXT
@@ -221,24 +179,4 @@ packages/rag/src/embedding-providers/onnx-utils.ts
   global fetch
 packages/rag/src/embedding-providers/openai-embedding-provider.ts
   package openai
-packages/resource-compiler/src/cli/generate-types-command.ts
-  builtin node:fs#readFileSync
-  builtin node:fs#writeFileSync
-  package glob
-packages/resource-compiler/src/cli/index.ts
-  process env:VAT_DEBUG
-packages/resource-compiler/src/cli/watch-command.ts
-  package chokidar
-packages/resource-compiler/src/compiler/markdown-compiler.ts
-  builtin node:fs#readFileSync
-  builtin node:fs#writeFileSync
-  package glob
-packages/resource-compiler/src/language-service/definitions.ts
-  builtin node:fs#readFileSync
-packages/resource-compiler/src/language-service/utils.ts
-  builtin node:fs#readFileSync
-packages/resource-compiler/src/transformer/module-generator.ts
-  builtin node:fs#readFileSync
-packages/resource-compiler/src/transformer/path-resolver.ts
-  package typescript#sys
 `);

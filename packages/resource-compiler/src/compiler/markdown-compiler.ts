@@ -2,12 +2,11 @@
  * Markdown compiler orchestrator - coordinates the compilation pipeline
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { glob } from 'glob';
+import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import { mkdirSyncReal, readFileSync, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
 import { generateJavaScript } from './javascript-generator.js';
@@ -41,6 +40,17 @@ import type { CompileOptions, CompileResult } from './types.js';
 export async function compileMarkdownResources(
   options: CompileOptions,
 ): Promise<CompileResult[]> {
+  return compileFiles(await findMarkdownFiles(options), options);
+}
+
+/**
+ * The files a compile takes: what the pattern matches in the input directory.
+ *
+ * @param options - Compilation options
+ * @returns Paths relative to the input directory, forward-slashed and sorted
+ * @throws When a directory the pattern needs cannot be read
+ */
+export async function findMarkdownFiles(options: CompileOptions): Promise<string[]> {
   const { inputDir, outputDir, pattern = '**/*.md', verbose = false } = options;
 
   if (verbose) {
@@ -49,17 +59,24 @@ export async function compileMarkdownResources(
     console.log(`Output: ${outputDir}`);
   }
 
-  // Find all markdown files matching pattern
-  const files = await glob(pattern, {
-    cwd: inputDir,
-    absolute: false,
-    nodir: true,
-  });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);
   }
 
+  return files;
+}
+
+/**
+ * Compile the files named, whatever the pattern says.
+ *
+ * @param files - Paths relative to the input directory
+ * @param options - Compilation options
+ * @returns One result per file, in the order given
+ */
+export function compileFiles(files: readonly string[], options: CompileOptions): CompileResult[] {
+  const { inputDir, outputDir, verbose = false } = options;
   return files.map((file) => compileSingleFile(file, inputDir, outputDir, verbose));
 }
 
@@ -82,7 +99,7 @@ function compileSingleFile(
 
   try {
     // Read markdown file
-    const markdownContent = readFileSync(sourcePath, 'utf-8');
+    const markdownContent = readFileSync(sourcePath).toString('utf-8');
 
     if (verbose) {
       console.log(`  Processing ${relativeFilePath}...`);
@@ -116,8 +133,8 @@ function compileSingleFile(
     }
 
     // Write output files
-    writeFileSync(jsPath, jsCode, 'utf-8');
-    writeFileSync(dtsPath, dtsCode, 'utf-8');
+    writeFileSync(jsPath, jsCode);
+    writeFileSync(dtsPath, dtsCode);
 
     if (verbose) {
       console.log(`    ✓ ${toForwardSlash(jsRelativePath)}`);

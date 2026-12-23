@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-
 import {
 	type AnchorRootOptions,
 	describeIssues,
@@ -14,6 +12,7 @@ import {
 } from '@vibe-agent-toolkit/agent-skills';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, promised, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { readFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { ClaudePluginSchema } from '../schemas/claude-plugin.js';
 
@@ -125,7 +124,7 @@ function validatePluginNow(
 	// refused file as invalid JSON — each with a fix the reader cannot act on.
 	let content: string;
 	try {
-		content = readFileSync(pluginJsonPath, 'utf-8');
+		content = readFileSync(pluginJsonPath).toString('utf-8');
 	} catch (error) {
 		const halted = manifestReadFailure(error, location, {
 			code: 'PLUGIN_MISSING_MANIFEST',

@@ -16,10 +16,8 @@
  * with the restored tree, and the run must not read as a clean refusal.
  */
 
-import fs from 'node:fs/promises';
-
 import { forEachInOrder, FsFaultError, isPathAbsentError, mapInOrder, withFsFault } from '@vibe-agent-toolkit/utils';
-import { replaceFile, TreeRollbackIncompleteError, type TreeRollbackStranded } from '@vibe-agent-toolkit/utils/io';
+import { outside, replaceFile, TreeRollbackIncompleteError, type TreeRollbackStranded } from '@vibe-agent-toolkit/utils/io';
 
 /** One registry file: what it held when read (`undefined`: no file), and what it is to hold. */
 export interface RegistryFileChange {
@@ -41,7 +39,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 /** Put one written file back as it was; the file, stranded with the new content, when it could not be. */
 async function restore(change: RegistryFileChange): Promise<TreeRollbackStranded | undefined> {
   try {
-    await (change.prior === undefined ? fs.rm(change.path, { force: true }) : replaceFile(change.path, change.prior));
+    await (change.prior === undefined ? outside.rm('claudeSettings', change.path, { force: true }) : replaceFile(change.path, change.prior));
     return undefined;
   } catch (error_: unknown) {
     return { dest: change.path, parked: undefined, why: `it could not be put back: ${messageOf(error_)}` };
@@ -57,7 +55,7 @@ async function restored(written: readonly RegistryFileChange[], error: unknown):
 /** What `path` holds now: its bytes, or `undefined` when no file is there. A read the OS refuses is thrown raw, for the caller's boundary. */
 async function bytesNow(path: string): Promise<Buffer | undefined> {
   try {
-    return await fs.readFile(path);
+    return await outside.readFile('claudeSettings', path);
   } catch (error: unknown) {
     if (isPathAbsentError(error)) return undefined;
     throw error;

@@ -172,6 +172,9 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   symlinkSync: (fs, t) => fs.symlinkSync(t.member, fresh(t, 'new-link'), 'junction'),
   symlink: (fs, t) => fs.symlink(t.member, fresh(t, 'new-link'), 'junction'),
   chmod: (fs, t) => fs.chmod(fileIn(t), 0o644),
+  watchDirectory: (fs, t) => {
+    fs.watchDirectory(t.member, { changed: () => undefined, failed: () => undefined }).close();
+  },
   openFile: async (fs, t) => {
     const file = await fs.openFile(fresh(t, 'opened.txt'), 'w');
     await file.close();

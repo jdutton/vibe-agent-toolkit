@@ -78,7 +78,7 @@ export const IO_SET: IoSet = {
   },
   packages: {
     io: [
-      '@vibe-validate/git', 'which', 'tar', 'adm-zip', 'glob', 'chokidar', 'proxy-agent', 'openai',
+      '@vibe-validate/git', 'which', 'tar', 'adm-zip', 'glob', 'proxy-agent', 'openai',
       'onnxruntime-web', '@lancedb/lancedb', 'eslint',
     ],
     pure: [

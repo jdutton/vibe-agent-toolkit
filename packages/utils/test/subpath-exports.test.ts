@@ -178,6 +178,7 @@ const IO_EXPORTS = [
   'untrustedTextRefusal',
   'vatCacheRoot',
   'vatLinkCacheDirectory',
+  'watchDirectories',
   'win32FoldedName',
   'withPlaceKindSnapshot',
   'withTempDir',
@@ -591,6 +592,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'CountedFile',
     'CountedReader',
     'CountedReaderSync',
+    'DirectoriesWatch',
     'EntryContainment',
     'EntryKind',
     'EntrySameness',
@@ -633,6 +635,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'TreeRollbackStranded',
     'TreeWalkOptions',
     'VerifiedPrefix',
+    'WatchDirectoriesOptions',
     'WriteOptions',
   ],
   './net': [

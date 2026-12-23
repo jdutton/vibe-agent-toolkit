@@ -4,10 +4,8 @@
  * Cross-platform utilities for accessing Claude's user-level and project-level directories.
  */
 
-import { homedir } from 'node:os';
-
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { requireTestScratch } from '@vibe-agent-toolkit/utils/io';
+import { homeDirectory, readEnv, requireTestScratch } from '@vibe-agent-toolkit/utils/io';
 
 export interface ClaudeUserPaths {
   /** ~/.claude directory */
@@ -45,7 +43,7 @@ export interface ClaudeProjectPaths {
  */
 export function buildClaudeUserPaths(claudeDir: string): ClaudeUserPaths {
   const pluginsDir = safePath.join(claudeDir, 'plugins');
-  const home = homedir();
+  const home = homeDirectory();
 
   return {
     claudeDir,
@@ -76,7 +74,7 @@ export function buildClaudeUserPaths(claudeDir: string): ClaudeUserPaths {
  */
 export function getClaudeUserPaths(): ClaudeUserPaths {
   // Fail closed in a test process: a Claude directory outside the temp tree is somebody's real one.
-  return buildClaudeUserPaths(requireTestScratch(resolveClaudeDir(homedir()), 'The Claude directory'));
+  return buildClaudeUserPaths(requireTestScratch(resolveClaudeDir(homeDirectory()), 'The Claude directory'));
 }
 
 /**
@@ -102,7 +100,7 @@ export function getClaudeUserPaths(): ClaudeUserPaths {
  * opinion.
  */
 function resolveClaudeDir(home: string): string {
-  const configured = process.env['CLAUDE_CONFIG_DIR']?.trim();
+  const configured = readEnv('CLAUDE_CONFIG_DIR')?.trim();
   if (configured === undefined || configured.length === 0) {
     return safePath.join(home, '.claude');
   }

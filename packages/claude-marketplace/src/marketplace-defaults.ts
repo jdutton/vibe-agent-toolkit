@@ -5,10 +5,10 @@
  * Absence at all layers means no declaration — not "assumed compatible."
  */
 
-import { readFile } from 'node:fs/promises';
 import { dirname, basename } from 'node:path';
 
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
 import type { Target } from './types.js';
 
@@ -61,7 +61,7 @@ async function walkUpForTargets(currentDir: string, depth: number): Promise<Targ
   const manifestPath = safePath.join(currentDir, '.claude-plugin', 'marketplace.json');
   let raw: string | undefined;
   try {
-    raw = await readFile(manifestPath, 'utf8');
+    raw = (await outside.readFile('projectRootSearch', manifestPath)).toString('utf-8');
   } catch (error) {
     // Not present here — keep walking. Anything else stays loud.
     if (!isPathAbsentError(error)) throw error;

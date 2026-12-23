@@ -24,8 +24,8 @@
 import * as fs from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { refuseAsyncFs , CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
+import { createSymlink, symlinkCapability, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { refuseAsyncFs, CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { checkSettingsCompatibility } from '../src/settings/settings-compat-checker.js';
@@ -132,30 +132,61 @@ describe('checkSettingsCompatibility — a SKILL.md whose frontmatter cannot be 
   });
 });
 
-describe('checkSettingsCompatibility — a hooks.json the OS refuses', () => {
+/** A plugin whose `hooks.json` links to a file elsewhere in the plugin. */
+async function pluginWithLinkedHooks(cap: SymlinkCapability, name: string): Promise<string> {
+  const plugin = safePath.join(getFixture().root, name);
+  await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
+  const target = safePath.join(plugin, 'shared', 'real-hooks.json');
+  await fs.mkdir(safePath.join(plugin, 'shared'));
+  await fs.writeFile(target, '{}', 'utf-8');
+  createSymlink(cap, target, safePath.join(plugin, 'hooks.json'), 'file');
+  return plugin;
+}
+
+describe('checkSettingsCompatibility — whether the plugin has a hooks.json', () => {
+  const cap = symlinkCapability();
   const DISABLE_HOOKS: EffectiveSettings = {
     permissions: { allow: [], ask: [], deny: [] },
     disableAllHooks: { value: true, provenance: { level: 'managed', file: 'managed-settings.json' } },
   };
 
   /**
-   * "Is there a hooks.json?" is answered by `fs.access`, and a refusal used to
-   * answer `false` — "no hooks" — for a plugin whose hooks the org policy
-   * disables. The refusal now propagates, and `vat audit` reports the plugin as
-   * one it could not check rather than as compatible.
+   * "Is there a hooks.json?" is answered by the listing the skill walk made, so what the walk could
+   * not see is the plugin's `unchecked` path, never "no hooks".
    */
-  it('propagates the refusal rather than answering "no hooks"', async () => {
-    const plugin = safePath.join(getFixture().root, 'hooks-refused-plugin');
-    await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
+  it.skipIf(cap === null)('lists a linked hooks.json whose target the OS refuses under `unchecked`, never as "no hooks"', async () => {
+    if (cap === null) return;
+    const plugin = await pluginWithLinkedHooks(cap, 'hooks-refused-plugin');
     const hooksPath = safePath.join(plugin, 'hooks.json');
-    await fs.writeFile(hooksPath, '{}', 'utf-8');
 
-    const restore = refuseAsyncFs('access', hooksPath, 'EACCES');
+    const restore = refuseAsyncFs('stat', hooksPath, 'EACCES');
     try {
-      await expect(checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher())).rejects.toThrow(/EACCES/);
+      const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+      expect(check.conflicts).toEqual([]);
+      expect(check.unchecked).toEqual([{ path: hooksPath, reason: expect.stringContaining('EACCES') }]);
     } finally {
       restore();
     }
+  });
+
+  it.skipIf(cap === null)('follows a linked hooks.json, and takes a dangling one for no hooks', async () => {
+    if (cap === null) return;
+    const plugin = await pluginWithLinkedHooks(cap, 'hooks-linked-plugin');
+    const linked = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    expect(linked.conflicts.map((c) => c.type)).toEqual(['hook-disabled']);
+
+    await fs.rm(safePath.join(plugin, 'shared', 'real-hooks.json'));
+    const dangling = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    expect(dangling).toEqual({ conflicts: [], unchecked: [] });
+  });
+
+  it('takes only the plugin\'s own hooks.json for its hooks, not one deeper in the tree', async () => {
+    const plugin = safePath.join(getFixture().root, 'hooks-nested-plugin');
+    await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
+    await fs.writeFile(safePath.join(plugin, SKILLS, 'a', 'hooks.json'), '{}', 'utf-8');
+
+    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    expect(check.conflicts).toEqual([]);
   });
 
   it('reports the hook conflict when hooks.json is there and readable (positive case)', async () => {

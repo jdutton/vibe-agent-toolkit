@@ -2,16 +2,16 @@
  * Utility functions for TypeScript AST traversal and markdown path resolution
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types, sonarjs/cognitive-complexity, security/detect-non-literal-regexp, import/order -- TypeScript Language Service plugin API requires any and complex AST traversal */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types, sonarjs/cognitive-complexity, security/detect-non-literal-regexp -- TypeScript Language Service plugin API requires any and complex AST traversal */
 
-import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+
+import { readFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { toMarkdownResource } from '../compiler/markdown-parser.js';
 import { resolveMarkdownPath as resolveMarkdownPathFromTransformer } from '../transformer/path-resolver.js';
-import type { MarkdownResource } from '../compiler/types.js';
 
-import { getMarkdownResource } from './markdown-cache.js';
+import { getMarkdownResource, type SourcedMarkdown } from './markdown-cache.js';
 
 /**
  * Find the AST node at a specific position in the source file
@@ -194,15 +194,13 @@ function findImportPathForIdentifier(
  *
  * @param modulePath - Import path from TypeScript
  * @param containingFile - Absolute path of the file doing the import
- * @param compilerOptions - TypeScript compiler options
  * @returns Absolute path to markdown file, or null if not found
  */
 export function resolveMarkdownPath(
   modulePath: string,
   containingFile: string,
-  compilerOptions: any,
 ): string | null {
-  return resolveMarkdownPathFromTransformer(modulePath, containingFile, compilerOptions);
+  return resolveMarkdownPathFromTransformer(modulePath, containingFile);
 }
 
 /**
@@ -212,10 +210,10 @@ export function resolveMarkdownPath(
  * @param within - The tree it is read in: the importing file's directory
  * @returns Parsed markdown resource
  */
-export function loadMarkdownResource(filePath: string, within: string): MarkdownResource {
+export function loadMarkdownResource(filePath: string, within: string): SourcedMarkdown {
   return getMarkdownResource(filePath, within, () => {
-    const content = readFileSync(filePath, 'utf-8');
-    return toMarkdownResource(content);
+    const source = readFileSync(filePath).toString('utf-8');
+    return { ...toMarkdownResource(source), source };
   });
 }
 
@@ -290,18 +288,15 @@ export function getSourceFileAndNode(
  * Common pattern: Resolve markdown path and load resource
  * Returns null if path cannot be resolved or file doesn't exist
  *
- * @param info - Plugin create info
  * @param markdownPath - Import path to markdown file
  * @param containingFile - File containing the import/access
  * @returns Object with absolutePath and resource, or null
  */
 export function resolveAndLoadMarkdown(
-  info: any,
   markdownPath: string,
   containingFile: string,
-): { absolutePath: string; resource: MarkdownResource } | null {
-  const compilerOptions = info.project.getCompilerOptions();
-  const absolutePath = resolveMarkdownPath(markdownPath, containingFile, compilerOptions);
+): { absolutePath: string; resource: SourcedMarkdown } | null {
+  const absolutePath = resolveMarkdownPath(markdownPath, containingFile);
 
   if (!absolutePath) {
     return null;
@@ -316,20 +311,18 @@ export function resolveAndLoadMarkdown(
  * Returns null if resolution fails or fragment doesn't exist
  * This is the shared logic for fragment-based operations (hover, diagnostics, etc.)
  *
- * @param info - Plugin create info
  * @param markdownPath - Import path to markdown file
  * @param fragmentName - camelCase fragment property name
  * @param containingFile - File containing the fragment access
  * @returns Object with absolutePath, resource, and fragment, or null
  */
 export function resolveAndLoadFragment(
-  info: any,
   markdownPath: string,
   fragmentName: string,
   containingFile: string,
-): { absolutePath: string; resource: MarkdownResource; fragment: any } | null {
+): { absolutePath: string; resource: SourcedMarkdown; fragment: any } | null {
   // Resolve markdown path and load resource
-  const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+  const result = resolveAndLoadMarkdown(markdownPath, containingFile);
   if (!result) {
     return null;
   }
@@ -420,7 +413,7 @@ interface FragmentResolutionOptions {
   containingFile: string;
   node: any;
   operationName: string;
-  onSuccess: (result: { absolutePath: string; resource: MarkdownResource; fragment: any }) => any;
+  onSuccess: (result: { absolutePath: string; resource: SourcedMarkdown; fragment: any }) => any;
   onNotFound?: () => any;
 }
 
@@ -436,7 +429,7 @@ export function withFragmentResolution(options: FragmentResolutionOptions): any 
 
   try {
     // Resolve markdown path, load resource, and find fragment
-    const result = resolveAndLoadFragment(info, markdownPath, fragmentName, containingFile);
+    const result = resolveAndLoadFragment(markdownPath, fragmentName, containingFile);
     if (!result) {
       return onNotFound ? onNotFound() : undefined;
     }

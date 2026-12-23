@@ -136,6 +136,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'io.fs.rename': ['fs.promises.rename'],
   'io.fs.symlink': ['fs.symlinkSync', 'fs.promises.symlink'],
   'io.fs.chmod': ['fs.promises.chmod'],
+  'io.fs.watch': ['fs.watch'],
   [SPAWNS]: ['child_process.spawn', 'child_process.spawnSync'],
 };
 

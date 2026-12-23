@@ -119,7 +119,7 @@ npm install -D tsup  # Or your preferred build tool
     "build": "npm run generate:resources && npm run build:code && npm run build:copy",
     "clean": "rm -rf dist generated",
     "prepublishOnly": "npm run build",
-    "watch": "vat-compile-resources compile resources/ generated/resources/ --watch"
+    "watch": "vat-compile-resources watch resources/ generated/resources/"
   },
   "files": [
     "dist",

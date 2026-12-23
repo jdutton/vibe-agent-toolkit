@@ -90,7 +90,7 @@ function createMarkdownFragmentHover(
 ): any {
   try {
     // Resolve markdown path and load resource
-    const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+    const result = resolveAndLoadMarkdown(markdownPath, containingFile);
     if (!result) {
       return undefined;
     }

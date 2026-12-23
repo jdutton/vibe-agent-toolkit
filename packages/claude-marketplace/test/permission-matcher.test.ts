@@ -176,18 +176,18 @@ describe('matchesBashRule', () => {
 
 describe('matchesPermissionRule', () => {
   it('bare Edit matches any Edit call', () => {
-    expect(matchesAllowRule('Edit', '/some/file.ts', 'Edit')).toBe(true);
-    expect(matchesAllowRule('Edit', '/any/path', 'Edit')).toBe(true);
+    expect(matchesAllowRule('Edit', '/some/file.ts', 'Edit', PLUGIN_DIR)).toBe(true);
+    expect(matchesAllowRule('Edit', '/any/path', 'Edit', PLUGIN_DIR)).toBe(true);
   });
 
   it('wrong tool name does not match', () => {
-    expect(matchesAllowRule('Bash', NPM_RUN_LINT, 'Edit')).toBe(false);
-    expect(matchesAllowRule('Edit', '/file', 'Bash')).toBe(false);
+    expect(matchesAllowRule('Bash', NPM_RUN_LINT, 'Edit', PLUGIN_DIR)).toBe(false);
+    expect(matchesAllowRule('Edit', '/file', 'Bash', PLUGIN_DIR)).toBe(false);
   });
 
   it('tool names are case-sensitive', () => {
-    expect(matchesAllowRule('bash', NPM_RUN_LINT, BASH_NPM_RUN_STAR)).toBe(false);
-    expect(matchesAllowRule('Bash', NPM_RUN_LINT, BASH_NPM_RUN_STAR)).toBe(true);
+    expect(matchesAllowRule('bash', NPM_RUN_LINT, BASH_NPM_RUN_STAR, PLUGIN_DIR)).toBe(false);
+    expect(matchesAllowRule('Bash', NPM_RUN_LINT, BASH_NPM_RUN_STAR, PLUGIN_DIR)).toBe(true);
   });
 
   // "Claude Code checks file permissions against `Edit(path)` and `Read(path)`
@@ -211,8 +211,8 @@ describe('matchesPermissionRule', () => {
   // rules that carry a path. `Write(*)` carries one, so it is accepted and never
   // consulted, and reporting it as blocking anything would be a wrong answer.
   it('still honours a bare rule for a tool whose path rules are never consulted', () => {
-    expect(matchesAllowRule('Write', '/any/file', 'Write')).toBe(true);
-    expect(matchesAllowRule('Write', '/any/file', 'Write(*)')).toBe(false);
+    expect(matchesAllowRule('Write', '/any/file', 'Write', PLUGIN_DIR)).toBe(true);
+    expect(matchesAllowRule('Write', '/any/file', 'Write(*)', PLUGIN_DIR)).toBe(false);
   });
 });
 
@@ -583,10 +583,10 @@ describe('wildcard matching cost is linear in the input', () => {
       '('.repeat(depth) + 'echo x' + ')'.repeat(depth);
     const ratio = costRatio(
       () => {
-        matchesDenyRule(BASH, command(3000), RM_STAR);
+        matchesDenyRule(BASH, command(3000), RM_STAR, PLUGIN_DIR);
       },
       () => {
-        matchesDenyRule(BASH, command(12_000), RM_STAR);
+        matchesDenyRule(BASH, command(12_000), RM_STAR, PLUGIN_DIR);
       },
     );
     expect(ratio).toBeLessThan(MAX_COST_RATIO_FOR_4X_INPUT);
@@ -604,9 +604,9 @@ describe('wildcard matching cost is linear in the input', () => {
   // both assertions below vacuous. See the budget suite for the other side.
   it('analyses a nest in full at every depth the budget covers', () => {
     const depth = 10;
-    expect(matchesDenyRule(BASH, '('.repeat(depth) + RM_RF_TMP + ')'.repeat(depth), RM_STAR))
+    expect(matchesDenyRule(BASH, '('.repeat(depth) + RM_RF_TMP + ')'.repeat(depth), RM_STAR, PLUGIN_DIR))
       .toBe(true);
-    expect(matchesDenyRule(BASH, '('.repeat(depth) + 'echo x' + ')'.repeat(depth), RM_STAR))
+    expect(matchesDenyRule(BASH, '('.repeat(depth) + 'echo x' + ')'.repeat(depth), RM_STAR, PLUGIN_DIR))
       .toBe(false);
   });
 
@@ -620,13 +620,13 @@ describe('wildcard matching cost is linear in the input', () => {
     const command = (arms: number): string => 'x) '.repeat(arms) + 'echo z';
     // The budget FAILS CLOSED past a chain nobody writes on purpose, so the
     // timed calls both answer `true`; the answer at a real depth is pinned below.
-    expect(matchesDenyRule(BASH, command(12_000), RM_STAR)).toBe(true);
+    expect(matchesDenyRule(BASH, command(12_000), RM_STAR, PLUGIN_DIR)).toBe(true);
     const ratio = costRatio(
       () => {
-        matchesDenyRule(BASH, command(3000), RM_STAR);
+        matchesDenyRule(BASH, command(3000), RM_STAR, PLUGIN_DIR);
       },
       () => {
-        matchesDenyRule(BASH, command(12_000), RM_STAR);
+        matchesDenyRule(BASH, command(12_000), RM_STAR, PLUGIN_DIR);
       },
     );
     expect(ratio).toBeLessThan(MAX_COST_RATIO_FOR_4X_INPUT);
@@ -640,13 +640,13 @@ describe('wildcard matching cost is linear in the input', () => {
   // `if ` from 13, and the two-reading wrapper `timeout -s KILL 30 ` from 8.
   it('reads a reading chain in full at every length the budget covers, and fails closed past it', () => {
     const arms = (count: number, body: string): string => 'x) '.repeat(count) + body;
-    expect(matchesDenyRule(BASH, arms(10, RM_RF_TMP), RM_STAR)).toBe(true);
-    expect(matchesDenyRule(BASH, arms(10, 'echo z'), RM_STAR)).toBe(false);
-    expect(matchesDenyRule(BASH, arms(14, 'echo z'), RM_STAR)).toBe(true);
+    expect(matchesDenyRule(BASH, arms(10, RM_RF_TMP), RM_STAR, PLUGIN_DIR)).toBe(true);
+    expect(matchesDenyRule(BASH, arms(10, 'echo z'), RM_STAR, PLUGIN_DIR)).toBe(false);
+    expect(matchesDenyRule(BASH, arms(14, 'echo z'), RM_STAR, PLUGIN_DIR)).toBe(true);
     const wrappers = (count: number, body: string): string => 'timeout -s KILL 30 '.repeat(count) + body;
-    expect(matchesDenyRule(BASH, wrappers(5, RM_RF_TMP), RM_STAR)).toBe(true);
-    expect(matchesDenyRule(BASH, wrappers(5, 'echo hi'), RM_STAR)).toBe(false);
-    expect(matchesDenyRule(BASH, wrappers(8, 'echo hi'), RM_STAR)).toBe(true);
+    expect(matchesDenyRule(BASH, wrappers(5, RM_RF_TMP), RM_STAR, PLUGIN_DIR)).toBe(true);
+    expect(matchesDenyRule(BASH, wrappers(5, 'echo hi'), RM_STAR, PLUGIN_DIR)).toBe(false);
+    expect(matchesDenyRule(BASH, wrappers(8, 'echo hi'), RM_STAR, PLUGIN_DIR)).toBe(true);
   });
 });
 
@@ -684,7 +684,7 @@ describe('the nested-region budget fails closed', () => {
   // red rather than passing on the shallower row.
   it.each([21, 22, 23])('reports a %i-level nest whose payload the budget drops', (depth) => {
     const command = `x $( ${'('.repeat(depth)}${')'.repeat(depth)} ; ${RM_RF_ROOT} )`;
-    expect(matchesDenyRule(BASH, command, RM_STAR)).toBe(true);
+    expect(matchesDenyRule(BASH, command, RM_STAR, PLUGIN_DIR)).toBe(true);
   });
 
   // The mechanism rather than that one instance: the payload at EVERY level of
@@ -694,7 +694,7 @@ describe('the nested-region budget fails closed', () => {
     for (const depth of [1, 3, 12, 23, 40, 200]) {
       for (let level = 0; level < depth; level += 1) {
         const command = nestWithPayloadAt(depth, level, RM_RF_ROOT);
-        expect(matchesDenyRule(BASH, command, RM_STAR), `depth=${depth} level=${level}`).toBe(true);
+        expect(matchesDenyRule(BASH, command, RM_STAR, PLUGIN_DIR), `depth=${depth} level=${level}`).toBe(true);
       }
     }
   });
@@ -706,10 +706,10 @@ describe('the nested-region budget fails closed', () => {
   // never exhaust its budget and would answer `false` here.
   it('over-reports an innocent command once the budget is exhausted', () => {
     const innocent = '('.repeat(3000) + 'echo x' + ')'.repeat(3000);
-    expect(matchesDenyRule(BASH, innocent, RM_STAR)).toBe(true);
+    expect(matchesDenyRule(BASH, innocent, RM_STAR, PLUGIN_DIR)).toBe(true);
     // ⛔ The ALLOW lane is untouched: it never builds nested regions, so it has
     // no budget to exhaust and must not start permitting on exhaustion.
-    expect(matchesAllowRule(BASH, innocent, RM_STAR)).toBe(false);
+    expect(matchesAllowRule(BASH, innocent, RM_STAR, PLUGIN_DIR)).toBe(false);
   });
 });
 
@@ -1105,16 +1105,16 @@ describe('published table — the deny/ask lane', () => {
   // "Deny and ask rules apply when any subcommand matches them" — where an
   // allow rule "must match each subcommand independently".
   it('matches when ANY subcommand matches, where allow needs every', () => {
-    expect(matchesPermissionRule(BASH, CURL_COMPOUND, CURL_PREFIX, 'deny')).toBe(true);
-    expect(matchesPermissionRule(BASH, CURL_COMPOUND, CURL_PREFIX, 'ask')).toBe(true);
-    expect(matchesPermissionRule(BASH, CURL_COMPOUND, CURL_PREFIX, 'allow')).toBe(false);
+    expect(matchesPermissionRule(BASH, CURL_COMPOUND, CURL_PREFIX, 'deny', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(BASH, CURL_COMPOUND, CURL_PREFIX, 'ask', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(BASH, CURL_COMPOUND, CURL_PREFIX, 'allow', PLUGIN_DIR)).toBe(false);
   });
 
   // "A deny or ask rule matches past any leading assignment."
   it('matches past any leading assignment', () => {
-    expect(matchesPermissionRule(BASH, ASSIGNED_RM, RM_STAR, 'deny')).toBe(true);
-    expect(matchesPermissionRule(BASH, `NODE_ENV=x ${ASSIGNED_RM}`, RM_STAR, 'deny')).toBe(true);
-    expect(matchesPermissionRule(BASH, ASSIGNED_RM, RM_STAR, 'allow')).toBe(false);
+    expect(matchesPermissionRule(BASH, ASSIGNED_RM, RM_STAR, 'deny', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(BASH, `NODE_ENV=x ${ASSIGNED_RM}`, RM_STAR, 'deny', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(BASH, ASSIGNED_RM, RM_STAR, 'allow', PLUGIN_DIR)).toBe(false);
   });
 
   // "…including a command nested inside a subshell, a command substitution, or
@@ -1127,7 +1127,7 @@ describe('published table — the deny/ask lane', () => {
       'if true; then gitx clean -f; fi',
       'for f in a; do gitx clean -f; done',
     ]) {
-      expect(matchesPermissionRule(BASH, command, GITX_CLEAN_STAR, 'deny')).toBe(true);
+      expect(matchesPermissionRule(BASH, command, GITX_CLEAN_STAR, 'deny', PLUGIN_DIR)).toBe(true);
     }
   });
 
@@ -1156,11 +1156,11 @@ describe('published table — the deny/ask lane', () => {
       ['(rm -rf $(dirname $(pwd)))', 'Bash(rm -rf $(dirname $(pwd)))'],
     ];
     for (const [command, rule] of cases) {
-      expect(matchesPermissionRule(BASH, command, rule, 'deny')).toBe(true);
-      expect(matchesPermissionRule(BASH, command, rule, 'ask')).toBe(true);
+      expect(matchesPermissionRule(BASH, command, rule, 'deny', PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(BASH, command, rule, 'ask', PLUGIN_DIR)).toBe(true);
       // ⛔ And the ALLOW lane does not widen with it: the table's only nesting
       // sentence is the deny/ask one.
-      expect(matchesPermissionRule(BASH, command, rule, 'allow')).toBe(false);
+      expect(matchesPermissionRule(BASH, command, rule, 'allow', PLUGIN_DIR)).toBe(false);
     }
   });
 
@@ -1168,9 +1168,9 @@ describe('published table — the deny/ask lane', () => {
   // text verbatim must not start matching rules the command does not contain.
   it('does not invent a match from a nested region it now carries', () => {
     for (const lane of LANES) {
-      expect(matchesPermissionRule(BASH, '(echo $(pwd))', BASH_RM_PWD, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, SUBSHELL_RM_PWD, 'Bash(rm -rf $(cwd))', lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, SUBSHELL_RM_PWD, ECHO_STAR, lane)).toBe(false);
+      expect(matchesPermissionRule(BASH, '(echo $(pwd))', BASH_RM_PWD, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, SUBSHELL_RM_PWD, 'Bash(rm -rf $(cwd))', lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, SUBSHELL_RM_PWD, ECHO_STAR, lane, PLUGIN_DIR)).toBe(false);
     }
   });
 
@@ -1192,8 +1192,8 @@ describe('published table — the deny/ask lane', () => {
       // whitespace-free group — the same direction the published clause asks for.
       'foo() { rm -rf tmp; }',
     ]) {
-      expect(matchesPermissionRule(BASH, command, RM_STAR, 'deny')).toBe(true);
-      expect(matchesPermissionRule(BASH, command, RM_STAR, 'ask')).toBe(true);
+      expect(matchesPermissionRule(BASH, command, RM_STAR, 'deny', PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(BASH, command, RM_STAR, 'ask', PLUGIN_DIR)).toBe(true);
     }
   });
 
@@ -1204,10 +1204,10 @@ describe('published table — the deny/ask lane', () => {
   // would do the same.
   it('does not read a closing paren as a case arm when it is not one', () => {
     for (const lane of LANES) {
-      expect(matchesPermissionRule(BASH, 'echo $(foo) rm', RM_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, 'echo "a) rm -rf tmp"', RM_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, "echo 'a) rm -rf tmp'", RM_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, 'case x in x) echo hi;; esac', RM_STAR, lane)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'echo $(foo) rm', RM_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'echo "a) rm -rf tmp"', RM_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, "echo 'a) rm -rf tmp'", RM_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'case x in x) echo hi;; esac', RM_STAR, lane, PLUGIN_DIR)).toBe(false);
     }
   });
 
@@ -1215,22 +1215,22 @@ describe('published table — the deny/ask lane', () => {
   // in the compound suite above). Only the deny half is published, so only the
   // deny half is asserted here.
   it('takes any wrapper-strip reading when the heuristic is ambiguous', () => {
-    expect(matchesPermissionRule(BASH, WRAPPED_RM, RM_STAR, 'deny')).toBe(true);
+    expect(matchesPermissionRule(BASH, WRAPPED_RM, RM_STAR, 'deny', PLUGIN_DIR)).toBe(true);
     // The allow lane keeps its single conservative reading, so F5's false permit
     // stays closed and its documented cost stays paid.
-    expect(matchesPermissionRule(BASH, 'timeout -s KILL 30 npm test', NPM_TEST_STAR, 'allow')).toBe(
+    expect(matchesPermissionRule(BASH, 'timeout -s KILL 30 npm test', NPM_TEST_STAR, 'allow', PLUGIN_DIR)).toBe(
       false,
     );
-    expect(matchesPermissionRule(BASH, WRAPPER_FLAG_VALUE_CMD, LS_STAR, 'allow')).toBe(false);
+    expect(matchesPermissionRule(BASH, WRAPPER_FLAG_VALUE_CMD, LS_STAR, 'allow', PLUGIN_DIR)).toBe(false);
   });
 
   it('falls back to the raw whole string when the command is unparseable', () => {
     // Approving an unparseable command is a false permit, so allow refuses.
-    expect(matchesPermissionRule(BASH, 'curl https://x &&', CURL_PREFIX, 'allow')).toBe(false);
+    expect(matchesPermissionRule(BASH, 'curl https://x &&', CURL_PREFIX, 'allow', PLUGIN_DIR)).toBe(false);
     // Reporting no conflict is the unsafe direction for a checker, so deny must
     // not go silent — it tests the rule against the raw string instead.
-    expect(matchesPermissionRule(BASH, 'curl https://x &&', CURL_PREFIX, 'deny')).toBe(true);
-    expect(matchesPermissionRule(BASH, "curl https://x # don't", CURL_PREFIX, 'deny')).toBe(true);
+    expect(matchesPermissionRule(BASH, 'curl https://x &&', CURL_PREFIX, 'deny', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(BASH, "curl https://x # don't", CURL_PREFIX, 'deny', PLUGIN_DIR)).toBe(true);
   });
 
   // 🚩 …and the whole string is not ENOUGH. The fallback pushed the raw region as
@@ -1250,12 +1250,12 @@ describe('published table — the deny/ask lane', () => {
       'echo "unclosed\nrm -rf /',
       'rm -rf tmp &&',
     ]) {
-      expect(matchesPermissionRule(BASH, command, RM_STAR, 'deny')).toBe(true);
-      expect(matchesPermissionRule(BASH, command, RM_STAR, 'ask')).toBe(true);
+      expect(matchesPermissionRule(BASH, command, RM_STAR, 'deny', PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(BASH, command, RM_STAR, 'ask', PLUGIN_DIR)).toBe(true);
       // ⛔ The ALLOW lane must not widen with it. This is an UNDER-report being
       // fixed, not a false permit: Claude Code asks for approval on a command it
       // cannot parse, so allow keeps refusing every one of these.
-      expect(matchesPermissionRule(BASH, command, RM_STAR, 'allow')).toBe(false);
+      expect(matchesPermissionRule(BASH, command, RM_STAR, 'allow', PLUGIN_DIR)).toBe(false);
     }
   });
 
@@ -1264,12 +1264,12 @@ describe('published table — the deny/ask lane', () => {
   // These are the negatives, asserted in every lane.
   it('does not match a command outside the rule, in any lane', () => {
     for (const lane of LANES) {
-      expect(matchesPermissionRule(BASH, 'echo hi && ls -la', CURL_PREFIX, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, 'echo "$(ls -la)"', GITX_CLEAN_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, 'FOO=bar echo hi', RM_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, 'timeout -s KILL 30 echo hi', RM_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, 'gitx cleanup -f', GITX_CLEAN_STAR, lane)).toBe(false);
-      expect(matchesPermissionRule('Edit', '/some/file', 'Read', lane)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'echo hi && ls -la', CURL_PREFIX, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'echo "$(ls -la)"', GITX_CLEAN_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'FOO=bar echo hi', RM_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'timeout -s KILL 30 echo hi', RM_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, 'gitx cleanup -f', GITX_CLEAN_STAR, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule('Edit', '/some/file', 'Read', lane, PLUGIN_DIR)).toBe(false);
     }
   });
 
@@ -1285,8 +1285,8 @@ describe('published table — the deny/ask lane', () => {
       ['gitx cleanup -f', GITX_CLEAN_STAR],
     ];
     for (const [command, rule] of cases) {
-      expect(matchesPermissionRule(BASH, command, rule, 'ask')).toBe(
-        matchesPermissionRule(BASH, command, rule, 'deny'),
+      expect(matchesPermissionRule(BASH, command, rule, 'ask', PLUGIN_DIR)).toBe(
+        matchesPermissionRule(BASH, command, rule, 'deny', PLUGIN_DIR),
       );
     }
   });
@@ -1299,10 +1299,10 @@ describe('published table — the deny/ask lane', () => {
 
 describe('matchesAllowRule / matchesDenyRule', () => {
   it('bind the lane and otherwise behave like matchesPermissionRule', () => {
-    expect(matchesDenyRule(BASH, CURL_COMPOUND, CURL_PREFIX)).toBe(true);
-    expect(matchesAllowRule(BASH, CURL_COMPOUND, CURL_PREFIX)).toBe(false);
-    expect(matchesDenyRule(BASH, ASSIGNED_RM, RM_STAR)).toBe(true);
-    expect(matchesAllowRule(BASH, ASSIGNED_RM, RM_STAR)).toBe(false);
+    expect(matchesDenyRule(BASH, CURL_COMPOUND, CURL_PREFIX, PLUGIN_DIR)).toBe(true);
+    expect(matchesAllowRule(BASH, CURL_COMPOUND, CURL_PREFIX, PLUGIN_DIR)).toBe(false);
+    expect(matchesDenyRule(BASH, ASSIGNED_RM, RM_STAR, PLUGIN_DIR)).toBe(true);
+    expect(matchesAllowRule(BASH, ASSIGNED_RM, RM_STAR, PLUGIN_DIR)).toBe(false);
   });
 
   it('still take a cwd for the path lane', () => {
@@ -1317,23 +1317,23 @@ describe('published table — tool-name globs', () => {
   // one only after a literal `mcp__<server>__` prefix.
   it('deny and ask accept a glob in the tool-name position', () => {
     for (const lane of ['deny', 'ask'] as const) {
-      expect(matchesPermissionRule(BASH, RM_RF_ROOT, '*', lane)).toBe(true);
-      expect(matchesPermissionRule(MCP_TOOL, 'x', 'mcp__*', lane)).toBe(true);
-      expect(matchesPermissionRule(MCP_TOOL, 'x', MCP_SRV_GLOB, lane)).toBe(true);
+      expect(matchesPermissionRule(BASH, RM_RF_ROOT, '*', lane, PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(MCP_TOOL, 'x', 'mcp__*', lane, PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(MCP_TOOL, 'x', MCP_SRV_GLOB, lane, PLUGIN_DIR)).toBe(true);
     }
   });
 
   it('allow accepts a glob only after a literal mcp__<server>__ prefix', () => {
-    expect(matchesPermissionRule(MCP_TOOL, 'x', MCP_SRV_GLOB, 'allow')).toBe(true);
-    expect(matchesPermissionRule(MCP_TOOL, 'x', 'mcp__*', 'allow')).toBe(false);
-    expect(matchesPermissionRule(BASH, RM_RF_ROOT, '*', 'allow')).toBe(false);
+    expect(matchesPermissionRule(MCP_TOOL, 'x', MCP_SRV_GLOB, 'allow', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(MCP_TOOL, 'x', 'mcp__*', 'allow', PLUGIN_DIR)).toBe(false);
+    expect(matchesPermissionRule(BASH, RM_RF_ROOT, '*', 'allow', PLUGIN_DIR)).toBe(false);
   });
 
   // A glob is a glob, not a licence: it still has to match the tool name.
   it('refuses a glob that does not cover the tool name', () => {
     for (const lane of LANES) {
-      expect(matchesPermissionRule('mcp__other__tool', 'x', MCP_SRV_GLOB, lane)).toBe(false);
-      expect(matchesPermissionRule(BASH, RM_RF_ROOT, 'Edit*', lane)).toBe(false);
+      expect(matchesPermissionRule('mcp__other__tool', 'x', MCP_SRV_GLOB, lane, PLUGIN_DIR)).toBe(false);
+      expect(matchesPermissionRule(BASH, RM_RF_ROOT, 'Edit*', lane, PLUGIN_DIR)).toBe(false);
     }
   });
 
@@ -1355,10 +1355,10 @@ describe('published table — tool-name globs', () => {
   it('spans a newline in the tool-name position, in every lane', () => {
     const newline = String.fromCodePoint(0x0a);
     for (const lane of LANES) {
-      expect(matchesPermissionRule(`mcp__srv__a${newline}b`, 'x', MCP_SRV_GLOB, lane)).toBe(true);
+      expect(matchesPermissionRule(`mcp__srv__a${newline}b`, 'x', MCP_SRV_GLOB, lane, PLUGIN_DIR)).toBe(true);
       // ...and the glob is still anchored on the literal before the `*`: a
       // newline does not smuggle a different server past the prefix.
-      expect(matchesPermissionRule(`mcp__other__a${newline}b`, 'x', MCP_SRV_GLOB, lane)).toBe(
+      expect(matchesPermissionRule(`mcp__other__a${newline}b`, 'x', MCP_SRV_GLOB, lane, PLUGIN_DIR)).toBe(
         false,
       );
     }
@@ -1368,9 +1368,9 @@ describe('published table — tool-name globs', () => {
 describe('published table — WebFetch(domain:…)', () => {
   it('matches a domain rule against a domain tool input', () => {
     for (const lane of LANES) {
-      expect(matchesPermissionRule(WEBFETCH, DOMAIN_EVIL, 'WebFetch(domain:*)', lane)).toBe(true);
-      expect(matchesPermissionRule(WEBFETCH, DOMAIN_EVIL, WEBFETCH_EVIL, lane)).toBe(true);
-      expect(matchesPermissionRule(WEBFETCH, 'domain:good.com', WEBFETCH_EVIL, lane)).toBe(false);
+      expect(matchesPermissionRule(WEBFETCH, DOMAIN_EVIL, 'WebFetch(domain:*)', lane, PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(WEBFETCH, DOMAIN_EVIL, WEBFETCH_EVIL, lane, PLUGIN_DIR)).toBe(true);
+      expect(matchesPermissionRule(WEBFETCH, 'domain:good.com', WEBFETCH_EVIL, lane, PLUGIN_DIR)).toBe(false);
     }
   });
 });
@@ -1380,17 +1380,17 @@ describe('published table — leading env assignment', () => {
   //  variables … won't match past an assignment of any other variable" — and the
   // page names exactly one of them, `NODE_ENV`.
   it('the allow lane strips the one published variable and no other', () => {
-    expect(matchesPermissionRule(BASH, 'NODE_ENV=test npm test', NPM_TEST_STAR, 'allow')).toBe(true);
-    expect(matchesPermissionRule(BASH, `FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'allow')).toBe(false);
+    expect(matchesPermissionRule(BASH, 'NODE_ENV=test npm test', NPM_TEST_STAR, 'allow', PLUGIN_DIR)).toBe(true);
+    expect(matchesPermissionRule(BASH, `FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'allow', PLUGIN_DIR)).toBe(false);
     expect(
-      matchesPermissionRule(BASH, `NODE_ENV=test FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'allow'),
+      matchesPermissionRule(BASH, `NODE_ENV=test FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'allow', PLUGIN_DIR),
     ).toBe(false);
   });
 
   it('the deny lane strips past any leading assignment', () => {
-    expect(matchesPermissionRule(BASH, `FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'deny')).toBe(true);
+    expect(matchesPermissionRule(BASH, `FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'deny', PLUGIN_DIR)).toBe(true);
     expect(
-      matchesPermissionRule(BASH, `NODE_ENV=test FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'deny'),
+      matchesPermissionRule(BASH, `NODE_ENV=test FOO=bar ${NPM_TEST_X}`, NPM_TEST_STAR, 'deny', PLUGIN_DIR),
     ).toBe(true);
   });
 });

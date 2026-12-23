@@ -2,7 +2,6 @@
  * Settings auditor — entry point for vat audit settings command.
  */
 
-import * as fs from 'node:fs/promises';
 import { platform } from 'node:os';
 
 import {
@@ -24,6 +23,7 @@ import {
 } from '../schemas/settings.js';
 import type { SettingsLevel } from '../types.js';
 
+import { INPUT_READS, readsForLevel } from './settings-file-reads.js';
 import type { EffectiveSettings, SettingsLayer } from './settings-merger.js';
 import { readSettingsLayers } from './settings-reader.js';
 import type { ReadSettingsOptions } from './settings-reader.js';
@@ -129,32 +129,39 @@ function errorCode(err: unknown): string {
  * classifier's `absent` class is "not there": a name too long for this host
  * (`ENAMETOOLONG`, `wrong-type`) names a path nothing could ever be at, which is
  * reported, never skipped.
+ *
+ * Readable means it opened: a permission bit can allow what a lock or an ACL refuses. A named pipe,
+ * socket or device is there but never waited on: `EFTYPE`.
+ *
+ * @param filePath - The settings file
+ * @param level - Whose file it is: the managed and user ones lie outside any project
  */
 export async function probePathAccess(
-  filePath: string
+  filePath: string,
+  level: SettingsLevel,
 ): Promise<{
   exists: boolean | 'undetermined';
   readable: boolean | 'undetermined';
   accessError?: string;
 }> {
+  const reads = readsForLevel(level);
+  let refusal: unknown;
   try {
-    await fs.access(filePath, fs.constants.F_OK);
-  } catch (err) {
-    if (fsFaultOf(err)?.faultClass === 'absent') {
-      return { exists: false, readable: false };
-    }
-    return { exists: 'undetermined', readable: 'undetermined', accessError: errorCode(err) };
-  }
-
-  try {
-    await fs.access(filePath, fs.constants.R_OK);
+    await reads.tryOpen(filePath);
     return { exists: true, readable: true };
   } catch (err) {
-    if (fsFaultOf(err)?.faultClass === 'refused') {
-      return { exists: true, readable: false };
-    }
-    return { exists: true, readable: 'undetermined', accessError: errorCode(err) };
+    if (fsFaultOf(err)?.faultClass === 'absent') return { exists: false, readable: false };
+    refusal = err;
   }
+
+  // Refused, but where? A directory above it that cannot be searched says nothing of the file itself.
+  try {
+    await reads.look(filePath);
+  } catch (err) {
+    return { exists: 'undetermined', readable: 'undetermined', accessError: errorCode(err) };
+  }
+  if (fsFaultOf(refusal)?.faultClass === 'refused') return { exists: true, readable: false };
+  return { exists: true, readable: 'undetermined', accessError: errorCode(refusal) };
 }
 
 /**
@@ -247,7 +254,7 @@ export async function resolveSettingsPaths(projectDir?: string): Promise<Setting
 
   const resolved: SettingsPathEntry[] = await Promise.all(
     paths.map(async (candidate) => {
-      const access = await probePathAccess(candidate.path);
+      const access = await probePathAccess(candidate.path, candidate.level);
       return { ...candidate, ...access };
     })
   );
@@ -304,7 +311,7 @@ export async function validateSettingsFile(
   typeHint?: Exclude<SettingsDetectedType, 'unknown'>
 ): Promise<SettingsValidateResult> {
   // A read error propagates (see @throws); only content that does not parse is a finding.
-  const content = await fs.readFile(filePath, 'utf-8');
+  const content = await INPUT_READS.text(filePath);
   let raw: unknown;
   try {
     raw = JSON.parse(content) as unknown;
@@ -389,7 +396,7 @@ export async function getSettingsFileFields(
 async function readSettingsObject(filePath: string): Promise<Record<string, unknown> | null> {
   let content: string;
   try {
-    content = await fs.readFile(filePath, 'utf-8');
+    content = await INPUT_READS.text(filePath);
   } catch (error) {
     if (isPathAbsentError(error)) return null;
     throw error;

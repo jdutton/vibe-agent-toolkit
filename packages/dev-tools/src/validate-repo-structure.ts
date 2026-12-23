@@ -204,20 +204,16 @@ export function walkDirectory(
     const relPath = safePath.join(relativePath, entry.name);
 
     if (entry.isDirectory()) {
-      // Check if we should skip this directory
       if (options.skipDirs?.has(entry.name)) {
         continue;
       }
 
-      // Call directory handler
       if (options.onDirectory) {
         options.onDirectory({ name: entry.name, fullPath, relPath });
       }
 
-      // Recurse into subdirectory
       walkDirectory(fullPath, relPath, options);
     } else if (entry.isFile()) {
-      // Call file handler
       if (options.onFile) {
         options.onFile({ name: entry.name, fullPath, relPath });
       }
@@ -367,10 +363,8 @@ function validateNoNestedPackageJson(): void {
     skipDirs,
     onFile: ({ name, relPath }) => {
       if (name === PACKAGE_MANIFEST_FILENAME) {
-        // Normalize path separators
         const normalizedPath = toForwardSlash(relPath);
 
-        // Check if it's in a valid location
         const isRootPackageJson = normalizedPath === PACKAGE_MANIFEST_FILENAME;
         const isInPackagesDir = /^packages\/[^/]+\/package\.json$/.test(normalizedPath);
         const isInTestFixtures = /^packages\/[^/]+\/test\/fixtures\//.test(normalizedPath);
@@ -449,7 +443,6 @@ function validateSourceFileLocations(): void {
         return;
       }
 
-      // Check if in valid location
       const isInPackageSrc = /^packages\/[^/]+\/src\//.test(normalizedPath);
       const isInPackageTest = /^packages\/[^/]+\/test\//.test(normalizedPath);
       const isInPackageExamples = /^packages\/[^/]+\/examples\//.test(normalizedPath);

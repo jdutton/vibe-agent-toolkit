@@ -9,10 +9,8 @@
  * Follows Postel's Law: reads with fallbacks (liberal), writes with structured data.
  */
 
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-
 import { classifyFsFault, everywhere, type FsSide, isPathAbsentError, isSingleFsSegment, safePath, shownUrl, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { requireConfirmedAbsent, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
+import { outside, requireConfirmedAbsent, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 
@@ -156,7 +154,7 @@ const READ_REGISTRY = 'read a Claude Code registry file';
 function readRegistry(filePath: string, side: FsSide): RegistryRead {
   let prior: Buffer;
   try {
-    prior = readFileSync(filePath);
+    prior = outside.readFileSync('claudeSettings', filePath);
   } catch (error) {
     const ctx = { side, origin: 'content', action: READ_REGISTRY, path: filePath } as const;
     if (!isPathAbsentError(error)) throw classifyFsFault(error, ctx);
@@ -348,13 +346,13 @@ function readMarker(dir: string): MarkerRead {
   const marker = safePath.join(dir, VAT_MARKETPLACE_MARKER);
   const ctx = { side: 'destination', action: "examine VAT's marketplace marker", path: marker } as const;
   try {
-    if (!lstatSync(marker).isFile()) return { present: false };
+    if (!outside.lstatSync('claudeSettings', marker).isFile()) return { present: false };
   } catch (error) {
     if (!isPathAbsentError(error)) throw classifyFsFault(error, ctx);
     requireConfirmedAbsent(marker, error, { action: ctx.action, path: marker }, { follows: false, sideOf: everywhere(ctx.side) });
     return { present: false };
   }
-  return { present: true, installedFrom: installerRecordedIn(withFsFaultSync(ctx, () => readFileSync(marker, 'utf-8'))) };
+  return { present: true, installedFrom: installerRecordedIn(withFsFaultSync(ctx, () => outside.readFileSync('claudeSettings', marker).toString('utf-8'))) };
 }
 
 /**
@@ -408,7 +406,7 @@ export function registryEntryVerdict(known: KnownMarketplaceEntry | undefined, i
 
 /** Whether `dir` is a directory holding nothing: nothing of anyone's is lost by installing over it. */
 export function isEmptyDirectory(dir: string): boolean {
-  return withFsFaultSync({ side: 'destination', action: 'list the marketplace directory', path: dir }, () => lstatSync(dir).isDirectory() && readdirSync(dir).length === 0);
+  return withFsFaultSync({ side: 'destination', action: 'list the marketplace directory', path: dir }, () => outside.lstatSync('claudeSettings', dir).isDirectory() && outside.readdirSync('claudeSettings', dir).length === 0);
 }
 
 /** Where a plugin's version lives in the cache: `cache/<marketplace>/<plugin>/<version>`. */

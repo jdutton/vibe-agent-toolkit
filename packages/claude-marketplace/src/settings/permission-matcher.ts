@@ -119,10 +119,10 @@
  * patterns, and a leading `/` anchoring at the settings source rather than cwd.
  */
 
-import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { relativeEscapesRoot, safePath, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
+import { homeDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { collapseParentSegments, compilePathPattern, matchesPathPattern, witnessOf } from './path-pattern.js';
 
@@ -1433,7 +1433,7 @@ function splitPathSpelling(spelling: string, cwd: string): { root: string; rest:
 /** The prefix table alone: which directory the spelling is relative to, and the remainder. */
 function splitPathPrefix(spelling: string, cwd: string): { root: string; rest: string } {
   if (spelling.startsWith('//')) return { root: '/', rest: spelling.slice(1) };
-  if (spelling.startsWith('~/')) return { root: homedir(), rest: spelling.slice(2) };
+  if (spelling.startsWith('~/')) return { root: homeDirectory(), rest: spelling.slice(2) };
   if (spelling.startsWith('./')) return { root: cwd, rest: spelling.slice(2) };
   return { root: cwd, rest: spelling };
 }
@@ -1489,7 +1489,7 @@ export function relativePathUnderRoot(root: string, filePath: string, platform: 
 export function matchesPathRule(
   filePath: string,
   ruleContent: string,
-  cwd: string = process.cwd()
+  cwd: string
 ): boolean {
   const { root, rest: pattern } = splitPathSpelling(normaliseWhitespace(ruleContent), cwd);
 
@@ -1531,7 +1531,7 @@ export function matchesPermissionRule(
   toolInput: string,
   rule: string,
   lane: PermissionLane,
-  cwd: string = process.cwd()
+  cwd: string
 ): boolean {
   const { toolName: ruleTool, content } = parsePermissionRule(rule);
 
@@ -1744,7 +1744,7 @@ export function ruleConstrainsDeclaration(
   declaration: string,
   rule: string,
   lane: PermissionLane,
-  cwd?: string
+  cwd: string
 ): boolean {
   const { toolName: declaredTool, content: declared } = parsePermissionRule(declaration);
   const { toolName: ruleTool, content: ruleContent } = parsePermissionRule(rule);
@@ -1767,17 +1767,16 @@ export function ruleConstrainsDeclaration(
   // A bare rule names the tool and nothing else, so it covers every use of it.
   if (ruleContent === undefined) return true;
 
-  const root = cwd ?? process.cwd();
   // Does the rule cover something the declaration names…
   if (
-    witnessesOf(toolName, declared, root).some((witness) =>
+    witnessesOf(toolName, declared, cwd).some((witness) =>
       matchesPermissionRule(toolName, witness, rule, lane, cwd),
     )
   ) {
     return true;
   }
   // …or does the declaration cover something the rule names?
-  return witnessesOf(toolName, ruleContent, root).some((witness) =>
+  return witnessesOf(toolName, ruleContent, cwd).some((witness) =>
     matchesPermissionRule(toolName, witness, declaration, 'allow', cwd),
   );
 }
@@ -1791,7 +1790,7 @@ export function matchesAllowRule(
   toolName: string,
   toolInput: string,
   rule: string,
-  cwd?: string
+  cwd: string
 ): boolean {
   return matchesPermissionRule(toolName, toolInput, rule, 'allow', cwd);
 }
@@ -1807,7 +1806,7 @@ export function matchesDenyRule(
   toolName: string,
   toolInput: string,
   rule: string,
-  cwd?: string
+  cwd: string
 ): boolean {
   return matchesPermissionRule(toolName, toolInput, rule, 'deny', cwd);
 }

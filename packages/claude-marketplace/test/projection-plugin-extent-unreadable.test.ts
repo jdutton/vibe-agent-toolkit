@@ -18,12 +18,13 @@ import {
   FilesystemExtentContributor,
   populate,
   type Projection,
+  RunContentCache,
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { safePath, TextTooLargeError } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { expectAbsenceCause, refuseSyncFs, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { expectAbsenceCause, refuseAsyncFs, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MANIFEST_UNREADABLE, PluginExtentContributor } from '../src/projection/plugin-extent.js';
 
@@ -41,10 +42,21 @@ function plantPlugin(root: string, manifest: string): string {
   return manifestPath;
 }
 
-async function project(root: string): Promise<Projection> {
+/** The projection of `root`; `beforeExtents` runs once the tree is realized and before a plugin extent is made. */
+async function project(root: string, beforeExtents: () => void = () => undefined): Promise<Projection> {
+  const plugins = new PluginExtentContributor();
   const registry = new ContributorRegistry();
   registry.register(new FilesystemExtentContributor((at) => crawlSourceFor(at, []), DEFAULT_CONTENT_DEMAND));
-  registry.register(new PluginExtentContributor());
+  registry.register({
+    id: plugins.id,
+    kind: plugins.kind,
+    stratum: plugins.stratum,
+    readsBlobs: plugins.readsBlobs,
+    contribute: (base, parameters) => {
+      beforeExtents();
+      return plugins.contribute(base, parameters);
+    },
+  });
   return withPopulationRun(NO_GIT_MEMBERS, async (run) => (await populate({ root, registry, run })).projection);
 }
 
@@ -70,11 +82,21 @@ describe('the MANIFEST_UNREADABLE condition names its reason', () => {
     expect(messages[0]).toContain('holds only what convention supplies');
   });
 
+  it('reads the bytes the run holds, whatever has happened to the file since', async () => {
+    const root = suite.getTempDir();
+    const manifestPath = plantPlugin(root, JSON.stringify({ name: 'first', version: '1.0.0' }));
+
+    // The base realizes the manifest, reading its bytes; then the file changes, and then its extent is made.
+    const projection = await project(root, () => writeFileSync(manifestPath, JSON.stringify({ name: 'second', version: '1.0.0' })));
+
+    expect(projection.resourceTags.filter((row) => row.tag === 'plugin').map((row) => row.value)).toEqual(['first']);
+  });
+
   it('says the OS refused the manifest when it did — not that the manifest is malformed', async () => {
     const root = suite.getTempDir();
     const manifestPath = plantPlugin(root, JSON.stringify({ name: 'plug', version: '1.0.0' }));
 
-    const restore = refuseSyncFs('readFileSync', manifestPath, 'EACCES');
+    const restore = refuseAsyncFs('open', manifestPath, 'EACCES');
     let projection: Projection;
     try {
       projection = await project(root);
@@ -85,8 +107,24 @@ describe('the MANIFEST_UNREADABLE condition names its reason', () => {
     expect(messages).toHaveLength(1);
     // The absence-cause member this test seeds (the CLI's absence-seeds.ts names it).
     expect(expectAbsenceCause(projection, { code: MANIFEST_UNREADABLE })).toHaveLength(1);
-    expect(messages[0]).toMatch(/could not be read as a .* manifest \(EACCES/);
+    expect(messages[0]).toMatch(/could not be read as a .* manifest \(EACCES, refused\)/);
     expect(messages[0]).not.toContain('JSON');
+    // A row is stored and shared: it names the class of the refusal, never where this checkout is.
+    expect(messages[0]).not.toContain(root);
+  });
+
+  it('says a manifest too large to decode is, by code, and still makes the extent', async () => {
+    const root = suite.getTempDir();
+    plantPlugin(root, JSON.stringify({ name: 'plug', version: '1.0.0' }));
+    const read = vi.spyOn(RunContentCache.prototype, 'read').mockRejectedValue(new TextTooLargeError(1));
+
+    let projection: Projection;
+    try {
+      projection = await project(root);
+    } finally {
+      read.mockRestore();
+    }
+    expect(unreadableMessages(projection)).toEqual([expect.stringContaining(`manifest (${TextTooLargeError.code})`)]);
   });
 
   it('records no condition for a manifest it can read (the positive case)', async () => {

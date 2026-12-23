@@ -6,7 +6,7 @@
  * `integration/settings-reader.integration.test.ts`.
  */
 
-import type * as FsPromises from 'node:fs/promises';
+import type * as Fs from 'node:fs';
 
 import { FS_FAULT_CODE } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,14 +16,15 @@ import { readEffectiveSettings, readSettingsLayers } from '../src/settings/setti
 
 const files = vi.hoisted(() => new Map<string, string | NodeJS.ErrnoException>());
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const real = await importOriginal<typeof FsPromises>();
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof Fs>();
   const readFile = vi.fn((path: string) => {
     const answer = files.get(String(path));
     if (answer === undefined) return Promise.reject(Object.assign(new Error(`ENOENT: ${String(path)}`), { code: 'ENOENT' }));
-    return typeof answer === 'string' ? Promise.resolve(answer) : Promise.reject(answer);
+    return typeof answer === 'string' ? Promise.resolve(Buffer.from(answer)) : Promise.reject(answer);
   });
-  return { ...real, readFile, default: { ...real, readFile } };
+  const faked = { ...real, promises: { ...real.promises, readFile } };
+  return { ...faked, default: faked };
 });
 
 vi.mock('../src/paths/managed-settings-path.js', () => ({ getManagedSettingsCandidatePaths: () => ['/sys/a.json', '/sys/b.json'] }));
