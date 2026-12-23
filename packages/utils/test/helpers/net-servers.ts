@@ -102,10 +102,10 @@ export class LocalServers {
     return await this.raw((socket) => socket.resume());
   }
 
-  /** A proxy that answers CONNECT with `status`, and opens the tunnel when it is 200. */
-  async tunnel(status: number): Promise<Listening> {
+  /** A proxy that answers CONNECT with `status`, and opens the tunnel when it is 200. `scheme` is how the proxy itself is reached. */
+  async tunnel(status: number, scheme: 'http' | 'https' = 'http'): Promise<Listening> {
     const received: Received[] = [];
-    const server = nodeHttp.createServer();
+    const server = scheme === 'https' ? nodeHttps.createServer(this.tls) : nodeHttp.createServer();
     server.on('connect', ({ method, url, headers }, client: Socket) => {
       received.push({ method, url, headers });
       if (status !== 200) {
@@ -115,12 +115,12 @@ export class LocalServers {
       const { hostname, port } = new URL(`http://${url ?? ''}`);
       openTunnel(client, { host: hostname, port: Number(port) }, 'HTTP/1.1 200 OK\r\n\r\n');
     });
-    return await this.#listen('http', server, received);
+    return await this.#listen(scheme, server, received);
   }
 
-  /** A proxy that asks the target itself, with the headers it was sent. */
-  async forward(): Promise<Listening> {
-    return await this.http((request, response) => {
+  /** A proxy that asks the target itself, with the headers it was sent. `scheme` is how the proxy itself is reached. */
+  async forward(scheme: 'http' | 'https' = 'http'): Promise<Listening> {
+    return await this[scheme]((request, response) => {
       const asked = nodeHttp.request(request.url ?? '', { method: request.method, headers: request.headers, agent: false }, (answer) => {
         response.writeHead(answer.statusCode ?? 0, answer.headers);
         answer.pipe(response);

@@ -162,6 +162,21 @@ function plainHeaders(message: IncomingMessage): Record<string, string> {
   );
 }
 
+/**
+ * Let a request take `socket` though bytes wait on it unread. Node 22.24.0, 24.24.0 and 26.15.0 began to ask
+ * that of every open connection a request takes, and to end the request with "socket hang up" when there are
+ * some (https://github.com/nodejs/node/issues/68144). It is meant for a connection used before, which none here
+ * is. On one just opened they are the server's half of the TLS handshake, or its session tickets, so waiting for
+ * the handshake to end is not enough. The question is put to a Node internal, also for TLS over `socket`, and
+ * nothing public changes the answer short of wrapping every connection the proxy library makes in a stream.
+ *
+ * Delete it once no supported Node asks this of a new connection: the test of every route says so.
+ */
+function allowUnreadBytes(socket: Socket): void {
+  const { _handle: handle } = socket as Socket & { readonly _handle?: { hasPendingRead?: () => boolean } | null };
+  if (typeof handle?.hasPendingRead === 'function') handle.hasPendingRead = () => false;
+}
+
 /** One request and its answer, on connections of its own. */
 class Exchange {
   readonly #hop: Hop;
@@ -361,6 +376,7 @@ class Exchange {
       this.#direct = socket === undefined && proxy === 'DIRECT' ? { error } : null;
       if (socket === undefined) return;
       this.#routed = true;
+      allowUnreadBytes(socket);
       // The library leaves this one with no error listener, and closing it raises one.
       socket.on('error', this.#fail);
       // A SOCKS agent hands it over however late, and the pool would keep it.

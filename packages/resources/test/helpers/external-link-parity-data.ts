@@ -139,7 +139,7 @@ export const PARITY_DATA: Readonly<Record<string, CapturedRow>> = {
   'no answer': row(failed('socket hang up', headGet('/no-answer')),
     ...differs('V1', { code: 'EXTERNAL_URL_TIMEOUT', message: `${FINDING}no answer within 250 ms from <site>` })),
   'connection closed': row(failed('socket hang up', headGet('/hang-up')),
-    reworded('ECONNRESET <site>')),
+    reworded('ECONNRESET <site> (socket hang up)')),
   'connection reset': row(failed('read ECONNRESET', headGet('/reset')),
     reworded('read ECONNRESET <site>')),
   'connection refused': row(failed('connect ECONNREFUSED 127.0.0.1:1', [])),

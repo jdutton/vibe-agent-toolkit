@@ -295,6 +295,16 @@ describe('what a failure is called', () => {
     expect(connectionFailure(foreign(fields), DIRECT)).toMatchObject({ code, message });
   });
 
+  it.each(['socket hang up', 'Client network socket disconnected before secure TLS connection was established'])('repeats what Node says when it has no syscall: %s', (text) => {
+    const hungUp = foreign({ code: 'ECONNRESET' }, text);
+    expect(connectionFailure(hungUp, DIRECT)).toMatchObject({ code: 'NET_FAILED', message: `ECONNRESET a.test:443 (${text})` });
+    expect(connectionFailure(hungUp, PROXIED)).toMatchObject({ code: 'NET_PROXY', message: `proxy failed: ECONNRESET proxy.test:3128 (${text})` });
+  });
+
+  it.each(['socket hang up: secret', 'secret socket hang up', 'Socket Hang Up', 'socket hang up\n', ''])('repeats nothing that only looks like it: %j', (text) => {
+    expect(connectionFailure(foreign({ code: 'ECONNRESET' }, text), DIRECT).message).toBe('ECONNRESET a.test:443');
+  });
+
   it('reads the first try of an AggregateError, whose own message is empty', () => {
     const tries = ['::1', '127.0.0.1'].map((address) => foreign({ code: 'ECONNREFUSED', syscall: 'connect', address }));
     expect(connectionFailure(Object.assign(new AggregateError(tries), { code: 'ECONNREFUSED' }), DIRECT).message).toBe('connect ECONNREFUSED a.test:443');

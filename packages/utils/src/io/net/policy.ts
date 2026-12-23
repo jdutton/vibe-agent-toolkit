@@ -4,8 +4,8 @@
  *
  * Three rules hold every secret in:
  * - {@link NetError}'s text is composed here, from a system error's `code` and `syscall` and a host
- *   and port. A foreign error is read for those two fields only: its message can quote a header, a
- *   URL or a proxy's password, so it is never quoted, attached or rethrown.
+ *   and port. A foreign error's message can quote a header, a URL or a proxy's password, so it is never
+ *   quoted, attached or rethrown, unless it is one of {@link HANG_UPS} to the letter.
  * - Every caller header and a login in the URL belong to the first URL's origin. A hop to another
  *   scheme, host or port drops them, and nothing gives them back.
  * - A login in a `Location` is the server's text, not the caller's: it is never sent.
@@ -357,14 +357,18 @@ const ERRNO = /^E[A-Z\d]+$/u;
 /** The system's own timeout, and Node's when every address of a name ran out of time. */
 const TIMED_OUT = /(?:TIMEDOUT|_TIMEOUT)$/u;
 
-/** The two fields read off a foreign error, each only in the shape Node gives it. */
-function systemFieldsOf(error: unknown): { readonly code: string | null; readonly syscall: string | null } {
+/** All Node says of a connection that closed too soon. A reset by the system has a syscall instead (`read ECONNRESET`). */
+const HANG_UPS: ReadonlySet<unknown> = new Set(['socket hang up', 'Client network socket disconnected before secure TLS connection was established']);
+
+/** What is read off a foreign error: two fields, each only in the shape Node gives it, and a message that is one of {@link HANG_UPS}. */
+function systemFieldsOf(error: unknown): { readonly code: string | null; readonly syscall: string | null; readonly hangUp: string | null } {
   // Node tries each address of a name in turn and then throws an AggregateError with an empty message: the first try says why.
   const inner: unknown = error instanceof AggregateError ? error.errors[0] : undefined;
-  const { code, syscall } = Object(inner ?? error) as { readonly code?: unknown; readonly syscall?: unknown };
+  const { code, syscall, message } = Object(inner ?? error) as { readonly code?: unknown; readonly syscall?: unknown; readonly message?: unknown };
   return {
     code: typeof code === 'string' && CODE.test(code) ? code : null,
     syscall: typeof syscall === 'string' && SYSCALL.test(syscall) ? syscall : null,
+    hangUp: typeof message === 'string' && HANG_UPS.has(message) ? message : null,
   };
 }
 
@@ -375,15 +379,16 @@ function isTlsCode(code: string, { target, connected }: Reached): boolean {
 }
 
 /**
- * The failure of a connection, named from what the foreign error says in its `code` and `syscall`.
+ * The failure of a connection, named from what {@link systemFieldsOf} reads off the foreign error.
  *
  * @param error - What Node or the proxy library raised; one of ours is returned as it is
  * @param reached - How far the hop had got
  */
 export function connectionFailure(error: unknown, reached: Reached): NetError {
   if (error instanceof NetError) return error;
-  const { code, syscall } = systemFieldsOf(error);
-  const said = (name: string): string => (code === null ? `connection to ${name} failed` : [syscall, code, name].filter((part) => part !== null).join(' '));
+  const { code, syscall, hangUp } = systemFieldsOf(error);
+  const why = hangUp === null ? null : `(${hangUp})`;
+  const said = (name: string): string => (code === null ? `connection to ${name} failed` : [syscall, code, name, why].filter((part) => part !== null).join(' '));
   // A SOCKS agent gives its proxy's own failures no code: a lookup that failed is the target's.
   const lookedUp = reached.proxy?.looksUpTarget === true && syscall === 'getaddrinfo';
   if (reached.proxy !== null && !lookedUp) return new NetError('NET_PROXY', `proxy failed: ${said(reached.proxy.name)}`, NO_REQUEST_MADE);

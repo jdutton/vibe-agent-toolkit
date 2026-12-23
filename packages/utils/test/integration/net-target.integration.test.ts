@@ -357,7 +357,7 @@ describe('a PAC file', () => {
   it('whose target hangs up, or is not there, leaves the failure the target\'s', async () => {
     const hangsUp = await servers.raw((socket) => socket.once('data', () => socket.destroy()));
     stubProxyEnv({ ALL_PROXY: await pacFile('DIRECT') });
-    await expect(check(hangsUp.origin)).rejects.toMatchObject({ code: 'NET_FAILED', message: `ECONNRESET ${hangsUp.at}` });
+    await expect(check(hangsUp.origin)).rejects.toMatchObject({ code: 'NET_FAILED', message: `ECONNRESET ${hangsUp.at} (socket hang up)` });
     const at = `127.0.0.1:${await servers.refusedPort()}`;
     await expect(check(over('http', at))).rejects.toMatchObject({ code: 'NET_FAILED', message: `connect ECONNREFUSED ${at}` });
   });
