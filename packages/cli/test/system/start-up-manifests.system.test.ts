@@ -40,9 +40,11 @@ describe('manifests at start-up (system test)', () => {
 
   beforeAll(() => {
     root = createTestTempDir('vat-start-up-manifests-');
-    cli = safePath.join(root, 'cli');
+    cli = safePath.join(root, 'toolkit/cli');
     fs.cpSync(safePath.join(PACKAGES, 'cli/dist'), safePath.join(cli, 'dist'), { recursive: true });
+    // Both places an install puts them: which of the two holds a package differs by platform.
     fs.symlinkSync(safePath.join(PACKAGES, 'cli/node_modules'), safePath.join(cli, 'node_modules'), 'junction');
+    fs.symlinkSync(safePath.join(PACKAGES, '../node_modules'), safePath.join(root, 'toolkit/node_modules'), 'junction');
     fs.mkdirSync(safePath.join(cli, 'package.json'));
 
     outside = safePath.join(root, 'outside');
