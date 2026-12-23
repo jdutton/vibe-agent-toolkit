@@ -63,9 +63,10 @@ export interface ReportHost {
   /** The machine's memory in bytes (`os.totalmem()`). Recorded, never compared: the heap limit is what it decides. */
   readonly totalMem: number;
   /**
-   * `os.availableParallelism()`. Compared: vat sizes its parse pool from it (`min(4, n - 1)`
-   * threads), and each thread holds its own heap, so two hosts alike in every field above can
-   * still run a different number of parse workers.
+   * `os.availableParallelism()`. Compared: it caps vat's parse pool (`min(4, n - 1)` threads),
+   * and each thread holds its own heap, so two hosts alike in every field above can still run a
+   * different number of parse workers. Within the cap vat chooses by how long the run's own parses
+   * took, which no host field states: `memory`, `perf`, `io` and `parse` record the count per repeat.
    */
   readonly availableParallelism: number;
 }

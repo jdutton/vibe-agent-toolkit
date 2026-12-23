@@ -69,8 +69,8 @@ function row(over: Partial<IoDumpRow> = {}): IoDumpRow {
 }
 
 /** Build a dump around some rows. */
-function dump(pid: number, rows: readonly IoDumpRow[], windows?: number): IoDump {
-  return windows === undefined ? { pid, rows } : { pid, rows, windows };
+function dump(pid: number, rows: readonly IoDumpRow[], windows?: number, threads = 0): IoDump {
+  return windows === undefined ? { pid, rows, threads } : { pid, rows, threads, windows };
 }
 
 /** Merge a set of dumps with the standard roots. */
@@ -461,9 +461,20 @@ describe('readDumps — the window', () => {
     expect(merge.windows).toBeNull();
   });
 
+  it('sums the worker threads every process started, whether or not a thread left a dump', async () => {
+    const merge = await expectMerge('threads', [dump(1, [row()], undefined, 4), dump(2, [row()], undefined, 1)]);
+    expect(merge.threads).toBe(5);
+  });
+
+  it('refuses a dump that does not say how many threads it started', async () => {
+    const directory = await dumpDir('threads-missing', { 'io-1.json': JSON.stringify({ pid: 1, rows: [] }) });
+    const result = await readDumps(directory, ROOTS);
+    expect(result.ok).toBe(false);
+  });
+
   it('refuses a negative window count', async () => {
     const directory = await dumpDir('window-negative', {
-      'io-1.json': JSON.stringify({ pid: 1, rows: [], windows: -1 }),
+      'io-1.json': JSON.stringify({ pid: 1, rows: [], threads: 0, windows: -1 }),
     });
     const result = await readDumps(directory, ROOTS);
     expect(result.ok).toBe(false);
@@ -534,6 +545,7 @@ describe('IoBodySchema', () => {
     stable: true,
     extentSource: 'git',
     processes: 2,
+    threadsPerRepeat: [1, 1],
     loaderCalls: 6371,
     userCalls: 40,
     sites: [

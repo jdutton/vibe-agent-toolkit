@@ -42,7 +42,6 @@ import {
   __parkedParseWorkerCountForTest,
   __setParseWorkerEntryForTest,
   createParsePool,
-  defaultParsePoolSize,
   type ParsePool,
 } from '../src/parse-pool.js';
 import { BLOB_PARSE_FAILED, BLOB_PARSE_WORKER_DIED } from '../src/projection/blob-condition-codes.js';
@@ -99,10 +98,10 @@ const BINARY_FIXTURE = 'blob.bin';
 /**
  * A tail rich enough in BYTES to buy two workers at the shipped break-even.
  *
- * The sizing prices the remainder in serial parse milliseconds — markdown at a
- * measured ~370 ms/MB — and one worker's share is ~1,000 ms, so two of them need
- * upwards of 5.4 MB of markdown. 200 documents at 32 KB is ~6.4 MB, which clears
- * it with margin at every point the activation could fire.
+ * The sizing prices the remainder in serial parse milliseconds — the fake pool states
+ * markdown at 400 ms/MB and a thread's load at 700 ms — so a second one needs ~1,920 ms,
+ * 4.8 MB of markdown. 200 documents at 32 KB is ~6.2 MB, which clears it with margin
+ * at the first decision.
  *
  * ⭐ Both numbers are written out rather than imported. A test that derived its
  * fixture from the constants under test would keep passing if those constants
@@ -393,19 +392,11 @@ describe('parse-pool activation', () => {
       policy: { missThreshold: 1, createPool: (): ParsePool => pool },
     });
 
-    if (defaultParsePoolSize() < 2) {
-      // A box with fewer than three cores cannot afford a second thread however
-      // long the tail is, and must then stay at one. Asserted rather than
-      // skipped: a skip on a small CI runner is a hole, and this is the same
-      // claim taken from the other side.
-      expect(record.maxInFlight).toBe(1);
-      return;
-    }
     expect(record.maxInFlight).toBe(2);
   });
 
   it('does not widen for the same document COUNT in stub documents', async () => {
-    // 🔑 The unit is BYTES, and this is the lane-level proof of it. Same tail,
+    // 🔑 What is priced is parse TIME, and this is the lane-level proof of it. Same tail,
     // same count, same kinds — 60-byte documents instead of 32 KB ones. A stage
     // that had regressed to counting documents would widen the pool here and could
     // not be told apart from a correct one by the case above.
@@ -418,7 +409,7 @@ describe('parse-pool activation', () => {
     });
 
     // 200 documents at 60 bytes is 12 KB of markdown — four thousandths of a
-    // second of parsing, against ~723 ms of module load per extra thread.
+    // second of parsing, against 700 ms of module load per extra thread.
     expect(record.maxInFlight).toBe(1);
   });
 
@@ -465,7 +456,7 @@ async function dyingEntry(dies: string): Promise<string> {
       `await import(${JSON.stringify(realWorker)});`,
       // The parser has loaded for the job (said so, as the real worker does before it parses) when the
       // thread dies: the document's death. One that dies before saying so never is.
-      `parentPort.on('message', (request) => { if (request?.type === 'parse' && (${dies})) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind }); throw Object.assign(new Error('died'), { code: '${CODE}' }); } });`,
+      `parentPort.on('message', (request) => { if (request?.type === 'parse' && (${dies})) { parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 }); throw Object.assign(new Error('died'), { code: '${CODE}' }); } });`,
     ].join('\n'),
     'utf-8',
   );

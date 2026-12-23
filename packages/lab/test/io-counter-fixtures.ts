@@ -27,6 +27,7 @@ export interface DumpRow {
 /** The whole dump file. */
 export interface Dump {
   pid: number;
+  threads: number;
   rows: DumpRow[];
   windows?: number;
 }

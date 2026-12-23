@@ -74,7 +74,7 @@ import {
 import { refuseDifferentFacets, type ReportEnvelope } from '../../envelope/envelope.js';
 import { bothSides, pairByKey, type Pairing } from '../../harness/diff.js';
 import { recaptureRefusal } from '../../harness/dumps.js';
-import { stabilityCaveat } from '../../harness/facet-compare.js';
+import { stabilityCaveat, threadCaveat } from '../../harness/facet-compare.js';
 
 import {
   IO_FACET,
@@ -331,7 +331,8 @@ function unmeasurableReason(before: IoCommandStats, after: IoCommandStats): stri
  * @returns A reason naming every side at fault, or `null`
  */
 function unwarrantedReason(before: IoCommandStats, after: IoCommandStats): string | null {
-  return bothSides(before, after, stabilityCaveat);
+  // Each thread loads its own modules, so its reads are in the count.
+  return threadCaveat(before.threadsPerRepeat, after.threadsPerRepeat) ?? bothSides(before, after, stabilityCaveat);
 }
 
 /**

@@ -24,7 +24,6 @@
 import { countWork, deepFreeze, type FsSide, withFsFault } from '@vibe-agent-toolkit/utils';
 
 import {
-  DOCUMENT_PARSER_KINDS,
   type KeyedContent,
   NO_PARSER_KIND,
   type ParsableContent,
@@ -37,6 +36,7 @@ import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
 import { defaultParseCache, type ParseCache } from './parse-cache.js';
 import { inputBytesBreach, outputBreach, ParseLimitError, type ParseLimits, resolveParseLimits } from './parse-limits.js';
+import type { ParsableRemainder } from './parse-pool-width.js';
 import {
   createParsePool,
   defaultParsePoolSize,
@@ -169,8 +169,8 @@ export interface ParsePoolPolicy {
   /**
    * Worker ceiling, honoured verbatim.
    *
-   * Defaults to `VAT_PARSE_POOL_SIZE`, and failing that to one worker per
-   * {@link PARSE_MS_PER_WORKER} of estimated serial parse time still to come,
+   * Defaults to `VAT_PARSE_POOL_SIZE`, and failing that to the width the parses
+   * still to come would pay for at the cost this run's own parses have shown,
    * capped by the pool's own `defaultParsePoolSize()` — see
    * {@link ParseDispatcher.considerActivation}.
    *
@@ -181,12 +181,12 @@ export interface ParsePoolPolicy {
    *
    * "Verbatim" means a positive whole number: anything else is refused on this
    * route exactly as it is on the environment's, because `NaN < 1` is false and
-   * a pool of `NaN` workers would otherwise be built rather than declined. See
+   * a pool of `NaN` workers would otherwise be built. See
    * {@link resolveKnob}.
    */
   size?: number;
   /**
-   * Parse-cache MISSES within this run before a pool is created.
+   * Parse-cache MISSES within this run before its width is first decided.
    *
    * At least 1, so a fully warm run — every document a hit, nothing ever parsed
    * — can never reach it. Defaults to `VAT_PARSE_POOL_MIN_MISSES`, and failing
@@ -229,75 +229,6 @@ export interface ParsePoolPolicy {
 }
 
 /**
- * How many documents of each parser kind a lane still has to hand over.
- *
- * Per KIND rather than as one total because the two kinds are nowhere near the
- * same amount of work per byte — see {@link MS_PER_MEGABYTE} — so a single count
- * cannot be converted into a cost. Always every kind, even at zero, so the
- * sizing never has to tell an absent kind from an empty one.
- */
-export type ParsableRemainder = Readonly<Record<DocumentParserKind, number>>;
-
-/**
- * Measured serial parse cost per megabyte, by parser kind.
- *
- * Both taken cold on a 10-core Mac, and the ratio between them is the finding
- * that put this file's sizing into bytes: **`remark-parse` costs roughly 24x per
- * byte what `parse5` costs**, so an HTML-heavy corpus is nearly free and a
- * markdown corpus is not. Measured consequence of ignoring that, at width 3: the
- * pool HALVES a 30 MB markdown adopter's cold wall clock and COSTS 5.5% on a
- * 145-document HTML-heavy tree.
- *
- * `markdown` is the low end of a measured 370–470 ms/MB range, deliberately: the
- * number decides whether to SPEND threads, and the conservative end of a range
- * buys fewer of them. It checks out against an independent reading — a 103-skill
- * adopter parsed 10,659.0 ms of markdown, and its 30.18 MB at this rate predicts
- * 11,167 ms, 4.8% high.
- *
- * ⚠️ One machine, one filesystem. A slower box parses slower AND loads modules
- * slower, so the two move together and the break-even moves less than either —
- * but nothing has measured that, and a platform whose ratio differs would want
- * its own reading rather than this one generalised to it.
- */
-const MS_PER_MEGABYTE: Readonly<Record<DocumentParserKind, number>> = {
-  markdown: 370,
-  html: 42,
-};
-
-/** One megabyte, so the rates above can be read in the unit they were measured in. */
-const BYTES_PER_MEGABYTE = 1_048_576;
-
-/**
- * Serial parse milliseconds one worker must displace to be worth starting.
- *
- * ## The arithmetic
- *
- * A pool's fixed cost is one remark/unified module load — ~723 ms, measured
- * directly as the loss a width-1 pool takes. It is ONE load rather than N
- * because workers start concurrently, so their loads overlap in wall clock.
- * Against that, a pool of N threads removes a measured 0.729 of the serial parse
- * time it takes over, less the share it keeps for itself:
- *
- * ```text
- * net = 0.729 x P x (1 - 1/N) - 723 ms
- * ```
- *
- * which the model was fitted to at width 3 and then predicted on two corpora it
- * was not fitted to. At {@link MINIMUM_WORKERS} that breaks even at P ≈ 1,983 ms,
- * so a worker's share of it is ~992 ms, and 1,000 is that at the precision the
- * model's own coefficients justify.
- *
- * ⚠️ **Used as a divisor, so it is CONSERVATIVE above the minimum.** The model
- * says a wider pool breaks even SOONER — 1,322 ms at width 4 — because the fixed
- * cost does not grow with width. Dividing charges each worker a full share
- * anyway. That is deliberate: the model measures wall clock and says nothing
- * about the CPU a thread costs, and four remark heaps bought to save 50 ms is a
- * trade nothing here has measured. ⛔ The model also breaks down by N = 8; do not
- * extend it past the cap.
- */
-const PARSE_MS_PER_WORKER = 1000;
-
-/**
  * Parses this run must have done before the sizing may decide anything.
  *
  * Two jobs, and the second is why it cannot simply be 1:
@@ -307,16 +238,14 @@ const PARSE_MS_PER_WORKER = 1000;
  *    discipline the pool keeps by being built only *past* the
  *    cache-hit return — a position its docstring records as having regressed
  *    twice, at ~730 ms of remark load for a parse that never happens.
- * 2. ⭐ **It IS the sample the estimate is built from.** Nothing on either lane
- *    knows a remaining document's size — see {@link ParseDispatcher.considerActivation}
- *    — so the remainder is priced from the documents this run has already
- *    handled. 128 of them is a mean worth projecting; one of them is whichever
- *    document the corpus happened to order first.
+ * 2. **It is the first sample the price is built from.** The documents left are priced at what
+ *    the ones before them took. 128 of them is a mean worth projecting; one of them is whichever
+ *    document the corpus happened to order first, timed on a parser that has only just loaded.
  */
 const PARSES_BEFORE_SIZING = 128;
 
 /**
- * Tally what is left to parse, by kind, from a given position onwards.
+ * Tally what is left to parse, by kind, from a position that only moves on.
  *
  * The sizing input both lanes supply, and one function rather than two because
  * they differ only in how a target names its kind: the registry routes a PATH
@@ -324,28 +253,37 @@ const PARSES_BEFORE_SIZING = 128;
  * prefix. Neither does any I/O — both inputs are already in memory, which is the
  * property that lets this answer without a `stat` and without a read.
  *
+ * The first answer counts every target from its position on, and each later one
+ * takes off only the targets passed since, so asking after every emission reads
+ * each target at most twice. A run that never asks reads none.
+ *
  * Documents that route to `none` are excluded because they never touch the pool.
  * On this repository that is not a rounding error: 6,967 of 8,713 documents
  * reach no parser at all.
  *
  * @param items - The targets, in the order they will be handed over
- * @param from - Index of the first target not yet emitted
  * @param kindOf - How a target names the parser it routes to
- * @returns The remaining count per document parser kind, always every kind
+ * @returns The tally: given the index of the first target not yet claimed, never lower than the
+ *   last one given, the remaining count per document parser kind, always every kind
  */
 export function tallyParsable<Target>(
   items: readonly Target[],
-  from: number,
   kindOf: (item: Target) => ParserKind,
-): ParsableRemainder {
+): (from: number) => ParsableRemainder {
   const remainder: Record<DocumentParserKind, number> = { markdown: 0, html: 0 };
-  for (let index = from; index < items.length; index += 1) {
-    const item = items[index];
-    if (item === undefined) continue;
-    const kind = kindOf(item);
-    if (kind !== NO_PARSER_KIND) remainder[kind] += 1;
-  }
-  return remainder;
+  let position: number | undefined;
+  const count = (from: number, to: number, by: 1 | -1): void => {
+    for (const item of items.slice(from, to)) {
+      const kind = kindOf(item);
+      if (kind !== NO_PARSER_KIND) remainder[kind] += by;
+    }
+  };
+  return (from) => {
+    if (position === undefined) count(from, items.length, 1);
+    else count(position, from, -1);
+    position = from;
+    return { ...remainder };
+  };
 }
 
 /**
@@ -440,7 +378,6 @@ export class ParseDispatcher {
   /** Every limit, resolved once: a cache hit is held to the output caps the worker would apply. */
   readonly #limits: ParseLimits;
   readonly #transport: ParseTransport;
-  readonly #missThreshold: number;
   readonly #baselineHits: number;
   readonly #baselineMisses: number;
   /**
@@ -456,15 +393,6 @@ export class ParseDispatcher {
   readonly #lookAhead: number;
   /** The pool factory in force — {@link ParsePoolPolicy.createPool}, or the real one. */
   readonly #createPool: (options?: ParsePoolOptions) => ParsePool;
-  /**
-   * Documents this dispatcher has handed to {@link parse}, and their bytes, by
-   * kind. The sample {@link considerActivation} prices the remainder from.
-   */
-  readonly #observed: Record<DocumentParserKind, { documents: number; bytes: number }> = {
-    markdown: { documents: 0, bytes: 0 },
-    html: { documents: 0, bytes: 0 },
-  };
-
   /**
    * A run's dispatcher only (one carrying the run's {@link ParsePoolPolicy.content},
    * so it lives exactly as long as the run): every parse it has answered, by
@@ -488,8 +416,8 @@ export class ParseDispatcher {
   #pool: ParsePool | null = null;
   #width = 1;
   #closed = false;
-  /** Whether the one sizing decision this run gets has been taken. */
-  #decided = false;
+  /** The misses this run must have before its width is decided: see {@link PARSES_BEFORE_SIZING}. */
+  readonly #missThreshold: number;
 
   constructor(cache: ParseCache, policy: ParsePoolPolicy) {
     this.#cache = cache;
@@ -524,7 +452,7 @@ export class ParseDispatcher {
     this.#lookAhead = resolveKnob(policy.lookAhead, 'VAT_PARSE_LOOK_AHEAD', PREPARATION_LOOK_AHEAD);
     // The size has no eager default — the width it falls back to is priced from
     // a sample this run has not taken yet — so its two named routes resolve here
-    // and `considerActivation` estimates only when neither named one.
+    // and `considerActivation` asks the pool only when neither named one.
     this.#pinnedSize = positiveWhole(policy.size) ?? positiveWholeFromEnv('VAT_PARSE_POOL_SIZE');
     this.#createPool = policy.createPool ?? createParsePool;
     // DELTAS, because `ParseCacheStats` is cumulative for the cache instance's
@@ -596,11 +524,6 @@ export class ParseDispatcher {
    * Parse one document, off-thread once a pool is active: on a run's dispatcher,
    * once per content key for the run, and frozen (see {@link #parsed}).
    *
-   * Every document that passes through here is also the sizing's SAMPLE — see
-   * {@link considerActivation}. Recorded for hits as well as misses, because
-   * what is being sampled is how big this corpus's documents are, and a cached
-   * document is as good a witness to that as a parsed one.
-   *
    * Content past {@link inputBytes} is refused BEFORE the cache is consulted: content handed over
    * in memory had no read to refuse it, and an entry a run under a larger cap filed would
    * otherwise answer it — a verdict that depended on what an earlier run cached.
@@ -625,10 +548,6 @@ export class ParseDispatcher {
       countWork('parse.refused.inputCap.dispatch', 1);
       return Promise.reject(breach);
     }
-    const seen = this.#observed[keyed.parserKind];
-    seen.documents += 1;
-    seen.bytes += keyed.byteLength;
-
     return parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, () => this.#poolForMiss(), this.#transport);
   }
 
@@ -752,103 +671,67 @@ export class ParseDispatcher {
    * the threshold on its second-to-last document — and the width, which is what
    * the cost actually scales with, is a function only of the second.
    *
-   * ## 🔑 Why the remainder is ESTIMATED rather than measured
+   * ## When it decides
    *
-   * The quantity that decides is remaining serial parse TIME, which tracks
-   * parsable bytes weighted by kind ({@link MS_PER_MEGABYTE}). **Neither lane
-   * holds those bytes, and no enumeration route produces them.** `crawlDirectory`
-   * returns paths; `readdir` gives dirents without sizes; the projection's
-   * `resource_realizations` table has no size column, by design. The registry
-   * learns a file's size from the `stat` inside its own admission — after the
-   * target has been claimed, which is far too late to size a pool with.
+   * At every emission past the threshold, until the width is the pool's own.
+   * Documents arrive in the lane's admission order (sorted by path, on every
+   * lane: `admissionOrder()` in `resource-registry.ts`), so the dear ones can
+   * all come late, and an answer given before them must not bind the run. The
+   * width only grows, because a thread already started is paid for.
    *
-   * So asking the filesystem would mean an O(remaining) `stat` storm on the main
-   * thread at exactly the moment the run is trying to get faster — 1,777 of them
-   * on the measured adopter, to answer one question, once. Instead the remainder
-   * is priced from the sample this run has already read: {@link parse} records
-   * every document's kind and byte length, and by the time the miss threshold is
-   * reached ({@link PARSES_BEFORE_SIZING}) that is a mean worth projecting onto a
-   * count the lanes CAN supply for free.
+   * ## Why the remainder is priced per DOCUMENT
    *
-   * ⚠️ **It is a projection, and it can be wrong in one direction that matters.**
-   * The registry hands over paths in its admission order — sorted by resolved
-   * path, on every lane (`admissionOrder()` in `resource-registry.ts`) — so a
-   * tree whose first documents by path are unlike its last ones is mis-sampled,
-   * whichever lane enumerated it. Being wrong costs at most the
-   * pool's fixed cost in one direction and a pool not started in the other;
-   * being wrong about kind, which the old document count was by construction,
-   * cost a measured 5.5% on an HTML tree.
+   * The quantity that decides is remaining serial parse TIME. No lane holds the
+   * sizes of the documents to come (`crawlDirectory` returns paths, and the
+   * projection's `resource_realizations` has no size column), and asking the
+   * filesystem would be an O(remaining) `stat` storm at the moment the run is
+   * trying to get faster. What the recent documents of each kind took is a price
+   * for the next one, sizes and all ({@link ParsePool.affordableWidth}).
+   *
+   * It is a projection. Documents unlike the ones before them are mispriced
+   * until some have been parsed. Too low costs a pool widened late; too high
+   * costs at most the loads of threads that did not pay.
    *
    * Until this decides, the width is 1: every miss runs in the pool's one
    * thread. Widening only lets more jobs be outstanding at once, so the pool
-   * spawns more threads; a decline leaves the width at 1.
+   * spawns more threads.
    *
    * @param remainingParsable - Tallies what is still to be parsed, by kind. A
-   *   callback, not a value, because the tally is an O(remaining) scan and every
-   *   call before the threshold is met — one per emission — would otherwise pay
-   *   for it. It runs at most ONCE per run, and not at all when a caller named a
-   *   width.
+   *   callback, not a value, because the first tally is an O(remaining) scan
+   *   that a run below the threshold, or one whose caller named a width, never
+   *   needs.
    */
   considerActivation(remainingParsable: () => ParsableRemainder): void {
-    if (this.#closed || this.#decided) return;
-    if (this.#cache.stats.misses - this.#baselineMisses < this.#missThreshold) return;
+    const misses = this.#cache.stats.misses - this.#baselineMisses;
+    if (this.#closed || misses < this.#missThreshold) return;
 
-    // ⛔ ONE decision per run, taken here, whichever way it goes — and the flag
-    // is set BEFORE the answer is known because a DECLINE has to stick too.
-    // Without it, a run that clears the threshold and is then told "not worth a
-    // pool" asks again at every remaining emission, and each ask is an
-    // O(remaining) scan: O(n²) over the corpus, for an answer that cannot
-    // change in the direction that matters, since the remainder only shrinks.
-    // Byte-sized corpora decline far more often than counted ones did, so this
-    // is the common path rather than the exotic one.
-    this.#decided = true;
-
-    // `#pinnedSize` is already a positive whole or absent. `workersFor` answers
-    // 0 for a remainder too small to pay for a second thread: the width then
-    // stays at the one thread every miss already runs in.
-    const size =
-      this.#pinnedSize ?? workersFor(this.#estimateRemainingParseMs(remainingParsable()));
-    if (size < 1) return;
-    this.#width = Math.min(size, this.#pool?.size ?? size);
+    if (this.#pinnedSize !== undefined) {
+      this.#width = Math.min(this.#pinnedSize, this.#pool?.size ?? this.#pinnedSize);
+      return;
+    }
+    // Misses with no pool are another dispatcher's on the same cache: nothing here has been parsed.
+    if (this.#pool === null || this.#width >= this.#pool.size) return;
+    this.#width = this.#pool.affordableWidth(this.#expectedParses(remainingParsable(), misses), this.#width);
   }
 
   /**
-   * Price the remainder in serial parse milliseconds.
+   * The documents left that will reach a parser: those a lane says are left, discounted by this
+   * run's own MISS rate.
    *
-   * Per kind, `remaining x meanObservedBytes x msPerByte`, discounted by this
-   * run's own MISS rate. The discount is not a refinement: a warm run that
-   * changed 200 files out of 10,000 clears the miss threshold honestly and still
-   * has almost nothing left to parse, and counting every remaining parsable
-   * document as a parse would buy it a pool for work the cache is about to
-   * answer for free. Measured: 50.3% of a warm crawl re-keys files it does not
-   * reparse.
-   *
-   * ⛔ **A kind with no sample contributes NOTHING.** Inventing a size for it
-   * would buy threads on evidence this run has not seen, and the failure is
-   * asymmetric: guessing high starts a pool for a corpus that cannot pay for it,
-   * while guessing nothing at worst declines one that could. The threshold makes
-   * this rare — a kind absent from 128 consecutive documents is a kind the
-   * remainder is unlikely to be made of.
+   * The discount is not a refinement: a warm run that changed 200 files out of
+   * 10,000 clears the miss threshold honestly and still has almost nothing left
+   * to parse, and counting every remaining document as a parse would buy it a
+   * pool for work the cache is about to answer for free. Measured: 50.3% of a
+   * warm crawl re-keys files it does not reparse.
    *
    * @param remaining - What the lane says is left, by kind
-   * @returns Estimated milliseconds of serial parse still to come
+   * @param misses - This run's misses, at least one: the threshold is
+   * @returns The parses to expect, by kind
    */
-  #estimateRemainingParseMs(remaining: ParsableRemainder): number {
+  #expectedParses(remaining: ParsableRemainder, misses: number): ParsableRemainder {
     const hits = this.#cache.stats.hits - this.#baselineHits;
-    const misses = this.#cache.stats.misses - this.#baselineMisses;
-    const lookups = hits + misses;
-    // The threshold above guarantees `misses >= 1`, so `lookups` is never zero.
-    const missRate = misses / lookups;
-
-    let estimatedMs = 0;
-    for (const kind of DOCUMENT_PARSER_KINDS) {
-      const seen = this.#observed[kind];
-      if (seen.documents === 0) continue;
-      const meanBytes = seen.bytes / seen.documents;
-      const msPerByte = MS_PER_MEGABYTE[kind] / BYTES_PER_MEGABYTE;
-      estimatedMs += remaining[kind] * missRate * meanBytes * msPerByte;
-    }
-    return estimatedMs;
+    const missRate = misses / (hits + misses);
+    return { markdown: remaining.markdown * missRate, html: remaining.html * missRate };
   }
 
   /**
@@ -1154,36 +1037,6 @@ async function parseThroughCache(
 }
 
 /**
- * The smallest widening worth deciding: **two**.
- *
- * Every miss already runs in one worker — the bounded route has no alternative
- * — so the question {@link ParseDispatcher.considerActivation} answers is only
- * whether a SECOND thread pays. Width 1 prepares one blob at a time; overlap
- * begins at two. The one-worker floor's own cost against the retired in-process
- * route is measured in `docs/architecture/fact-extractors-limits.md`.
- */
-const MINIMUM_WORKERS = 2;
-
-/**
- * How many workers a remaining workload can pay for.
- *
- * Integer division by {@link PARSE_MS_PER_WORKER}, floored at
- * {@link MINIMUM_WORKERS} in the sense that anything below it answers **0** and
- * the width stays at the one thread every miss already runs in. The cap is the pool's own default,
- * which keeps a 64-core build agent from starting 63 remark instances.
- *
- * @param estimatedSerialMs - Serial parse time the remainder is worth
- * @returns The width to widen to, or 0 for "stay at one thread"
- */
-function workersFor(estimatedSerialMs: number): number {
-  const affordable = Math.min(
-    defaultParsePoolSize(),
-    Math.floor(estimatedSerialMs / PARSE_MS_PER_WORKER),
-  );
-  return affordable < MINIMUM_WORKERS ? 0 : affordable;
-}
-
-/**
  * The two members {@link driveInOrder} reads off a dispatcher.
  *
  * Named, and narrow, so the loop is drivable by a test double: `ParseDispatcher`
@@ -1287,10 +1140,9 @@ type Settled<Prepared> = { readonly prepared: Prepared } | { readonly failure: u
  *   values, because only the lane can say which ones are findings.
  * @param emit - Sequential half. Every mutation the lane performs lives here.
  * @param remainingParsable - Which targets from the given index onwards will
- *   reach a parser, tallied by kind. A callback, not a value, because the tally
- *   is an O(remaining) scan and every emission before activation would otherwise
- *   pay for it; {@link ParseDispatcher.considerActivation} returns before calling
- *   it in every case but one, so it runs at most once per run.
+ *   reach a parser, tallied by kind: {@link tallyParsable}. A callback, not a
+ *   value, because {@link ParseDispatcher.considerActivation} asks for it only
+ *   while it has a width to decide.
  */
 export async function driveInOrder<Target, Prepared>(
   targets: readonly Target[],

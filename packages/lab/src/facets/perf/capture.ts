@@ -188,6 +188,7 @@ function failedRow(measurement: SpecMeasurement, failure: string): PerfCommandSt
     surfaces: {},
     cpuMs: null,
     processes: [],
+    threadsPerRepeat: [],
     checksOverlapped: null,
     gateDeclinedBy: null,
   };
@@ -268,6 +269,7 @@ async function rowFromDumps(
     surfaces: processes.surfaces,
     cpuMs: processes.cpuMs,
     processes: processes.cpuMs === null ? [] : recordsPerRepeat,
+    threadsPerRepeat: processes.threadsPerRepeat,
     checksOverlapped: mode.checksOverlapped,
     gateDeclinedBy: mode.gateDeclinedBy,
   };

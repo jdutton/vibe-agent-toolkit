@@ -131,6 +131,7 @@ function failedRow(measurement: SpecMeasurement, failure: string): MemoryCommand
     iqrKb: 0,
     samplesKb: [],
     processesPerRepeat: [],
+    threadsPerRepeat: [],
     exitCode: null,
     failed: true,
     failure,
@@ -141,8 +142,8 @@ function failedRow(measurement: SpecMeasurement, failure: string): MemoryCommand
 }
 
 /**
- * One repeat's dumps, reduced: the largest vat process's peak and how many vat
- * processes wrote one — or why the repeat is no measurement. Only vat's own
+ * One repeat's dumps, reduced: the largest vat process's peak, the worker threads
+ * that process started, and how many vat processes wrote one — or why the repeat is no measurement. Only vat's own
  * processes dump, so a repeat with none was killed, ran out of heap, or was
  * not vat at all (a command whose main script no vat package owns).
  *
@@ -153,14 +154,15 @@ function failedRow(measurement: SpecMeasurement, failure: string): MemoryCommand
 export function foldRepeat(
   dumps: readonly RssDump[],
   index: number,
-): { readonly peakKb: number; readonly processes: number } | string {
-  if (dumps.length === 0) {
+): { readonly peakKb: number; readonly processes: number; readonly threads: number } | string {
+  const [largest] = dumps.toSorted((a, b) => b.maxRssKb - a.maxRssKb);
+  if (largest === undefined) {
     return (
       `repeat ${String(index + 1)}: no vat process wrote a peak — it was killed, ran out of heap, or no process ` +
       "it ran had a main script inside vat's launcher or CLI package"
     );
   }
-  return { peakKb: Math.max(...dumps.map((dump) => dump.maxRssKb)), processes: dumps.length };
+  return { peakKb: largest.maxRssKb, processes: dumps.length, threads: largest.threads };
 }
 
 /**
@@ -169,18 +171,20 @@ export function foldRepeat(
  * processes ran: their largest-process peaks are then not samples of one thing.
  *
  * @param dumpsPerRepeat - Each repeat's dumps, in repeat order
- * @returns The samples and process counts, or the refusal
+ * @returns The samples, process counts and thread counts, or the refusal
  */
 export function foldRepeats(
   dumpsPerRepeat: readonly (readonly RssDump[])[],
-): { readonly samplesKb: number[]; readonly processesPerRepeat: number[] } | string {
+): { readonly samplesKb: number[]; readonly processesPerRepeat: number[]; readonly threadsPerRepeat: number[] } | string {
   const samplesKb: number[] = [];
   const processesPerRepeat: number[] = [];
+  const threadsPerRepeat: number[] = [];
   for (const [index, dumps] of dumpsPerRepeat.entries()) {
     const repeat = foldRepeat(dumps, index);
     if (typeof repeat === 'string') return repeat;
     samplesKb.push(repeat.peakKb);
     processesPerRepeat.push(repeat.processes);
+    threadsPerRepeat.push(repeat.threads);
   }
   if (new Set(processesPerRepeat).size > 1) {
     return (
@@ -189,7 +193,7 @@ export function foldRepeats(
       'largest-process peaks are not samples of one thing'
     );
   }
-  return { samplesKb, processesPerRepeat };
+  return { samplesKb, processesPerRepeat, threadsPerRepeat };
 }
 
 /**
@@ -225,7 +229,7 @@ async function rowFromDumps(
   }
   const folded = foldRepeats(dumpsPerRepeat);
   if (typeof folded === 'string') return failedRow(measurement, folded);
-  const { samplesKb, processesPerRepeat } = folded;
+  const { samplesKb, processesPerRepeat, threadsPerRepeat } = folded;
 
   // perf's statistics, in perf's field names: the arithmetic has no unit.
   const { medianMs, minMs, maxMs, iqrMs } = summarize(samplesKb);
@@ -240,6 +244,7 @@ async function rowFromDumps(
     iqrKb: iqrMs,
     samplesKb,
     processesPerRepeat,
+    threadsPerRepeat,
     // Sound for the reason it is in `perf`: `measureSpec` returned no failure,
     // so every repeat exited with this same accepted code.
     exitCode: measurement.results[0]?.exitCode ?? null,

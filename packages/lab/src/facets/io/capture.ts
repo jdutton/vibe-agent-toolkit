@@ -140,6 +140,7 @@ function failedRow(base: RowBase, runs: number, failure: string): IoCommandStats
     // a row with no measurement would be an arm the row never proved it ran.
     extentSource: null,
     processes: 0,
+    threadsPerRepeat: [],
     loaderCalls: 0,
     userCalls: 0,
     sites: [],
@@ -159,13 +160,13 @@ function failedRow(base: RowBase, runs: number, failure: string): IoCommandStats
  *
  * @param window - Dump directories of the repeats to read, in repeat order
  * @param roots - See {@link SiteRoots}
- * @returns The last repeat's numbers and whether all of them matched, or the
- *   first refusal encountered
+ * @returns The last repeat's numbers, whether all of them matched and the threads each
+ *   started, or the first refusal encountered
  */
 async function readWindow(
   window: readonly [string, ...string[]],
   roots: SiteRoots,
-): Promise<{ reported: MergedDumps; allSame: boolean } | { refusal: string }> {
+): Promise<{ reported: MergedDumps; allSame: boolean; threadsPerRepeat: number[] } | { refusal: string }> {
   const [head, ...tail] = window;
   const [first, ...rest] = await Promise.all([
     readDumps(head, roots),
@@ -175,12 +176,14 @@ async function readWindow(
   if (!first.ok) return { refusal: first.refusal };
   let reported = first.merged;
   let allSame = true;
+  const threadsPerRepeat = [reported.threads];
   for (const result of rest) {
     if (!result.ok) return { refusal: result.refusal };
     allSame &&= sameBuckets(reported, result.merged);
     reported = result.merged;
+    threadsPerRepeat.push(reported.threads);
   }
-  return { reported, allSame };
+  return { reported, allSame, threadsPerRepeat };
 }
 
 /**
@@ -232,6 +235,7 @@ async function rowFromDumps(
     stable: comparedRuns < 2 ? null : read.allSame,
     extentSource: arm.extentSource,
     processes: read.reported.processes,
+    threadsPerRepeat: read.threadsPerRepeat,
     loaderCalls: read.reported.loaderCalls,
     userCalls: read.reported.userCalls,
     sites: read.reported.sites,

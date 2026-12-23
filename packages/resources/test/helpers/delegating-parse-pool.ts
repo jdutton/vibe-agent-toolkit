@@ -26,6 +26,7 @@ export function delegatingParsePool(real: ParsePool, overrides: ParsePoolOverrid
     dataRows: (variant, content, byteLength, bom) => real.dataRows(variant, content, byteLength, bom),
     tsRows: (variant, content, byteLength) => real.tsRows(variant, content, byteLength),
     tsconfig: (input) => real.tsconfig(input),
+    affordableWidth: (remaining, width) => real.affordableWidth(remaining, width),
     shutdown: () => real.shutdown(),
     ...overrides,
   };

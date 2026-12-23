@@ -87,6 +87,9 @@ const COUNTS_ENV = 'LAB_IO_COUNTS';
 /** Per-repeat dump-file counts, comma-separated; the last value repeats. */
 const DUMPS_ENV = 'LAB_IO_DUMPS';
 
+/** Worker threads each instrumented process says it started, comma-separated by shot. */
+const THREADS_ENV = 'LAB_IO_THREADS';
+
 /** The site every synthesised row is attributed to. */
 const SITE_ENV = 'LAB_IO_SITE';
 
@@ -147,6 +150,7 @@ const COUNTER_SOURCE = [
   '      join(dir, `io-${process.pid}-${index}.json`),',
   '      JSON.stringify({',
   '        pid: process.pid + index,',
+  `        threads: pick(${JSON.stringify(THREADS_ENV)}, ['0']),`,
   '        rows: [',
   `          { cls: 'user', method: ${JSON.stringify(METHOD)}, site, count, distinctArgs: 1, argsCapped: false },`,
   '        ],',
@@ -360,6 +364,16 @@ function scanJson(extentSource: string | null): string {
 
 /** The default `resources-scan` spec's output shape: YAML, with an arm a human can read. */
 const SCAN_YAML = 'status: success\nextentSource: git\nfilesScanned: 2\n';
+
+describe('captureIo: the worker threads each compared repeat started', () => {
+  it('carries one count per repeat it read, the reported one last, and never the warm-up\'s', async () => {
+    const probe = setupProbe(PREFIX);
+
+    const row = onlyRow(await capture(probe, { runs: 3, env: { [THREADS_ENV]: '9,1,4' } }));
+
+    expect(row.threadsPerRepeat).toEqual([1, 4]);
+  });
+});
 
 describe('captureIo — the arm is read from what the subject PRINTED', () => {
   it('carries the extent source the subject printed', async () => {

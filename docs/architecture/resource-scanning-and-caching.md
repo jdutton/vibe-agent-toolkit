@@ -916,8 +916,16 @@ member became unreadable after the gate admitted it, and then it counts that mem
 Both crawl lanes reach the parser through one `ParseDispatcher`, and every cache miss is parsed in a
 worker thread of the parse pool (`parse-pool.ts`). There is no in-process route: `VAT_PARSE_POOL=0`
 and the below-threshold main-thread parse are gone, because a parse on the run's own thread cannot be
-stopped ([Fact Extractors](./fact-extractors.md) I8). Below the activation threshold the pool runs
-one job at a time; `VAT_PARSE_POOL_SIZE` and `VAT_PARSE_POOL_MIN_MISSES` still size it.
+stopped ([Fact Extractors](./fact-extractors.md) I8). The pool runs one job at a time until the run
+has missed the cache `VAT_PARSE_POOL_MIN_MISSES` times. From then on, at every document, its width is
+raised to what the documents left would pay for, priced from what this run's own recent parses and its
+own threads' loads took, by the worker's clock (`parse-pool-width.ts`). It never narrows, and never
+passes the pool's size: four, the cores less one, or what the memory bound allows, whichever is least.
+`VAT_PARSE_POOL_SIZE` names a width instead. The width decides only how many parses run at once: rows,
+their order and findings are the same at any width, except where a wall-clock limit is reached, and
+more threads sharing the processor can reach one. There are two, both below. A document that parses in
+close to `timeMs` can be refused. A parser slow to load can be stopped at `loadMs`: that refuses no
+document, but three such stops in a row end the run as a broken install.
 
 Each job runs under `ParseLimits` (`parse-limits.ts`): wall clock (`timeMs`, from the moment the
 job's parser has loaded; a cold worker's load runs on a clock of its own, `loadMs`, `JobClock`), heap (`heapMb`), stack depth (`stackMb`), output rows and bytes

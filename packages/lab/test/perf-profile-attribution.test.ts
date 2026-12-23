@@ -62,7 +62,7 @@ function profileOf(
 
 /** A perf-probe record. */
 function record(pid: number, startMs: number, endMs: number, banners: PerfProcessDump['banners'] = []): PerfProcessDump {
-  return { pid, ppid: 1, startMs, endMs, userCpuUs: 0, systemCpuUs: 0, banners };
+  return { pid, ppid: 1, startMs, endMs, userCpuUs: 0, systemCpuUs: 0, threads: 0, banners };
 }
 
 describe('CPU profile files', () => {

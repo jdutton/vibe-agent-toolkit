@@ -50,6 +50,13 @@ export interface MemoryCommandStats {
    */
   readonly processesPerRepeat: readonly number[];
   /**
+   * How many worker threads the process holding each repeat's peak started, in capture order.
+   *
+   * Each holds its own heap, and vat chooses how many from how long the run's own parses took, so
+   * repeats may differ: read a moved peak beside this before reading it as vat's memory.
+   */
+  readonly threadsPerRepeat: readonly number[];
+  /**
    * The one accepted code every repeat exited with, and `null` when the row
    * failed — the same contract as `PerfCommandStats.exitCode`, for the same
    * reason: a findings exit rendered work a clean exit did not.
@@ -91,6 +98,7 @@ export const MemoryBodySchema = z
           iqrKb: z.number().nonnegative(),
           samplesKb: z.array(z.number().nonnegative()),
           processesPerRepeat: z.array(z.number().int().nonnegative()),
+          threadsPerRepeat: z.array(z.number().int().nonnegative()),
           exitCode: z.number().int().nullable(),
           outOfHeap: z.boolean(),
         })
@@ -108,8 +116,9 @@ export const RssDumpSchema = z
   .object({
     pid: z.number().int(),
     maxRssKb: z.number().nonnegative(),
+    threads: z.number().int().nonnegative(),
   })
   .strict();
 
-/** One process's peak. */
+/** One process's peak, and the worker threads it started. */
 export type RssDump = z.infer<typeof RssDumpSchema>;

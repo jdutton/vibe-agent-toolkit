@@ -1594,10 +1594,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
         // ⭐ No I/O. The routing is a function of the path and this registry's
         // collection declarations, both already in memory, so this answers
         // without a `stat` and without a read.
-        (from) =>
-          tallyParsable(ordered, from, (filePath) =>
-            this.parserKindFor(safePath.resolve(filePath)),
-          ),
+        tallyParsable(ordered, (filePath) => this.parserKindFor(safePath.resolve(filePath))),
       ));
     } finally {
       recordRegistryPass(CRAWL_REGISTRY_ADMIT_ID, startedAt);

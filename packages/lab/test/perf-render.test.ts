@@ -8,7 +8,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ReportEnvelope } from '../src/envelope/envelope.js';
-import { renderPerfReport } from '../src/facets/perf/render.js';
+import { comparePerf } from '../src/facets/perf/compare.js';
+import { renderPerfComparison, renderPerfReport } from '../src/facets/perf/render.js';
 import { GateDeclinedBySchema, PERF_FACET, type PerfBody, type PerfCommandStats } from '../src/facets/perf/types.js';
 
 import { NO_PROBE_DATA } from './perf-fixtures.js';
@@ -59,14 +60,15 @@ describe('renderPerfReport, the probe fields', () => {
     const text = render({
       cpuMs: STATS,
       processes: [[], []].map(() => [
-        { pid: 1, ppid: 0, startMs: 0, endMs: 1, userCpuUs: 1, systemCpuUs: 1, banners: [] },
-        { pid: 2, ppid: 1, startMs: 0, endMs: 1, userCpuUs: 1, systemCpuUs: 1, banners: [] },
+        { pid: 1, ppid: 0, startMs: 0, endMs: 1, userCpuUs: 1, systemCpuUs: 1, threads: 1, banners: [] },
+        { pid: 2, ppid: 1, startMs: 0, endMs: 1, userCpuUs: 1, systemCpuUs: 1, threads: 1, banners: [] },
       ]),
+      threadsPerRepeat: [2, 5],
       surfaces: { resources: STATS, checks: { ...STATS, medianMs: 9 } },
     });
 
     expect(text).toContain('CPU: 5.0ms median');
-    expect(text).toContain('summed over 2 vat process(es)');
+    expect(text).toContain('summed over 2 vat process(es) with 2/5 worker threads');
     expect(text).toContain('surface resources: 5.0ms median');
     expect(text).toContain('surface checks: 9.0ms median');
   });
@@ -119,5 +121,27 @@ describe('GateDeclinedBySchema', () => {
     ]) {
       expect(GateDeclinedBySchema.safeParse(declined).success, JSON.stringify(declined)).toBe(false);
     }
+  });
+});
+
+/**
+ * Render a comparison of two one-row reports.
+ *
+ * @param before - The baseline's worker threads, per repeat
+ * @param after - The compared side's
+ * @returns The rendered text
+ */
+function renderCompared(before: readonly number[], after: readonly number[]): string {
+  const report = (threadsPerRepeat: readonly number[]): ReportEnvelope<PerfBody> =>
+    makeReport({ facet: PERF_FACET, body: { commands: [row({ threadsPerRepeat })], load: CLEAN_LOAD } }) as ReportEnvelope<PerfBody>;
+  const comparison = comparePerf(report(before), report(after));
+  if (!comparison.ok) throw new Error(comparison.refusal);
+  return renderPerfComparison(comparison);
+}
+
+describe('renderPerfComparison', () => {
+  it('prints the thread note under a command whose counts differ, and none where they agree', () => {
+    expect(renderCompared([1, 1, 1], [4, 4, 4])).toMatch(/validate: unchanged .*\n {6}note: .*VAT_PARSE_POOL_SIZE=1/);
+    expect(renderCompared([1, 1, 1], [1, 1, 1])).not.toContain('note:');
   });
 });

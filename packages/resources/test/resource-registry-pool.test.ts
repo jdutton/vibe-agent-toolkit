@@ -278,6 +278,23 @@ describe('registry admission under a parse pool', () => {
     expect(pooled).toStrictEqual(shipped);
   });
 
+  it('widens the pool from the work that is left, once there is enough of it', async () => {
+    // The other half of the case below, which a lane that always reported nothing left would pass.
+    // `emptyFacts`: the only assertion is the width, and the corpus is megabytes by construction.
+    const body = 'word '.repeat(6_554);
+    const paths = await Promise.all(Array.from({ length: 200 }, async (_unused, index) => plant(`long-${String(index)}.md`, `# ${String(index)}\n${body}`)));
+    const { pool, record } = fakePool(2, { emptyFacts: true });
+    const registry = new ResourceRegistry({
+      baseDir: suite.tempDir,
+      parseCache: NO_CACHE,
+      parsePool: { missThreshold: 1, createPool: (): ParsePool => pool },
+    });
+
+    await registry.addResources(paths);
+
+    expect(record.maxInFlight).toBe(2);
+  });
+
   it('sizes the pool on documents that reach a parser, never on paths', async () => {
     // Two markdown documents, then a long tail that routes to `none`. Counting
     // paths would buy two workers (262 / 128); counting parsable documents buys

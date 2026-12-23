@@ -571,16 +571,6 @@ function totalsLine(movement: ParseMovement): string {
 }
 
 /**
- * Say what qualifies a movement, so silence is not read as comparability.
- *
- * @param movement - The command's movement
- * @returns Zero or one line
- */
-function caveatLines(movement: ParseMovement): readonly string[] {
-  return movement.caveat === null ? [] : [`      note: ${movement.caveat}.`];
-}
-
-/**
  * Every line for one command's diff.
  *
  * An if-chain rather than a switch because the two comparable verdicts differ
@@ -606,7 +596,7 @@ function diffLines(diff: ParseComparisonResult['commands'][number]): readonly st
       // noise is exactly the shape a transport change takes, and suppressing the
       // tier rows there would hide the only thing that moved.
       ...movementOf().tier.map((pass) => passMovementLine(pass)),
-      ...caveatLines(movementOf()),
+      ...(diff.caveat === null ? [] : [`      note: ${diff.caveat}.`]),
     ],
   );
 }

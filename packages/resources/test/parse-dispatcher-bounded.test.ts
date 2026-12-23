@@ -17,7 +17,7 @@ import type { ParseCache } from '../src/parse-cache.js';
 import { type DataContent, ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
 import type { ParseLimits } from '../src/parse-limits.js';
 import { ParseLimitError } from '../src/parse-limits.js';
-import type { ParsePool, ParsePoolOptions } from '../src/parse-pool.js';
+import { defaultParsePoolSize, type ParsePool, type ParsePoolOptions } from '../src/parse-pool.js';
 import { __readParseTimingSnapshot } from '../src/parse-timing.js';
 import { POPULATION_PARSE_LIMITS } from '../src/projection/content-cache.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
@@ -26,6 +26,7 @@ import { skillTextFactsOf } from '../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../src/skill-text/declaration.js';
 import { testContentKey } from '../src/testing.js';
 
+import { missingCache } from './parse-dispatcher-fixture.js';
 import { TIGHT_LIMITS } from './parse-limit-fixtures.js';
 
 const DOCUMENT: ParsableContent = {
@@ -35,26 +36,6 @@ const DOCUMENT: ParsableContent = {
   parserKind: 'markdown',
   byteLength: 5,
 };
-
-/** A cache that always misses, and records what was written into it. */
-function missingCache(): { cache: ParseCache; written: string[] } {
-  const written: string[] = [];
-  const stats = { hits: 0, misses: 0 };
-  const cache = {
-    enabled: true,
-    directory: '/nowhere/cache',
-    stats,
-    get: (): Promise<null> => {
-      stats.misses += 1;
-      return Promise.resolve(null);
-    },
-    set: (keyed: ParsableContent): Promise<void> => {
-      written.push(keyed.key);
-      return Promise.resolve();
-    },
-  } as unknown as ParseCache;
-  return { cache, written };
-}
 
 /** A pool that answers every parse with `answer`, recording what it was built with and asked. */
 function recordingPool(answer: () => Promise<ParseResult>): {
@@ -80,6 +61,7 @@ function recordingPool(answer: () => Promise<ParseResult>): {
         dataRows: () => Promise.reject(new Error('not used')),
         tsRows: () => Promise.reject(new Error('not used')),
         tsconfig: () => Promise.reject(new Error('not used')),
+        affordableWidth: () => 1,
         shutdown: () => Promise.resolve(),
       };
     },
@@ -136,6 +118,14 @@ describe('the dispatcher has one route, and it is bounded', () => {
     const pool = await parseOnce(missingCache().cache, { limits });
 
     expect(pool.built[0]?.limits).toStrictEqual(limits);
+  });
+
+  it('builds the pool at the default cap, or at the size someone named', async () => {
+    const unnamed = await parseOnce(missingCache().cache);
+    const named = await parseOnce(missingCache().cache, { size: 7 });
+
+    expect(unnamed.built[0]?.size).toBe(defaultParsePoolSize());
+    expect(named.built[0]?.size).toBe(7);
   });
 
   it('files nothing for a parse stopped at a limit, and re-attempts it on the next run', async () => {
