@@ -2,7 +2,9 @@
  * A chain of random edits over one store: after each, the query lane answers every relation as a
  * store-off run of the same tree does, row by row and by content, and the next run of that tree is
  * a hit that answers the same. One store across the whole chain, so what each rebuild files, and
- * what it reuses of the trees before it, is what the next is judged on.
+ * what it reuses of the trees before it, is what the next is judged on. Every fourth tree is
+ * rebuilt by the lane `vat validate` admits its files through, whose registry is held to a
+ * store-off run's the same way: the query lane then answers from what that lane filed.
  *
  * The chain moves the working tree every way git can see: a file edited, added, deleted, renamed,
  * copied or made executable, a directory replaced by a file or a link, an ignore rule, the config,
@@ -15,14 +17,16 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, readdirSync, readFileSy
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { createSymlink, PROJECTION_STORE_ENV, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, createTempDir, removeTempDir, seededRandom, tmpdirFoldsCase } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { resetGitTrackerCache } from '../../src/commands/audit/distributed-tree.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { DUMPED_RELATIONS, dumpSqlOf, rowsByContent } from '../helpers/cache-differential.js';
+import { loadResourcesInRun } from '../helpers/in-run.js';
 import { storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { gitAddAll, initTestGitRepo, writeCorpus } from '../test-helpers.js';
 
@@ -54,6 +58,9 @@ const DUMP = dumpSqlOf(DUMPED_RELATIONS);
 /** The relations the tree must fill, so an edit that leaves one short is seen. */
 const CHAINED = ['blob_references', 'claude_rule_patterns', 'edges', 'resource_realizations', 'resource_tags', 'ts_imports', 'workspace_dependencies'];
 
+const noop = (): void => undefined;
+const SILENT = { info: noop, warn: noop, error: noop, debug: noop };
+
 const made: string[] = [];
 
 afterEach(() => {
@@ -68,6 +75,15 @@ function scratch(prefix: string): string {
 }
 
 /**
+ * Start a run as a `vat` command starts one: with the store selection, and with no ignore oracle an
+ * earlier run built, which lives as long as its process and says what git listed then.
+ */
+function asOwnProcess(store: 'sqlite' | 'off'): void {
+  vi.stubEnv(PROJECTION_STORE_ENV, store);
+  resetGitTrackerCache();
+}
+
+/**
  * The dump of `root`, through the store or without it, every row by content, in order.
  *
  * @param root - The tree
@@ -75,11 +91,10 @@ function scratch(prefix: string): string {
  * @returns Relation to its rows, a doubled one twice, and where the population came from
  */
 async function dump(root: string, store: 'sqlite' | 'off'): Promise<{ rows: Record<string, string[]>; population: string }> {
-  vi.stubEnv(PROJECTION_STORE_ENV, store);
-  const noop = (): void => undefined;
+  asOwnProcess(store);
   let answer: { rows: { relation: string; row: string }[]; population: string } | undefined;
   await withQueriedProjection(
-    { root, verb: 'resources query', logger: { info: noop, warn: noop, error: noop, debug: noop }, statements: [DUMP], base: 'HEAD' },
+    { root, verb: 'resources query', logger: SILENT, statements: [DUMP], base: 'HEAD' },
     (query, provenance) => {
       answer = { rows: query(DUMP) as { relation: string; row: string }[], population: provenance.population };
     },
@@ -94,6 +109,21 @@ async function dump(root: string, store: 'sqlite' | 'off'): Promise<{ rows: Reco
     rows[relation] = held;
   }
   return { rows, population: answer.population };
+}
+
+/**
+ * What the lane `vat validate` admits its files through says of `root`: every resource, with its
+ * links and headings, in one order. Not the content key: with a store it is git's name for the
+ * bytes, without one a hash of them.
+ *
+ * @param root - The tree
+ * @param store - The store selection
+ * @returns The resources, as JSON text
+ */
+async function admitted(root: string, store: 'sqlite' | 'off'): Promise<string[]> {
+  asOwnProcess(store);
+  const { registry } = await loadResourcesInRun(undefined, root, 'none', SILENT);
+  return registry.getAllResources().map((resource) => JSON.stringify({ ...resource, contentKey: undefined })).toSorted(compareCodeUnits);
 }
 
 /** What a step may use: the tree, a draw, and git. */
@@ -188,8 +218,10 @@ const EDITS: Readonly<Record<string, (step: Step) => void>> = {
   ignore: (step) => redraw(step, '.gitignore', IGNORE_RULES),
   config: (step) => redraw(step, CONFIG, CONFIGS),
   back,
-  // On a volume that folds case git keeps the spelling it has, and the disk shows the new one.
+  // On a volume that folds case git keeps the spelling it has, and the disk shows the new one. A file
+  // git does not hold yet is spelled each way by one of the two runs (`known-defects.md`), so git holds them all.
   renameCase: ({ root, ordinal }) => {
+    runGitOrThrow(['add', '-A'], { cwd: root });
     renameSync(safePath.join(root, 'docs'), safePath.join(root, 'Docs'));
     writeCorpus(root, { [`renamed-${String(ordinal)}.md`]: '# Renamed\n' });
   },
@@ -311,6 +343,7 @@ describe('a store kept across a chain of random edits', () => {
     let used = [treeOf(root)];
     let last = primed.rows;
     let left = false;
+    let rebuiltByRegistry = false;
     for (const [ordinal, name] of chainOf(seededRandom(SEED)).entries()) {
       if (PLATFORM_STEPS[name] === false) continue;
       // Each step draws for itself, so a skipped one moves no other's draw.
@@ -322,8 +355,16 @@ describe('a store kept across a chain of random edits', () => {
       expect(tree !== used[0], `${label}: the step moved git's tree`).toBe(name in EDITS);
       const kept = name !== 'loseStoredRow' && used.slice(0, KEPT_TREES).includes(tree);
       used = [tree, ...used.filter((other) => other !== tree)];
+      const admittedFirst = ordinal % 4 === 1;
+      if (admittedFirst) {
+        __resetWorkCountersForTest();
+        const resources = await admitted(root, 'sqlite');
+        expect(readWorkCounters()['extent.derived'], `${label}: the registry's run derives a tree not kept`).toBe(kept ? 0 : 1);
+        rebuiltByRegistry ||= !kept;
+        expect(resources, `${label}: the registry`).toEqual(await admitted(root, 'off'));
+      }
       const rebuilt = await dump(root, 'sqlite');
-      expect(rebuilt.population, `${label}: a kept tree is served and any other derived`).toBe(kept ? 'store' : 'derived');
+      expect(rebuilt.population, `${label}: a kept tree is served and any other derived`).toBe(kept || admittedFirst ? 'store' : 'derived');
       __resetWorkCountersForTest();
       const next = await dump(root, 'sqlite');
       expect(readWorkCounters()['extent.derived'], `${label}: the next run derives nothing`).toBe(0);
@@ -334,6 +375,7 @@ describe('a store kept across a chain of random edits', () => {
       left ||= leftReach(last, reference.rows);
       last = reference.rows;
     }
+    expect(rebuiltByRegistry, 'the registry\'s run rebuilt a tree').toBe(true);
     expect(left, 'an edit took bytes the tree still holds out of the harness\'s reach').toBe(true);
   });
 

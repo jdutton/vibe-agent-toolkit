@@ -9,6 +9,10 @@
  * derivation's write, the run database copies them inside SQLite, and the in-process projection
  * holds the AST forms alone.
  *
+ * The membership lane (`buildResourcePopulation`: the parent of `vat validate`, and every verb that
+ * admits a registry) opens no run database, and what it takes from a rebuilt tree is realizations,
+ * conditions and the facts admission builds links from. So it holds the same projection.
+ *
  * 🔑 The narrowed field is a different field, not a narrower array under the old name. A
  * {@link QueryProjection} has no `blobReferences`, so it is not assignable to a `Projection`, and
  * code that wants a lexical reference from it does not compile: it reads `astReferences`, whose

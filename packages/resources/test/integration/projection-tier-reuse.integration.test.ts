@@ -491,16 +491,32 @@ async function primedThenEdited(): Promise<{ readonly store: EvictingStore; read
   return { store, lexical: row.contentKey };
 }
 
-describe('the query lane after an edit', () => {
-  it('decodes no lexical reference of a stored file, and hands every reference store-off derives', async () => {
+/** The one request a narrow population makes of the stored references. */
+function narrowForms(): string {
+  if (QUERY_BLOB_REQUEST.referenceForms === 'all') throw new Error('the premise: the query lane asks for some forms');
+  return [...QUERY_BLOB_REQUEST.referenceForms].join(',');
+}
+
+/**
+ * The two lanes that rebuild a tree over one store: the query lane, and the membership lane every
+ * registry verb enumerates and admits through (`vat validate`'s parent).
+ */
+const REBUILDS: ReadonlyArray<readonly [lane: string, rebuild: (store: FakeFactStore) => Promise<{ readonly outcome: PopulationOutcome }>]> = [
+  ['query', (store) => queryThrough(store, EDITED_TREE)],
+  ['membership', (store) => admitThrough(store, EDITED_TREE)],
+];
+
+describe.each(REBUILDS)('the %s lane rebuilds a tree after an edit', (_lane, rebuild) => {
+  it('decodes no lexical reference of a stored file, and files every reference store-off derives', async () => {
     const { store } = await primedThenEdited();
 
-    const rebuilt = await queryThrough(store, EDITED_TREE);
+    const { outcome } = await rebuild(store);
 
-    expect(rebuilt.outcome).toEqual({ population: 'derived', stored: 'written' });
-    if (QUERY_BLOB_REQUEST.referenceForms === 'all') throw new Error('the premise: the query lane asks for some forms');
-    expect([...store.formsAsked], 'the one request the store was asked').toEqual([[...QUERY_BLOB_REQUEST.referenceForms].join(',')]);
-    const references = await referencesOf(rebuilt);
+    expect(outcome).toEqual({ population: 'derived', stored: 'written' });
+    expect([...store.formsAsked], 'the one request the store was asked').toEqual([narrowForms()]);
+    const next = await queryThrough(store, EDITED_TREE);
+    expect(next.outcome.population, 'the rebuild filed the tree whole').toBe('store');
+    const references = await referencesOf(next);
     expect(references).toEqual(await storeOffReferences());
     expect(references.filter((row) => row.includes('"at-prefixed"')), 'the premise: a stored lexical reference and a new one').toHaveLength(2);
   });
@@ -509,8 +525,7 @@ describe('the query lane after an edit', () => {
     const { store, lexical } = await primedThenEdited();
     store.evictBeforeWrite = lexical;
 
-    const rebuilt = await queryThrough(store, EDITED_TREE);
-    expect(rebuilt.outcome).toEqual({ population: 'derived', stored: 'written' });
+    expect((await rebuild(store)).outcome).toEqual({ population: 'derived', stored: 'written' });
     expect((await store.readBlobFacts([lexical], ALL_BLOB_REQUEST)).present.size, 'the evicted key is not filed from a narrow read').toBe(0);
 
     const next = await queryThrough(store, EDITED_TREE);

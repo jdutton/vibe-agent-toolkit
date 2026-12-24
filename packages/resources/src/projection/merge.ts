@@ -665,9 +665,10 @@ export async function populate(options: PopulateOptions): Promise<PopulateResult
 }
 
 /**
- * {@link populate}, for the query lane: the in-process projection holds the AST reference forms
- * only (`QueryProjection`), and every form reaches the run database from the source the
- * population had.
+ * {@link populate}, for a lane that reads no lexical reference in process: the query lane, and the
+ * membership lane's rebuild after a miss (`buildResourcePopulation`). The in-process projection
+ * holds the AST reference forms only (`QueryProjection`), and every form reaches a run database
+ * from the source the population had. The store is filed whole either way.
  *
  * - `'copy'`: a stored key's lexical rows are never decoded. The store is read through
  *   {@link QUERY_BLOB_REQUEST}, and the run database copies `blob_references` from that store: on a
@@ -698,7 +699,7 @@ export async function populateForQuery(options: PopulateOptions, references: Que
  * {@link populate}'s body, a hit and a derivation alike reading the blob tier through `request`.
  *
  * ⚠️ Where `request` narrows `blobReferences`, the returned projection holds only the requested
- * forms of a stored key: the one caller that narrows ({@link populateForQuery}) turns it into a
+ * forms of a stored key: the one function that narrows ({@link populateForQuery}) turns it into a
  * `QueryProjection` at once, and that type has no `blobReferences`. During the derivation nothing
  * may read them either ({@link ProjectionBuilder.withholdReferences}).
  *

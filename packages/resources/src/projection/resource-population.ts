@@ -122,7 +122,7 @@ import {
 } from './merge.js';
 import type { PopulationMembers } from './population-members.js';
 import type { Projection } from './projection.js';
-import type { QueryPopulateResult, QueryReferences } from './query-projection.js';
+import type { QueryPopulateResult, QueryProjection, QueryReferences } from './query-projection.js';
 import { derivedContentOf, storedContentOf, type StoredContent } from './stored-admission.js';
 import type { StoreReads } from './stored-reads.js';
 
@@ -361,7 +361,7 @@ function resourcePopulateOptions(options: TreePopulationOptions, root: string, c
  */
 type AdmissionRows =
   | { readonly from: 'store'; readonly reads: StoreReads }
-  | { readonly from: 'projection'; readonly projection: Projection }
+  | { readonly from: 'projection'; readonly projection: QueryProjection }
   | { readonly from: 'none' };
 
 /** A listing's {@link AdmissionRows}. */
@@ -448,8 +448,13 @@ function membershipOf(
  * The same options `populate()` the full lane runs, blob stage included, and the
  * write that follows serves both lanes next time. So a cold membership run now
  * reads every non-ignored file: that is the cost of asking one question. A miss
- * also reads the store twice — the membership read, then `populate()`'s own —
- * accepted rather than a seam into `populate()`.
+ * also reads the store twice — the membership read, then the population's own —
+ * accepted rather than a seam into it.
+ *
+ * It asks the store for the AST reference forms only (`populateForQuery`): what
+ * leaves here is realizations, conditions and the facts admission reads, and none
+ * of them holds a lexical reference. A file the store holds keeps its lexical rows
+ * there, so the tree is filed whole.
  *
  * @param options - The root and the run's oracles
  * @param options.root - Absolute root to enumerate
@@ -509,7 +514,7 @@ async function membershipThrough(
     return membershipOf(root, stored, source.kind, stored.outcome, cache === undefined ? NO_ADMISSION_ROWS : { from: 'store', reads: populateOptions.run.stored.of(cache.store) });
   }
 
-  const { projection, outcome } = await populate(populateOptions);
+  const { projection, outcome } = await populateForQuery(populateOptions, 'copy');
   const admissionRows: AdmissionRows = cache === undefined ? NO_ADMISSION_ROWS : { from: 'projection', projection };
   return membershipOf(root, projection, source.kind, outcome, admissionRows);
 }

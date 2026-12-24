@@ -61,6 +61,7 @@ import {
   type BlobFactsReader,
 } from './blob-resource-facts.js';
 import { POPULATION_PARSE_LIMITS } from './content-cache.js';
+import type { QueryProjection } from './query-projection.js';
 import { parserKindForMime } from './router.js';
 import type { AdmittedFacts } from './run-population.js';
 import { keyedContentKeys } from './store-hydration.js';
@@ -185,24 +186,18 @@ export function storedContentOf(members: MemberRealizations, reads: StoreReads):
  * store read of the same rows gives.
  *
  * @param members - The population's member realizations, each with its absolute path
- * @param projection - The population's projection
+ * @param projection - The population's projection, its references the AST forms alone
  * @returns The members' content
  */
-export function derivedContentOf(members: MemberRealizations, projection: BlobCoverageRows): StoredContent {
-  return contentOf(members, () => {
-    // Taken on the first ask only, as a store read is: a run that admits nothing filters nothing.
-    const { referenceForms } = ADMISSION_BLOB_REQUEST;
-    return Promise.resolve({
-      blobs: projection.blobs,
-      blobReferences: referenceForms === 'all'
-        ? projection.blobReferences
-        : projection.blobReferences.filter((row) => referenceForms.has(row.syntacticForm)),
-      blobSections: projection.blobSections,
-      blobConditions: projection.blobConditions,
-      skillTextFacts: projection.skillTextFacts,
-      skillTextMatches: projection.skillTextMatches,
-    });
-  }, true);
+export function derivedContentOf(members: MemberRealizations, projection: QueryProjection): StoredContent {
+  return contentOf(members, () => Promise.resolve({
+    blobs: projection.blobs,
+    blobReferences: projection.astReferences,
+    blobSections: projection.blobSections,
+    blobConditions: projection.blobConditions,
+    skillTextFacts: projection.skillTextFacts,
+    skillTextMatches: projection.skillTextMatches,
+  }), true);
 }
 
 /**

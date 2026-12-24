@@ -1109,13 +1109,27 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** on a volume that folds case, git keeps the spelling it has for the files below a
   directory renamed from `docs` to `Docs`, so its tree hash does not move and a stored tree is
   served. A store-off run lists the directory as the disk spells it now. The next edit is a miss,
-  and the derivation reads the disk's spelling.
+  and the derivation reads the disk's spelling, but for an untracked file below the directory: the
+  rebuilt tree has it as `docs/new.md`, a store-off run as `Docs/new.md`.
 - **Reproduce:** commit `docs/a.md` on macOS or Windows, run `vat resources query 'SELECT path FROM
   resource_realizations'`, rename `docs` to `Docs`, run it again with and without
   `VAT_PROJECTION_STORE=off`.
 - **Where:** `gitTreeSnapshot`'s key in
   [`git-tree-key.ts`](../../packages/utils/src/git-tree-key.ts)
 - **Fix:** none designed.
+
+### A directory's `mtime` stays in a stored tree after a commit takes it away
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes (`resource_realizations.mtime` of a directory)
+- **Mechanism:** a directory of untracked files has an `mtime` and one git tracks has none.
+  Committing the files moves no tree hash, so the stored tree is served with the `mtime` it had; a
+  store-off run answers null.
+- **Reproduce:** in a repository with an untracked `out/a.md`, run `vat resources query 'SELECT path,
+  mtime FROM resource_realizations'`, commit the file, and run it again with and without
+  `VAT_PROJECTION_STORE=off`.
+- **Where:** `#untrackedTerritory` in
+  [`crawl-source.ts`](../../packages/resources/src/projection/crawl-source.ts)
+- **Fix:** none designed. A directory's `mtime` is no fact of a git tree, so null for both is the likely one.
 
 ### A store that cannot be written refuses `query` and `check`, which need none
 
@@ -1132,14 +1146,15 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 ### A store-off query in a long-lived process can list a directory git emptied
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** no (a `vat` command is one process)
-- **Mechanism:** not traced. After a directory's last tracked file is deleted and the deletion is
-  then staged, a second store-off population in the same process lists the directory's parent;
-  a stored tree, and a fresh process, do not.
-- **Reproduce:** set `SEED` to 8 in `cache-differential-edit-chain.system.test.ts` and run it: it
-  fails at the commit, on `.claude`.
-- **Where:** the store-off population behind `withQueriedProjection` in
-  [`projection-query.ts`](../../packages/cli/src/utils/projection-query.ts)
-- **Fix:** none designed.
+- **Mechanism:** `gitTrackerForProjectRoot` keeps one ignore oracle per repository for the life of the
+  process, and it says what git listed when it was built. A later population in the same process,
+  over a tree that has moved, judges by it: it can list the parent of a directory git emptied, and
+  leave out a file renamed since.
+- **Reproduce:** take `resetGitTrackerCache()` out of `asOwnProcess` in
+  `cache-differential-edit-chain.system.test.ts`, set `SEED` to 8 and run it.
+- **Where:** `gitTrackerCache` in
+  [`distributed-tree.ts`](../../packages/cli/src/commands/audit/distributed-tree.ts)
+- **Fix:** hold the oracle in the run (`withRunContext`, `withPopulationRun`), not in the module.
 
 ### A directory whose mode shuts it is answered differently with the store off, cold and warm
 
@@ -1231,7 +1246,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   one store file. `store.rows.decoded.repeated` is per process and counts neither copy, which is
   why the system arms assert it zero in each. On one adopter's tree (one sample each), a warm run's
   parent decoded 126,509 rows and its child 190,349, the parent's rows a subset of the child's
-  request; an edit run's parent decoded 362,807. The child's `blob_references` are copied inside
+  request. The child's `blob_references` are copied inside
   SQLite rather than decoded, so the overlap is the extent and the AST blob tier.
 - **Reproduce:** `VAT_WORK_COUNTERS=<dir> vat validate` twice on a committed tree with the store on;
   compare `store.rows.decoded.persistent` in the parent's dump (the one with a `resources` phase)
