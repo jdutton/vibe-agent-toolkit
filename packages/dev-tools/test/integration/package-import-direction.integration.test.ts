@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { configOfShippedChecks, portTempDirs, runCheck } from '../check-port-differential.js';
+import { configOfShippedChecks, expectExaminedNothing, portTempDirs, runCheck } from '../check-port-differential.js';
 
 const CHECK = { name: 'package-import-direction', population: 'shipping' } as const;
 const CONFIG = 'vibe-agent-toolkit.config.yaml';
@@ -23,6 +23,17 @@ const TSCONFIG = {
   compilerOptions: { module: 'esnext', moduleResolution: 'bundler', noEmit: true, paths: { '@facts/*': ['./packages/resources/src/*'] } },
   include: ['packages/*/src/**/*.ts'],
 };
+/** A second program over the alias's file, where the same alias reaches another file of `resources`. */
+const SECOND_TSCONFIG = {
+  compilerOptions: { ...TSCONFIG.compilerOptions, paths: { '@facts/*': ['./packages/resources/src/again/*'] } },
+  files: ['packages/utils/src/alias.ts'],
+};
+const ROOT_MANIFEST = {
+  name: 'acme-root',
+  private: true,
+  workspaces: ['packages/*'],
+  scripts: { typecheck: 'tsc -p tsconfig.json', 'typecheck:second': 'tsc -p tsconfig.second.json' },
+};
 
 function manifest(dir: string): Record<string, string> {
   const name = `@vibe-agent-toolkit/${dir}`;
@@ -31,8 +42,9 @@ function manifest(dir: string): Record<string, string> {
 
 const TREE: Readonly<Record<string, string>> = {
   [CONFIG]: configOfShippedChecks([CHECK.name]),
-  'package.json': `${JSON.stringify({ name: 'acme-root', private: true, workspaces: ['packages/*'], scripts: { typecheck: 'tsc -p tsconfig.json' } })}\n`,
+  'package.json': `${JSON.stringify(ROOT_MANIFEST)}\n`,
   'tsconfig.json': `${JSON.stringify(TSCONFIG)}\n`,
+  'tsconfig.second.json': `${JSON.stringify(SECOND_TSCONFIG)}\n`,
   ...manifest('utils'),
   ...manifest('schema'),
   ...manifest('resources'),
@@ -41,6 +53,7 @@ const TREE: Readonly<Record<string, string>> = {
   // Allowed, and the package's own files are never a finding.
   'packages/resources/src/index.ts': "import '@vibe-agent-toolkit/utils';\nimport './facts.js';\n",
   'packages/resources/src/facts.ts': 'export interface Fact { readonly id: string }\n',
+  'packages/resources/src/again/facts.ts': 'export interface Fact { readonly id: number }\n',
   'packages/utils/src/index.ts': 'export const utils = 1;\n',
   // The specifier arm: by name, by subpath, type-only, and by a relative path both arms see (one finding).
   'packages/utils/src/by-name.ts': "export const before = 1;\nexport * from '@vibe-agent-toolkit/resources';\n",
@@ -51,6 +64,8 @@ const TREE: Readonly<Record<string, string>> = {
   'packages/utils/eslint/rule.cjs': "require('@vibe-agent-toolkit/schema');\nrequire('../../resources/src/facts.js');\n",
   // The resolved arm alone: the specifier names no package.
   'packages/utils/src/alias.ts': "import type { Fact } from '@facts/facts';\nexport type Kept = Fact;\n",
+  // Named like a tool config, but shipping: only one directly in the package directory is exempt.
+  'packages/utils/src/x.config.ts': "import '@vibe-agent-toolkit/resources';\n",
   // Not shipping: tests, build scripts and tool configs.
   'packages/utils/test/up.test.ts': "import '@vibe-agent-toolkit/resources';\n",
   'packages/utils/scripts/generate.ts': "import '@vibe-agent-toolkit/resources';\n",
@@ -61,6 +76,8 @@ const TREE: Readonly<Record<string, string>> = {
 
 describe('the package-import-direction check', () => {
   const tree = portTempDirs('vat-import-direction-', TREE, {});
+  // The same files with no script that compiles a config, so no program.
+  const uncompiled = portTempDirs('vat-import-direction-none-', { ...TREE, 'package.json': `${JSON.stringify({ ...ROOT_MANIFEST, scripts: {} })}\n` }, {});
 
   it('reports a forbidden import by specifier and by resolved target, a package with no entry, and a stale entry', async () => {
     const answer = await runCheck(tree.corpus, tree.cache, CHECK);
@@ -75,6 +92,7 @@ describe('the package-import-direction check', () => {
       'packages/utils/src/by-name.ts:2',
       'packages/utils/src/by-subpath.ts:1',
       'packages/utils/src/type-only.ts:1',
+      'packages/utils/src/x.config.ts:1',
     ]);
     const saying = (text: string): number => answer.messages.filter((message) => message.includes(text)).length;
     expect(saying('"@facts/facts" (import), which TypeScript resolves under tsconfig.json to packages/resources/src/facts.ts')).toBe(1);
@@ -86,6 +104,7 @@ describe('the package-import-direction check', () => {
     expect(saying('names packages/utils,')).toBe(0);
     expect(answer.population).toStrictEqual([
       'packages/newcomer/src/index.ts',
+      'packages/resources/src/again/facts.ts',
       'packages/resources/src/facts.ts',
       'packages/resources/src/index.ts',
       'packages/schema/src/relative.ts',
@@ -95,7 +114,12 @@ describe('the package-import-direction check', () => {
       'packages/utils/src/by-subpath.ts',
       'packages/utils/src/index.ts',
       'packages/utils/src/type-only.ts',
+      'packages/utils/src/x.config.ts',
     ]);
     expect(answer.examined).toBe(answer.population.length);
+  });
+
+  it('examines nothing, and so fails, over a tree with no program', async () => {
+    expectExaminedNothing(await runCheck(uncompiled.corpus, uncompiled.cache, CHECK));
   });
 });

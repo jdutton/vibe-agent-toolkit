@@ -15,7 +15,7 @@
 
 **Note**: Add utilities as problems arise, not speculatively. Example: vibe-validate has cross-platform process spawning utilities.
 
-**Dependencies**: None (may have external npm dependencies, but no internal package dependencies)
+**External dependencies**: npm packages where needed (internal edges: [Progressive Dependencies](#2-progressive-dependencies))
 **Status**: ✅ Created
 
 ---
@@ -37,7 +37,6 @@ vibe-agent build-skill ./skill/    # Build Claude skill
 vibe-agent embed docs/ --output db.json  # Generate embeddings
 ```
 
-**Dependencies**: All other packages (orchestrator)
 **Status**: 📋 Planned
 
 **Note**: Can be used as a library or CLI. Entry point for end users.
@@ -60,7 +59,7 @@ vibe-agent embed docs/ --output db.json  # Generate embeddings
 - Embeddings (that's RAG concern)
 - Claude-specific conventions (that's agent-skills concern)
 
-**Dependencies**: `utils`, markdown/HTML parsing libraries
+**External dependencies**: markdown/HTML parsing libraries
 **Status**: 📋 Planned
 
 **Key insight**: Link integrity is general-purpose, useful for any markdown project (docs/, README files, etc.), not Claude-specific.
@@ -84,7 +83,7 @@ vibe-agent embed docs/ --output db.json  # Generate embeddings
 - Resources provides: "Here's what's in this document (parsed structure)"
 - RAG provides: "Here's how to chunk, embed, and retrieve relevant context"
 
-**Dependencies**: `utils`, `resources`, vector DB clients, LLM SDKs
+**External dependencies**: vector DB clients, LLM SDKs
 **Status**: 📋 Planned
 
 ---
@@ -103,7 +102,6 @@ vibe-agent embed docs/ --output db.json  # Generate embeddings
 **Reuses from resources**: Link integrity checking, document parsing (general capabilities)
 **Adds on top**: Claude-specific rules, testing harness, packaging workflows
 
-**Dependencies**: `utils`, `resources`
 **Status**: 📋 Planned
 
 ---
@@ -153,15 +151,9 @@ packages/resources/
 Each package has a single, well-defined purpose. When a concern grows complex enough or serves multiple packages, consider extracting it.
 
 ### 2. Progressive Dependencies
-```
-utils (no package deps)
-  ↓
-resources (→ utils)
-  ↓
-├─ rag (→ utils, resources)
-├─ agent-skills (→ utils, resources)
-└─ cli (→ all packages, orchestrator)
-```
+`utils` is at the bottom and `cli`, the orchestrator, near the top. Which package may import which is
+the [`allowed` list](../../vibe-agent-toolkit.config.yaml) of the `package-import-direction` check, the one
+place the edges are written; `vat resources check` holds the code to it.
 
 ### 3. Start Minimal, Evolve As Needed
 - Don't build Phase 2 until Phase 1 proves its worth

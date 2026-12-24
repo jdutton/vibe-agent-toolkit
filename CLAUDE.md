@@ -73,9 +73,11 @@ Bun workspaces, `tsc --build` (every package `composite: true`, internal deps `w
 ESLint, vibe-validate, GitHub Actions (Node 24 × Ubuntu/Windows) — [`docs/build-system.md`](docs/build-system.md).
 `utils` depends on no internal package; the direction is utils → resources → rag/agent-skills → cli,
 and the `allowed` list of the `package-import-direction` check in `vibe-agent-toolkit.config.yaml` holds
-every edge: a new package or a new edge is an entry there. It governs shipping code, type-only imports
-included; tests, `scripts/` and tool configs may import upward, and `dev-tools` and `lab` have entries like
-any package. `cli` orchestrates, never owns domain logic ([`packages/cli/CLAUDE.md`](packages/cli/CLAUDE.md)).
+every edge but those of two launchers it cannot see, having no file extension (`vibe-agent-toolkit/bin/vat`
+imports cli and schema, `resource-compiler/bin/vat-compile-resources` imports schema): a new package or a new
+edge is an entry there. It governs shipping code, type-only imports included; tests, `scripts/` and a
+package's top-level `*.config.ts` may import upward, and `dev-tools` and `lab` have entries like any package.
+`cli` orchestrates, never owns domain logic ([`packages/cli/CLAUDE.md`](packages/cli/CLAUDE.md)).
 (enforced by: `bun run typecheck` for the build wiring; `package-import-direction` for the direction, both
 ways, and `projection-sqlite-import-boundary` for which files may import `projection-sqlite`, tests included.
 Both checks read the specifier and the target TypeScript resolves a reference to, so a `paths` alias is

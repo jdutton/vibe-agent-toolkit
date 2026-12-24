@@ -28,9 +28,9 @@ must fire at creation time (the import-direction entry); everything else is here
 6. Pick the license field per the table in [`publishing.md`](../publishing.md#licensing-conventions).
 
 Package-boundary rules: `utils` depends on no internal package and may carry external npm
-dependencies (Zod, etc.); which package may import which is that `allowed` list; `cli` orchestrates
+dependencies (Zod, etc.); which package may import which is the `allowed` list of step 3; `cli` orchestrates
 the rest and owns no domain logic ([`packages/cli/CLAUDE.md`](../../packages/cli/CLAUDE.md)).
-See [`architecture/README.md`](../architecture/README.md) for the full dependency shape.
+What each package is for: [`architecture/README.md`](../architecture/README.md).
 
 ## Adding a utility to `utils`
 

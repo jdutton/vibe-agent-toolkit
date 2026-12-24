@@ -947,10 +947,13 @@ resources:
       # is "none". A type-only import counts: it is still a dependency of the published types.
       #
       # `shipping` is every routed file of a member but its tests, its build scripts and its tool
-      # configs, which may import upward (their packages are devDependencies). dev-tools and lab
+      # configs (a `*.config.ts` directly in the package directory, nothing else), which may import
+      # upward (their packages are devDependencies). dev-tools and lab
       # are private and held to their entries like any other package; no entry allows importing either.
       # A file with no script extension is not routed, so the two `bin/` launchers are not seen here:
       # vibe-agent-toolkit's imports cli and schema, resource-compiler's imports schema.
+      # Nor seen: `import.meta.resolve`, `require.resolve` and `createRequire(...).resolve`, a
+      # non-literal `import(name)`, and a relative path through `node_modules` no program resolves.
       #
       # `reached` is every reference from a shipping file into another member, once per reference
       # and member: by package name or lexical path (`target` NULL), and by the resolved target of a
@@ -989,10 +992,12 @@ resources:
           JOIN members m ON m.root = r.root AND substr(r.path, 1, length(m.dir) + 1) = m.dir || '/'
           WHERE substr(r.path, 1, length(m.dir) + 6) <> m.dir || '/test/'
             AND substr(r.path, 1, length(m.dir) + 9) <> m.dir || '/scripts/'
-            AND r.path NOT GLOB '*.config.ts'
+            AND NOT (r.path GLOB '*.config.ts' AND instr(substr(r.path, length(m.dir) + 2), '/') = 0)
         ),
         reached AS MATERIALIZED (
-          SELECT f.root, f.path, f.ordinal, f.dir, m.dir AS toDir, MIN(f.config) AS config, MIN(f.target) AS target
+          SELECT f.root, f.path, f.ordinal, f.dir, m.dir AS toDir,
+                 -- SQLite takes a bare column from the row that holds the lone MIN, so the target is that config's.
+                 MIN(f.config) AS config, f.target
           FROM (
             SELECT s.root, s.path, s.dir, i.ordinal, i.package, i.lexicalTarget AS reaches, NULL AS config, NULL AS target
             FROM shipping s
