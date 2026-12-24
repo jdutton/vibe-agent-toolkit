@@ -37,14 +37,16 @@
  */
 
 
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 
 import { DATA_CONFIG } from '../helpers/data-rows.js';
@@ -372,6 +374,44 @@ describe('module load budget (integration)', () => {
     expect(status).toBe(0);
 
     expectParserAbsent(urls);
+  });
+
+  it('a validate that checks no external link loads no TLS: Node reads the machine\'s certificates with it', () => {
+    // A built-in is in no coverage file, so each process says on exit whether it loaded one. The
+    // probe reaches the checks child and every parse worker too, through `NODE_OPTIONS`.
+    const dir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-modload-tls-'));
+    try {
+      const said = mkdtempSync(safePath.join(dir, 'said-'));
+      const project = writeCorpus(safePath.join(dir, 'project'), {
+        'vibe-agent-toolkit.config.yaml': 'resources:\n  collections:\n    docs:\n      include: ["**/*.md"]\n',
+        'one.md': '# One\n\nSee [a site](https://example.com/) and [two](two.md).\n',
+        'two.md': '# Two\n',
+      });
+      const probe = safePath.join(dir, 'probe.mjs');
+      writeFileSync(probe, [
+        "import { writeFileSync } from 'node:fs';",
+        "import { threadId } from 'node:worker_threads';",
+        `process.on('exit', () => writeFileSync(\`${said}/\${process.pid}-\${threadId}\`, String(process.moduleLoadList.includes('NativeModule tls'))));`,
+      ].join('\n'));
+      const ran = (args: readonly string[]): { status: number | null; loadedTls: string[] } => {
+        const { status } = spawnSync(NODE_EXECUTABLE, args, {
+          cwd: project,
+          env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(probe).href}`, VAT_CACHE_DIR: safePath.join(dir, 'cache') },
+        });
+        const files = readdirSync(said);
+        const loadedTls = files.map((file) => readFileSync(safePath.join(said, file), 'utf-8'));
+        for (const file of files) rmSync(safePath.join(said, file));
+        return { status, loadedTls };
+      };
+      expect(ran(['--input-type=module', '-e', "await import('node:https')"]), 'the probe sees a load').toEqual({ status: 0, loadedTls: ['true'] });
+
+      const { status, loadedTls } = ran([binPath, 'validate']);
+      expect(status).toBe(0);
+      expect(loadedTls.length, 'the run and its checks child both said').toBeGreaterThan(1);
+      expect(new Set(loadedTls)).toEqual(new Set(['false']));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('a known verb loads ONLY its own command module', () => {
