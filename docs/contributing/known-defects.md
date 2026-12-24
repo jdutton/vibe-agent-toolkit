@@ -1091,7 +1091,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** every resources lane asks the store one question, keyed by the tree hash and the
   git index. Any edit misses that key, and the miss re-populates the whole tree. What remains after
   reuse of stored per-file facts and git-object keys: the extent (membership, realizations, edges)
-  is fully derived, each file opened once and every extent row written. A git snapshot member is
+  is fully derived and each file opened once; only the groups of rows the edit changed are written. A git snapshot member is
   keyed by its object id with no read, so only the edited files are sized, read (from git's object
   store) and parsed; files outside git's view are still read and hashed from disk. Before, a membership-only command (`vat resources scan`,
   `vat resources validate`) keyed nothing, so the pre-commit edit loop is slower than it was.
@@ -1102,6 +1102,19 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts);
   `populate` in [`merge.ts`](../../packages/resources/src/projection/merge.ts)
 - **Fix:** derive the extent incrementally. Its own change.
+
+### A warm run lists harness facts for a file the harness no longer reaches
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes (extra rows in two relations)
+- **Mechanism:** `harness_blob_facts` and `harness_blob_imports` hold a row only for a blob the
+  harness reaches. They are stored per content key, and a store hit reads every pair stored for the
+  tree's keys, so a pair another tree derived is served to a tree that holds the same bytes without
+  reaching them. The run that derives the tree, and a store-off run, do not list it.
+- **Reproduce:** copy `CLAUDE.md` to `copies/a.md`, run `vat resources query 'SELECT * FROM
+  harness_blob_facts'`, delete `CLAUDE.md`, run it twice: the second run lists the copy's row again.
+- **Where:** the stored projection's assembly in
+  [`merge.ts`](../../packages/resources/src/projection/merge.ts), after its reach check
+- **Fix:** keep only the pairs the reach check found, on a hit as on a derivation.
 
 ### `vat resources validate` with the store off drops a file it cannot stat without a word
 

@@ -708,7 +708,7 @@ export interface FactStore {
  * - its **partition column** (the harness tables' `harness`), which decides
  *   what a lazy blob-tier write replaces, for the same reason;
  * - the store's **bookkeeping tables** (`STORE_BOOKKEEPING_TABLES`: `extents`,
- *   `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key and the indexes), which a
+ *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key and the indexes), which a
  *   backend builds its DDL from. A store written before a bookkeeping column
  *   existed cannot be written by a build that records it, so it must be cold
  *   rather than adopted;

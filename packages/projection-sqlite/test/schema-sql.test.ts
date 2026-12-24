@@ -16,10 +16,9 @@ import {
   blobKeyColumn,
   createBookkeepingTableSql,
   createRowSetTableSql,
+  createGroupRowTableSql,
   createTableSql,
   deleteBlobFactsSql,
-  deleteExtentContextSql,
-  deleteRowByKeySql,
   deleteRowSetSql,
   insertRowSetSql,
   insertSql,
@@ -152,64 +151,24 @@ describe('insertSql', () => {
   });
 });
 
-describe('selectExtentSql', () => {
-  it('selects the declared columns only, never the extent key', () => {
-    const sql = selectExtentSql(PROJECTION_TABLES.roots);
-    // Re-selecting the key would hand every row two columns the row schema does
+describe('the stored shape of an extent-scoped table', () => {
+  it('leads with a group and a place in it, names no tree, and repeats the key in no index', () => {
+    const sql = createGroupRowTableSql(PROJECTION_TABLES.roots);
+    expect(sql).toBe('CREATE TABLE IF NOT EXISTS "roots" ("groupId" INTEGER NOT NULL, "groupOrdinal" INTEGER NOT NULL,'
+      + ' "id" TEXT NOT NULL, "path" TEXT NOT NULL, PRIMARY KEY ("groupId", "groupOrdinal")) WITHOUT ROWID');
+  });
+
+  it('refuses a table that declares a group column of its own', () => {
+    const { roots } = PROJECTION_TABLES;
+    expect(() => createGroupRowTableSql({ ...roots, columns: [...roots.columns, 'groupId'] })).toThrow(/puts ahead of every row/u);
+  });
+
+  it('is read back as the declared columns only, in primary-key order', () => {
+    // Re-selecting the group would hand every row two columns the row schema does
     // not declare, and `.strict()` would then reject it.
-    expect(sql).toBe('SELECT "id", "path" FROM "roots" WHERE "storeRootId" = ? AND "storeTreeHash" = ?');
-  });
-});
-
-describe('deleteExtentContextSql', () => {
-  it('scopes the delete to one context of one tree, never to the whole key', () => {
-    // The tree key alone would take out every context under it, which is the
-    // regression the additive write exists to prevent: a command declaring only
-    // the filesystem extent would delete another command's closure extents.
-    expect(deleteExtentContextSql(PROJECTION_TABLES.resourceRealizations))
-      .toBe('DELETE FROM "resource_realizations"'
-        + ' WHERE "storeRootId" = ? AND "storeTreeHash" = ? AND "extentId" = ?');
-  });
-
-  it('partitions on contextId where the registry spells the relation that way', () => {
-    // `extentId` and `contextId` are two spellings of one relation, so the
-    // statement is built from the registry's column rather than from either name.
-    expect(deleteExtentContextSql(PROJECTION_TABLES.zoneProvenance))
-      .toContain('AND "contextId" = ?');
-  });
-
-  it('refuses a table with no context column rather than emitting a key-wide delete', () => {
-    // Silently widening to the whole key here is precisely the deletion this
-    // change removes, so the absent column is a TypeError and not a fallback.
-    expect(() => deleteExtentContextSql(PROJECTION_TABLES.roots)).toThrow(TypeError);
-    expect(() => deleteExtentContextSql(PROJECTION_TABLES.resources)).toThrow(TypeError);
-    expect(() => deleteExtentContextSql(PROJECTION_TABLES.resourceTags))
-      .toThrow(/no context column/u);
-  });
-});
-
-describe('deleteRowByKeySql', () => {
-  it('compares every key column with IS, so a nullable one still matches', () => {
-    // 🪤 `resource_tags.value` is nullable and `= NULL` is never true, so an `=`
-    // predicate deletes nothing for exactly those rows and the insert that
-    // follows duplicates them, silently, on every write.
-    expect(deleteRowByKeySql(PROJECTION_TABLES.resourceTags))
-      .toBe('DELETE FROM "resource_tags" WHERE "storeRootId" IS ? AND "storeTreeHash" IS ?'
-        + ' AND "resourceId" IS ? AND "tag" IS ? AND "value" IS ? AND "source" IS ?');
-  });
-
-  it('never emits an = comparison on any table', () => {
-    for (const spec of allSpecs().filter((candidate) => candidate.scope === 'extent')) {
-      expect(deleteRowByKeySql(spec), spec.name).not.toContain('= ?');
-    }
-  });
-
-  it('leads with the two extent key columns, in the order the store binds them', () => {
-    for (const spec of allSpecs().filter((candidate) => candidate.scope === 'extent')) {
-      const bound = [...deleteRowByKeySql(spec).matchAll(/"(?<column>[^"]+)" IS \?/gu)]
-        .map((match) => match.groups?.['column']);
-      expect(bound, spec.name).toEqual([...storedPrimaryKey(spec)]);
-    }
+    const sql = selectExtentSql(PROJECTION_TABLES.roots);
+    expect(sql).toMatch(/^SELECT r\."id", r\."path" FROM /u);
+    expect(sql).toMatch(/ORDER BY r\."id", r\."groupOrdinal"$/u);
   });
 });
 

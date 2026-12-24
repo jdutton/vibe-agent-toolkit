@@ -1,0 +1,204 @@
+/**
+ * How trees share stored extent rows: what one edit writes, what two commands on one tree keep, and
+ * what happens to a group whose rows are not the ones it was filed with.
+ */
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+
+import { ALL_EXTENT_REQUEST, type ExtentKey, type ExtentScopedRows, type FactStore } from '@vibe-agent-toolkit/resources';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '../../src/store.js';
+import { SECOND_BLOB, realizationRow, sampleExtentRows } from '../fixtures.js';
+
+/** Enough files that a group holds several rows, so "whole groups" and "one row" are told apart. */
+const FILES = 1024;
+
+/** How many groups a table is dealt into: the contract the cost of an edit is bounded by. */
+const GROUPS = 256;
+
+const FS_CONTEXT = 'ext-fs';
+const CLOSURE_CONTEXT = 'ext-closure';
+
+let directory: string;
+let store: FactStore;
+
+beforeEach(() => {
+  directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-extent-groups-'));
+  store = openSqliteFactStore({
+    directory,
+    blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
+    rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+    reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+  });
+});
+
+afterEach(async () => {
+  await store.close();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+/** A tree of the one root these cases write. */
+function tree(treeHash: string): ExtentKey {
+  return { rootId: 'root-1', treeHash };
+}
+
+type Realization = ExtentScopedRows['resourceRealizations'][number];
+
+/** The realizations of a tree of `files` files in one context, in key order. */
+function realizations(files: number, extentId: string = FS_CONTEXT): Realization[] {
+  return Array.from({ length: files }, (_, index) => {
+    const name = String(index).padStart(5, '0');
+    return realizationRow({ resourceId: `res-${name}`, extentId, path: `docs/${name}.md` });
+  });
+}
+
+/** One context's extent holding exactly these realizations, and nothing in the other tables but its context. */
+function extentOf(rows: readonly Realization[], contextId: string = FS_CONTEXT): ExtentScopedRows {
+  return {
+    ...sampleExtentRows('root-1'),
+    resources: [],
+    resourceExtents: [],
+    resourceTags: [],
+    realizationConditions: [],
+    claudeRulePatterns: [],
+    zoneProvenance: [],
+    resourceRealizations: rows,
+    resolutionContexts: [{ contextId, species: 'extent', kind: 'filesystem', rootId: 'root-1', extentContextId: null, role: null }],
+  };
+}
+
+/** The same rows with one file's content key changed: what an edit does to a tree. */
+function edited(rows: readonly Realization[], index: number): Realization[] {
+  return rows.map((row, at) => (at === index ? { ...row, contentKey: SECOND_BLOB } : row));
+}
+
+/** The rows one write inserted. */
+async function rowsWrittenBy(key: ExtentKey, rows: ExtentScopedRows): Promise<number> {
+  __resetWorkCountersForTest();
+  await store.writeExtent(key, rows);
+  return readWorkCounters()['store.rows.written.persistent'];
+}
+
+/** The realizations a tree holds, or `undefined` for a miss. */
+async function held(key: ExtentKey): Promise<readonly Realization[] | undefined> {
+  return (await store.readExtent(key, ALL_EXTENT_REQUEST))?.resourceRealizations;
+}
+
+/** Run statements against the store file from another connection, as a tool or a fault would. */
+function damage(sql: string): number {
+  const database = new DatabaseSync(safePath.join(directory, 'projection.db'));
+  try {
+    return Number(database.prepare(sql).run().changes);
+  } finally {
+    database.close();
+  }
+}
+
+/** Delete one stored realization, leaving its group's ledger row as it was. */
+function loseOneRow(): void {
+  expect(damage('DELETE FROM "resource_realizations" WHERE ("groupId", "groupOrdinal") IN (SELECT "groupId", "groupOrdinal" FROM "resource_realizations" LIMIT 1)')).toBe(1);
+}
+
+describe('trees share the rows they have in common', () => {
+  it('writes the groups an edit touches, not the tree', async () => {
+    const rows = realizations(FILES);
+    expect(await rowsWrittenBy(tree('one'), extentOf(rows))).toBeGreaterThan(FILES);
+
+    const written = await rowsWrittenBy(tree('two'), extentOf(edited(rows, 7)));
+
+    // One file, one table, one group. Twice the mean group: a hash deals unevenly.
+    expect(written).toBeGreaterThan(0);
+    expect(written).toBeLessThanOrEqual((FILES / GROUPS) * 4);
+    expect((await held(tree('one')))?.[7]).toEqual(rows[7]);
+    expect((await held(tree('two')))?.[7]?.contentKey).toBe(SECOND_BLOB);
+    expect(await held(tree('two'))).toEqual(edited(rows, 7));
+  });
+
+  it('writes no row for a tree whose rows another tree holds, in whatever order they come', async () => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    expect(await rowsWrittenBy(tree('two'), extentOf(rows.toReversed()))).toBe(0);
+  });
+
+  it('reads rows back in primary-key order, whatever order they were written in', async () => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows.toReversed()));
+    expect((await held(tree('one')))?.map((row) => row.path)).toEqual(rows.map((row) => row.path));
+  });
+
+  it('keeps every row of a key that holds a NULL, in the order written', async () => {
+    // Two conditions on one file, told apart by no key column: SQLite's own key would keep both.
+    const condition = { ...sampleExtentRows('root-1').realizationConditions[0], extentId: FS_CONTEXT, resourceId: null } as ExtentScopedRows['realizationConditions'][number];
+    const conditions = ['second', 'first'].map((message) => ({ ...condition, message }));
+    await store.writeExtent(tree('one'), { ...extentOf([]), realizationConditions: conditions });
+    expect((await store.readExtent(tree('one'), ALL_EXTENT_REQUEST))?.realizationConditions.map((row) => row.message)).toEqual(['second', 'first']);
+  });
+
+  it('refuses a bundle naming one row twice, and leaves the store as it was', async () => {
+    const rows = realizations(2);
+    await expect(store.writeExtent(tree('one'), extentOf([...rows, ...rows]))).rejects.toThrow(/same primary key/u);
+    expect(await held(tree('one'))).toBeUndefined();
+  });
+});
+
+describe('two commands with different contexts on one tree', () => {
+  const broad = realizations(40);
+  const closure = realizations(3, CLOSURE_CONTEXT);
+
+  it.each([
+    ['the broad one first', [extentOf(broad), extentOf(closure, CLOSURE_CONTEXT)]],
+    ['the narrow one first', [extentOf(closure, CLOSURE_CONTEXT), extentOf(broad)]],
+  ])('keeps both, %s, and leaves a tree sharing the groups alone', async (_label, writes) => {
+    await store.writeExtent(tree('other'), extentOf(broad));
+    for (const rows of writes) await store.writeExtent(tree('one'), rows);
+
+    // Key order: the closure's extent id sorts first.
+    expect(await held(tree('one'))).toEqual([...closure, ...broad]);
+    expect(await held(tree('other'))).toEqual(broad);
+  });
+});
+
+describe('a group whose rows are not all there', () => {
+  it('is a miss, and the write that follows repairs it for every tree that lists it', async () => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    await store.writeExtent(tree('two'), extentOf(rows));
+    loseOneRow();
+    expect(await held(tree('one'))).toBeUndefined();
+
+    expect(await rowsWrittenBy(tree('one'), extentOf(rows))).toBeLessThanOrEqual((FILES / GROUPS) * 4);
+
+    expect(await held(tree('one'))).toEqual(rows);
+    expect(await held(tree('two'))).toEqual(rows);
+  });
+
+  it('is rewritten by a new tree that would have shared it', async () => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    loseOneRow();
+    await store.writeExtent(tree('two'), extentOf(edited(rows, 7)));
+    expect(await held(tree('two'))).toEqual(edited(rows, 7));
+  });
+
+  it('is not carried into a merge as though it were whole', async () => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    loseOneRow();
+    await store.writeExtent(tree('one'), extentOf(realizations(3, CLOSURE_CONTEXT), CLOSURE_CONTEXT));
+    // The damaged context is gone, so the command that wants it derives it; it is not there short.
+    const extent = await store.readExtent(tree('one'), ALL_EXTENT_REQUEST);
+    expect(extent?.resolutionContexts.map((row) => row.contextId)).toEqual([CLOSURE_CONTEXT]);
+    expect(extent?.resourceRealizations).toHaveLength(3);
+  });
+
+  it('is a miss when its ledger row is what went', async () => {
+    await store.writeExtent(tree('one'), extentOf(realizations(FILES)));
+    expect(damage('DELETE FROM "extent_groups" WHERE "groupId" = (SELECT MIN("groupId") FROM "extent_groups" WHERE "relation" = \'resource_realizations\')')).toBe(1);
+    expect(await held(tree('one'))).toBeUndefined();
+  });
+});

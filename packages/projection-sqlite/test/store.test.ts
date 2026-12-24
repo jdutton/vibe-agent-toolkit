@@ -778,6 +778,8 @@ describe('a row this process already decoded from the file is counted as repeate
     await store.readExtent(KEY, ALL_EXTENT_REQUEST);
     await store.writeBlobFacts(uncoveredBlobWrite(everyFormRows().rows));
     await store.writeExtent(KEY, sampleExtentRows(KEY.rootId));
+    // The extent write reads the tree back to merge into it, and says so; what follows repeats nothing.
+    __resetWorkCountersForTest();
 
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
     await store.readExtent(KEY, ALL_EXTENT_REQUEST);
@@ -959,8 +961,21 @@ function openStoreFile(at: string = directory): DatabaseSync {
  */
 function countExtentRows(database: DatabaseSync, table: string, key: ExtentKey): number {
   return (database
-    .prepare(`SELECT COUNT(*) AS total FROM "${table}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`)
+    .prepare(`SELECT COUNT(*) AS total FROM "extent_tree_groups" AS l JOIN "${table}" AS r ON r."groupId" = l."groupId"`
+      + ' WHERE l."storeRootId" = ? AND l."storeTreeHash" = ?')
     .get(key.rootId, key.treeHash) as { total: number }).total;
+}
+
+/** Rows of every extent-scoped table that no tree lists, and groups with no rows of their own: both must be none. */
+function strandedExtentRows(): number {
+  const database = openStoreFile();
+  try {
+    const listed = '(SELECT "groupId" FROM "extent_tree_groups")';
+    const count = (table: string): number => (database.prepare(`SELECT COUNT(*) AS total FROM "${table}" WHERE "groupId" NOT IN ${listed}`).get() as { total: number }).total;
+    return [...allSpecs().filter((spec) => spec.scope === 'extent').map((spec) => spec.name), 'extent_groups'].reduce((total, table) => total + count(table), 0);
+  } finally {
+    database.close();
+  }
 }
 
 /**
@@ -1112,11 +1127,13 @@ describe('eviction', () => {
     // and nothing ever reclaimed one.
     const evicting = openWithRetention(2);
     const oldest = treeKey('tree-1');
-    await evicting.writeExtent(oldest, extentBundle(BROAD));
-    await evicting.writeExtent(treeKey('tree-2'), extentBundle(BROAD));
+    // Each tree realizes its own path, so each has rows the others do not share.
+    const bundleOf = (path: string): ExtentScopedRows => extentBundle([...BROAD, { contextId: 'ext-own', resourceId: 'res-own', path }]);
+    await evicting.writeExtent(oldest, bundleOf('one.md'));
+    await evicting.writeExtent(treeKey('tree-2'), bundleOf('two.md'));
     const beforeEviction = storedRowTotal(oldest);
 
-    await evicting.writeExtent(treeKey('tree-3'), extentBundle(BROAD));
+    await evicting.writeExtent(treeKey('tree-3'), bundleOf('three.md'));
     await evicting.close();
 
     expect(beforeEviction).toBeGreaterThan(0);
@@ -1126,6 +1143,8 @@ describe('eviction', () => {
     expect(Object.values(storedRowCounts(oldest)).every((count) => count === 0)).toBe(true);
     expect(await store.readExtent(oldest, ALL_EXTENT_REQUEST)).toBeUndefined();
     expect(storedRowTotal(treeKey('tree-3'))).toBe(beforeEviction);
+    // …and the rows only it used are gone, while the ones it shared stayed.
+    expect(strandedExtentRows()).toBe(0);
   });
 
   it('leaves another root alone, however old its trees are', async () => {

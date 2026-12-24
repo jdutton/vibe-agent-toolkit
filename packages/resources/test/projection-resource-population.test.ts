@@ -19,6 +19,7 @@ import {
   type ResourcePopulationSource,
 } from '../src/projection/resource-population.js';
 import { emptyBlobRows } from '../src/projection/store-hydration.js';
+import { ALL_BLOB_REQUEST } from '../src/projection/store.js';
 import type {
   BlobFactsRead,
   BlobFactsWrite,
@@ -407,16 +408,19 @@ describe('buildResourceProjection', () => {
     const derived = await inOwnRun(buildCopying, options);
     const served = await inOwnRun(buildCopying, options);
 
-    // Derived: the run's own rows, every form.
-    if (!('rows' in derived.blobReferences)) throw new Error('a derived population hands its own rows');
-    const forms = new Set(derived.blobReferences.rows.map((row) => row.syntacticForm));
-    expect(forms).toContain('markdown-link');
-    expect([...forms].some((form) => !AST_SYNTACTIC_FORMS.has(form)), 'the fixture carries a lexical form').toBe(true);
-    // Served: the store, for exactly the keys the hit admitted, and the same AST rows in process.
+    expect(derived.outcome.population).toBe('derived');
     expect(served.outcome).toEqual({ population: 'store', stored: 'hit' });
-    if (!('stored' in served.blobReferences)) throw new Error('a hit hands the store');
-    const keyed = new Set(served.projection.resourceRealizations.flatMap((row) => (row.contentKey === null ? [] : [row.contentKey])));
-    expect(new Set(served.blobReferences.stored.contentKeys)).toStrictEqual(keyed);
+    for (const { projection, blobReferences } of [derived, served]) {
+      // The store, for exactly the keys the write held or the hit admitted, every form of them there.
+      if (!('stored' in blobReferences)) throw new Error('a run whose rows are in the store hands the store');
+      const { contentKeys } = blobReferences.stored;
+      const keyed = new Set(projection.resourceRealizations.flatMap((row) => (row.contentKey === null ? [] : [row.contentKey])));
+      expect(new Set(contentKeys)).toStrictEqual(keyed);
+      const { rows } = await store.readBlobFacts(contentKeys, ALL_BLOB_REQUEST);
+      const forms = new Set(rows.blobReferences.map((row) => row.syntacticForm));
+      expect(forms).toContain('markdown-link');
+      expect([...forms].some((form) => !AST_SYNTACTIC_FORMS.has(form)), 'the fixture carries a lexical form').toBe(true);
+    }
     expect(served.projection.astReferences).toStrictEqual(derived.projection.astReferences);
     expect(derived.projection.astReferences.every((row) => AST_SYNTACTIC_FORMS.has(row.syntacticForm))).toBe(true);
     expect(derived.projection.astReferences.length).toBeGreaterThan(0);

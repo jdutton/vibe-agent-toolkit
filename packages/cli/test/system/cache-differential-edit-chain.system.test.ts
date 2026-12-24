@@ -6,11 +6,13 @@
  *
  * The chain moves the working tree every way git can see: a file edited, added, deleted, renamed,
  * copied or made executable, a directory replaced by a file or a link, an ignore rule, the config,
- * a commit, and a return to an earlier tree.
+ * a commit, and a return to an earlier tree. One step loses a stored row instead, which must cost
+ * a rebuild and never an answer.
  */
 
 import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
@@ -20,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { DUMPED_RELATIONS, dumpSqlOf, rowsByContent } from '../helpers/cache-differential.js';
+import { storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
 const CONFIG = 'vibe-agent-toolkit.config.yaml';
@@ -97,6 +100,7 @@ async function dump(root: string, store: 'sqlite' | 'off'): Promise<{ rows: Reco
 /** What a step may use: the tree, a draw, and git. */
 interface Step {
   readonly root: string;
+  readonly cache: string;
   readonly below: (limit: number) => number;
   readonly ordinal: number;
 }
@@ -169,7 +173,25 @@ const EDITS: Readonly<Record<string, (step: Step) => void>> = {
   back: ({ root }) => {
     runGitOrThrow(['checkout', '-q', '-f', 'HEAD', '--', '.'], { cwd: root });
   },
+  loseStoredRow,
 };
+
+/** Lose one stored realization of the tree last used, leaving what recorded it. */
+function loseStoredRow({ cache }: Step): void {
+  const [file, ...others] = storeFilesUnder(cache);
+  if (file === undefined || others.length > 0) throw new Error(`expected one store under ${cache}`);
+  const database = new DatabaseSync(file);
+  try {
+    const { changes } = database.prepare(
+      'DELETE FROM "resource_realizations" WHERE ("groupId", "groupOrdinal") IN (SELECT r."groupId", r."groupOrdinal" FROM'
+      + ' (SELECT "storeRootId", "storeTreeHash" FROM "extents" ORDER BY "usedAt" DESC, "rowid" DESC LIMIT 1)'
+      + ' JOIN "extent_tree_groups" AS l USING ("storeRootId", "storeTreeHash") JOIN "resource_realizations" AS r USING ("groupId") LIMIT 1)',
+    ).run();
+    expect(Number(changes), 'the tree last used held a realization to lose').toBe(1);
+  } finally {
+    database.close();
+  }
+}
 
 /** Every kind of edit once, in a seeded order, so a chain skips none. */
 function chainOf(random: () => number): string[] {
@@ -182,9 +204,10 @@ function chainOf(random: () => number): string[] {
 }
 
 describe('a store kept across a chain of random edits', () => {
-  // One order of the thirteen edits; another seed is another order, and each costs its own half minute of git.
+  // One order of the edits; another seed is another order, and each costs its own half minute of git.
   it.each([1])('answers every relation as a store-off run does, after each edit: chain %i', async (seed) => {
-    vi.stubEnv(VAT_CACHE_DIR_ENV, scratch('vat-edit-chain-cache-'));
+    const cache = scratch('vat-edit-chain-cache-');
+    vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
     const root = writeCorpus(scratch('vat-edit-chain-tree-'), TREE);
     commitTestFixture(root);
     // An ignored tree no edit reaches, which every run enumerates.
@@ -194,7 +217,7 @@ describe('a store kept across a chain of random edits', () => {
     for (const relation of CHAINED) expect(primed.rows[relation], `the tree fills ${relation}`).toBeDefined();
     const done: string[] = [];
     for (const [ordinal, name] of chainOf(random).entries()) {
-      EDITS[name]?.({ root, below: (limit) => Math.floor(random() * limit), ordinal });
+      EDITS[name]?.({ root, cache, below: (limit) => Math.floor(random() * limit), ordinal });
       done.push(name);
       const label = `chain ${String(seed)}, after ${done.join(', ')}`;
       const rebuilt = await dump(root, 'sqlite');
@@ -206,5 +229,34 @@ describe('a store kept across a chain of random edits', () => {
       expect(rebuilt.rows, `${label}: the rebuild`).toEqual(reference.rows);
       expect(next.rows, `${label}: the next run`).toEqual(reference.rows);
     }
+  });
+
+  // Known defect "An edit to a declared gitignored file is served stale": git's tree cannot see it.
+  // Sharing rows must widen it neither way: not into the rebuild of another tree, and not past the
+  // three trees a root keeps.
+  it('an ignored file\'s edit is in the next rebuild, and an earlier tree is stale only while it is kept', async () => {
+    vi.stubEnv(VAT_CACHE_DIR_ENV, scratch('vat-ignored-edit-cache-'));
+    const root = writeCorpus(scratch('vat-ignored-edit-tree-'), TREE);
+    commitTestFixture(root);
+    writeCorpus(root, { 'dist/out.md': '# Built\n' });
+    const first = await dump(root, 'sqlite');
+
+    writeCorpus(root, { 'dist/out.md': '# Built again\n\n[one](../docs/one.md)\n' });
+    edit(root, 'docs/one.md', 1);
+    expect((await dump(root, 'sqlite')).rows, 'the rebuild of another tree').toEqual((await dump(root, 'off')).rows);
+
+    EDITS['back']?.({ root, cache: '', below: () => 0, ordinal: 0 });
+    const returned = await dump(root, 'sqlite');
+    expect(returned.population).toBe('store');
+    expect(returned.rows, 'the kept tree, as it was stored').toEqual(first.rows);
+
+    for (const ordinal of [2, 3, 4]) {
+      edit(root, 'docs/one.md', ordinal);
+      await dump(root, 'sqlite');
+    }
+    EDITS['back']?.({ root, cache: '', below: () => 0, ordinal: 0 });
+    const evicted = await dump(root, 'sqlite');
+    expect(evicted.population, 'three newer trees put it out').toBe('derived');
+    expect(evicted.rows).toEqual((await dump(root, 'off')).rows);
   });
 });

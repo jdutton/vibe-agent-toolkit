@@ -35,6 +35,10 @@
  *   mode `rowsets-until-killed` — write row sets of `nodes` nodes each, four per
  *                      write, until the parent kills the process
  *
+ * Usage: node store-writer-child.mjs <directory> <writerId> extents-until-killed <rows>
+ *   mode `extents-until-killed` - write trees of `rows` rows a table, each half of the one
+ *                      before, one write each, until the parent kills the process
+ *
  * Usage: node store-writer-child.mjs <directory> <writerId> reduces <answers>
  *   mode `reduces`   - write `answers` stored reduce answers, one write each, keys `shared-<n>`
  *                      (the same keys in every writer, so the writers overlap on them) and
@@ -229,6 +233,21 @@ async function rowSetsUntilKilled(store = openSqliteFactStore({ directory, blobT
   await rowSetsUntilKilled(store, write + 1);
 }
 
+/** The one root every extent writer files its trees under. */
+const SHARED_ROOT = 'root-shared';
+
+/**
+ * Write one tree after another until the parent kills the process. Each tree is a window half a
+ * tree further along the same rows, so every write adds rows, shares some and, past retention, evicts.
+ */
+async function extentsUntilKilled(store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES }), write = 0) {
+  const from = Math.floor((iterations * write) / 2);
+  const all = extentBundle('r', from + iterations);
+  const rows = { ...all, roots: all.roots.slice(from), zoneProvenance: all.zoneProvenance.slice(from) };
+  await store.writeExtent({ rootId: SHARED_ROOT, treeHash: `tree-${writerId}-${write}` }, rows);
+  await extentsUntilKilled(store, write + 1);
+}
+
 /** The subjects every reduce writer answers: few, so the writers' answers share them. */
 const REDUCE_SUBJECTS = [0, 1, 2].map((slot) => contractReduceSubject(`packages/p${slot}/tsconfig.json`, 'shared-anchor'));
 
@@ -269,12 +288,12 @@ async function repeatedWrites() {
       await forEachInOrder(indexes, (index) =>
         store.writeBlobFacts({ rows: blobBundle(key(writerId, index)), coveredAtRead: [], settledAtRead: [] }),
       );
-      await store.writeExtent({ rootId: 'root-shared', treeHash: `tree-${writerId}` }, extentBundle('r', 1));
+      await store.writeExtent({ rootId: SHARED_ROOT, treeHash: `tree-${writerId}` }, extentBundle('r', 1));
     } else {
       // Alternate the row count so a stale half is detectable rather than
       // accidentally matching the fresh half.
       await forEachInOrder(indexes, (index) =>
-        store.writeExtent({ rootId: 'root-shared', treeHash: 'tree-contended' }, extentBundle('r', (index % 3) + 1)),
+        store.writeExtent({ rootId: SHARED_ROOT, treeHash: 'tree-contended' }, extentBundle('r', (index % 3) + 1)),
       );
     }
   } finally {
@@ -287,4 +306,5 @@ else if (mode === 'covering-rowsets') await coveringRowSetWrite();
 else if (mode === 'reduces') await reduceWrites();
 else if (mode === 'reduces-killed') await reducesKilled();
 else if (mode === 'rowsets-until-killed') await rowSetsUntilKilled();
+else if (mode === 'extents-until-killed') await extentsUntilKilled();
 else await repeatedWrites();

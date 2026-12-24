@@ -69,7 +69,7 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
     });
   });
 
-  it('holds exactly the ledgers and the reduce documents', () => {
-    expect(Object.keys(STORE_BOOKKEEPING_TABLES)).toStrictEqual(['extents', 'blobKeys', 'rowSetKeys', 'reduceKeys', 'reduceDocuments']);
+  it('holds exactly the ledgers, the extent groups and the reduce documents', () => {
+    expect(Object.keys(STORE_BOOKKEEPING_TABLES)).toStrictEqual(['extents', 'extentGroups', 'extentTreeGroups', 'blobKeys', 'rowSetKeys', 'reduceKeys', 'reduceDocuments']);
   });
 });

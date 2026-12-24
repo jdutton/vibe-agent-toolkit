@@ -40,18 +40,18 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
   59: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
   61: ['store.reads.extent', 'store.reads.blob'],
   62: ['store.rows.decoded.persistent'],
-  79: ['extent.derived', 'extent.served', 'blob.storeServed', 'harness.pairsDerived'],
-  88: ['rowSet.rows.decoded'],
-  102: ['resolve.tsconfig.configs', 'resolve.tsconfig.waves', 'resolve.tsconfig.entriesListed'],
-  103: [
+  80: ['extent.derived', 'extent.served', 'blob.storeServed', 'harness.pairsDerived'],
+  89: ['rowSet.rows.decoded'],
+  103: ['resolve.tsconfig.configs', 'resolve.tsconfig.waves', 'resolve.tsconfig.entriesListed'],
+  104: [
     'resolve.ts.configs', 'resolve.ts.files', 'resolve.ts.references', 'resolve.ts.hosts',
     'resolve.ts.outputMapBuilds', 'resolve.ts.outputMapEntries', 'resolve.ts.modeStandIns',
   ],
-  133: ['hydration.rows.written', 'hydration.rows.copied'],
-  137: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
-  146: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
-  190: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
-  193: ['resolve.tsconfig.declared'],
+  134: ['hydration.rows.written', 'hydration.rows.copied'],
+  138: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
+  147: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
+  191: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
+  194: ['resolve.tsconfig.declared'],
 };
 
 /** I10's own term for the store's write side, which no counted row restates. */
@@ -148,9 +148,9 @@ export const UNCOUNTED_COST_ROWS: Readonly<Record<number, UncountedCostRow>> = {
   67: { mechanism: 'lease claim', status: 'unbuilt' },
   77: { mechanism: 'leases and pinned bytes', status: 'unbuilt' },
   78: { mechanism: 'stat memo', status: 'unbuilt' },
-  134: { mechanism: 'lens', status: 'unbuilt' },
-  135: { mechanism: 'racy re-hash', status: 'unbuilt' },
-  154: {
+  135: { mechanism: 'lens', status: 'unbuilt' },
+  136: { mechanism: 'racy re-hash', status: 'unbuilt' },
+  155: {
     mechanism: "worker round trip (measured by the lab's parse-facet tier row, not a work counter)",
     status: 'unbuilt',
   },
