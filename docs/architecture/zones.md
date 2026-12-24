@@ -478,7 +478,8 @@ treats that as a miss, never a served gap — a store hit requires an empty harn
 in memory over what the read returned, or the read is discarded and the caller re-derives.
 A projection, served from the store or rebuilt after an edit, reads the harness tables. The lanes
 that copy or never use the lexical reference rows ask for `QUERY_BLOB_REQUEST`, which leaves those
-rows out; the others ask for `ALL_BLOB_REQUEST`. A warm run's stored admission reads
+rows out; the others ask for `ALL_BLOB_REQUEST`. A query that names no per-file relation asks for
+`PATH_BLOB_REQUEST`, which has the harness tables for that same frontier check. A warm run's stored admission reads
 `ADMISSION_BLOB_REQUEST`, the fact reader's tables with `blob_references` in its AST forms only, so
 it decodes no harness row and no lexical reference row.
 

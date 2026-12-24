@@ -1,8 +1,6 @@
+import { FETCH_CACHE_NOT_OWNED_CODE } from '@vibe-agent-toolkit/schema';
 import { safePath, toForwardSlash, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { applyTreePlan, isParkedTreeEntry, applyTreePlanOrLeftover, planTreeChanges, mkdirSyncReal, outside } from '@vibe-agent-toolkit/utils/io';
-
-/** A fetch-cache root or entry that another user owns: VAT will not read, replace or verify it. */
-export const FETCH_CACHE_NOT_OWNED_CODE = 'FETCH_CACHE_NOT_OWNED';
 
 export interface CachedFetchArgs {
   /** Per-user cache root (created 0700 if absent). */

@@ -8,12 +8,13 @@
  *
  * The run holds a content key's blob rows in UNITS: one per non-partitioned table, one per
  * reference form of `blobReferences`, and one for the two harness tables together. Each unit of a
- * key holds ONE promise of its rows, registered, in flight or settled, before the request that
- * reads it awaits anything. A request reads, for each key, only the units with no promise yet, and
- * awaits the promise of every unit it asks for: overlapping callers share one read per unit, a
- * repeated request reads nothing, and no row is decoded twice in a run. A read that rejects
- * withdraws the promises it registered, so a later request reads those units again. Every read
- * returns, in the rows' own transaction, which of its keys the ledger holds (`present`).
+ * key holds the store read its rows come from, registered, in flight or settled, before the request
+ * that starts the read awaits anything. A request reads, for each key, only the units with no read
+ * yet, and awaits each read its units hold, once: overlapping callers share one read per unit, a
+ * repeated request reads nothing, and no row is decoded twice in a run. A store read is ONE promise
+ * however many keys and units it answers. One that rejects is withdrawn from every unit it was
+ * registered under, so a later request reads those units again. Every read returns, in the rows'
+ * own transaction, which of its keys the ledger holds (`present`).
  *
  * Joining units from several reads is sound because blob rows are a function of the key under one
  * VAT version and leave the store only with the key's ledger row: an evict-and-rewrite files the
@@ -170,14 +171,17 @@ interface HeldUnit {
 /** The harness tables, one unit per key. */
 const HARNESS_UNIT: HeldUnit = { id: 'harness', tables: HARNESS_TABLES, form: undefined };
 
+/** One store read's rows, by table, then by the text of the identity they are filed under; an identity with no row of a table is not in it. */
+type GroupRead = ReadonlyMap<string, ReadonlyMap<string, readonly Row[]>>;
+
 /**
- * What a run holds of one identity (a content key, or a row set): a promise of each unit's rows,
- * in flight or settled, and whether any read found it absent from the ledger (sticky until a write
- * or the lane forgets it).
+ * What a run holds of one identity (a content key, or a row set): the store read each unit's rows
+ * come from, in flight or settled and shared by every identity and unit it answers, and whether any
+ * read found the identity absent from the ledger (sticky until a write or the lane forgets it).
  */
 interface HeldIdentity {
   absent: boolean;
-  readonly units: Map<string, Promise<TableRows>>;
+  readonly units: Map<string, Promise<GroupRead>>;
 }
 
 /**
@@ -192,7 +196,7 @@ interface HeldTier<Id, Request> {
   tablesOf(request: Request): readonly string[];
   /** @returns The units a request asks for, each once */
   unitsOf(request: Request): readonly HeldUnit[];
-  /** @returns The one request reading the units of `request` an identity holds no promise of, or `undefined` when it holds them all */
+  /** @returns The one request reading the units of `request` an identity holds no read of, or `undefined` when it holds them all */
   missingFrom(held: HeldIdentity, request: Request): Request | undefined;
   /** @returns A request's identity, so the ids read under the same request are read together */
   requestId(request: Request): string;
@@ -316,7 +320,7 @@ function blobUnitsOf(request: BlobRequest<BlobScopedTableName>): HeldUnit[] {
 }
 
 /**
- * The units of a blob request a key holds no promise of, as the one request that reads them: a
+ * The units of a blob request a key holds no read of, as the one request that reads them: a
  * requested harness table brings the other, so a `(key, harness)` pair's facts and imports come
  * from one read.
  */
@@ -330,14 +334,6 @@ function blobsMissingFrom(held: HeldIdentity, request: BlobRequest<BlobScopedTab
   });
   if (tables.length === 0) return undefined;
   return { tables: [...new Set(tables)], referenceForms: forms.size === asked.size ? request.referenceForms : forms };
-}
-
-/** One unit's rows out of one identity's rows. */
-function rowsOfUnit(unit: HeldUnit, rows: Readonly<Record<string, readonly Row[]>> | undefined): TableRows {
-  return Object.fromEntries(unit.tables.map((table) => {
-    const tableRows = rows?.[table] ?? [];
-    return [table, unit.form === undefined ? tableRows : tableRows.filter((row) => row['syntacticForm'] === unit.form)];
-  }));
 }
 
 /** A blob request's identity, so the keys read under the same request are read together. */
@@ -448,14 +444,17 @@ async function readTier<Id, Request>(
  *
  * @throws {StoreTierReadError} When a stored row names no identity: a damaged store
  */
-function rowsByIdentity<Id, Request>(tier: HeldTier<Id, Request>, request: Request, texts: readonly string[], rows: TableRows): Map<string, Record<string, Row[]>> {
-  const tables = tier.tablesOf(request);
-  const byIdentity = new Map<string, Record<string, Row[]>>();
-  for (const text of texts) byIdentity.set(text, Object.fromEntries(tables.map((table) => [table, []])));
-  for (const table of tables) {
-    for (const row of rows[table] ?? []) byIdentity.get(tier.identityOfRow(table, row))?.[table]?.push(row);
-  }
-  return byIdentity;
+function rowsByIdentity<Id, Request>(tier: HeldTier<Id, Request>, request: Request, rows: TableRows): GroupRead {
+  return new Map(tier.tablesOf(request).map((table) => {
+    const byIdentity = new Map<string, Row[]>();
+    for (const row of rows[table] ?? []) {
+      const text = tier.identityOfRow(table, row);
+      const identityRows = byIdentity.get(text);
+      if (identityRows === undefined) byIdentity.set(text, [row]);
+      else identityRows.push(row);
+    }
+    return [table, byIdentity] as const;
+  }));
 }
 
 /**
@@ -494,20 +493,6 @@ function keysNamedBy(write: BlobFactsWrite): readonly ContentKey[] {
     if (key === undefined) throw new Error(`a blob row names ${JSON.stringify(text)}, which is no content key`);
     return key;
   });
-}
-
-/** One identity's rows out of its units' settled rows. */
-function identityRowsOf<Id, Request>(tier: HeldTier<Id, Request>, held: HeldIdentity, units: readonly TableRows[]): TableRows {
-  if (held.absent) return {};
-  const merged: Record<string, Row[]> = {};
-  for (const unitRows of units) {
-    for (const [table, rows] of Object.entries(unitRows)) merged[table] = [...(merged[table] ?? []), ...(rows ?? [])];
-  }
-  for (const [table, rows] of Object.entries(merged)) {
-    const order = tier.heldOrder(table);
-    if (order !== undefined) rows.sort(order);
-  }
-  return merged;
 }
 
 /** The rows a caller asked for, out of each identity's rows. */
@@ -551,28 +536,6 @@ interface HeldExtent {
   readonly rows: TableRows | undefined;
 }
 
-/** One group read's answer, split by identity: which the ledger holds, and each one's rows. */
-interface GroupRead {
-  readonly present: ReadonlySet<string>;
-  readonly byIdentity: ReadonlyMap<string, Readonly<Record<string, readonly Row[]>>>;
-}
-
-/**
- * Register an identity's promise of one unit's rows from a group read: settling, it marks the
- * identity absent when the read finds it so; rejecting, it withdraws itself, so a later request
- * reads the unit again.
- */
-function registerUnit(text: string, held: HeldIdentity, unit: HeldUnit, read: Promise<GroupRead>): void {
-  const rows = read.then(({ present, byIdentity }) => {
-    if (!present.has(text)) held.absent = true;
-    return rowsOfUnit(unit, byIdentity.get(text));
-  });
-  held.units.set(unit.id, rows);
-  rows.catch(() => {
-    if (held.units.get(unit.id) === rows) held.units.delete(unit.id);
-  });
-}
-
 /** One identity a caller asks for: the id, and what the run holds of it. */
 interface AskedIdentity<Id> {
   readonly id: Id;
@@ -580,9 +543,11 @@ interface AskedIdentity<Id> {
 }
 
 /**
- * Start, for each identity, the read of the units of `request` it holds no promise of: one read
- * per group of identities missing the same units, each unit's promise registered before anything
- * is awaited. An identity a read found absent reads nothing.
+ * Start, for each identity, the read of the units of `request` it holds none of: one read per group
+ * of identities missing the same units, registered under each of those units before anything is
+ * awaited. Settling, it marks absent the identities the ledger does not hold; rejecting, it
+ * withdraws itself, so a later request reads those units again. An identity a read found absent
+ * reads nothing.
  */
 function readMissingUnits<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore, asked: ReadonlyMap<string, AskedIdentity<Id>>, request: Request): void {
   const groups = new Map<string, { readonly request: Request; readonly members: [string, AskedIdentity<Id>][] }>();
@@ -595,22 +560,58 @@ function readMissingUnits<Id, Request>(tier: HeldTier<Id, Request>, store: FactS
     groups.set(id, group);
   }
   for (const group of groups.values()) {
-    const texts = group.members.map(([text]) => text);
-    const read = readTier(tier, store, group.members.map(([, member]) => member.id), group.request)
-      .then(({ rows, present }) => ({ present, byIdentity: rowsByIdentity(tier, group.request, texts, rows) }));
-    const units = tier.unitsOf(group.request);
-    for (const [text, member] of group.members) for (const unit of units) registerUnit(text, member.held, unit, read);
+    const read = readTier(tier, store, group.members.map(([, member]) => member.id), group.request).then(({ rows, present }) => {
+      const byIdentity = rowsByIdentity(tier, group.request, rows);
+      for (const [text, member] of group.members) if (!present.has(text)) member.held.absent = true;
+      return byIdentity;
+    });
+    const unitIds = tier.unitsOf(group.request).map((unit) => unit.id);
+    for (const [, { held }] of group.members) for (const id of unitIds) held.units.set(id, read);
+    read.catch(() => {
+      for (const [, { held }] of group.members) for (const id of unitIds) if (held.units.get(id) === read) held.units.delete(id);
+    });
   }
 }
 
-/** One identity's rows of the units a caller asks for, once every unit's read has settled. */
-async function settledRowsOf<Id, Request>(tier: HeldTier<Id, Request>, held: HeldIdentity, units: readonly HeldUnit[]): Promise<TableRows> {
-  const pending = held.absent ? [] : units.map((unit) => {
-    const rows = held.units.get(unit.id);
-    if (rows === undefined) throw new TypeError(`the stored ${tier.name} unit ${unit.id} was asked and never registered`);
-    return rows;
-  });
-  return identityRowsOf(tier, held, await Promise.all(pending));
+/** The store read an identity holds a unit's rows from: every unit asked for was registered before it is awaited. */
+function readHolding(tierName: HeldTierName, held: HeldIdentity, unit: HeldUnit): Promise<GroupRead> {
+  const read = held.units.get(unit.id);
+  if (read === undefined) throw new TypeError(`the stored ${tierName} unit ${unit.id} was asked and never registered`);
+  return read;
+}
+
+/** Every store read some identities' units are held from, settled, each awaited once. */
+async function settledReads<Id>(tierName: HeldTierName, asked: Iterable<AskedIdentity<Id>>, units: readonly HeldUnit[]): Promise<ReadonlyMap<Promise<GroupRead>, GroupRead>> {
+  const reads = new Set<Promise<GroupRead>>();
+  for (const { held } of asked) {
+    if (!held.absent) for (const unit of units) reads.add(readHolding(tierName, held, unit));
+  }
+  return new Map(await Promise.all([...reads].map(async (read) => [read, await read] as const)));
+}
+
+/** One identity's rows of the units a caller asks for, out of the settled reads they are held from. */
+function identityRowsOf<Id, Request>(
+  tier: HeldTier<Id, Request>,
+  [text, { held }]: readonly [string, AskedIdentity<Id>],
+  units: readonly HeldUnit[],
+  settled: ReadonlyMap<Promise<GroupRead>, GroupRead>,
+): TableRows {
+  if (held.absent) return {};
+  const merged: Record<string, readonly Row[]> = {};
+  for (const unit of units) {
+    const read = settled.get(readHolding(tier.name, held, unit));
+    for (const table of unit.tables) {
+      const all = read?.get(table)?.get(text) ?? [];
+      const rows = unit.form === undefined ? all : all.filter((row) => row['syntacticForm'] === unit.form);
+      const before = merged[table];
+      merged[table] = before === undefined ? rows : [...before, ...rows];
+    }
+  }
+  for (const [table, rows] of Object.entries(merged)) {
+    const order = tier.heldOrder(table);
+    if (order !== undefined) merged[table] = [...rows].sort(order);
+  }
+  return merged;
 }
 
 /** What a run holds of one tier of one store, per identity, per unit. */
@@ -637,7 +638,7 @@ function heldReads<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore): 
     return identity;
   };
   return {
-    rowsOf: (ids, request) => {
+    rowsOf: async (ids, request) => {
       const asked = new Map<string, AskedIdentity<Id>>();
       for (const id of ids) {
         const text = tier.textOf(id);
@@ -645,7 +646,8 @@ function heldReads<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore): 
       }
       readMissingUnits(tier, store, asked, request);
       const units = tier.unitsOf(request);
-      return Promise.all([...asked.values()].map((member) => settledRowsOf(tier, member.held, units)));
+      const settled = await settledReads(tier.name, asked.values(), units);
+      return [...asked].map((member) => identityRowsOf(tier, member, units, settled));
     },
     forget: (texts) => {
       for (const text of texts) held.delete(text);

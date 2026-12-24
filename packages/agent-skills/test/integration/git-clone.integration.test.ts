@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { cloneGitSource, GIT_SUBPATH_INVALID_CODE } from '../../src/skill-source/git-clone.js';
+import { cloneGitSource } from '../../src/skill-source/git-clone.js';
 import { makeBareRepoWithSkill } from '../skill-source/test-helpers.js';
 
 let bareUrl: string;

@@ -4,10 +4,11 @@
  */
 import { existsSync, readdirSync } from 'node:fs';
 
+import { SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/schema';
 import { hideUrlSecrets, safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BootstrapNeededError, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '../../src/skill-test/failure-reason.js';
+import { BootstrapNeededError } from '../../src/skill-test/failure-reason.js';
 import { runSkillTestHarness, type RunHarnessOptions, type RunHarnessResult } from '../../src/skill-test/run-harness.js';
 import { makeBareRepoWithSkill, rejectionOf, setupSkillSourceTestSuite, stubGitUrls } from '../skill-source/test-helpers.js';
 import { skillMd, writeEvalSuite } from '../skill-test/eval-fixture.js';

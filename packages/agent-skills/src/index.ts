@@ -183,14 +183,14 @@ export type {
 export { asPackagerRefusal, isSkillPackagingInputError, SKILL_PACKAGE_CHECKS_FAILED_CODE, SKILL_PACKAGING_INPUT_INVALID_CODE, SkillPackageChecksFailedError } from './packaging-errors.js';
 
 // Skill source primitives
-export { cloneGitSource, GIT_SUBPATH_INVALID_CODE, type GitCloneResult } from './skill-source/git-clone.js';
+export { cloneGitSource, type GitCloneResult } from './skill-source/git-clone.js';
 
 // Unified skill-source resolution (spec §11c)
 export { locateSkillSource, resolveSkillSource, type ResolveSkillSourceOptions } from './skill-source/resolve-skill-source.js';
 // What `locateSkillSource` throws for an npm source spec with no version pin.
 export { SKILL_SOURCE_SPEC_INVALID_CODE } from './skill-source/sources/npm-source.js';
 // What `resolveSkillSource` throws for a source tree that holds a symlink (one the OS will not read is an `FsFaultError`).
-export { SKILL_SOURCE_UNREADABLE_CODE, SkillSourceUnreadableError } from './skill-source/stage.js';
+export { SkillSourceUnreadableError } from './skill-source/stage.js';
 export type {
   SkillSource,
   ResolvedSkillSource,
@@ -225,7 +225,6 @@ export type {
   HookRef,
   InstallInventory,
   InventoryProjection,
-  InventorySerialized,
   LspRef,
   MarketplaceInventory,
   McpRef,
@@ -241,7 +240,6 @@ export {
   isPluginInventory,
   isSkillInventory,
   countInventories,
-  InventorySerializedSchema,
   serializedInventory,
   unreadableParseErrors,
   detectDeclaredButMissing,

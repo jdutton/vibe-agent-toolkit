@@ -15,13 +15,14 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { GIT_CLONE_FAILED_CODE, GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { parseGitUrl, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir, COPY_LINK_ESCAPES_SOURCE_CODE, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { cloneGitSource, GIT_CLONE_FAILED_CODE, GIT_SUBPATH_INVALID_CODE } from '../../src/skill-source/git-clone.js';
+import { cloneGitSource } from '../../src/skill-source/git-clone.js';
 import { makeBareRepoWithSkill } from '../skill-source/test-helpers.js';
 
 /** A directory outside every clone, holding a file no clone owns. */

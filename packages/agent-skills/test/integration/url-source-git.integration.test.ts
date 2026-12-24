@@ -1,12 +1,11 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 
+import { GIT_CLONE_FAILED_CODE, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
-import { GIT_CLONE_FAILED_CODE } from '../../src/skill-source/git-clone.js';
 import { resolveUrlSource } from '../../src/skill-source/sources/url-source.js';
-import { SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '../../src/skill-test/failure-reason.js';
 import { makeBareRepoWithSkill, rejectionOf, setupSkillSourceTestSuite, stubGitUrls } from '../skill-source/test-helpers.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 

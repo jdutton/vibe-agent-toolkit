@@ -269,9 +269,9 @@ function runProjectionQuery(options: {
   return withQueriedProjection(
     // `statements` as well as `preflight`, and the two are not redundant: the
     // preflight COMPILES this statement early, while `statements` decides which
-    // projection tables are hydrated and which lenses are evaluated at all. One
-    // statement, two questions asked of it.
-    { root, verb: 'resources query', logger, preflight: [{ sql, parameters }], statements: [sql], base },
+    // projection tables are hydrated, which lenses are evaluated and, with
+    // `perFileRows: 'as-named'`, whether a hit reads the per-file rows at all.
+    { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base },
     (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
       // 🔑 Stderr, never the document: the document's findings are only the routed files the answer
       // omits (`rowSetFindings`, a `*_FILE_NO_ROWS` error each). Said only when the statement reads the data instance, since only then

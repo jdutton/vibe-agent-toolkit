@@ -217,16 +217,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** the link validators in [`agent-skills`](../../packages/agent-skills/src/validators/)
 - **Fix:** one code for one cause, emitted by one validator that every lane calls.
 
-### `command-refusal.ts` imports the whole agent-skills barrel for six constants
-
-- **Severity:** Minor · **Effort:** S · **User-visible:** no
-- **Mechanism:** the refusal map exists so a helper that only needs to refuse does not load heavy
-  modules. It still imports six code constants from `@vibe-agent-toolkit/agent-skills`, whose
-  package exports only `.`, so loading the map loads the whole barrel.
-- **Where:** [`command-refusal.ts:22-29`](../../packages/cli/src/utils/command-refusal.ts),
-  [`agent-skills/package.json`](../../packages/agent-skills/package.json) (`exports`)
-- **Fix:** add a light agent-skills subpath that exports the code constants, and import from it.
-
 ### `vat skill test run` with an expired `claude` login is `INTERNAL_ERROR`
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes
@@ -546,7 +536,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   also `INPUT_UNREADABLE`, where the rest of VAT calls a missing tool `BACKEND_UNAVAILABLE`.
 - **Where:** `fetchFailure` in
   [`url-source.ts`](../../packages/agent-skills/src/skill-source/sources/url-source.ts),
-  [`failure-reason.ts`](../../packages/agent-skills/src/skill-test/failure-reason.ts)
+  [`library-error-codes.ts`](../../packages/schema/src/library-error-codes.ts)
 - **Fix:** split the fetch error by cause (the remote did not answer / the bytes are wrong) and
   map the first to `EXTERNAL_API_FAILED`; probe for `git` before cloning.
 
@@ -1153,7 +1143,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Reproduce:** take `resetGitTrackerCache()` out of `asOwnProcess` in
   `cache-differential-edit-chain.system.test.ts`, set `SEED` to 8 and run it.
 - **Where:** `gitTrackerCache` in
-  [`distributed-tree.ts`](../../packages/cli/src/commands/audit/distributed-tree.ts)
+  [`git-trackers.ts`](../../packages/cli/src/utils/git-trackers.ts)
 - **Fix:** hold the oracle in the run (`withRunContext`, `withPopulationRun`), not in the module.
 
 ### A directory whose mode shuts it is answered differently with the store off, cold and warm

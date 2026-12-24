@@ -7,13 +7,13 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 
+import { SKILL_SOURCE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { resolveExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { expect, it } from 'vitest';
 
 import { resolvePathSource } from '../../src/skill-source/sources/path-source.js';
-import { SKILL_SOURCE_UNREADABLE_CODE } from '../../src/skill-source/stage.js';
 import { useSkillSourceSuite } from '../skill-source/test-helpers.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 

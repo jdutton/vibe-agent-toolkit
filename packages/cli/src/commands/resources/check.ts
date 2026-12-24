@@ -1858,7 +1858,9 @@ function runOutcome(options: {
   // 🪤 `examined` statements included, or a relation only they name is absent, so the statement
   // fails with "no such table".
   const statements = Object.values(checks).flatMap((check) => checkStatements(check));
-  return withQueriedProjection({ root, verb: 'resources check', logger, statements, base }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
+  // `check` reads every per-file table, so it notices a lost row even when no check names that table.
+  // The exceptions are a lexical reference and a harness import, which no run notices.
+  return withQueriedProjection({ root, verb: 'resources check', perFileRows: 'all', logger, statements, base }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
     // 🔑 Emitted HERE, inside the callback, because this is the one place where
     // the provenance and the extent are both exactly in hand — and emitted the
     // INSTANT population completes, because its arrival is what tells a

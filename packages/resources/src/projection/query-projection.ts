@@ -9,6 +9,9 @@
  * derivation's write, the run database copies them inside SQLite, and the in-process projection
  * holds the AST forms alone.
  *
+ * A run in which nothing reads a per-file relation goes further and leaves them all in the store:
+ * it holds a {@link PathProjection}, and asks for {@link PATH_BLOB_REQUEST}.
+ *
  * The membership lane (`buildResourcePopulation`: the parent of `vat validate`, and every verb that
  * admits a registry) opens no run database, and what it takes from a rebuilt tree is realizations,
  * conditions and the facts admission builds links from. So it holds the same projection.
@@ -30,7 +33,7 @@ import { AST_SYNTACTIC_FORMS } from './blob-references.js';
 import type { PopulationOutcome } from './merge.js';
 import type { Projection } from './projection.js';
 import type { RowSetId } from './row-set-id.js';
-import { ALL_BLOB_REQUEST, type BlobRequest, type BlobScopedTableName, type FactStore } from './store.js';
+import { ALL_BLOB_REQUEST, type BlobRequest, type BlobScopedTableName, type ExtentScopedTableName, type FactStore } from './store.js';
 
 /** A reference form a parser's AST produces: every form but the lexer's. */
 type AstSyntacticForm = Exclude<ReferenceSyntacticForm, LexicalReference['syntacticForm']>;
@@ -48,6 +51,31 @@ export interface QueryProjection extends Omit<Projection, 'blobReferences'> {
 }
 
 /**
+ * What the query lane holds of a store hit when nothing the run asks reads a per-file relation:
+ * every extent-scoped table, and the two per-file tables the run itself reports from
+ * (`describeBlobRefusals`): the conditions, from which a file refused in an earlier run is refused
+ * again, and the one `blobs` row per file, which says a file was decoded with the wrong encoding.
+ * Every other per-file row stays in the store, undecoded.
+ *
+ * A {@link QueryProjection} is one too, so code written over this type takes either. The reverse
+ * does not compile: {@link wholeQueryProjection} is the one way back.
+ */
+export type PathProjection = Pick<Projection, ExtentScopedTableName | 'blobs' | 'blobConditions'>;
+
+/**
+ * The projection as a whole one, for a reader of the per-file tables.
+ *
+ * @param projection - What a query-lane population handed over
+ * @returns The same projection
+ * @throws Error When it holds only what {@link PathProjection} does: a lane invariant, since a run
+ *   that reads a per-file table must not have asked for `'unread'`
+ */
+export function wholeQueryProjection(projection: PathProjection | QueryProjection): QueryProjection {
+  if ('astReferences' in projection) return projection;
+  throw new Error('This run left the per-file rows in the store, and a reader of them was reached. This is a VAT bug.');
+}
+
+/**
  * Where the run database's `blob_references` come from: the run's own decoded rows (no store, or
  * a run that read every form), or the store that holds them, restricted to exactly the content keys
  * the population names. The store is the one the population read or wrote, set by the population:
@@ -58,12 +86,14 @@ export type QueryReferenceSource =
   | { readonly stored: { readonly tier: 'blob'; readonly store: FactStore; readonly contentKeys: readonly ContentKey[] } };
 
 /**
- * How a query-lane population with a store hands over its `blob_references`: `'copy'` reads the
- * AST forms and copies every form from the store inside SQLite, as every first population does;
- * `'rows'` reads every form and hands them, as the one repopulation after a copy found a key
- * evicted does (`populateForQuery`). Required, so a caller states it.
+ * What a query-lane population with a store reads of the per-file rows on a hit: `'copy'` reads
+ * every table, and of `blob_references` the AST forms, every form being copied from the store
+ * inside SQLite, as every first population does; `'rows'` reads every form and hands them, as the
+ * one repopulation after a copy found a key evicted does; `'unread'` reads none of the per-file
+ * relations, for a run in which nothing reads one (`populateForQuery`). Required, so a caller
+ * states it.
  */
-export type QueryReferences = 'copy' | 'rows';
+export type QueryBlobRows = keyof QueryPopulateResults;
 
 /**
  * The code a run database's hydration refuses with when a content key the hit admitted left the
@@ -166,6 +196,30 @@ export interface QueryPopulateResult {
   /** Every form of `blob_references`, for the run database only. */
   readonly blobReferences: QueryReferenceSource;
 }
+
+/** What an `'unread'` hit hands back: no per-file relation can be hydrated from it. */
+export interface PathPopulateResult {
+  readonly projection: PathProjection;
+  readonly outcome: PopulationOutcome;
+  readonly blobReferences: undefined;
+}
+
+/** What a population hands back for each {@link QueryBlobRows}: only `'unread'` can lack a per-file table. */
+export interface QueryPopulateResults {
+  readonly copy: QueryPopulateResult;
+  readonly rows: QueryPopulateResult;
+  readonly unread: QueryPopulateResult | PathPopulateResult;
+}
+
+/**
+ * What an `'unread'` hit decodes of the blob tier: what {@link PathProjection} holds, and the
+ * harness rows that say whether the store settled every memory file this tree reaches. Frozen:
+ * every caller shares it.
+ */
+export const PATH_BLOB_REQUEST: BlobRequest<'blobs' | 'blobConditions' | 'harnessBlobFacts' | 'harnessBlobImports'> = deepFreeze({
+  tables: ['blobs', 'blobConditions', 'harnessBlobFacts', 'harnessBlobImports'],
+  referenceForms: new Set<ReferenceSyntacticForm>(),
+});
 
 /**
  * What a query-lane store hit decodes of the blob tier: every table, and of `blobReferences` only

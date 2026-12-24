@@ -102,6 +102,7 @@ import {
   resetLoadedConfigCache,
 } from '../utils/config-loader.js';
 import { endWithRefusal, leftoverIssueOf, NOTHING_FINISHED, writeDocument } from '../utils/document-writer.js';
+import { getOrCreateGitTracker, gitTrackerForProjectRoot } from '../utils/git-trackers.js';
 import {
   countCollapsedFindings,
   formatCollapsedFindingsHint,
@@ -113,18 +114,17 @@ import {
 import { createLogger } from '../utils/logger.js';
 import { classifyInputFault, refuseUnreadableOperatorFile, unlistableDirectoryRefusal } from '../utils/project-root-policy.js';
 import { relativizePath } from '../utils/relativize-paths.js';
-import { type RunContext, runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
+import { type RunContext, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
 import { RUN_INTEGRITY_CODE } from '../utils/run-integrity.js';
 import { mergeSkillPackagingConfig } from '../utils/skill-packaging-config.js';
 import { renderSkillQualityFooter } from '../utils/skill-quality-footer.js';
+import { runSkillRegistries } from '../utils/skill-registries.js';
 import { computeConfigVerdicts } from '../utils/verdict-helpers.js';
 
 import { compatLaneIssues, type FiledFinding } from './audit/compat-lane-findings.js';
 import {
   crawlOwnsSubtree,
   distributedTreeFindings,
-  getOrCreateGitTracker,
-  gitTrackerForProjectRoot,
   isWithin,
   resetGitTrackerCache,
 } from './audit/distributed-tree.js';

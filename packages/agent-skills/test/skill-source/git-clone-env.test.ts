@@ -16,10 +16,11 @@
 import { spawnSync } from 'node:child_process';
 import { inspect } from 'node:util';
 
+import { GIT_CLONE_FAILED_CODE } from '@vibe-agent-toolkit/schema';
 import { parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cloneGitSource, GIT_CLONE_FAILED_CODE } from '../../src/skill-source/git-clone.js';
+import { cloneGitSource } from '../../src/skill-source/git-clone.js';
 
 vi.mock('node:child_process', () => ({ spawnSync: vi.fn() }));
 

@@ -26,13 +26,18 @@ import {
   type DevSkillLink,
   getClaudeUserPaths,
   linkDevSkills,
-  PLUGIN_KEY_INVALID_CODE,
   planPackageInstall,
   type PackageMarketplaceInstall,
   type RegistryEdit,
   requirePluginInstallNames,
 } from '@vibe-agent-toolkit/claude-marketplace';
-import { buildReport, createRegistryIssue, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import {
+  buildReport,
+  createRegistryIssue,
+  toFindings,
+  type ValidationIssue,
+  PLUGIN_KEY_INVALID_CODE,
+} from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everywhere, forEachInOrder, type FsSide, isPathAbsentError, isSingleFsSegment, isVatError, safePath, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { currentDirectory, outside, planTreeChanges, proveTreeReadable, readdirSync, pathPresent, requireConfirmedAbsent, isTreeChangeResidue, type PlannedChange, type FsBoundary, type TreeChange, direntKindFollowingSync, applyTreePlan, type TreePlan, TREE_DEST_NOT_OWNED_CODE, copyTree, fsBoundary } from '@vibe-agent-toolkit/utils/io';

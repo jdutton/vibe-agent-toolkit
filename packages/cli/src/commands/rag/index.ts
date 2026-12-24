@@ -59,7 +59,11 @@ Configuration:
     .description('Index markdown resources into vector database')
     .option(DB_PATH_OPTION, DB_PATH_DESC)
     .option('--debug', DEBUG_OPTION_DESC)
-    .action(lazyAction('rag index', RAG_BACKEND, async () => (await import('./index-command.js')).indexCommand))
+    .action(lazyAction('rag index', RAG_BACKEND, {
+      file: 'commands/rag/index-command.js',
+      name: 'indexCommand',
+      load: async () => (await import('./index-command.js')).indexCommand,
+    }))
     .addHelpText(
       'after',
       `
@@ -124,7 +128,11 @@ Example:
     .option(DB_PATH_OPTION, DB_PATH_DESC)
     .option('--limit <n>', 'Maximum results to return (default: 10)', Number.parseInt)
     .option('--debug', DEBUG_OPTION_DESC)
-    .action(lazyAction('rag query', RAG_BACKEND, async () => (await import('./query-command.js')).queryCommand))
+    .action(lazyAction('rag query', RAG_BACKEND, {
+      file: 'commands/rag/query-command.js',
+      name: 'queryCommand',
+      load: async () => (await import('./query-command.js')).queryCommand,
+    }))
     .addHelpText(
       'after',
       `
@@ -175,7 +183,11 @@ Example:
     .description('Show RAG database statistics')
     .option(DB_PATH_OPTION, DB_PATH_DESC)
     .option('--debug', DEBUG_OPTION_DESC)
-    .action(lazyAction('rag stats', RAG_BACKEND, async () => (await import('./stats-command.js')).statsCommand))
+    .action(lazyAction('rag stats', RAG_BACKEND, {
+      file: 'commands/rag/stats-command.js',
+      name: 'statsCommand',
+      load: async () => (await import('./stats-command.js')).statsCommand,
+    }))
     .addHelpText(
       'after',
       `
@@ -221,7 +233,11 @@ Example:
     .description('Delete entire RAG database directory')
     .option(DB_PATH_OPTION, DB_PATH_DESC)
     .option('--debug', DEBUG_OPTION_DESC)
-    .action(lazyAction('rag clear', RAG_BACKEND, async () => (await import('./clear-command.js')).clearCommand))
+    .action(lazyAction('rag clear', RAG_BACKEND, {
+      file: 'commands/rag/clear-command.js',
+      name: 'clearCommand',
+      load: async () => (await import('./clear-command.js')).clearCommand,
+    }))
     .addHelpText(
       'after',
       `

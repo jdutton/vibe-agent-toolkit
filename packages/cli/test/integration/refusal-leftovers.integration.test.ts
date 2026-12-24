@@ -6,7 +6,7 @@
  * chain, so it can never become the run's classification.
  */
 
-import { GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/agent-skills';
+import { GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { recordSuppressedFault, suppressedFaultsOf, VatError } from '@vibe-agent-toolkit/utils';
 import { withTempDir, TREE_ROLLBACK_INCOMPLETE_CODE, normalizedTmpdir, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, installFaultFs, removeTempDir } from '@vibe-agent-toolkit/utils/testing';

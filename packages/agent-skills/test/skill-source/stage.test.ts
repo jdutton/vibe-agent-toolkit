@@ -1,11 +1,12 @@
 import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 
+import { SKILL_SOURCE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { SKILL_SOURCE_UNREADABLE_CODE, stageDirInto } from '../../src/skill-source/stage.js';
+import { stageDirInto } from '../../src/skill-source/stage.js';
 import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js';
 
 describe('stageDirInto', () => {

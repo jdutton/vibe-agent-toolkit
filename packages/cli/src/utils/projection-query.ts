@@ -76,14 +76,16 @@ import {
   storedRelationSpecs,
   storeMissOf,
   tsRoutingFor,
+  wholeQueryProjection,
   withPopulationRun,
   type LensRefusalCode,
   type PopulationCache,
   type PopulationRun,
   type PopulationOutcome,
   PROJECTION_STORE_ROWS_EVICTED_CODE,
+  type PathProjection,
+  type QueryBlobRows,
   type QueryProjection,
-  type QueryReferences,
   type QueryReferenceSource,
   type RowSetDemand,
   type RowSetSource,
@@ -108,6 +110,7 @@ import {
   lensRelationNames,
   lensPopulationOf,
   planHydration,
+  readsPathsOnly,
   type LensEvaluation,
   type LensRefusal,
   type LensRows,
@@ -498,11 +501,32 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
 }
 
 /**
+ * Which per-file rows a hit reads from the store: `'all'`, or `'as-named'`, none when no statement
+ * names a relation they can reach. When it reads none, `'as-named'` does not notice a stored
+ * companion row lost or damaged since it was filed. `'all'` notices one coverage checks: a section,
+ * an AST reference, a finding condition, a skill-text row, never a lexical reference or a harness import.
+ */
+type PerFileRows = 'all' | 'as-named';
+
+/**
+ * What the first population is asked for. The statements' names decide it: the SQL gate refuses a
+ * statement that opens a relation it does not name, so no statement reaches a row left unread.
+ *
+ * @param options - The run's choice, and its statements
+ * @returns `'unread'` to leave the per-file rows in the store, else `'copy'`
+ */
+function blobRowsFor(options: { readonly perFileRows: PerFileRows; readonly statements: readonly string[] }): QueryBlobRows {
+  return options.perFileRows === 'as-named' && readsPathsOnly(options.statements) ? 'unread' : 'copy';
+}
+
+/**
  * Populate the tree, load it into something askable, and hand the caller a way
  * to ask.
  *
  * @param options - The run
  * @param options.root - Absolute corpus root
+ * @param options.perFileRows - Which per-file rows a hit reads ({@link PerFileRows}). Required, so each
+ *   verb says whether its run must notice a damaged stored row its statements do not name
  * @param options.logger - Where the population's refused content is reported
  *   (stderr, so a parseable document on stdout stays parseable)
  * @param options.preflight - Every statement this run intends to ask, compiled
@@ -523,6 +547,7 @@ export async function withQueriedProjection<T>(
     root: string;
     /** The verb asking, whose `RUN_MEMBER_BYTES` entry decides where the run reads members. */
     verb: Extract<RunVerb, 'resources query' | 'resources check'>;
+    perFileRows: PerFileRows;
     logger: Logger;
     preflight?: readonly PreflightStatement[];
     statements: readonly string[];
@@ -540,6 +565,7 @@ export async function withQueriedProjection<T>(
   // a full population to learn about a typo, and nothing in its output would say
   // so.
   await assertQueriesCompile(options.preflight ?? []);
+  const blobRows = blobRowsFor(options);
 
   // 🚨 OUTSIDE `withPopulationCache`, and it must stay outside. That helper
   // awaits `openPopulationCache` — a `git write-tree` spawn plus the backend's
@@ -568,19 +594,19 @@ export async function withQueriedProjection<T>(
     const warned = new Set<string>();
     const remembering: Logger = { ...logger, warn: (message) => { warned.add(message); logger.warn(message); } };
     try {
-      return await populateThenAsk({ ...run, logger: remembering, references: 'copy', attempt: 1 }, work);
+      return await populateThenAsk({ ...run, logger: remembering, blobRows, attempt: 1 }, work);
     } catch (error) {
       // Rows the first attempt was served were evicted before hydration copied them. Once:
       // hydration runs before `work`, so nothing of the caller's ran, and the second attempt
       // repeats none of the first's warnings.
       if (!isStoredRowsEvicted(error)) throw error;
       const unrepeated: Logger = { ...logger, warn: (message) => { if (!warned.has(message)) logger.warn(message); } };
-      const references = referencesAfterEviction(error, cache, populationRun);
+      const blobRowsAgain = blobRowsAfterEviction(error, cache, populationRun);
       // Every retry runs with the reduce tier off, whichever tier the first eviction was: a row-set or blob
       // eviction followed by a reduce eviction would otherwise refuse a run the store-off path answers.
       // With the tier off every config is computed, and the answer is the store-off run's.
       try {
-        return await populateThenAsk({ ...run, logger: unrepeated, references, attempt: 2, reduceTier: 'off' }, work);
+        return await populateThenAsk({ ...run, logger: unrepeated, blobRows: blobRowsAgain, attempt: 2, reduceTier: 'off' }, work);
       } catch (error_) {
         throw isStoredRowsEvicted(error_) ? evictedTwice(error_) : error_;
       }
@@ -600,9 +626,9 @@ export async function withQueriedProjection<T>(
  * @param error - The first attempt's eviction
  * @param cache - The run's store; a row-set eviction happens only with one
  * @param populationRun - The run, whose reader of the store forgets the evicted row sets
- * @returns The second attempt's references
+ * @returns What the second attempt's population reads of the per-file rows
  */
-function referencesAfterEviction(error: StoredRowsEvictedError, cache: PopulationCache | undefined, populationRun: PopulationRun): QueryReferences {
+function blobRowsAfterEviction(error: StoredRowsEvictedError, cache: PopulationCache | undefined, populationRun: PopulationRun): QueryBlobRows {
   const { eviction } = error;
   if (eviction.tier === 'blob') return 'rows';
   if (cache === undefined) throw new Error(`A ${eviction.tier === 'rowSet' ? 'row-set' : 'reduce-tier'} eviction reached a run with no store: the store-off data stage reads no stored rows.`, { cause: error });
@@ -658,19 +684,19 @@ interface QueryRun {
  * and ask it ({@link askPopulatedProjection}).
  *
  * @param run - The run's root, logger, statements, base, cache, population run and clock start,
- *   and where a store hit's `blob_references` come from (`populateForQuery`)
+ *   and what a store hit reads of the per-file rows (`populateForQuery`)
  * @param work - What runs against the hydrated database
  * @returns What `work` returns
  */
 async function populateThenAsk<T>(
-  run: QueryRun & { readonly references: QueryReferences },
+  run: QueryRun & { readonly blobRows: QueryBlobRows },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
-  const { root, logger, cache, populationRun, references } = run;
+  const { root, logger, cache, populationRun, blobRows } = run;
   // The cache tell is `populate()`'s own outcome — see `ProjectionProvenance.population`.
   const { projection, outcome, blobReferences } = await populateAndReport(
     { root, run: populationRun, cache, logger, population: 'resources' },
-    (wiring) => buildResourceProjection({ root, ...wiring }, references),
+    (wiring) => buildResourceProjection({ root, ...wiring }, blobRows),
     (result) => result.projection,
     (result) => storeMissOf(result.outcome),
   );
@@ -693,8 +719,10 @@ type QueriedProjectionWork<T> = (
   // ⚠️ Not a second way to ask the same question. Nothing here re-derives,
   // re-filters or re-scopes; a caller wanting a relational answer uses `ask`.
   // Of `blob_references` it holds the AST forms only (`astReferences`): a
-  // lexical reference is answerable by SQL alone.
-  projection: QueryProjection,
+  // lexical reference is answerable by SQL alone. And none of the per-file rows
+  // when no statement reads one: a caller that reads them takes the projection
+  // through `wholeQueryProjection`, which refuses the narrow one.
+  projection: QueryProjection | PathProjection,
   // The shape of an answer, which its rows cannot carry when there are none.
   columnsOf: ColumnsOfStatement,
   // 🔑 One `DATA_FILE_NO_ROWS` or `TS_FILE_NO_ROWS` error finding per routed file of a row-set
@@ -729,8 +757,8 @@ type QueriedProjectionWork<T> = (
  */
 export async function askPopulatedProjection<T>(
   run: QueryRun & {
-    readonly projection: QueryProjection;
-    readonly blobReferences: QueryReferenceSource;
+    readonly projection: QueryProjection | PathProjection;
+    readonly blobReferences: QueryReferenceSource | undefined;
     readonly outcome: Pick<PopulationOutcome, 'population'>;
   },
   work: QueriedProjectionWork<T>,
@@ -783,7 +811,7 @@ export async function askPopulatedProjection<T>(
     const absent = new Set(queryableRelationNames().filter((name) => !plan.relations.includes(name)));
     await writeDataRelations(runDatabase, gitContent === undefined ? data.derived : { ...data.derived, gitContent }, absent);
     await forEachInOrder(lenses, async (lens) => {
-      const evaluation = await evaluateLens(lens, { projection, root, base: run.base, cache, populationRun: run.populationRun, logger });
+      const evaluation = await evaluateLens(lens, { projection: wholeQueryProjection(projection), root, base: run.base, cache, populationRun: run.populationRun, logger });
       if ('refused' in evaluation) {
         for (const relation of lensRelationNames(lens)) refusals.set(relation, evaluation);
         return;
@@ -941,7 +969,7 @@ const NOTHING_STAGED: StagedData = { sources: new Map(), derived: {}, findings: 
  *   not allow that, before any statement runs
  */
 async function stageData(
-  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt' | 'reduceTier'> & { readonly projection: QueryProjection },
+  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt' | 'reduceTier'> & { readonly projection: PathProjection },
   demand: RowSetDemand | undefined,
   gitContent: QueryGitContent,
 ): Promise<StagedData> {
@@ -1087,7 +1115,7 @@ export function tsResolveRelations(answer: TsResolveAnswer | undefined): { reado
  * @param projection.resourceRealizations - Its realizations, the paths a glob can match
  * @returns The findings, resolved
  */
-export function dataRoutingFindings(root: string, projection: Pick<QueryProjection, 'resourceRealizations'>): readonly ValidationIssue[] {
+export function dataRoutingFindings(root: string, projection: Pick<PathProjection, 'resourceRealizations'>): readonly ValidationIssue[] {
   const config = loadConfigCached(root, 'source');
   const routing = dataRoutingFor(config);
   return resolveFindings([

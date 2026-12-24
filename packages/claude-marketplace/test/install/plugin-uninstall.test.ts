@@ -5,12 +5,13 @@
 import nodeFs, { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
+import { CLAUDE_USER_STATE_UNREADABLE_CODE, PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE, isVatError, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, TREE_ROLLBACK_INCOMPLETE_CODE, TreeRollbackIncompleteError, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, diffSnapshots, type FaultRule, refuseSyncFs, snapshotTree, type StatRewrite, tmpdirFoldsCase } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
-import { CLAUDE_USER_STATE_UNREADABLE_CODE, PLUGIN_KEY_INVALID_CODE, VAT_MARKETPLACE_MARKER } from '../../src/install/plugin-registry.js';
+import { VAT_MARKETPLACE_MARKER } from '../../src/install/plugin-registry.js';
 import { findPluginsByPackage, parsePluginKey, planPluginUninstall, type UninstallAuthority, type UninstallPluginResult, uninstallPlugins } from '../../src/install/plugin-uninstall.js';
 import type { ClaudeUserPaths } from '../../src/paths/claude-paths.js';
 import { refusedRegistryWrite, rejectionOf, setupPluginTestPaths, underFaults } from '../test-helpers.js';

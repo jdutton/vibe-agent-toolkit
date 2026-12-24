@@ -13,7 +13,7 @@
  * about the run, so each is also a `SCAN_PATH_UNREADABLE` finding.
  */
 
-import { InventorySerializedSchema, type InventorySerialized } from '@vibe-agent-toolkit/agent-skills';
+import { InventorySerializedSchema, type InventorySerialized } from '@vibe-agent-toolkit/agent-skills/report-shapes';
 import { FindingSchema, reportSchema, type Report } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { API_REQUEST_CODE, API_TRANSPORT_CODE, ORG_API_KEY_MISSING_CODE, ORG_API_REQUEST_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
 import { VatError, visibleText } from '@vibe-agent-toolkit/utils';
 import { readEnv } from '@vibe-agent-toolkit/utils/io';
 import { fetch, isKeyText, NetError, type NetRequest, retryAfterMs, withoutKey } from '@vibe-agent-toolkit/utils/net';
@@ -144,15 +145,6 @@ const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
  * AFTER acting.
  */
 const NOT_ACTED_STATUSES = new Set([307, 308]);
-
-/** The code of a call this client will not make, such as one whose path leads off the API's host: nothing was sent. */
-export const ORG_API_REQUEST_REFUSED_CODE = 'ORG_API_REQUEST_REFUSED';
-/** The code a call carries when its endpoint's key is not set: nothing was sent. */
-export const ORG_API_KEY_MISSING_CODE = 'ORG_API_KEY_MISSING';
-/** {@link ApiRequestError}'s code. */
-export const API_REQUEST_CODE = 'API_REQUEST';
-/** {@link ApiTransportError}'s code. */
-export const API_TRANSPORT_CODE = 'API_TRANSPORT';
 
 /**
  * What is known about a request that failed: it never reached the API; the API turned it down; it may

@@ -78,8 +78,6 @@ export type {
   MarketplaceSource,
 } from './install/plugin-registry.js';
 export {
-  CLAUDE_USER_STATE_UNREADABLE_CODE,
-  PLUGIN_KEY_INVALID_CODE,
   readInstalledPlugins,
   readKnownMarketplaces,
   requirePluginInstallNames,
@@ -117,11 +115,9 @@ export {
   // Unexported, a caller outside the package could not name it and had to match
   // on message TEXT to tell a 429 from a 400 — which is exactly the brittleness
   // the typed error was added to remove.
-  API_REQUEST_CODE,
   ApiRequestError,
   // Its counterpart for a request whose answer could not be read. Both carry `outcome`,
   // the only fact a caller may build a claim about the request on.
-  API_TRANSPORT_CODE,
   ApiTransportError,
   // Whether a failed write may have been carried out: the one rule, for every caller that reports one.
   attemptMayHaveActed,
@@ -130,8 +126,6 @@ export {
   buildMultipartFormData,
   createOrgApiClientFromEnv,
   OrgApiClient,
-  ORG_API_KEY_MISSING_CODE,
-  ORG_API_REQUEST_REFUSED_CODE,
   // The one spelling of a skill's versions path, so the CLI's `versions list`
   // and `delete --all` address the same resource the client's POST and DELETE
   // do, with the same id encoding.

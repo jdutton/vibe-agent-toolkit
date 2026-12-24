@@ -58,7 +58,7 @@ function coldRun(sql: string, seam?: { readonly variable: string; readonly attem
 
 describe('a row set evicted while a query holds it', () => {
   // Red, seeded once and reverted: the blob tier's retry applied to row sets
-  // (`projection-query.ts` `referencesAfterEviction` returning `'rows'` for every tier, forgetting
+  // (`projection-query.ts` `blobRowsAfterEviction` returning `'rows'` for every tier, forgetting
   // nothing): the retry is served the evicted head its reader still holds, the copy misses it again,
   // and the run refuses as evicted twice where the unseeded arm answers, 1 failure. The before-values
   // test stayed green under that seed; its own red is the next one.

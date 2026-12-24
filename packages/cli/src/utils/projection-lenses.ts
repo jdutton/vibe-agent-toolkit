@@ -16,6 +16,7 @@
 import {
   DERIVED_TABLES,
   gitContentDemanded,
+  isProjectionTable,
   queryableRelationNames,
   relationsNamedBy,
   rootlessPathRelations,
@@ -247,6 +248,24 @@ export function planHydration(input: { readonly statements: readonly string[]; r
     rowSets: rowSetDemandOf(named),
     gitContent: gitContentDemanded(named),
   };
+}
+
+/** The projection tables whose rows describe paths, not one file's content, by SQL name. */
+const PATH_RELATIONS: ReadonlySet<string> = new Set(
+  storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'extent').map((spec) => spec.name),
+);
+
+/**
+ * Whether a run can leave the per-file rows in the store: every relation its statements name is a
+ * path relation. Names are enough, since the SQL gate refuses a statement that opens a relation it
+ * does not name, and they count a relation the planner drops, which hydration still fills. Any
+ * other relation (a lens, a row-set relation, one of a kind added later) reads everything.
+ *
+ * @param statements - Every statement the run may ask
+ * @returns True when no per-file row can reach an answer
+ */
+export function readsPathsOnly(statements: readonly string[]): boolean {
+  return [...namedRelations(statements)].every((name) => PATH_RELATIONS.has(name));
 }
 
 /**

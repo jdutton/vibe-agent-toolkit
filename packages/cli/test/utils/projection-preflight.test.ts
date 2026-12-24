@@ -105,7 +105,7 @@ describe('withQueriedProjection preflight', () => {
 
     await expect(
       withQueriedProjection(
-        { root: missingRoot, verb: 'resources query', logger, preflight: [unbound(TYPO_STATEMENT)], statements: [TYPO_STATEMENT], base: undefined },
+        { root: missingRoot, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [unbound(TYPO_STATEMENT)], statements: [TYPO_STATEMENT], base: undefined },
         () => undefined,
       ),
     ).rejects.toThrow(/contentKey/);

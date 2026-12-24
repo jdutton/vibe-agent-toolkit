@@ -32,9 +32,8 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
 
-import { gitTrackerForProjectRoot } from '../commands/audit/distributed-tree.js';
-
 import { loadConfigCached } from './config-loader.js';
+import { gitTrackerForProjectRoot } from './git-trackers.js';
 import type { Logger } from './logger.js';
 
 /**

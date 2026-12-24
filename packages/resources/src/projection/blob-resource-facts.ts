@@ -442,6 +442,24 @@ function verdictOf(contentKey: ContentKey, rows: BlobKeyRows | undefined): KeyVe
   return { kind: 'uncovered', reason: `the blob tier holds no blobs row for ${contentKey}` };
 }
 
+/** The two tables {@link verdictOf} classifies a key by. */
+type BlobVerdictRows = Pick<BlobCoverageRows, 'blobs' | 'blobConditions'>;
+
+/**
+ * The coverage question of a reader that holds no companion row: the keys whose `blobs` row and
+ * conditions say nothing about them, by the classification ({@link verdictOf}) every answer of
+ * {@link blobFactsReader} starts from. It differs from `answer` on one kind of key only: one whose
+ * `blobs` row is there and whose companion rows are missing or unsound, which `answer` alone can see.
+ *
+ * @param rows - The two tables' rows, of any keys
+ * @param contentKeys - The keys asked about
+ * @returns Those without a verdict, in the order asked
+ */
+export function keysWithoutVerdict({ blobs, blobConditions }: BlobVerdictRows, contentKeys: readonly ContentKey[]): ContentKey[] {
+  const byKey = blobRowsByKey({ blobs, blobConditions, blobReferences: [], blobSections: [], skillTextFacts: [], skillTextMatches: [] });
+  return contentKeys.filter((key) => verdictOf(key, byKey.get(key)).kind === 'uncovered');
+}
+
 /**
  * @param contentKey - The key asked about
  * @param rows - Its rows, if the bundle held any

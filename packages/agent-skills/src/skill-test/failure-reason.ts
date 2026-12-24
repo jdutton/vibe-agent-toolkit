@@ -1,10 +1,4 @@
-import type { RefusalCode } from '@vibe-agent-toolkit/schema';
 import { isFsFaultError, isVatError, VatError } from '@vibe-agent-toolkit/utils';
-
-import { FETCH_CACHE_NOT_OWNED_CODE } from '../skill-source/fetch-cache.js';
-import { GIT_CLONE_FAILED_CODE } from '../skill-source/git-clone.js';
-import { SKILL_SOURCE_DIGEST_REQUIRED_CODE, SKILL_SOURCE_FETCH_FAILED_CODE, SKILL_STAGING_NOT_OWNED_CODE } from '../skill-source/source-errors.js';
-import { SKILL_SOURCE_UNREADABLE_CODE } from '../skill-source/stage.js';
 
 /**
  * WHY a `vat skill test run` ended on `ExitCode.ERROR`.
@@ -66,63 +60,6 @@ export function skillTestFailureReason(err: unknown): SkillTestFailureReason {
     ? (declared as SkillTestFailureReason)
     : 'internal';
 }
-
-/**
- * WHICH refusal each error this feature throws for an operator-fixable reason
- * is, keyed by its code — the published `error.code` of a `vat skill test run`
- * that could not run. Decided here, beside the classes, and read by the CLI's
- * one refusal lookup (`refusalCodeOf`), so a throw is classified by its code and
- * never by its message.
- *
- * - `INPUT_UNREADABLE` — an input the run must read is absent or unusable: no
- *   `evals.json` (bootstrap), a suite / declared input file that is not, a
- *   staged skill source (a `--with` companion) the OS will not read, or a `url`
- *   source that could not be obtained — a clone that did not happen
- *   (`GIT_CLONE_FAILED`), an archive that could not be fetched or does not match
- *   its pinned digest (`SKILL_SOURCE_FETCH_FAILED`).
- * - `USAGE_INVALID` — everything else the operator fixes: a flag, a declared
- *   `env` token, a `url` source naming a `.zip` with no `sha256`
- *   (`SKILL_SOURCE_DIGEST_REQUIRED`), the `test.build` hook, a skill reference the config does not
- *   declare (or `--no-build` with no dist), an unsafe `--workdir`, a held harness
- *   lock, the missing security ack, a url with a hidden query and no `--evals`. A `SkillBuildError` carrying a `cause` is
- *   classified by that cause, not by this row (see {@link SkillBuildError}).
- * - `CONFIG_INVALID` — a `test.evals` npm specifier that names nothing installed.
- * - `RUN_INCOMPLETE` — the fetch cache a `url` skill source is cached in, or the
- *   staging a source is copied into, is another user's (`FETCH_CACHE_NOT_OWNED`,
- *   `SKILL_STAGING_NOT_OWNED`): VAT's own scratch, which it will not use.
- *
- * A filesystem refusal is none of these: it is a classified `FsFaultError`, whose
- * refusal the schema table decides by side and class — an unreadable source
- * `INPUT_UNREADABLE`, a harness root or results file the OS would not let the run
- * write `RUN_INCOMPLETE`.
- *
- * An absent runtime (`claude` not on PATH, or too old for a flag the spawn
- * needs) is `BACKEND_UNAVAILABLE`, and is decided by the preflight check that
- * saw it (see `preflightRefusal`), not by a throw. A code missing from this map
- * is `INTERNAL_ERROR` — right for the `internal` classes, a defect for any other.
- */
-export const SKILL_TEST_REFUSAL_BY_ERROR_CODE = {
-  SKILL_TEST_BOOTSTRAP_NEEDED: 'INPUT_UNREADABLE',
-  EVAL_INPUT: 'INPUT_UNREADABLE',
-  [SKILL_SOURCE_UNREADABLE_CODE]: 'INPUT_UNREADABLE',
-  [GIT_CLONE_FAILED_CODE]: 'INPUT_UNREADABLE',
-  [SKILL_SOURCE_FETCH_FAILED_CODE]: 'INPUT_UNREADABLE',
-  [SKILL_SOURCE_DIGEST_REQUIRED_CODE]: 'USAGE_INVALID',
-  [FETCH_CACHE_NOT_OWNED_CODE]: 'RUN_INCOMPLETE',
-  [SKILL_STAGING_NOT_OWNED_CODE]: 'RUN_INCOMPLETE',
-  AUTH_PREFLIGHT: 'USAGE_INVALID',
-  BUILD_HOOK: 'USAGE_INVALID',
-  HARNESS_LOCATION: 'USAGE_INVALID',
-  HARNESS_LOCK_BUSY: 'USAGE_INVALID',
-  PROMPT_INVARIANT: 'USAGE_INVALID',
-  SKILL_TEST_BUILD_FAILED: 'USAGE_INVALID',
-  SKILL_TEST_DUPLICATE_STAGED_SKILL: 'USAGE_INVALID',
-  SKILL_TEST_EVALS_REQUIRED: 'USAGE_INVALID',
-  SKILL_TEST_EVALS_UNRESOLVED: 'CONFIG_INVALID',
-  SKILL_TEST_SECURITY_ACK_MISSING: 'USAGE_INVALID',
-  UNKNOWN_ENV_TOKEN: 'USAGE_INVALID',
-  UNRESOLVABLE_ENV_TOKEN: 'USAGE_INVALID',
-} as const satisfies Readonly<Record<string, RefusalCode>>;
 
 /**
  * A required input is absent in a way vat can scaffold (missing evals.json).

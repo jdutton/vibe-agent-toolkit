@@ -11,11 +11,12 @@
  *
  * `spawnSync` is mocked: nothing here touches the filesystem or the network.
  */
+import { GIT_CLONE_FAILED_CODE, GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { parseGitUrl } from '@vibe-agent-toolkit/utils/git';
 import { type HOST_PATH_FLAVOR, COPY_LINK_ESCAPES_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cloneGitSource, GIT_CLONE_FAILED_CODE, GIT_SUBPATH_INVALID_CODE } from '../../src/skill-source/git-clone.js';
+import { cloneGitSource } from '../../src/skill-source/git-clone.js';
 
 /** Whose path rules the clone's edge binds. */
 type PathFlavor = typeof HOST_PATH_FLAVOR;

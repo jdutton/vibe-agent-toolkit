@@ -412,6 +412,7 @@ const BARREL_EXPORTS = [
   'vatCacheNamespace',
   'vatCacheNamespaceRoot',
   'whatLoadsAt',
+  'wholeQueryProjection',
   'withParseDispatcher',
   'withPopulationRun',
   'withRunPopulation',

@@ -61,9 +61,11 @@ import {
   NO_GIT_MEMBERS,
   StoreQuestionUnavailableError,
   storedRelationSpecs,
+  wholeQueryProjection,
   type DataStageSeams,
   type FactStore,
   type PopulationCache,
+  type PathProjection,
   type PopulationMembersOf,
   type QueryProjection,
   type QueryReferenceSource,
@@ -536,7 +538,7 @@ type StorePatience = Pick<ProjectionSqlite.SqliteStoreOptions, 'busyTimeoutMs'>;
 /**
  * Load the selected backend, or throw its `BACKEND_UNAVAILABLE` refusal when it is uninstalled.
  *
- * 🪤 Only `ERR_MODULE_NOT_FOUND` means "not installed". A Node older than
+ * 🪤 Only `ERR_MODULE_NOT_FOUND` with no file named means "not installed". A Node older than
  * 22.13.0 has no `node:sqlite` at all and fails with a *different* code, which
  * must propagate as itself: "install this package" would be the wrong repair
  * for "upgrade Node", and diagnosing a version floor as a missing dependency
@@ -624,9 +626,12 @@ function replaceUnopenableStore(
  */
 interface RunHydrationSources {
   /** The run's populated query projection: every relation's rows but `blob_references`. */
-  readonly projection: QueryProjection;
-  /** Where `blob_references` come from: the run's own rows, or the store the hit read, for its keys. */
-  readonly blobReferences: QueryReferenceSource;
+  readonly projection: QueryProjection | PathProjection;
+  /**
+   * Where `blob_references` come from: the run's own rows, or the store the hit read, for its keys.
+   * `undefined` beside a {@link PathProjection}, from which no per-file relation can be hydrated.
+   */
+  readonly blobReferences: QueryReferenceSource | undefined;
   /**
    * Each named row-set table's source, from the data stage: the rows in hand (store off) or a copy
    * from the store for exactly the run's `facts` row sets. Empty when the plan names none.
@@ -702,7 +707,11 @@ function relationSource(sources: RunHydrationSources, spec: StoredRelationSpec):
     if (source === undefined) throw new Error(`"${spec.name}" is a row-set table the data stage gave no source for.`);
     return source;
   }
-  if (spec.key !== 'blobReferences') return { rows: sources.projection[spec.key] };
+  if (spec.scope === 'extent') return { rows: sources.projection[spec.key] };
+  // A per-file relation: from a whole projection, or refused, never an empty table.
+  const projection = wholeQueryProjection(sources.projection);
+  if (spec.key !== 'blobReferences') return { rows: projection[spec.key] };
+  if (sources.blobReferences === undefined) throw new Error('The run holds a whole projection and no source for "blob_references".');
   return sources.blobReferences;
 }
 

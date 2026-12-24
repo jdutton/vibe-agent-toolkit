@@ -6,8 +6,8 @@
 
 import {
   NO_GIT_MEMBERS,
-  isProjectionTable,
   PROJECTION_STATEMENT_REFUSED_CODE,
+  isProjectionTable,
   storedRelationSpecs,
   withPopulationRun,
   type Projection,

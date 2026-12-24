@@ -17,7 +17,7 @@ import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
-import { ExitCode, type RefusalCode } from '@vibe-agent-toolkit/schema';
+import { ExitCode, type RefusalCode, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, direntKind, everyInOrder, everywhere, isPathAbsentError, isVatError, mapInOrder, prefixMessageOnce, recordSuppressedFault, safePath, shownUrl, toForwardSlashAnyPlatform, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { pathPresent, applyTreePlan, disposeTempDir, homeDirectory, operatorEnvironment, readFileSync, readdirSync, renameFileAtomic, rmSync, planTreeChanges, mkdirSyncReal, ASSET_REFERENCE_UNRESOLVED_CODE, lstatSync, normalizedTmpdir, resolveAssetReference, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import {
@@ -80,7 +80,6 @@ import {
   EvalsReferenceUnresolvedError,
   EvalsRequiredError,
   InternalHarnessError,
-  SKILL_TEST_REFUSAL_BY_ERROR_CODE,
   type SkillTestFailureReason,
 } from './failure-reason.js';
 import { mergeFragmentsToFriction, mergeFragmentsToGrading, mergeFragmentsToToolEval } from './fragment-merge.js';

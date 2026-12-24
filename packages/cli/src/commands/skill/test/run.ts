@@ -49,8 +49,9 @@ import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../../uti
 import { loadConfig, loadConfigCached } from '../../../utils/config-loader.js';
 import { endWithRefusal, endWithReport, leftoverIssueOf, NOTHING_FINISHED } from '../../../utils/document-writer.js';
 import { collectRepeated } from '../../../utils/repeatable-option.js';
-import { runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
+import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
 import { isSkillPublished } from '../../../utils/skill-packaging-config.js';
+import { runSkillRegistries } from '../../../utils/skill-registries.js';
 import { runClaudePluginBuild } from '../../claude/plugin/build.js';
 import { packagingFailedIssue } from '../../skills/build.js';
 

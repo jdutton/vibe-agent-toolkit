@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, VAT_CACHE_DIR_ENV , PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, PROJECTION_STORE_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir, scratchTmpdirEnv } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -81,7 +81,7 @@ async function askEveryTable(root: string, store: boolean): Promise<RunAnswer> {
   vi.stubEnv(VAT_CACHE_DIR_ENV, storeDir);
   try {
     return await withQueriedProjection(
-      { root, verb: 'resources query', logger: createLogger(), statements: Object.values(STATEMENTS), base: undefined },
+      { root, verb: 'resources query', perFileRows: 'as-named', logger: createLogger(), statements: Object.values(STATEMENTS), base: undefined },
       (ask, provenance) => ({
         tables: Object.fromEntries(Object.entries(STATEMENTS).map(([name, sql]) => [name, ask(sql)])),
         population: provenance.population,

@@ -27,8 +27,8 @@
  * `rag-lancedb`, which npm does not install unless asked, are passed over when
  * missing and digested like any other member when installed. A stub an `npx:`
  * install writes for a missing optional peer (`npx-install.ts`) is absent: its
- * `exports` names a file it does not hold, so Node fails to load it. Required
- * peers are not followed.
+ * `exports` gives `require` a file it does not hold, and its `import` fails
+ * through an empty package inside it. Required peers are not followed.
  *
  * Nothing else in a package directory is read. A VAT package that ships a
  * sibling tree beside `dist/` — `vendor/`, `schemas/`, or any other `files:`
@@ -81,11 +81,9 @@ const FIELD_SEPARATOR = String.fromCodePoint(0);
 const CLOSURE_EXCLUDE: readonly string[] = ['**/*.tsbuildinfo'];
 
 /**
- * The file a stub peer's `exports` names, and never holds: Node resolves the package,
- * stops its walk there, and fails the load as `ERR_MODULE_NOT_FOUND` naming this file.
- * A missing target rather than a throwing module body: a named import is checked at
- * link time, before a body runs, and would fail as a `SyntaxError` the cli does not
- * read as "not installed". Written by `npx-install.ts`; read here, so the closure passes a stub over as absent.
+ * The file a stub peer's `exports` names for `require`, and never holds: Node resolves the
+ * package, stops its walk there, and fails the load as `MODULE_NOT_FOUND`.
+ * Written by `npx-install.ts`; read here, so the closure passes a stub over as absent.
  */
 export const STUB_PEER_TARGET = './vat-lab-does-not-install-optional-peers.js';
 
@@ -275,12 +273,15 @@ function dependencyDirectories(dir: string, manifest: ClosureManifest, ceiling: 
 
 /**
  * @param packageRoot - A resolved package's real directory
- * @returns Whether it is a stub an `npx:` install wrote: its `exports` is {@link STUB_PEER_TARGET},
- *   which it does not hold, so Node cannot load it
+ * @returns Whether it is a stub an `npx:` install wrote: its `exports` gives `require`
+ *   {@link STUB_PEER_TARGET}, which it does not hold, so Node cannot load it
  */
 function isStubPeer(packageRoot: string): boolean {
+  const { exports } = parseManifest(packageRoot);
   return (
-    parseManifest(packageRoot).exports === STUB_PEER_TARGET &&
+    typeof exports === 'object' &&
+    exports !== null &&
+    (exports as { require?: unknown }).require === STUB_PEER_TARGET &&
     !pathPresent(safePath.join(packageRoot, STUB_PEER_TARGET), 'entry', everywhere('source'), 'probe')
   );
 }

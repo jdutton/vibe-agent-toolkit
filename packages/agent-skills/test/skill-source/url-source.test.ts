@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSyn
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
 
+import { SKILL_SOURCE_DIGEST_REQUIRED_CODE, SKILL_SOURCE_FETCH_FAILED_CODE, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/schema';
 import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES, ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
@@ -10,10 +11,8 @@ import { fetch, NetError, NO_REQUEST_MADE } from '@vibe-agent-toolkit/utils/net'
 import { type ArchiveFixtureEntry, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { SKILL_SOURCE_DIGEST_REQUIRED_CODE, SKILL_SOURCE_FETCH_FAILED_CODE } from '../../src/skill-source/source-errors.js';
 import { resolveUrlSource, sha256Of } from '../../src/skill-source/sources/url-source.js';
 import type { ResolveSkillSourceContext } from '../../src/skill-source/types.js';
-import { SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '../../src/skill-test/failure-reason.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 
 import { rejectionOf } from './test-helpers.js';

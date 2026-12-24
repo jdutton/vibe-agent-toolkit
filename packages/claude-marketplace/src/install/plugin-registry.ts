@@ -9,6 +9,7 @@
  * Follows Postel's Law: reads with fallbacks (liberal), writes with structured data.
  */
 
+import { CLAUDE_USER_STATE_UNREADABLE_CODE, PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everywhere, type FsSide, isPathAbsentError, isSingleFsSegment, safePath, shownUrl, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { outside, requireConfirmedAbsent, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
 
@@ -54,19 +55,6 @@ export interface InstallPluginOptions {
   version: string;
   source: InstallPluginSource;
 }
-
-/**
- * A Claude Code registry or settings file whose CONTENT VAT cannot use: not JSON, the wrong
- * shape (not an object, no `plugins` object, an entry with no `source`), or an entry that is not a plugin key. A file the OS refuses is not this:
- * it is a classified filesystem fault (`FS_FAULT`), decided by the refusal table.
- */
-export const CLAUDE_USER_STATE_UNREADABLE_CODE = 'CLAUDE_USER_STATE_UNREADABLE';
-
-/**
- * The code for a plugin key — or a plugin name, marketplace name or version
- * given to an install — that cannot name one entry under ~/.claude.
- */
-export const PLUGIN_KEY_INVALID_CODE = 'PLUGIN_KEY_INVALID';
 
 /**
  * Refuse a plugin name, marketplace name or version that is not ONE path

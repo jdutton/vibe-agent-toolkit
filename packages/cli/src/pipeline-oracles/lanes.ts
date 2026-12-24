@@ -30,7 +30,8 @@ import { withAuditRun } from '../commands/audit.js';
 import { skillsValidateRegistries } from '../commands/skills/validate.js';
 import { loadConfig } from '../utils/config-loader.js';
 import { createLogger } from '../utils/logger.js';
-import { loadResourcesWithConfig, runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
+import { loadResourcesWithConfig, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
+import { runSkillRegistries } from '../utils/skill-registries.js';
 
 import type { LaneId } from './types.js';
 

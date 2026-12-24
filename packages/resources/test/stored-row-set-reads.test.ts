@@ -5,6 +5,8 @@
  * primary-key order, and a write forgets the ids it moves.
  */
 
+import { createHook } from 'node:async_hooks';
+
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
@@ -197,6 +199,38 @@ describe('a row set read through the run\'s reader', () => {
     expect(store.readsOf(a.id, 'dataFiles')).toBe(1);
     expect(store.readsOf(a.id, 'dataNodes')).toBe(1);
     expect(answers[2].dataNodes).toEqual(a.rows.dataNodes);
+  });
+});
+
+/** How many promises `work` creates, counted from its call until it settles. */
+async function promisesOf(work: () => Promise<unknown>): Promise<number> {
+  let made = 0;
+  const hook = createHook({ init: (_id, type) => { if (type === 'PROMISE') made += 1; } }).enable();
+  try {
+    await work();
+  } finally {
+    hook.disable();
+  }
+  return made;
+}
+
+/** The promises two overlapping reads and a repeated one of `count` row sets create. */
+function promisesReading(count: number): Promise<number> {
+  const rowSets = Array.from({ length: count }, (_, index) => rowSetOf(testContentKey('none', `${String(index)}.json`), 2));
+  const reads = runStoredReads().of(new RowSetStore(rowSets));
+  const ids = rowSets.map((rowSet) => rowSet.id);
+  return promisesOf(async () => {
+    await Promise.all([reads.rowSets(ids, { tables: ['dataFiles'] }), reads.rowSets(ids, { tables: ['dataFiles', 'dataNodes'] })]);
+    await reads.rowSets(ids, { tables: ['dataNodes'] });
+  });
+}
+
+describe('what a read costs', () => {
+  it('is a promise per store read, never one per row set or per table of one', async () => {
+    const made = await promisesReading(200);
+
+    expect(made, 'the premise: promises are counted').toBeGreaterThan(0);
+    expect(made, 'fewer than the row sets read').toBeLessThan(200);
   });
 });
 

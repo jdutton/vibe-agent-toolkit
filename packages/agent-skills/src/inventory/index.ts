@@ -24,11 +24,10 @@ export {
 
 export {
 	countInventories,
-	InventorySerializedSchema,
 	serializedInventory,
 	unreadableParseErrors,
 } from './serialize.js';
-export type { InventoryProjection, InventorySerialized } from './serialize.js';
+export type { InventoryProjection } from './serialize.js';
 
 export {
 	detectDeclaredButMissing,

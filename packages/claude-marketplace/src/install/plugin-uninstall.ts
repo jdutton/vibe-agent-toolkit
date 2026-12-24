@@ -6,20 +6,19 @@
  * Idempotent: a key not found is reported, never refused.
  */
 
+import { CLAUDE_USER_STATE_UNREADABLE_CODE, PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { isVatError, safePath, shownUrl, VatError } from '@vibe-agent-toolkit/utils';
 import { type TreePlan, type PlannedChange, applyTreePlanOrLeftover, type Ownership, type TreeChange, entryIdentities, type OwnershipVerdict, planTreeChanges } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 
 import {
-  CLAUDE_USER_STATE_UNREADABLE_CODE,
   dropUserInstall,
   enabledPluginsOf,
   installerIdentity,
   type MarketplaceClaim,
   marketplaceVerdict,
   otherScopeInstalls,
-  PLUGIN_KEY_INVALID_CODE,
   readInstalledPlugins,
   readKnownMarketplaces,
   readRegistryFiles,

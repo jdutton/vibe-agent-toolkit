@@ -171,7 +171,7 @@ const RAG = '@vibe-agent-toolkit/rag';
 /** The installed entry's code: on `peer`, what `./peer.js` loaded, or the error's code and message. */
 const PEER_ENTRY = [
   "if (process.argv[2] === 'peer') {",
-  "  await import('./peer.js').then((peer) => process.stdout.write(peer.loaded), (error) => process.stdout.write(String(error.code) + ': ' + String(error.message)));",
+  "  await import('./peer.js').then((peer) => process.stdout.write(peer.loaded), (error) => process.stdout.write(String(error.code) + ' url=' + String(error.url) + ': ' + String(error.message)));",
   '} else {',
   `  process.stdout.write(${JSON.stringify(VERSION + '\n')});`,
   '}',
@@ -181,7 +181,7 @@ const PEER_ENTRY = [
 /**
  * A cli that declares {@link RAG} an optional peer, and on `peer` imports a named binding
  * from it the way the cli's rag lane does (a lazily imported module with a static import),
- * printing what it loaded or the error code.
+ * printing what it loaded, or the error's code and `url`.
  *
  * @returns The cli's files
  */
@@ -388,8 +388,8 @@ describe("resolveInstrument({ kind: 'npx' })", () => {
 
       expect(printed).not.toContain('planted above the install');
       // A named import, as the cli's rag lane makes: the stub must fail it as "not installed"
-      // (the code the cli's `isModuleMissing` reads), not as a missing export.
-      expect(printed).toMatch(/^ERR_MODULE_NOT_FOUND: .*vat-lab-does-not-install-optional-peers/u);
+      // (the code, and no `url`, that the cli's `isModuleMissing` reads), not as a missing export or file.
+      expect(printed).toMatch(/^ERR_MODULE_NOT_FOUND url=undefined: .*vat-lab-does-not-install-optional-peers/u);
     });
 
     it('stubs an optional peer a third-party package of the install declares, never loading one planted above', async () => {
