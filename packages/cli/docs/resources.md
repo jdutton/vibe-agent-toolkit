@@ -710,7 +710,8 @@ answer is over `git_content` only:
 - **Invocations.** Each routed `package.json` script (its last occurrence when the name repeats)
   is split into commands on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline (`segment`; an empty command
   is not counted), then into words, never inside quotes; a redirection (`2>&1`, `&>log`) is dropped
-  with its target, and a comment is skipped. A segment compiles when a token's
+  with its target, and a comment is skipped. These are the rules of `sh`; those of Windows' `cmd`,
+  which npm uses there, are not read. A segment compiles when a token's
   basename is a compiler: `tsc`, `tsc-native` and `ngc` by default, or the list in
   `resources.typescript.compilers`. The arguments are read as tsc's own command line: options are
   case-insensitive and take no `=value` (`--project=x` is an error and a segment with no row);
@@ -724,13 +725,14 @@ answer is over `git_content` only:
   gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a compiler named inside a word
   that holds more than a name (`concurrently "tsc -p a"`, `sh -c "tsc;eslint"`, `--exec=tsc`, a
   command substitution), or from a here-document, a here-string, a process substitution or an unclosed
-  quote on (`kind` `unread-command`, or `printed-text` for an argument of `echo` or `printf`:
-  `echo "run tsc"`); and, with `kind` `unsettled-project`, a compiler that does run: after a
+  quote on (`kind` `unread-command`, or `printed-text` for an argument of `echo` or `printf`,
+  quoted or not, in a script with no pipe: `echo "run tsc"`); and, with `kind` `unsettled-project`, a compiler that does run: after a
   `cd` earlier in the script or a
   launcher option that changes the directory (`-C`, `--dir`, `--cwd`, `--prefix`, `--filter`), an
   argument the shell expands (`packages/*`, `$VAR`) or a response file, a bare `tsc` with no
   `tsconfig.json` at or above the package inside the root, or arguments that would compile nothing but
-  may be another command's (`concurrently "tsc" "node server.js"`). Limits: a bare argument is read as a source
+  may be another command's (`concurrently "tsc" "node server.js"`), or a second name of a compiler
+  after such a launcher (`concurrently -n tsc "tsc -p a"`). Limits: a bare argument is read as a source
   file by its extension, after skipping the values of the common value-taking options; a package
   manager runner that changes the working directory other than by those flags (`yarn workspace x tsc`,
   `pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
@@ -1007,7 +1009,8 @@ each finding also as a `location:line: severity: message [code]` line on stderr.
   first bad row (1-based), and what the column may hold. One whose `examined` statement returned no
   count carries `{statement: "examined", rows, columns?, value?, allowed}` (below). A statement that
   failed carries none — unless it read a derived relation that refused (`changed_files` without
-  `--base`, say): then `{refusal: <code>}`, the code `vat resources query` exits with for it.
+  `--base`, say): then `{refusal: <code>}`, the code `vat resources query` exits with for it, and a `location`
+  when the refusal is about a file of the project (the config a `tsconfig_*` refusal leads with).
 - Two cross-field rules hold for every finding: `evidence` only on one that names its `check`, and
   `reason` only on `RESOURCE_CHECK_BROKEN`. The document is re-parsed against its schema before it
   is published, and the committed JSON Schemas (`resources-check.json`, `orchestrator.json`) carry

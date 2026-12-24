@@ -1,6 +1,6 @@
 /**
  * A `package.json` script cut into its commands and their words: what a POSIX shell would run one
- * after another, for the reader of `tsconfig_invocations`. Pure, and not a shell parser.
+ * after another (never `cmd`), for the reader of `tsconfig_invocations`. Pure, and not a shell parser.
  *
  * Read: the separators `&&`, `||`, `;`, `&`, `|`, `|&` and a newline; single and double quotes, and a
  * backslash before a quote, a blank or an operator, none of which splits; a comment; a redirection
@@ -33,7 +33,7 @@ const PIECES: ReadonlyArray<readonly [PieceKind, RegExp]> = [
   ['redirection', /&>>?|\d*(?:<>|<&|>>|>&|>\||[<>])/uy],
   ['separator', /&&|\|\||\|&|[;&|\n]/uy],
   ['single', /'[^']*'/uy],
-  ['double', /"(?:[^"\\]|\\[^])*"/uy],
+  ['double', /"[^]*?(?<!\\)(?:\\\\)*"/uy],
   ['escaped', /\\[\s'"\\;&|<>]/uy],
   ['plain', /\$\(\([^()]*\)\)|[^\s'"\\;&|<>$]+|[\\$]/uy],
 ];

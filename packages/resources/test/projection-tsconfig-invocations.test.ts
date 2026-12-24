@@ -131,7 +131,8 @@ describe('invocationsOf', () => {
     'npx concurrently "T" "node a.js"', 'pnpm exec concurrently T "node a.js"', 'cross-env CI=1 concurrently "T" "node a.js"',
     'npm-run-all -p "T" "node a.js"', 'run-p T "eslint . --init"', 'run-s "T" vite --version',
     'sh -c "T"', "sh -c 'T'", 'sh -c "T&&eslint"', 'sh -c "T;eslint"', 'sh -c "eslint .|T"', 'cross-env CI=1 sh -c "cd x && T"', 'sh <<< "T"', 'eval "T"',
-    'tsc-native T', 'nodemon --exec "T"', 'nodemon --exec=T', 'nodemon -x T --ext=ts', 'echo $(T)', String.raw`node_modules\.bin\T`,
+    'tsc-native T', '${BIN:-T}', 'sh -c "${BIN:-T}"', '${BIN-T}', "bash -c $'T'", 'bash -c $"T"', '$BIN/T',
+    'concurrently -n tsc "T" "vite"', 'npm-run-all -p tsc "T"', 'nodemon --exec "T"', 'nodemon --exec=T', 'nodemon -x T --ext=ts', 'echo $(T)', String.raw`node_modules\.bin\T`,
   ];
 
   it.each(SHAPES.flatMap((shape) => ['tsc', 'tsc -p a.json', 'tsc -b'].map((compile) => shape.replace('T', compile))))(
@@ -157,9 +158,29 @@ describe('invocationsOf', () => {
   it.each([
     ['cd x && tsc', 'unsettled-project'], ['concurrently "tsc" "node a.js"', 'unsettled-project'],
     ['concurrently "tsc -p a"', 'unread-command'], ['echo "$(tsc -p a)"', 'unread-command'], ['echo "tsc', 'unread-command'],
-    ['echo "run tsc"', 'printed-text'], ["printf 'tsc;'", 'printed-text'],
+    ['echo "run tsc"', 'printed-text'], ['echo running tsc', 'printed-text'], ['echo "tsc" || true', 'printed-text'],
+    ['echo "tsc -p x" | sh', 'unread-command'], ['echo tsc | sh', 'unread-command'], ['echo "tsc -p x" |& sh', 'unread-command'],
+    ['${TSC:-tsc} -p x', 'unread-command'], ["printf 'tsc;'", 'printed-text'],
   ])('the condition of %j has kind %s', (script, kind) => {
     expect(run([['x', script]]).conditions.map((row) => row.kind)).toEqual([kind]);
+  });
+
+  it.each([
+    'concurrently -n tsc "tsc -p packages/a" "vite"', 'concurrently --names tsc "tsc -b packages/a packages/b"', 'npm-run-all -p tsc "tsc -p packages/a"',
+    'concurrently --names tsc -b "tsc -p packages/a"', 'run-p tsc -p "tsc -p packages/a"', 'concurrently tsc tsc-native',
+  ])('gives no row for %j: which command compiles is not known', (script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect(invocations).toEqual([]);
+    expect(conditions.map((row) => row.kind)).toContain('unsettled-project');
+  });
+
+  it.each(['npm run build:tsc', 'yarn tsc:watch', 'echo $TSC', 'concurrently "npm:build:tsc"', 'run-tsc -p x'])('names no compiler: %j', (script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect([...invocations, ...conditions]).toEqual([]);
+  });
+
+  it('reads a quoted argument of millions of characters', () => {
+    expect(run([['x', `echo "${'a'.repeat(8_400_000)}" && tsc -p a.json`]]).invocations).toHaveLength(1);
   });
 
   it('does not take a shift inside an arithmetic expansion for a here-document', () => {

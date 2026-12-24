@@ -39,10 +39,11 @@
  * from a here-document, a here-string, a process substitution or a quote that never closes. So a script
  * naming a compiler gives a row or a condition, unless the arguments show that tsc compiles no project;
  * they show it only when they are tsc's own: after a launcher the reader does not know to pass them on
- * (`concurrently "tsc" "node a.js"`), or beside an argument with a blank in it, they do not.
+ * (`concurrently "tsc" "node a.js"`), or beside an argument with a blank in it, they do not. After such
+ * a launcher a second word naming a compiler (`concurrently -n tsc "tsc -p a"`) leaves the project unsettled too.
  * The condition's `kind` tells the cases apart: `unsettled-project` for a segment that runs a compiler,
  * `unread-command` for one named in text, `printed-text` when that text is an argument of `echo` or
- * `printf`. A name that is part of a longer one (`npm run build:tsc`) names no compiler.
+ * `printf` in a script with no pipe, which could hand it to a shell. A name that is part of a longer one (`npm run build:tsc`) names no compiler.
  * Known limits: whether a bare positional is a source file is read from its extension
  * (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.json`), after skipping the value
  * of the common value-taking options; an uncommon option's value that has such an extension is read
@@ -86,14 +87,17 @@ import { segmentsOf, type ScriptSegment } from './script-segments.js';
 import { leavesRootWithoutTypeScript, normalizedKeepingClimbs } from './synthetic-root.js';
 
 const TSCONFIG = 'tsconfig.json';
-/** What a command name ends at inside text that is not read as commands; a word holding one is such text. */
-const NAME_BREAK = /[\s;&|()<>'"`=\\]+/u;
+/** What makes a word more than a path to a command: text that is not read as commands. */
+const HOLDS_MORE = /[\s;&|()<>'"`=\\]/u;
+/** What a command name ends at inside such text, a variable's default (`${TSC:-tsc}`) included. */
+const NAME_BREAK = /\$\{\w+:?[-+?=]|[\s;&|()<>'"`=\\${}]/u;
 /**
  * The words before a compiler that, with options and assignments, leave the arguments after it the compiler's own. After any other
- * (`concurrently tsc "node a.js"`) they may be another command's, so they never show that nothing compiles.
+ * (`concurrently tsc "node a.js"`) they may be another command's, so they never show that nothing compiles,
+ * nor, when another word names a compiler too (`concurrently -n tsc "tsc -p a"`), which one does.
  */
 const PASSES_ARGUMENTS = new Set(['npx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun', 'node', 'exec', 'dlx', 'run', 'x', 'env', 'cross-env', 'time', 'typescript']);
-/** The commands that only print their arguments. */
+/** The commands that only print their arguments, unless a pipe hands them on. */
 const PRINTS = new Set(['echo', 'printf']);
 
 /** What the invocation tokeniser reads for one `package.json`. */
@@ -208,10 +212,11 @@ function readArguments(args: readonly string[]): Reading {
   return project === undefined ? { kind: 'walk' } : { kind: 'project', written: project };
 }
 
-/** One script: its name, command text and the line of its value. */
+/** One script: its name, command text, whether that holds a lone `|` anywhere, and the line of its value. */
 interface Script {
   readonly name: string;
   readonly command: string;
+  readonly piped: boolean;
   readonly line: number;
 }
 
@@ -226,7 +231,7 @@ function readPackage(nodes: readonly DataNodeRow[]): { readonly name: string | n
   const scripts = scriptsNode?.type === 'object'
     ? live
       .filter((node) => node.parent === scriptsNode.ordinal && node.type === 'string' && typeof node.value === 'string' && node.key !== null)
-      .map((node) => ({ name: node.key ?? '', command: String(node.value), line: node.line }))
+      .map((node) => ({ name: node.key ?? '', command: String(node.value), piped: /(?<!\|)\|(?!\|)/u.test(String(node.value)), line: node.line }))
     : [];
   return { name: nameNode?.type === 'string' && typeof nameNode.value === 'string' ? nameNode.value : null, scripts };
 }
@@ -285,9 +290,14 @@ function nearestConfig(packageDir: string, isGitContent: (path: string) => boole
   return undefined;
 }
 
+/** @returns Whether a word is a path to a compiler and nothing more */
+function isCompiler(token: string, compilers: readonly string[]): boolean {
+  return !HOLDS_MORE.test(token) && compilers.includes(basenameOf(token));
+}
+
 /** @returns The compiler token of a segment's tokens, the tokens before it (its launcher) and after it, or undefined when it runs none */
 function compilerIn(tokens: readonly string[], compilers: readonly string[]): { readonly compiler: string; readonly launcher: readonly string[]; readonly args: readonly string[] } | undefined {
-  const at = tokens.findIndex((token) => !NAME_BREAK.test(token) && compilers.includes(basenameOf(token)));
+  const at = tokens.findIndex((token) => isCompiler(token, compilers));
   return at < 0 ? undefined : { compiler: basenameOf(tokens[at] ?? ''), launcher: tokens.slice(0, at), args: tokens.slice(at + 1) };
 }
 
@@ -325,11 +335,26 @@ function tokensOf(segment: ScriptSegment): string[] {
   return segment.map((word) => stripParentheses(word)).filter((token) => token !== '');
 }
 
+/** @returns The compiler a text names */
+function compilerNamedIn(text: string, compilers: readonly string[]): string | undefined {
+  return text.split(NAME_BREAK).map((name) => basenameOf(name)).find((name) => compilers.includes(name));
+}
+
 /** Report the compiler a text names when the text is not read as commands: at most one condition a text. */
 function reportUnread(context: Context, script: Script, text: string, where: string, kind: TsconfigConditionRow['kind'], sink: Sink): void {
-  const compiler = text.split(NAME_BREAK).map((name) => basenameOf(name)).find((name) => context.compilers.includes(name));
+  const compiler = compilerNamedIn(text, context.compilers);
   if (compiler === undefined) return;
   addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" names ${compiler} in ${where}, which is not read as commands, so whether it compiles a project is not known`, kind);
+}
+
+/** Report the words of a segment that name a compiler without being one that {@link readSegment} reads. */
+function reportArguments(context: Context, script: Script, segment: number, tokens: readonly string[], sink: Sink): void {
+  const prints = PRINTS.has(tokens[0] ?? '');
+  const printed = prints && !script.piped;
+  for (const token of tokens.filter((word) => prints || !isCompiler(word, context.compilers))) {
+    const kind = printed && !/\$\(|`/u.test(token) ? 'printed-text' : 'unread-command';
+    reportUnread(context, script, token, `an argument of segment ${String(segment)}`, kind, sink);
+  }
 }
 
 /** Add a condition, its `seq` the position among this package.json's conditions of its code. */
@@ -362,9 +387,14 @@ function passesArguments(token: string): boolean {
   return token.startsWith('-') || token.includes('=') || PASSES_ARGUMENTS.has(basenameOf(token).split('@')[0] ?? '');
 }
 
-/** @returns The word that says a compiler's arguments may not be its own: a launcher not known to pass them on, or a compiler among them */
-function otherCommand(found: { readonly launcher: readonly string[]; readonly args: readonly string[] }, compilers: readonly string[]): string | undefined {
-  return found.launcher.find((token) => !passesArguments(token)) ?? found.args.find((token) => compilers.includes(basenameOf(token)));
+/**
+ * @returns The word that says a compiler's arguments may not be its own: a launcher not known to pass
+ *   them on, when they compile nothing or another word names a compiler; or a compiler among arguments that compile nothing
+ */
+function otherCommand({ launcher, args }: { readonly launcher: readonly string[]; readonly args: readonly string[] }, none: boolean, compilers: readonly string[]): string | undefined {
+  const named = [...launcher, ...args].find((token) => compilerNamedIn(token, compilers) !== undefined);
+  if (!none && named === undefined) return undefined;
+  return launcher.find((token) => !passesArguments(token)) ?? (none ? named : undefined);
 }
 
 /** @returns Why the arguments do not settle the project, or undefined when they do; `other` is a word they may belong to */
@@ -378,7 +408,7 @@ function readSegment(context: Context, script: Script, segment: number, tokens: 
   const found = compilerIn(tokens, context.compilers);
   if (found === undefined) return;
   const reading = readArguments(found.args);
-  const other = reading.kind === 'none' ? otherCommand(found, context.compilers) : undefined;
+  const other = otherCommand(found, reading.kind === 'none', context.compilers);
   if (reading.kind === 'none' && other === undefined) return;
   const unknown = whyUnknown(reading, other) ?? directoryChanged(found.launcher, directoryKnown);
   const resolved = unknown === undefined ? projectsOfReading(reading, context) : undefined;
@@ -414,11 +444,8 @@ export function invocationsOf(input: InvocationInput): InvocationResult {
     const { segments, unread } = segmentsOf(script.command);
     for (const [segment, words] of segments.entries()) {
       const tokens = tokensOf(words);
-      readSegment(context, script, segment, tokens, directoryKnown, sink);
-      for (const token of tokens.filter((word) => NAME_BREAK.test(word))) {
-        const kind = PRINTS.has(tokens[0] ?? '') && !/\$\(|`/u.test(token) ? 'printed-text' : 'unread-command';
-        reportUnread(context, script, token, `an argument of segment ${String(segment)}`, kind, sink);
-      }
+      if (!PRINTS.has(tokens[0] ?? '')) readSegment(context, script, segment, tokens, directoryKnown, sink);
+      reportArguments(context, script, segment, tokens, sink);
       if (DIRECTORY_COMMANDS.has(tokens[0] ?? '')) directoryKnown = false;
     }
     reportUnread(context, script, unread, 'or after a here-document, a process substitution or a quote that never closes', 'unread-command', sink);

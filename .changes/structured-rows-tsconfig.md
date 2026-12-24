@@ -8,7 +8,7 @@
   config parser makes of them, answered over `git_content` only by the TypeScript VAT ships (never
   the project's). The version that answered is `data.typescriptVersion` and a stderr line. A config
   that cannot be read, fails to parse or reaches outside the analysis root refuses all eight, naming the
-  other configs of the same step that refuse too (five, then a count), with a
+  others found in the same step (five, then a count; a base that cannot be read ends its step), with a
   `TSCONFIG_*` code, `DATA_REQUEST_UNROUTED` for a config that is unrouted or excluded, or the
   pair's own code (for example `DATA_PARSE_ERROR`) for a file with no rows; a parse stopped by a
   limit of the run, or a worker that died, refuses them as `RUN_INCOMPLETE` and nothing else in the
