@@ -430,15 +430,29 @@ function resolvesInside(prefix: string, packageDir: string, peer: string): boole
   }
 }
 
+/** The module a stub peer gives an `import`, and the package that module imports, which holds nothing to load. */
+const STUB_PEER_MODULE = './not-installed.mjs';
+const STUB_PEER_IMPORT = 'vat-lab-does-not-install-optional-peers';
+
 /**
+ * Write a package that fails to load the way an absent one does. An `import` must fail as
+ * `ERR_MODULE_NOT_FOUND` with no `url`: with one, the cli reads a broken install. A missing `exports`
+ * target has a `url`, and a module body that throws comes too late for a named import, so the stub's
+ * module imports a package that has no file to load. That package lies inside the stub, so Node's
+ * walk for it ends there.
+ *
  * @param top - The install's top-level `node_modules`
  * @param peer - A package name, checked
  */
 function writeStubPeer(top: string, peer: string): void {
   const stub = safePath.join(top, peer);
-  mkdirSyncReal(stub, { recursive: true });
+  const empty = safePath.join(stub, 'node_modules', STUB_PEER_IMPORT);
+  mkdirSyncReal(empty, { recursive: true });
   const description = `Placed by vat-lab: the lab does not install optional peers, so ${peer} is not installed.`;
-  writeFileSync(safePath.join(stub, MANIFEST), `${JSON.stringify({ name: peer, description, exports: STUB_PEER_TARGET })}\n`);
+  const exports = { require: STUB_PEER_TARGET, default: STUB_PEER_MODULE };
+  writeFileSync(safePath.join(stub, MANIFEST), `${JSON.stringify({ name: peer, description, exports })}\n`);
+  writeFileSync(safePath.join(stub, STUB_PEER_MODULE), `import '${STUB_PEER_IMPORT}';\n`);
+  writeFileSync(safePath.join(empty, MANIFEST), `${JSON.stringify({ name: STUB_PEER_IMPORT })}\n`);
 }
 
 /**

@@ -47,7 +47,8 @@ const MODULE_NOT_FOUND = 'ERR_MODULE_NOT_FOUND';
  *
  * A file that is gone, from the CLI's own build or from an installed backend, has the same code. Node
  * names the file it looked for in `url` then, and has no `url` for a package it could not find: such a
- * file is a broken install, which installing the package again does not describe.
+ * file is a broken install. That holds for a package with `exports`, as every backend has; one whose
+ * `main` is gone has no `url` either.
  *
  * Exported because every optional backend asks it, and a second copy would be
  * free to drift onto the message.
