@@ -18,7 +18,7 @@
 import { closeSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, writeSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
+import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/resources';
 import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';

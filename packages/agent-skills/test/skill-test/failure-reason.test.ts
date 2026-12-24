@@ -138,8 +138,8 @@ function declaredOperatorFixableClasses(): string[] {
 
 /**
  * Every error that says the harness could not run for a reason the operator can
- * fix names WHICH refusal it is, by its code — decided here, beside the classes,
- * and read by the CLI's one refusal lookup. A preflight or bootstrap error
+ * fix names WHICH refusal it is, by its code, in the schema package's table, which
+ * the harness and the CLI's one refusal lookup read. A preflight or bootstrap error
  * missing from the map would publish as `INTERNAL_ERROR`, a VAT bug report for
  * the operator's own mistake.
  */
@@ -176,6 +176,11 @@ describe('SKILL_TEST_REFUSAL_BY_ERROR_CODE', () => {
     const declared = declaredOperatorFixableClasses();
     expect(declared.length).toBeGreaterThan(0);
     expect(covered).toStrictEqual(declared);
+  });
+
+  it('holds no row for a code none of them throws', () => {
+    const thrown = [...ROWS.map(([, err]) => err.code), FETCH_CACHE_NOT_OWNED_CODE];
+    expect(new Set(Object.keys(SKILL_TEST_REFUSAL_BY_ERROR_CODE))).toEqual(new Set(thrown));
   });
 
   // The wrap keeps what it wrapped: the CLI publishes a coded cause's own refusal,

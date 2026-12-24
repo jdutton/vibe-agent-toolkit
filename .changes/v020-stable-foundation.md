@@ -253,7 +253,7 @@
   `CLAUDE_USER_STATE_UNREADABLE` (also from `listLocalPlugins` and the registry readers); one the OS
   refuses, and a failed copy, write or removal, throws a
   classified filesystem fault (`FS_FAULT`). New exports: that code, `writeUserState`,
-  `parsePluginKey` and `PLUGIN_KEY_INVALID_CODE` (a key with an empty name or marketplace is refused).
+  `parsePluginKey` and, from `@vibe-agent-toolkit/schema`, `PLUGIN_KEY_INVALID_CODE` (a key with an empty name or marketplace is refused).
 - **`vat claude plugin build` publishes the report contract** (schema
   `packages/cli/schemas/claude-plugin-build.json`). `status: success` -> `ok|findings|error`;
   `issueCounts` (top level and per plugin) -> `summary`, and every finding is now named in
@@ -416,7 +416,7 @@
   (library-only): `buildAdminHeaders` / `buildSkillsHeaders` throw a `VatError` with code
   `ORG_API_KEY_MISSING` (exported as `ORG_API_KEY_MISSING_CODE`), was a plain `Error`;
   `ApiRequestError` / `ApiTransportError` codes are exported as `API_REQUEST_CODE` /
-  `API_TRANSPORT_CODE`.
+  `API_TRANSPORT_CODE`. All three constants come from `@vibe-agent-toolkit/schema`.
 
 - **`vat skills list` publishes the report contract** (schema `packages/cli/schemas/skills-list.json`).
   `status: success` -> `ok`; `status: warning` and the `unreadable[]` list -> one
@@ -552,9 +552,10 @@
   legacy `{ status: error, error: <string> }`), exit 2 as before.
 - **`@vibe-agent-toolkit/agent-skills` `serializeInventory` / `serializeInventoryShallow` are
   removed**: they returned a rendered YAML/JSON string. `serializedInventory(inv, 'full' | 'shallow')`
-  returns the object to publish (same content), `InventorySerializedSchema` is its strict Zod schema,
+  returns the object to publish (same content), `InventorySerializedSchema` (from
+  `@vibe-agent-toolkit/agent-skills/report-shapes`) is its strict Zod schema,
   and `countInventories` / `unreadableParseErrors` answer the report's denominator and refusals.
-  The unused `ShallowInventory` type is gone (`InventorySerialized` is the published type).
+  The unused `ShallowInventory` type is gone (`InventorySerialized`, from the same subpath, is the published type).
   `HookRef` / `McpRef` / `LspRef` `inline` is `Record<string, unknown>` (was `object`). Every
   extractor's read or listing refused by the OS now carries `unreadable: true` on its `parseErrors[]`
   row (install, plugin, marketplace, skill), and an unreadable `~/.claude/plugins` level is a row
@@ -1027,10 +1028,10 @@
 - **New library exports** (library-only). `@vibe-agent-toolkit/schema`: `resultStatus`,
   `summarizeIssues`, `CodeKind`, `RefusalCode`, `FindingCode`, `REFUSAL_CODES`,
   `RefusalCodeSchema`, `FindingCodeSchema`, `GateSchema`, `Gate`, `ReportError`, `OkReport`,
-  `FindingsReport`, `ErrorReportInput`. `@vibe-agent-toolkit/claude-marketplace`:
+  `FindingsReport`, `ErrorReportInput`, `GIT_SUBPATH_INVALID_CODE`,
+  `SKILL_TEST_REFUSAL_BY_ERROR_CODE`. `@vibe-agent-toolkit/claude-marketplace`:
   `writeUserState`. `@vibe-agent-toolkit/agent-skills`: `describeIssues`,
-  `GIT_SUBPATH_INVALID_CODE`, `SKILL_PACKAGING_INPUT_INVALID_CODE`, `isSkillPackagingInputError`,
-  `SKILL_TEST_REFUSAL_BY_ERROR_CODE`.
+  `SKILL_PACKAGING_INPUT_INVALID_CODE`, `isSkillPackagingInputError`.
   `@vibe-agent-toolkit/utils/yaml`: `YAML_EDIT_INPUT_REFUSED_CODE`. `@vibe-agent-toolkit/resources`: `PROJECTION_STATEMENT_REFUSED_CODE`,
   `LINK_AUTH_CONFIG_CODE`, `compileCollectionMatcher`, `ExternalPluginSourceSchema`,
   `readConfigText`, `readConfigTextSync`. `@vibe-agent-toolkit/projection-sqlite`:
@@ -1051,8 +1052,8 @@
 - **`VAT_BIN`** — an explicit `bin.js` path for the `vat` wrapper, highest precedence
   (`VAT_BIN` > `VAT_ROOT_DIR` > dev-mode > local install > global install).
 
-- `SKILL_SOURCE_UNREADABLE_CODE` and `SkillSourceUnreadableError` are exported from
-  `@vibe-agent-toolkit/agent-skills`: what `resolveSkillSource` throws for a source tree that holds
+- `SkillSourceUnreadableError` (`@vibe-agent-toolkit/agent-skills`) and its code
+  `SKILL_SOURCE_UNREADABLE_CODE` (`@vibe-agent-toolkit/schema`): what `resolveSkillSource` throws for a source tree that holds
   a symlink, or a named pipe, socket or device, for every source kind (path, npm, vendored, workspace, url). An absent or unreadable
   source tree is a classified `FsFaultError`.
 - `openForReading` (`@vibe-agent-toolkit/utils/io`): open a file for reading without ever blocking on

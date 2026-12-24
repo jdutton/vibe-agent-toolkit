@@ -16,7 +16,7 @@ const gitTrackerCache: Map<string, GitTracker> = new Map();
  *
  * Shared with `resolveScanContext` in audit.ts so a run pays for `git ls-files`
  * once per repository, whether the caller wants scan-time gitignore filtering or
- * the provenance answer below.
+ * a skill's provenance (`commands/audit/distributed-tree.ts`).
  */
 export async function getOrCreateGitTracker(gitRoot: string): Promise<GitTracker> {
   const cached = gitTrackerCache.get(gitRoot);

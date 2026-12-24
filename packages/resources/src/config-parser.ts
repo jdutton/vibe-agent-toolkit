@@ -4,12 +4,11 @@
  * Discovers and parses project configuration files with directory tree walk-up.
  */
 
-import { CONFIG_LOAD_CODE } from '@vibe-agent-toolkit/schema';
 import { type FsFaultContext, type FsSide, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { readTextContent, readTextContentSync, findConfigFile } from '@vibe-agent-toolkit/utils/io';
 import { parse as parseYaml } from 'yaml';
 
-import { parseConfigAllowingUnknownKeys } from './config-issues.js';
+import { CONFIG_LOAD_CODE, parseConfigAllowingUnknownKeys } from './config-issues.js';
 import { ProjectConfigSchema, type ProjectConfig } from './schemas/project-config.js';
 
 /**

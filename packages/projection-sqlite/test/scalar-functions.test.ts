@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
+import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/resources';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { hydrateRunDatabase, openProjectionCompileProbe, type RunDatabase } from '../src/run-database.js';

@@ -791,6 +791,7 @@ export {
 } from './config-parser.js';
 
 export {
+  CONFIG_LOAD_CODE,
   formatConfigValidationError,
   parseConfigAllowingUnknownKeys,
 } from './config-issues.js';
@@ -833,7 +834,7 @@ export {
 export { buildLinkAuthEngineConfig } from './link-auth-config-build.js';
 // The refusal `buildLinkAuthEngineConfig` throws for a provider that cannot
 // compile — named, so a caller can tell a config error from an engine bug.
-export { LinkAuthConfigError } from './link-auth/compile-check.js';
+export { LINK_AUTH_CONFIG_CODE, LinkAuthConfigError } from './link-auth/compile-check.js';
 export { compileCollectionMatcher, type CollectionMatcher } from './collection-matcher.js';
 
 // linkAuth pure engine — public API only.
@@ -1078,6 +1079,7 @@ export {
   issuesFromCheckRows,
   LENS_REFUSAL_CODES,
   nearMissesOf,
+  PROJECTION_STATEMENT_REFUSED_CODE,
   uninterpretableRowsReason,
 } from './projection/sql-checks.js';
 export type {
@@ -1252,6 +1254,7 @@ export { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_PARSE_FAILED, BLOB_PARSE_LIMI
 // and what the stored admission reads of the tier, which the CLI's in-process cost arms damage table by table.
 // `hydratesUnder` and `storedComputeBy` are warm admission's own predicates, exported so `vat
 // validate`'s checks overlap gate judges "admitted from the store" by them, never by a copy.
+export { PROJECTION_STORE_READ_FAILED_CODE } from './projection/stored-reads.js';
 export {
   ADMISSION_BLOB_REQUEST,
   hydratesUnder,
@@ -1350,6 +1353,7 @@ export {
 // See docs/concepts/knowledge-interop-formats.md.
 export {
   OKF_FINDING_CODES,
+  OKF_UNKNOWN_BUNDLE_CODE,
   discoverOkfBundle,
   okfBundleRuns,
   validateOkfBundle,

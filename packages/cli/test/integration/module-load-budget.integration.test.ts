@@ -555,6 +555,19 @@ function deepConfig(wrap: (inner: unknown) => unknown): string {
 const CONTRACT_PACKAGES = ['schema', 'utils'];
 const RESOURCES_PACKAGES = ['resources', ...CONTRACT_PACKAGES];
 const STORE_PACKAGES = ['projection-sqlite', ...RESOURCES_PACKAGES];
+/** A package a command only touches, through a subpath: every file of it the command may load. */
+const REPORT_SHAPES = { 'agent-skills': ['report-shapes.js', 'inventory/serialize.js', 'skill-test/friction-schema.js'] };
+
+/** What a run loaded of each VAT package but the CLI's own: package name to its files under `dist/`. */
+function packageFiles(urls: readonly string[]): Map<string, Set<string>> {
+  const files = new Map<string, Set<string>>();
+  for (const url of urls) {
+    const match = /\/packages\/(?<name>[^/]+)\/dist\/(?<file>[^?]+)/.exec(url)?.groups;
+    if (match?.['name'] === undefined || match['file'] === undefined || match['name'] === 'cli') continue;
+    files.set(match['name'], (files.get(match['name']) ?? new Set()).add(match['file']));
+  }
+  return files;
+}
 
 describe('module load budget: the VAT packages a command loads (integration)', () => {
   let fixture: ReturnType<typeof committedTree>;
@@ -571,25 +584,28 @@ describe('module load budget: the VAT packages a command loads (integration)', (
     rmSync(fixture.scratch, { recursive: true, force: true });
   });
 
-  // Exact sets, both ways: a package more is code the command does not use, one fewer is an
-  // expectation to shrink. An import in a module every command shares shows up in most rows at once.
+  // Exact, both ways, over every built file loaded and not only a package's entry: a package more is
+  // code the command does not use, one fewer is an expectation to shrink, and of a package it only
+  // touches the files are pinned by name, so a subpath that starts to load the rest of it shows too.
   it.each([
-    { args: ['--version'], packages: CONTRACT_PACKAGES, status: 0 },
-    { args: ['resources', '--help'], packages: RESOURCES_PACKAGES, status: 0 },
-    { args: ['resources', 'query', 'SELECT path FROM resource_realizations'], packages: STORE_PACKAGES, status: 0 },
-    // A refusal thrown behind the lazy load is still the refusal its code says.
-    { args: ['resources', 'query', 'DELETE FROM blobs'], packages: STORE_PACKAGES, status: 2 },
-    { args: ['resources', 'check', '--budget', '0'], packages: STORE_PACKAGES, status: 0 },
-    { args: ['resources', 'scan'], packages: STORE_PACKAGES, status: 0 },
+    { args: ['--version'], packages: CONTRACT_PACKAGES, touches: {}, status: 0 },
+    { args: ['resources', '--help'], packages: RESOURCES_PACKAGES, touches: REPORT_SHAPES, status: 0 },
+    { args: ['resources', 'query', 'SELECT path FROM resource_realizations'], packages: STORE_PACKAGES, touches: REPORT_SHAPES, status: 0 },
+    { args: ['resources', 'check', '--budget', '0'], packages: STORE_PACKAGES, touches: REPORT_SHAPES, status: 0 },
+    { args: ['resources', 'scan'], packages: STORE_PACKAGES, touches: REPORT_SHAPES, status: 0 },
     // It judges the files a skill's packaging declares, so it reads skills.
-    { args: ['resources', 'validate'], packages: ['agent-skills', ...STORE_PACKAGES], status: 0 },
-    { args: ['audit', '.'], packages: ['agent-skills', 'claude-marketplace', 'discovery', ...RESOURCES_PACKAGES], status: 0 },
-  ])('vat $args loads $packages', ({ args, packages, status }) => {
+    { args: ['resources', 'validate'], packages: ['agent-skills', ...STORE_PACKAGES], touches: {}, status: 0 },
+    { args: ['audit', '.'], packages: ['agent-skills', 'claude-marketplace', 'discovery', ...RESOURCES_PACKAGES], touches: {}, status: 0 },
+  ])('vat $args loads $packages', ({ args, packages, touches, status }) => {
     const run = loadedScriptsOf(binPath, args, fixture.env, fixture.tree);
 
     expect(run.status, run.stderr).toBe(status);
-    const loaded = run.mainThreadUrls.flatMap((url) => /\/packages\/([^/]+)\/dist\/index\.js$/.exec(url)?.[1] ?? []);
-    expect(new Set(loaded)).toEqual(new Set(packages));
+    const loaded = packageFiles(run.mainThreadUrls);
+    const touched = new Map([...loaded].filter(([name]) => !packages.includes(name)));
+    expect(touched).toEqual(new Map(Object.entries(touches).map(([name, files]) => [name, new Set(files)])));
+    expect(new Set(loaded.keys())).toEqual(new Set([...packages, ...Object.keys(touches)]));
+    // A package listed as used is used whole, not touched: its entry module loaded.
+    expect(packages.filter((name) => loaded.get(name)?.has('index.js') !== true)).toEqual([]);
   });
 });
 

@@ -13,10 +13,8 @@
  * into an integration test, and could not produce a controlled failure anyway.
  */
 
-import { Command } from 'commander';
 import { describe, expect, it, vi } from 'vitest';
 
-import { bindVerbActions } from '../../src/utils/verb-loaders.js';
 import {
   assertCheck,
   assertCheckPassed,
@@ -27,12 +25,14 @@ type StubLoader = () => Promise<unknown>;
 
 // Mutated per test rather than re-mocked: `checkCommandModules` reads
 // `Object.entries(COMMAND_LOADERS)` on every call, so the live object is enough.
-const { loaderTable } = vi.hoisted(() => ({
+const { loaderTable, lazyVerbs } = vi.hoisted(() => ({
   loaderTable: {} as Record<string, () => Promise<unknown>>,
+  lazyVerbs: { resources: { validate: async (): Promise<unknown> => ({}) } },
 }));
 
 vi.mock('../../src/command-loaders.js', () => ({
   COMMAND_LOADERS: loaderTable,
+  LAZY_VERB_LOADERS: lazyVerbs,
 }));
 
 const { checkCommandModules } = await import('../../src/commands/doctor.js');
@@ -105,17 +105,16 @@ describe('checkCommandModules', () => {
     expect(result.message).not.toContain('further failure');
   });
 
-  it('names the group whose own module loads and whose verb module does not', async () => {
-    const group = new Command('resources');
-    group.command('query');
-    bindVerbActions(group, { query: async () => { throw moduleNotFound('./query.js'); } });
-    setLoaders({ audit: loads, resources: async () => group });
+  it('names the group whose own module loads and whose late-loaded verb does not', async () => {
+    lazyVerbs.resources.validate = rejectsWith(moduleNotFound('./resources/validate.js'));
+    setLoaders({ audit: loads, resources: loads });
 
     const result = await checkCommandModules();
+    lazyVerbs.resources.validate = loads;
 
     assertCheck(result, CHECK_COMMAND_MODULES, {
       outcome: 'fail',
-      messageContains: ['1 of 2', 'resources', 'ERR_MODULE_NOT_FOUND', './query.js'],
+      messageContains: ['1 of 2', 'resources', 'ERR_MODULE_NOT_FOUND', './resources/validate.js'],
       suggestionContains: 'Reinstall',
     });
   });

@@ -57,7 +57,6 @@
  * guessed at.
  */
 
-import { CONFIG_LOAD_CODE } from '@vibe-agent-toolkit/schema';
 import { VatError } from '@vibe-agent-toolkit/utils';
 import { z } from 'zod';
 
@@ -254,6 +253,12 @@ function withoutUnrecognizedKeys(raw: unknown, issues: readonly z.ZodIssue[]): u
   }
   return copy;
 }
+
+/**
+ * The code every config refusal carries — a config that exists and does not
+ * parse or validate — so a caller dispatches on it rather than on the message.
+ */
+export const CONFIG_LOAD_CODE = 'CONFIG_LOAD';
 
 /**
  * Parse a config, treating an UNKNOWN KEY as a warning and anything else as a

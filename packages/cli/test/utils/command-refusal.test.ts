@@ -4,13 +4,16 @@
  */
 
 import { ApiRequestError, ApiTransportError, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
-import { LinkAuthConfigError, okfBundleRuns } from '@vibe-agent-toolkit/resources';
+import {
+  LinkAuthConfigError,
+  OKF_UNKNOWN_BUNDLE_CODE,
+  okfBundleRuns,
+  PROJECTION_STATEMENT_REFUSED_CODE,
+  PROJECTION_STORE_READ_FAILED_CODE,
+} from '@vibe-agent-toolkit/resources';
 import {
   ExitCode,
   type ErrorReport,
-  OKF_UNKNOWN_BUNDLE_CODE,
-  PROJECTION_STATEMENT_REFUSED_CODE,
-  PROJECTION_STORE_READ_FAILED_CODE,
 } from '@vibe-agent-toolkit/schema';
 import { compareCodeUnits, RAG_DATABASE_UNREADABLE_CODE, RAG_INDEX_EMPTY_CODE, classifyFsFault, FS_FAULT_CODE, VatError } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';

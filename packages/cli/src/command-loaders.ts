@@ -58,3 +58,23 @@ export const COMMAND_LOADERS: Record<string, () => Promise<Command>> = {
   okf: async () => (await import('./commands/okf/index.js')).createOkfCommand(),
   ard: async () => (await import('./commands/ard/index.js')).createArdCommand(),
 };
+
+/**
+ * The verbs whose module loads only when they run, because it loads what its group's other verbs do
+ * not use, by group. The group binds its verb through this table (`lazyAction`) and `vat doctor` loads
+ * every entry with the group's own module, so a verb loaded late is still one a broken install names.
+ */
+export const LAZY_VERB_LOADERS = {
+  resources: {
+    validate: async () => {
+      const { validateCommand } = await import('./commands/resources/validate.js');
+      return provided(validateCommand, 'validateCommand', './commands/resources/validate.js');
+    },
+  },
+} as const;
+
+/** `action`, or the error a static import of a missing export is: a dynamic one answers `undefined`. */
+function provided<T>(action: T, name: string, file: string): T {
+  if (action === undefined) throw new SyntaxError(`The module '${file}' does not provide an export named '${name}'`);
+  return action;
+}

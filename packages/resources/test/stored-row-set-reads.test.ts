@@ -7,7 +7,6 @@
 
 import { createHook } from 'node:async_hooks';
 
-import { PROJECTION_STORE_READ_FAILED_CODE } from '@vibe-agent-toolkit/schema';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
@@ -17,7 +16,7 @@ import { rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projectio
 import type { RowSetRows, RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import { rowSetCoverage, STORE_REQUEST_UNMET } from '../src/projection/store-hydration.js';
 import type { FactStore, RowSetRead, RowSetRequest, RowSetWrite } from '../src/projection/store.js';
-import { runStoredReads, type StoreReads } from '../src/projection/stored-reads.js';
+import { PROJECTION_STORE_READ_FAILED_CODE, runStoredReads, type StoreReads } from '../src/projection/stored-reads.js';
 import type { DataFileRow, DataNodeRow } from '../src/schemas/projection-data.js';
 import { testContentKey } from '../src/testing.js';
 

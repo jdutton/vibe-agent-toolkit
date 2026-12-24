@@ -1,34 +1,12 @@
 /**
- * The error codes the domain packages throw that a command maps to a refusal.
+ * The error codes agent-skills and claude-marketplace throw that a command maps to a refusal.
  *
- * A `VatError` says which mistake it is by its `code`. The package that throws one and the CLI's one
- * refusal map (`refusalCodeOf`) both read the constant from here, so they cannot drift, and the map,
- * which every command loads, loads none of those packages to learn a string. A code only its own
- * package reads stays there.
+ * Here because the CLI's one refusal map (`refusalCodeOf`) loads with nearly every command, and few of
+ * them use the packages that throw these. A code only its own package reads stays there, and so do
+ * those of `resources`, which the map's callers load anyway.
  */
 
 import type { RefusalCode } from './validation-codes.js';
-
-// Thrown by `@vibe-agent-toolkit/resources`, and by the projection backend built on it.
-
-/** A config that exists and does not parse or validate. */
-export const CONFIG_LOAD_CODE = 'CONFIG_LOAD';
-
-/** `LinkAuthConfigError`'s code. */
-export const LINK_AUTH_CONFIG_CODE = 'LINK_AUTH_CONFIG';
-
-/** A bundle argument the project does not declare under `okf.bundles`. */
-export const OKF_UNKNOWN_BUNDLE_CODE = 'OKF_UNKNOWN_BUNDLE';
-
-/**
- * A statement the run database REFUSES to run: not a query, a second statement, placeholders that do
- * not pair with their values, or SQLite's own refusal (a name the schema lacks, an unevaluated derived
- * relation). It tells "the statement is wrong", the author's to fix, from "the store failed".
- */
-export const PROJECTION_STATEMENT_REFUSED_CODE = 'PROJECTION_STATEMENT_REFUSED';
-
-/** The code of a stored tier that could not be read (`StoreTierReadError`): the store's refusal. */
-export const PROJECTION_STORE_READ_FAILED_CODE = 'PROJECTION_STORE_READ_FAILED';
 
 // Thrown by `@vibe-agent-toolkit/claude-marketplace`.
 
@@ -82,8 +60,8 @@ export const SKILL_SOURCE_UNREADABLE_CODE = 'SKILL_SOURCE_UNREADABLE';
 
 /**
  * WHICH refusal each error the skill test throws for an operator-fixable reason is, keyed by its
- * code: the published `error.code` of a `vat skill test run` that could not run. The harness and the
- * CLI's one refusal lookup (`refusalCodeOf`) read it.
+ * code: the published `error.code` of a `vat skill test run` that could not run. Here, and not in the
+ * CLI, because the harness (`agent-skills`) reads it too and cannot import the CLI.
  *
  * - `INPUT_UNREADABLE`: an input the run must read is absent or unusable, a suite, a declared input
  *   file, a staged skill source, or a `url` source that could not be obtained.

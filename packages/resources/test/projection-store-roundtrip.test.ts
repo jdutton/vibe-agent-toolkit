@@ -35,7 +35,6 @@
 
 import { writeFile } from 'node:fs/promises';
 
-import { PROJECTION_STORE_READ_FAILED_CODE } from '@vibe-agent-toolkit/schema';
 import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, safePath } from '@vibe-agent-toolkit/utils';
 import {
   GitTracker,
@@ -74,6 +73,7 @@ import type {
   RowSetWrite,
   StoreAttachTarget,
 } from '../src/projection/store.js';
+import { PROJECTION_STORE_READ_FAILED_CODE } from '../src/projection/stored-reads.js';
 import type { JsonValue } from '../src/schemas/projection-shared.js';
 
 import { FailingBlobStore, FakeFactStore, noDatabaseFile, WIDE_STORE_BUDGETS } from './fake-fact-store.js';

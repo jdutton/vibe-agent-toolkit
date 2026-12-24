@@ -536,7 +536,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   also `INPUT_UNREADABLE`, where the rest of VAT calls a missing tool `BACKEND_UNAVAILABLE`.
 - **Where:** `fetchFailure` in
   [`url-source.ts`](../../packages/agent-skills/src/skill-source/sources/url-source.ts),
-  [`failure-reason.ts`](../../packages/agent-skills/src/skill-test/failure-reason.ts)
+  [`library-error-codes.ts`](../../packages/schema/src/library-error-codes.ts)
 - **Fix:** split the fetch error by cause (the remote did not answer / the bytes are wrong) and
   map the first to `EXTERNAL_API_FAILED`; probe for `git` before cloning.
 
@@ -1143,7 +1143,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Reproduce:** take `resetGitTrackerCache()` out of `asOwnProcess` in
   `cache-differential-edit-chain.system.test.ts`, set `SEED` to 8 and run it.
 - **Where:** `gitTrackerCache` in
-  [`distributed-tree.ts`](../../packages/cli/src/commands/audit/distributed-tree.ts)
+  [`git-trackers.ts`](../../packages/cli/src/utils/git-trackers.ts)
 - **Fix:** hold the oracle in the run (`withRunContext`, `withPopulationRun`), not in the module.
 
 ### A directory whose mode shuts it is answered differently with the store off, cold and warm

@@ -113,6 +113,11 @@ describe('lazyAction', () => {
     }
   });
 
+  it('throws the import failure of the CLI\'s own module as it is: a broken install, no backend to install', async () => {
+    const missing = moduleNotFound();
+    await expect(lazyAction('resources validate', null, (): Promise<() => unknown> => Promise.reject(missing))()).rejects.toBe(missing);
+  });
+
   it('CONTROL: rethrows an import failure that is NOT a missing module', async () => {
     // An installed-but-broken backend must not be reported as uninstalled —
     // the instruction "npm install it" would then be advice that cannot work.

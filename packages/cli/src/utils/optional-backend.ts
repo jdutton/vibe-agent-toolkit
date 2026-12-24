@@ -104,7 +104,8 @@ export interface OptionalBackend {
  * with no `--format` and no `--strict`, so the document is YAML and the gate fixed.
  *
  * @param verb - The report verb the action is, for the refusal document
- * @param backend - What to name in the error when the import fails to resolve
+ * @param backend - What to name in the error when the import fails to resolve; `null` when the module
+ *   is the CLI's own, whose absence is a broken install and is thrown as it is
  * @param load - Imports the module and returns the handler out of it
  * @returns A Commander action that loads, then delegates
  *
@@ -115,7 +116,7 @@ export interface OptionalBackend {
  */
 export function lazyAction<Args extends readonly unknown[]>(
   verb: ReportVerb,
-  backend: OptionalBackend,
+  backend: OptionalBackend | null,
   load: () => Promise<(...args: Args) => unknown>,
 ): (...args: Args) => Promise<void> {
   return async (...args: Args): Promise<void> => {
@@ -123,7 +124,7 @@ export function lazyAction<Args extends readonly unknown[]>(
     try {
       handler = await load();
     } catch (error) {
-      if (!isModuleMissing(error)) {
+      if (backend === null || !isModuleMissing(error)) {
         throw error;
       }
       endWithRefusal(verb, 'BACKEND_UNAVAILABLE', missingBackendError(backend), 'yaml', { strict: false }, NOTHING_FINISHED);

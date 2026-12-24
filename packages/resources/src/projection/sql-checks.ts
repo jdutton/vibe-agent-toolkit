@@ -97,6 +97,16 @@ import { EXAMINED_ALLOWED, type ResourceCheck } from '../schemas/project-config.
 import { findingLocation } from './finding-location.js';
 
 /**
+ * The code every statement the run database REFUSES to run carries:
+ * not a query, a second statement, placeholders that do not pair with their
+ * values, or SQLite's own refusal (a name the schema lacks, an unevaluated
+ * derived relation). The backend (`@vibe-agent-toolkit/projection-sqlite`)
+ * throws it; a caller tells "the statement is wrong" — the author's to fix —
+ * from "the store failed" by this code, never by the message.
+ */
+export const PROJECTION_STATEMENT_REFUSED_CODE = 'PROJECTION_STATEMENT_REFUSED';
+
+/**
  * The column names a check's row reads as something other than evidence.
  *
  * 🔑 Matched EXACTLY, case included. A result row keeps the spelling the

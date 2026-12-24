@@ -4,7 +4,6 @@
  * promotion adds is read from the tier once more, alone, and served when the store covers it.
  */
 
-import { PROJECTION_STORE_READ_FAILED_CODE } from '@vibe-agent-toolkit/schema';
 import { compareCodeUnits, readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { parseLookupsIn } from '@vibe-agent-toolkit/utils/testing';
@@ -35,7 +34,7 @@ import {
   EXTENT_STEP_TABLES,
   type HarnessPair,
 } from '../src/projection/store.js';
-import { runStoredReads, storedTierReads } from '../src/projection/stored-reads.js';
+import { PROJECTION_STORE_READ_FAILED_CODE, runStoredReads, storedTierReads } from '../src/projection/stored-reads.js';
 import { PROJECTION_TABLES } from '../src/projection/table-registry.js';
 import { type BlobConditionRow, type ReferenceSyntacticForm, ReferenceSyntacticFormSchema } from '../src/schemas/projection-blobs.js';
 import type { HarnessBlobFactsRow, HarnessBlobImportRow } from '../src/schemas/projection-harness.js';

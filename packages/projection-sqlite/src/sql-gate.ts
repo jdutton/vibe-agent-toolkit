@@ -18,6 +18,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import {
   identifierSpellings,
+  PROJECTION_STATEMENT_REFUSED_CODE,
   queryableRelationNames,
   quoteIdentifier,
   relationsNamedBy,
@@ -28,7 +29,6 @@ import {
   type SqlToken,
   sqlTokens,
 } from '@vibe-agent-toolkit/resources';
-import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
 import { countWork, VatError } from '@vibe-agent-toolkit/utils';
 
 import type { SqliteValue } from './values.js';
