@@ -289,8 +289,11 @@ describe('doctor command - unit tests', () => {
       assertCheckPassed(result, 'Git installed', '2.43.0');
     });
 
-    it('fails when git not installed', async () => {
-      await mockDoctorEnvironment({ gitVersion: null });
+    it.each([
+      ['is not installed', null],
+      ['ends with 0 and prints no version', ''],
+    ])('fails when git %s', async (_why, gitVersion) => {
+      await mockDoctorEnvironment({ gitVersion });
 
       const result = checkGitInstalled();
 

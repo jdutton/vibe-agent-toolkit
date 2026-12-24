@@ -234,7 +234,7 @@ export function checkNodeVersion(own: OwnManifest): DoctorCheckResult {
  */
 export function checkGitInstalled(): DoctorCheckResult {
   const { ok, stdout } = runGit(['--version']);
-  return ok
+  return ok && stdout !== ''
     ? { name: CHECK_NAME_GIT_INSTALLED, outcome: 'pass', message: stdout }
     : { name: CHECK_NAME_GIT_INSTALLED, outcome: 'fail', message: 'Git is not installed', suggestion: GIT_INSTALL_URL };
 }

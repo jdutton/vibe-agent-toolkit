@@ -59,6 +59,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const binPath = safePath.resolve(__dirname, '../../dist/bin.js');
 const wrapperPath = safePath.resolve(__dirname, '../../dist/bin/vat.js');
 const repoRoot = safePath.resolve(__dirname, '../../../..');
+const umbrellaWrapperPath = safePath.join(repoRoot, 'packages/vibe-agent-toolkit/bin/vat');
 /** The built loader of VAT's vendored TypeScript, the only route by which shipped code reaches it. */
 const vendoredTypeScriptLoader = safePath.resolve(__dirname, '../../../resources/dist/vendored-typescript.js');
 /** The npm `typescript` this workspace installs (a dev dependency), for the positive control of {@link NPM_TYPESCRIPT_NEEDLE}. */
@@ -620,8 +621,11 @@ function npmPackages(urls: readonly string[]): string[] {
 }
 
 describe('module load budget: the `vat` wrapper, which runs before every command (integration)', () => {
-  it('loads the exit codes and the I/O module, and none of Zod, YAML or git', () => {
-    const run = loadedScriptsOf(wrapperPath, ['--version'], {}, repoRoot);
+  it.each([
+    ['the cli', wrapperPath],
+    ['the umbrella', umbrellaWrapperPath],
+  ])('of %s loads the exit codes and the I/O module, and none of Zod, YAML or git', (_name, wrapper) => {
+    const run = loadedScriptsOf(wrapper, ['--version'], {}, repoRoot);
     expect(run.status, run.stderr).toBe(0);
 
     // The CLI it starts is a process of its own, and loads the packages the wrapper must not: the pattern matches real ones.

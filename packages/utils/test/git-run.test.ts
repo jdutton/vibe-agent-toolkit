@@ -64,7 +64,7 @@ describe('the version probes', () => {
     ['getToolVersion', () => getToolVersion('git')],
     ['isToolAvailable', () => isToolAvailable('git')],
   ])('%s refuses git and names runGit', (_label, call) => {
-    expect(call).toThrow(/runGit\(\)/);
+    expect(call).toThrow("runGit(['--version'])");
   });
 
   it('report an installed tool, and an absent one as absent', () => {

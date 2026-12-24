@@ -1,6 +1,6 @@
 ### Changed
 
-- **Every `vat` command starts sooner**: the `vat` launcher no longer loads Zod, YAML or git code before it
+- **Every `vat` command starts sooner**: the `vat` launcher no longer loads YAML or git code before it
   starts the command. No action needed.
 
 ### Added
@@ -14,5 +14,7 @@
 
 ### Fixed
 
+- **`vat` on an install that lost a package exits 2**, the code for an error, and names the package. It exited 1, the
+  code for findings, so CI read a broken install as a failed check. `vat-compile-resources` does the same.
 - **`vat claude plugin install --dev --build` runs the build.** It looked for the CLI where no file is, so it always
   failed with "Cannot find module".

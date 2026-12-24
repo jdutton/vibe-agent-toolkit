@@ -5,30 +5,32 @@
  * Uses Commander.js for command structure
  */
 
+import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema/exit-code';
 
-import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
-import { installExitDumps, safePath } from '@vibe-agent-toolkit/utils';
-import { changeDirectory, readEnv, REDUCE_OUTCOMES_ENV } from '@vibe-agent-toolkit/utils/io';
-import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
-import { Command, CommanderError } from 'commander';
+import type { VersionContext } from './version.js';
 
-import { COMMAND_LOADERS } from './command-loaders.js';
-import { applyCommandTreePolicy } from './command-tree.js';
-import { registerCacheControl } from './commands/cache/cache-control.js';
-import { exitCodeForCommanderEnding } from './utils/commander-ending.js';
-import { setDebugDiagnostics } from './utils/debug-diagnostics.js';
-import { loadVerboseHelp, writeHelpSync } from './utils/help-loader.js';
-import { createLogger } from './utils/logger.js';
-import { createRootArgvGrammar } from './utils/root-argv.js';
-import { hideTypedUrlSecrets } from './utils/typed-urls.js';
-import { getVersionString, vatVersion, type VersionContext } from './version.js';
+// A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1 — see `installLastResortExit`.
+installLastResortExit();
+
+// Dynamic, so each runs with the exit above in place: Node ends a failed static import with 1, FINDINGS.
+const { installExitDumps, safePath } = await import('@vibe-agent-toolkit/utils');
+const { changeDirectory, readEnv, REDUCE_OUTCOMES_ENV } = await import('@vibe-agent-toolkit/utils/io');
+const { describeStdioBlocking, makeStdioBlocking } = await import('@vibe-agent-toolkit/utils/process');
+const { Command, CommanderError } = await import('commander');
+const { COMMAND_LOADERS } = await import('./command-loaders.js');
+const { applyCommandTreePolicy } = await import('./command-tree.js');
+const { registerCacheControl } = await import('./commands/cache/cache-control.js');
+const { exitCodeForCommanderEnding } = await import('./utils/commander-ending.js');
+const { setDebugDiagnostics } = await import('./utils/debug-diagnostics.js');
+const { loadVerboseHelp, writeHelpSync } = await import('./utils/help-loader.js');
+const { createLogger } = await import('./utils/logger.js');
+const { createRootArgvGrammar } = await import('./utils/root-argv.js');
+const { hideTypedUrlSecrets } = await import('./utils/typed-urls.js');
+const { getVersionString, vatVersion } = await import('./version.js');
 
 // Before ANY output: a piped stdio is non-blocking, and every command here exits
 // the moment it finishes, so unflushed bytes would be discarded. See output.ts.
 const stdioBlocking = makeStdioBlocking();
-
-// A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1 — see `installLastResortExit`.
-installLastResortExit();
 
 // The CLI is where the work happens, so its dump is the one the lab's `work`
 // facet requires; written at exit only while `VAT_WORK_COUNTERS` names a directory. It also

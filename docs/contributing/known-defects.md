@@ -112,7 +112,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   everywhere else.
 - **Reproduce:** traced. Any verb with an unknown option, such as `vat resources validate --bogus`,
   should exit 2 with an empty stdout.
-- **Where:** [`bin.ts:222-231`](../../packages/cli/src/bin.ts),
+- **Where:** [`bin.ts:233-242`](../../packages/cli/src/bin.ts),
   [`command-tree.ts`](../../packages/cli/src/command-tree.ts) (`applyCommandTreePolicy`),
   [`commander-ending.ts`](../../packages/cli/src/utils/commander-ending.ts)
 - **Fix:** decide before 0.2.0 stable. Either publish a `USAGE_INVALID` document from the ending

@@ -124,6 +124,7 @@ function refuseGit(command: string): void {
       "  runGit(args, { cwd })                 — about a path you were handed (scrubs the inherited\n" +
       '                                          GIT_DIR/GIT_INDEX_FILE that would override cwd)\n' +
       '  runGit(args, { ambient: true })       — about the repository this process stands in\n' +
+      "  runGit(['--version'])                 — whether git is installed, and which version\n" +
       'Inside a git hook the difference decides which repository you read — or write.',
   );
 }

@@ -1,8 +1,8 @@
 /**
- * What start-up needs from the package manifests around it: a command that runs a project's own
- * install needs none, and the CLI that does run needs its own.
+ * What start-up needs from the install around it. A command that runs a project's own install needs
+ * no package manifest, and the CLI that does run needs its own; a missing dependency ends with 2.
  *
- * Each case runs a COPY of the built CLI, so its manifest can be broken. Broken here means a
+ * Each manifest case runs a COPY of the built CLI, so its manifest can be broken. Broken here means a
  * directory stands in its place: Node starts the entry as if there were no manifest, on every
  * platform, and VAT's own read of it is refused. A manifest that is not JSON would prove nothing:
  * Node refuses to start a module beside one.
@@ -22,16 +22,18 @@ const CLI_NAME = '@vibe-agent-toolkit/cli';
 const LOCAL_RAN = 'the local install ran';
 
 /**
- * Give the CLI copied to `copy` what the CLI depends on, each package linked to its real directory. A link to a whole
- * `node_modules` is not enough: on Windows a package inside is itself a link, which need not hold from elsewhere.
+ * Put what `workspacePackage` depends on into `nodeModules`, each package linked to its real directory and one
+ * already there left alone. A link to a whole `node_modules` is not enough: on Windows a package inside is itself a link,
+ * which need not hold from elsewhere.
  */
-function linkDependencies(copy: string): void {
-  const manifest = safePath.join(PACKAGES, 'cli/package.json');
+function linkDependencies(workspacePackage: string, nodeModules: string): void {
+  const manifest = safePath.join(PACKAGES, workspacePackage, 'package.json');
   const { dependencies } = JSON.parse(fs.readFileSync(manifest, 'utf-8')) as { readonly dependencies: Readonly<Record<string, string>> };
   for (const name of Object.keys(dependencies)) {
     const installed = (createRequire(manifest).resolve.paths(name) ?? []).map((dir) => safePath.join(dir, name)).find((dir) => fs.existsSync(dir));
     if (installed === undefined) throw new Error(`${name} is not installed for ${manifest}`);
-    const link = safePath.join(copy, 'node_modules', name);
+    const link = safePath.join(nodeModules, name);
+    if (fs.existsSync(link)) continue;
     fs.mkdirSync(safePath.join(link, '..'), { recursive: true });
     fs.symlinkSync(fs.realpathSync(installed), link, 'junction');
   }
@@ -59,7 +61,7 @@ describe('manifests at start-up (system test)', () => {
     root = createTestTempDir('vat-start-up-manifests-');
     cli = safePath.join(root, 'cli');
     fs.cpSync(safePath.join(PACKAGES, 'cli/dist'), safePath.join(cli, 'dist'), { recursive: true });
-    linkDependencies(cli);
+    linkDependencies('cli', safePath.join(cli, 'node_modules'));
     fs.mkdirSync(safePath.join(cli, 'package.json'));
 
     outside = safePath.join(root, 'outside');
@@ -102,6 +104,56 @@ describe('manifests at start-up (system test)', () => {
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('EISDIR');
     expect(result.status).toBe(2);
+  });
+
+  // Node ends a failed static import with 1, which CI reads as findings; an install that lost a package is not a verdict.
+  describe('an install that lost a package', () => {
+    const LOADED_AT_START = [
+      ['schema', safePath.join(PACKAGES, 'schema/dist')],
+      ['utils', safePath.join(PACKAGES, 'utils/dist')],
+      ['cli', safePath.join(PACKAGES, 'cli/dist')],
+    ] as const;
+    let nodeModules: string;
+
+    beforeAll(() => {
+      nodeModules = safePath.join(root, 'flat/node_modules');
+      // Copies, so that Node looks for their dependencies here and not in this workspace.
+      for (const [name, built] of LOADED_AT_START) {
+        const copy = safePath.join(nodeModules, '@vibe-agent-toolkit', name);
+        fs.cpSync(built, safePath.join(copy, 'dist'), { recursive: true });
+        fs.copyFileSync(safePath.join(PACKAGES, name, 'package.json'), safePath.join(copy, 'package.json'));
+      }
+      for (const [name] of LOADED_AT_START) linkDependencies(name, nodeModules);
+      const umbrella = safePath.join(nodeModules, 'vibe-agent-toolkit');
+      fs.cpSync(safePath.join(PACKAGES, 'vibe-agent-toolkit/bin'), safePath.join(umbrella, 'bin'), { recursive: true });
+      fs.copyFileSync(safePath.join(PACKAGES, 'vibe-agent-toolkit/package.json'), safePath.join(umbrella, 'package.json'));
+    });
+
+    describe.each([
+      ['the cli', '@vibe-agent-toolkit/cli/dist/bin/vat.js'],
+      ['the umbrella', 'vibe-agent-toolkit/bin/vat'],
+    ])('started by %s', (_name, wrapper) => {
+      it('runs while it is whole', () => {
+        const result = run(safePath.join(nodeModules, wrapper), outside);
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(0);
+      });
+
+      // `which` is the wrapper's own dependency; the CLI it starts loads the others.
+      it.each(['yaml', 'zod', 'commander', 'which'])('ends with 2 and names %s', (missing) => {
+        const installed = safePath.join(nodeModules, missing);
+        const away = safePath.join(root, `away-${missing}`);
+        fs.renameSync(installed, away);
+        try {
+          const result = run(safePath.join(nodeModules, wrapper), outside);
+          expect(result.stderr).toContain(`Cannot find package '${missing}'`);
+          expect(result.stdout).toBe('');
+          expect(result.status).toBe(2);
+        } finally {
+          fs.renameSync(away, installed);
+        }
+      });
+    });
   });
 
   describe('the umbrella package', () => {
