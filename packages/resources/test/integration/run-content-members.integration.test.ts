@@ -110,6 +110,12 @@ afterEach(async () => {
   removeTempDir(dir);
 });
 
+/** Require that opening the file refused each ask, and that no byte was read, from the disk or from git. */
+async function expectOpenRefused(...asks: readonly (() => Promise<unknown>)[]): Promise<void> {
+  for (const ask of asks) await expect(ask()).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
+  expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
+}
+
 describe('RunContentCache over members', () => {
   it('keys a member by its object name with no disk read and no hash', async () => {
     committed({ [DOC]: LF_TEXT });
@@ -249,9 +255,7 @@ describe('RunContentCache over members', () => {
     rmSync(path);
     const cache = new RunContentCache({ root: dir, resolve: () => members });
 
-    await expect(cache.key(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
-    await expect(cache.read(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
-    expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
+    await expectOpenRefused(() => cache.key(path, 'markdown'), () => cache.read(path, 'markdown'));
   });
 
   it('reads and hashes from disk, exactly as before, with no members', async () => {
@@ -369,9 +373,7 @@ describe('RunContentCache.readPastCap', () => {
     rmSync(path);
     const cache = new RunContentCache({ root: dir, resolve: () => members });
 
-    await expect(cache.readPastCap(path)).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
-
-    expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
+    await expectOpenRefused(() => cache.readPastCap(path));
   });
 
   it('reads a non-member past the cap from disk, counted as a read, never hashed', async () => {
