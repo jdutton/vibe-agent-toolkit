@@ -187,6 +187,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
     await reader.close();
   },
   openForReadingSync: (fs, t) => fs.openForReadingSync(fileIn(t)).close(),
+  openOnceSync: (fs, t) => fs.openOnceSync(fileIn(t)),
   openForReadingNoFollow: async (fs, t) => {
     const reader = await fs.openForReadingNoFollow(fileIn(t));
     await reader.close();

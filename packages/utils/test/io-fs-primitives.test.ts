@@ -22,6 +22,7 @@ import {
   openFile,
   openForReading,
   openForReadingSync,
+  openOnceSync,
   operatorUserName,
   outside,
   readdir,
@@ -259,6 +260,15 @@ describe('io/fs/primitives', () => {
       opened.close();
       expect(Buffer.from(buffer).toString('utf-8')).toBe(FILE_TEXT);
       expect(opened.mode).toBe(nodeFs.statSync(at('file.txt')).mode);
+    });
+
+    it('openOnceSync counts one open, closes the file, and throws what the open throws', async () => {
+      const opened = vi.spyOn(nodeFs, 'openSync');
+      const closed = vi.spyOn(nodeFs, 'closeSync');
+      expect(await ioDeltaIn(root, () => openOnceSync(at('file.txt')))).toEqual(once('io.fs.open'));
+      expect(closed.mock.calls).toEqual([[opened.mock.results[0]?.value]]);
+      expect(await ioDeltaIn(root, () => failing(() => openOnceSync(at('absent'))))).toEqual(once('io.fs.open'));
+      expect(() => openOnceSync(at('absent'))).toThrow(expect.objectContaining({ code: 'ENOENT', syscall: 'open' }));
     });
 
     // readAll reads to the end, as readFile does: the size a caller checked (a parse cap, an archive

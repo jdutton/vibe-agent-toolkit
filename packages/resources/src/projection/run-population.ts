@@ -442,10 +442,10 @@ export class RunPopulation implements PopulationRun {
     // A file that cannot be read now is the cold lane's: its read raises the cold error, an
     // oversize file's included (the cold lane opens it before it refuses it by its size).
     if (route.kind === 'not-admitted') {
-      return (await this.#readable(absolutePath, stored)) === null ? { kind: 'not-admitted', entry: route.entry } : compute();
+      return this.#readable(absolutePath, stored) === null ? { kind: 'not-admitted', entry: route.entry } : compute();
     }
     const read = readRoute((await stored.facts()).outcome(route.contentKey));
-    if (read.kind === 'compute' || (await this.#readable(absolutePath, stored)) !== null) return compute();
+    if (read.kind === 'compute' || this.#readable(absolutePath, stored) !== null) return compute();
     if (read.admitted.kind === 'facts') countWork('registry.admitted', 1);
     return read.admitted;
   }
@@ -610,7 +610,7 @@ export class RunPopulation implements PopulationRun {
     const { facts, decoding } = outcome;
     const { skillText } = facts;
     if (skillText === null) return undefined;
-    if ((await this.#readable(absolutePath, stored)) !== null) return undefined;
+    if (this.#readable(absolutePath, stored) !== null) return undefined;
     return deepFreeze({ facts: { ...facts, skillText }, decoding });
   }
 
@@ -626,8 +626,8 @@ export class RunPopulation implements PopulationRun {
    * @param stored - What the population holds about it
    * @returns The refusal, or `null` when the file can be read
    */
-  #readable(absolutePath: string, stored: StoredMember): Promise<{ readonly refused: unknown } | null> {
-    return stored.readByRun ? Promise.resolve(null) : this.content.openRefusal(absolutePath);
+  #readable(absolutePath: string, stored: StoredMember): { readonly refused: unknown } | null {
+    return stored.readByRun ? null : this.content.openRefusal(absolutePath);
   }
 
   /**

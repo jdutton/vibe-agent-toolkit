@@ -667,6 +667,17 @@ const openForReadingSyncAs = (purpose: CalledWith, path: string): CountedReaderS
   });
 };
 
+/**
+ * Open `path` for reading and close it, reading nothing and asking nothing of the open file: whether
+ * it can be opened now is the whole answer. Counts the one open. It never waits on a named pipe, and
+ * follows a link as any open does.
+ *
+ * @throws Whatever `open` throws, unchanged
+ */
+const openOnceSyncAs = (purpose: CalledWith, path: string): void => {
+  nodeFs.closeSync(performSync('openOnceSync', OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking())));
+};
+
 /** {@link openForReadingNoFollowAs}, synchronously: the same steps, refusals and counts. */
 const openForReadingNoFollowSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
   const noFollow = noFollowFlag();
@@ -719,6 +730,7 @@ export const chmod = ordinary(chmodAs);
 export const openFile = ordinary(openFileAs);
 export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
+export const openOnceSync = ordinary(openOnceSyncAs);
 export const openForReadingNoFollow = ordinary(openForReadingNoFollowAs);
 export const openForReadingNoFollowSync = ordinary(openForReadingNoFollowSyncAs);
 
@@ -763,6 +775,7 @@ export const outside = Object.freeze({
   openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),
+  openOnceSync: purposed(openOnceSyncAs),
   openForReadingNoFollow: purposed(openForReadingNoFollowAs),
   openForReadingNoFollowSync: purposed(openForReadingNoFollowSyncAs),
 });

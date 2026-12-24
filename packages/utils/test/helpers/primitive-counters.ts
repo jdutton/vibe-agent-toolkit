@@ -203,6 +203,7 @@ export const PRIMITIVE_COUNTERS = {
     openFile: OPEN,
     openForReading: OPEN_FOR_READING,
     openForReadingSync: OPEN_FOR_READING,
+    openOnceSync: OPEN,
     openForReadingNoFollow: OPEN_NO_FOLLOW,
     openForReadingNoFollowSync: OPEN_NO_FOLLOW,
     outside: { kind: 'purposeVariants' },

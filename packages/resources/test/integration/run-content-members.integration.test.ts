@@ -242,6 +242,18 @@ describe('RunContentCache over members', () => {
     }
   });
 
+  it('refuses a member whose file is gone since the snapshot, though git still holds its bytes', async () => {
+    committed({ [DOC]: LF_TEXT });
+    const path = safePath.join(dir, DOC);
+    const members = membersOf(dir, objects);
+    rmSync(path);
+    const cache = new RunContentCache({ root: dir, resolve: () => members });
+
+    await expect(cache.key(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', path });
+    await expect(cache.read(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', path });
+    expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
+  });
+
   it('reads and hashes from disk, exactly as before, with no members', async () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(NO_GIT_MEMBERS);

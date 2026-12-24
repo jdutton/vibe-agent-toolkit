@@ -28,11 +28,11 @@
   `WORK_COUNTER_NAMES` holds the io family.
 - **`@vibe-agent-toolkit/utils/io`: the counted fs operations and `outside`**, the same operations
   each taking a required purpose (`IoPurpose`) for a call that leaves the project root on purpose:
-  `chmod`, `existsSync`, `lstat`, `lstatSync`, `mkdir`, `mkdirSync`, `mkdtemp`, `openFile`,
+  `chmod`, `existsSync`, `lstat`, `lstatSync`, `mkdir`, `mkdirSync`, `mkdtemp`, `openOnceSync`,
   `openForReadingSync`, `opendirNamesSync`, `readdir`, `readdirSync`, `readFileSync`, `readlink`,
   `readlinkSync`, `realpath`, `realpathSync`, `rename`, `rm`, `rmdir`, `rmSync`, `stat`,
   `statSync`, `symlink`, `symlinkSync`, `unlink`, `writeFile`, `writeFileSync`, `homeDirectory`,
-  `tempDirectoryName`, and the types `CountedFile`, `CountedReader`, `CountedReaderSync`,
+  `tempDirectoryName`, and the types `CountedReader`, `CountedReaderSync`,
   `ListOptions`, `PlainList`, `PlainStat`, `StatOptions`, `SymlinkType` and `WriteOptions`. The
   `@vibe-agent-toolkit/utils/eslint` rules judge a call to one of these, or to a member of
   `outside`, as they judge the `node:fs` call it wraps.
