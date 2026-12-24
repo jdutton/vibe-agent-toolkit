@@ -732,7 +732,8 @@ answer is over `git_content` only:
   argument the shell expands (`packages/*`, `$VAR`) or a response file, a bare `tsc` with no
   `tsconfig.json` at or above the package inside the root, or a compiler after a word not known
   to pass its arguments on, whatever they say (`concurrently tsc "node server.js"`, `npm-run-all tsc`;
-  known are `npx`, `bunx`, `npm`, `pnpm`, `yarn`, `bun`, `node`, `env`, `cross-env`, `time`). Limits: a bare argument is read as a source
+  known are `npx`, `bunx`, `npm`, `pnpm`, `yarn`, `bun`, `node`, `exec`, `dlx`, `run`, `x`, `env`, `cross-env`, `time`,
+  `typescript`, and any option or `VAR=value` word). Limits: a bare argument is read as a source
   file by its extension, after skipping the values of the common value-taking options; a package
   manager runner that changes the working directory other than by those flags (`pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
 - **Which configs are parsed.** Only demanded ones: the configs the invocations name, the configs
