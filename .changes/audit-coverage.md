@@ -31,3 +31,5 @@
   set.** It says that a private repository would need the token.
 - **`vat audit` told you to add a file that a plugin's manifest names when the system refuses to show it.** It reports
   only what it could not read.
+- **On Windows, `vat audit` could print the absolute path of a file the system refused to open.** The finding now names it
+  relative to what was audited, as on other systems.

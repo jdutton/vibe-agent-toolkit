@@ -7,9 +7,13 @@ import { issueLocation } from '@vibe-agent-toolkit/utils';
  * `message`, with `absolutePath` spelled root-relative wherever it appears.
  * An OS refusal names the path it refused, absolutely; every other path in
  * the document is relative to `root`, and this one leaks the build host.
+ * On Windows Node writes it with backslashes, some with the `\\?\` prefix, where VAT's own paths have forward slashes.
  */
 export function withRelativePath(message: string, absolutePath: string, locationRoot: string): string {
-  return message.replaceAll(absolutePath, issueLocation(absolutePath, locationRoot) || '.');
+  const shown = issueLocation(absolutePath, locationRoot) || '.';
+  const native = absolutePath.replaceAll('/', '\\');
+  // The longest first: the prefixed spelling holds the native one.
+  return [`\\\\?\\${native}`, native, absolutePath].reduce((text, spelling) => text.replaceAll(spelling, () => shown), message);
 }
 
 /**
