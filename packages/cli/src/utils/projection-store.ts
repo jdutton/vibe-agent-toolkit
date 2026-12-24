@@ -538,7 +538,7 @@ type StorePatience = Pick<ProjectionSqlite.SqliteStoreOptions, 'busyTimeoutMs'>;
 /**
  * Load the selected backend, or throw its `BACKEND_UNAVAILABLE` refusal when it is uninstalled.
  *
- * 🪤 Only `ERR_MODULE_NOT_FOUND` means "not installed". A Node older than
+ * 🪤 Only `ERR_MODULE_NOT_FOUND` with no file named means "not installed". A Node older than
  * 22.13.0 has no `node:sqlite` at all and fails with a *different* code, which
  * must propagate as itself: "install this package" would be the wrong repair
  * for "upgrade Node", and diagnosing a version floor as a missing dependency

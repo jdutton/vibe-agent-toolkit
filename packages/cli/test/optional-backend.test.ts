@@ -29,9 +29,12 @@ function moduleNotFound(): Error {
   return error;
 }
 
-/** Node's shape for a file of the CLI's own build that is gone: the same `code`, and the file as a `url`. */
-const ownFileNotFound = (): Error =>
-  Object.assign(moduleNotFound(), { url: new URL('../src/commands/rag/index-command.js', import.meta.url).href });
+/** Node's shape for a file that is gone: the same `code`, and the file as a `url`. */
+const fileNotFound = (url: string): Error => Object.assign(moduleNotFound(), { url });
+
+/** A file of the CLI's own build, and the entry file of an installed backend. */
+const OWN_FILE = new URL('../src/commands/rag/index-command.js', import.meta.url).href;
+const BACKEND_ENTRY = 'file:///app/node_modules/@vibe-agent-toolkit/rag-lancedb/dist/index.js';
 
 /** An action's source whose load is `load`. */
 const from = <T>(load: () => Promise<T>): { file: string; name: string; load: () => Promise<T> } =>
@@ -130,7 +133,8 @@ describe('lazyAction', () => {
   });
 
   it.each([
-    ['a file of the CLI\'s own that is gone', (): Promise<undefined> => Promise.reject(ownFileNotFound()), 'Cannot find'],
+    ['a file of the CLI\'s own that is gone', (): Promise<undefined> => Promise.reject(fileNotFound(OWN_FILE)), 'Cannot find'],
+    ['an installed backend whose entry file is gone', (): Promise<undefined> => Promise.reject(fileNotFound(BACKEND_ENTRY)), 'Cannot find'],
     ['a module that lost its action', async (): Promise<undefined> => undefined, NO_EXPORT],
   ])('throws %s from the action and from the load vat doctor makes, with or without a backend', async (_broken, load, said) => {
     for (const backend of [BACKEND, null]) {

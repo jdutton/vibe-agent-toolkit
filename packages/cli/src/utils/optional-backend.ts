@@ -43,13 +43,17 @@ import { endWithRefusal, NOTHING_FINISHED } from './document-writer.js';
 const MODULE_NOT_FOUND = 'ERR_MODULE_NOT_FOUND';
 
 /**
- * Whether a thrown value is Node's "module not installed" error.
+ * Whether a thrown value is Node's "package not installed" error.
+ *
+ * A file that is gone, from the CLI's own build or from an installed backend, has the same code. Node
+ * names the file it looked for in `url` then, and has no `url` for a package it could not find: such a
+ * file is a broken install, which installing the package again does not describe.
  *
  * Exported because every optional backend asks it, and a second copy would be
  * free to drift onto the message.
  *
  * @param error - The thrown value
- * @returns True when the module could not be resolved at all
+ * @returns True when the package could not be found at all
  */
 export function isModuleMissing(error: unknown): boolean {
   return (
@@ -57,6 +61,7 @@ export function isModuleMissing(error: unknown): boolean {
     && error !== null
     && 'code' in error
     && (error as { code?: unknown }).code === MODULE_NOT_FOUND
+    && typeof (error as { url?: unknown }).url !== 'string'
   );
 }
 
@@ -102,19 +107,6 @@ interface LazySource<Args extends readonly unknown[]> {
 
 /** The load of every verb {@link lazyAction} has bound: binding a verb is what lists it for {@link loadLazyVerbsOf}. */
 const boundVerbs = new Map<ReportVerb, () => Promise<unknown>>();
-
-/** The CLI's own build directory, as the URL its files resolve under. */
-const OWN_FILES = new URL('../', import.meta.url).href;
-
-/**
- * Whether a load failed because `backend` is not installed, and not because one of the CLI's own
- * files is gone: Node gives both one code, and names the file it looked for in `url`.
- */
-function isBackendMissing(backend: OptionalBackend | null, error: unknown): backend is OptionalBackend {
-  if (backend === null || !isModuleMissing(error)) return false;
-  const { url } = error as { url?: unknown };
-  return typeof url !== 'string' || !url.startsWith(OWN_FILES);
-}
 
 /**
  * Load every module a command group loads only when a verb of it runs, for `vat doctor`. The group's
@@ -171,7 +163,7 @@ export function lazyAction<Args extends readonly unknown[]>(
       if (action === undefined) throw new SyntaxError(`The module '${file}' does not provide an export named '${name}'`);
       return action;
     } catch (error) {
-      if (isBackendMissing(backend, error)) return backend;
+      if (backend !== null && isModuleMissing(error)) return backend;
       throw error;
     }
   };
