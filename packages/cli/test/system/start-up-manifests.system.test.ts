@@ -9,6 +9,7 @@
  */
 
 import type { SpawnSyncReturns } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, it } from 'vitest';
@@ -19,6 +20,22 @@ import { createTestTempDir } from './test-helpers/index.js';
 const PACKAGES = safePath.join(getMonorepoRoot(import.meta.url), 'packages');
 const CLI_NAME = '@vibe-agent-toolkit/cli';
 const LOCAL_RAN = 'the local install ran';
+
+/**
+ * Give the CLI copied to `copy` what the CLI depends on, each package linked to its real directory. A link to a whole
+ * `node_modules` is not enough: on Windows a package inside is itself a link, which need not hold from elsewhere.
+ */
+function linkDependencies(copy: string): void {
+  const manifest = safePath.join(PACKAGES, 'cli/package.json');
+  const { dependencies } = JSON.parse(fs.readFileSync(manifest, 'utf-8')) as { readonly dependencies: Readonly<Record<string, string>> };
+  for (const name of Object.keys(dependencies)) {
+    const installed = (createRequire(manifest).resolve.paths(name) ?? []).map((dir) => safePath.join(dir, name)).find((dir) => fs.existsSync(dir));
+    if (installed === undefined) throw new Error(`${name} is not installed for ${manifest}`);
+    const link = safePath.join(copy, 'node_modules', name);
+    fs.mkdirSync(safePath.join(link, '..'), { recursive: true });
+    fs.symlinkSync(fs.realpathSync(installed), link, 'junction');
+  }
+}
 
 describe('manifests at start-up (system test)', () => {
   let root: string;
@@ -40,11 +57,9 @@ describe('manifests at start-up (system test)', () => {
 
   beforeAll(() => {
     root = createTestTempDir('vat-start-up-manifests-');
-    cli = safePath.join(root, 'toolkit/cli');
+    cli = safePath.join(root, 'cli');
     fs.cpSync(safePath.join(PACKAGES, 'cli/dist'), safePath.join(cli, 'dist'), { recursive: true });
-    // Both places an install puts them: which of the two holds a package differs by platform.
-    fs.symlinkSync(safePath.join(PACKAGES, 'cli/node_modules'), safePath.join(cli, 'node_modules'), 'junction');
-    fs.symlinkSync(safePath.join(PACKAGES, '../node_modules'), safePath.join(root, 'toolkit/node_modules'), 'junction');
+    linkDependencies(cli);
     fs.mkdirSync(safePath.join(cli, 'package.json'));
 
     outside = safePath.join(root, 'outside');
