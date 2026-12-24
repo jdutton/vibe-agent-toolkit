@@ -1914,14 +1914,18 @@ answer:
 | Code | What | Fix |
 |---|---|---|
 | `TSCONFIG_INVOKED_MISSING` | A script names a tsconfig file that is not git content. At the `package.json`; the invocation row's `config` is null | Point the script at a config that exists, or commit the config |
-| `TSCONFIG_INVOKED_UNKNOWN` | A script runs a compiler whose project the script text does not settle: a `cd` earlier in the script or a launcher option that changes the directory, an argument the shell expands or a response file, or a bare compiler with no `tsconfig.json` at or above the package inside the root. At the `package.json`; there is no invocation row | Name the project with `-p` from the package's own directory, or accept that the script is not covered |
+| `TSCONFIG_INVOKED_UNKNOWN` | A script runs a compiler whose project the script text does not settle: a `cd` earlier in the script or a launcher option that changes the directory, an argument the shell expands or a response file, or a bare compiler with no `tsconfig.json` at or above the package inside the root; or a script names a compiler in text that is not read as commands: a quoted argument with a blank in it, a command substitution, or the text from a here-document, a process substitution or an unclosed quote on. At the `package.json`; there is no invocation row | Name the project with `-p` from the package's own directory, or accept that the script is not covered |
 | `TSCONFIG_REACHES_OUTSIDE_GIT` | A literal `files` entry, or an `include` entry with no `*` or `?`, names a path that is not git content (`kind` `files-entry` or `include-entry`, `reached` the path). At the config; the path is not a member | Commit the file, or remove the entry |
 
 Its **refusals** refuse every `tsconfig_*` relation together (published as `INPUT_UNREADABLE`, or
 `RUN_INCOMPLETE` when a file was refused this run or the parse was stopped by a limit of the run or a worker that died, with the code leading the message). A file a
 config needs that is not routed refuses `DATA_REQUEST_UNROUTED` (above); one with no rows refuses
 with its own pair code. Each refusal names the file it is about (the config; the `package.json` for
-`TSCONFIG_INVOKED_OUTSIDE_ROOT`; the entry as written for `TSCONFIG_DECLARED_OUTSIDE_ROOT`) and its remedy. A path is classified as outside the analysis root
+`TSCONFIG_INVOKED_OUTSIDE_ROOT`; the entry as written for `TSCONFIG_DECLARED_OUTSIDE_ROOT`) and its remedy.
+When several configs of one step refuse (one level of the walk over `references`, or the declared
+configs that are not git content), the message names up to five more, each with its code, and counts
+the rest; a config only a broken one references is not reached until that one is fixed. A check that
+reads a refused relation has the first config as its finding's `location`. A path is classified as outside the analysis root
 from the paths TypeScript asked about, never from its diagnostic text. A run with no git answer is
 refused by the git snapshot's own code, never one of these, and `git_content` has no code of its
 own.

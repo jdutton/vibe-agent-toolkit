@@ -511,6 +511,35 @@ describe('refusals, each with exactly one outcome', () => {
     expect(refusal.remedy).toMatch(/resources\.extractors\.data as jsonc/u);
   });
 
+  it('names every config of the level that refuses, the first in detail and as its path, the rest bounded and counted', async () => {
+    const names = Array.from({ length: 8 }, (_, index) => `tsconfig.${String(index)}.json`);
+    const refusal = await refused([
+      rootPackage({ build: names.map((name) => `tsc -p ${name}`).join(' && ') }),
+      ...names.map((name) => json(name, { extends: './gone.json' })),
+    ]);
+    expect(refusal).toMatchObject({ code: PARSE_ERRORS, path: names[0] });
+    expect(names.filter((name) => refusal.message.includes(`'${name}'`))).toEqual(names.slice(0, 6));
+    expect(refusal.message).toContain('7 more');
+    expect(refusal.message).toContain('2 not named');
+  });
+
+  it('names a config once, though it refuses for a reference and for its own errors, and each other config with its own code', async () => {
+    const refusal = await refused([
+      rootPackage({ build: 'tsc -p tsconfig.a.json && tsc -p tsconfig.b.json' }),
+      json('tsconfig.a.json', { extends: './gone.json', references: [{ path: './gone' }] }),
+      json('tsconfig.b.json', { extends: './gone.json' }),
+    ]);
+    expect(refusal).toMatchObject({ code: PARSE_ERRORS, path: 'tsconfig.a.json' });
+    expect(refusal.message).toMatch(/1 more config of this step is refused: 'tsconfig\.b\.json' \(TSCONFIG_PARSE_ERRORS\)\.$/u);
+  });
+
+  it('names every declared config that is not git content', async () => {
+    const declared = ['x.json', 'y.json'].map((project): DeclaredTsconfig => ({ root: ROOT_ID, entry: `./${project}`, project }));
+    const refusal = await refused([rootPackage({})], { declaredConfigs: declared });
+    expect(refusal).toMatchObject({ code: 'TSCONFIG_DECLARED_MISSING', path: 'x.json' });
+    expect(refusal.message).toContain("'y.json' (TSCONFIG_DECLARED_MISSING)");
+  });
+
   it('an extends target the credentials rule refuses: DATA_REQUEST_UNROUTED saying so, with a rename remedy, not a routing one', async () => {
     const refusal = await refused(onePackage({ extends: '../../shared/tsconfig.service-account.json' }, [json('shared/tsconfig.service-account.json', {})]));
     expect(refusal).toMatchObject({ code: DATA_REQUEST_UNROUTED, path: APP, retryable: false });

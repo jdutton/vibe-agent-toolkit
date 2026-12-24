@@ -42,10 +42,13 @@
  * `json`, every demanded config and every requested path (an `extends` target, or a reference
  * target) as `jsonc`, a requested `package.json` as `json`. It grows per wave, one handle per wave.
  *
- * ## Refusals: one per family, the first met
+ * ## Refusals: one per family, the first met leading
  *
- * Any refusal refuses every `tsconfig_*` relation. In order, per root (roots run in order, so the
- * first root to refuse names the family's refusal):
+ * Any refusal refuses every `tsconfig_*` relation. The first met gives the code, path and remedy; its
+ * message names the others the same step found ({@link NAMED_REFUSALS} of them, then a count): the
+ * configs of one level of the walk, or the declared configs that are not git content. A deeper level,
+ * a later step and a later root are not reached, so what they would refuse shows once these are fixed.
+ * In order, per root (roots run in order, so the first root to refuse names the family's refusal):
  *
  * - `TSCONFIG_INVOKED_OUTSIDE_ROOT`: a `-p` or build-mode project outside the root.
  * - `TSCONFIG_DECLARED_OUTSIDE_ROOT`: a declared config under no analysis root, at the entry as
@@ -226,6 +229,24 @@ class Refused extends VatError {
   constructor(readonly refusal: TsconfigRefusal) {
     super(refusal.code, refusal.message);
   }
+}
+
+/** How many further refusals of one step the leading one's message names; the rest are counted. */
+const NAMED_REFUSALS = 5;
+
+/**
+ * The one refusal of a step that may have met several: the first, its message naming the others.
+ *
+ * @param refusals - The step's refusals, in canonical order, one per config
+ * @returns The refusal to throw, or undefined when there is none
+ */
+function leadingRefusal(refusals: readonly Refused[]): Refused | undefined {
+  const [first, ...others] = refusals;
+  if (first === undefined || others.length === 0) return first;
+  const named = others.slice(0, NAMED_REFUSALS).map(({ refusal }) => `'${refusal.path}' (${refusal.code})`).join(', ');
+  const rest = others.length > NAMED_REFUSALS ? `, and ${String(others.length - NAMED_REFUSALS)} not named here` : '';
+  const count = others.length === 1 ? '1 more config of this step is refused' : `${String(others.length)} more configs of this step are refused`;
+  return new Refused({ ...first.refusal, message: `${first.refusal.message} ${count}: ${named}${rest}.` });
 }
 
 /** The remedy for a path outside the analysis root (spec 7.1). */
@@ -433,7 +454,7 @@ class RootStep {
   /**
    * The one walk over the configs: breadth-first, level by level, in canonical order. Level 0 is the
    * invoked configs in invocation order, then the declared ones in config order; each level serves what the store answers, computes the rest
-   * as one job, refuses the canonically first config of the level that cannot answer, then names the
+   * as one job, refuses when a config of the level cannot answer (the canonically first leads), then names the
    * next level from every config's references in written order, each config once. A cold run is this
    * walk with nothing served, so a warm run reaches the same configs in the same order, reads the
    * same texts, and names the same refusal. A config the walk never reaches is never declared or read.
@@ -519,15 +540,17 @@ class RootStep {
       throw this.#refused('TSCONFIG_DECLARED_OUTSIDE_ROOT', outside.entry, `'${outside.entry}' in resources.typescript.configs is under no analysis root, so the tsconfig relations cannot answer for it.`, DECLARED_OUTSIDE_REMEDY);
     }
     const listed = this.#listed;
+    const missing: Refused[] = [];
     for (const declared of mine) {
       if ('outside' in declared) continue;
       const config = configOfProject(declared.project, (path) => listed.has(path));
       // Under `node_modules` only a workspace link exists, never a file of its own: not git content, whatever the listing says.
       if (inNodeModules(config) || !listed.has(config)) {
-        throw this.#refused('TSCONFIG_DECLARED_MISSING', config, `'${declared.entry}' in resources.typescript.configs names '${config}', which is not git content under the analysis root (absent, gitignored or under node_modules), so it is not read.`, DECLARED_MISSING_REMEDY);
-      }
-      this.#demand(config);
+        missing.push(this.#refused('TSCONFIG_DECLARED_MISSING', config, `'${declared.entry}' in resources.typescript.configs names '${config}', which is not git content under the analysis root (absent, gitignored or under node_modules), so it is not read.`, DECLARED_MISSING_REMEDY));
+      } else this.#demand(config);
     }
+    const refusal = leadingRefusal(missing);
+    if (refusal !== undefined) throw refusal;
   }
 
   /** Add a config to level 0 once: it is its own subject, so a refusal about it names it. */
@@ -577,17 +600,14 @@ class RootStep {
     return next;
   }
 
-  /** @returns The refusal of the canonically first config of the level that refuses: an unlisted reference first, then each config's own answer */
+  /** @returns The level's refusal: configs with an unlisted reference first, then the others by their own answer, each config once */
   #refusalOf(answers: readonly TsconfigSubjectAnswer[]): Refused | undefined {
-    for (const { subject } of answers) {
+    const unlisted = answers.flatMap(({ subject }) => {
       const target = this.#unlisted.get(subject);
-      if (target !== undefined) return this.#refused('TSCONFIG_PARSE_ERRORS', subject, `'${subject}' references '${target}', which is not git content under the analysis root, so it is not read.`, PARSE_ERRORS_REMEDY);
-    }
-    for (const answer of answers) {
-      const refusal = this.#refusalOfAnswer(answer);
-      if (refusal !== undefined) return refusal;
-    }
-    return undefined;
+      return target === undefined ? [] : [this.#refused('TSCONFIG_PARSE_ERRORS', subject, `'${subject}' references '${target}', which is not git content under the analysis root, so it is not read.`, PARSE_ERRORS_REMEDY)];
+    });
+    const own = answers.filter(({ subject }) => !this.#unlisted.has(subject)).flatMap((answer) => this.#refusalOfAnswer(answer) ?? []);
+    return leadingRefusal([...unlisted, ...own]);
   }
 
   /** @throws Error: a demanded subject neither served nor computed */

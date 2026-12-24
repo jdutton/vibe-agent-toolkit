@@ -15,7 +15,7 @@ export const TsconfigInvocationRowSchema = z.object({
   root: z.string().describe('The id of the root the path is under'),
   path: z.string().describe('The package.json holding the script, relative to its root'),
   script: z.string().describe('The script\'s name (its last occurrence when the key repeats)'),
-  segment: z.number().int().nonnegative().describe('0-based position of the compiling segment among the script\'s segments, split on `&&`, `||` and `;`'),
+  segment: z.number().int().nonnegative().describe('0-based position of the compiling segment among the script\'s segments, split on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline outside quotes; an empty one is not counted'),
   ordinal: z.number().int().nonnegative().describe('0-based position among the projects the segment names: 0 for a `-p` or default project, each build-mode positional in order'),
   package: z.string().nullable().describe('The package.json `name`, or null when absent or not a string'),
   packageDir: z.string().describe('The package\'s directory, relative to its root; `.` for the root package'),
@@ -31,7 +31,7 @@ export type TsconfigInvocationRow = z.infer<typeof TsconfigInvocationRowSchema>;
 /** What a tsconfig condition says. */
 const TsconfigConditionCodeSchema = z.enum(['TSCONFIG_INVOKED_MISSING', 'TSCONFIG_INVOKED_UNKNOWN', 'TSCONFIG_REACHES_OUTSIDE_GIT']).describe([
   '`TSCONFIG_INVOKED_MISSING`: a script names a tsconfig file that is not git content; the invocation row has a null `config`, and the condition is at the package.json',
-  '`TSCONFIG_INVOKED_UNKNOWN`: a script runs a compiler whose project the script text does not settle (a `cd` or a launcher option that changes the working directory, an argument the shell expands, a bare compiler with no `tsconfig.json` at or above the package inside the root); there is no invocation row for it, and the condition is at the package.json',
+  '`TSCONFIG_INVOKED_UNKNOWN`: a script runs a compiler whose project the script text does not settle (a `cd` or a launcher option that changes the working directory, an argument the shell expands, a bare compiler with no `tsconfig.json` at or above the package inside the root), or names one in text that is not read as commands (a quoted argument, a command substitution, a here-document); there is no invocation row for it, and the condition is at the package.json',
   '`TSCONFIG_REACHES_OUTSIDE_GIT`: a literal `files` entry, or an `include` entry with no `*` or `?`, names a path that is not git content; it is filtered from the members, and the condition is at the config',
 ].join('; '));
 

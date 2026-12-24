@@ -159,7 +159,7 @@ const CheckEntrySchema = z.object({
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
   // 🔑 A broken check's RESOURCE_CHECK_BROKEN as published, so a killed run rebuilds it word for word.
-  refusal: z.object({ message: z.string(), reason: CHECK_REFUSAL_REASON_SCHEMA.optional() }).strict().optional(),
+  refusal: z.object({ message: z.string(), location: z.string().optional(), reason: CHECK_REFUSAL_REASON_SCHEMA.optional() }).strict().optional(),
 }).strict();
 
 /** 🚨 `examined` is about to run; without this line a kill here reads as the violations statement hanging. */

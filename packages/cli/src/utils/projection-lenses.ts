@@ -66,6 +66,8 @@ export interface LensRefusal {
   readonly refused: string;
   /** Whose fault, as the refusal a statement reading the relation is published under. */
   readonly refusal: LensRefusalCode;
+  /** The file the refusal is about, relative to its root; absent when it is about no one file. */
+  readonly path?: string;
 }
 
 /** What evaluating one lens produced: its rows, or why it has none. */

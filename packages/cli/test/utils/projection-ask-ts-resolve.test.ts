@@ -52,7 +52,7 @@ describe('tsResolveRelations', () => {
     const { rows, refusals } = tsResolveRelations(answer(false));
     expect(rows).toStrictEqual({});
     expect(sorted(refusals.keys())).toStrictEqual(RESOLVE_NAMES);
-    expect(refusals.get('ts_import_targets')).toStrictEqual({ refusal: 'INPUT_UNREADABLE', refused: 'TSCONFIG_PARSE_ERRORS: it has errors. Fix: fix it.' });
+    expect(refusals.get('ts_import_targets')).toStrictEqual({ refusal: 'INPUT_UNREADABLE', refused: 'TSCONFIG_PARSE_ERRORS: it has errors. Fix: fix it.', path: 'tsconfig.json' });
     expect(tsResolveRelations(answer(true)).refusals.get('ts_program_files')?.refusal).toBe('RUN_INCOMPLETE');
   });
 

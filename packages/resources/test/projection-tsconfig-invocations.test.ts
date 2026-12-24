@@ -67,6 +67,70 @@ describe('invocationsOf', () => {
     ]);
   });
 
+  it.each([
+    ['a background &', 'tsc -p a.json & tsc -p b.json'],
+    ['a pipe', 'tsc -p a.json | tsc -p b.json'],
+    ['a pipe of both streams', 'tsc -p a.json |& tsc -p b.json'],
+    ['a newline', 'tsc -p a.json\ntsc -p b.json'],
+    ['a CRLF', 'tsc -p a.json\r\ntsc -p b.json'],
+    ['no space around it', 'tsc -p a.json|tsc -p b.json'],
+    ['a trailing & and a blank line', 'tsc -p a.json &\n\ntsc -p b.json'],
+    ['a comment, whatever it quotes', 'tsc -p a.json # don\'t\ntsc -p b.json'],
+  ])('splits on %s', (_name, script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect(conditions).toEqual([]);
+    expect(invocations.map((row) => [row.segment, row.config])).toEqual([[0, 'packages/a/a.json'], [1, 'packages/a/b.json']]);
+  });
+
+  it.each([
+    'tsc -p a.json 2>&1', 'tsc -p a.json 2>&1 | tee log', 'tsc -p a.json >&2', 'tsc -p a.json &> log', 'tsc -p a.json &>>log',
+    'tsc -p a.json>log', 'tsc -p a.json|cat', 'tsc >log -p a.json', 'tsc -p a.json < /dev/null', '(tsc -p a.json)', 'tsc -p "a.json"',
+    'tsc -p \\\n a.json',
+  ])('reads one project of %j: a redirection is neither a separator nor an argument', (script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect(conditions).toEqual([]);
+    expect(invocations.map((row) => [row.segment, row.project])).toEqual([[0, 'packages/a/a.json']]);
+  });
+
+  it.each([
+    'eslint "a && b" && tsc -p "my dir/a.json"', 'eslint \'a | b; c\' && tsc -p \'my dir/a.json\'', String.raw`eslint a\&b && tsc -p my\ dir/a.json`,
+  ])('never splits inside quotes or after an escape: %j', (script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect(conditions).toEqual([]);
+    expect(invocations.map((row) => [row.segment, row.project])).toEqual([[1, 'packages/a/my dir/a.json']]);
+  });
+
+  it('keeps a Windows path\'s backslashes', () => {
+    expect(run([['x', String.raw`tsc -p src\tsconfig.json`]]).invocations.map((row) => row.project)).toEqual(['packages/a/src/tsconfig.json']);
+  });
+
+  it.each([
+    ['a quoted command', 'concurrently "tsc -p a.json" "eslint ."'],
+    ['a quoted command through a path', 'sh -c \'cd x && node_modules/.bin/tsc\''],
+    ['a command substitution', 'echo $(tsc -p a.json)'],
+    ['a quoted command substitution', 'echo "$(tsc -p a.json)"'],
+    ['a backtick', 'echo `tsc`'],
+    ['a process substitution', 'diff <(tsc -p a.json) b'],
+    ['a here-document', 'cat <<EOF\ntsc -p a.json\nEOF'],
+    ['a quote that never closes', 'echo "x && tsc -p a.json'],
+  ])('reports a compiler inside %s as TSCONFIG_INVOKED_UNKNOWN, never silently', (_name, script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect(invocations).toEqual([]);
+    expect(conditions).toEqual([expect.objectContaining({ code: 'TSCONFIG_INVOKED_UNKNOWN', path: 'packages/a/package.json' })]);
+    expect(conditions[0]?.message).toContain('script "x"');
+  });
+
+  it('still reads the segments before the point it cannot read past', () => {
+    const { invocations, conditions } = run([['x', 'tsc -p a.json && echo "tsc -p b.json']]);
+    expect(invocations.map((row) => row.project)).toEqual(['packages/a/a.json']);
+    expect(conditions.map((row) => row.code)).toEqual(['TSCONFIG_INVOKED_UNKNOWN']);
+  });
+
+  it('says nothing of text it cannot read that names no compiler', () => {
+    const { invocations, conditions } = run([['x', 'echo "$(date) tscx" && cat <<EOF\nhi\nEOF'], ['y', 'echo "open']]);
+    expect([...invocations, ...conditions]).toEqual([]);
+  });
+
   it('resolves -p . and --project dir to the directory\'s tsconfig.json', () => {
     const { invocations } = run([['a', 'tsc -p .'], ['b', 'tsc --project src']], { isGitContent: (path) => path.endsWith('tsconfig.json') });
     expect(invocations.map((row) => row.config)).toEqual(['packages/a/tsconfig.json', 'packages/a/src/tsconfig.json']);

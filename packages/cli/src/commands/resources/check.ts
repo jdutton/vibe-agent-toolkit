@@ -58,6 +58,7 @@ import {
   createRegistryIssue,
   CUSTOM_CHECK_CODE_PREFIX,
   isCustomCheckCode,
+  projectLocationOf,
   type RefusalCode,
   resolveFindings,
   toFindings,
@@ -531,10 +532,13 @@ function brokenCheckFinding(name: string, error: unknown): CheckIssue {
 /**
  * A broken finding whose statement read a derived relation the run could not evaluate, carrying
  * that relation's refusal code as `reason.refusal` — what `vat resources query` exits with for the
- * same statement — so the fault is machine-readable here too, and not only in the message.
+ * same statement — so the fault is machine-readable here too, and not only in the message. Its
+ * location is the file the relation was refused over, when that is a file of the project.
  */
 function withRelationRefusal(issue: CheckIssue, error: unknown): CheckIssue {
-  return error instanceof RelationRefusedError ? { ...issue, reason: { refusal: error.refusal } } : issue;
+  if (!(error instanceof RelationRefusedError)) return issue;
+  const location = error.path === undefined ? undefined : projectLocationOf(error.path);
+  return { ...issue, ...(location === undefined ? {} : { location }), reason: { refusal: error.refusal } };
 }
 
 /** A finding about one check, naming it. A finding about the whole RUN carries no `check`. */
@@ -832,14 +836,15 @@ function runUnit(unit: CheckUnit, now: () => number, sinks: UnitSinks): UnitResu
 /** A broken check's refusal as its `check` line carries it; examined-nothing is re-derived from the cost. */
 function loggedRefusal(refusal: CheckIssue | undefined): { refusal?: NonNullable<CheckLine['refusal']> } {
   if (refusal?.code !== RUN_INTEGRITY_CODE) return {};
-  return { refusal: { message: refusal.message, ...(refusal.reason === undefined ? {} : { reason: refusal.reason }) } };
+  const { message, location, reason } = refusal;
+  return { refusal: { message, ...(location === undefined ? {} : { location }), ...(reason === undefined ? {} : { reason }) } };
 }
 
 /** The finding a logged broken check stands for — the one {@link loggedRefusal} wrote. */
 function refusalFromLine(line: CheckLine): CheckIssue | undefined {
   if (line.refusal === undefined) return undefined;
-  const { message, reason } = line.refusal;
-  return { ...ofCheck(line.name, runIntegrityFinding(message)), ...(reason === undefined ? {} : { reason }) };
+  const { message, location, reason } = line.refusal;
+  return { ...ofCheck(line.name, runIntegrityFinding(message)), ...(location === undefined ? {} : { location }), ...(reason === undefined ? {} : { reason }) };
 }
 
 /**

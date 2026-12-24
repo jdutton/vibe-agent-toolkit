@@ -16,11 +16,12 @@
  */
 
 import { Command, CommanderError, type Argument, type Option } from 'commander';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { COMMAND_LOADERS } from '../../src/command-loaders.js';
-import { applyCommandTreePolicy } from '../../src/command-tree.js';
+import { applyCommandTreePolicy, REPEATED_OPTION_CODE } from '../../src/command-tree.js';
 import { doctorCommand } from '../../src/commands/doctor.js';
+import { isRepeatable } from '../../src/utils/repeatable-option.js';
 
 const EXTRA = 'zz-excess-operand';
 
@@ -98,7 +99,7 @@ describe('every vat verb refuses an excess positional argument', () => {
   let root: Command;
   let nodes: Node[];
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     root = new Command('vat');
     for (const load of Object.values(COMMAND_LOADERS)) root.addCommand(await load());
     doctorCommand(root);
@@ -143,6 +144,23 @@ describe('every vat verb refuses an excess positional argument', () => {
       return names.filter((name, index) => names.indexOf(name) !== index).map((name) => `${node.path.join(' ')} <${name}>`);
     });
     expect(repeated).toEqual([]);
+  });
+
+  // Presetting the value as commander records a first occurrence keeps each option's own parser out of it.
+  it('refuses a second value for every option that keeps one, on every command', async () => {
+    const single = nodes.flatMap((node) => node.command.options
+      .filter((option) => (option.required || option.optional) && !isRepeatable(option))
+      .map((option) => ({ node, option })));
+    expect(single.length).toBeGreaterThan(50);
+
+    const accepted: string[] = [];
+    for (const { node, option } of single) {
+      node.command.setOptionValueWithSource(option.attributeName(), 'first', 'cli');
+      const argv = [...node.path, option.long ?? option.short ?? '', 'second'];
+      const ending = await parseEnding(root, argv);
+      if (ending?.code !== REPEATED_OPTION_CODE) accepted.push(`${argv.join(' ')}: ${ending?.code ?? 'accepted'}`);
+    }
+    expect(accepted).toEqual([]);
   });
 
   it('leaves build, validate and verify to refuse operands with their own message', async () => {

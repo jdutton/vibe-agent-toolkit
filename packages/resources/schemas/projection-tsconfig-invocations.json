@@ -19,7 +19,7 @@
         "segment": {
           "type": "integer",
           "minimum": 0,
-          "description": "0-based position of the compiling segment among the script's segments, split on `&&`, `||` and `;`"
+          "description": "0-based position of the compiling segment among the script's segments, split on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline outside quotes; an empty one is not counted"
         },
         "ordinal": {
           "type": "integer",

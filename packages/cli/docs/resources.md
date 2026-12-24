@@ -708,7 +708,9 @@ answer is over `git_content` only:
 | `tsconfig_conditions` | `root`, `path`, `code`, `seq` | `message`, `kind`, `reached` |
 
 - **Invocations.** Each routed `package.json` script (its last occurrence when the name repeats)
-  is split on `&&`, `||` and `;` (`segment`), then on whitespace. A segment compiles when a token's
+  is split into commands on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline (`segment`; an empty command
+  is not counted), then into words, never inside quotes; a redirection (`2>&1`, `&>log`) is dropped
+  with its target, and a comment is skipped. A segment compiles when a token's
   basename is a compiler: `tsc`, `tsc-native` and `ngc` by default, or the list in
   `resources.typescript.compilers`. The arguments are read as tsc's own command line: options are
   case-insensitive and take no `=value` (`--project=x` is an error and a segment with no row);
@@ -719,7 +721,10 @@ answer is over `git_content` only:
   `-b --clean` compile none: none of those has a row. A bare `tsc` walks up from the package to the
   nearest `tsconfig.json`. A named file that is not git content has a null `config` and a
   `TSCONFIG_INVOKED_MISSING` condition at the `package.json`. What the script text does not settle
-  gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a `cd` earlier in the script or a
+  gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a compiler named inside a quoted
+  argument with a blank in it (`concurrently "tsc -p a"`, and `echo "run tsc"` alike), inside a
+  command substitution, or from a here-document, a process substitution or an unclosed quote on; a
+  `cd` earlier in the script or a
   launcher option that changes the directory (`-C`, `--dir`, `--cwd`, `--prefix`, `--filter`), an
   argument the shell expands (`packages/*`, `$VAR`) or a response file, and a bare `tsc` with no
   `tsconfig.json` at or above the package inside the root. Limits: a bare argument is read as a source
