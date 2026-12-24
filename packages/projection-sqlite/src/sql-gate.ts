@@ -638,17 +638,16 @@ function explain(database: DatabaseSync, sql: string): readonly ExplainedOp[] {
  *
  * @param gate - The handle's gate state
  * @param sql - The caller's statement
- * @returns The relations its compiled program opens, by SQL name
  * @throws VatError `PROJECTION_STATEMENT_REFUSED` naming what the statement would observe or read
  * @throws Error When an `OpenRead` names a root page no relation holds — a driver invariant
  */
-export function assertProgramAdmitted(gate: GateConnection, sql: string): ReadonlySet<string> {
+export function assertProgramAdmitted(gate: GateConnection, sql: string): void {
   // FIRST, before anything compiles the statement as written: SQLite applies a setting PRAGMA when
   // it compiles one (`EXPLAIN PRAGMA recursive_triggers = 1` flips the setting), so a refusal that
   // came after the statement compiled would leave its effect on the run's connection.
   const subqueryRefusal = refusalAsSubquery(gate.database, sql);
   if (subqueryRefusal !== undefined) throw notASubquery(subqueryRefusal);
-  return assertOpcodesAdmitted(gate, sql);
+  assertOpcodesAdmitted(gate, sql);
 }
 
 /**
@@ -658,19 +657,15 @@ export function assertProgramAdmitted(gate: GateConnection, sql: string): Readon
  *
  * @param gate - The handle's gate state
  * @param sql - The caller's statement
- * @returns The relations its compiled program opens, by SQL name
  * @throws VatError `PROJECTION_STATEMENT_REFUSED` naming what the statement would observe or read
  */
-export function assertOpcodesAdmitted(gate: GateConnection, sql: string): ReadonlySet<string> {
+export function assertOpcodesAdmitted(gate: GateConnection, sql: string): void {
   const program = explain(gate.database, sql);
   assertNoQuotedRelation(gate, sql);
   const named = new Set(relationsNamedBy(sql, queryableRelationNames()).map((name) => name.toLowerCase()));
-  const opened = new Set<string>();
   for (const op of program) {
-    const relation = assertOpAdmitted(gate, sql, op, named);
-    if (relation !== undefined) opened.add(relation);
+    assertOpAdmitted(gate, sql, op, named);
   }
-  return opened;
 }
 
 /**
@@ -817,12 +812,11 @@ function withEmptyStrings(sql: string, literals: readonly SqlToken[]): string {
  * @param sql - The caller's statement, to name a refused virtual table from
  * @param op - The opcode
  * @param named - The relations the statement names, lower-cased
- * @returns The relation it opens for reading, by SQL name, or undefined when it opens none
  */
-function assertOpAdmitted(gate: GateConnection, sql: string, { opcode, p2, p3, p4 }: ExplainedOp, named: ReadonlySet<string>): string | undefined {
+function assertOpAdmitted(gate: GateConnection, sql: string, { opcode, p2, p3, p4 }: ExplainedOp, named: ReadonlySet<string>): void {
   if (typeof opcode === 'string' && READ_OPEN_OPCODES.has(opcode)) {
     if (p2 === 1) throw introspectionRefusal('reads the schema table, which lists the relations this run holds');
-    return assertReadsNamed(gate, p2, p3, named);
+    assertReadsNamed(gate, p2, p3, named);
   }
   if (opcode === 'VOpen' && !(typeof p4 === 'string' && gate.referenceVirtualTables.has(p4))) {
     const table = virtualTableNamed(gate, sql, p4);
@@ -841,7 +835,6 @@ function assertOpAdmitted(gate: GateConnection, sql: string, { opcode, p2, p3, p
       'This statement writes: its compiled program opens a write transaction. A projection query only reads.',
     );
   }
-  return undefined;
 }
 
 /**
@@ -905,16 +898,15 @@ function knownVirtualTables(database: DatabaseSync): ReadonlySet<string> {
  * @param rootPage - The `OpenRead`'s root page
  * @param schema - The `OpenRead`'s schema index: 0 is `main`
  * @param named - The relations the statement names, lower-cased
- * @returns The relation read, by SQL name
  * @throws VatError `PROJECTION_STATEMENT_REFUSED` naming the relation and how to name it
  * @throws Error When no relation of `main` holds the page — a driver invariant
  */
-function assertReadsNamed(gate: GateConnection, rootPage: unknown, schema: unknown, named: ReadonlySet<string>): string {
+function assertReadsNamed(gate: GateConnection, rootPage: unknown, schema: unknown, named: ReadonlySet<string>): void {
   const relation = schema === 0 && typeof rootPage === 'number' ? gate.relationOfRootPage.get(rootPage) : undefined;
   if (relation === undefined) {
     throw new Error(`The statement's program reads root page ${String(rootPage)} of schema ${String(schema)}, which no relation of this run holds.`);
   }
-  if (named.has(relation.toLowerCase())) return relation;
+  if (named.has(relation.toLowerCase())) return;
   throw new VatError(
     PROJECTION_STATEMENT_REFUSED_CODE,
     `This statement reads ${relation} without naming it: a statement reads a relation only when it names it`
@@ -987,7 +979,7 @@ function assertNoAttachedSchema(database: DatabaseSync): void {
  * @param gate - The owning handle's private gate state
  * @param sql - The caller's statement
  * @param parameters - What the caller binds (or will bind)
- * @param step - What to do with the compiled statement, given the relations its program opens
+ * @param step - What to do with the compiled statement
  * @returns Whatever `step` returns
  * @throws The NUL, kind, single-statement, placeholder-count and program refusals, or
  *   SQLite's own for a name the schema lacks; an uncoded Error when a schema is attached
@@ -999,7 +991,7 @@ export function runGated<T>(
   gate: GateConnection,
   sql: string,
   parameters: readonly SqliteValue[],
-  step: (statement: StatementSync, opened: ReadonlySet<string>) => T,
+  step: (statement: StatementSync) => T,
 ): T {
   const { database } = gate;
   assertNoNul(sql);
@@ -1010,10 +1002,10 @@ export function runGated<T>(
   database.exec('PRAGMA query_only = 1');
   let failed = false;
   try {
-    const opened = assertProgramAdmitted(gate, sql);
+    assertProgramAdmitted(gate, sql);
     const statement = database.prepare(sql);
     assertResultColumns(statement);
-    return step(statement, opened);
+    return step(statement);
   } catch (error) {
     failed = true;
     // The engine refusing the CALLER'S statement — a name the schema lacks, a

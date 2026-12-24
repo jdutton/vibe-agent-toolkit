@@ -237,7 +237,10 @@ describe('one reader for a hit and the derivation after it', () => {
     const merged = await reader.cover(keys, ALL_BLOB_REQUEST);
     const once = await tierOver(store).cover(keys, ALL_BLOB_REQUEST);
 
-    expect(merged.rows.blobReferences).toEqual(once.rows.blobReferences);
+    // Against the derived rows, never one read against the other: both go through the reader, so both would lose the order.
+    const inOrder = keys.flatMap((key) => inKeyOrder.filter((row) => row.blob === key));
+    expect(merged.rows.blobReferences).toEqual(inOrder);
+    expect(once.rows.blobReferences).toEqual(inOrder);
   });
 
   it('holds a key the store lacks as absent, reading nothing more until a write moves it', async () => {

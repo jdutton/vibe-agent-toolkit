@@ -14,11 +14,11 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
-import { isProjectionTable, PROJECTION_STORE_ROWS_EVICTED_CODE, storedRelationSpecs, StoredRowsEvictedError } from '@vibe-agent-toolkit/resources';
+import { BLOB_PARSE_FAILED, isProjectionTable, PROJECTION_STORE_ROWS_EVICTED_CODE, storedRelationSpecs, StoredRowsEvictedError } from '@vibe-agent-toolkit/resources';
 import { isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { PROJECTION_STORE_ENV, TEST_EVICT_ROW_SET_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, createTempDir, overOutputRowsMarkdown, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DUMPED_RELATIONS, dumpSqlOf, rowsByContent } from '../helpers/cache-differential.js';
 import { storeFilesUnder } from '../helpers/projection-store-probe.js';
@@ -70,25 +70,45 @@ function plantTree(files: Readonly<Record<string, string | Uint8Array>>): string
   return root;
 }
 
+/** One answered run: what each statement returned, where the population came from, and whether it held every per-file row. */
+interface Answered {
+  readonly rows: readonly unknown[];
+  readonly population: string;
+  readonly whole: boolean;
+}
+
 /**
- * Ask `root` one statement through the query lane, compiled first, as `vat resources query` asks it.
+ * Ask `root` some statements in one run of the query lane, as `vat resources query` asks its one.
  *
  * @param root - The tree
- * @param statement - The SQL
- * @param warnings - Where the lane's warnings go, if the caller reads them
- * @returns The rows, and the population's outcome
+ * @param statements - The SQL
+ * @param options - Where the lane's warnings go, and which per-file rows the run reads
+ * @returns What the run answered, statement by statement
  */
-async function ask(root: string, statement: string, warnings: string[] = []): Promise<{ rows: unknown; population: string }> {
+async function askAll(root: string, statements: readonly string[], options: { warnings?: string[]; perFileRows?: 'all' | 'as-named' } = {}): Promise<Answered> {
   const noop = (): void => undefined;
-  let answer: { rows: unknown; population: string } | undefined;
+  let answer: Answered | undefined;
   await withQueriedProjection(
-    { root, verb: 'resources query', logger: { info: noop, warn: (message) => warnings.push(message), error: noop, debug: noop }, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: undefined },
-    (query, provenance) => {
-      answer = { rows: query(statement), population: provenance.population };
+    {
+      root,
+      verb: 'resources query',
+      perFileRows: options.perFileRows ?? 'as-named',
+      logger: { info: noop, warn: (message) => options.warnings?.push(message), error: noop, debug: noop },
+      statements,
+      base: undefined,
+    },
+    (query, provenance, _extent, projection) => {
+      answer = { rows: statements.map((statement) => query(statement)), population: provenance.population, whole: 'astReferences' in projection };
     },
   );
   if (answer === undefined) throw new Error('the query lane never ran its work');
   return answer;
+}
+
+/** {@link askAll} of one statement. */
+async function ask(root: string, statement: string, warnings: string[] = []): Promise<{ rows: unknown; population: string }> {
+  const { rows, population } = await askAll(root, [statement], { warnings });
+  return { rows: rows[0], population };
 }
 
 /** A tree with an AST reference (a markdown link) and a lexical one (an `@` import). */
@@ -97,13 +117,13 @@ const TREE_A = { 'a.md': '# A\n\nSee [b](./b.md) and @b.md.\n', 'b.md': '# B of 
 /** Another repository's tree, its own bytes and its own references. */
 const TREE_B = { 'c.md': '# C\n\nSee [d](./d.md) and @d.md.\n', 'd.md': '# D of tree B\n' };
 
-/** The names of the projection's relations of one scope. */
-function relationsOf(scope: 'blob' | 'extent'): ReadonlySet<string> {
-  return new Set(storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === scope).map((spec) => spec.name));
-}
+/** The names of the projection's path relations. */
+const PATH_RELATION_NAMES: ReadonlySet<string> = new Set(
+  storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'extent').map(({ name }) => name),
+);
 
 /** Every row of every path relation, and nothing of a per-file one. */
-const EVERY_PATH_ROW = dumpSqlOf(DUMPED_RELATIONS.filter(({ name }) => relationsOf('extent').has(name)));
+const EVERY_PATH_ROW = dumpSqlOf(DUMPED_RELATIONS.filter(({ name }) => PATH_RELATION_NAMES.has(name)));
 
 /** One path column: the shape of most path questions. */
 const PATHS = 'SELECT path FROM resource_realizations ORDER BY path';
@@ -136,132 +156,124 @@ async function warm(tree: string, statement: string): Promise<{ decoded: number;
   return { decoded: readWorkCounters()['store.rows.decoded.persistent'], population };
 }
 
+/** Ways to read a per-file row, each with a non-empty answer over {@link TREE_A}. */
+const DISGUISED: Readonly<Record<string, string>> = {
+  'beside a path relation': 'SELECT r.path, s.title FROM resource_realizations r JOIN blob_sections s ON s.blob = r.contentKey ORDER BY 1, 2',
+  'in a CTE': 'WITH t AS (SELECT title FROM blob_sections) SELECT title FROM t ORDER BY 1',
+  'in a subquery': 'SELECT path FROM resource_realizations WHERE contentKey IN (SELECT blob FROM blob_sections) ORDER BY 1',
+  'quoted, in another case': 'SELECT title FROM "Blob_Sections" ORDER BY 1',
+  'every column': 'SELECT ordinal, title FROM (SELECT * FROM [blob_sections]) ORDER BY 1, 2',
+  'through a lens': 'SELECT src, kind FROM edges ORDER BY 1, 2',
+};
+
+/** What a store can lose that a statement over paths alone must notice. */
+const LOSSES: Readonly<Record<string, (database: DatabaseSync) => void>> = {
+  'every row of a file, as an eviction takes them': (database) => {
+    const { key } = database.prepare('SELECT "contentKey" AS key FROM "blob_keys" ORDER BY "contentKey" LIMIT 1').get() as { key: string };
+    database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
+    for (const spec of storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'blob')) {
+      database.prepare(`DELETE FROM "${spec.name}" WHERE "${String(spec.primaryKey[0])}" = ?`).run(key);
+    }
+  },
+  'the blobs rows': (database) => database.exec('DELETE FROM "blobs"'),
+  'the harness facts of a memory file': (database) => database.exec('DELETE FROM "harness_blob_facts"'),
+};
+
 describe('a statement over paths alone, on a store hit', () => {
-  it('decodes the same rows however much the files hold, where a per-file statement decodes more', async () => {
-    freshCache();
-    const plain = plantTree({ 'a.md': '# A\n', 'b.md': '# B\n' });
-    const full = plantTree({ 'a.md': `# A\n${'\n## More\n\nSee @b.md.\n'.repeat(40)}`, 'b.md': '# B\n' });
+  // One tree, stored once: every test but the last only reads it, and that one files again what it takes.
+  let cache = '';
+  let tree = '';
+  const kept: string[] = [];
+  beforeAll(async () => {
+    cache = freshCache();
+    tree = plantTree({ ...TREE_A, 'CLAUDE.md': '# Memory\n\n@a.md\n' });
+    await ask(tree, PATHS);
+    kept.push(...made.splice(0));
+    vi.unstubAllEnvs();
+  });
+  beforeEach(() => { vi.stubEnv(VAT_CACHE_DIR_ENV, cache); });
+  afterAll(() => { for (const dir of kept) removeTempDir(dir); });
 
-    const paths = [await warm(plain, PATHS), await warm(full, PATHS)] as const;
-    const sections = [await warm(plain, 'SELECT * FROM blob_sections'), await warm(full, 'SELECT * FROM blob_sections')] as const;
+  it('decodes no row for what a file holds, where a per-file statement decodes them', async () => {
+    const full = plantTree({ ...TREE_A, 'CLAUDE.md': `# Memory\n\n@a.md\n${'\n## More\n\nSee b.md.\n'.repeat(40)}` });
 
-    expect([...paths, ...sections].map(({ population }) => population)).toEqual(Array.from({ length: 4 }, () => 'store'));
-    expect(paths[0].decoded, 'the premise: the hit reads the extent').toBeGreaterThan(0);
-    expect(paths[1].decoded, 'no section and no reference is decoded').toBe(paths[0].decoded);
-    expect(sections[1].decoded - sections[0].decoded, 'the premise: the other tree holds 40 more sections').toBeGreaterThanOrEqual(40);
+    const [few, many] = [await warm(tree, PATHS), await warm(full, PATHS)];
+    const sections = await warm(full, 'SELECT * FROM blob_sections');
+
+    expect([few, many, sections].map(({ population }) => population)).toEqual(['store', 'store', 'store']);
+    expect(few.decoded, 'the premise: the hit reads the extent').toBeGreaterThan(0);
+    expect(many.decoded, 'no section and no reference is decoded').toBe(few.decoded);
+    expect(sections.decoded - many.decoded, 'the premise: the tree holds 40 more sections').toBeGreaterThanOrEqual(40);
   });
 
-  it('answers every path relation as a store-off run does', async () => {
-    freshCache();
-    const tree = plantTree({ ...TREE_A, 'CLAUDE.md': '# Memory\n\n@a.md\n' });
-    await ask(tree, EVERY_PATH_ROW);
-    const served = await ask(tree, EVERY_PATH_ROW);
+  it('answers every path relation, and a per-file one however it is named, as a store-off run does', async () => {
+    const statements = [EVERY_PATH_ROW, ...Object.values(DISGUISED)];
+    const served: Answered[] = [];
+    for (const statement of statements) served.push(await askAll(tree, [statement]));
     vi.stubEnv(PROJECTION_STORE_ENV, 'off');
-    const derived = await ask(tree, EVERY_PATH_ROW);
+    const derived = await askAll(tree, statements);
 
-    expect([served.population, derived.population]).toEqual(['store', 'derived']);
+    expect(served.map(({ population }) => population)).toEqual(statements.map(() => 'store'));
+    expect(served.map(({ whole }) => whole), 'only the first leaves the per-file rows').toEqual([false, ...Object.keys(DISGUISED).map(() => true)]);
     const byContent = (rows: unknown): unknown => rowsByContent((rows as { relation: string; row: string }[])
       .map(({ relation, row }) => ({ ...(JSON.parse(row) as Record<string, unknown>), 'relation ': relation })), tree);
-    expect(byContent(served.rows)).toEqual(byContent(derived.rows));
+    expect(byContent(served[0]?.rows[0])).toEqual(byContent(derived.rows[0]));
+    for (const [at, how] of Object.keys(DISGUISED).entries()) {
+      expect((derived.rows[at + 1] as unknown[]).length, `${how}: the premise`).toBeGreaterThan(0);
+      expect(served[at + 1]?.rows[0], how).toEqual(derived.rows[at + 1]);
+    }
   });
 
-  // Each loss is one the full read misses on too, so the two reads agree on what a hit is.
-  const LOSSES: Readonly<Record<string, (database: DatabaseSync) => void>> = {
-    'every row of a file, as an eviction takes them': (database) => {
-      const { key } = database.prepare('SELECT "contentKey" AS key FROM "blob_keys" ORDER BY "contentKey" LIMIT 1').get() as { key: string };
-      database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
-      for (const spec of storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'blob')) {
-        database.prepare(`DELETE FROM "${spec.name}" WHERE "${String(spec.primaryKey[0])}" = ?`).run(key);
-      }
-    },
-    'the blobs rows': (database) => database.exec('DELETE FROM "blobs"'),
-    'the harness facts of a memory file': (database) => database.exec('DELETE FROM "harness_blob_facts"'),
-  };
-  for (const [lost, lose] of Object.entries(LOSSES)) {
-    for (const statement of [PATHS, EVERY_REFERENCE]) {
-      it(`populates again when the store lost ${lost}: ${statement === PATHS ? 'paths alone' : 'a per-file read'}`, async () => {
-        const cache = freshCache();
-        const tree = plantTree({ ...TREE_A, 'CLAUDE.md': '# Memory\n\n@a.md\n' });
-        const first = await ask(tree, statement);
-        expect((await ask(tree, statement)).population, 'the premise: a whole store serves it').toBe('store');
-        onStore(cache, lose);
+  it('reads every per-file row for a caller that asks for all, so the run notices a damaged one', async () => {
+    expect((await askAll(tree, [PATHS], { perFileRows: 'all' })).whole).toBe(true);
+    onStore(cache, (database) => database.exec('DELETE FROM "skill_text_facts"'));
 
-        const again = await ask(tree, statement);
-
-        expect(again.population).toBe('derived');
-        expect(again.rows).toEqual(first.rows);
-        expect((await ask(tree, statement)).population, 'and what it derived is filed again').toBe('store');
-      });
-    }
-  }
+    expect((await askAll(tree, [PATHS])).population, 'the accepted loss: paths alone do not see it').toBe('store');
+    expect((await askAll(tree, [PATHS], { perFileRows: 'all' })).population).toBe('derived');
+  });
 
   // The full read is the reference: whatever it says of a file, the narrow one says too.
-  it('warns of a file refused or mis-decoded in an earlier run exactly as a per-file read does', async () => {
-    freshCache();
-    const tree = plantTree({ ...TREE_A, 'binary.md': '\u0000\u0001\u0002 binary\n', 'latin.md': Uint8Array.of(0x23, 0x20, 0xe9, 0x0a) });
-    const cold: string[] = [];
-    await ask(tree, PATHS, cold);
+  it('warns of a file refused, failed or mis-decoded in an earlier run exactly as a per-file read does', async () => {
+    const own = freshCache();
+    const binary = '\u0000\u0001\u0002 binary';
+    const refusing = plantTree({ ...TREE_A, 'binary.md': `${binary}\n`, 'failed.md': `${binary} too\n`, 'latin.md': Uint8Array.of(0x23, 0x20, 0xe9, 0x0a) });
+    await ask(refusing, PATHS);
+    // No bytes make a parser throw, so the stored failure is made of the other refusal's row.
+    onStore(own, (database) => {
+      const { changes } = database.prepare('UPDATE "blob_conditions" SET "code" = ?, "message" = ? WHERE "blob" = (SELECT "contentKey" FROM "resource_realizations" WHERE "path" = \'failed.md\' LIMIT 1)')
+        .run(BLOB_PARSE_FAILED, 'parse failed: a parser threw');
+      expect(Number(changes)).toBe(1);
+    });
 
     const paths: string[] = [];
     const perFile: string[] = [];
-    expect((await ask(tree, PATHS, paths)).population).toBe('store');
-    expect((await ask(tree, EVERY_REFERENCE, perFile)).population).toBe('store');
+    expect((await ask(refusing, EVERY_REFERENCE, perFile)).population).toBe('store');
+    expect((await ask(refusing, PATHS, paths)).population).toBe('store');
 
-    expect(cold.join('\n')).toMatch(/declined 1 of 4 blob\(s\)/u);
-    expect(cold.join('\n')).toMatch(/mis-decoded 1 of 4 blob\(s\)/u);
-    expect(paths).toEqual(cold);
-    expect(perFile).toEqual(cold);
+    expect(perFile.join('\n')).toMatch(/declined 2 of 5 blob\(s\) \(1 .*, 1 parse failed/u);
+    expect(perFile.join('\n')).toMatch(/mis-decoded 1 of 5 blob\(s\)/u);
+    expect(paths).toEqual(perFile);
   });
 
   it('refuses again a file whose refusal is never filed', async () => {
     freshCache();
-    const tree = plantTree({ ...TREE_A, 'refused.md': overOutputRowsMarkdown(null) });
-    const cold: string[] = [];
-    await ask(tree, PATHS, cold);
-    const again: string[] = [];
-    const { population } = await ask(tree, PATHS, again);
+    const refusing = plantTree({ 'refused.md': overOutputRowsMarkdown(null) });
+    const [cold, again]: [string[], string[]] = [[], []];
+    await ask(refusing, PATHS, cold);
 
-    expect(population, 'the store does not cover the file').toBe('derived');
+    expect((await ask(refusing, PATHS, again)).population, 'the store does not cover the file').toBe('derived');
     expect(cold.join('\n')).toMatch(/over a parse limit/u);
     expect(again.join('\n')).toMatch(/over a parse limit/u);
   });
 
-  /** Ways to read a per-file row that a careless reading of the text would miss, each with a non-empty answer. */
-  const DISGUISED: Readonly<Record<string, string>> = {
-    'beside a path relation': 'SELECT r.path, s.title FROM resource_realizations r JOIN blob_sections s ON s.blob = r.contentKey ORDER BY 1, 2',
-    'in a CTE': 'WITH t AS (SELECT title FROM blob_sections) SELECT title FROM t ORDER BY 1',
-    'in a subquery': 'SELECT path FROM resource_realizations WHERE contentKey IN (SELECT blob FROM blob_sections) ORDER BY 1',
-    'quoted, in another case': 'SELECT title FROM "Blob_Sections" ORDER BY 1',
-    'every column': 'SELECT ordinal, title FROM (SELECT * FROM [blob_sections]) ORDER BY 1, 2',
-    'through a lens': 'SELECT src, kind FROM edges ORDER BY 1, 2',
-  };
-  it('reads a per-file relation however the statement names it', async () => {
-    freshCache();
-    const tree = plantTree(TREE_A);
-    await ask(tree, PATHS);
-    const served = [];
-    for (const statement of Object.values(DISGUISED)) served.push(await ask(tree, statement));
-    vi.stubEnv(PROJECTION_STORE_ENV, 'off');
-    for (const [at, [how, statement]] of Object.entries(DISGUISED).entries()) {
-      const derived = await ask(tree, statement);
-      expect(served[at]?.population, how).toBe('store');
-      expect((derived.rows as unknown[]).length, `${how}: the premise`).toBeGreaterThan(0);
-      expect(served[at]?.rows, how).toEqual(derived.rows);
+  it('populates again when the store lost a row the hit is judged by, and files it again', async () => {
+    const first = await ask(tree, PATHS);
+    for (const [lost, lose] of Object.entries(LOSSES)) {
+      onStore(cache, lose);
+      const again = await ask(tree, PATHS);
+      expect(again, lost).toEqual({ rows: first.rows, population: 'derived' });
+      expect((await ask(tree, PATHS)).population, `${lost}: filed again`).toBe('store');
     }
-  });
-
-  it('reads every row for a caller that compiled nothing first, since it reads them in process', async () => {
-    freshCache();
-    const tree = plantTree(TREE_A);
-    const noop = (): void => undefined;
-    const holdsWhole = (preflight: readonly { sql: string; parameters: readonly string[] }[]): Promise<boolean> => withQueriedProjection(
-      { root: tree, verb: 'resources check', logger: { info: noop, warn: noop, error: noop, debug: noop }, preflight, statements: [PATHS], base: undefined },
-      (_ask, _provenance, _extent, projection) => 'astReferences' in projection,
-    );
-    await holdsWhole([]);
-
-    expect(await holdsWhole([])).toBe(true);
-    expect(await holdsWhole([{ sql: PATHS, parameters: [] }]), 'the premise: compiled first, it is narrow').toBe(false);
   });
 });
 

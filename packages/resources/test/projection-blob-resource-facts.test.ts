@@ -17,8 +17,9 @@ import { parseMarkdownContent, type ParseResult } from '../src/link-parser.js';
 import { BLOB_NOT_TEXT, BLOB_PARSE_FAILED } from '../src/projection/blob-condition-codes.js';
 import { blobConditionsFor, blobRowFor, skillTextRowsFor } from '../src/projection/blob-facts.js';
 import { blobReferencesFor } from '../src/projection/blob-references.js';
-import { blobFactsReader, type BlobFactsOutcome } from '../src/projection/blob-resource-facts.js';
+import { blobFactsReader, keysWithoutVerdict, type BlobFactsOutcome } from '../src/projection/blob-resource-facts.js';
 import { blobSectionsFor } from '../src/projection/blob-sections.js';
+import { uncoveredContentKeys } from '../src/projection/store-hydration.js';
 import type { BlobScopedRows } from '../src/projection/store.js';
 import { skillTextFactsOf } from '../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../src/skill-text/declaration.js';
@@ -88,6 +89,33 @@ function agreedReader(rows: Parameters<typeof blobFactsReader>[0]): (contentKey:
     return outcome;
   };
 }
+
+describe('keysWithoutVerdict', () => {
+  /** A bundle holding one condition of `code` for {@link OTHER_KEY} and no `blobs` row. */
+  const conditionAlone = (code: string): BlobScopedRows => {
+    const [condition] = rowsOfDoc().blobConditions;
+    if (condition === undefined) throw new Error('the fixture document holds no condition row');
+    return { ...rowsOfDoc(), blobs: [], blobConditions: [{ ...condition, blob: OTHER_KEY, code, ordinal: 0 }] };
+  };
+
+  it.each([BLOB_NOT_TEXT, BLOB_PARSE_FAILED])('holds a key %s stands for, as the whole question does', (code) => {
+    const rows = conditionAlone(code);
+    expect(keysWithoutVerdict(rows, [OTHER_KEY])).toEqual([]);
+    expect(uncoveredContentKeys(rows, [OTHER_KEY])).toEqual([]);
+  });
+
+  it('names a key with no row, and one whose only condition refuses nothing, in the order asked', () => {
+    const rows = conditionAlone('UNRESOLVED_REFERENCE');
+    expect(keysWithoutVerdict(rows, [OTHER_KEY, CONTENT_KEY])).toEqual([OTHER_KEY, CONTENT_KEY]);
+    expect(uncoveredContentKeys(rows, [OTHER_KEY, CONTENT_KEY])).toEqual([OTHER_KEY, CONTENT_KEY]);
+  });
+
+  it('differs from the whole question on one kind of key: a blobs row whose companion rows are missing', () => {
+    const rows = { ...rowsOfDoc(), skillTextFacts: [] };
+    expect(uncoveredContentKeys(rows, [CONTENT_KEY])).toEqual([CONTENT_KEY]);
+    expect(keysWithoutVerdict(rows, [CONTENT_KEY])).toEqual([]);
+  });
+});
 
 describe('blobFactsReader', () => {
   it('builds a key\'s facts afresh on every ask, keeping none of them', () => {

@@ -40,10 +40,10 @@ function unbound(sql: string): { sql: string; parameters: readonly string[] } {
 }
 
 describe('assertQueriesCompile', () => {
-  it('accepts a statement the schema can answer, with no corpus in sight, and names what its program opens', async () => {
+  it('accepts a statement the schema can answer, with no corpus anywhere in sight', async () => {
     // The function takes no root, which is the point: nothing has been
     // populated, and the schema alone decides.
-    await expect(assertQueriesCompile([unbound('SELECT path FROM resource_realizations')])).resolves.toEqual(new Set(['resource_realizations']));
+    await expect(assertQueriesCompile([unbound('SELECT path FROM resource_realizations')])).resolves.toBeUndefined();
   });
 
   it('accepts a statement over a DERIVED relation, though no lens has run yet', async () => {
@@ -54,7 +54,7 @@ describe('assertQueriesCompile', () => {
     await expect(assertQueriesCompile([
       unbound('SELECT COUNT(*) FROM edges'),
       unbound('SELECT chainId FROM claude_context_loads'),
-    ])).resolves.toEqual(new Set(['edges', 'claude_context_loads']));
+    ])).resolves.toBeUndefined();
   });
 
   it('refuses an unknown column and lists the columns the table DOES have', async () => {
@@ -77,11 +77,11 @@ describe('assertQueriesCompile', () => {
     await expect(assertQueriesCompile([unbound(UNBOUND_STATEMENT)]))
       .rejects.toThrow(/1 placeholder and 0 values were bound/);
     await expect(assertQueriesCompile([{ sql: UNBOUND_STATEMENT, parameters: ['.md'] }]))
-      .resolves.toEqual(new Set(['resource_realizations']));
+      .resolves.toBeUndefined();
   });
 
   it('does nothing at all for an empty list, so a verb that declares none pays nothing', async () => {
-    await expect(assertQueriesCompile([])).resolves.toEqual(new Set());
+    await expect(assertQueriesCompile([])).resolves.toBeUndefined();
   });
 });
 
@@ -105,7 +105,7 @@ describe('withQueriedProjection preflight', () => {
 
     await expect(
       withQueriedProjection(
-        { root: missingRoot, verb: 'resources query', logger, preflight: [unbound(TYPO_STATEMENT)], statements: [TYPO_STATEMENT], base: undefined },
+        { root: missingRoot, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [unbound(TYPO_STATEMENT)], statements: [TYPO_STATEMENT], base: undefined },
         () => undefined,
       ),
     ).rejects.toThrow(/contentKey/);

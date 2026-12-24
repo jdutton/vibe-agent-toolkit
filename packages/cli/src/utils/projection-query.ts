@@ -477,13 +477,11 @@ export function refusedStatement(sql: string, refusals: ReadonlyMap<string, Lens
  *
  * @param statements - Every statement the run will ask, in any order, each with
  *   the values it will bind
- * @returns The relations the statements' compiled programs open, by SQL name, as SQLite reports them
  * @throws The same legible failure `ask` throws, for the first statement that
  *   does not compile or does not pair its placeholders with its values
  */
-export async function assertQueriesCompile(statements: readonly PreflightStatement[]): Promise<ReadonlySet<string>> {
-  const opened = new Set<string>();
-  if (statements.length === 0) return opened;
+export async function assertQueriesCompile(statements: readonly PreflightStatement[]): Promise<void> {
+  if (statements.length === 0) return;
   // 🔑 A compile PROBE, not the run database: this runs before any lens is
   // evaluated, and the run database has no table for an unevaluated relation.
   // The probe carries every derived relation and cannot answer a query, so its
@@ -492,7 +490,7 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
   try {
     for (const { sql, parameters } of statements) {
       try {
-        for (const relation of probe.assertCompiles(sql, parameters)) opened.add(relation);
+        probe.assertCompiles(sql, parameters);
       } catch (error) {
         throw describedFailure(sql, error, NOTHING_UNHYDRATED);
       }
@@ -500,23 +498,24 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
   } finally {
     await probe.close();
   }
-  return opened;
 }
 
 /**
- * What the first population reads of the per-file rows: none (`'unread'`) only when every statement
- * was compiled in the preflight and none reaches a per-file relation; `'copy'` for anything else. A
- * caller that compiles nothing first (`vat resources check`, whose built-in checks read the
- * per-file rows in process) therefore always reads them.
- *
- * @param options - The run's preflight and statements
- * @param opened - What {@link assertQueriesCompile} returned for the preflight
- * @returns What the population is asked for
+ * Which per-file rows a hit reads from the store: `'all'`, or `'as-named'`, none when no statement
+ * names a relation they can reach. `'as-named'` does not notice a stored companion row lost or
+ * damaged since it was filed when it reads none; `'all'` always does.
  */
-function blobRowsFor(options: { readonly preflight?: readonly PreflightStatement[]; readonly statements: readonly string[] }, opened: ReadonlySet<string>): QueryBlobRows {
-  const compiled = new Set((options.preflight ?? []).map(({ sql }) => sql));
-  const everyCompiled = compiled.size > 0 && options.statements.every((sql) => compiled.has(sql));
-  return everyCompiled && readsPathsOnly(options.statements, opened) ? 'unread' : 'copy';
+type PerFileRows = 'all' | 'as-named';
+
+/**
+ * What the first population is asked for. The statements' names decide it: the SQL gate refuses a
+ * statement that opens a relation it does not name, so no statement reaches a row left unread.
+ *
+ * @param options - The run's choice, and its statements
+ * @returns `'unread'` to leave the per-file rows in the store, else `'copy'`
+ */
+function blobRowsFor(options: { readonly perFileRows: PerFileRows; readonly statements: readonly string[] }): QueryBlobRows {
+  return options.perFileRows === 'as-named' && readsPathsOnly(options.statements) ? 'unread' : 'copy';
 }
 
 /**
@@ -525,6 +524,8 @@ function blobRowsFor(options: { readonly preflight?: readonly PreflightStatement
  *
  * @param options - The run
  * @param options.root - Absolute corpus root
+ * @param options.perFileRows - Which per-file rows a hit reads ({@link PerFileRows}). Required, so each
+ *   verb says whether its run must notice a damaged stored row its statements do not name
  * @param options.logger - Where the population's refused content is reported
  *   (stderr, so a parseable document on stdout stays parseable)
  * @param options.preflight - Every statement this run intends to ask, compiled
@@ -545,6 +546,7 @@ export async function withQueriedProjection<T>(
     root: string;
     /** The verb asking, whose `RUN_MEMBER_BYTES` entry decides where the run reads members. */
     verb: Extract<RunVerb, 'resources query' | 'resources check'>;
+    perFileRows: PerFileRows;
     logger: Logger;
     preflight?: readonly PreflightStatement[];
     statements: readonly string[];
@@ -561,7 +563,8 @@ export async function withQueriedProjection<T>(
   // else here is shared: a verb that forgot it would silently go back to paying
   // a full population to learn about a typo, and nothing in its output would say
   // so.
-  const blobRows = blobRowsFor(options, await assertQueriesCompile(options.preflight ?? []));
+  await assertQueriesCompile(options.preflight ?? []);
+  const blobRows = blobRowsFor(options);
 
   // 🚨 OUTSIDE `withPopulationCache`, and it must stay outside. That helper
   // awaits `openPopulationCache` — a `git write-tree` spawn plus the backend's

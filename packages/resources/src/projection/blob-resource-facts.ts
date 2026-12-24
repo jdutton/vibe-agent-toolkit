@@ -425,20 +425,6 @@ type KeyVerdict =
   | Extract<BlobFactsOutcome, { kind: 'not-admitted' | 'uncovered' }>;
 
 /**
- * The keys no `blobs` row stands for, read off their conditions alone: not text, or refused. Every
- * other key the store holds has one, since the derivation files a key with one or the other.
- *
- * @param conditions - The condition rows of any keys
- * @returns The keys that were not parsed
- */
-export function unparsedKeys(conditions: readonly BlobConditionRow[]): ReadonlySet<string> {
-  return new Set([
-    ...conditions.filter((row) => row.code === BLOB_NOT_TEXT).map((row) => row.blob),
-    ...notAdmittedEntriesByBlob(conditions).keys(),
-  ]);
-}
-
-/**
  * @param contentKey - The key asked about
  * @param rows - Its rows, if the bundle held any
  * @returns What its rows are
@@ -454,6 +440,24 @@ function verdictOf(contentKey: ContentKey, rows: BlobKeyRows | undefined): KeyVe
   const entry = notAdmittedEntriesByBlob(rows.conditions).get(contentKey);
   if (entry !== undefined) return { kind: 'not-admitted', entry };
   return { kind: 'uncovered', reason: `the blob tier holds no blobs row for ${contentKey}` };
+}
+
+/** The two tables {@link verdictOf} classifies a key by. */
+type BlobVerdictRows = Pick<BlobCoverageRows, 'blobs' | 'blobConditions'>;
+
+/**
+ * The coverage question of a reader that holds no companion row: the keys whose `blobs` row and
+ * conditions say nothing about them, by the classification ({@link verdictOf}) every answer of
+ * {@link blobFactsReader} starts from. It differs from `answer` on one kind of key only: one whose
+ * `blobs` row is there and whose companion rows are missing or unsound, which `answer` alone can see.
+ *
+ * @param rows - The two tables' rows, of any keys
+ * @param contentKeys - The keys asked about
+ * @returns Those without a verdict, in the order asked
+ */
+export function keysWithoutVerdict({ blobs, blobConditions }: BlobVerdictRows, contentKeys: readonly ContentKey[]): ContentKey[] {
+  const byKey = blobRowsByKey({ blobs, blobConditions, blobReferences: [], blobSections: [], skillTextFacts: [], skillTextMatches: [] });
+  return contentKeys.filter((key) => verdictOf(key, byKey.get(key)).kind === 'uncovered');
 }
 
 /**
