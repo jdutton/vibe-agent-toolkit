@@ -49,6 +49,7 @@ import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { CollectionConfig } from '../src/schemas/project-config.js';
 
 import { noDatabaseFile } from './fake-fact-store.js';
+import { gitMembersOfNoFile } from './helpers/git-members-fixture.js';
 import { NO_REDUCES } from './helpers/no-reduces.js';
 import { inOwnRun } from './helpers/population-run.js';
 import { setupTempCorpus } from './helpers/temp-corpus.js';
@@ -410,12 +411,7 @@ describe('the two passes of the Claude-context lane', () => {
  * Members that hold no file of the fixture: a run with them keys every file it reads from disk, so
  * only the store key can say whether the run counted them as git-keyed.
  */
-const MEMBERS_OF_NO_FIXTURE_FILE: GitMembers = {
-  repositoryRoot: '/members-of-no-fixture-file',
-  memberAt: () => undefined,
-  sizeOf: () => Promise.reject(new Error('no member is sized')),
-  bytesOf: () => Promise.reject(new Error('no member is read')),
-};
+const MEMBERS_OF_NO_FIXTURE_FILE = gitMembersOfNoFile('/members-of-no-fixture-file');
 
 /** A run's members under the fixture's root, resolving to `members`. */
 function membersResolvingTo(members: GitMembers | null): RunMembersOf {

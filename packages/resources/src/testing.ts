@@ -17,6 +17,14 @@ export {
   type BlobWriterContractSubject,
 } from './testing/blob-writer-contract.js';
 
+// The extent tier's contract, run against the SQLite store and the store double alike.
+export {
+  EXTENT_WRITER_CONTRACT,
+  type ExtentWriterContractCase,
+  type ExtentWriterContractFactory,
+  type ExtentWriterContractSubject,
+} from './testing/extent-writer-contract.js';
+
 // The row-set tier's writer contract, run against the SQLite store and the store double alike.
 export {
   ROW_SET_WRITER_CONTRACT,

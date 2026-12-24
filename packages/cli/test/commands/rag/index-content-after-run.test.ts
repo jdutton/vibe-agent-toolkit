@@ -7,21 +7,16 @@
 
 import { NO_GIT_MEMBERS, RunContentCache } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import type { GitMembers } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
+import { gitMembersOfNoFile } from '../../../../resources/test/helpers/git-members-fixture.js';
 import { contentReadableAfterRun } from '../../../src/commands/rag/index-command.js';
 
 const ROOT = safePath.join(normalizedTmpdir(), 'vat-rag-content-after-run');
 
 /** Members holding no file: what only matters here is that they resolved to some. */
-const SOME_MEMBERS: GitMembers = {
-  repositoryRoot: ROOT,
-  memberAt: () => undefined,
-  sizeOf: () => Promise.reject(new Error('no member is sized')),
-  bytesOf: () => Promise.reject(new Error('no member is read')),
-};
+const SOME_MEMBERS = gitMembersOfNoFile(ROOT);
 
 describe('contentReadableAfterRun', () => {
   it('hands back the reader of a run that keyed every file from disk', () => {

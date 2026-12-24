@@ -37,21 +37,22 @@ export interface BookkeepingTable {
 }
 
 /**
- * The bookkeeping tables, by role: the extent ledger, one ledger per stored tier, and the reduce
+ * The bookkeeping tables, by role: the extent ledger, the two tables its trees share rows through, one ledger per stored tier, and the reduce
  * tier's documents, kept apart from its ledger so an eviction scan never reads them. A record type
  * rather than an interface so `Object.values` of it is typed: every consumer that walks the tables
  * walks this one list.
  */
 export type StoreBookkeepingTables = Readonly<
-  Record<'extents' | 'blobKeys' | 'rowSetKeys' | 'reduceKeys' | 'reduceDocuments', BookkeepingTable>
+  Record<'extents' | 'extentGroups' | 'extentTreeGroups' | 'blobKeys' | 'rowSetKeys' | 'reduceKeys' | 'reduceDocuments', BookkeepingTable>
 >;
 
 /**
  * The columns naming which tree an extent-scoped row was observed in.
  *
  * Order matters: they lead both the column list and the primary key of every
- * extent-scoped table and of `extents`, so `WHERE storeRootId = ? AND
- * storeTreeHash = ?` is a prefix of the key's own index.
+ * extent-scoped table of the run database, of `extents` and of
+ * `extent_tree_groups`, so `WHERE storeRootId = ? AND storeTreeHash = ?` is a
+ * prefix of the key's own index.
  *
  * 🪤 **Prefixed, and not simply `rootId`, because `resolution_contexts` already
  * declares a `rootId`** — SQLite rejects the `CREATE TABLE` outright, which is
@@ -141,6 +142,12 @@ const BYTES: BookkeepingColumn = { name: 'bytes', type: 'INTEGER' };
 /** The column naming a content key, in both tier ledgers. */
 const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
 
+/** The column naming a group of extent-scoped rows, in both group tables. */
+const GROUP_ID: BookkeepingColumn = { name: 'groupId', type: 'INTEGER' };
+
+/** The column naming the extent-scoped table a group's rows are in, in both group tables. */
+const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
+
 /**
  * The bookkeeping tables.
  *
@@ -148,7 +155,12 @@ const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
  *   holds no resources" and "this tree was never scanned" are the same empty
  *   result. `usedAt` (ISO-8601, stamped by a write and by a served read) orders
  *   a root's trees for eviction, least recently used first, `rowid` breaking the
- *   tie; `writtenAt` stays the last write's stamp.
+ *   tie; `writtenAt` stays the last write's stamp. `groupCount` is how many groups the tree was
+ *   made of when written: a tree that lists fewer is damaged, and reads as never written.
+ * - `extent_groups` and `extent_tree_groups` are how trees share their rows: the extent-scoped rows
+ *   are stored in groups, `extent_groups` holds each group's table (`relation`), the digest of its
+ *   rows, which part of the table it is (`bucket`) and how many rows there are (`rowCount`, checked before a group is reused or a tree served), and
+ *   `extent_tree_groups` lists the groups each tree is made of. A group no tree lists is deleted.
  * - `blob_keys` records, per content key, when a write last held it and the
  *   logical bytes its stored rows measure (`storedRowBytes`, summed over every
  *   blob-scoped row of the key). The blob tier is evicted by those bytes against
@@ -166,8 +178,20 @@ const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
 export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
   extents: {
     name: 'extents',
-    columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, USED_AT],
+    columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, USED_AT, { name: 'groupCount', type: 'INTEGER' }],
     primaryKey: [...EXTENT_KEY_COLUMNS],
+  },
+  extentGroups: {
+    name: 'extent_groups',
+    columns: [GROUP_ID, RELATION, { name: 'digest', type: 'TEXT' }, { name: 'bucket', type: 'INTEGER' }, { name: 'rowCount', type: 'INTEGER' }],
+    primaryKey: [GROUP_ID.name],
+    indexes: [[RELATION.name, 'digest']],
+  },
+  extentTreeGroups: {
+    name: 'extent_tree_groups',
+    columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), RELATION, GROUP_ID],
+    primaryKey: [...EXTENT_KEY_COLUMNS, RELATION.name, GROUP_ID.name],
+    indexes: [[GROUP_ID.name]],
   },
   blobKeys: {
     name: 'blob_keys',

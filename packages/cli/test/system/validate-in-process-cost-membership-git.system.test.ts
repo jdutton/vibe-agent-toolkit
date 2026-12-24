@@ -162,8 +162,8 @@ function objectReaderSpawns(): NamedSpawn[] {
  * Warm after one tracked file is edited (not staged): the warm spawns up to the version probe; the
  * edit misses the stored extent, so the recompute's crawl lists the prune territory (`--ignored
  * --directory`) and the untracked directories (`--directory`), two disjoint listings no single
- * `ls-files` answers; the object reader's spawns ({@link objectReaderSpawns}), which size every
- * member the recompute keys and read only the one whose object changed (`content.gitSized` and
+ * `ls-files` answers; the object reader's spawns ({@link objectReaderSpawns}), which size and
+ * read only the member whose object changed, the store holding every other's size (`content.gitSized` and
  * `content.gitRead`, pinned below); then the write-time check that the tree did not move while the run read it (`treeStillKeyedBy`:
  * a fresh snapshot, flags and LFS attributes, never the first key's memo); then the skills crawl.
  *
@@ -262,10 +262,9 @@ describe('git spawns per phase, each named', () => {
     }
     // The objects the reader was asked about. After the edit the recompute keys every member again,
     // and keying a member sizes it for admission (a parsed kind past the input cap is refused by its
-    // size, as a disk read is), so every tracked file is sized, over the same one child; only the
-    // edited member's bytes are read. Warm, nothing is asked.
-    const tracked = runGitOrThrow(['ls-files', '-z'], { cwd: repo }).split('\0').filter((path) => path !== '').length;
-    for (const [store, run, objects] of [['warm', warm, { sized: 0, read: 0 }], ['edited', edited, { sized: tracked, read: 1 }]] as const) {
+    // size, as a disk read is), but the store holds the size of every object it holds facts of: only
+    // the edited member is sized, and only its bytes are read. Warm, nothing is asked.
+    for (const [store, run, objects] of [['warm', warm, { sized: 0, read: 0 }], ['edited', edited, { sized: 1, read: 1 }]] as const) {
       const resources = gitObjectAsks(run).phases['resources'];
       expect({ sized: resources?.['content.gitSized'], read: resources?.['content.gitRead'] }, `${store}: the objects asked`).toEqual(objects);
     }

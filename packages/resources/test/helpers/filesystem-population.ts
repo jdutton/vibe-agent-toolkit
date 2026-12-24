@@ -13,6 +13,13 @@ import type { CollectionConfig } from '../../src/schemas/project-config.js';
 
 import { inOwnRun } from './population-run.js';
 
+/** A registry holding the filesystem extent alone. */
+export function filesystemExtentRegistry(): ContributorRegistry {
+  const registry = new ContributorRegistry();
+  registry.register(new FilesystemExtentContributor((at) => crawlSourceFor(at, []), DEFAULT_CONTENT_DEMAND));
+  return registry;
+}
+
 /**
  * Populate `root` with the filesystem extent, through `cache` or store-off.
  *
@@ -26,11 +33,9 @@ export function populateFilesystemExtent(
   cache: PopulationCache | undefined,
   collections?: Readonly<Record<string, CollectionConfig>>,
 ): Promise<{ readonly projection: Projection; readonly outcome: PopulationOutcome }> {
-  const registry = new ContributorRegistry();
-  registry.register(new FilesystemExtentContributor((at) => crawlSourceFor(at, []), DEFAULT_CONTENT_DEMAND));
   return inOwnRun(populate, {
     root,
-    registry,
+    registry: filesystemExtentRegistry(),
     ...(cache !== undefined && { cache }),
     ...(collections !== undefined && { collections }),
   });

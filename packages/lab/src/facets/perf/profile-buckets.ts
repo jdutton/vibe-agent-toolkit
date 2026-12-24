@@ -62,7 +62,10 @@ function dependency(pkg: string): UrlPattern {
   return { test: (url) => slashed(url).includes(marker) };
 }
 
-const PROJECTION_STORE = vatModule('projection-sqlite', 'store');
+const PROJECTION_SQLITE = 'projection-sqlite';
+const PROJECTION_STORE = vatModule(PROJECTION_SQLITE, 'store');
+const EXTENT_GROUPS = vatModule(PROJECTION_SQLITE, 'extent-groups');
+const STORE_WRITE = 'store write';
 const PROBES_AND_STATS = 'probes and stats';
 const EXTENT_READ = 'extent read';
 
@@ -89,14 +92,16 @@ export const VALIDATE_PHASE_BUCKETS: readonly BucketRule[] = [
     url: PROJECTION_STORE,
   },
   {
-    bucket: 'store write',
-    functionName: /^(?:writeBlobRows|writeExtentRows|writeBlobFacts|writeExtent|keysToReplace|rowsToReplace|insertBundle|clearSpaceFor\w*|evict\w*)$/u,
+    bucket: STORE_WRITE,
+    functionName: /^(?:writeBlobRows|writeExtentRows|writeBlobFacts|writeExtent|heldBlobWrite|rowsToReplace|clearSpaceForBlobs|evict\w*|forgetTrees)$/u,
     url: PROJECTION_STORE,
   },
+  { bucket: EXTENT_READ, functionName: /^(?:readTree)$/u, url: EXTENT_GROUPS },
+  { bucket: STORE_WRITE, url: EXTENT_GROUPS },
   { bucket: EXTENT_READ, url: vatModule('resources', 'projection/store-hydration') },
   { bucket: EXTENT_READ, functionName: /^(?:readExtent|readExtentRows)$/u, url: PROJECTION_STORE },
   { bucket: EXTENT_READ, functionName: /^(?:readStoredMembership|readStoredExtent)$/u, url: vatModule('resources', 'projection/merge') },
-  { bucket: 'blob read and decode', url: vatModule('projection-sqlite', 'store|values|run-database') },
+  { bucket: 'blob read and decode', url: vatModule(PROJECTION_SQLITE, 'store|values|run-database') },
   { bucket: 'blob read and decode', url: vatModule('resources', 'projection/stored-admission|projection/blob-facts') },
   { bucket: 'reader rebuild', url: vatModule('resources', 'projection/blob-resource-facts|projection/blob-references|projection/blob-sections') },
   { bucket: PROBES_AND_STATS, url: vatModule('utils', 'io/fs/text-file|special-file') },

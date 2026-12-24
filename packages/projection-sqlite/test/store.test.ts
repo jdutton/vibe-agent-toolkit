@@ -34,6 +34,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import {
   BLOB_WRITER_CONTRACT,
+  EXTENT_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
   contractRowSet,
   contractReduceSubject,
@@ -42,6 +43,7 @@ import {
   uncoveredBlobWrite,
   uncoveredRowSetWrite,
   type BlobWriterContractFactory,
+  type ExtentWriterContractFactory,
   type RowSetWriterContractFactory,
 } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
@@ -342,6 +344,7 @@ describe('blob facts', () => {
     await store.writeBlobFacts({
       rows: { ...rootA, harnessBlobFacts: [], harnessBlobImports: [] },
       coveredAtRead: [FIRST_BLOB],
+      narrowAtRead: [],
       settledAtRead: [],
     });
 
@@ -765,7 +768,7 @@ describe('a row this process already decoded from the file is counted as repeate
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
     const first = readWorkCounters()['store.rows.decoded.persistent'];
     // Covered at read and held, with no harness pair to settle: the writer keeps the stored rows.
-    await store.writeBlobFacts({ rows: { ...everyFormRows().rows, harnessBlobFacts: [], harnessBlobImports: [] }, coveredAtRead: [FIRST_BLOB], settledAtRead: [] });
+    await store.writeBlobFacts({ rows: { ...everyFormRows().rows, harnessBlobFacts: [], harnessBlobImports: [] }, coveredAtRead: [FIRST_BLOB], narrowAtRead: [], settledAtRead: [] });
 
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
 
@@ -777,6 +780,8 @@ describe('a row this process already decoded from the file is counted as repeate
     await store.readExtent(KEY, ALL_EXTENT_REQUEST);
     await store.writeBlobFacts(uncoveredBlobWrite(everyFormRows().rows));
     await store.writeExtent(KEY, sampleExtentRows(KEY.rootId));
+    // The extent write reads the tree back to merge into it, and says so; what follows repeats nothing.
+    __resetWorkCountersForTest();
 
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
     await store.readExtent(KEY, ALL_EXTENT_REQUEST);
@@ -958,8 +963,21 @@ function openStoreFile(at: string = directory): DatabaseSync {
  */
 function countExtentRows(database: DatabaseSync, table: string, key: ExtentKey): number {
   return (database
-    .prepare(`SELECT COUNT(*) AS total FROM "${table}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`)
+    .prepare(`SELECT COUNT(*) AS total FROM "extent_tree_groups" AS l JOIN "${table}" AS r ON r."groupId" = l."groupId"`
+      + ' WHERE l."storeRootId" = ? AND l."storeTreeHash" = ?')
     .get(key.rootId, key.treeHash) as { total: number }).total;
+}
+
+/** Rows of every extent-scoped table that no tree lists, and groups with no rows of their own: both must be none. */
+function strandedExtentRows(): number {
+  const database = openStoreFile();
+  try {
+    const listed = '(SELECT "groupId" FROM "extent_tree_groups")';
+    const count = (table: string): number => (database.prepare(`SELECT COUNT(*) AS total FROM "${table}" WHERE "groupId" NOT IN ${listed}`).get() as { total: number }).total;
+    return [...allSpecs().filter((spec) => spec.scope === 'extent').map((spec) => spec.name), 'extent_groups'].reduce((total, table) => total + count(table), 0);
+  } finally {
+    database.close();
+  }
 }
 
 /**
@@ -1105,17 +1123,17 @@ describe('eviction', () => {
   });
 
   it('reclaims the ROWS of the oldest tree once the limit is passed, not just its manifest row', async () => {
-    // The measured defect: the key is a whole-repository tree hash, so any edit
-    // anywhere mints a brand new full extent. Five edits took a real store from
-    // 9.83 MB / 18,079 rows to 58.49 MB / 108,474 rows with six extents held,
-    // and nothing ever reclaimed one.
+    // The key is a whole-repository tree hash, so any edit files another tree. Rows only the
+    // evicted tree listed must go with it, or the file grows with every edit.
     const evicting = openWithRetention(2);
     const oldest = treeKey('tree-1');
-    await evicting.writeExtent(oldest, extentBundle(BROAD));
-    await evicting.writeExtent(treeKey('tree-2'), extentBundle(BROAD));
+    // Each tree realizes its own path, so each has rows the others do not share.
+    const bundleOf = (path: string): ExtentScopedRows => extentBundle([...BROAD, { contextId: 'ext-own', resourceId: 'res-own', path }]);
+    await evicting.writeExtent(oldest, bundleOf('one.md'));
+    await evicting.writeExtent(treeKey('tree-2'), bundleOf('two.md'));
     const beforeEviction = storedRowTotal(oldest);
 
-    await evicting.writeExtent(treeKey('tree-3'), extentBundle(BROAD));
+    await evicting.writeExtent(treeKey('tree-3'), bundleOf('three.md'));
     await evicting.close();
 
     expect(beforeEviction).toBeGreaterThan(0);
@@ -1125,6 +1143,8 @@ describe('eviction', () => {
     expect(Object.values(storedRowCounts(oldest)).every((count) => count === 0)).toBe(true);
     expect(await store.readExtent(oldest, ALL_EXTENT_REQUEST)).toBeUndefined();
     expect(storedRowTotal(treeKey('tree-3'))).toBe(beforeEviction);
+    // …and the rows only it used are gone, while the ones it shared stayed.
+    expect(strandedExtentRows()).toBe(0);
   });
 
   it('leaves another root alone, however old its trees are', async () => {
@@ -1533,6 +1553,7 @@ describe('the blob ledger records exactly what each key stores', () => {
     await store.writeBlobFacts({
       rows: sampleBlobRows(key),
       coveredAtRead: [key],
+      narrowAtRead: [],
       settledAtRead: [{ contentKey: key, harness: HARNESS }],
     });
 
@@ -1549,6 +1570,7 @@ describe('the blob ledger records exactly what each key stores', () => {
     await store.writeBlobFacts({
       rows: withPair(a, SECOND_HARNESS, 5),
       coveredAtRead: [a],
+      narrowAtRead: [],
       settledAtRead: [{ contentKey: a, harness: HARNESS }],
     });
     // A concurrent pair: b covered, its second pair unsettled, so deleted and
@@ -1556,6 +1578,7 @@ describe('the blob ledger records exactly what each key stores', () => {
     await store.writeBlobFacts({
       rows: { ...withPair(b, SECOND_HARNESS, 40), blobs: [...sampleBlobRows(b).blobs, ...sampleBlobRows(c).blobs] },
       coveredAtRead: [b],
+      narrowAtRead: [],
       settledAtRead: [{ contentKey: b, harness: HARNESS }],
     });
     // A replace of a again, which takes its second harness's pair with it.
@@ -1774,6 +1797,36 @@ function rowSetStoredBytes(at: string = directory): Record<string, number> {
     database.close();
   }
 }
+
+/** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
+const openForExtentContract: ExtentWriterContractFactory = () => {
+  const at = mkdtempSync(safePath.join(directory, 'extent-contract-'));
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  return Promise.resolve({
+    store: opened,
+    loseRealization: ({ rootId, treeHash }) => {
+      const database = new DatabaseSync(safePath.join(at, 'projection.db'));
+      try {
+        const lost = database.prepare(
+          'DELETE FROM "resource_realizations" WHERE ("groupId", "groupOrdinal") IN (SELECT r."groupId", r."groupOrdinal" FROM "resource_realizations" AS r'
+          + ' JOIN "extent_tree_groups" AS l ON l."groupId" = r."groupId" WHERE l."storeRootId" = ? AND l."storeTreeHash" = ? LIMIT 1)',
+        ).run(rootId, treeHash);
+        expect(lost.changes).toBe(1);
+      } finally {
+        database.close();
+      }
+      return Promise.resolve();
+    },
+  });
+};
+
+describe('the extent writer contract', () => {
+  for (const contractCase of EXTENT_WRITER_CONTRACT) {
+    it(contractCase.name, async () => {
+      await expect(contractCase.run(openForExtentContract), contractCase.mutant).resolves.toBeUndefined();
+    });
+  }
+});
 
 describe('the row-set writer contract', () => {
   for (const contractCase of ROW_SET_WRITER_CONTRACT) {

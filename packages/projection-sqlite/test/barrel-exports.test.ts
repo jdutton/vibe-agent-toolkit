@@ -23,9 +23,6 @@ const BARREL_EXPORTS = [
   'createTableSql',
   'defaultStoreDirectory',
   'deleteBlobFactsSql',
-  'deleteExtentContextSql',
-  'deleteExtentSql',
-  'deleteRowByKeySql',
   'discardStoreDatabase',
   'hydrateRunDatabase',
   'insertSql',
@@ -36,7 +33,6 @@ const BARREL_EXPORTS = [
   'openProjectionCompileProbe',
   'openSqliteFactStore',
   'selectBlobFactsSql',
-  'selectExtentSql',
   'storedColumns',
   'storedPrimaryKey',
 ];

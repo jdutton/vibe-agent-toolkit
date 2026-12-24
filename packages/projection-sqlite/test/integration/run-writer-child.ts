@@ -4,6 +4,8 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 
+import { expect } from 'vitest';
+
 /** How a writer child ended. */
 export interface WriterChildResult {
   readonly code: number | null;
@@ -32,4 +34,21 @@ export function runWriterChild(writer: string, directory: string, args: readonly
       resolve({ code, signal, stderr });
     });
   });
+}
+
+/**
+ * Require that a writer child killed itself, rather than finishing or failing.
+ *
+ * POSIX reports the signal. Windows has none: SIGKILL is TerminateProcess, so the child ends with
+ * exit code 1 and signal null. An uncaught throw also exits 1 but writes stderr, so it must be empty.
+ *
+ * @param result - How the child ended
+ */
+export function expectKilled(result: WriterChildResult): void {
+  if (process.platform === 'win32') {
+    expect(result.code, `the writer was not killed: ${result.stderr}`).toBe(1);
+    expect(result.stderr).toBe('');
+  } else {
+    expect(result.signal, `the writer was not killed: ${result.stderr}`).toBe('SIGKILL');
+  }
 }

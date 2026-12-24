@@ -6,7 +6,8 @@ import { toForwardSlash } from './path-core.js';
 
 /**
  * The variables git exports into a hook, which a fixture must clear before it
- * can fabricate its own.
+ * can fabricate its own. Shipping code runs git through `runGit` or `runGitBytes` on `./git`, which
+ * scrub them.
  *
  * These are the ones git sets *for* you. Deliberately **not** the operator's own
  * `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`/`GLOBAL`/`SYSTEM` channel — a test may be

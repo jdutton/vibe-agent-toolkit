@@ -95,7 +95,7 @@ import { canonicalJson, extentDigest } from './digest.js';
 import {
   assertHarnessSettled,
   dispatcherHarnessFacts,
-  harnessUnsettledKeys,
+  reachedHarnessRows,
   runHarnessPass,
   storedHarnessRows,
   type StoredHarnessRows,
@@ -105,7 +105,7 @@ import { rootIdFor } from './identity.js';
 import { ProjectionBuilder, type Projection } from './projection.js';
 import { QUERY_BLOB_REQUEST, queryProjectionOf, type QueryPopulateResult, type QueryReferences } from './query-projection.js';
 import { collectionMimeConflictCondition } from './realizations.js';
-import { type CollectionMimeResolver, createCollectionMimeResolver } from './router.js';
+import { type CollectionMimeResolver, createCollectionMimeResolver, parserKindForResolvedPath } from './router.js';
 import { runContentSource, type PopulationRun, type RunContentSource } from './run-population.js';
 import {
   assembleProjection,
@@ -669,15 +669,17 @@ export async function populate(options: PopulateOptions): Promise<PopulateResult
  * only (`QueryProjection`), and every form reaches the run database from the source the
  * population had.
  *
- * - `'copy'`: on a store hit the lexical rows are never decoded. The hit reads
- *   {@link QUERY_BLOB_REQUEST}, and the run database copies `blob_references` from the store the
- *   hit read, for exactly the content keys it admitted.
- * - `'rows'`: the hit reads every form, as {@link populate} does, and hands its own rows. Only for
- *   a run repopulating after a copy found a key evicted, so it cannot fail where a store-off run
- *   succeeds. A lens that populates after a `'copy'` hit reads, through the run's one reader, only
- *   the forms the hit left out, so no stored row is decoded twice either way.
+ * - `'copy'`: a stored key's lexical rows are never decoded. The store is read through
+ *   {@link QUERY_BLOB_REQUEST}, and the run database copies `blob_references` from that store: on a
+ *   hit for exactly the content keys it admitted, after a derivation for exactly the keys its write
+ *   held (its own new rows are filed by then). A key a parse refused is filed by no write, and so
+ *   is asked of no copy.
+ * - `'rows'`: the store is read for every form, as {@link populate} does, and the population hands
+ *   its own rows. Only for a run repopulating after a copy found a key evicted, so it cannot fail
+ *   where a store-off run succeeds. A lens that populates after a `'copy'` run reads, through the
+ *   run's one reader, only the forms it left out, so no stored row is decoded twice either way.
  *
- * A derived population, store on or off, hands its own rows either way.
+ * With the store off the population hands its own rows either way.
  *
  * @param options - As {@link populate}
  * @param references - Where a store hit's `blob_references` reach the run database from
@@ -693,20 +695,22 @@ export async function populateForQuery(options: PopulateOptions, references: Que
 }
 
 /**
- * {@link populate}'s body, a hit reading the blob tier through `hitRequest`.
+ * {@link populate}'s body, a hit and a derivation alike reading the blob tier through `request`.
  *
- * ⚠️ On a hit whose `hitRequest` narrows `blobReferences`, the returned projection holds only the
- * requested forms: the one caller that narrows ({@link populateForQuery}) turns it into a
- * `QueryProjection` at once, and that type has no `blobReferences`.
+ * ⚠️ Where `request` narrows `blobReferences`, the returned projection holds only the requested
+ * forms of a stored key: the one caller that narrows ({@link populateForQuery}) turns it into a
+ * `QueryProjection` at once, and that type has no `blobReferences`. During the derivation nothing
+ * may read them either ({@link ProjectionBuilder.withholdReferences}).
  *
  * @param options - As {@link populate}
- * @param hitRequest - What a store hit decodes of the blob tier
- * @returns The projection, the outcome, and on a hit that read the blob tier the content keys it admitted
+ * @param request - What the population decodes of the stored blob tier
+ * @returns The projection, the outcome, and with a store whose blob tier was read the content keys
+ *   the store holds whole for it
  */
 async function populateReading(
   options: PopulateOptions,
-  hitRequest: BlobRequest<BlobScopedTableName>,
-): Promise<PopulateResult & { readonly served: StoredHit | undefined }> {
+  request: BlobRequest<BlobScopedTableName>,
+): Promise<PopulateResult & { readonly served: StoredKeys | undefined }> {
   const { root } = options;
 
   // Resolved BEFORE anything else, and deliberately before the cache is asked:
@@ -729,23 +733,22 @@ async function populateReading(
   // The run's one reader of the stored blob tier: the hit reads through it, and a hit that turns
   // into a miss (a key uncovered, a pair unsettled) hands the derivation what it already decoded.
   const tier = storedTierReads(parseContent ? storeReadsOf(options) : undefined);
-  const cached = await readCachedProjection(options, { rootId, parseContent, routing, request: hitRequest, tier });
+  const cached = await readCachedProjection(options, { rootId, parseContent, routing, request, tier });
   if ('hit' in cached) {
     countWork('extent.served', 1);
-    const served: StoredHit | undefined = cached.servedKeys === undefined || options.cache === undefined ? undefined : { tier: 'blob', store: options.cache.store, contentKeys: cached.servedKeys };
-    return { projection: cached.hit, outcome: populationOutcome('hit'), served };
+    return { projection: cached.hit, outcome: populationOutcome('hit'), served: storedKeysOf(options, cached.servedKeys) };
   }
 
   // The RUN's one dispatcher — the blob stage's parses, the post-promotion
   // re-run's, every harness pass's memory-file reads, and every other lane of the
   // run share its one pool, which the run's owner shuts down. Built lazily: a
   // run that parses nothing starts no worker.
-  const derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier });
-  const stored = await writeCachedProjection(options, rootId, parseContent, derived, routing);
+  const derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
+  const { stored, heldKeys } = await writeCachedProjection(options, rootId, parseContent, derived, routing);
   return {
     projection: derived.projection,
     outcome: populationOutcome(stored, storeMissFor(cached.missed, derived.projection)),
-    served: undefined,
+    served: storedKeysOf(options, heldKeys),
   };
 }
 
@@ -761,11 +764,16 @@ type CachedRead =
 /** A store that held nothing for this question. */
 const NOTHING_HELD: CachedRead = { missed: [] };
 
-/** The store a hit read its blob tier from, and the content keys it admitted. */
-interface StoredHit {
+/** The store a population read or filed its blob tier in, and the content keys a hit admitted or a write held. */
+interface StoredKeys {
   readonly tier: 'blob';
   readonly store: FactStore;
   readonly contentKeys: readonly ContentKey[];
+}
+
+/** The keys as the run database copies them, or `undefined` for a population with no store or no blob tier in it. */
+function storedKeysOf(options: PopulateOptions, contentKeys: readonly ContentKey[] | undefined): StoredKeys | undefined {
+  return contentKeys === undefined || options.cache === undefined ? undefined : { tier: 'blob', store: options.cache.store, contentKeys };
 }
 
 /**
@@ -788,6 +796,8 @@ interface DerivationRun {
   readonly dispatcher: ParseDispatcher;
   /** The run's one reader of the stored blob tier, which the store hit read through first. */
   readonly tier: StoredTierReads;
+  /** What is decoded of a stored key: as {@link BlobStage.request}. */
+  readonly request: BlobRequest<BlobScopedTableName>;
 }
 
 /**
@@ -798,6 +808,8 @@ interface Derivation {
   readonly projection: Projection;
   /** The keys the one blob-tier predicate called covered in the derivation's reads. */
   readonly coveredAtRead: readonly ContentKey[];
+  /** The covered keys the reads left rows out of. */
+  readonly narrowAtRead: readonly ContentKey[];
   /** The reached pairs the harness passes served from those reads. */
   readonly settledAtRead: readonly HarnessPair[];
 }
@@ -810,6 +822,8 @@ export interface BlobStage {
   readonly dispatcher: ParseDispatcher;
   readonly content: RunContentSource;
   readonly tier: StoredTierReads;
+  /** What is decoded of a stored key's rows: every form, or for the query lane the AST references alone. */
+  readonly request: BlobRequest<BlobScopedTableName>;
 }
 
 /**
@@ -830,7 +844,7 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // register: full extent derivation is a counted cost).
   countWork('extent.derived', 1);
   const { root, registry, parameters, maxIterations = DEFAULT_MAX_ITERATIONS } = options;
-  const { parseContent, routing, dispatcher, tier } = run;
+  const { parseContent, routing, dispatcher, tier, request } = run;
   // The RUN's content cache, never a module-level one: a module-level cache would
   // leak bytes across two runs in one process — including two runs over a tree
   // that changed in between, which would describe the wrong corpus with complete
@@ -850,6 +864,8 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // one. The driver is the only participant that knows both the path and the id
   // the shared identity map minted from it.
   builder.addRoot({ id: builder.identities.rootId, path: safePath.resolve(root) });
+
+  await learnStoredSizes(options);
 
   const parameterSetFor = (contributor: ExtentContributor): JsonValue =>
     parameters?.[contributor.id] ?? null;
@@ -890,6 +906,7 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
     dispatcher,
     content: runContentSource(options.run.content),
     tier,
+    request,
   };
   if (parseContent) await runBlobStage(builder, stage);
   const attemptsBeforeClosure = builder.contentPromotionAttempts;
@@ -931,7 +948,36 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // Before `build()`, because a frozen projection takes no more rows.
   recordMimeConflicts(builder, routing);
 
-  return { projection: builder.build(), coveredAtRead: [...stage.tier.current().covered], settledAtRead: harness.served() };
+  return {
+    projection: builder.build(),
+    coveredAtRead: [...stage.tier.current().covered],
+    narrowAtRead: stage.tier.narrow(),
+    settledAtRead: harness.served(),
+  };
+}
+
+/**
+ * Hand the run's content cache the sizes the store holds, before any contributor keys a file
+ * ({@link RunContentCache.learnSizes}). The run's reader keeps the rows, so the blob stage decodes
+ * none of them again.
+ *
+ * Under a resolver of its own: the run's accumulates the conflicts of the files it realizes, in the
+ * order it realizes them, and this asks about files no contributor may realize.
+ *
+ * @param options - The run's options, including its cache if it has one
+ */
+async function learnStoredSizes(options: PopulateOptions): Promise<void> {
+  const reads = storeReadsOf(options);
+  if (reads === undefined) return;
+  const routing = createCollectionMimeResolver(options.collections);
+  await options.run.content.learnSizes(
+    options.root,
+    (absolutePath) => parserKindForResolvedPath(absolutePath, routing, options.root),
+    async (keys) => {
+      const { blobs } = await reads.blobs(keys, { tables: ['blobs'], referenceForms: 'all' });
+      return new Map(blobs.map((row) => [row.contentKey, row.bytes]));
+    },
+  );
 }
 
 /**
@@ -1177,8 +1223,9 @@ async function readCachedProjection(
   // another root's run filed those bytes without reaching them. Served, that
   // absence would throw at the first strict reader; a miss re-derives it.
   const projection = assembleProjection(extent, blobs);
-  const unsettled = harnessUnsettledKeys(projection, HARNESS_PROFILE_LIST);
-  return unsettled.length === 0 ? { hit: projection, servedKeys: contentKeys } : { missed: unsettled };
+  // And the other way: the pairs another tree reached and this one does not are not this tree's.
+  const { unsettled, rows } = reachedHarnessRows(projection, HARNESS_PROFILE_LIST);
+  return unsettled.length === 0 ? { hit: Object.freeze({ ...projection, ...rows }), servedKeys: contentKeys } : { missed: unsettled };
 }
 
 /**
@@ -1412,7 +1459,8 @@ function realizedContentKeysOf(root: string, rows: readonly ResourceRealizationR
  * @param parseContent - Whether this run read and parsed content
  * @param derived - What the run produced, and what its reads covered and settled
  * @param routing - The run's parse routing, whose fingerprint is part of the key
- * @returns What happened to the extent — the miss half of {@link PopulationOutcome.stored}
+ * @returns What happened to the extent — the miss half of {@link PopulationOutcome.stored} — and the
+ *   content keys the blob write held, or `undefined` when nothing was filed
  */
 async function writeCachedProjection(
   options: PopulateOptions,
@@ -1420,24 +1468,26 @@ async function writeCachedProjection(
   parseContent: boolean,
   derived: Derivation,
   routing: CollectionMimeResolver,
-): Promise<Exclude<PopulationOutcome['stored'], 'hit'>> {
+): Promise<{ readonly stored: Exclude<PopulationOutcome['stored'], 'hit'>; readonly heldKeys: readonly ContentKey[] | undefined }> {
   const cache = options.cache;
-  if (cache === undefined) return 'no-store';
+  if (cache === undefined) return { stored: 'no-store', heldKeys: undefined };
 
   const startedAt = crawlTimingStart();
   const { blobs, extent } = splitProjectionByScope(derived.projection);
   // Blob facts are keyed by the bytes actually read, so they are true whatever
   // the tree did meanwhile. The extent is keyed by the tree, so it is not. What
   // the reads covered and settled is re-stamped, not rewritten.
-  const { coveredAtRead, settledAtRead } = derived;
+  const { coveredAtRead, narrowAtRead, settledAtRead } = derived;
   const reads = options.run.stored.of(cache.store);
-  if (parseContent) await reads.writeBlobs({ rows: storableBlobFacts(blobs), coveredAtRead, settledAtRead });
+  const heldKeys = parseContent
+    ? await reads.writeBlobs({ rows: storableBlobFacts(blobs), coveredAtRead, narrowAtRead, settledAtRead })
+    : undefined;
   const unchanged = cache.treeUnchanged(realizedContentKeysOf(options.root, extent.resourceRealizations));
   if (unchanged) {
     await reads.writeTree(storeKeyFor(options, rootId, cache, routing), extent);
   }
   recordCrawlPass(CRAWL_STORE_WRITE_ID, 'base', BASE_STRATUM_PASS, startedAt);
-  return unchanged ? 'written' : 'skipped-tree-changed';
+  return { stored: unchanged ? 'written' : 'skipped-tree-changed', heldKeys };
 }
 
 /**
@@ -1492,9 +1542,9 @@ function contentParsingFor(options: PopulateOptions): boolean {
  */
 async function runBlobStage(builder: ProjectionBuilder, stage: BlobStage): Promise<void> {
   const startedAt = crawlTimingStart();
-  // Every table and every form: a covered key's rows are emitted into the projection, the lexical
-  // references and the harness tables included.
-  const stored = await stage.tier.cover(keyedContentKeys(builder.base()), ALL_BLOB_REQUEST);
+  // Every table: a covered key's rows are emitted into the projection, the harness tables included.
+  if (stage.request.referenceForms !== 'all') builder.withholdReferences();
+  const stored = await stage.tier.cover(keyedContentKeys(builder.base()), stage.request);
   await populateBlobs(builder, { dispatcher: stage.dispatcher, content: stage.content, stored });
   recordCrawlPass(CRAWL_BLOB_POPULATE_ID, 'base', BASE_STRATUM_PASS, startedAt);
 }

@@ -39,11 +39,12 @@
  * {@link uniqueContentKeys}.
  *
  * `writeExtent` replaces **only the resolution contexts its own rows name**, not
- * the whole `(rootId, treeHash)` range: five of its eight tables are deleted one
- * context at a time, and the three with no context column are merged row by row
- * under their primary key. The interface states why (a tree is not a question,
- * and two commands ask different ones of it); the consequence here is that this
- * write is not a range operation and cannot be expressed as one.
+ * the whole tree: a held row stays when its context is not named, and in the
+ * tables with no context column when no incoming row has its primary key. The
+ * interface states why (a tree is not a question, and two commands ask different
+ * ones of it). Rows are stored in groups that trees share, so the write files
+ * the merged tree's groups and inserts the ones not already held: see
+ * `extent-groups.ts`.
  *
  * Neither is a lost-update hazard, because both keys name their own contents: a
  * second writer replacing the same key writes the same rows. That is what lets
@@ -54,11 +55,9 @@
  * The store used to keep everything, and named the OS tmpdir purge as its
  * eviction policy. That was not adequate and the numbers say so plainly: the
  * extent key is a **whole-repository** tree hash, so any edit anywhere mints a
- * brand new full extent, and a five-edit sequence took one measured store from
- * 9.83 MB / 18,079 rows to 58.49 MB / 108,474 rows — and a larger repository's
- * from 33.83 MB to 202.80 MB — inside a minute. A purge that runs on a reboot,
- * or on some systems never, does not bound something that grows by a whole
- * corpus per keystroke-sized edit.
+ * new tree. Trees share the rows they have in common, but one far from the
+ * others (another branch, a large merge) shares little, and a purge that runs on
+ * a reboot, or on some systems never, bounds none of it.
  *
  * So {@link writeExtentRows} keeps the
  * {@link SqliteStoreOptions.retainedExtentsPerRoot} most recently used trees
@@ -68,9 +67,9 @@
  * Three properties make that the cheap and safe place for it:
  *
  * - **Amortized, not deferred.** The write that adds an extent is the write that
- *   removes one, so the steady-state cost is a delete of what was just inserted:
- *   eight `DELETE … WHERE storeRootId = ? AND storeTreeHash = ?` statements over
- *   a **prefix of each table's own primary key**. There is no scan, no
+ *   removes one: it forgets the tree's list of groups, then deletes the groups no
+ *   tree lists any more, found through an index. The steady-state cost is a delete
+ *   of about what an edit inserted. There is no
  *   background thread, and no command that surprises an operator with a big
  *   bill. The one unbounded case — a store that already grew to hundreds of
  *   extents before this shipped — costs one pass, once, on its next write.
@@ -121,7 +120,6 @@ import {
   type ExtentScopedRows,
   type ExtentScopedTableName,
   type FactStore,
-  type ProjectionColumnType,
   type RowSetId,
   type RowSetIdText,
   type RowSetRead,
@@ -154,6 +152,7 @@ import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isP
 import { entryPresentAs, markVatCacheRoot, mkdirSyncRealAs, outside } from '@vibe-agent-toolkit/utils/io';
 import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
+import { dropUnlistedGroups, encodeExtentRows, prepareExtentGroupTables, readTree, treeIsWhole, writeTree, type ExtentGroupTables, type ExtentTablePlan, type StoredTree } from './extent-groups.js';
 import {
   BLOB_KEYS_TABLE,
   BLOB_KEY_COLUMN,
@@ -172,14 +171,12 @@ import {
   blobKeyColumn,
   createBookkeepingIndexSql,
   createBookkeepingTableSql,
+  createGroupRowTableSql,
   createRowSetTableSql,
   createStoredReduceTableSql,
   createTableSql,
   deleteBlobFactsSql,
   deleteBlobPartitionSql,
-  deleteExtentContextSql,
-  deleteExtentSql,
-  deleteRowByKeySql,
   deleteRowSetSql,
   deleteStoredReduceSql,
   insertRowSetSql,
@@ -190,7 +187,6 @@ import {
   selectBlobFactsWhereSql,
   selectBlobKeysPresentSql,
   selectBlobPartitionSql,
-  selectExtentSql,
   selectRowSetSql,
   selectStoredReduceSql,
   tierPastBudgetSql,
@@ -236,9 +232,11 @@ const DATABASE_FILENAME = 'projection.db';
  * Three rather than one, and the difference is what a developer's actual
  * sequence looks like: edit, run, undo the edit, run again. One would make that
  * second run cold; three covers a short there-and-back without holding a
- * corpus-sized extent for every tree ever seen. It caps the extent tier at
- * roughly three times one scan of one repository — ~29 MB for the store measured
- * at 9.83 MB per extent — against the unbounded growth it replaces.
+ * extent for every tree ever seen. It caps the extent tier at three times one
+ * scan of one repository, reached only by trees that share no row; three trees an
+ * edit apart take little more than one. Not raised because trees became cheap: a
+ * kept tree is also how long an edit git cannot see stays stale
+ * (`known-defects.md`, declared ignored files and submodules).
  *
  * Not tuned against a hit-rate curve, and stated here rather than implied: the
  * cost of being wrong low is one cold run, and the cost of being wrong high is
@@ -258,9 +256,8 @@ const DEFAULT_RETAINED_EXTENTS_PER_ROOT = 3;
  * once this many are held; a root is as recent as its most recently used tree, so a busy
  * repository is never aged out behind a quiet one.
  *
- * Arithmetic: eight roots × three trees × the 9.83 MB measured for one scan of a
- * 12,602-file adopter is a ~236 MB ceiling for the extent tier at that size, and
- * far less for an ordinary repository. Too low costs a cold run on the ninth
+ * The ceiling for the extent tier is eight roots of three trees that share
+ * nothing. Too low costs a cold run on the ninth
  * worktree; too high costs disk `vat cache clear` reclaims.
  */
 const DEFAULT_RETAINED_ROOTS = 8;
@@ -410,7 +407,8 @@ export function defaultStoreDirectory(): string {
 }
 
 /**
- * One table's prepared statements and the column metadata to drive them.
+ * One blob-scoped table's prepared statements and the column metadata to drive
+ * them. The extent-scoped ones are `ExtentTablePlan` in `extent-groups.ts`.
  *
  * 🪤 **Statements are prepared once and reused, and that is a correctness
  * requirement rather than a performance one.** A `StatementSync` that is
@@ -428,34 +426,6 @@ interface TablePlan {
   /** Each declared column paired with what it holds, in registry order. */
   readonly columns: RowColumns;
   readonly insert: StatementSync;
-  /** Extent-scoped only: read this table for one tree. */
-  readonly selectExtent?: StatementSync;
-  /**
-   * Extent-scoped only: clear this table's rows for a whole tree.
-   *
-   * Eviction's statement, and eviction's alone — see {@link deleteExtentSql} on
-   * why a write must never reach for it.
-   */
-  readonly deleteExtent?: StatementSync;
-  /**
-   * Extent-scoped with a context column: clear one context of one tree.
-   *
-   * Absent for `roots`, `resources` and `resource_tags`, which have no context
-   * to clear — {@link TablePlan.deleteRow} is how those are replaced.
-   */
-  readonly deleteExtentContext?: StatementSync;
-  /** Extent-scoped only: remove the one row a primary key names. */
-  readonly deleteRow?: StatementSync;
-  /**
-   * Extent-scoped only: the row's own key columns paired with what they hold,
-   * in the order {@link TablePlan.deleteRow} binds them after the extent key.
-   *
-   * Precomputed rather than looked up per row, and paired with the kind rather
-   * than the name alone, because the delete has to bind a key value in the
-   * **stored** encoding — a boolean key column binds 1, not `true`, or the
-   * predicate matches nothing and the insert that follows duplicates the row.
-   */
-  readonly keyColumns?: readonly (readonly [column: string, type: ProjectionColumnType])[];
 }
 
 
@@ -477,9 +447,10 @@ interface TablePlan {
  * const store = openSqliteFactStore({
  *   blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
  *   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+ *   reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
  * });
  * const { blobs, extent } = splitProjectionByScope(projection);
- * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], settledAtRead: [] });
+ * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
  * await store.writeExtent({ rootId, treeHash }, extent);
  * await store.close();
  */
@@ -1011,13 +982,15 @@ function sleepBriefly(milliseconds: number): void {
 function createSchema(database: DatabaseSync): void {
   // Built from the declaration the shape digest hashes: a store written before a
   // bookkeeping column existed lives under another digest, so `IF NOT EXISTS`
-  // never meets a table of another shape.
+  // never meets a bookkeeping table of another shape. The two columns a group's
+  // rows lead with are not in that digest: a change to them, within one VAT
+  // version, needs the cache cleared.
   for (const table of Object.values(STORE_BOOKKEEPING_TABLES)) {
     database.exec(createBookkeepingTableSql(table));
     for (const statement of createBookkeepingIndexSql(table)) database.exec(statement);
   }
   for (const spec of allSpecs()) {
-    database.exec(createTableSql(spec));
+    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createTableSql(spec));
   }
   for (const spec of rowSetSpecs()) {
     database.exec(createRowSetTableSql(spec));
@@ -1084,7 +1057,10 @@ interface ReducePlan {
  */
 interface StoreTables {
   readonly database: DatabaseSync;
+  /** The blob-scoped tables' statements, in registry order. */
   readonly plans: readonly TablePlan[];
+  /** The extent-scoped tables' statements and their groups'. */
+  readonly extentGroups: ExtentGroupTables;
   readonly recordExtent: StatementSync;
   /** Re-stamp one extent's `usedAt` on a served read — see {@link recordExtentUseBestEffort}. */
   readonly recordExtentUse: StatementSync;
@@ -1148,38 +1124,25 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
   return {
     database,
     retention,
-    plans: allSpecs().map((spec) => ({
+    plans: allSpecs().filter((spec) => spec.scope === 'blob').map((spec) => ({
       spec,
       columns: projectionColumnTypes(spec),
       insert: database.prepare(insertSql(spec)),
-      ...(spec.scope === 'extent'
-        ? {
-            selectExtent: database.prepare(selectExtentSql(spec)),
-            deleteExtent: database.prepare(deleteExtentSql(spec)),
-            deleteRow: database.prepare(deleteRowByKeySql(spec)),
-            keyColumns: keyColumnTypes(spec),
-            // Guarded here rather than at run time: `deleteExtentContextSql`
-            // throws for a table with no context column, and the three that
-            // have none are merged row by row instead.
-            ...(spec.contextColumn === undefined
-              ? {}
-              : { deleteExtentContext: database.prepare(deleteExtentContextSql(spec)) }),
-          }
-        : {}),
     })),
+    extentGroups: prepareExtentGroupTables(database),
     recordExtent: database.prepare(
-      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}") VALUES (?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}", "groupCount") VALUES (?, ?, ?, ?, ?)`,
     ),
     // A `REPLACE` rather than an `UPDATE`, so a use moves the row's `rowid` as a
     // write does and the tie-break below orders by use too. It carries `writtenAt`
     // over unchanged, and inserts nothing for a key with no manifest row.
     recordExtentUse: database.prepare(
-      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}")`
-      + ` SELECT "storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", ? FROM "${EXTENTS_TABLE}"`
+      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}", "groupCount")`
+      + ` SELECT "storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", ?, "groupCount" FROM "${EXTENTS_TABLE}"`
       + ' WHERE "storeRootId" = ? AND "storeTreeHash" = ?',
     ),
     extentPresent: database.prepare(
-      `SELECT 1 FROM "${EXTENTS_TABLE}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`,
+      `SELECT "groupCount" FROM "${EXTENTS_TABLE}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`,
     ),
     // `LIMIT -1 OFFSET ?` is SQLite's spelling of "everything past the first N".
     // Least recently used first: `usedAt` is stamped by a write and by a served
@@ -1350,7 +1313,9 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  *    ledger, are replaced: every row of the key is deleted, in every table,
  *    partitioned ones included, then the write's rows are inserted. Every
  *    carried harness pair not settled at read of a key NOT replaced is replaced
- *    pair by pair. A covered key still in the ledger keeps its other rows;
+ *    pair by pair. A covered key still in the ledger keeps its other rows. A key
+ *    read narrowly (`narrowAtRead`) that left the ledger is left out of the write
+ *    altogether: its rows here are not all of them;
  * 3. every held key is re-stamped, after the inserts, with its bytes: a replaced
  *    key with what this write inserted for it, any other with its recorded bytes
  *    plus what this write inserted for it less what it deleted of it;
@@ -1376,15 +1341,15 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  */
 function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly string[] {
   const bundle = write.rows as unknown as RowBundle;
-  const held = uniqueContentKeys(bundle);
-  if (held.length === 0) return [];
+  const named = uniqueContentKeys(bundle);
+  if (named.length === 0) return [];
 
   let evicted = 0;
   let written = 0;
   let changed: readonly string[] = [];
   inTransaction(tables.database, () => {
-    const replaced = keysToReplace(tables, held, write.coveredAtRead);
-    const replacing = rowsToReplace(bundle, replaced, write.settledAtRead);
+    const { held, replaced } = heldBlobWrite(tables, named, write);
+    const replacing = rowsToReplace(bundle, { held, replaced }, write.settledAtRead);
     changed = uniqueContentKeys(replacing);
     const deleted = clearSpaceForBlobs(tables, replacing, replaced);
     const inserted = insertBlobBundle(tables, replacing);
@@ -1408,31 +1373,47 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
   return changed;
 }
 
+/** What one blob write does with the keys its rows name; a named key it does not hold is not written. */
+interface HeldBlobWrite {
+  /** The keys the write files or re-stamps. */
+  readonly held: readonly string[];
+  /** The held keys whose rows it deletes and inserts. */
+  readonly replaced: ReadonlySet<string>;
+}
+
 /**
- * The held keys a blob write replaces: those its read did not cover, and the
- * covered ones evicted since — a ledger lookup per covered key, under the
- * write lock, so an eviction cannot land between the lookup and the insert.
+ * The keys a blob write holds, and which of them it replaces: those its read did
+ * not cover, and the covered ones evicted since — a ledger lookup per covered
+ * key, under the write lock, so an eviction cannot land between the lookup and
+ * the insert. An evicted key that was read narrowly is not held.
  *
  * @param tables - The connection's statements
- * @param held - The keys the write holds rows for
- * @param coveredAtRead - The keys the caller's read covered
- * @returns The keys to delete and insert
+ * @param named - The keys the write names rows for
+ * @param write - What the caller's read covered, and what of it was read narrowly
+ * @returns The keys to re-stamp, and those to delete and insert
  */
-function keysToReplace(tables: StoreTables, held: readonly string[], coveredAtRead: readonly string[]): ReadonlySet<string> {
-  const covered = new Set(coveredAtRead);
-  return new Set(held.filter((key) => !covered.has(key) || tables.blobKeyPresent.get(key) === undefined));
+function heldBlobWrite(tables: StoreTables, named: readonly string[], write: BlobFactsWrite): HeldBlobWrite {
+  const covered = new Set<string>(write.coveredAtRead);
+  const narrow = new Set<string>(write.narrowAtRead);
+  const replaced = new Set(named.filter((key) => !covered.has(key) || tables.blobKeyPresent.get(key) === undefined));
+  return {
+    held: named.filter((key) => !(narrow.has(key) && replaced.has(key))),
+    replaced: new Set([...replaced].filter((key) => !narrow.has(key))),
+  };
 }
 
 /**
  * The rows of one blob write that replace what the store holds: every row of a
- * replaced key, and each partitioned row whose pair was not settled at read.
+ * replaced key, and each partitioned row of a held key whose pair was not
+ * settled at read.
  *
  * @param bundle - The write's rows
- * @param replaced - {@link keysToReplace}
+ * @param keys - {@link heldBlobWrite}
  * @param settledAtRead - The pairs the caller's read settled
  * @returns The rows to insert, every blob-scoped table present
  */
-function rowsToReplace(bundle: RowBundle, replaced: ReadonlySet<string>, settledAtRead: BlobFactsWrite['settledAtRead']): RowBundle {
+function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: BlobFactsWrite['settledAtRead']): RowBundle {
+  const held = new Set(keys.held);
   const settled = new Set(settledAtRead.map((pair) => pairId(pair.contentKey, pair.harness)));
   const replacing: RowBundle = {};
   for (const spec of allSpecs().filter((candidate) => candidate.scope === 'blob')) {
@@ -1440,8 +1421,8 @@ function rowsToReplace(bundle: RowBundle, replaced: ReadonlySet<string>, settled
     const partition = spec.partitionColumn;
     replacing[spec.key] = (bundle[spec.key] ?? []).filter((row) => {
       const key = String(row[column]);
-      if (replaced.has(key)) return true;
-      return partition !== undefined && !settled.has(pairId(key, String(row[partition])));
+      if (keys.replaced.has(key)) return true;
+      return partition !== undefined && held.has(key) && !settled.has(pairId(key, String(row[partition])));
     });
   }
   return replacing;
@@ -1873,33 +1854,40 @@ function readReduceRows(tables: StoreTables, keys: readonly string[], relation: 
  * @param tables - The connection's statements
  * @param key - Which root, which tree
  * @param rows - The extent-scoped tables; any of them may be empty
+ * @returns The rows the tree already held that the write read back, to file them again with its own
  */
-function writeExtentRows(tables: StoreTables, key: ExtentKey, rows: ExtentScopedRows): void {
+function writeExtentRows(tables: StoreTables, key: ExtentKey, rows: ExtentScopedRows): StoredTree {
   const bundle = rows as unknown as Record<string, readonly Record<string, unknown>[]>;
-  const keyValues = [key.rootId, key.treeHash];
-  const contexts = contextsNamedBy(bundle, plansOfScope(tables, 'extent'));
+  const groups = tables.extentGroups;
+  const contexts = contextsNamedBy(bundle, groups.plans);
+  const incoming = new Map(groups.plans.map((plan) => [plan, encodeExtentRows(plan, bundle[plan.spec.key] ?? [])]));
+  let reread: StoredTree = new Map();
   let evicted = 0;
   let written = 0;
   inTransaction(tables.database, () => {
-    for (const plan of plansOfScope(tables, 'extent')) {
-      clearSpaceFor(plan, bundle, keyValues, contexts);
-    }
-    written = insertBundle(tables, bundle, 'extent', keyValues);
+    // Under the write lock, so no other command's contexts can land between this read and the write.
+    const manifest = tables.extentPresent.get(key.rootId, key.treeHash);
+    const whole = manifest !== undefined && treeIsWhole(groups, key, Number(manifest['groupCount']));
+    const filed = writeTree(groups, key, incoming, contexts, whole);
+    written = filed.inserted;
+    reread = filed.reread;
     // Recorded on every write, including one that names no context at all:
     // the manifest row is the only thing separating "written and empty" from
     // "never written", and an additive write is still a write.
     const now = new Date().toISOString();
-    tables.recordExtent.run(key.rootId, key.treeHash, now, now);
+    tables.recordExtent.run(key.rootId, key.treeHash, now, now, filed.groupCount);
     // AFTER the manifest row, inside the same transaction. Before it, this
     // write's own tree would not yet be in the ordering and a retention of one
     // would evict the newest tree the store had — the one it is replacing.
     evicted = evictPastRetention(tables, key.rootId) + evictRootsPastRetention(tables);
+    if (manifest !== undefined || evicted > 0) dropUnlistedGroups(groups);
   });
   countWrite(written);
   // Outside the transaction, because SQLite refuses `incremental_vacuum`
   // inside one, and only when something was actually freed — an ordinary
   // steady-state write evicts nothing and must pay nothing.
   if (evicted > 0) tables.database.exec(INCREMENTAL_VACUUM_SQL);
+  return reread;
 }
 
 /**
@@ -1975,7 +1963,7 @@ function inReadTransaction<T>(database: DatabaseSync, work: () => T): T {
  *
  * @param tables - The connection's statements
  * @param replacing - {@link rowsToReplace}: the rows the write inserts
- * @param replaced - {@link keysToReplace}
+ * @param replaced - {@link heldBlobWrite}'s replaced keys
  * @returns Per key not replaced, the bytes of the stored rows it deleted
  */
 function clearSpaceForBlobs(
@@ -1986,7 +1974,7 @@ function clearSpaceForBlobs(
   forgetBlobKeys(tables, [...replaced]);
   const pairs = partitionPairs(replacing).filter(([blob]) => !replaced.has(blob));
   const deleted = new Map<string, number>();
-  for (const { spec } of plansOfScope(tables, 'blob')) {
+  for (const { spec } of tables.plans) {
     if (spec.partitionColumn === undefined) continue;
     const { select, remove } = partitionStatements(tables, spec);
     for (const [blob, partition] of pairs) {
@@ -2008,11 +1996,11 @@ function clearSpaceForBlobs(
 function insertBlobBundle(tables: StoreTables, bundle: RowBundle): { rows: number; bytes: ReadonlyMap<string, number> } {
   let rows = 0;
   const bytes = new Map<string, number>();
-  for (const plan of plansOfScope(tables, 'blob')) {
+  for (const plan of tables.plans) {
     const keyColumn = blobKeyColumn(plan.spec);
     for (const row of bundle[plan.spec.key] ?? []) {
       const key = String(row[keyColumn]);
-      bytes.set(key, (bytes.get(key) ?? 0) + storedRowBytes(insertRow(plan, [], row)));
+      bytes.set(key, (bytes.get(key) ?? 0) + storedRowBytes(insertRow(plan, row)));
       rows += 1;
     }
   }
@@ -2042,7 +2030,7 @@ function sumOf(values: readonly number[]): number {
  */
 function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): void {
   for (const batch of batched(contentKeys)) {
-    for (const { spec } of plansOfScope(tables, 'blob')) {
+    for (const { spec } of tables.plans) {
       blobStatement(tables, 'delete', spec, batch.length).run(...batch);
     }
   }
@@ -2140,7 +2128,9 @@ function evictRootsPastRetention(tables: StoreTables): number {
 }
 
 /**
- * Delete some of one root's trees, rows first and manifest row last.
+ * Forget some of one root's trees, their group lists first and manifest row
+ * last. The rows go with {@link dropUnlistedGroups}, once the write that evicts
+ * has forgotten every tree: a group another tree lists stays.
  *
  * @param tables - The connection's statements
  * @param rootId - The root
@@ -2150,110 +2140,23 @@ function evictRootsPastRetention(tables: StoreTables): number {
 function forgetTrees(tables: StoreTables, rootId: string, victims: readonly Record<string, unknown>[]): number {
   for (const victim of victims) {
     const treeHash = String(victim['storeTreeHash']);
-    for (const plan of plansOfScope(tables, 'extent')) {
-      plan.deleteExtent?.run(rootId, treeHash);
-    }
+    tables.extentGroups.unlinkTree.run(rootId, treeHash);
     tables.forgetExtent.run(rootId, treeHash);
   }
   return victims.length;
 }
 
 /**
- * Empty exactly the space one table's incoming rows are about to occupy, and
- * nothing beyond it.
- *
- * Two different clearances, because the tables are two different kinds of
- * fact:
- *
- * - **A table with a context column** is cleared one context at a time, for
- *   every context the *bundle* names — not only the contexts this table's own
- *   rows name. A rewrite that produces no condition row still has to remove
- *   the condition row the previous write left, and a per-table context set
- *   would name no context for that table and so delete nothing. The bundle is
- *   one command's answer for a set of contexts; the unit being replaced is
- *   the context, across every table that carries one.
- * - **A table without one** (`roots`, `resources`, `resource_tags`) is merged:
- *   the single row each incoming row's primary key names is deleted, then the
- *   insert puts the same identity back. Two commands that both realize a file
- *   contribute the same row, so whichever writes last writes the same bytes.
- *
- * @param plan - The table being written
- * @param bundle - Table key to rows, as the caller handed them over
- * @param keyValues - The extent key, bound ahead of everything else
- * @param contexts - Every resolution context this write declares
- */
-function clearSpaceFor(
-  plan: TablePlan,
-  bundle: Record<string, readonly Record<string, unknown>[]>,
-  keyValues: readonly string[],
-  contexts: ReadonlySet<string>,
-): void {
-  if (plan.deleteExtentContext !== undefined) {
-    for (const context of contexts) {
-      plan.deleteExtentContext.run(...keyValues, context);
-    }
-    return;
-  }
-  for (const row of bundle[plan.spec.key] ?? []) {
-    // The bind order is `storedPrimaryKey`'s: the two extent key columns, then
-    // the row's own key columns in registry order. `deleteRowByKeySql` emits
-    // its predicate from the same function, so the two cannot drift.
-    plan.deleteRow?.run(
-      ...keyValues,
-      ...(plan.keyColumns ?? []).map(([column, { kind }]) => encodeKeyValue(kind, row[column])),
-    );
-  }
-}
-
-/**
- * Insert every row of a bundle into the tables of one scope.
- *
- * @param tables - The connection's statements
- * @param bundle - Table key to rows
- * @param scope - Which tables to expect in the bundle
- * @param leadingValues - Values bound before the row's own columns — the
- *   extent key, or nothing
- * @returns How many rows it inserted
- */
-function insertBundle(
-  tables: StoreTables,
-  bundle: Record<string, readonly Record<string, unknown>[]>,
-  scope: 'blob' | 'extent',
-  leadingValues: readonly string[],
-): number {
-  let inserted = 0;
-  for (const plan of plansOfScope(tables, scope)) {
-    for (const row of bundle[plan.spec.key] ?? []) {
-      insertRow(plan, leadingValues, row);
-      inserted += 1;
-    }
-  }
-  return inserted;
-}
-
-/**
  * Insert one row into its table.
  *
  * @param plan - The table's plan
- * @param leadingValues - Values bound before the row's own columns
  * @param row - The row
- * @returns The row's own values as bound, encoded (the leading values excluded)
+ * @returns The row's values as bound
  */
-function insertRow(plan: TablePlan, leadingValues: readonly string[], row: Readonly<Record<string, unknown>>): readonly SqliteValue[] {
+function insertRow(plan: TablePlan, row: Readonly<Record<string, unknown>>): readonly SqliteValue[] {
   const values = encodeRow(plan.columns, row);
-  plan.insert.run(...leadingValues, ...values);
+  plan.insert.run(...values);
   return values;
-}
-
-/**
- * The plans for one scope's tables, in registry order.
- *
- * @param tables - The connection's statements
- * @param scope - Which scope
- * @returns Their plans
- */
-function plansOfScope(tables: StoreTables, scope: 'blob' | 'extent'): readonly TablePlan[] {
-  return tables.plans.filter((plan) => plan.spec.scope === scope);
 }
 
 /**
@@ -2388,7 +2291,7 @@ function readBlobRows<Table extends BlobScopedTableName>(
   observed: boolean,
 ): BlobFactsRead<Table> & { decoded: number; slots: (readonly [entry: string, slot: string])[] } {
   const requested = new Set<string>(request.tables);
-  const plans = plansOfScope(tables, 'blob').filter((plan) => requested.has(plan.spec.key));
+  const plans = tables.plans.filter((plan) => requested.has(plan.spec.key));
   const forms = request.referenceForms === 'all' ? 'all' : [...request.referenceForms].sort(compareCodeUnits);
   let decoded = 0;
   const slots: (readonly [entry: string, slot: string])[] = [];
@@ -2451,29 +2354,38 @@ function readExtentRows<Table extends ExtentScopedTableName>(
   observed: boolean,
 ): { rows: Pick<ExtentScopedRows, Table> | undefined; decoded: number; slots: (readonly [entry: string, slot: string])[] } {
   const requested = new Set<string>(request.tables);
-  const plans = plansOfScope(tables, 'extent').filter((plan) => requested.has(plan.spec.key));
-  const entry = extentLedgerEntry(key);
-  let decoded = 0;
-  const slots: (readonly [entry: string, slot: string])[] = [];
-  const rows = inReadTransaction(tables.database, () => {
+  const plans = tables.extentGroups.plans.filter((plan) => requested.has(plan.spec.key));
+  const stored = inReadTransaction(tables.database, () => {
     // An extent that was written but holds nothing is a hit with empty tables;
     // one that was never written is a miss. The manifest row is what tells
     // them apart, since both produce zero rows from every table — and it is
     // read inside the same snapshot as the tables, so a hit cannot be
     // followed by rows from a different write.
-    if (tables.extentPresent.get(key.rootId, key.treeHash) === undefined) return undefined;
-
-    const result: Record<string, unknown[]> = {};
-    for (const plan of plans) {
-      const raw = plan.selectExtent?.all(key.rootId, key.treeHash) ?? [];
-      decoded += raw.length;
-      // One slot per decoded row; pushed one at a time, since a spread of a large read overflows the stack.
-      if (observed) for (const slot of Array.from(raw, () => [entry, plan.spec.key] as const)) slots.push(slot);
-      result[plan.spec.key] = [...decodeRows(plan, raw)];
-    }
-    return result as unknown as Pick<ExtentScopedRows, Table>;
+    const manifest = tables.extentPresent.get(key.rootId, key.treeHash);
+    return manifest === undefined ? undefined : readTree(tables.extentGroups, key, Number(manifest['groupCount']), plans);
   });
-  return { rows, decoded, slots };
+  if (stored === undefined) return { rows: undefined, decoded: 0, slots: [] };
+  const rows = Object.fromEntries([...stored].map(([plan, raw]) => [plan.spec.key, decodeRows(plan, raw)]));
+  return { rows: rows as unknown as Pick<ExtentScopedRows, Table>, ...decodedOf(key, stored, observed) };
+}
+
+/**
+ * What reading one stored tree decoded, for the counters.
+ *
+ * @param key - The tree
+ * @param stored - Its rows as read
+ * @param observed - Whether anything reads the counters: the slots are one per row
+ * @returns How many rows, and each one's ledger slot
+ */
+function decodedOf(key: ExtentKey, stored: StoredTree, observed: boolean): { decoded: number; slots: (readonly [entry: string, slot: string])[] } {
+  const entry = extentLedgerEntry(key);
+  const slots: (readonly [entry: string, slot: string])[] = [];
+  let decoded = 0;
+  for (const [plan, raw] of stored) {
+    decoded += raw.length;
+    if (observed) appendAll(slots, Array.from(raw, () => [entry, plan.spec.key] as const));
+  }
+  return { decoded, slots };
 }
 
 /** A {@link SqliteFactStore}'s statements, for {@link evictRowSetForTest}; set by the class's static block. */
@@ -2640,8 +2552,10 @@ export class SqliteFactStore implements FactStore {
   writeExtent(key: ExtentKey, rows: ExtentScopedRows): Promise<void> {
     return promised(() => {
       this.#assertOpen();
-      writeExtentRows(this.#tables, key, rows);
-      // Every write rewrites the rows of each context it names, in every extent table.
+      const observed = workCountsObserved();
+      const { decoded, slots } = decodedOf(key, writeExtentRows(this.#tables, key, rows), observed);
+      countDecoded(decoded, observed ? recordDecoded(this.#ledger, slots) : 0);
+      // Every write replaces the rows of each context it names, in every extent table.
       this.#ledger.decoded.delete(extentLedgerEntry(key));
     });
   }
@@ -2750,6 +2664,11 @@ export function failAfter(error: unknown, cleanup: () => void): never {
  */
 function countRead(read: 'store.reads.blob' | 'store.reads.extent', decoded: number, repeated: number): void {
   countWork(read, 1);
+  countDecoded(decoded, repeated);
+}
+
+/** Count stored rows decoded: by a port read, or by an extent write reading back the tree it adds to. */
+function countDecoded(decoded: number, repeated: number): void {
   countWork('store.rows.decoded.persistent', decoded);
   countWork('store.rows.decoded.repeated', repeated);
 }
@@ -2760,8 +2679,8 @@ function countRead(read: 'store.reads.blob' | 'store.reads.extent', decoded: num
  * The union across all five context-carrying tables, not a set per table: the
  * five are five views of one context, and `extentId` and `contextId` are two
  * spellings of the same relation. A context named by any of them is a context
- * this write is answering for, so it is cleared in all of them — see the store's
- * `#clearSpaceFor` on the stale row a per-table set would strand.
+ * this write is answering for, so it is replaced in all of them — see
+ * `writeTree` on the stale row a per-table set would strand.
  *
  * Nothing else names the contexts. There is no parameter for them and no
  * manifest of them, deliberately: a caller stating a context list that its rows
@@ -2774,41 +2693,18 @@ function countRead(read: 'store.reads.blob' | 'store.reads.extent', decoded: num
  */
 function contextsNamedBy(
   bundle: Record<string, readonly Record<string, unknown>[]>,
-  plans: readonly TablePlan[],
+  plans: readonly ExtentTablePlan[],
 ): ReadonlySet<string> {
   const contexts = new Set<string>();
   for (const { spec } of plans) {
     const column = spec.contextColumn;
     if (column === undefined) continue;
     for (const row of bundle[spec.key] ?? []) {
-      contexts.add(String(row[column]));
+      // As SQLite stores it, so a held row of the context is found.
+      contexts.add(String(row[column]).toWellFormed());
     }
   }
   return contexts;
-}
-
-/**
- * A table's own key columns paired with what they hold, in comparison order.
- *
- * The extent key columns are *not* included: they are two plain strings the
- * caller already holds, and `projectionColumnTypes` only knows about columns the
- * row schema declares.
- *
- * @param spec - An extent-scoped table's registry entry
- * @returns Each key column with its type, in `primaryKey` order
- * @throws TypeError When a table keys on a column its row schema does not
- *   declare — which would otherwise bind `undefined` as SQL NULL and delete
- *   nothing, silently, forever
- */
-function keyColumnTypes(spec: StoredTableSpec): readonly (readonly [string, ProjectionColumnType])[] {
-  const types = new Map(projectionColumnTypes(spec));
-  return spec.primaryKey.map((column) => {
-    const type = types.get(column);
-    if (type === undefined) {
-      throw new TypeError(`Table "${spec.name}" keys on "${column}", which its row schema does not declare`);
-    }
-    return [column, type] as const;
-  });
 }
 
 /**

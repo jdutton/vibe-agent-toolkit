@@ -1091,9 +1091,9 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** every resources lane asks the store one question, keyed by the tree hash and the
   git index. Any edit misses that key, and the miss re-populates the whole tree. What remains after
   reuse of stored per-file facts and git-object keys: the extent (membership, realizations, edges)
-  is fully derived. A git snapshot member is keyed by its object id with no read, so only the edited
-  files are read (from git's object store) and parsed; files outside git's view are still read and
-  hashed from disk. Before, a membership-only command (`vat resources scan`,
+  is fully derived and each file opened once; only the groups of rows the edit changed are written. A git snapshot member is
+  keyed by its object id with no read, so only the edited files are sized, read (from git's object
+  store) and parsed; files outside git's view are still read and hashed from disk. Before, a membership-only command (`vat resources scan`,
   `vat resources validate`) keyed nothing, so the pre-commit edit loop is slower than it was.
 - **Reproduce:** on a committed tree with the store on, run `vat resources validate`, edit one
   `.md`, run it again: the second run reports `population: derived`; it derives the whole extent,
@@ -1102,6 +1102,66 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts);
   `populate` in [`merge.ts`](../../packages/resources/src/projection/merge.ts)
 - **Fix:** derive the extent incrementally. Its own change.
+
+### A directory renamed in case alone keeps its old spelling while its tree is stored
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (the directory's own path and id)
+- **Mechanism:** on a volume that folds case, git keeps the spelling it has for the files below a
+  directory renamed from `docs` to `Docs`, so its tree hash does not move and a stored tree is
+  served. A store-off run lists the directory as the disk spells it now. The next edit is a miss,
+  and the derivation reads the disk's spelling.
+- **Reproduce:** commit `docs/a.md` on macOS or Windows, run `vat resources query 'SELECT path FROM
+  resource_realizations'`, rename `docs` to `Docs`, run it again with and without
+  `VAT_PROJECTION_STORE=off`.
+- **Where:** `gitTreeSnapshot`'s key in
+  [`git-tree-key.ts`](../../packages/utils/src/git-tree-key.ts)
+- **Fix:** none designed.
+
+### A store that cannot be written refuses `query` and `check`, which need none
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (exit 2, `attempt to write a readonly database` or `database is locked`)
+- **Mechanism:** opening the store sets it up with a write, so a read-only store, or one another
+  process holds locked for longer than the busy timeout, ends the run. With the store off the same
+  command answers.
+- **Reproduce:** run `vat resources query 'SELECT path FROM resource_realizations'`, `chmod 444`
+  the store's `projection.db` and `chmod 555` the directory holding it, and run it again, then with
+  `VAT_PROJECTION_STORE=off`.
+- **Where:** `configure` in [`store.ts`](../../packages/projection-sqlite/src/store.ts)
+- **Fix:** none designed.
+
+### A store-off query in a long-lived process can list a directory git emptied
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** no (a `vat` command is one process)
+- **Mechanism:** not traced. After a directory's last tracked file is deleted and the deletion is
+  then staged, a second store-off population in the same process lists the directory's parent;
+  a stored tree, and a fresh process, do not.
+- **Reproduce:** set `SEED` to 8 in `cache-differential-edit-chain.system.test.ts` and run it: it
+  fails at the commit, on `.claude`.
+- **Where:** the store-off population behind `withQueriedProjection` in
+  [`projection-query.ts`](../../packages/cli/src/utils/projection-query.ts)
+- **Fix:** none designed.
+
+### A directory whose mode shuts it is answered differently with the store off, cold and warm
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (exit 0 over a tracked file nothing checked)
+- **Mechanism:** a directory's mode is in no git tree, so a `chmod` misses no stored tree, and each
+  lane meets the shut directory at a different place. For one holding a tracked file:
+  - Not listable (modes 000 and 311): every command refuses `INPUT_UNREADABLE`, exit 2, with the
+    store off or cold. Warm, `vat resources check`, `vat resources query` and `vat claude context`
+    exit 0, and `vat resources validate` reports `RESOURCE_UNREADABLE` for 000 and exits 0 for 311.
+  - Listable but not searchable (mode 444): `vat resources check` reports `RESOURCE_UNREADABLE` with
+    the store off or cold and exits 0 warm. `vat resources validate` reports it cold and warm, but
+    with the store off it drops the file from its members: `examined` is one short and nothing says
+    so. Where that listing drops it is not traced.
+- **Reproduce:** commit `docs/shut/a.md`, run a command, `chmod 000 docs/shut` (or 311, or 444), and
+  run it again: warm, with an empty `VAT_CACHE_DIR`, and with `VAT_PROJECTION_STORE=off`.
+- **Where:** `readCachedProjection` in [`merge.ts`](../../packages/resources/src/projection/merge.ts)
+  for the warm answers; `buildResourceListing` in
+  [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts) for the
+  dropped file
+- **Fix:** keep the name and let its read report it. `offAgrees` in
+  `cache-differential-unsearchable-directory.system.test.ts` then becomes true for both verbs. The
+  warm answers need the run's directory listing to be asked on a hit; none designed.
 
 ### An edit to a declared gitignored file is served stale
 

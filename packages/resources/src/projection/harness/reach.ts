@@ -93,6 +93,16 @@ interface ReachContext {
   readonly facts: HarnessFactsIndex;
   /** Content key → the least path it was reached at, for the keys with no facts. */
   readonly frontier: Map<ContentKey, string>;
+  /** The reached keys that have facts. */
+  readonly settled: Set<ContentKey>;
+}
+
+/** What a harness reaches in a view: what is still to derive, and what has its facts. */
+export interface HarnessReach {
+  /** The reached blobs with no facts yet, in content-key order. */
+  readonly frontier: readonly HarnessFrontierEntry[];
+  /** The reached blobs whose facts the view holds. */
+  readonly settled: ReadonlySet<ContentKey>;
 }
 
 /** Where a walk starts, and how many hops it may still take from there (`Infinity` for none). */
@@ -102,29 +112,28 @@ interface Seed {
 }
 
 /**
- * Keyed blobs the harness can reach whose facts are not derived yet, in
- * content-key order, one entry per key. See the module header for what
- * "reach" is.
+ * Every keyed blob the harness can reach, by whether its facts are derived
+ * yet. See the module header for what "reach" is.
  *
  * @param view - The projection (or builder base) so far
  * @param profile - The harness whose reach, and whose facts, to read
- * @returns The frontier; empty when every reached blob is derived
+ * @returns The reach; its frontier empty when every reached blob is derived
  * @throws When the view realizes paths but carries no root, or carries more
  *   than one — the one-root invariant `merge.ts` guarantees; answering
  *   "nothing reached", or resolving against the wrong root, would be silent
  */
-export function harnessFrontier(view: HarnessReachView, profile: HarnessProfile): readonly HarnessFrontierEntry[] {
+export function harnessReach(view: HarnessReachView, profile: HarnessProfile): HarnessReach {
   const root = view.roots[0];
   if (root === undefined) {
-    if (view.resourceRealizations.length === 0) return [];
-    throw new Error('harnessFrontier received a projection with realizations and no root; imports resolve against it.');
+    if (view.resourceRealizations.length === 0) return { frontier: [], settled: new Set() };
+    throw new Error('harnessReach received a projection with realizations and no root; imports resolve against it.');
   }
   // Refused rather than resolved against the first: a realization carries no
   // root of its own, so the others' imports would resolve against a root they
   // are not under, and the facts they need would go silently underived.
   if (view.roots.length > 1) {
     throw new Error(
-      `harnessFrontier received a projection with ${view.roots.length} roots; imports resolve against exactly one`
+      `harnessReach received a projection with ${view.roots.length} roots; imports resolve against exactly one`
       + ' (`merge.ts` is the sole `addRoot` caller and adds one).',
     );
   }
@@ -135,10 +144,11 @@ export function harnessFrontier(view: HarnessReachView, profile: HarnessProfile)
     content: new Set(view.blobs.map((row) => row.contentKey)),
     facts: harnessFactsIndex(view, profile.id),
     frontier: new Map(),
+    settled: new Set(),
   };
   walk(context, loaderSeeds(context), true);
   walk(context, declaredSeeds(view, context), false);
-  return [...context.frontier]
+  const frontier = [...context.frontier]
     .sort(([left], [right]) => orderContentKeys(left, right))
     .map(([contentKey, path]) => ({
       contentKey,
@@ -146,6 +156,18 @@ export function harnessFrontier(view: HarnessReachView, profile: HarnessProfile)
       rootId: root.id,
       absolutePath: safePath.join(root.path, path),
     }));
+  return { frontier, settled: context.settled };
+}
+
+/**
+ * The reached blobs whose facts are not derived yet: {@link harnessReach}'s frontier.
+ *
+ * @param view - The projection (or builder base) so far
+ * @param profile - The harness
+ * @returns The frontier, one entry per key; empty when every reached blob is derived
+ */
+export function harnessFrontier(view: HarnessReachView, profile: HarnessProfile): readonly HarnessFrontierEntry[] {
+  return harnessReach(view, profile).frontier;
 }
 
 /**
@@ -280,6 +302,7 @@ function importTargets(context: ReachContext, hop: Seed, loader: boolean): strin
     noteFrontier(context, contentKey, hop.path);
     return [];
   }
+  context.settled.add(contentKey);
   if (hop.budget <= 0 || (loader && facts.injectedBytes === 0)) return [];
   const targets: string[] = [];
   for (const entry of context.facts.requireImports(contentKey, hop.path)) {

@@ -188,8 +188,8 @@ export function storedRowCount(database: DatabaseSync, table: keyof typeof PROJE
 }
 
 /**
- * A copy of a warm cache with one stored row deleted: the first row of `table`, or the first of
- * one reference form when `form` is given.
+ * A copy of a warm cache with one stored row deleted, and nothing left to say it is missing: the
+ * first row of `table`, or the first of one reference form when `form` is given.
  *
  * @param cacheDir - The warm cache
  * @param into - An empty directory for the copy
@@ -199,9 +199,17 @@ export function storedRowCount(database: DatabaseSync, table: keyof typeof PROJE
  */
 function damagedCopy(cacheDir: string, into: string, table: keyof typeof PROJECTION_TABLES, form: string | null): number {
   cpSync(cacheDir, into, { recursive: true });
-  const name = PROJECTION_TABLES[table].name;
-  const where = form === null ? '' : ' WHERE syntacticForm = ?';
+  const { name, scope } = PROJECTION_TABLES[table];
+  if (scope === 'extent' && form !== null) throw new Error(`"${name}" has no reference form`);
   return withStoreDatabase(into, (database) => {
+    if (scope === 'extent') {
+      const row = database.prepare(`SELECT "groupId", "groupOrdinal" FROM "${name}" ORDER BY "groupId", "groupOrdinal" LIMIT 1`).get() as { groupId: number; groupOrdinal: number } | undefined;
+      if (row === undefined) return 0;
+      // The recorded count goes with it: a group short of its count is a miss, whoever reads the row.
+      database.prepare('UPDATE "extent_groups" SET "rowCount" = "rowCount" - 1 WHERE "groupId" = ?').run(row.groupId);
+      return Number(database.prepare(`DELETE FROM "${name}" WHERE "groupId" = ? AND "groupOrdinal" = ?`).run(row.groupId, row.groupOrdinal).changes);
+    }
+    const where = form === null ? '' : ' WHERE syntacticForm = ?';
     const statement = database.prepare(`DELETE FROM "${name}" WHERE rowid = (SELECT MIN(rowid) FROM "${name}"${where})`);
     return Number((form === null ? statement.run() : statement.run(form)).changes);
   });

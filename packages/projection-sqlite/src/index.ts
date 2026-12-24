@@ -59,12 +59,8 @@ export {
   createBookkeepingTableSql,
   createTableSql,
   deleteBlobFactsSql,
-  deleteExtentContextSql,
-  deleteExtentSql,
-  deleteRowByKeySql,
   insertSql,
   selectBlobFactsSql,
-  selectExtentSql,
   storedColumns,
   storedPrimaryKey,
 } from './schema-sql.js';

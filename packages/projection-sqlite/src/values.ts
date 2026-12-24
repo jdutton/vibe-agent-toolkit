@@ -63,9 +63,13 @@ function isAbsent(value: unknown): value is null | undefined {
  *   and {@link encodeScalar})
  */
 export function encodeRow(columns: RowColumns, row: Readonly<Record<string, unknown>>): SqliteValue[] {
-  return columns.map(([column, type]) => (type.kind === 'scalar'
-    ? encodeScalar(column, row[column], row[type.companions.type], row[type.companions.lexeme])
-    : encodeValue(type.kind, row[column])));
+  return columns.map(([column, type]) => {
+    const value = type.kind === 'scalar'
+      ? encodeScalar(column, row[column], row[type.companions.type], row[type.companions.lexeme])
+      : encodeValue(type.kind, row[column]);
+    // As SQLite stores it, so a row compared or hashed before the insert is the row read back.
+    return typeof value === 'string' ? value.toWellFormed() : value;
+  });
 }
 
 /**

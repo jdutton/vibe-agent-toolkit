@@ -105,6 +105,30 @@ describe('the root tree', () => {
     expect(reordered).toBe(before);
   });
 
+  it('answers a link directory in another case under a folding rule, its `node_modules` spelled exactly', () => {
+    const { answers } = rootTreeOf(factsOf(true));
+    expect(answers.directoryExists('PACKAGES/a/node_modules/@S')).toBe(true);
+    expect(answers.directoryExists('packages/a/Node_Modules')).toBe(false);
+  });
+
+  it('reads the workspace links to build the tree, never to answer a question', () => {
+    let scans = 0;
+    const links = new Proxy(linksOf(false).links, {
+      ownKeys: (target) => {
+        scans += 1;
+        return Reflect.ownKeys(target);
+      },
+    });
+    const counted = rootTreeOf({ listing: LISTING, links: { ignoreCase: false, links }, foldsCase: false });
+    const built = scans;
+    expect(built).toBeGreaterThan(0);
+    for (const question of QUESTIONS) {
+      counted.answers.directoryExists(question);
+      counted.answers.entries(question);
+    }
+    expect(scans).toBe(built);
+  });
+
   it('answers the case rule it was built with', () => {
     expect(tree.answers.caseRule('')).toBe(false);
     expect(rootTreeOf(factsOf(true)).answers.caseRule('')).toBe(true);

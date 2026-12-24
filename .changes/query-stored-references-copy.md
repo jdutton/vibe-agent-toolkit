@@ -32,6 +32,6 @@
 
 ### Changed
 
-- **`vat resources query` and `vat resources check` decode fewer stored rows on a store hit**: the
+- **`vat resources query` and `vat resources check` decode fewer stored rows**, on a store hit and after an edit: the
   lexical references (`bare-token`, `at-prefixed`, `env-anchored`) reach the run database by a copy
   inside SQLite rather than being decoded and inserted. Answers are unchanged. No action needed.

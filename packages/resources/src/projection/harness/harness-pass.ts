@@ -40,7 +40,7 @@ import type { HarnessPair } from '../store.js';
 
 import { HarnessFactsAbsentError } from './facts-index.js';
 import type { HarnessContentFacts, HarnessId, HarnessProfile } from './profile.js';
-import { harnessFrontier, type HarnessFrontierEntry, type HarnessReachView } from './reach.js';
+import { harnessFrontier, harnessReach, type HarnessFrontierEntry, type HarnessReach, type HarnessReachView } from './reach.js';
 
 /** One stored `(blob, harness)` pair: its facts row and its import rows, in ordinal order. */
 interface StoredHarnessPair {
@@ -281,16 +281,31 @@ async function derivePair(
   countWork('harness.pairsDerived', 1);
 }
 
+/** A stored projection's harness rows, held to what the harnesses reach in it. */
+interface ReachedHarnessRows {
+  /** One content key per reached pair the view holds no facts for, profile by profile; none when it is settled. */
+  readonly unsettled: readonly ContentKey[];
+  /** The view's rows of the reached pairs, in the view's order. */
+  readonly rows: Pick<HarnessReachView, 'harnessBlobFacts' | 'harnessBlobImports'>;
+}
+
 /**
- * The reached `(blob, harness)` pairs a projection holds no harness facts for —
- * none, when it is settled.
+ * Hold a hydrated projection's harness rows to the pairs its harnesses reach.
  *
- * @param view - A populated or hydrated projection
- * @param profiles - The harnesses to check
- * @returns One content key per unsettled pair, profile by profile
+ * The rows are stored by content key, so the store also returns the pairs another tree derived
+ * for the same bytes; a derivation of this tree has none of those.
+ *
+ * @param view - A hydrated projection
+ * @param profiles - The harnesses a population derives for
+ * @returns The reached pairs with no facts, and the rows of the ones that have them
  */
-export function harnessUnsettledKeys(view: HarnessReachView, profiles: readonly HarnessProfile[]): ContentKey[] {
-  return profiles.flatMap((profile) => harnessFrontier(view, profile).map((entry) => entry.contentKey));
+export function reachedHarnessRows(view: HarnessReachView, profiles: readonly HarnessProfile[]): ReachedHarnessRows {
+  const reach = new Map<string, HarnessReach>(profiles.map((profile) => [profile.id, harnessReach(view, profile)]));
+  const reached = (row: { readonly blob: ContentKey; readonly harness: string }): boolean => reach.get(row.harness)?.settled.has(row.blob) === true;
+  return {
+    unsettled: [...reach.values()].flatMap(({ frontier }) => frontier.map((entry) => entry.contentKey)),
+    rows: { harnessBlobFacts: view.harnessBlobFacts.filter(reached), harnessBlobImports: view.harnessBlobImports.filter(reached) },
+  };
 }
 
 /**

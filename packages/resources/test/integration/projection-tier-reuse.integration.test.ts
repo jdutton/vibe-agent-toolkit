@@ -17,7 +17,7 @@
 
 import { writeFile } from 'node:fs/promises';
 
-import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { parseLookupsIn, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,7 +28,8 @@ import { serializeProjection } from '../../src/projection/export.js';
 import type { PopulationCache, PopulationOutcome } from '../../src/projection/merge.js';
 import { NO_POPULATION_CLAIMS, type PopulationMembers } from '../../src/projection/population-members.js';
 import type { Projection } from '../../src/projection/projection.js';
-import { buildResourcePopulation } from '../../src/projection/resource-population.js';
+import { QUERY_BLOB_REQUEST, type QueryPopulateResult } from '../../src/projection/query-projection.js';
+import { buildResourcePopulation, buildResourceProjection } from '../../src/projection/resource-population.js';
 import { IGNORE_HOME_SETTLEMENT, withRunPopulation } from '../../src/projection/run-population.js';
 import { keyedContentKeys, uncoveredContentKeys } from '../../src/projection/store-hydration.js';
 import {
@@ -116,7 +117,7 @@ async function dropTableRows(store: FakeFactStore, key: ContentKey, table: BlobS
   const held = (await store.readBlobFacts([key], ALL_BLOB_REQUEST)).rows;
   store.forgetBlobFacts(key);
   const rows = { ...held, [table]: [] } as BlobScopedRows;
-  await store.writeBlobFacts({ rows, coveredAtRead: [], settledAtRead: [] });
+  await store.writeBlobFacts({ rows, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
 }
 
 /** A store double that records every blob-facts write it is handed. */
@@ -409,5 +410,112 @@ describe('an extent miss reuses covered keys', () => {
     expect(miss.outcome).toEqual({ population: 'derived', stored: 'written' });
     expect(store.writes.at(-1)?.settledAtRead, 'the pair the miss served from the tier').toContainEqual(memory);
     expect(store.writes.at(-1)?.coveredAtRead).toContain(memory.contentKey);
+  });
+
+  it('answers a hit with the harness rows of the files the harness reaches, not of every stored key', async () => {
+    const memory = safePath.join(root, 'CLAUDE.md');
+    await writeFile(memory, '# Memory\n\n@docs/one.md\n');
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const importing = await populateThrough({ store, treeHash: PRIMED, treeUnchanged: true });
+    await writeFile(memory, '# Memory\n\nImports nothing.\n');
+    const derived = await populateThrough({ store, treeHash: EDITED_TREE, treeUnchanged: true });
+
+    const hit = await populateThrough({ store, treeHash: EDITED_TREE, treeUnchanged: true });
+
+    expect(hit.outcome).toEqual({ population: 'store', stored: 'hit' });
+    // The premise: the import is reached in the first tree, so the store holds its pair, and not in the second.
+    const imported = keyOf(derived.projection, 'docs/one.md');
+    expect(importing.projection.harnessBlobFacts.map(({ blob }) => blob)).toContain(imported);
+    expect(derived.projection.harnessBlobFacts.map(({ blob }) => blob)).not.toContain(imported);
+    const harnessRowsOf = ({ projection }: typeof hit): string[] => [...projection.harnessBlobFacts, ...projection.harnessBlobImports].map((row) => JSON.stringify(row)).sort(compareCodeUnits);
+    expect(harnessRowsOf(hit)).toEqual(harnessRowsOf(derived));
+  });
+});
+
+/** A document with a reference of an AST form and one of a lexical form, the form the query lane never decodes. */
+const LEXICAL = '# Three\n\nSee [one](./one.md) and @one.md.\n';
+const LEXICAL_PATH = 'docs/three.md';
+
+/** One query-lane population of {@link root} through `store` under `treeHash`. */
+function queryThrough(store: FakeFactStore, treeHash: string): Promise<QueryPopulateResult> {
+  return inOwnRun((options: Parameters<typeof buildResourceProjection>[0]) => buildResourceProjection(options, 'copy'), {
+    root,
+    gitTracker: new GitTracker(root),
+    cache: { store, treeHash, treeUnchanged: () => true },
+  });
+}
+
+/** The references a query population handed over, read whole from the store it names, in one order. */
+async function referencesOf(result: QueryPopulateResult): Promise<readonly string[]> {
+  const source = result.blobReferences;
+  if (!('stored' in source) || source.stored.tier !== 'blob') throw new Error('the query population handed rows, not a store to copy from');
+  const { store, contentKeys } = source.stored;
+  const { rows, present } = await store.readBlobFacts(contentKeys, ALL_BLOB_REQUEST);
+  expect(present.size, 'every key a copy is asked for is in the store').toBe(contentKeys.length);
+  return rows.blobReferences.map((row) => JSON.stringify(row)).sort(compareCodeUnits);
+}
+
+/** Every reference of {@link root}, as a store-off run derives them, in the same order. */
+async function storeOffReferences(): Promise<readonly string[]> {
+  const { blobReferences } = await inOwnRun((options: Parameters<typeof buildResourceProjection>[0]) => buildResourceProjection(options, 'copy'), { root, gitTracker: new GitTracker(root) });
+  if (!('rows' in blobReferences)) throw new Error('a store-off run hands its own rows');
+  return blobReferences.rows.map((row) => JSON.stringify(row)).sort(compareCodeUnits);
+}
+
+/** A store that evicts one key as the next blob write begins, so between that run's read and its write, and records what each read asked. */
+class EvictingStore extends FakeFactStore {
+  evictBeforeWrite: ContentKey | undefined;
+  readonly formsAsked = new Set<string>();
+
+  override readBlobFacts<Table extends BlobScopedTableName>(contentKeys: readonly ContentKey[], request: BlobRequest<Table>): Promise<BlobFactsRead<Table>> {
+    if ((request.tables as readonly string[]).includes('blobReferences')) this.formsAsked.add(request.referenceForms === 'all' ? 'all' : [...request.referenceForms].join(','));
+    return super.readBlobFacts(contentKeys, request);
+  }
+
+  override writeBlobFacts(write: BlobFactsWrite): Promise<void> {
+    if (this.evictBeforeWrite !== undefined) this.forgetBlobFacts(this.evictBeforeWrite);
+    this.evictBeforeWrite = undefined;
+    return super.writeBlobFacts(write);
+  }
+}
+
+/** A store primed with the tree, {@link LEXICAL} in it, then the edit; and the lexical document's key. */
+async function primedThenEdited(): Promise<{ readonly store: EvictingStore; readonly lexical: ContentKey }> {
+  await writeFile(safePath.join(root, LEXICAL_PATH), LEXICAL);
+  const store = new EvictingStore(WIDE_STORE_BUDGETS);
+  const primed = await queryThrough(store, PRIMED);
+  await writeFile(safePath.join(root, EDITED), '# Two\n\nEdited, and on to @three.md.\n');
+  store.formsAsked.clear();
+  const row = primed.projection.resourceRealizations.find((candidate) => candidate.path === LEXICAL_PATH);
+  if (row?.contentKey === undefined || row.contentKey === null) throw new Error(`${LEXICAL_PATH} is not keyed`);
+  return { store, lexical: row.contentKey };
+}
+
+describe('the query lane after an edit', () => {
+  it('decodes no lexical reference of a stored file, and hands every reference store-off derives', async () => {
+    const { store } = await primedThenEdited();
+
+    const rebuilt = await queryThrough(store, EDITED_TREE);
+
+    expect(rebuilt.outcome).toEqual({ population: 'derived', stored: 'written' });
+    if (QUERY_BLOB_REQUEST.referenceForms === 'all') throw new Error('the premise: the query lane asks for some forms');
+    expect([...store.formsAsked], 'the one request the store was asked').toEqual([[...QUERY_BLOB_REQUEST.referenceForms].join(',')]);
+    const references = await referencesOf(rebuilt);
+    expect(references).toEqual(await storeOffReferences());
+    expect(references.filter((row) => row.includes('"at-prefixed"')), 'the premise: a stored lexical reference and a new one').toHaveLength(2);
+  });
+
+  it('never files a stored file short when it is evicted between the read and the write: a later query has every reference', async () => {
+    const { store, lexical } = await primedThenEdited();
+    store.evictBeforeWrite = lexical;
+
+    const rebuilt = await queryThrough(store, EDITED_TREE);
+    expect(rebuilt.outcome).toEqual({ population: 'derived', stored: 'written' });
+    expect((await store.readBlobFacts([lexical], ALL_BLOB_REQUEST)).present.size, 'the evicted key is not filed from a narrow read').toBe(0);
+
+    const next = await queryThrough(store, EDITED_TREE);
+    expect(next.outcome.population, 'the next run misses on it and derives it').toBe('derived');
+    expect(await referencesOf(next)).toEqual(await storeOffReferences());
+    expect((await queryThrough(store, EDITED_TREE)).outcome.population, 'and the run after that is a hit').toBe('store');
   });
 });

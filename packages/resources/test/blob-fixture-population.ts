@@ -30,6 +30,7 @@ import { type BlobStage, populate } from '../src/projection/merge.js';
 import { ProjectionBuilder, type Projection } from '../src/projection/projection.js';
 import { runContentSource } from '../src/projection/run-population.js';
 import { EMPTY_STORED_TIER } from '../src/projection/store-hydration.js';
+import { ALL_BLOB_REQUEST } from '../src/projection/store.js';
 import { storedTierReads } from '../src/projection/stored-reads.js';
 import type { ResourceRealizationRow } from '../src/schemas/projection-resources.js';
 
@@ -153,5 +154,5 @@ export function populateBlobsOnOwnDispatcher(
  * @returns The stage
  */
 export function storeOffBlobStage(builder: ProjectionBuilder, dispatcher: ParseDispatcher): BlobStage {
-  return { dispatcher, content: runContentSource(builder.base().contentCache), tier: storedTierReads(undefined) };
+  return { dispatcher, content: runContentSource(builder.base().contentCache), tier: storedTierReads(undefined), request: ALL_BLOB_REQUEST };
 }

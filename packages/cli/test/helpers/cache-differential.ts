@@ -2126,7 +2126,8 @@ export function expectEditOracle(run: RunRecord): void {
   const tree = runSnapshotHash(run);
   const realizations = quoteIdentifier(PROJECTION_TABLES.resourceRealizations.name);
   const members = withStore(run.cell.dirs, (database) => database
-    .prepare(`SELECT DISTINCT "storeTreeHash" AS tree, "path", "contentKey" FROM ${realizations} WHERE "contentState" = 'keyed' AND "contentKey" IS NOT NULL`)
+    // A tree's rows are the rows of the groups it lists.
+    .prepare(`SELECT DISTINCT "storeTreeHash" AS tree, "path", "contentKey" FROM "extent_tree_groups" JOIN ${realizations} USING ("groupId") WHERE "contentState" = 'keyed' AND "contentKey" IS NOT NULL`)
     .all() as unknown as Array<{ tree: string; path: string; contentKey: string }>)
     .filter((row) => snapshotHashOf(row.tree) === tree);
   expect(members.length, `${label}: the run's extent (${tree}) holds no keyed member to check`).toBeGreaterThan(0);

@@ -41,9 +41,9 @@ import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-ag
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
-import { storedRowSetText } from '../fixtures.js';
+import { sampleExtentRows, storedRowSetText } from '../fixtures.js';
 
-import { runWriterChild } from './run-writer-child.js';
+import { expectKilled, runWriterChild } from './run-writer-child.js';
 
 /** The writer script, beside this file. */
 const WRITER = resolveFromImportMeta(import.meta.url, 'store-writer-child.mjs');
@@ -491,16 +491,17 @@ const KILL_ARM_NODES = 2_000;
 const KILL_AFTER_ROW_SETS = 8;
 
 /**
- * How many row sets the ledger holds, read beside the writer.
+ * How many rows one table of the store file holds, read beside the writer.
  *
- * @returns The count; 0 while the writer has not yet created the file or its ledger
+ * @param table - The table
+ * @returns The count; 0 while the writer has not yet created the file or the table
  */
-function committedRowSets(): number {
+function committedRows(table: string): number {
   if (!existsSync(safePath.join(directory, 'projection.db'))) return 0;
   const database = storeFile(true);
   try {
-    if (database.prepare('SELECT 1 FROM "sqlite_master" WHERE "name" = \'row_set_keys\'').get() === undefined) return 0;
-    return Number((database.prepare('SELECT COUNT(*) AS n FROM "row_set_keys"').get() as { n: number }).n);
+    if (database.prepare('SELECT 1 FROM "sqlite_master" WHERE "name" = ?').get(table) === undefined) return 0;
+    return Number((database.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get() as { n: number }).n);
   } finally {
     database.close();
   }
@@ -510,15 +511,14 @@ function committedRowSets(): number {
 const KILL_ROUNDS = 3;
 
 /**
- * Start a `rowsets-until-killed` writer, wait until the ledger holds `committed` row sets, and
- * kill it.
+ * Start a writer that writes until it is killed, and kill it once `ready` says so.
  *
- * @param writerId - The writer's id, distinct per round so its row sets are new
- * @param committed - The ledger size to wait for
+ * @param args - The writer's script arguments after `<directory>`
+ * @param ready - Whether enough has been committed
  * @returns Once the killed process has exited
  */
-async function killWriterAfter(writerId: string, committed: number): Promise<void> {
-  const child = spawn(process.execPath, [WRITER, directory, writerId, 'rowsets-until-killed', String(KILL_ARM_NODES)], { stdio: ['ignore', 'ignore', 'pipe'] });
+async function killWriterWhen(args: readonly string[], ready: () => boolean): Promise<void> {
+  const child = spawn(process.execPath, [WRITER, directory, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
   running.add(child);
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
@@ -529,8 +529,8 @@ async function killWriterAfter(writerId: string, committed: number): Promise<voi
     });
   });
   const deadline = Date.now() + READ_DEADLINE_MS;
-  while (committedRowSets() < committed && child.exitCode === null && Date.now() < deadline) await sleep(5);
-  expect(child.exitCode, `writer ${writerId} exited before it was killed: ${stderr}`).toBeNull();
+  while (!ready() && child.exitCode === null && Date.now() < deadline) await sleep(5);
+  expect(child.exitCode, `writer ${args.join(' ')} exited before it was killed: ${stderr}`).toBeNull();
   child.kill('SIGKILL');
   await exited;
 }
@@ -539,7 +539,7 @@ describe('a row-set writer killed mid-write', () => {
   it('leaves no partial row set: each one stored is whole and in the ledger', async () => {
     const expected: Readonly<Record<string, number>> = { data__files: 1, data__documents: 1, data__nodes: KILL_ARM_NODES };
     for (let round = 1; round <= KILL_ROUNDS; round += 1) {
-      await killWriterAfter(`K${String(round)}`, round * KILL_AFTER_ROW_SETS);
+      await killWriterWhen([`K${String(round)}`, 'rowsets-until-killed', String(KILL_ARM_NODES)], () => committedRows('row_set_keys') >= round * KILL_AFTER_ROW_SETS);
       // Writable first, so the killed writer's WAL is recovered before anything is counted.
       storeFile(false).close();
       const { ledger, rows } = rowSetLedgerAndRows();
@@ -552,3 +552,59 @@ describe('a row-set writer killed mid-write', () => {
     }
   });
 });
+
+describe('an extent writer killed mid-write', () => {
+  it('leaves every tree it filed whole, no row no tree lists, and a store that still files and serves', async () => {
+    const rowsOfTree = KILL_ARM_NODES;
+    // Halfway through the rows, halfway through the links, and once the oldest tree is forgotten.
+    for (const [index, statement] of ['INSERT INTO "zone_provenance"', 'INSERT INTO "extent_tree_groups"', 'DELETE FROM "extents"'].entries()) {
+      const round = index + 1;
+      const own = `E${String(round)}`;
+      expectKilled(await runWriterChild(WRITER, directory, [own, 'extents-killed', String(rowsOfTree), statement], running));
+      expect(treesFiled(), `round ${String(round)}: the writes before the killed one`).toContain(`tree-${own}-2`);
+      expect(treesFiled(), `round ${String(round)}: the killed one`).not.toContain(`tree-${own}-3`);
+
+      const store = open();
+      try {
+        // Every tree the manifest names is a hit, and holds all its rows.
+        for (const treeHash of treesFiled().filter((tree) => !tree.startsWith('tree-after-'))) {
+          const extent = await store.readExtent({ rootId: 'root-shared', treeHash }, ALL_EXTENT_REQUEST);
+          expect(extent?.roots, `round ${String(round)}: ${treeHash}`).toHaveLength(rowsOfTree);
+          expect(extent?.zoneProvenance, `round ${String(round)}: ${treeHash}`).toHaveLength(rowsOfTree);
+        }
+      } finally {
+        await store.close();
+      }
+      const database = storeFile(true);
+      try {
+        for (const table of ['roots', 'zone_provenance', 'extent_groups']) {
+          const { n } = database.prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE "groupId" NOT IN (SELECT "groupId" FROM "extent_tree_groups")`).get() as { n: number };
+          expect(n, `round ${String(round)}: ${table} rows no tree lists`).toBe(0);
+        }
+      } finally {
+        database.close();
+      }
+      // The next run's write lands on what the kill left, and the run after it is served.
+      const next = open();
+      try {
+        const key = { rootId: 'root-shared', treeHash: `tree-after-${own}` };
+        const rows = sampleExtentRows('root-shared');
+        await next.writeExtent(key, rows);
+        expect((await next.readExtent(key, ALL_EXTENT_REQUEST))?.resources, `round ${String(round)}: the next run`).toEqual(rows.resources);
+      } finally {
+        await next.close();
+      }
+    }
+  });
+});
+
+/** The trees the manifest names, read beside the writer. */
+function treesFiled(): string[] {
+  if (committedRows('extents') === 0) return [];
+  const database = storeFile(true);
+  try {
+    return (database.prepare('SELECT "storeTreeHash" AS tree FROM "extents"').all() as { tree: string }[]).map(({ tree }) => tree);
+  } finally {
+    database.close();
+  }
+}

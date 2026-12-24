@@ -43,7 +43,7 @@
   - `openGitObjectReaders()` and `GitObjectReaders` (with `GitObjectReadersOptions`, `GitVersion`):
     one long-lived `git cat-file --batch` per repository, at most four live, lazy fetch refused.
   - `gitMembersOf()` and `GitMembers` (with `GitMember`, `GitMemberKeyKind`): a tree key's members,
-    each with its object id and key kind.
+    each with its object id and key kind, and their paths (`paths()`).
   - `GitObjectMissingError` (code `GIT_OBJECT_MISSING`) and `GitObjectReadError` (code
     `GIT_OBJECT_READ_FAILED`).
   - `parseBatchHeader()`, `frameBatchRecord()` and `batchCheckOf()` (with `BatchHeader`,

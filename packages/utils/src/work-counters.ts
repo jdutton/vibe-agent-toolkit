@@ -164,7 +164,7 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * that asked for at least one key, `store.reads.useStampLost` one per served extent
  * read whose recency stamp SQLite refused (the read still served; the tree keeps its
  * previous use), and `store.rows.decoded.persistent` the rows
- * either decoded, `store.rows.decoded.repeated` those this process decoded before;
+ * either decoded or an extent write read back, `store.rows.decoded.repeated` those this process decoded before;
  * `hydration.*` counts loading the per-run run database a query's SQL runs on,
  * which I10 does not bound: one write per hydration that filled a relation, and
  * the rows of the relations the run's statements name, inserted (`hydration.rows.written`)
