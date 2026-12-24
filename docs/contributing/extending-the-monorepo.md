@@ -1,7 +1,7 @@
 # Extending the monorepo: packages, utilities, schemas, CLI commands
 
 The creation checklists that used to sit in the root `CLAUDE.md`. The root keeps the one guard that
-must fire at creation time (the package-list registration); everything else is here.
+must fire at creation time (the import-direction entry); everything else is here.
 
 ## Adding a package
 
@@ -10,7 +10,9 @@ must fire at creation time (the package-list registration); everything else is h
    extending `../../tsconfig.base.json` with `"composite": true`, `src/`, `test/`, and a `README.md`
    with usage examples.
 2. Use `workspace:*` for every internal dependency.
-3. Nothing to register by hand: `private` in `package.json` decides whether it publishes, and the
+3. Say what it may import: add its entry to the `allowed` list of the `package-import-direction` check in
+   `vibe-agent-toolkit.config.yaml`. `vat resources check` fails on a package with no entry, and on an
+   entry no shipping import uses. Nothing else is registered by hand: `private` in `package.json` decides whether it publishes, and the
    publish order is derived from workspace dependencies (`publishedPackagesInDependencyOrder()` in
    `packages/dev-tools/src/workspace-graph.ts`). Generated files: tsconfig references
    (`bun run --cwd packages/dev-tools generate:tsconfig-refs`, see the next step) and the lint wiring
@@ -26,7 +28,7 @@ must fire at creation time (the package-list registration); everything else is h
 6. Pick the license field per the table in [`publishing.md`](../publishing.md#licensing-conventions).
 
 Package-boundary rules: `utils` depends on no internal package and may carry external npm
-dependencies (Zod, etc.); `resources`, `rag`, `agent-skills` depend on `utils`; `cli` orchestrates
+dependencies (Zod, etc.); which package may import which is that `allowed` list; `cli` orchestrates
 the rest and owns no domain logic ([`packages/cli/CLAUDE.md`](../../packages/cli/CLAUDE.md)).
 See [`architecture/README.md`](../architecture/README.md) for the full dependency shape.
 
