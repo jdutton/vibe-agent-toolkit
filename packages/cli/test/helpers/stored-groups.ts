@@ -7,6 +7,10 @@
  * absolute path, so under a random temp directory a changed row now and then shares its group with
  * rows that did not change, and the write rightly inserts those too. How many is a fact of this run's
  * path, so it is read from the groups, by content, never from what the store says it wrote.
+ *
+ * So a seed that uses this does not hold how finely rows are grouped: a store that dealt a table into
+ * fewer groups would pass. `packages/projection-sqlite/test/integration/extent-groups.integration.test.ts`
+ * holds that.
  */
 
 import { existsSync, readdirSync } from 'node:fs';

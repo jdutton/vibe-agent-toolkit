@@ -103,7 +103,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 - **Severity:** Minor · **Effort:** L (contract decision) · **User-visible:** yes
 - **Mechanism:** every node gets `exitOverride()` and `allowExcessArguments(false)`, so an unknown
-  option, a bad `.choices()` value and an operand a verb never declared all end as a
+  option, a bad `.choices()` value, a single-value option given twice and an operand a verb never
+  declared all end as a
   `CommanderError`. `bin.ts` maps that to exit 2 and exits with nothing on stdout, for every verb.
   This is deliberate. Even so, "every document verb publishes its document on failure too" holds
   only for refusals raised inside a verb. `validate`, `build` and `verify` refuse excess operands

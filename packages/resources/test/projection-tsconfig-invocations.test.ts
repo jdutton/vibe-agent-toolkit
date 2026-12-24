@@ -120,6 +120,59 @@ describe('invocationsOf', () => {
     expect(conditions[0]?.message).toContain('script "x"');
   });
 
+  /** Real script shapes, `T` standing for a compile: each names a compiler that does compile a project. */
+  const SHAPES = [
+    'T', '(T)', 'npx T', 'npx --no-install T', 'pnpm exec T', 'npm exec -- T', 'yarn T', 'bunx T', 'cross-env CI=1 T', 'CI=1 T', 'time T',
+    'T && node server.js', 'node server.js; T', 'T&eslint .', 'T|tee log', 'T\nnode server.js', 'if true; then T; fi',
+    'concurrently "T" "node dist/server.js"', 'concurrently "T" "nodemon dist/index.js"', 'concurrently "T" "eslint src --ext .ts"',
+    'concurrently "T" "vitest run --config vitest.config.ts"', "concurrently 'T' 'node a.js'", 'concurrently T "node a.js"', 'concurrently T server.js',
+    'concurrently "node a.js" "T"', 'concurrently "node a.js" T', 'concurrently "vite" "T" --names=a,b', 'concurrently T vite --names=a,b', 'concurrently T "x" --help',
+    String.raw`concurrently \"T\" \"node a.js\"`, 'concurrently "\'T\'" "node a.js"',
+    'npx concurrently "T" "node a.js"', 'pnpm exec concurrently T "node a.js"', 'cross-env CI=1 concurrently "T" "node a.js"',
+    'npm-run-all -p "T" "node a.js"', 'run-p T "eslint . --init"', 'run-s "T" vite --version',
+    'sh -c "T"', "sh -c 'T'", 'sh -c "T&&eslint"', 'sh -c "T;eslint"', 'sh -c "eslint .|T"', 'cross-env CI=1 sh -c "cd x && T"', 'sh <<< "T"', 'eval "T"',
+    'tsc-native T', 'nodemon --exec "T"', 'nodemon --exec=T', 'nodemon -x T --ext=ts', 'echo $(T)', String.raw`node_modules\.bin\T`,
+  ];
+
+  it.each(SHAPES.flatMap((shape) => ['tsc', 'tsc -p a.json', 'tsc -b'].map((compile) => shape.replace('T', compile))))(
+    'gives a row or a condition for %j', (script) => {
+      const { invocations, conditions } = run([['x', script]]);
+      expect(invocations.length + conditions.length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
+    'npx tsc --version', 'npx -p typescript@5 tsc --version', 'pnpm exec tsc src/a.ts', 'cross-env CI=1 tsc --init', 'TMPDIR=/tmp/x tsc --version', 'node node_modules/typescript/bin/tsc -v',
+  ])('says nothing of %j: the arguments are the compiler\'s own and compile no project', (script) => {
+    const { invocations, conditions } = run([['x', script]]);
+    expect([...invocations, ...conditions]).toEqual([]);
+  });
+
+  it('reads an argument with a blank beside a file name as a command it does not know, whatever the compiler', () => {
+    const { invocations, conditions } = run([['x', 'tsc-watch --onSuccess "node dist/a.js"']], { compilers: ['tsc-watch'] });
+    expect(invocations).toEqual([]);
+    expect(conditions.map((row) => row.kind)).toEqual(['unsettled-project']);
+  });
+
+  it.each([
+    ['cd x && tsc', 'unsettled-project'], ['concurrently "tsc" "node a.js"', 'unsettled-project'],
+    ['concurrently "tsc -p a"', 'unread-command'], ['echo "$(tsc -p a)"', 'unread-command'], ['echo "tsc', 'unread-command'],
+    ['echo "run tsc"', 'printed-text'], ["printf 'tsc;'", 'printed-text'],
+  ])('the condition of %j has kind %s', (script, kind) => {
+    expect(run([['x', script]]).conditions.map((row) => row.kind)).toEqual([kind]);
+  });
+
+  it('does not take a shift inside an arithmetic expansion for a here-document', () => {
+    const { invocations, conditions } = run([['x', 'echo $((1<<2)) && tsc -p a.json']]);
+    expect(conditions).toEqual([]);
+    expect(invocations.map((row) => row.project)).toEqual(['packages/a/a.json']);
+  });
+
+  it('numbers many conditions in order', () => {
+    const { conditions } = run([['x', 'concurrently ' + '"a tsc" '.repeat(50)]]);
+    expect(conditions.map((row) => row.seq)).toEqual(Array.from({ length: 50 }, (_, index) => index));
+  });
+
   it('still reads the segments before the point it cannot read past', () => {
     const { invocations, conditions } = run([['x', 'tsc -p a.json && echo "tsc -p b.json']]);
     expect(invocations.map((row) => row.project)).toEqual(['packages/a/a.json']);

@@ -34,10 +34,15 @@
  * that changes the working directory (`-C`, `--dir`, `--cwd`, `--prefix`, `-w`, `--workspace`,
  * `--filter`, `-F`); an argument the shell expands (`*`, `?`, `[`, `{`, `$`, a backtick) or a
  * response file (`@args`); a bare `tsc` whose walk finds no `tsconfig.json` inside the root. So is a
- * compiler named where commands are not read: inside a quoted argument that holds a blank
- * (`concurrently "tsc -p a"`, `sh -c '...'`), a command substitution, or the text from a here-document,
- * a process substitution or a quote that never closes. Text that only mentions one (`echo "run tsc"`)
- * is reported alike: the reader does not know which programs run their arguments.
+ * compiler named where commands are not read: inside a word that holds more than a name
+ * (`concurrently "tsc -p a"`, `sh -c 'tsc;eslint'`, `--exec=tsc`, a command substitution), or the text
+ * from a here-document, a here-string, a process substitution or a quote that never closes. So a script
+ * naming a compiler gives a row or a condition, unless the arguments show that tsc compiles no project;
+ * they show it only when they are tsc's own: after a launcher the reader does not know to pass them on
+ * (`concurrently "tsc" "node a.js"`), or beside an argument with a blank in it, they do not.
+ * The condition's `kind` tells the cases apart: `unsettled-project` for a segment that runs a compiler,
+ * `unread-command` for one named in text, `printed-text` when that text is an argument of `echo` or
+ * `printf`. A name that is part of a longer one (`npm run build:tsc`) names no compiler.
  * Known limits: whether a bare positional is a source file is read from its extension
  * (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.json`), after skipping the value
  * of the common value-taking options; an uncommon option's value that has such an extension is read
@@ -81,10 +86,15 @@ import { segmentsOf, type ScriptSegment } from './script-segments.js';
 import { leavesRootWithoutTypeScript, normalizedKeepingClimbs } from './synthetic-root.js';
 
 const TSCONFIG = 'tsconfig.json';
-/** What makes a word more than one: a blank its quotes kept, or a command substitution. */
-const HOLDS_COMMANDS = /\s|\$\(|`/u;
-/** What a command name ends at inside text that is not read as commands. */
+/** What a command name ends at inside text that is not read as commands; a word holding one is such text. */
 const NAME_BREAK = /[\s;&|()<>'"`=\\]+/u;
+/**
+ * The words before a compiler that, with options and assignments, leave the arguments after it the compiler's own. After any other
+ * (`concurrently tsc "node a.js"`) they may be another command's, so they never show that nothing compiles.
+ */
+const PASSES_ARGUMENTS = new Set(['npx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun', 'node', 'exec', 'dlx', 'run', 'x', 'env', 'cross-env', 'time', 'typescript']);
+/** The commands that only print their arguments. */
+const PRINTS = new Set(['echo', 'printf']);
 
 /** What the invocation tokeniser reads for one `package.json`. */
 export interface InvocationInput {
@@ -192,7 +202,9 @@ function readArguments(args: readonly string[]): Reading {
   if (scanned === undefined) return NONE;
   const { project, positionals } = scanned;
   if (build) return { kind: 'build', projects: positionals.length > 0 ? positionals : [''] };
-  if (positionals.some((token) => SOURCE_FILE.test(token))) return NONE;
+  if (positionals.some((token) => SOURCE_FILE.test(token))) {
+    return positionals.some((token) => /\s/u.test(token)) ? { kind: 'unknown', why: 'an argument with a blank in it may be another command' } : NONE;
+  }
   return project === undefined ? { kind: 'walk' } : { kind: 'project', written: project };
 }
 
@@ -275,7 +287,7 @@ function nearestConfig(packageDir: string, isGitContent: (path: string) => boole
 
 /** @returns The compiler token of a segment's tokens, the tokens before it (its launcher) and after it, or undefined when it runs none */
 function compilerIn(tokens: readonly string[], compilers: readonly string[]): { readonly compiler: string; readonly launcher: readonly string[]; readonly args: readonly string[] } | undefined {
-  const at = tokens.findIndex((token) => !HOLDS_COMMANDS.test(token) && compilers.includes(basenameOf(token)));
+  const at = tokens.findIndex((token) => !NAME_BREAK.test(token) && compilers.includes(basenameOf(token)));
   return at < 0 ? undefined : { compiler: basenameOf(tokens[at] ?? ''), launcher: tokens.slice(0, at), args: tokens.slice(at + 1) };
 }
 
@@ -289,6 +301,8 @@ interface Sink {
   readonly invocations: TsconfigInvocationRow[];
   readonly conditions: TsconfigConditionRow[];
   readonly outsideRoot: TsconfigInvocationRow[];
+  /** How many conditions of each code there are */
+  readonly counts: Map<TsconfigConditionRow['code'], number>;
 }
 
 /** One package.json's fixed context while its scripts are read. */
@@ -312,16 +326,17 @@ function tokensOf(segment: ScriptSegment): string[] {
 }
 
 /** Report the compiler a text names when the text is not read as commands: at most one condition a text. */
-function reportUnread(context: Context, script: Script, text: string, where: string, sink: Sink): void {
+function reportUnread(context: Context, script: Script, text: string, where: string, kind: TsconfigConditionRow['kind'], sink: Sink): void {
   const compiler = text.split(NAME_BREAK).map((name) => basenameOf(name)).find((name) => context.compilers.includes(name));
   if (compiler === undefined) return;
-  addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" names ${compiler} in ${where}, which is not read as commands, so whether it compiles a project is not known`);
+  addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" names ${compiler} in ${where}, which is not read as commands, so whether it compiles a project is not known`, kind);
 }
 
 /** Add a condition, its `seq` the position among this package.json's conditions of its code. */
-function addCondition(context: Context, sink: Sink, code: TsconfigConditionRow['code'], message: string): void {
-  const seq = sink.conditions.filter((condition) => condition.code === code).length;
-  sink.conditions.push({ root: context.root, path: context.path, code, seq, message, kind: null, reached: null });
+function addCondition(context: Context, sink: Sink, code: TsconfigConditionRow['code'], message: string, kind: TsconfigConditionRow['kind'] = null): void {
+  const seq = sink.counts.get(code) ?? 0;
+  sink.counts.set(code, seq + 1);
+  sink.conditions.push({ root: context.root, path: context.path, code, seq, message, kind, reached: null });
 }
 
 /** The projects a reading names, as `[written, how to tell a file from a directory]`; undefined when it names none. */
@@ -342,17 +357,34 @@ function directoryChanged(launcher: readonly string[], directoryKnown: boolean):
   return 'the working directory it runs in is changed by the script (`cd`) or its launcher, so a relative project cannot be resolved';
 }
 
+/** @returns Whether a word before a compiler (`npx`, `-y`, `CI=1`, `typescript@5`) leaves the arguments after it the compiler's own */
+function passesArguments(token: string): boolean {
+  return token.startsWith('-') || token.includes('=') || PASSES_ARGUMENTS.has(basenameOf(token).split('@')[0] ?? '');
+}
+
+/** @returns The word that says a compiler's arguments may not be its own: a launcher not known to pass them on, or a compiler among them */
+function otherCommand(found: { readonly launcher: readonly string[]; readonly args: readonly string[] }, compilers: readonly string[]): string | undefined {
+  return found.launcher.find((token) => !passesArguments(token)) ?? found.args.find((token) => compilers.includes(basenameOf(token)));
+}
+
+/** @returns Why the arguments do not settle the project, or undefined when they do; `other` is a word they may belong to */
+function whyUnknown(reading: Reading, other: string | undefined): string | undefined {
+  if (reading.kind === 'unknown') return reading.why;
+  return other === undefined ? undefined : `the arguments after it may belong to '${other}' or to another command it runs`;
+}
+
 /** Read one compiling segment's projects into the sink; `directoryKnown` is false after a `cd`. */
 function readSegment(context: Context, script: Script, segment: number, tokens: readonly string[], directoryKnown: boolean, sink: Sink): void {
   const found = compilerIn(tokens, context.compilers);
   if (found === undefined) return;
   const reading = readArguments(found.args);
-  if (reading.kind === 'none') return;
-  const unknown = reading.kind === 'unknown' ? reading.why : directoryChanged(found.launcher, directoryKnown);
+  const other = reading.kind === 'none' ? otherCommand(found, context.compilers) : undefined;
+  if (reading.kind === 'none' && other === undefined) return;
+  const unknown = whyUnknown(reading, other) ?? directoryChanged(found.launcher, directoryKnown);
   const resolved = unknown === undefined ? projectsOfReading(reading, context) : undefined;
   if (unknown !== undefined || resolved === undefined) {
     const why = unknown ?? `no tsconfig.json exists at or above '${context.packageDir}' inside the analysis root, where its walk upward may continue`;
-    addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" runs ${found.compiler} in segment ${String(segment)}, and ${why}`);
+    addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" runs ${found.compiler} in segment ${String(segment)}, and ${why}`, 'unsettled-project');
     return;
   }
   for (const [ordinal, { project, named, leaves }] of resolved.entries()) {
@@ -376,19 +408,20 @@ export function invocationsOf(input: InvocationInput): InvocationResult {
   const slash = input.path.lastIndexOf('/');
   const { name, scripts } = readPackage(input.nodes);
   const context: Context = { ...input, packageDir: slash < 0 ? '.' : input.path.slice(0, slash), name };
-  const sink: Sink = { invocations: [], conditions: [], outsideRoot: [] };
+  const sink: Sink = { invocations: [], conditions: [], outsideRoot: [], counts: new Map() };
   for (const script of scripts) {
     let directoryKnown = true;
     const { segments, unread } = segmentsOf(script.command);
     for (const [segment, words] of segments.entries()) {
       const tokens = tokensOf(words);
       readSegment(context, script, segment, tokens, directoryKnown, sink);
-      for (const token of tokens.filter((word) => HOLDS_COMMANDS.test(word))) {
-        reportUnread(context, script, token, `a quoted argument or a command substitution of segment ${String(segment)}`, sink);
+      for (const token of tokens.filter((word) => NAME_BREAK.test(word))) {
+        const kind = PRINTS.has(tokens[0] ?? '') && !/\$\(|`/u.test(token) ? 'printed-text' : 'unread-command';
+        reportUnread(context, script, token, `an argument of segment ${String(segment)}`, kind, sink);
       }
       if (DIRECTORY_COMMANDS.has(tokens[0] ?? '')) directoryKnown = false;
     }
-    reportUnread(context, script, unread, 'or after a here-document, a process substitution or a quote that never closes', sink);
+    reportUnread(context, script, unread, 'or after a here-document, a process substitution or a quote that never closes', 'unread-command', sink);
   }
   return sink;
 }

@@ -20,7 +20,8 @@
 - **`resources.typescript.compilers`** in `vibe-agent-toolkit.config.yaml`: the commands a script
   segment is read as compiling with. A script is split on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline
   outside quotes, and a compiler named where VAT does not read commands (`concurrently "tsc -p a"`, a
-  command substitution) is a `TSCONFIG_INVOKED_UNKNOWN` condition. Default `tsc`, `tsc-native`, `ngc`; a list replaces it.
+  command substitution) is a `TSCONFIG_INVOKED_UNKNOWN` condition, its `kind` telling a compile that
+  could not be read from a mention in an `echo`. Default `tsc`, `tsc-native`, `ngc`; a list replaces it.
 - **Library (`@vibe-agent-toolkit/resources`):** `gitContentListing`, `gitContentDemanded`,
   `compilersFromConfig`, and the type `TsconfigAnswer`
   (`DataStageResult.tsconfig`).

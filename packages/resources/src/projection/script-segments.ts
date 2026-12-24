@@ -4,11 +4,11 @@
  *
  * Read: the separators `&&`, `||`, `;`, `&`, `|`, `|&` and a newline; single and double quotes, and a
  * backslash before a quote, a blank or an operator, none of which splits; a comment; a redirection
- * (`2>&1`, `>&2`, `&>`, `<`, `>>` ...), dropped with its target. A backslash before anything else is
+ * (`2>&1`, `>&2`, `&>`, `<`, `>>` ...), dropped with its target; an arithmetic `$((1<<2))`, one word. A backslash before anything else is
  * kept: it separates a Windows path.
  *
- * Not read, and returned as `unread` from the start of the command that holds it: a here-document, a
- * process substitution (`<(...)`) and a quote that never closes. A command substitution, a variable
+ * Not read, and returned as `unread` from the start of the command that holds it: a here-document or
+ * here-string, a process substitution (`<(...)`) and a quote that never closes. A command substitution, a variable
  * and a parenthesis stay in their word as written.
  */
 
@@ -29,13 +29,13 @@ type PieceKind = 'blank' | 'unreadable' | 'redirection' | 'separator' | 'single'
 /** Each kind of piece, tried in order at a position; none matching is a quote that never closes. */
 const PIECES: ReadonlyArray<readonly [PieceKind, RegExp]> = [
   ['blank', /[^\S\n]+|\\\r?\n|(?<![^\s;&|])#[^\n]*/uy],
-  ['unreadable', /<<(?!<)|[<>]\(/uy],
-  ['redirection', /&>>?|\d*(?:<<<|<>|<&|>>|>&|>\||[<>])/uy],
+  ['unreadable', /<<|[<>]\(/uy],
+  ['redirection', /&>>?|\d*(?:<>|<&|>>|>&|>\||[<>])/uy],
   ['separator', /&&|\|\||\|&|[;&|\n]/uy],
   ['single', /'[^']*'/uy],
   ['double', /"(?:[^"\\]|\\[^])*"/uy],
   ['escaped', /\\[\s'"\\;&|<>]/uy],
-  ['plain', /[^\s'"\\;&|<>]+|\\/uy],
+  ['plain', /\$\(\([^()]*\)\)|[^\s'"\\;&|<>$]+|[\\$]/uy],
 ];
 
 /** @returns The piece at a position, or undefined when a quote opens there and never closes */

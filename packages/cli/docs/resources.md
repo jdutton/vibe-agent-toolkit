@@ -721,13 +721,16 @@ answer is over `git_content` only:
   `-b --clean` compile none: none of those has a row. A bare `tsc` walks up from the package to the
   nearest `tsconfig.json`. A named file that is not git content has a null `config` and a
   `TSCONFIG_INVOKED_MISSING` condition at the `package.json`. What the script text does not settle
-  gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a compiler named inside a quoted
-  argument with a blank in it (`concurrently "tsc -p a"`, and `echo "run tsc"` alike), inside a
-  command substitution, or from a here-document, a process substitution or an unclosed quote on; a
+  gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a compiler named inside a word
+  that holds more than a name (`concurrently "tsc -p a"`, `sh -c "tsc;eslint"`, `--exec=tsc`, a
+  command substitution), or from a here-document, a here-string, a process substitution or an unclosed
+  quote on (`kind` `unread-command`, or `printed-text` for an argument of `echo` or `printf`:
+  `echo "run tsc"`); and, with `kind` `unsettled-project`, a compiler that does run: after a
   `cd` earlier in the script or a
   launcher option that changes the directory (`-C`, `--dir`, `--cwd`, `--prefix`, `--filter`), an
-  argument the shell expands (`packages/*`, `$VAR`) or a response file, and a bare `tsc` with no
-  `tsconfig.json` at or above the package inside the root. Limits: a bare argument is read as a source
+  argument the shell expands (`packages/*`, `$VAR`) or a response file, a bare `tsc` with no
+  `tsconfig.json` at or above the package inside the root, or arguments that would compile nothing but
+  may be another command's (`concurrently "tsc" "node server.js"`). Limits: a bare argument is read as a source
   file by its extension, after skipping the values of the common value-taking options; a package
   manager runner that changes the working directory other than by those flags (`yarn workspace x tsc`,
   `pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
