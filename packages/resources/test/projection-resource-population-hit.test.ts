@@ -10,6 +10,7 @@ import { dirname } from 'node:path';
 import { compareCodeUnits, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import type { ContentKey } from '../src/content-key.js';
 import { CONDITION_WITHOUT_REFERENCE } from '../src/index.js';
 import { describeBlobRefusals } from '../src/projection/blob-refusals.js';
 import { NO_GIT_MEMBERS } from '../src/projection/content-cache.js';
@@ -25,7 +26,7 @@ import {
   type PopulationCache,
  type TreePopulationOptions } from '../src/projection/merge.js';
 import type { ProjectionBase } from '../src/projection/projection.js';
-import type { QueryPopulateResult } from '../src/projection/query-projection.js';
+import { PATH_BLOB_REQUEST, type PathProjection, type QueryPopulateResult, wholeQueryProjection } from '../src/projection/query-projection.js';
 import {
   __internal,
   buildResourcePopulation,
@@ -33,7 +34,7 @@ import {
   resourceContributors,
 } from '../src/projection/resource-population.js';
 import { withPopulationRun } from '../src/projection/run-population.js';
-import type { ExtentKey, ExtentRequest, ExtentScopedRows, ExtentScopedTableName } from '../src/projection/store.js';
+import type { BlobFactsRead, BlobRequest, BlobScopedTableName, ExtentKey, ExtentRequest, ExtentScopedRows, ExtentScopedTableName } from '../src/projection/store.js';
 import type { RealizationConditionRow } from '../src/schemas/projection-resources.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
@@ -42,6 +43,9 @@ import { setupSubdirTestSuite } from './test-helpers.js';
 
 /** The query lane's population, copying a hit's references as `vat resources query` does with no populating lens. */
 const buildCopying = (options: TreePopulationOptions): Promise<QueryPopulateResult> => buildResourceProjection(options, 'copy');
+
+/** The same lane's population for a run in which nothing reads a per-file relation. */
+const buildUnread = (options: TreePopulationOptions): ReturnType<typeof buildResourceProjection<'unread'>> => buildResourceProjection(options, 'unread');
 
 const DOC = 'a.md';
 /** NUL bytes after a PNG signature: declined by the blob stage as not text. */
@@ -61,6 +65,11 @@ async function write(relativePath: string, content: string | Buffer): Promise<vo
 
 function freshCache(store = new FakeFactStore(WIDE_STORE_BUDGETS)): PopulationCache {
   return { store, treeUnchanged: () => true, treeHash: 'fixture-tree' };
+}
+
+/** The realized paths, in one order: a store hands its rows back in its own. */
+function realizedPaths(projection: PathProjection): string[] {
+  return projection.resourceRealizations.map((row) => row.path).toSorted(compareCodeUnits);
 }
 
 function relative(paths: readonly string[]): string[] {
@@ -121,7 +130,50 @@ describe('the resources lane on a store hit', () => {
     expect(relative(hit.paths)).toEqual([DOC]);
     expect(hit.paths).toEqual(written.paths);
   });
+
+  it('a run that reads no per-file relation decodes only the two tables it reports from, and refuses the rest', async () => {
+    await write(DOC, '# A\n\n[b](b.md)\n');
+    await write(BINARY, BINARY_BYTES);
+    const store = new BlobReadsStore(WIDE_STORE_BUDGETS);
+    const options = { root: suite.tempDir, cache: freshCache(store) };
+    const miss = await inOwnRun(buildUnread, options);
+    // A miss derives every row, so its projection is whole.
+    expect(wholeQueryProjection(miss.projection)).toBe(miss.projection);
+
+    store.tablesRead.clear();
+    const hit = await inOwnRun(buildUnread, options);
+
+    expect(hit.outcome.stored).toBe('hit');
+    expect([...store.tablesRead].toSorted(compareCodeUnits)).toEqual([...PATH_BLOB_REQUEST.tables].toSorted(compareCodeUnits));
+    expect(realizedPaths(hit.projection)).toEqual(realizedPaths(miss.projection));
+    expect(describeBlobRefusals(hit.projection)).toBe(describeBlobRefusals(miss.projection));
+    expect(() => wholeQueryProjection(hit.projection)).toThrow('left the per-file rows in the store');
+  });
+
+  it('a run that reads no per-file relation derives again when the store lost a file', async () => {
+    await write(DOC, '# A\n');
+    const store = new BlobReadsStore(WIDE_STORE_BUDGETS);
+    const options = { root: suite.tempDir, cache: freshCache(store) };
+    await inOwnRun(buildUnread, options);
+
+    store.lost = true;
+    const again = await inOwnRun(buildUnread, options);
+
+    expect(again.outcome.stored).not.toBe('hit');
+    expect(wholeQueryProjection(again.projection).blobs).toHaveLength(1);
+  });
 });
+
+/** Notes which per-file tables are read, and can answer as a store that lost every file's rows does. */
+class BlobReadsStore extends FakeFactStore {
+  readonly tablesRead = new Set<BlobScopedTableName>();
+  lost = false;
+
+  override readBlobFacts<Table extends BlobScopedTableName>(contentKeys: readonly ContentKey[], request: BlobRequest<Table>): Promise<BlobFactsRead<Table>> {
+    for (const table of request.tables) this.tablesRead.add(table);
+    return super.readBlobFacts(this.lost ? [] : contentKeys, request);
+  }
+}
 
 /** Serves every stored extent with a gitignored copy and an absent copy of its first file row. */
 class UnreachableRowsStore extends FakeFactStore {

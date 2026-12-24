@@ -27,8 +27,8 @@
  * `rag-lancedb`, which npm does not install unless asked, are passed over when
  * missing and digested like any other member when installed. A stub an `npx:`
  * install writes for a missing optional peer (`npx-install.ts`) is absent: its
- * `exports` names a file it does not hold, so Node fails to load it. Required
- * peers are not followed.
+ * `exports` gives `require` a file it does not hold, and its `import` fails
+ * through an empty package inside it. Required peers are not followed.
  *
  * Nothing else in a package directory is read. A VAT package that ships a
  * sibling tree beside `dist/` — `vendor/`, `schemas/`, or any other `files:`
