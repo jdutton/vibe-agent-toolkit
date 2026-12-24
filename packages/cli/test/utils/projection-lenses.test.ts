@@ -250,28 +250,19 @@ describe('lensPopulationOf', () => {
 });
 
 describe('readsPathsOnly', () => {
-  /** Whether a run whose program opens nothing it names may skip the per-file rows. */
-  const named = (sql: string): boolean => readsPathsOnly([sql], new Set());
-
   it('is true of a path relation and of no other relation a statement can name', () => {
     const paths = new Set<string>(queryableRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'extent').map((spec) => spec.name));
     expect(paths.has('resource_realizations')).toBe(true);
     expect(paths.has('blobs')).toBe(false);
-    for (const { name } of queryableRelationSpecs()) expect(named(`SELECT 1 FROM "${name}"`), name).toBe(paths.has(name));
+    for (const { name } of queryableRelationSpecs()) expect(readsPathsOnly([`SELECT 1 FROM "${name}"`]), name).toBe(paths.has(name));
   });
 
   it('counts a relation the planner drops, since hydration fills every named one', () => {
-    expect(named('SELECT path FROM resource_realizations WHERE EXISTS (SELECT 1 FROM blobs WHERE 0)')).toBe(false);
-  });
-
-  it('counts a relation SQLite opens that the text does not show, and one it does not know', () => {
-    expect(readsPathsOnly([NAMES_REALIZATIONS], new Set(['resource_realizations']))).toBe(true);
-    expect(readsPathsOnly([NAMES_REALIZATIONS], new Set(['resource_realizations', 'blobs']))).toBe(false);
-    expect(readsPathsOnly([NAMES_REALIZATIONS], new Set(['some_extension_table']))).toBe(false);
+    expect(readsPathsOnly(['SELECT path FROM resource_realizations WHERE EXISTS (SELECT 1 FROM blobs WHERE 0)'])).toBe(false);
   });
 
   it('is true of a statement that reads nothing', () => {
-    expect(named('SELECT 1 AS x')).toBe(true);
+    expect(readsPathsOnly(['SELECT 1 AS x'])).toBe(true);
   });
 });
 

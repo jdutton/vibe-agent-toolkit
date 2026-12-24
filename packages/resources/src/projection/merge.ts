@@ -83,7 +83,7 @@ import type { RealizationConditionRow, ResourceRealizationRow } from '../schemas
 import type { JsonValue } from '../schemas/projection-shared.js';
 
 import { PARSE_REFUSAL_BLOB_CODES, populateBlobs, storableBlobFacts } from './blob-population.js';
-import { unparsedKeys } from './blob-resource-facts.js';
+import { keysWithoutVerdict } from './blob-resource-facts.js';
 import { POPULATION_PARSE_LIMITS } from './content-cache.js';
 import type { ContributorRegistry, ExtentContribution, ExtentContributor } from './contributor.js';
 import {
@@ -1272,8 +1272,8 @@ const readWholeHit: HitReader<Projection> = async (extent, { contentKeys, reques
 /**
  * The hit of a run that reads no per-file relation ({@link populateForQuery}'s `'unread'`): the same
  * two questions as {@link readWholeHit}, asked of fewer rows. A key's rows are filed and evicted
- * whole, so the store covers it when it holds its `blobs` row or the condition that stands in for
- * one; what that cannot see is a companion row lost or damaged since. A miss's derivation reads
+ * whole, so its `blobs` row or the condition that stands in for one says whether the store holds it
+ * ({@link keysWithoutVerdict}); what that cannot see is a companion row lost or damaged since. A miss's derivation reads
  * through the same reader, which holds what was read here.
  *
  * @param extent - The stored extent
@@ -1282,8 +1282,7 @@ const readWholeHit: HitReader<Projection> = async (extent, { contentKeys, reques
  */
 const readPathHit: HitReader<PathProjection> = async (extent, { contentKeys, reads }) => {
   const { blobs, blobConditions, ...harness } = await reads.blobs(contentKeys, PATH_BLOB_REQUEST);
-  const held = new Set<string>([...blobs.map((row) => row.contentKey), ...unparsedKeys(blobConditions)]);
-  const uncovered = contentKeys.filter((key) => !held.has(key));
+  const uncovered = keysWithoutVerdict({ blobs, blobConditions }, contentKeys);
   if (uncovered.length > 0) return { missed: uncovered };
   const paths: PathProjection = Object.freeze({ ...extent, blobs, blobConditions });
   const { unsettled } = reachedHarnessRows({ ...paths, ...harness }, HARNESS_PROFILE_LIST);

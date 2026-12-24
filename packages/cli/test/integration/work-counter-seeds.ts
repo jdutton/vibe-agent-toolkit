@@ -633,7 +633,7 @@ function queriedTreeAt(
     query: async () => {
       const lines: string[] = [];
       await withQueriedProjection(
-        { root, verb: 'resources query', logger: recordingLogger(lines), statements: [statement], base: undefined },
+        { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined },
         (ask) => {
           lines.push(JSON.stringify(ask(statement)));
         },

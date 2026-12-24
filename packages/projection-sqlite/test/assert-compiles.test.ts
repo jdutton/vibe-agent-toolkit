@@ -98,15 +98,11 @@ describe('assertCompiles', () => {
     expect(elapsed).toBeLessThan(COMPILE_BUDGET_MS);
   });
 
-  it('does NOT step: it returns the relations the program opens and never a row', () => {
-    // A future "helpful" change that returned `.all()`'s rows would silently
-    // reintroduce the unbounded step this method exists to avoid.
-    expect(probe.assertCompiles('SELECT 1 AS n', [])).toEqual(new Set());
-  });
-
-  it('names a relation by what SQLite opens, however the statement reaches it', () => {
-    const opened = probe.assertCompiles('WITH t AS (SELECT blob FROM "Blob_Sections") SELECT path FROM resource_realizations WHERE contentKey IN (SELECT blob FROM t)', []);
-    expect(opened).toEqual(new Set(['blob_sections', 'resource_realizations']));
+  it('does NOT step: it returns no rows and cannot be read for an answer', () => {
+    // Stated as a type-level fact by the `void` return, and asserted here
+    // because a future "helpful" change that returned `.all()`'s rows would
+    // silently reintroduce the unbounded step this method exists to avoid.
+    expect(probe.assertCompiles('SELECT 1 AS n', [])).toBeUndefined();
   });
 
   it('refuses after close', async () => {

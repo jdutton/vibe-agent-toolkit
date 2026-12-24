@@ -256,20 +256,16 @@ const PATH_RELATIONS: ReadonlySet<string> = new Set(
 );
 
 /**
- * Whether a run can leave the per-file rows in the store: every relation its statements reach is a
- * path relation.
- *
- * Reached is what SQLite reports each compiled program opens, and with it every relation the text
- * names, since hydration fills those whether or not the planner drops them. The text can therefore
- * only widen the read, never narrow it. Anything else (a lens, a row-set relation, a relation of a
- * kind added later) is not a path relation, so the run reads everything.
+ * Whether a run can leave the per-file rows in the store: every relation its statements name is a
+ * path relation. Names are enough, since the SQL gate refuses a statement that opens a relation it
+ * does not name, and they count a relation the planner drops, which hydration still fills. Any
+ * other relation (a lens, a row-set relation, one of a kind added later) reads everything.
  *
  * @param statements - Every statement the run may ask
- * @param opened - The relations the statements' compiled programs open, by SQL name
  * @returns True when no per-file row can reach an answer
  */
-export function readsPathsOnly(statements: readonly string[], opened: ReadonlySet<string>): boolean {
-  return [...opened, ...namedRelations(statements)].every((name) => PATH_RELATIONS.has(name));
+export function readsPathsOnly(statements: readonly string[]): boolean {
+  return [...namedRelations(statements)].every((name) => PATH_RELATIONS.has(name));
 }
 
 /**

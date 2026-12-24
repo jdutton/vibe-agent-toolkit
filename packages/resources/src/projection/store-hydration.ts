@@ -253,7 +253,9 @@ export function selectRequestedRows<Table extends ExtentScopedTableName>(
  * records it instead of a `blobs` row when it declined to parse). Anything else,
  * a `blobs` row whose companion rows are missing or unsound included, is
  * `uncovered` and derived again. Stored admission and the checks gate ask the
- * same reader, so no caller can call a key covered that another calls uncovered.
+ * same reader. One caller asks less: a run that reads no per-file relation takes a
+ * `blobs` row for covered without its companion rows (`keysWithoutVerdict`, the
+ * same classification), so that key alone is a hit there and uncovered here.
  *
  * @param rows - The rows {@link FactStore.readBlobFacts} returned for
  *   {@link keyedContentKeys} of the same realizations; only the tables of
