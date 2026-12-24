@@ -304,8 +304,7 @@ describe('getToolVersion', () => {
   });
 
   it('should support custom version argument', () => {
-    const version = getToolVersion('git', 'version');
-    expect(version).toMatch(/git version/);
+    expect(getToolVersion('node', '-v')).toMatch(/^v\d+\./);
   });
 
   it('should trim whitespace from output', () => {

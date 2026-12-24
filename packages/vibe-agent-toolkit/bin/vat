@@ -5,7 +5,7 @@
  * This file is the entry point when installed globally via npm
  */
 
-import { installLastResortExit } from '@vibe-agent-toolkit/schema';
+import { installLastResortExit } from '@vibe-agent-toolkit/schema/exit-code';
 
 // A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1.
 installLastResortExit();

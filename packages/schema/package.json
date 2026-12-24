@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./exit-code": {
+      "types": "./dist/exit-code.d.ts",
+      "import": "./dist/exit-code.js"
+    },
     "./schemas/*": "./schemas/*"
   },
   "files": [

@@ -89,7 +89,8 @@ describe('every subpath entry reaches exactly the third-party packages the READM
     // must never appear is a module other than the process primitives importing
     // `which` (a second binary lookup, and a second spawn route): the test
     // below holds that, these rows only record the reach.
-    { entry: 'process.ts', thirdParty: [VV_GIT, 'which'] },
+    // No git: the `vat` wrapper and every command load this entry, and the package brings 97 files.
+    { entry: 'process.ts', thirdParty: ['which'] },
     { entry: 'git.ts', thirdParty: [VV_GIT, 'ignore', 'which'] },
     { entry: 'crawl.ts', thirdParty: [VV_GIT, 'picomatch', 'which'] },
     // ⛔ THE ROW THAT MUST STAY EMPTY. Every other row above says "this entry

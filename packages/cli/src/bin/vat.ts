@@ -30,7 +30,7 @@
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
+import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema/exit-code';
 import { installExitDumps, isPathAbsentError, safePath, shownUrl } from '@vibe-agent-toolkit/utils';
 import {
   currentDirectory,

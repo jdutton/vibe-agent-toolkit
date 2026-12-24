@@ -50,6 +50,7 @@ import { extractSkillZip, inStaging, installLinks, installUnit, occupiedRefusal,
 import { reportFindings } from '../../../utils/issue-rendering.js';
 import { createLogger } from '../../../utils/logger.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
+import { resolveVatBinPath } from '../../../utils/vat-bin-path.js';
 import { declaredNameOrRefuse } from '../../skills/skill-discovery.js';
 
 import {
@@ -1048,9 +1049,8 @@ async function handleDevInstall(run: InstallRun): Promise<void> {
  */
 export function runBuild(cwd: string, logger: Logger): void {
   logger.info('🔨 Building first (skills + plugin tree)...');
-  const binPath = safePath.resolve(safePath.join(import.meta.dirname, '../../../../bin/vat.js'));
   try {
-    safeExecSync(process.execPath, [binPath, 'build'], { cwd, stdio: BUILD_CHILD_STDIO });
+    safeExecSync(process.execPath, [resolveVatBinPath(), 'build'], { cwd, stdio: BUILD_CHILD_STDIO });
   } catch (error) {
     const why = isVatError(error, 'COMMAND_EXECUTION')
       ? 'vat build failed — its output above says why'

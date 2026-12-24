@@ -57,6 +57,7 @@ import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const binPath = safePath.resolve(__dirname, '../../dist/bin.js');
+const wrapperPath = safePath.resolve(__dirname, '../../dist/bin/vat.js');
 const repoRoot = safePath.resolve(__dirname, '../../../..');
 /** The built loader of VAT's vendored TypeScript, the only route by which shipped code reaches it. */
 const vendoredTypeScriptLoader = safePath.resolve(__dirname, '../../../resources/dist/vendored-typescript.js');
@@ -606,6 +607,31 @@ describe('module load budget: the VAT packages a command loads (integration)', (
     expect(new Set(loaded.keys())).toEqual(new Set([...packages, ...Object.keys(touches)]));
     // A package listed as used is used whole, not touched: its entry module loaded.
     expect(packages.filter((name) => loaded.get(name)?.has('index.js') !== true)).toEqual([]);
+  });
+});
+
+/** The npm packages a run loaded, by name: the directory after the last `node_modules/` of each URL. */
+function npmPackages(urls: readonly string[]): string[] {
+  const names = urls.filter((url) => url.includes('/node_modules/')).map((url) => {
+    const [first = '', second = ''] = toForwardSlash(url.split('/node_modules/').at(-1) ?? '').split('/');
+    return first.startsWith('@') ? `${first}/${second}` : first;
+  });
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+}
+
+describe('module load budget: the `vat` wrapper, which runs before every command (integration)', () => {
+  it('loads the exit codes and the I/O module, and none of Zod, YAML or git', () => {
+    const run = loadedScriptsOf(wrapperPath, ['--version'], {}, repoRoot);
+    expect(run.status, run.stderr).toBe(0);
+
+    // The CLI it starts is a process of its own, and loads the packages the wrapper must not: the pattern matches real ones.
+    expect(run.processes).toHaveLength(2);
+    expect(npmPackages(run.urls)).toEqual(expect.arrayContaining(['commander', 'yaml', 'zod']));
+
+    expect(npmPackages(run.mainThreadUrls)).toEqual(['isexe', 'which']);
+    const loaded = packageFiles(run.mainThreadUrls);
+    expect([...loaded.keys()].sort((a, b) => a.localeCompare(b))).toEqual(['schema', 'utils']);
+    expect([...(loaded.get('schema') ?? [])]).toEqual(['exit-code.js']);
   });
 });
 

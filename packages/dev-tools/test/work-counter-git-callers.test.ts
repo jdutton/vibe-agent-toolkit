@@ -4,7 +4,7 @@
  * Git is reached through `@vibe-validate/git`, and of what it exports two calls
  * start git: `executeGitCommand` and `getGitTreeSnapshot`. Utils' git primitives
  * (`io/git/primitives.ts`) are the one module that imports them, and count each
- * spawn there; every other route (`runGit`, a snapshot, the object reader, `getToolVersion('git')`)
+ * spawn there; every other route (`runGit`, a snapshot, the object reader)
  * goes through a primitive, so it is counted once; a count at the outer call would count it twice.
  *
  * So every module in a shipped package that imports `@vibe-validate/git`, by

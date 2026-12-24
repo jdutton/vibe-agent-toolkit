@@ -611,6 +611,7 @@ const EXPORTS: readonly ExportedTypeShape[] = [
   ...exported('utils/process', ['AuthStatusResult', 'DeclaredEnvResult', 'SafeExecResult', 'SpawnResult', 'StdioBlockingResult'], LIBRARY_RESULT),
   ...exported(SCHEMA_PACKAGE, ['Report', 'OkReport', 'FindingsReport', 'ErrorReport'], 'The union report envelope every report verb publishes; its JSON Schemas are the `report` entries above.'),
   ...exported(SCHEMA_PACKAGE, ['ExitDeterminingDocument'], 'The envelope fields an exit code derives from.'),
+  ...exported(`${SCHEMA_PACKAGE}/exit-code`, ['ExitDeterminingDocument'], 'The same type, on the entry that loads no Zod.'),
   ...exported(SCHEMA_PACKAGE, ['AllowFilterResult', 'FrameworkResult'], LIBRARY_RESULT),
 ];
 

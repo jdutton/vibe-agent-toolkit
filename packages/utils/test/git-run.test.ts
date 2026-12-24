@@ -58,26 +58,18 @@ describe('safeExec* refuse git', () => {
   });
 });
 
-describe('the refusal does not reach the version probes', () => {
-  // These two ask a *binary* its version — they name no repository, so the
-  // refusal is wrong for them, and wrong silently: both report absence as a
-  // null/false that their callers render as "not installed". `vat doctor` said
-  // exactly that about a perfectly good git before this was fixed.
-  it('getToolVersion reports git rather than null', () => {
-    expect(getToolVersion('git')).toMatch(/^git version /);
+describe('the version probes', () => {
+  // A null or a false would read as "git is not installed", so a git probe is refused out loud.
+  it.each([
+    ['getToolVersion', () => getToolVersion('git')],
+    ['isToolAvailable', () => isToolAvailable('git')],
+  ])('%s refuses git and names runGit', (_label, call) => {
+    expect(call).toThrow(/runGit\(\)/);
   });
 
-  it('honours a custom version argument for git', () => {
-    expect(getToolVersion('git', 'version')).toMatch(/^git version /);
-  });
-
-  it('isToolAvailable finds git', () => {
-    expect(isToolAvailable('git')).toBe(true);
-  });
-
-  it('still reports a genuinely absent tool as absent', () => {
-    // The negative control: without it, a probe that returned a constant would
-    // pass all three above.
+  it('report an installed tool, and an absent one as absent', () => {
+    expect(getToolVersion(process.execPath)).toBe(process.version);
+    expect(isToolAvailable(process.execPath)).toBe(true);
     expect(getToolVersion('nonexistent-tool-xyz-123')).toBeNull();
     expect(isToolAvailable('nonexistent-tool-xyz-123')).toBe(false);
   });

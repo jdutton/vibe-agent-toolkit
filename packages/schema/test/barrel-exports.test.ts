@@ -95,3 +95,15 @@ describe('@vibe-agent-toolkit/schema — the `.` barrel export surface', () => {
     expect(findBarrelDrift(await import('../src/index.js'), BARREL_EXPORTS)).toEqual({ added: [], removed: [], unsorted: [] });
   });
 });
+
+/** The whole of `./exit-code`, which the root mirrors: a process that only needs an exit code loads no Zod. */
+const EXIT_CODE_EXPORTS = ['ExitCode', 'errorDiagnostics', 'exitCodeForReport', 'exitCodeOfChild', 'installLastResortExit', 'isExitCode'];
+
+describe('@vibe-agent-toolkit/schema/exit-code', () => {
+  it('exports exactly the recorded set, each the very value the root exports', async () => {
+    const entry: Record<string, unknown> = await import('../src/exit-code.js');
+    const root: Record<string, unknown> = await import('../src/index.js');
+    expect(findBarrelDrift(entry, EXIT_CODE_EXPORTS)).toEqual({ added: [], removed: [], unsorted: [] });
+    for (const name of EXIT_CODE_EXPORTS) expect(root[name], name).toBe(entry[name]);
+  });
+});

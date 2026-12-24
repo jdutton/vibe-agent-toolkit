@@ -51,6 +51,10 @@ vi.mock('@vibe-agent-toolkit/utils/process', async (importOriginal) => {
     getToolVersion: vi.fn(),
   };
 });
+vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  runGit: vi.fn(),
+}));
 vi.mock('node:fs', () => ({
   existsSync: vi.fn(),
   readFileSync: vi.fn(),
