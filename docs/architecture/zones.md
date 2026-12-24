@@ -476,10 +476,11 @@ stored extent whose blob tier covers every content key it names can still be mis
 blob's harness facts (another root's run filed the bytes without reaching them); reading it back
 treats that as a miss, never a served gap — a store hit requires an empty harness frontier, computed
 in memory over what the read returned, or the read is discarded and the caller re-derives.
-Only a projection hit reads the harness tables (`ALL_BLOB_REQUEST`). A warm run's stored admission
-reads `ADMISSION_BLOB_REQUEST`, the fact reader's tables with `blob_references` in its AST forms
-only, so it decodes no harness row and no lexical reference row. The rebuild after an edit, in the
-membership lane as in the query lane, reads the harness tables and no lexical row (`QUERY_BLOB_REQUEST`).
+A projection, served from the store or rebuilt after an edit, reads the harness tables. The lanes
+that copy or never use the lexical reference rows ask for `QUERY_BLOB_REQUEST`, which leaves those
+rows out; the others ask for `ALL_BLOB_REQUEST`. A warm run's stored admission reads
+`ADMISSION_BLOB_REQUEST`, the fact reader's tables with `blob_references` in its AST forms only, so
+it decodes no harness row and no lexical reference row.
 
 **Not a subset of `blob_references`, and never read beside it for this question.**
 `blob_references` is VAT's dialect-free record of every reference *candidate*; the two disagree in

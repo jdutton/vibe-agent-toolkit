@@ -40,8 +40,8 @@
  * What the warm read decodes: one tier read per run, for every keyed home member
  * at once, of {@link ADMISSION_BLOB_REQUEST} only: the fact reader's tables, and
  * of `blobReferences` only the AST forms. The lexical reference rows and the
- * harness tables stay undecoded on this path; a projection hit asks for every
- * table and form (`ALL_BLOB_REQUEST`). Rows of keys no view admits are still
+ * harness tables stay undecoded on this path; a projection asks for the harness
+ * tables too (`QUERY_BLOB_REQUEST`, `ALL_BLOB_REQUEST`). Rows of keys no view admits are still
  * decoded, since the read is one for the whole home.
  */
 

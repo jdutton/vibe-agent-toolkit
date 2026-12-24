@@ -363,6 +363,17 @@ describe('RunContentCache.readPastCap', () => {
     expect(cache.stats.entries).toBe(0);
   });
 
+  it('refuses a member past the cap whose file is gone since the snapshot, though git still holds its bytes', async () => {
+    const { path } = oversizeAutocrlfMember();
+    const members = membersOf(dir, objects);
+    rmSync(path);
+    const cache = new RunContentCache({ root: dir, resolve: () => members });
+
+    await expect(cache.readPastCap(path)).rejects.toMatchObject({ code: 'ENOENT', path });
+
+    expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
+  });
+
   it('reads a non-member past the cap from disk, counted as a read, never hashed', async () => {
     const path = safePath.join(dir, 'big.md');
     const text = 'y'.repeat(POPULATION_PARSE_LIMITS.inputBytes + 1);
