@@ -1117,6 +1117,30 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`git-tree-key.ts`](../../packages/utils/src/git-tree-key.ts)
 - **Fix:** none designed.
 
+### A store that cannot be written refuses `query` and `check`, which need none
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (exit 2, `attempt to write a readonly database` or `database is locked`)
+- **Mechanism:** opening the store sets it up with a write, so a read-only store, or one another
+  process holds locked for longer than the busy timeout, ends the run. With the store off the same
+  command answers.
+- **Reproduce:** run `vat resources query 'SELECT path FROM resource_realizations'`, `chmod 444`
+  the store's `projection.db` and `chmod 555` the directory holding it, and run it again, then with
+  `VAT_PROJECTION_STORE=off`.
+- **Where:** `configure` in [`store.ts`](../../packages/projection-sqlite/src/store.ts)
+- **Fix:** none designed.
+
+### A store-off query in a long-lived process can list a directory git emptied
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** no (a `vat` command is one process)
+- **Mechanism:** not traced. After a directory's last tracked file is deleted and the deletion is
+  then committed, a second store-off population in the same process lists the directory's parent;
+  a stored tree, and a fresh process, do not.
+- **Reproduce:** set `SEED` to 8 in `cache-differential-edit-chain.system.test.ts` and run it: it
+  fails at the commit, on `.claude`.
+- **Where:** the store-off population behind `withQueriedProjection` in
+  [`projection-query.ts`](../../packages/cli/src/utils/projection-query.ts)
+- **Fix:** none designed.
+
 ### A directory whose mode shuts it is answered differently with the store off, cold and warm
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes (exit 0 over a tracked file nothing checked)

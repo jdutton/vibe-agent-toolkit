@@ -115,10 +115,11 @@ of every value in it, with its row count; `extent_tree_groups` lists the groups 
 tree is made of, and `extents` records how many there were. A write derives and encodes every row of its tree and inserts
 only the groups no tree holds yet, so two trees one edit apart share nearly
 everything. A write to a tree already held adds or replaces the contexts it
-names, and reads back only the groups its own rows fall in. Rows are read back in
+names, and reads back only the groups its own rows fall in and those holding a row
+of a context it names. Rows are read back in
 primary-key order. A tree that lists fewer groups than it was made of, lists one
-`extent_groups` does not hold, or has more or fewer rows than those groups record
-reads as a miss, and the write that follows files it whole. A value altered in
+`extent_groups` does not hold, or, in a table the read asks for, has more or fewer rows than those
+groups record reads as a miss, and the write that follows files it whole. A value altered in
 place, the counts unchanged, is not detected. The tables serve one access pattern, a whole tree by its key: a
 consumer that filters on any other column (a path, a directory, a content key, a
 resource kind) gets a full table scan, and would have to bring its own indexes.

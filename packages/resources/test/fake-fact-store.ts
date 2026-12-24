@@ -467,7 +467,6 @@ export class FakeFactStore implements FactStore {
   /** How many times {@link writeBlobFacts} was asked. */
   writeBlobFactsCalls = 0;
 
-  /** One bundle per `(rootId, treeHash)`; a later write replaces the earlier one. */
   /** Each tree's rows, and how many it was written with. */
   readonly #extents = new Map<string, { readonly rows: RowBundle; readonly total: number }>();
 

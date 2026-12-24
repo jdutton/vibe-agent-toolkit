@@ -282,7 +282,7 @@ async function derivePair(
 }
 
 /** A stored projection's harness rows, held to what the harnesses reach in it. */
-export interface ReachedHarnessRows {
+interface ReachedHarnessRows {
   /** One content key per reached pair the view holds no facts for, profile by profile; none when it is settled. */
   readonly unsettled: readonly ContentKey[];
   /** The view's rows of the reached pairs, in the view's order. */

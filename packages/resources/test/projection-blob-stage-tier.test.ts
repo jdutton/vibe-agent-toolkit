@@ -592,60 +592,27 @@ async function stageOverBase(builder: ProjectionBuilder, dispatcher: ParseDispat
   return stage;
 }
 
-describe('a stage that decodes only some reference forms', () => {
-  beforeAll(suite.beforeAll);
-  afterAll(suite.afterAll);
-  beforeEach(suite.beforeEach);
-
-  it('refuses a contributor that would read the references, rather than hand it a short list', async () => {
-    const tracker = await plantPromotable();
-    const { store } = await primedStore(tracker);
-    const builder = await deferredBase(tracker);
-    const base = builder.base();
-
-    await withParseDispatcher(async (dispatcher) => {
-      const stage = await stageOverBase(builder, dispatcher, store);
-      expect(base.blobReferences.length, 'the premise: a whole request leaves them readable').toBeGreaterThan(0);
-      const attempts = builder.contentPromotionAttempts;
-      await builder.ensureContentKey(IGNORED);
-      await afterClosurePromotion(builder, attempts, { ...stage, request: QUERY_BLOB_REQUEST });
-    });
-
-    expect(() => base.blobReferences).toThrow(/no contributor may read `blobReferences`/u);
-  });
-});
-
 describe('a key a demand promotion adds', () => {
   beforeAll(suite.beforeAll);
   afterAll(suite.afterAll);
   beforeEach(suite.beforeEach);
 
-  it('reads nothing further when nothing was promoted', async () => {
-    const tracker = await plantPromotable();
-    const { store } = await primedStore(tracker);
-    const builder = await deferredBase(tracker);
-    const reads = vi.spyOn(store, 'readBlobFacts');
-
-    await withParseDispatcher(async (dispatcher) => {
-      const stage = await stageOverBase(builder, dispatcher, store);
-      await afterClosurePromotion(builder, builder.contentPromotionAttempts, stage);
-    });
-
-    expect(reads, 'the base read alone').toHaveBeenCalledTimes(1);
-  });
-
-  it('is read from the tier once more, alone, and served when the store covers it', async () => {
+  it('is read from the tier once more, alone, and served when the store covers it; with none promoted nothing is', async () => {
     const tracker = await plantPromotable();
     const { store, promotedKey } = await primedStore(tracker);
     const builder = await deferredBase(tracker);
+    const base = builder.base();
     const reads = vi.spyOn(store, 'readBlobFacts');
 
     const { before, after } = await withParseDispatcher(async (dispatcher) => {
       const stage = await stageOverBase(builder, dispatcher, store);
+      expect(base.blobReferences.length, 'a whole request leaves the references readable').toBeGreaterThan(0);
       const attempts = builder.contentPromotionAttempts;
+      await afterClosurePromotion(builder, attempts, stage);
+      expect(reads, 'nothing promoted: the base read alone').toHaveBeenCalledTimes(1);
       expect(await builder.ensureContentKey(IGNORED)).toBe(promotedKey);
       const counted = readWorkCounters();
-      await afterClosurePromotion(builder, attempts, stage);
+      await afterClosurePromotion(builder, attempts, { ...stage, request: QUERY_BLOB_REQUEST });
       return { before: counted, after: readWorkCounters() };
     });
 
@@ -654,5 +621,7 @@ describe('a key a demand promotion adds', () => {
     expect(after['blob.storeServed'] - before['blob.storeServed'], 'the promoted key is served').toBe(1);
     expect(parseLookupsIn(after) - parseLookupsIn(before), 'and never parsed').toBe(0);
     expect(builder.build().blobs.map((row) => row.contentKey)).toContain(promotedKey);
+    // Decoding only some reference forms, the stage refuses a contributor the short list.
+    expect(() => base.blobReferences).toThrow(/no contributor may read `blobReferences`/u);
   });
 });

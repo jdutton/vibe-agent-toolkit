@@ -198,6 +198,13 @@ describe('a string that is not well-formed Unicode', () => {
     await store.writeExtent(tree('one'), { ...extentOf([], CLOSURE_CONTEXT), resources: [resource] });
     expect((await store.readExtent(tree('one'), ALL_EXTENT_REQUEST))?.resources).toEqual([{ ...resource, resourceId: 'res-\uFFFD' }]);
   });
+
+  it('names a context as SQLite stores it, so a second write replaces it', async () => {
+    const context = 'ctx-\uD800';
+    await store.writeExtent(tree('one'), extentOf(realizations(2, context), context));
+    await store.writeExtent(tree('one'), extentOf(realizations(1, context), context));
+    expect((await store.readExtent(tree('one'), ALL_EXTENT_REQUEST))?.resourceRealizations).toHaveLength(1);
+  });
 });
 
 describe('two commands with different contexts on one tree', () => {

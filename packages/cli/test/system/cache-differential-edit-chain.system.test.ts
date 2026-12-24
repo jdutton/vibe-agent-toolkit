@@ -68,11 +68,11 @@ function scratch(prefix: string): string {
 }
 
 /**
- * The dump of `root`, through the store or without it, as sets of rows by content.
+ * The dump of `root`, through the store or without it, every row by content, in order.
  *
  * @param root - The tree
  * @param store - The store selection
- * @returns Relation to its distinct rows, and where the population came from
+ * @returns Relation to its rows, a doubled one twice, and where the population came from
  */
 async function dump(root: string, store: 'sqlite' | 'off'): Promise<{ rows: Record<string, string[]>; population: string }> {
   vi.stubEnv(PROJECTION_STORE_ENV, store);
@@ -87,15 +87,10 @@ async function dump(root: string, store: 'sqlite' | 'off'): Promise<{ rows: Reco
   if (answer === undefined) throw new Error('the query lane never ran its work');
   const flat = answer.rows.map(({ relation, row }) => ({ ...(JSON.parse(row) as Record<string, unknown>), 'relation ': relation }));
   const rows: Record<string, string[]> = {};
-  const seen = new Set<string>();
   for (const row of rowsByContent(flat, root)) {
-    const text = JSON.stringify(row);
-    // A tracked file and an untracked copy of it are two keys store-on and one store-off.
-    if (seen.has(text)) continue;
-    seen.add(text);
     const relation = String(row['relation ']);
     const held = rows[relation] ?? [];
-    held.push(text);
+    held.push(JSON.stringify(row));
     rows[relation] = held;
   }
   return { rows, population: answer.population };
@@ -175,18 +170,16 @@ const EDITS: Readonly<Record<string, (step: Step) => void>> = {
     const from = pick(step);
     writeCorpus(step.root, { [`copies/${String(step.ordinal)}${from.slice(from.lastIndexOf('.'))}`]: readFileSync(safePath.join(step.root, from)) });
   },
-  // Windows has no mode bit for git to see.
-  ...(process.platform !== 'win32' && { executable: (step: Step) => chmodSync(safePath.join(step.root, pick(step)), 0o755) }),
+  executable: (step) => chmodSync(safePath.join(step.root, pick(step)), 0o755),
   directoryToFile: ({ root, ordinal }) => {
     removeReplaced(root);
     writeFileSync(safePath.join(root, REPLACED), `A file now ${String(ordinal)}\n`);
   },
-  ...(LINK !== null && {
-    directoryToLink: ({ root }: Step) => {
-      removeReplaced(root);
-      createSymlink(LINK, safePath.join(root, 'pkg'), safePath.join(root, REPLACED), 'dir');
-    },
-  }),
+  directoryToLink: ({ root }) => {
+    if (LINK === null) throw new Error('this platform makes no links');
+    removeReplaced(root);
+    createSymlink(LINK, safePath.join(root, 'pkg'), safePath.join(root, REPLACED), 'dir');
+  },
   directoryBack: ({ root, ordinal }) => {
     const at = safePath.join(root, REPLACED);
     if (existsSync(at) && !lstatSync(at).isDirectory()) removeReplaced(root);
@@ -196,12 +189,10 @@ const EDITS: Readonly<Record<string, (step: Step) => void>> = {
   config: (step) => redraw(step, CONFIG, CONFIGS),
   back,
   // On a volume that folds case git keeps the spelling it has, and the disk shows the new one.
-  ...(tmpdirFoldsCase() && {
-    renameCase: ({ root, ordinal }: Step) => {
-      renameSync(safePath.join(root, 'docs'), safePath.join(root, 'Docs'));
-      writeCorpus(root, { [`renamed-${String(ordinal)}.md`]: '# Renamed\n' });
-    },
-  }),
+  renameCase: ({ root, ordinal }) => {
+    renameSync(safePath.join(root, 'docs'), safePath.join(root, 'Docs'));
+    writeCorpus(root, { [`renamed-${String(ordinal)}.md`]: '# Renamed\n' });
+  },
 };
 
 /** The steps that leave git's tree as it was. */
@@ -214,6 +205,13 @@ const SAME_TREE: Readonly<Record<string, (step: Step) => void>> = {
 };
 
 const STEPS = { ...EDITS, ...SAME_TREE };
+
+/** The steps only some platforms can take, and whether this one can. Windows has no mode bit for git to see. */
+const PLATFORM_STEPS: Readonly<Record<string, boolean>> = {
+  executable: process.platform !== 'win32',
+  directoryToLink: LINK !== null,
+  renameCase: tmpdirFoldsCase(),
+};
 
 /** Return to the last commit's tree. */
 function back({ root }: Pick<Step, 'root'>): void {
@@ -242,6 +240,7 @@ function loseStoredRow({ cache }: Step): void {
  * Every step once, in a seeded order: a commit straight after an edit, so it commits something, and
  * the return to it one or two edits later, while the store still keeps its tree. The rename in case
  * comes last: git does not see it, so a kept tree is served as it was spelled (`known-defects.md`).
+ * The order is of every step, so a platform that skips one keeps the others where they are.
  */
 function chainOf(random: () => number): string[] {
   const names = Object.keys(STEPS).filter((name) => !['commit', 'back', 'renameCase'].includes(name));
@@ -255,7 +254,7 @@ function chainOf(random: () => number): string[] {
   const returned = editAt(committed + 1 + Math.floor(random() * 2));
   names.splice(returned + 1, 0, 'back');
   names.splice(editAt(committed) + 1, 0, 'commit');
-  return 'renameCase' in STEPS ? [...names, 'renameCase'] : names;
+  return [...names, 'renameCase'];
 }
 
 /** The tree git would commit of what is on the disk, asked through a copy of its index. */
@@ -280,27 +279,45 @@ function plantRepository(prefix: string): string {
   return root;
 }
 
+/** The bytes the harness reaches, in one dump. */
+function reachedIn(rows: Readonly<Record<string, string[]>>): Set<unknown> {
+  return new Set((rows['harness_blob_facts'] ?? []).map((row) => (JSON.parse(row) as { blob: unknown }).blob));
+}
+
+/** Whether bytes the harness reached before are reached no more, though a file still holds them. */
+function leftReach(before: Readonly<Record<string, string[]>>, after: Readonly<Record<string, string[]>>): boolean {
+  const reached = reachedIn(after);
+  const held = new Set((after['resource_realizations'] ?? []).map((row) => (JSON.parse(row) as { contentKey: unknown }).contentKey));
+  return [...reachedIn(before)].some((blob) => held.has(blob) && !reached.has(blob));
+}
+
+/** Which order the chain takes. */
+const SEED = 9;
+
 /** How many trees of a root the store keeps. */
 const KEPT_TREES = 3;
 
 describe('a store kept across a chain of random edits', () => {
-  // One order: a second would take the file past half its time budget. This one has an edit take a
-  // file out of the harness's reach while another holds its bytes, and evicts trees that share rows.
+  // One order: a second would take the file past half its time budget. This one evicts trees that
+  // share rows, and is held below to an edit that takes bytes still in the tree out of the harness's reach.
   it('answers every relation as a store-off run does, after each edit', async () => {
-    const seed = 1;
     const cache = scratch('vat-edit-chain-cache-');
     vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
     const root = plantRepository('vat-edit-chain-tree-');
-    const random = seededRandom(seed);
     const primed = await dump(root, 'sqlite');
     for (const relation of CHAINED) expect(primed.rows[relation], `the tree fills ${relation}`).toBeDefined();
     const done: string[] = [];
     // The trees run so far, the last used first.
     let used = [treeOf(root)];
-    for (const [ordinal, name] of chainOf(random).entries()) {
+    let last = primed.rows;
+    let left = false;
+    for (const [ordinal, name] of chainOf(seededRandom(SEED)).entries()) {
+      if (PLATFORM_STEPS[name] === false) continue;
+      // Each step draws for itself, so a skipped one moves no other's draw.
+      const random = seededRandom(SEED * 1000 + ordinal);
       STEPS[name]?.({ root, cache, below: (limit) => Math.floor(random() * limit), ordinal });
       done.push(name);
-      const label = `chain ${String(seed)}, after ${done.join(', ')}`;
+      const label = `chain ${String(SEED)}, after ${done.join(', ')}`;
       const tree = treeOf(root);
       expect(tree !== used[0], `${label}: the step moved git's tree`).toBe(name in EDITS);
       const kept = name !== 'loseStoredRow' && used.slice(0, KEPT_TREES).includes(tree);
@@ -314,16 +331,18 @@ describe('a store kept across a chain of random edits', () => {
       expect(reference.population).toBe('derived');
       expect(rebuilt.rows, `${label}: the rebuild`).toEqual(reference.rows);
       expect(next.rows, `${label}: the next run`).toEqual(reference.rows);
+      left ||= leftReach(last, reference.rows);
+      last = reference.rows;
     }
+    expect(left, 'an edit took bytes the tree still holds out of the harness\'s reach').toBe(true);
   });
 
-  it.skipIf(LINK === null)('replaces a directory by a link', () => {
-    expect(Object.keys(EDITS)).toContain('directoryToLink');
-  });
-
-  it.skipIf(!tmpdirFoldsCase())('renames a directory in case alone', () => {
-    expect(Object.keys(EDITS)).toContain('renameCase');
-  });
+  // A step this platform cannot take shows as skipped.
+  for (const [name, available] of Object.entries(PLATFORM_STEPS)) {
+    it.skipIf(!available)(`has the step ${name} in its order`, () => {
+      expect(chainOf(seededRandom(SEED))).toContain(name);
+    });
+  }
 
   // Known defect "An edit to a declared gitignored file is served stale": git's tree cannot see it.
   // Sharing rows must widen it neither way: not into the rebuild of another tree, and not past the

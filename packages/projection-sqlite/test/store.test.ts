@@ -1123,10 +1123,8 @@ describe('eviction', () => {
   });
 
   it('reclaims the ROWS of the oldest tree once the limit is passed, not just its manifest row', async () => {
-    // The measured defect: the key is a whole-repository tree hash, so any edit
-    // anywhere mints a brand new full extent. Five edits took a real store from
-    // 9.83 MB / 18,079 rows to 58.49 MB / 108,474 rows with six extents held,
-    // and nothing ever reclaimed one.
+    // The key is a whole-repository tree hash, so any edit files another tree. Rows only the
+    // evicted tree listed must go with it, or the file grows with every edit.
     const evicting = openWithRetention(2);
     const oldest = treeKey('tree-1');
     // Each tree realizes its own path, so each has rows the others do not share.

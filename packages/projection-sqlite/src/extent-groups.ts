@@ -244,7 +244,7 @@ export function encodeExtentRows(plan: ExtentTablePlan, rows: readonly Readonly<
 }
 
 /** What {@link writeTree} did. */
-export interface FiledTree {
+interface FiledTree {
   /** How many rows were inserted. */
   readonly inserted: number;
   /** How many groups the tree is made of. */

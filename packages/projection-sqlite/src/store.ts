@@ -447,6 +447,7 @@ interface TablePlan {
  * const store = openSqliteFactStore({
  *   blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
  *   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+ *   reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
  * });
  * const { blobs, extent } = splitProjectionByScope(projection);
  * await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
@@ -2699,7 +2700,8 @@ function contextsNamedBy(
     const column = spec.contextColumn;
     if (column === undefined) continue;
     for (const row of bundle[spec.key] ?? []) {
-      contexts.add(String(row[column]));
+      // As SQLite stores it, so a held row of the context is found.
+      contexts.add(String(row[column]).toWellFormed());
     }
   }
   return contexts;

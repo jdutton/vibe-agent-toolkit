@@ -81,8 +81,8 @@ function extentOf(contextId: string, names: readonly string[], kind = 'filesyste
 }
 
 /** A tree's identities, realizations (each with its context) and contexts, as read; `undefined` for a miss. */
-async function heldBy(store: FactStore): Promise<{ resources: string[]; realizations: string[]; contexts: string[] } | undefined> {
-  const extent = await store.readExtent(TREE, ALL_EXTENT_REQUEST);
+async function heldBy(store: FactStore, key: ExtentKey = TREE): Promise<{ resources: string[]; realizations: string[]; contexts: string[] } | undefined> {
+  const extent = await store.readExtent(key, ALL_EXTENT_REQUEST);
   if (extent === undefined) return undefined;
   return {
     resources: extent.resources.map((row) => row.resourceId),
@@ -142,6 +142,72 @@ export const EXTENT_WRITER_CONTRACT: readonly ExtentWriterContractCase[] = [
       strictEqual(await heldBy(store), undefined);
       await store.writeExtent(TREE, rows);
       deepStrictEqual((await heldBy(store))?.realizations, [`${FIRST} a`, `${FIRST} b`]);
+    },
+  },
+  {
+    name: 'each root and each tree holds its own rows',
+    mutant: 'key a tree by its root alone, or by its hash alone',
+    async run(open: ExtentWriterContractFactory): Promise<void> {
+      const { store } = await open();
+      const trees: readonly [ExtentKey, string][] = [[TREE, 'a'], [{ ...TREE, treeHash: 'tree-2' }, 'b'], [{ ...TREE, rootId: 'root-2' }, 'c']];
+      await Promise.all(trees.map(([key, name]) => store.writeExtent(key, extentOf(FIRST, [name]))));
+      const held = await Promise.all(trees.map(([key]) => heldBy(store, key)));
+      deepStrictEqual(held.map((tree) => tree?.realizations), trees.map(([, name]) => [`${FIRST} ${name}`]));
+    },
+  },
+  {
+    name: 'a context lost a row of is gone, not short, after a write of another',
+    mutant: 'merge the rows that are left into the next write',
+    async run(open: ExtentWriterContractFactory): Promise<void> {
+      const { store, loseRealization } = await open();
+      await store.writeExtent(TREE, extentOf(FIRST, ['a', 'b']));
+      await loseRealization(TREE);
+      await store.writeExtent(TREE, extentOf(SECOND, ['c']));
+      deepStrictEqual(await heldBy(store), { resources: ['res-c'], realizations: [`${SECOND} c`], contexts: [`${SECOND} filesystem`] });
+    },
+  },
+  {
+    name: 'a context written again with fewer rows holds only those',
+    mutant: 'merge a context the write names by key',
+    async run(open: ExtentWriterContractFactory): Promise<void> {
+      const { store } = await open();
+      await store.writeExtent(TREE, extentOf(FIRST, ['a', 'b']));
+      await store.writeExtent(TREE, extentOf(FIRST, ['a']));
+      deepStrictEqual((await heldBy(store))?.realizations, [`${FIRST} a`]);
+    },
+  },
+  {
+    name: 'a row without a context, written again under its key, holds the new values',
+    mutant: 'keep the held row of a key written again',
+    async run(open: ExtentWriterContractFactory): Promise<void> {
+      const { store } = await open();
+      const rows = extentOf(FIRST, ['a']);
+      const changed = rows.resources.map((row) => ({ ...row, vatId: 'vat-a' }));
+      await store.writeExtent(TREE, rows);
+      await store.writeExtent(TREE, { ...rows, resources: changed });
+      deepStrictEqual((await store.readExtent(TREE, ALL_EXTENT_REQUEST))?.resources, changed);
+    },
+  },
+  {
+    name: 'a row with a null in its key is held once, however often it is written',
+    mutant: 'compare keys as SQL does, where no null equals another',
+    async run(open: ExtentWriterContractFactory): Promise<void> {
+      const { store } = await open();
+      const resourceTags: ExtentScopedRows['resourceTags'] = [{ resourceId: 'res-a', tag: 'tag', value: null, source: 'config' }];
+      const rows = { ...extentOf(FIRST, ['a']), resourceTags };
+      await store.writeExtent(TREE, rows);
+      await store.writeExtent(TREE, rows);
+      deepStrictEqual((await store.readExtent(TREE, ALL_EXTENT_REQUEST))?.resourceTags, resourceTags);
+    },
+  },
+  {
+    name: 'a read of one table answers that table alone',
+    mutant: 'answer with every table, or with none of the rows',
+    async run(open: ExtentWriterContractFactory): Promise<void> {
+      const { store } = await open();
+      const rows = extentOf(FIRST, ['a']);
+      await store.writeExtent(TREE, rows);
+      deepStrictEqual(await store.readExtent(TREE, { tables: ['resources'], steps: [] }), { resources: rows.resources });
     },
   },
 ];

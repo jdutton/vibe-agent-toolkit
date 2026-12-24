@@ -19,6 +19,12 @@ import { createSuiteContext, executeCli } from './test-common.js';
 const SHUT = 'docs/shut';
 const context = createSuiteContext('vat-unsearchable-', import.meta.url);
 
+/** The files a report says could not be read. */
+function unreadableIn(document: unknown): (string | undefined)[] {
+  const { findings } = document as { findings: { code: string; location?: string }[] };
+  return findings.filter(({ code }) => code === 'RESOURCE_UNREADABLE').map(({ location }) => location);
+}
+
 beforeAll(context.setup);
 afterAll(context.cleanup);
 
@@ -42,16 +48,18 @@ describe('a tracked directory that cannot be searched', () => {
       return { status: result.status, document: verb.normalize(verb.parse(result.stdout) as Record<string, unknown>) };
     };
     try {
-      const open = await run(store, 'sqlite');
-      chmodSync(safePath.join(root, SHUT), 0o444);
+      await run(store, 'sqlite');
       appendFileSync(safePath.join(root, 'docs/two.md'), '\nEdited.\n');
+      const edited = await run(context.createTempDir(), 'sqlite');
+      chmodSync(safePath.join(root, SHUT), 0o444);
 
       const rebuilt = await run(store, 'sqlite');
       const warm = await run(store, 'sqlite');
       const cold = await run(context.createTempDir(), 'sqlite');
       const off = await run(context.createTempDir(), 'off');
 
-      expect(cold, 'the shut directory changes the answer, and the edit alone does not').not.toEqual(open);
+      expect(unreadableIn(edited.document), 'the edit alone').toEqual([]);
+      expect(unreadableIn(cold.document), 'the shut directory').toEqual([`${SHUT}/inside.md`]);
       expect(rebuilt, 'rebuilt').toEqual(cold);
       expect(warm, 'warm').toEqual(cold);
       if (offAgrees) expect(cold, 'cold').toEqual(off);
