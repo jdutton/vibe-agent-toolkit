@@ -1133,7 +1133,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** no (a `vat` command is one process)
 - **Mechanism:** not traced. After a directory's last tracked file is deleted and the deletion is
-  then committed, a second store-off population in the same process lists the directory's parent;
+  then staged, a second store-off population in the same process lists the directory's parent;
   a stored tree, and a fresh process, do not.
 - **Reproduce:** set `SEED` to 8 in `cache-differential-edit-chain.system.test.ts` and run it: it
   fails at the commit, on `.claude`.

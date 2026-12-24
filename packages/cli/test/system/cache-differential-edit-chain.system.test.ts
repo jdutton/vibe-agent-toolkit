@@ -337,6 +337,10 @@ describe('a store kept across a chain of random edits', () => {
     expect(left, 'an edit took bytes the tree still holds out of the harness\'s reach').toBe(true);
   });
 
+  it('names only steps the chain has as a platform\'s', () => {
+    expect(Object.keys(STEPS)).toEqual(expect.arrayContaining(Object.keys(PLATFORM_STEPS)));
+  });
+
   // A step this platform cannot take shows as skipped.
   for (const [name, available] of Object.entries(PLATFORM_STEPS)) {
     it.skipIf(!available)(`has the step ${name} in its order`, () => {
