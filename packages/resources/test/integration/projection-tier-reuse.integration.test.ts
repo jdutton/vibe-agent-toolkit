@@ -411,6 +411,25 @@ describe('an extent miss reuses covered keys', () => {
     expect(store.writes.at(-1)?.settledAtRead, 'the pair the miss served from the tier').toContainEqual(memory);
     expect(store.writes.at(-1)?.coveredAtRead).toContain(memory.contentKey);
   });
+
+  it('answers a hit with the harness rows of the files the harness reaches, not of every stored key', async () => {
+    const memory = safePath.join(root, 'CLAUDE.md');
+    await writeFile(memory, '# Memory\n\n@docs/one.md\n');
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const importing = await populateThrough({ store, treeHash: PRIMED, treeUnchanged: true });
+    await writeFile(memory, '# Memory\n\nImports nothing.\n');
+    const derived = await populateThrough({ store, treeHash: EDITED_TREE, treeUnchanged: true });
+
+    const hit = await populateThrough({ store, treeHash: EDITED_TREE, treeUnchanged: true });
+
+    expect(hit.outcome).toEqual({ population: 'store', stored: 'hit' });
+    // The premise: the import is reached in the first tree, so the store holds its pair, and not in the second.
+    const imported = keyOf(derived.projection, 'docs/one.md');
+    expect(importing.projection.harnessBlobFacts.map(({ blob }) => blob)).toContain(imported);
+    expect(derived.projection.harnessBlobFacts.map(({ blob }) => blob)).not.toContain(imported);
+    const harnessRowsOf = ({ projection }: typeof hit): string[] => [...projection.harnessBlobFacts, ...projection.harnessBlobImports].map((row) => JSON.stringify(row)).sort(compareCodeUnits);
+    expect(harnessRowsOf(hit)).toEqual(harnessRowsOf(derived));
+  });
 });
 
 /** A document with a reference of an AST form and one of a lexical form, the form the query lane never decodes. */

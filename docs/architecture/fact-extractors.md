@@ -574,7 +574,7 @@ I1 forbids. *Enforcer:* one predicate per tier: for the blob tier, the `blobFact
 which stored admission and the checks gate both ask (`storedComputeBy` in `stored-admission.ts`),
 and which `uncoveredContentKeys` (`store-hydration.ts`) applies for the projection hit
 (`readCachedProjection` in `merge.ts`) and the derivation's reuse read (`storedBlobTier`, called
-from `storedTierReads` in `stored-reads.ts`); for the harness tables (partitioned tables in the blob tier), `harnessUnsettledKeys`; for
+from `storedTierReads` in `stored-reads.ts`); for the harness tables (partitioned tables in the blob tier), `reachedHarnessRows`; for
 the row-set tier, `rowSetCoverage` (`store-hydration.ts`) over head rows, its argument typed as the
 head tables only, and the row-set writer contract; `projection-tier-reuse.integration.test.ts` holds the reuse read to the same answer
 for a partly covered key; `store-concurrency.integration.test.ts` shows no reader half a replaced

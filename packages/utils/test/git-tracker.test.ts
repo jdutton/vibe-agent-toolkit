@@ -7,7 +7,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
-import * as gitSnapshot from '../src/io/git/git-snapshot.js';
 import { GitTracker } from '../src/io/git/git-tracker.js';
 import * as gitUtils from '../src/io/git/git-utils.js';
 import { safePath } from '../src/path-core.js';
@@ -319,67 +318,6 @@ describe('GitTracker', () => {
       tracker.clear();
 
       expect(tracker.indexPathFor(README_PATH)).toBeNull();
-    });
-  });
-
-  describe('indexDirectoryFor()', () => {
-    /** A tracker whose listing is an open snapshot's. */
-    const trackerOver = async (files: string[]): Promise<GitTracker> => {
-      const entries = files.map((path) => ({ absolutePath: safePath.join(projectRoot, path), mode: '100644', oid: '1'.repeat(40) }));
-      vi.spyOn(gitSnapshot, 'peekGitTreeSnapshot').mockReturnValue({ ok: true, entries } as unknown as gitSnapshot.GitTreeSnapshot);
-      const tracker = new GitTracker(projectRoot);
-      await tracker.initialize();
-      return tracker;
-    };
-
-    it('answers every directory above a listed path, as git spells it', async () => {
-      const tracker = await trackerOver(['Docs/guides/a.md', 'README.md']);
-
-      expect(tracker.indexDirectoryFor('/project/Docs/guides')).toBe('Docs/guides');
-      expect(tracker.indexDirectoryFor('/project/Docs')).toBe('Docs');
-    });
-
-    it('leaves another casing to the disk: it never answers a folded lookup', async () => {
-      const tracker = await trackerOver(['Docs/a.md']);
-
-      expect(tracker.indexDirectoryFor('/project/docs')).toBeNull();
-    });
-
-    it('leaves two spellings that fold alike to the disk, and everything beneath neither', async () => {
-      // The same file name under both: a listing indexed by folded path holds only one of the two.
-      const tracker = await trackerOver(['Docs/a.md', 'docs/a.md', 'Docs/one/b.md', 'other/c.md']);
-
-      expect(tracker.indexDirectoryFor('/project/Docs')).toBeNull();
-      expect(tracker.indexDirectoryFor('/project/docs')).toBeNull();
-      expect(tracker.indexDirectoryFor('/project/other')).toBe('other');
-    });
-
-    it('leaves a name outside ASCII, which a filesystem may normalize or fold, to the disk', async () => {
-      const tracker = await trackerOver(['caf\u00e9/a.md', '\u212aelvin/b.md', 'kelvin/c.md']);
-
-      expect(tracker.indexDirectoryFor('/project/caf\u00e9')).toBeNull();
-      expect(tracker.indexDirectoryFor('/project/kelvin'), 'the Kelvin sign folds to k').toBeNull();
-    });
-
-    it('answers nothing for the root, a file, an unlisted directory or a cleared tracker', async () => {
-      const tracker = await trackerOver(['docs/a.md']);
-
-      expect(tracker.indexDirectoryFor(projectRoot)).toBeNull();
-      expect(tracker.indexDirectoryFor('/project/docs/a.md')).toBeNull();
-      expect(tracker.indexDirectoryFor('/project/dist')).toBeNull();
-      expect(tracker.indexDirectoryFor('/elsewhere/docs')).toBeNull();
-      tracker.clear();
-      expect(tracker.indexDirectoryFor('/project/docs')).toBeNull();
-    });
-
-    it('answers nothing from the index alone, which still names files under a directory since replaced', async () => {
-      vi.spyOn(gitSnapshot, 'peekGitTreeSnapshot').mockReturnValue(undefined);
-      vi.spyOn(gitUtils, 'gitLsFiles').mockReturnValue(['docs/a.md']);
-      const tracker = new GitTracker(projectRoot);
-      await tracker.initialize();
-
-      expect(tracker.indexPathFor('/project/docs/a.md')).toBe('docs/a.md');
-      expect(tracker.indexDirectoryFor('/project/docs')).toBeNull();
     });
   });
 

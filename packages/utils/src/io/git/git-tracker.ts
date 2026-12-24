@@ -82,14 +82,6 @@ export class GitTracker {
    */
   private readonly indexPaths: Map<string, string> = new Map();
   /**
-   * Each directory above a listed path, by its folded root-relative spelling: the one spelling git
-   * uses for it, or `null` where git holds two that fold alike. Built on the first
-   * {@link indexDirectoryFor}.
-   */
-  private directorySpellings: Map<string, string | null> | undefined;
-  /** Whether the active set is a snapshot's, so every path in it is on the disk; `ls-files --cached` also names files deleted since. */
-  private listedFromSnapshot = false;
-  /**
    * Absolute, forward-slashed directories the active-set listing could not
    * OPEN, so nothing beneath them is in the set — read off `git ls-files
    * --others`' stderr through the listing's `unreadable` policy (`degrade`).
@@ -165,9 +157,7 @@ export class GitTracker {
     const startedAt = crawlTimingStart();
     const includeUntracked = options?.includeUntracked ?? true;
 
-    const snapshotFiles = this.activePathsFromOpenSnapshot(includeUntracked);
-    this.listedFromSnapshot = snapshotFiles !== null;
-    const files = snapshotFiles ?? gitLsFiles({
+    const files = this.activePathsFromOpenSnapshot(includeUntracked) ?? gitLsFiles({
       cwd: this.projectRoot,
       ...(includeUntracked ? { includeUntracked: true } : {}),
       // Degrade, and RECORD: a directory git could not open is a shorter list
@@ -565,30 +555,6 @@ export class GitTracker {
   }
 
   /**
-   * The spelling git records for a DIRECTORY, or `null` when only the disk can say.
-   *
-   * Git names no directory, only the files beneath one, and it follows no symbolic link: a
-   * directory above a path a snapshot staged is a real one, spelled as that path spells it. So a
-   * caller that asks with exactly that spelling needs no look at the disk. Without a snapshot the
-   * answer is always `null`: the index still names what stood beneath a directory since deleted, or
-   * replaced by a link.
-   *
-   * ⚠️ Exactly, unlike {@link indexPathFor}: `null` for any other casing, for a name with a
-   * character outside ASCII (a filesystem may fold or normalize it), where git holds two spellings
-   * a case-insensitive filesystem would call one directory, for a directory git lists nothing
-   * beneath (an ignored one, or one it could not open), and for the root itself.
-   *
-   * @param absolutePath - Absolute path of the directory
-   * @returns Its root-relative, forward-slashed spelling, or `null` to ask the disk
-   */
-  indexDirectoryFor(absolutePath: string): string | null {
-    if (!this.listedFromSnapshot) return null;
-    const relativePath = toForwardSlash(safePath.relative(this.normalizedProjectRoot, safePath.resolve(absolutePath)));
-    this.directorySpellings ??= directorySpellingsOf(this.normalizedProjectRoot, this.activeSet);
-    return this.directorySpellings.get(foldedSpelling(relativePath)) === relativePath && isAscii(relativePath) ? relativePath : null;
-  }
-
-  /**
    * Get cache statistics.
    */
   getStats(): { cacheSize: number; activeSetSize: number; activeAncestorsSize: number } {
@@ -607,49 +573,9 @@ export class GitTracker {
     this.activeSet.clear();
     this.activeAncestors.clear();
     this.indexPaths.clear();
-    this.directorySpellings = undefined;
-    this.listedFromSnapshot = false;
     this.unlistableDirectories.length = 0;
     this.initialized = false;
     this.activeSetPopulated = false;
     this.gitAnswered = false;
   }
-}
-
-/** A spelling as a case-insensitive filesystem compares it: upper case first, which also folds the letters lower case alone leaves apart. */
-function foldedSpelling(path: string): string {
-  return path.toUpperCase().toLowerCase();
-}
-
-/** Whether every character is ASCII. */
-function isAscii(path: string): boolean {
-  return Buffer.byteLength(path, 'utf8') === path.length;
-}
-
-/**
- * Every directory between a root and some paths beneath it, by folded spelling.
- *
- * Read off the paths as git spelled each, never off a map keyed by a folded one: two files of one
- * folded name in two spellings of a directory are what makes that directory ambiguous.
- *
- * @param root - The root, absolute and forward-slashed
- * @param paths - The paths, absolute and forward-slashed
- * @returns Each directory's one root-relative spelling, or `null` for two that fold alike
- */
-function directorySpellingsOf(root: string, paths: Iterable<string>): Map<string, string | null> {
-  const prefix = root.endsWith('/') ? root.length : root.length + 1;
-  const spellings = new Map<string, string | null>();
-  const seen = new Set<string>();
-  for (const absolutePath of paths) {
-    const path = absolutePath.slice(prefix);
-    for (let slash = path.lastIndexOf('/'); slash > 0; slash = path.lastIndexOf('/', slash - 1)) {
-      const directory = path.slice(0, slash);
-      // Seen before, so everything above it was too.
-      if (seen.has(directory)) break;
-      seen.add(directory);
-      const folded = foldedSpelling(directory);
-      spellings.set(folded, spellings.has(folded) ? null : directory);
-    }
-  }
-  return spellings;
 }

@@ -1103,32 +1103,41 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   `populate` in [`merge.ts`](../../packages/resources/src/projection/merge.ts)
 - **Fix:** derive the extent incrementally. Its own change.
 
-### A warm run lists harness facts for a file the harness no longer reaches
+### A directory renamed in case alone keeps its old spelling while its tree is stored
 
-- **Severity:** Minor · **Effort:** S · **User-visible:** yes (extra rows in two relations)
-- **Mechanism:** `harness_blob_facts` and `harness_blob_imports` hold a row only for a blob the
-  harness reaches. They are stored per content key, and a store hit reads every pair stored for the
-  tree's keys, so a pair another tree derived is served to a tree that holds the same bytes without
-  reaching them. The run that derives the tree, and a store-off run, do not list it.
-- **Reproduce:** copy `CLAUDE.md` to `copies/a.md`, run `vat resources query 'SELECT * FROM
-  harness_blob_facts'`, delete `CLAUDE.md`, run it twice: the second run lists the copy's row again.
-- **Where:** the stored projection's assembly in
-  [`merge.ts`](../../packages/resources/src/projection/merge.ts), after its reach check
-- **Fix:** keep only the pairs the reach check found, on a hit as on a derivation.
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (the directory's own path and id)
+- **Mechanism:** on a volume that folds case, git keeps the spelling it has for the files below a
+  directory renamed from `docs` to `Docs`, so its tree hash does not move and a stored tree is
+  served. A store-off run lists the directory as the disk spells it now. The next edit is a miss,
+  and the derivation reads the disk's spelling.
+- **Reproduce:** commit `docs/a.md` on macOS or Windows, run `vat resources query 'SELECT path FROM
+  resource_realizations'`, rename `docs` to `Docs`, run it again with and without
+  `VAT_PROJECTION_STORE=off`.
+- **Where:** `gitTreeSnapshot`'s key in
+  [`git-tree-key.ts`](../../packages/utils/src/git-tree-key.ts)
+- **Fix:** none designed.
 
-### `vat resources validate` with the store off drops a file it cannot stat without a word
+### A directory whose mode shuts it is answered differently with the store off, cold and warm
 
-- **Severity:** Important · **Effort:** S · **User-visible:** yes (exit 0 over a tracked file nothing checked)
-- **Mechanism:** a tracked file in a directory that can be listed but not searched (mode 444) is
-  missing from the store-off listing's members: `examined` is one short and nothing says so.
-  Store-on reports it as `RESOURCE_UNREADABLE`, exit 1, and `vat resources check` reports it either
-  way. Where the store-off listing drops it is not traced.
-- **Reproduce:** commit `docs/shut/a.md`, `chmod 444 docs/shut`, run `vat resources validate` with
-  `VAT_PROJECTION_STORE=off` and then with a cold store.
-- **Where:** `buildResourceListing` in
-  [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts)
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (exit 0 over a tracked file nothing checked)
+- **Mechanism:** a directory's mode is in no git tree, so a `chmod` misses no stored tree, and each
+  lane meets the shut directory at a different place. For one holding a tracked file:
+  - Not listable (modes 000 and 311): every command refuses `INPUT_UNREADABLE`, exit 2, with the
+    store off or cold. Warm, `vat resources check`, `vat resources query` and `vat claude context`
+    exit 0, and `vat resources validate` reports `RESOURCE_UNREADABLE` for 000 and exits 0 for 311.
+  - Listable but not searchable (mode 444): `vat resources check` reports `RESOURCE_UNREADABLE` with
+    the store off or cold and exits 0 warm. `vat resources validate` reports it cold and warm, but
+    with the store off it drops the file from its members: `examined` is one short and nothing says
+    so. Where that listing drops it is not traced.
+- **Reproduce:** commit `docs/shut/a.md`, run a command, `chmod 000 docs/shut` (or 311, or 444), and
+  run it again: warm, with an empty `VAT_CACHE_DIR`, and with `VAT_PROJECTION_STORE=off`.
+- **Where:** `readCachedProjection` in [`merge.ts`](../../packages/resources/src/projection/merge.ts)
+  for the warm answers; `buildResourceListing` in
+  [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts) for the
+  dropped file
 - **Fix:** keep the name and let its read report it. `offAgrees` in
-  `cache-differential-unsearchable-directory.system.test.ts` then becomes true for both verbs.
+  `cache-differential-unsearchable-directory.system.test.ts` then becomes true for both verbs. The
+  warm answers need the run's directory listing to be asked on a hit; none designed.
 
 ### An edit to a declared gitignored file is served stale
 

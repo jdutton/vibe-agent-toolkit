@@ -95,7 +95,7 @@ import { canonicalJson, extentDigest } from './digest.js';
 import {
   assertHarnessSettled,
   dispatcherHarnessFacts,
-  harnessUnsettledKeys,
+  reachedHarnessRows,
   runHarnessPass,
   storedHarnessRows,
   type StoredHarnessRows,
@@ -1223,8 +1223,9 @@ async function readCachedProjection(
   // another root's run filed those bytes without reaching them. Served, that
   // absence would throw at the first strict reader; a miss re-derives it.
   const projection = assembleProjection(extent, blobs);
-  const unsettled = harnessUnsettledKeys(projection, HARNESS_PROFILE_LIST);
-  return unsettled.length === 0 ? { hit: projection, servedKeys: contentKeys } : { missed: unsettled };
+  // And the other way: the pairs another tree reached and this one does not are not this tree's.
+  const { unsettled, rows } = reachedHarnessRows(projection, HARNESS_PROFILE_LIST);
+  return unsettled.length === 0 ? { hit: Object.freeze({ ...projection, ...rows }), servedKeys: contentKeys } : { missed: unsettled };
 }
 
 /**

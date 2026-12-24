@@ -80,7 +80,7 @@ export interface CanonicalPathContext {
    * Supplies git's spelling for any path `git ls-files` lists — tracked or
    * untracked-but-unignored, not committed-only. Absent outside a repo.
    *
-   * Must be rooted at the same `root`: `indexPathFor` and `indexDirectoryFor` answer relative to the
+   * Must be rooted at the same `root`: `indexPathFor` answers relative to the
    * tracker's own project root, so a tracker rooted elsewhere would return a
    * path relative to the wrong base.
    */
@@ -99,10 +99,6 @@ export interface CanonicalPathContext {
  * extent and `docs/README.md` recorded in git's index would otherwise mint two
  * identities for one inode — and Node's two `realpath` implementations disagree
  * about which casing they return, so this is not hypothetical.
- *
- * A directory git lists a file beneath is spelled the way that file's path spells
- * it ({@link GitTracker.indexDirectoryFor}), and only a directory git cannot
- * answer for is looked up on the disk.
  *
  * ## 🪤 A symlink and its target do NOT reliably share one identity
  *
@@ -156,8 +152,9 @@ export interface CanonicalPathContext {
  */
 export function canonicalPathFor(absolutePath: string, context: CanonicalPathContext): string {
   const resolved = safePath.resolve(absolutePath);
-  const tracker = context.gitTracker?.isUsable() === true ? context.gitTracker : undefined;
-  const tracked = tracker?.indexPathFor(resolved) ?? tracker?.indexDirectoryFor(resolved) ?? null;
+  const tracked = context.gitTracker?.isUsable() === true
+    ? context.gitTracker.indexPathFor(resolved)
+    : null;
   if (tracked !== null) {
     return toForwardSlash(tracked);
   }
