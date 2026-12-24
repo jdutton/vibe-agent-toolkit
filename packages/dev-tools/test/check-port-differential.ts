@@ -176,6 +176,18 @@ export async function runCheck(
   return answerOf(document, check, await taggedQuery(root, cacheDir, shippedWith(check.name), populationQueries(check, queries)));
 }
 
+/**
+ * Asserts a check over a tree that has files for it but no TypeScript program: it examined nothing, and
+ * that failed the run, so an empty resolved graph never reads as clean.
+ *
+ * @param answer - What the check said
+ */
+export function expectExaminedNothing(answer: CheckAnswer): void {
+  expect(answer.population.length).toBeGreaterThan(0);
+  expect(answer.examined).toBe(0);
+  expect(answer.runFindings.filter((finding) => finding.startsWith('RESOURCE_CHECK_EXAMINED_NOTHING'))).toHaveLength(1);
+}
+
 /** A ported check: its key in `resources.checks`, and the CTE of its `with` that holds the files it examines. */
 interface PortedCheck {
   readonly name: string;

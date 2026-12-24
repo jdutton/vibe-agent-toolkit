@@ -2,7 +2,8 @@
  * @vibe-agent-toolkit/utils/net
  *
  * The one way VAT makes an HTTP request. Its own entry because it is the only one that reaches
- * `proxy-agent`, which is loaded by the first request and not by importing this. What an API key looks
+ * `proxy-agent`, which is loaded, as `node:http`, `node:https` and `node:tls` are, by the first request
+ * and not by importing this. What an API key looks
  * like, and an answer without it, are here for whoever sends one.
  */
 

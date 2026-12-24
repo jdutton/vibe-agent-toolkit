@@ -71,10 +71,19 @@ factor or a TODO. Tells and fixes: [`docs/contributing/drift-classes.md`](docs/c
 
 Bun workspaces, `tsc --build` (every package `composite: true`, internal deps `workspace:*`), Vitest,
 ESLint, vibe-validate, GitHub Actions (Node 24 × Ubuntu/Windows) — [`docs/build-system.md`](docs/build-system.md).
-`utils` depends on no internal package; the direction is utils → resources → rag/agent-skills → cli;
+`utils` depends on no internal package; the direction is utils → resources → rag/agent-skills → cli,
+and the `allowed` list of the `package-import-direction` check in `vibe-agent-toolkit.config.yaml` holds
+every edge but those of two launchers it cannot see, having no file extension (`vibe-agent-toolkit/bin/vat`
+imports cli and schema, `resource-compiler/bin/vat-compile-resources` imports schema): a new package or a new
+edge is an entry there. It governs shipping code, type-only imports included; tests, `scripts/` and a
+package's top-level `*.config.ts` may import upward, and `dev-tools` and `lab` have entries like any package.
 `cli` orchestrates, never owns domain logic ([`packages/cli/CLAUDE.md`](packages/cli/CLAUDE.md)).
-(enforced by: `bun run typecheck` for the build wiring; the `projection-sqlite-import-boundary` check in
-`vibe-agent-toolkit.config.yaml` for importers of `projection-sqlite` only, by specifier and by the target TypeScript resolves a reference to, so a `paths` alias is caught (it runs in the full validate tier and CI, not in the pre-commit tier or the editor, and its resolved-target arm makes every run parse the script-compiled tsconfigs and resolve their imports); the rest of the direction is not enforced)
+(enforced by: `bun run typecheck` for the build wiring; `package-import-direction` for the direction, both
+ways, and `projection-sqlite-import-boundary` for which files may import `projection-sqlite`, tests included.
+Both checks read the specifier and the target TypeScript resolves a reference to, so a `paths` alias is
+caught, and run in the full validate tier and CI, not in the pre-commit tier or the editor; the resolved
+half makes every run parse the script-compiled tsconfigs and resolve their imports. That `cli` owns no
+domain logic is not enforced)
 
 <!-- gen:packages-tree -->
 | Package | Ships | Purpose |
@@ -98,8 +107,8 @@ ESLint, vibe-validate, GitHub Actions (Node 24 × Ubuntu/Windows) — [`docs/bui
 
 **Adding a package, utility, schema, CLI command or dev tool**:
 [`docs/contributing/extending-the-monorepo.md`](docs/contributing/extending-the-monorepo.md) —
-nothing to register; `tsconfig.json` `references` are generated, never hand-edited.
-(enforced by: `validate-structure` for the scripts and the generated `references`; the rest is not)
+a package registers only its `allowed` entry (above); `tsconfig.json` `references` are generated, never hand-edited.
+(enforced by: `package-import-direction` for the entry; `validate-structure` for the scripts and the generated `references`; the rest is not)
 
 ## Code standards
 

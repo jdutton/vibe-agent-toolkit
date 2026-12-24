@@ -18,15 +18,21 @@
  * takes that back.
  *
  * `node:http` and `node:https` are looked up at call time on their default objects, so a test's
- * double is seen. TLS checks are Node's own: VAT has no setting that turns them off, and Node's
+ * double is seen. They, `node:tls` and the proxy library are loaded by the first request, never with
+ * this module, which nearly every command loads: loading TLS makes Node load its root certificates on
+ * another thread. `node:https` needs TLS; an `import` of `node:http` loads it too, because a namespace
+ * reads every export and `http.WebSocket` is a getter that does. So a relative `NODE_EXTRA_CA_CERTS`
+ * is looked for in the directory the process is in at its first request, not where it started.
+ *
+ * TLS checks are Node's own: VAT has no setting that turns them off, and Node's
  * `NODE_TLS_REJECT_UNAUTHORIZED` still applies.
  */
 
 import type { ClientRequest, IncomingMessage } from 'node:http';
-import nodeHttp from 'node:http';
-import nodeHttps from 'node:https';
+import type nodeHttp from 'node:http';
+import type nodeHttps from 'node:https';
 import type { Socket } from 'node:net';
-import nodeTls from 'node:tls';
+import type nodeTls from 'node:tls';
 
 import type * as ProxyLibrary from 'proxy-agent';
 
@@ -60,6 +66,14 @@ import {
   timedOut,
   writtenEarly,
 } from './policy.js';
+
+/** What a request is made with, loaded by the first one ({@link loadLibraries}). */
+interface Libraries {
+  readonly proxy: typeof ProxyLibrary;
+  readonly http: typeof nodeHttp;
+  readonly https: typeof nodeHttps;
+  readonly tls: typeof nodeTls;
+}
 
 /** The bounds on a body that is read. */
 interface BodyBounds {
@@ -182,6 +196,7 @@ function allowUnreadBytes(socket: Socket): void {
 class Exchange {
   readonly #hop: Hop;
   readonly #request: NetRequest;
+  readonly #libraries: Libraries;
   /** The URL the proxy library is given to read: all of it for plain http, which a proxy is asked for; the origin alone for https. */
   readonly #shown: string;
   /** Closes every connection opened for this request, one a proxy agent has not handed over yet included, unless it is a SOCKS agent's. */
@@ -203,17 +218,18 @@ class Exchange {
   /** The answer's status, once there is one. */
   #status: number | null = null;
 
-  constructor(hop: Hop, request: NetRequest) {
+  constructor(hop: Hop, request: NetRequest, libraries: Libraries) {
     this.#hop = hop;
+    this.#libraries = libraries;
     this.#request = request;
     this.#shown = hop.url.protocol === 'https:' ? `${hop.url.origin}/` : hop.url.href;
   }
 
-  async run(library: typeof ProxyLibrary): Promise<Exchanged> {
+  async run(): Promise<Exchanged> {
     const { signal } = this.#request;
     const cancel = (): void => this.#ended.reject(aborted(NO_REQUEST_MADE));
     signal?.addEventListener('abort', cancel, { once: true });
-    const agent = this.#agent(library);
+    const agent = this.#agent();
     let sent: ClientRequest | undefined;
     try {
       sent = this.#send(agent);
@@ -243,8 +259,9 @@ class Exchange {
   }
 
   /** The agent that picks a proxy from the environment, or none, as the library does, and says which it picked. */
-  #agent(library: typeof ProxyLibrary): ProxyLibrary.ProxyAgent {
+  #agent(): ProxyLibrary.ProxyAgent {
     const { url } = this.#hop;
+    const { proxy: library } = this.#libraries;
     const request = this.#request;
     const direct = isWrite(request) && request.route === 'direct';
     // Without `keepAlive` the request says `Connection: close`, and some servers then cut a long body short.
@@ -271,7 +288,7 @@ class Exchange {
     // An IPv6 address is bracketed in a URL and bare in a connection.
     const host = url.hostname.replaceAll(/[[\]]/gu, '');
     try {
-      const sent = (secure ? nodeHttps : nodeHttp).request({
+      const sent = (secure ? this.#libraries.https : this.#libraries.http).request({
         method: this.#request.method,
         protocol: url.protocol,
         host,
@@ -282,7 +299,7 @@ class Exchange {
         headers: this.#headers(),
         agent,
         // Node's own check, told the host: through a tunnel to an address it is otherwise given the proxy's.
-        checkServerIdentity: (_name: string, certificate: nodeTls.PeerCertificate) => nodeTls.checkServerIdentity(host, certificate),
+        checkServerIdentity: (_name: string, certificate: nodeTls.PeerCertificate) => this.#libraries.tls.checkServerIdentity(host, certificate),
       });
       this.#allow(this.#waiting, 'connection', this.#request.connectTimeoutMs);
       sent.on('error', this.#fail);
@@ -491,16 +508,22 @@ interface Before {
   readonly progress: Progress;
 }
 
+/** Load what a request is made with: the first request of a process pays for it, and one that makes none does not. */
+async function loadLibraries(): Promise<Libraries> {
+  const [proxy, http, https, tls] = await Promise.all([import('proxy-agent'), import('node:http'), import('node:https'), import('node:tls')]);
+  return { proxy, http: http.default, https: https.default, tls: tls.default };
+}
+
 /** Make `hop`, then what its answer asks for. Each hop uses up a redirect, a retry or the one login, so it ends. */
-async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library: typeof ProxyLibrary, before: Before): Promise<NetResponse> {
+async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, libraries: Libraries, before: Before): Promise<NetResponse> {
   if (request.signal?.aborted === true) throw aborted(before.progress);
-  const exchanged = await performAtNetwork('fetch', purpose, hostClassOf(hop.url), async () => await new Exchange(hop, request).run(library));
+  const exchanged = await performAtNetwork('fetch', purpose, hostClassOf(hop.url), async () => await new Exchange(hop, request, libraries).run());
   if (exchanged.next === null) return { ...exchanged.response, forwarded: before.forwarded || exchanged.response.forwarded };
   if (exchanged.next.redirected) countIo('io.net.redirects', 1);
   // Only a read is asked again, and it has no content.
   const progress = { contentSent: 0, status: exchanged.status };
   await pause(exchanged.next.waitMs, request.signal, progress);
-  return await follow(purpose, exchanged.next.hop, request, library, { forwarded: before.forwarded || exchanged.forwarded, progress });
+  return await follow(purpose, exchanged.next.hop, request, libraries, { forwarded: before.forwarded || exchanged.forwarded, progress });
 }
 
 /**
@@ -519,5 +542,5 @@ async function follow(purpose: IoPurpose, hop: Hop, request: NetRequest, library
  */
 export async function fetch(purpose: IoPurpose, url: string, request: NetRequest): Promise<NetResponse> {
   const hop = (isWrite(request) ? onlyHop : firstHop)(url, request.headers ?? {});
-  return await follow(purpose, hop, request, await import('proxy-agent'), { forwarded: false, progress: NO_REQUEST_MADE });
+  return await follow(purpose, hop, request, await loadLibraries(), { forwarded: false, progress: NO_REQUEST_MADE });
 }

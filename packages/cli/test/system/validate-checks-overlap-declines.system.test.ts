@@ -47,7 +47,8 @@ useScratchTmpdir('vat-scratch-checks-overlap-declines-');
 
 /** The member each store edit damages. */
 const MEMBER = 'docs/a.md';
-
+/** The member admitted after {@link MEMBER}, so its probe can be made to follow the spawn. */
+const LATER_MEMBER = 'docs/b.md';
 
 /** The blob-scoped tables, read off the registry, so a blob table added later is evicted too. */
 const BLOB_TABLES = storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'blob');
@@ -165,7 +166,8 @@ describe('vat validate — the checks overlap over store states the gate judges,
         return Promise.resolve();
       },
       env: (files) => ({
-        VAT_TEST_PARENT_PROBE_REFUSED: MEMBER,
+        VAT_TEST_PARENT_PROBE_REFUSED: LATER_MEMBER,
+        VAT_TEST_PARENT_PROBE_HOLD: MEMBER,
         VAT_TEST_PARENT_PROBE_TRACE: files.path('probe.trace'),
         VAT_TEST_CHILD_RELEASE_FILE: files.path('release'),
       }),
@@ -173,7 +175,8 @@ describe('vat validate — the checks overlap over store states the gate judges,
 
     for (const run of [both.overlapped, both.sequential]) {
       const tracePath = safePath.join(fixture.scratch, `run-${run.mode}`, 'probe.trace');
-      expect(fs.readFileSync(tracePath, 'utf-8'), `${run.mode}: the probe was refused`).toBe('refused\n');
+      const when = run.mode === 'overlapped' ? 'after' : 'before';
+      expect(fs.readFileSync(tracePath, 'utf-8'), `${run.mode}: the probe was refused`).toBe(`refused ${when} the spawn\n`);
     }
     // The refused probe is the run's one answer for the member: no later lane re-reads or parses
     // it, so the parent files nothing after the spawn.

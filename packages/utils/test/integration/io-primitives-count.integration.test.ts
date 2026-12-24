@@ -178,15 +178,12 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   symlinkSync: (fs, t) => fs.symlinkSync(t.member, fresh(t, 'new-link'), 'junction'),
   symlink: (fs, t) => fs.symlink(t.member, fresh(t, 'new-link'), 'junction'),
   chmod: (fs, t) => fs.chmod(fileIn(t), 0o644),
-  openFile: async (fs, t) => {
-    const file = await fs.openFile(fresh(t, 'opened.txt'), 'w');
-    await file.close();
-  },
   openForReading: async (fs, t) => {
     const reader = await fs.openForReading(fileIn(t));
     await reader.close();
   },
   openForReadingSync: (fs, t) => fs.openForReadingSync(fileIn(t)).close(),
+  openOnceSync: (fs, t) => fs.openOnceSync(fileIn(t)),
   openForReadingNoFollow: async (fs, t) => {
     const reader = await fs.openForReadingNoFollow(fileIn(t));
     await reader.close();
@@ -216,6 +213,10 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
   },
   fs: {
     ...(Object.fromEntries(Object.entries(FS_OPERATIONS).map(([name, call]) => [name, op((t) => call(ORDINARY, t))])) as Record<keyof typeof FS_OPERATIONS, Driver>),
+    openFile: op(async (t) => {
+      const file = await fsPrimitives.openFile(fresh(t, 'opened.txt'), 'w');
+      await file.close();
+    }),
     // Driven per operation below: each purpose variant against its ordinary call's counters.
     outside: op(() => fsPrimitives.outside),
     homeDirectory: op(() => fsPrimitives.homeDirectory()),
@@ -415,7 +416,7 @@ const PLACE_HALF: readonly Placed[] = [{ counts: { 'io.fs.access': 1 }, place: '
 /** The operations one driven-as-one row makes per call (none for any other kind). */
 function eachOf(counting: PrimitiveCounting): readonly Placed[] {
   if (counting.kind === 'placeHalf') return PLACE_HALF;
-  if (counting.kind === 'operations') return counting.each;
+  if (counting.kind === 'operations' || counting.kind === 'ordinaryOnly') return counting.each;
   if (counting.kind === 'operation') return asEach(counting);
   return [];
 }
@@ -461,7 +462,7 @@ function expectCounted(label: string, expected: IoDelta): void {
 }
 
 /** The kinds the drive tests below select, one test per kind group: every row is one of them. */
-const DRIVEN_AS_ONE: ReadonlySet<PrimitiveCounting['kind']> = new Set(['operation', 'operations', 'placeHalf']);
+const DRIVEN_AS_ONE: ReadonlySet<PrimitiveCounting['kind']> = new Set(['operation', 'operations', 'ordinaryOnly', 'placeHalf']);
 const DRIVEN_PER_PLACE: ReadonlySet<PrimitiveCounting['kind']> = new Set(['operationAt']);
 const DRIVEN_AS_NOTHING: ReadonlySet<PrimitiveCounting['kind']> = new Set(['countsNothing']);
 const DRIVEN_AS_VARIANTS: ReadonlySet<PrimitiveCounting['kind']> = new Set(['purposeVariants']);
@@ -717,12 +718,11 @@ describe('PRIMITIVE_COUNTERS', () => {
       expectCounted("a child's output", { 'io.fs.open': 2, 'io.fs.reads': 2, 'io.fs.readBytes': Buffer.byteLength(MEMBER_TEXT), 'io.place.root': 4 });
     });
 
-    it("an open file counts each of its writes, reads, stats and chmods at the open file's place", async () => {
+    it("an open file counts each of its writes, stats and chmods at the open file's place", async () => {
       const t = ownTree();
       await inRoot(t, async () => {
         const file = await fsPrimitives.openFile(fresh(t, 'rw.txt'), 'w+');
         await file.write('abcd');
-        await file.read(Buffer.alloc(4), 0);
         await file.stat();
         await file.chmod(0o644);
         await file.close();
@@ -733,12 +733,10 @@ describe('PRIMITIVE_COUNTERS', () => {
         open: counters['io.fs.open'],
         writes: counters['io.fs.writes'],
         writtenBytes: counters['io.fs.writtenBytes'],
-        reads: counters['io.fs.reads'],
-        readBytes: counters['io.fs.readBytes'],
         stat: counters['io.fs.stat'],
         chmod: counters['io.fs.chmod'],
         root: counters['io.place.root'],
-      }).toEqual({ open: 1, writes: 1, writtenBytes: 4, reads: 1, readBytes: 4, stat: 1, chmod: 1, root: 5 });
+      }).toEqual({ open: 1, writes: 1, writtenBytes: 4, stat: 1, chmod: 1, root: 4 });
     });
   });
 });

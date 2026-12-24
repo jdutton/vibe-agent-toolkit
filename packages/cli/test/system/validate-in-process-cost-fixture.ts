@@ -187,9 +187,18 @@ export function storedRowCount(database: DatabaseSync, table: keyof typeof PROJE
   return Number((database.prepare(`SELECT COUNT(*) AS n FROM "${name}" WHERE syntacticForm IN (${placeholders})`).get(...values) as { n: number }).n);
 }
 
+/** The member whose `resource_realizations` row a damaged copy loses: {@link damagedCopy}. */
+const DAMAGED_MEMBER = 'docs/two.md';
+
 /**
  * A copy of a warm cache with one stored row deleted, and nothing left to say it is missing: the
  * first row of `table`, or the first of one reference form when `form` is given.
+ *
+ * Of `resource_realizations`, the row of {@link DAMAGED_MEMBER}: no phase reads a directory's row,
+ * the config's or the bundled `.json`'s, and which row is first is no fact of the fixture. Row ids
+ * derive from the root's path, a new temp directory every run, and decide which rows share a group and
+ * their order in it. Every row of the other extent tables is read; blob rows are filed in content-key
+ * order, whatever the root, and the first of each table and form the arms name is read.
  *
  * @param cacheDir - The warm cache
  * @param into - An empty directory for the copy
@@ -203,7 +212,8 @@ function damagedCopy(cacheDir: string, into: string, table: keyof typeof PROJECT
   if (scope === 'extent' && form !== null) throw new Error(`"${name}" has no reference form`);
   return withStoreDatabase(into, (database) => {
     if (scope === 'extent') {
-      const row = database.prepare(`SELECT "groupId", "groupOrdinal" FROM "${name}" ORDER BY "groupId", "groupOrdinal" LIMIT 1`).get() as { groupId: number; groupOrdinal: number } | undefined;
+      const member = table === 'resourceRealizations' ? ` WHERE "path" = '${DAMAGED_MEMBER}'` : '';
+      const row = database.prepare(`SELECT "groupId", "groupOrdinal" FROM "${name}"${member} ORDER BY "groupId", "groupOrdinal" LIMIT 1`).get() as { groupId: number; groupOrdinal: number } | undefined;
       if (row === undefined) return 0;
       // The recorded count goes with it: a group short of its count is a miss, whoever reads the row.
       database.prepare('UPDATE "extent_groups" SET "rowCount" = "rowCount" - 1 WHERE "groupId" = ?').run(row.groupId);
@@ -317,7 +327,7 @@ export function declinesOf(dump: WorkCounterDump): Record<(typeof DECLINES)[numb
   return Object.fromEntries(DECLINES.map((counter) => [counter, dump.counters[counter]])) as Record<(typeof DECLINES)[number], number | undefined>;
 }
 
-/** One stored row to damage: the first of `table`, or the first of one reference form. */
+/** One stored row to damage, of `table` or of one reference form: {@link damagedCopy} says which. */
 export interface DamageTarget {
   readonly table: keyof typeof PROJECTION_TABLES;
   readonly form: string | null;

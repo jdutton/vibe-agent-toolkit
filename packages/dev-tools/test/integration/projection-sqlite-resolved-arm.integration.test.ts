@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { configOfShippedChecks, portTempDirs, runCheck } from '../check-port-differential.js';
+import { configOfShippedChecks, expectExaminedNothing, portTempDirs, runCheck } from '../check-port-differential.js';
 import { BOUNDARY_ARMS_QUERY as ARMS_QUERY, BOUNDARY_CHECK as CHECK } from '../check-port-usages.js';
 
 /** The workspace root: one program over every package's `src`, with a `paths` alias onto the backend's sources. */
@@ -68,9 +68,7 @@ describe('the resolved-target arm of projection-sqlite-import-boundary', () => {
   it('examines nothing, and so fails, over a tree with no program', async () => {
     const answer = await runCheck(uncompiled.corpus, uncompiled.cache, CHECK);
 
-    expect(answer.population.length).toBeGreaterThan(0);
-    expect(answer.examined).toBe(0);
-    expect(answer.runFindings.filter((finding) => finding.startsWith('RESOURCE_CHECK_EXAMINED_NOTHING'))).toHaveLength(1);
+    expectExaminedNothing(answer);
     // The alias is invisible without a program, so only the specifier finding is left.
     expect(answer.findings).toStrictEqual(['packages/resources/src/relative.ts:1']);
   });

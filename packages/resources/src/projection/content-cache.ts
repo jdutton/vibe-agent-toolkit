@@ -56,9 +56,9 @@
  * `docs/contributing/known-defects.md`, not a property to rely on.
  */
 
-import { countWork, decodeTextContent, isVatError, memoized, relativeEscapesRoot, safePath, TextTooLargeError, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { countWork, decodeTextContent, isVatError, relativeEscapesRoot, safePath, TextTooLargeError, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type { GitMember, GitMembers } from '@vibe-agent-toolkit/utils/git';
-import { openFile, readTextContent } from '@vibe-agent-toolkit/utils/io';
+import { openOnceSync, readTextContent } from '@vibe-agent-toolkit/utils/io';
 
 import {
   type ContentKey,
@@ -124,16 +124,19 @@ interface OpenRefusal {
  * the file's own bytes is (a member's bytes come from git; a warm admission's from the store),
  * counted as the stat it is. An open and a close, reading nothing: it fails exactly as a disk
  * read's own open would, a Windows sharing lock included, where a permission check (`access`)
- * succeeds.
+ * succeeds. Never waits on a named pipe.
+ *
+ * Synchronous: an open and a close take microseconds, and a turn of the event loop and a thread per
+ * file cost several times that over a whole tree. So nothing else of the process runs between two
+ * members of a run that finds every size in the store.
  *
  * @param absolutePath - The file
  * @returns The refusal, or `null` when the file can be opened
  */
-async function openRefusal(absolutePath: string): Promise<OpenRefusal | null> {
+function openRefusal(absolutePath: string): OpenRefusal | null {
   countWork('fs.stat', 1);
   try {
-    const file = await openFile(absolutePath, 'r');
-    await file.close();
+    openOnceSync(absolutePath);
     return null;
   } catch (error) {
     return { refused: error };
@@ -198,7 +201,7 @@ export class RunContentCache {
   /** The size of each member the store already holds facts of, by member key ({@link learnSizes}): git is asked for no other. */
   readonly #storedSizes = new Map<ContentKey, number>();
   /** {@link openRefusal}'s answer by resolved path: one probe (one `fs.stat`) per file per run, whichever lane asks. */
-  readonly #openRefusals = new Map<string, Promise<OpenRefusal | null>>();
+  readonly #openRefusals = new Map<string, OpenRefusal | null>();
 
   /**
    * @param membersOf - The run's git members ({@link RunMembersOf}). Required: a run that keys
@@ -291,8 +294,13 @@ export class RunContentCache {
    * @param absolutePath - The file
    * @returns The refusal, or `null` when the file can be read
    */
-  openRefusal(absolutePath: string): Promise<OpenRefusal | null> {
-    return memoized(this.#openRefusals, safePath.resolve(absolutePath), () => openRefusal(absolutePath));
+  openRefusal(absolutePath: string): OpenRefusal | null {
+    const resolved = safePath.resolve(absolutePath);
+    const held = this.#openRefusals.get(resolved);
+    if (held !== undefined) return held;
+    const refusal = openRefusal(absolutePath);
+    this.#openRefusals.set(resolved, refusal);
+    return refusal;
   }
 
   /**
@@ -407,7 +415,7 @@ export class RunContentCache {
       countWork('content.read', 1);
       return text;
     }
-    const refusal = await this.openRefusal(absolutePath);
+    const refusal = this.openRefusal(absolutePath);
     if (refusal !== null) throw refusal.refused;
     return decodeTextContent(await found.members.bytesOf(found.member)).text;
   }
@@ -433,7 +441,7 @@ export class RunContentCache {
    */
   async #admitMember({ member, members }: FoundMember, absolutePath: string, key: string, parserKind: ParserKind): Promise<void> {
     if (this.#refused.has(key)) throw this.#refused.get(key);
-    const refusal = await this.openRefusal(absolutePath);
+    const refusal = this.openRefusal(absolutePath);
     if (refusal !== null) throw refusal.refused;
     const size = this.#storedSizes.get(memberKey(member, parserKind)) ?? await members.sizeOf(member);
     try {

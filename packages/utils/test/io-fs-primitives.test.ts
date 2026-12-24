@@ -22,6 +22,7 @@ import {
   openFile,
   openForReading,
   openForReadingSync,
+  openOnceSync,
   operatorUserName,
   outside,
   readdir,
@@ -186,17 +187,10 @@ describe('io/fs/primitives', () => {
         'io.fs.writtenBytes': 3,
         'io.place.root': 1,
       });
-      const buffer = new Uint8Array(8);
-      expect(await ioDeltaIn(root, () => opened.read(buffer, 0))).toEqual({
-        'io.fs.reads': 1,
-        'io.fs.readBytes': 3,
-        'io.place.root': 1,
-      });
-      expect([...buffer.subarray(0, 3)]).toEqual([1, 2, 3]);
       expect(await ioDeltaIn(root, () => opened.chmod(0o600))).toEqual(once('io.fs.chmod'));
       expect(await ioDeltaIn(root, () => opened.stat())).toEqual(once('io.fs.stat'));
       expect(await ioDeltaIn(root, () => opened.close())).toEqual({});
-      expect(Object.keys(opened).toSorted((a, b) => a.localeCompare(b))).toEqual(['chmod', 'close', 'read', 'stat', 'write']);
+      expect(Object.keys(opened).toSorted((a, b) => a.localeCompare(b))).toEqual(['chmod', 'close', 'stat', 'write']);
     });
 
     it('openForReading counts the open and its one fstat, and knows the size', async () => {
@@ -259,6 +253,15 @@ describe('io/fs/primitives', () => {
       opened.close();
       expect(Buffer.from(buffer).toString('utf-8')).toBe(FILE_TEXT);
       expect(opened.mode).toBe(nodeFs.statSync(at('file.txt')).mode);
+    });
+
+    it('openOnceSync counts one open, closes the file, and throws what the open throws', async () => {
+      const opened = vi.spyOn(nodeFs, 'openSync');
+      const closed = vi.spyOn(nodeFs, 'closeSync');
+      expect(await ioDeltaIn(root, () => openOnceSync(at('file.txt')))).toEqual(once('io.fs.open'));
+      expect(closed.mock.calls).toEqual([[opened.mock.results[0]?.value]]);
+      expect(await ioDeltaIn(root, () => failing(() => openOnceSync(at('absent'))))).toEqual(once('io.fs.open'));
+      expect(() => openOnceSync(at('absent'))).toThrow(expect.objectContaining({ code: 'ENOENT', syscall: 'open' }));
     });
 
     // readAll reads to the end, as readFile does: the size a caller checked (a parse cap, an archive

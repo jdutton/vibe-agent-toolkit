@@ -170,26 +170,30 @@ describe('RunContentCache.openRefusal', () => {
   });
 
   it('opens the file for reading once per run, closes it, and reads nothing', async () => {
-    const opened = vi.spyOn(nodeFs.promises, 'open');
+    const opened = vi.spyOn(nodeFs, 'openSync');
+    const closed = vi.spyOn(nodeFs, 'closeSync');
     const cache = new RunContentCache(NO_GIT_MEMBERS);
 
-    const moved = await ioMovedBy(async () => {
-      expect(await cache.openRefusal(docPath())).toBeNull();
-      expect(await cache.openRefusal(docPath())).toBeNull();
+    const moved = await ioMovedBy(() => {
+      expect(cache.openRefusal(docPath())).toBeNull();
+      expect(cache.openRefusal(docPath())).toBeNull();
     });
 
-    expect(moved).toMatchObject({ 'io.fs.open': 1, 'io.fs.reads': 0 });
-    expect(opened.mock.calls.map(([path, flags]) => [path, flags])).toEqual([[docPath(), 'r']]);
-    const handle = await (opened.mock.results[0]?.value as ReturnType<typeof nodeFs.promises.open>);
-    expect(handle.fd, 'a closed handle has no descriptor').toBe(-1);
+    expect(moved).toMatchObject({ 'io.fs.open': 1, 'io.fs.stat': 0, 'io.fs.reads': 0 });
+    // Without blocking: the tree may hold a named pipe by now, where a member's file was.
+    const nonBlocking: number | undefined = nodeFs.constants.O_NONBLOCK;
+    expect(opened.mock.calls).toEqual([[docPath(), nodeFs.constants.O_RDONLY | (nonBlocking ?? 0)]]);
+    expect(closed.mock.calls, 'the one descriptor opened is closed').toEqual([[opened.mock.results[0]?.value]]);
   });
 
   it('answers what the open threw, for a file whose permissions allow it: a lock refuses only an open', async () => {
     // Windows refuses to open a file another process holds without sharing; a permission check allows it.
     const locked = Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
-    vi.spyOn(nodeFs.promises, 'open').mockRejectedValue(locked);
+    vi.spyOn(nodeFs, 'openSync').mockImplementation(() => {
+      throw locked;
+    });
 
-    expect(await new RunContentCache(NO_GIT_MEMBERS).openRefusal(docPath())).toEqual({ refused: locked });
+    expect(new RunContentCache(NO_GIT_MEMBERS).openRefusal(docPath())).toEqual({ refused: locked });
     await expect(nodeFs.promises.access(docPath(), nodeFs.constants.R_OK)).resolves.toBeUndefined();
   });
 });

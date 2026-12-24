@@ -931,6 +931,115 @@ resources:
           AND (i.specifier = o.name
                OR substr(i.specifier, 1, length(o.name) + 1) = o.name || '/')
         ORDER BY path, finding_line, finding_column
+    package-import-direction:
+      description: >-
+        A package's shipping code imports an internal package it may not, by specifier or by
+        the target TypeScript resolves the reference to; or a workspace member has no entry in
+        this check's allowed list; or an entry of the list is used by nothing.
+      # CLAUDE.md ("Monorepo layout and build") states the direction; `allowed` is the one place
+      # the edges are written. Proved over a corpus by
+      # packages/dev-tools/test/integration/package-import-direction.integration.test.ts.
+      # projection-sqlite-import-boundary below stays beside it: that one names the single CLI file
+      # that may import the backend and holds tests, scripts and root files to it as well, which a
+      # package-level edge cannot say.
+      severity: error
+      # `allowed` is (package, internal package it may import), by directory under packages/; NULL
+      # is "none". A type-only import counts: it is still a dependency of the published types.
+      #
+      # `shipping` is every routed file of a member but its tests, its build scripts and its tool
+      # configs (a `*.config.ts` directly in the package directory, nothing else), which may import
+      # upward (their packages are devDependencies). dev-tools and lab
+      # are private and held to their entries like any other package; no entry allows importing either.
+      # A file with no script extension is not routed, so the two `bin/` launchers are not seen here:
+      # vibe-agent-toolkit's imports cli and schema, resource-compiler's imports schema.
+      # Nor seen: `import.meta.resolve`, `require.resolve` and `createRequire(...).resolve`, a
+      # non-literal `import(name)`, and a relative path through `node_modules` no program resolves.
+      #
+      # `reached` is every reference from a shipping file into another member, once per reference
+      # and member: by package name or lexical path (`target` NULL), and by the resolved target of a
+      # reference under any demanded config, which is what sees a `paths` alias.
+      with: |-
+        allowed(package, may) AS (
+          VALUES ('utils', NULL),
+                 ('schema', NULL),
+                 ('discovery', 'utils'),
+                 ('lab', 'schema'), ('lab', 'utils'),
+                 ('resources', 'schema'), ('resources', 'utils'),
+                 ('projection-sqlite', 'resources'), ('projection-sqlite', 'utils'),
+                 ('rag', 'resources'), ('rag', 'utils'),
+                 ('rag-lancedb', 'rag'), ('rag-lancedb', 'resources'), ('rag-lancedb', 'utils'),
+                 ('resource-compiler', 'resources'), ('resource-compiler', 'schema'), ('resource-compiler', 'utils'),
+                 ('agent-skills', 'resources'), ('agent-skills', 'schema'), ('agent-skills', 'utils'),
+                 ('claude-marketplace', 'agent-skills'), ('claude-marketplace', 'resources'),
+                 ('claude-marketplace', 'schema'), ('claude-marketplace', 'utils'),
+                 ('cli', 'agent-skills'), ('cli', 'claude-marketplace'), ('cli', 'discovery'),
+                 ('cli', 'projection-sqlite'), ('cli', 'rag'), ('cli', 'rag-lancedb'),
+                 ('cli', 'resources'), ('cli', 'schema'), ('cli', 'utils'),
+                 ('dev-tools', 'agent-skills'), ('dev-tools', 'claude-marketplace'), ('dev-tools', 'resources'),
+                 ('dev-tools', 'schema'), ('dev-tools', 'utils'),
+                 ('vat-development-agents', NULL),
+                 ('vibe-agent-toolkit', NULL)
+        ),
+        edges AS (
+          SELECT 'packages/' || package AS dir, 'packages/' || may AS mayDir FROM allowed
+        ),
+        members AS (
+          SELECT root, path, dir, name FROM workspace_packages WHERE workspaceRoot = 0
+        ),
+        shipping AS MATERIALIZED (
+          SELECT r.root, r.path, m.dir
+          FROM ts__routes r
+          JOIN members m ON m.root = r.root AND substr(r.path, 1, length(m.dir) + 1) = m.dir || '/'
+          WHERE substr(r.path, 1, length(m.dir) + 6) <> m.dir || '/test/'
+            AND substr(r.path, 1, length(m.dir) + 9) <> m.dir || '/scripts/'
+            AND NOT (r.path GLOB '*.config.ts' AND instr(substr(r.path, length(m.dir) + 2), '/') = 0)
+        ),
+        reached AS MATERIALIZED (
+          SELECT f.root, f.path, f.ordinal, f.dir, m.dir AS toDir,
+                 -- SQLite takes a bare column from the row that holds the lone MIN, so the target is that config's.
+                 MIN(f.config) AS config, f.target
+          FROM (
+            SELECT s.root, s.path, s.dir, i.ordinal, i.package, i.lexicalTarget AS reaches, NULL AS config, NULL AS target
+            FROM shipping s
+            JOIN ts_imports i ON i.root = s.root AND i.path = s.path
+            UNION ALL
+            SELECT s.root, s.path, s.dir, t.ordinal, NULL, t.target, t.config, t.target
+            FROM shipping s
+            JOIN ts_import_targets t ON t.root = s.root AND t.path = s.path
+          ) f
+          JOIN members m ON m.root = f.root AND m.dir <> f.dir
+            AND (f.package = m.name OR substr(f.reaches, 1, length(m.dir) + 1) = m.dir || '/')
+          GROUP BY f.root, f.path, f.ordinal, m.dir
+        )
+      # Zero, and so a failed run, when no program was resolved: the resolved arm would
+      # otherwise pass over an empty graph.
+      examined: SELECT COUNT(*) FROM shipping WHERE EXISTS (SELECT 1 FROM ts_program_files)
+      sql: |-
+        SELECT r.path AS path, i.nodeLine AS finding_line, i.nodeColumn AS finding_column,
+               r.path || ' references "' || i.specifier || '" (' || i.kind || '), which '
+                 || coalesce('TypeScript resolves under ' || r.config || ' to ' || r.target, 'names ' || r.toDir)
+                 || '. ' || r.dir || ' may not import ' || r.toDir
+                 || ': move the shared code to a package both may import.' AS problem
+        FROM reached r
+        JOIN ts_imports i ON i.root = r.root AND i.path = r.path AND i.ordinal = r.ordinal
+        WHERE NOT EXISTS (SELECT 1 FROM edges e WHERE e.dir = r.dir AND e.mayDir = r.toDir)
+        UNION ALL
+        SELECT m.path, NULL, NULL,
+               m.dir || ' has no entry in the package-import-direction check, so nothing says what it may'
+                 || ' import. Add one to its allowed list in vibe-agent-toolkit.config.yaml.'
+        FROM members m
+        WHERE NOT EXISTS (SELECT 1 FROM edges e WHERE e.dir = m.dir)
+        UNION ALL
+        -- The list held the other way: an entry nothing uses would admit an import nobody decided on.
+        SELECT 'vibe-agent-toolkit.config.yaml', NULL, NULL,
+               'The package-import-direction check '
+                 || CASE WHEN e.mayDir IS NULL THEN 'names ' || e.dir || ', which is not a workspace member'
+                         ELSE 'lets ' || e.dir || ' import ' || e.mayDir || ', which no shipping file of it does' END
+                 || '. Remove the entry.'
+        FROM edges e
+        WHERE CASE WHEN e.mayDir IS NULL THEN NOT EXISTS (SELECT 1 FROM members m WHERE m.dir = e.dir)
+                   ELSE NOT EXISTS (SELECT 1 FROM reached r WHERE r.dir = e.dir AND r.toDir = e.mayDir) END
+        ORDER BY path, finding_line, finding_column
     projection-sqlite-import-boundary:
       description: >-
         A script outside the files that may import the storage backend

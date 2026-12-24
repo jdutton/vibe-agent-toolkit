@@ -85,7 +85,7 @@ fixed.
 | 429 | The `GET` is sent again up to twice, after the time `Retry-After` gives (seconds or a date), or after 60 seconds when it gives none. The shortest wait is 250 milliseconds, even for `Retry-After: 0` or a date that has passed. If it asks for more than 60 seconds, the 429 is the answer. |
 | The URL | Requested as it is written, without its `#fragment`. |
 | A login in the URL | Sent only after the server answers 401 asking for Basic, and only to that scheme, host and port. Digest is not supported. |
-| TLS | Node's own checks. VAT has no setting that turns checks off; `NODE_TLS_REJECT_UNAUTHORIZED` still applies. For a private certificate authority, set `NODE_EXTRA_CA_CERTS`. |
+| TLS | Node's own checks. VAT has no setting that turns checks off; `NODE_TLS_REJECT_UNAUTHORIZED` still applies. For a private certificate authority, set `NODE_EXTRA_CA_CERTS` to an absolute path: with `--cwd`, a relative one is looked for in the directory `--cwd` names. |
 | User agent | VAT's own, which names VAT and links to its repository. A `linkAuth` provider's headers can replace it. |
 | Number at once | No limit: all links not in the cache are requested together. |
 

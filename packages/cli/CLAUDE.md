@@ -15,7 +15,7 @@ Audit and related commands (`vat audit`, `vat skills validate`, `vat resources v
 
 ### The CLI Must Remain "Dumb"
 
-**Critical Rule**: The CLI package sits at the top of the dependency chain. No other package can depend on it. This means:
+**Critical Rule**: The CLI is the orchestrator: no package's library code imports it; only the vibe-agent-toolkit and vat-development-agents packages depend on it, to ship the `vat` command. This means:
 
 ✅ **CLI SHOULD contain**:
 - Command definitions and argument parsing (Commander.js)

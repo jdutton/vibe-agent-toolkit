@@ -110,6 +110,12 @@ afterEach(async () => {
   removeTempDir(dir);
 });
 
+/** Require that opening the file refused each ask, and that no byte was read, from the disk or from git. */
+async function expectOpenRefused(...asks: readonly (() => Promise<unknown>)[]): Promise<void> {
+  for (const ask of asks) await expect(ask()).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
+  expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
+}
+
 describe('RunContentCache over members', () => {
   it('keys a member by its object name with no disk read and no hash', async () => {
     committed({ [DOC]: LF_TEXT });
@@ -242,6 +248,16 @@ describe('RunContentCache over members', () => {
     }
   });
 
+  it('refuses a member whose file is gone since the snapshot, though git still holds its bytes', async () => {
+    committed({ [DOC]: LF_TEXT });
+    const path = safePath.join(dir, DOC);
+    const members = membersOf(dir, objects);
+    rmSync(path);
+    const cache = new RunContentCache({ root: dir, resolve: () => members });
+
+    await expectOpenRefused(() => cache.key(path, 'markdown'), () => cache.read(path, 'markdown'));
+  });
+
   it('reads and hashes from disk, exactly as before, with no members', async () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(NO_GIT_MEMBERS);
@@ -349,6 +365,15 @@ describe('RunContentCache.readPastCap', () => {
 
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 2, refused: 1 });
     expect(cache.stats.entries).toBe(0);
+  });
+
+  it('refuses a member past the cap whose file is gone since the snapshot, though git still holds its bytes', async () => {
+    const { path } = oversizeAutocrlfMember();
+    const members = membersOf(dir, objects);
+    rmSync(path);
+    const cache = new RunContentCache({ root: dir, resolve: () => members });
+
+    await expectOpenRefused(() => cache.readPastCap(path));
   });
 
   it('reads a non-member past the cap from disk, counted as a read, never hashed', async () => {
