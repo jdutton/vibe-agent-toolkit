@@ -187,17 +187,10 @@ describe('io/fs/primitives', () => {
         'io.fs.writtenBytes': 3,
         'io.place.root': 1,
       });
-      const buffer = new Uint8Array(8);
-      expect(await ioDeltaIn(root, () => opened.read(buffer, 0))).toEqual({
-        'io.fs.reads': 1,
-        'io.fs.readBytes': 3,
-        'io.place.root': 1,
-      });
-      expect([...buffer.subarray(0, 3)]).toEqual([1, 2, 3]);
       expect(await ioDeltaIn(root, () => opened.chmod(0o600))).toEqual(once('io.fs.chmod'));
       expect(await ioDeltaIn(root, () => opened.stat())).toEqual(once('io.fs.stat'));
       expect(await ioDeltaIn(root, () => opened.close())).toEqual({});
-      expect(Object.keys(opened).toSorted((a, b) => a.localeCompare(b))).toEqual(['chmod', 'close', 'read', 'stat', 'write']);
+      expect(Object.keys(opened).toSorted((a, b) => a.localeCompare(b))).toEqual(['chmod', 'close', 'stat', 'write']);
     });
 
     it('openForReading counts the open and its one fstat, and knows the size', async () => {

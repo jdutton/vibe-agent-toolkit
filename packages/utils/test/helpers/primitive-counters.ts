@@ -68,6 +68,8 @@ export type PrimitiveCounting =
    * the executable up on PATH (classified) before it starts it (at its spawn place).
    */
   | { readonly kind: 'operations'; readonly each: readonly [OperationCounting, OperationCounting, ...OperationCounting[]] }
+  /** One operation with no purpose variant: no caller outside `utils` can reach it. */
+  | { readonly kind: 'ordinaryOnly'; readonly each: readonly [OperationCounting] }
   /** An operation whose place is its first argument ({@link SpawnPlace}): each place's counter. */
   | {
       readonly kind: 'operationAt';
@@ -200,7 +202,7 @@ export const PRIMITIVE_COUNTERS = {
     symlink: SYMLINK,
     chmod: once('io.fs.chmod'),
     // The open alone; the counted file's own operations count as they are made.
-    openFile: OPEN,
+    openFile: { kind: 'ordinaryOnly', each: [OPEN] },
     openForReading: OPEN_FOR_READING,
     openForReadingSync: OPEN_FOR_READING,
     openOnceSync: OPEN,
@@ -281,7 +283,7 @@ export const PRIMITIVE_COUNTERS = {
 /** The places one entry can move. */
 export function placesOf(counting: PrimitiveCounting): readonly PrimitivePlace[] {
   if (counting.kind === OPERATION) return [counting.place];
-  if (counting.kind === 'operations') return counting.each.map((part) => part.place);
+  if (counting.kind === 'operations' || counting.kind === 'ordinaryOnly') return counting.each.map((part) => part.place);
   if (counting.kind === 'operationAt') return Object.values(counting.places);
   if (counting.kind === 'placeHalf') return [CLASSIFIED];
   return [];
@@ -290,7 +292,7 @@ export function placesOf(counting: PrimitiveCounting): readonly PrimitivePlace[]
 /** The op counters one entry moves. */
 export function movesOf(counting: PrimitiveCounting): readonly IoOpCounter[] {
   if (counting.kind === OPERATION || counting.kind === 'operationAt') return Object.keys(counting.counts) as IoOpCounter[];
-  if (counting.kind === 'operations') return counting.each.flatMap((part) => Object.keys(part.counts) as IoOpCounter[]);
+  if (counting.kind === 'operations' || counting.kind === 'ordinaryOnly') return counting.each.flatMap((part) => Object.keys(part.counts) as IoOpCounter[]);
   return [];
 }
 

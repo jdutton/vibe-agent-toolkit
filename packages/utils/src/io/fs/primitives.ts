@@ -19,7 +19,7 @@
  *
  * Each operation is written once, taking the purpose first (`null` for an ordinary call): the
  * exports here are the ordinary calls, and {@link outside} is the same operations with a REQUIRED
- * purpose.
+ * purpose, but for {@link openFile}, which only VAT's own tree changes call.
  *
  * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName}, {@link operatorUserName},
  * {@link currentDirectory} and {@link changeDirectory} act on process state, as the environment does; a later primitive acting on a path built from them is
@@ -353,8 +353,6 @@ const chmodAs = async (purpose: CalledWith, path: string, mode: number): Promise
  * against the root it was opened under. No handle leaves: this is the whole surface.
  */
 export interface CountedFile {
-  /** Read up to `buffer.byteLength` bytes into `buffer` at `position`; returns the bytes read. */
-  read(buffer: Uint8Array, position: ReadPosition): Promise<number>;
   /** Write all of `bytes` at the current position. */
   write(bytes: string | Uint8Array): Promise<void>;
   stat(): Promise<Stats>;
@@ -365,13 +363,10 @@ export interface CountedFile {
 /** The entry point an open file's operations are listed under. */
 const OPEN_FILE = 'openFile';
 
-const openFileAs = async (purpose: CalledWith, path: string, flags: string | number, mode?: number): Promise<CountedFile> => {
+const openFileAs = async (purpose: CalledWith, path: string, flags: string): Promise<CountedFile> => {
   const later = performLater(OPEN_FILE, path, purpose);
-  const handle = await performAsync(OPEN_FILE, OP.open, path, purpose, () => nodeFs.promises.open(path, flags, mode));
+  const handle = await performAsync(OPEN_FILE, OP.open, path, purpose, () => nodeFs.promises.open(path, flags));
   return {
-    async read(buffer, position) {
-      return countRead((await later.async(OP.reads, () => handle.read(buffer, 0, buffer.byteLength, position))).bytesRead);
-    },
     async write(bytes) {
       await later.async(OP.writes, () => handle.writeFile(bytes));
       countWritten(byteLengthOf(bytes, undefined));
@@ -772,7 +767,6 @@ export const outside = Object.freeze({
   symlinkSync: purposed(symlinkSyncAs),
   symlink: purposed(symlinkAs),
   chmod: purposed(chmodAs),
-  openFile: purposed(openFileAs),
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),
   openOnceSync: purposed(openOnceSyncAs),
