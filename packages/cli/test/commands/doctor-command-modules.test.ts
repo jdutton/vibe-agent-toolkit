@@ -13,8 +13,10 @@
  * into an integration test, and could not produce a controlled failure anyway.
  */
 
+import { Command } from 'commander';
 import { describe, expect, it, vi } from 'vitest';
 
+import { bindVerbActions } from '../../src/utils/verb-loaders.js';
 import {
   assertCheck,
   assertCheckPassed,
@@ -101,6 +103,21 @@ describe('checkCommandModules', () => {
       suggestionContains: 'Reinstall',
     });
     expect(result.message).not.toContain('further failure');
+  });
+
+  it('names the group whose own module loads and whose verb module does not', async () => {
+    const group = new Command('resources');
+    group.command('query');
+    bindVerbActions(group, { query: async () => { throw moduleNotFound('./query.js'); } });
+    setLoaders({ audit: loads, resources: async () => group });
+
+    const result = await checkCommandModules();
+
+    assertCheck(result, CHECK_COMMAND_MODULES, {
+      outcome: 'fail',
+      messageContains: ['1 of 2', 'resources', 'ERR_MODULE_NOT_FOUND', './query.js'],
+      suggestionContains: 'Reinstall',
+    });
   });
 
   it('lists every broken command but surfaces only the first reason', async () => {

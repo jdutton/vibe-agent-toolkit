@@ -217,16 +217,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** the link validators in [`agent-skills`](../../packages/agent-skills/src/validators/)
 - **Fix:** one code for one cause, emitted by one validator that every lane calls.
 
-### `command-refusal.ts` imports the whole agent-skills barrel for six constants
-
-- **Severity:** Minor · **Effort:** S · **User-visible:** no
-- **Mechanism:** the refusal map exists so a helper that only needs to refuse does not load heavy
-  modules. It still imports six code constants from `@vibe-agent-toolkit/agent-skills`, whose
-  package exports only `.`, so loading the map loads the whole barrel.
-- **Where:** [`command-refusal.ts:22-29`](../../packages/cli/src/utils/command-refusal.ts),
-  [`agent-skills/package.json`](../../packages/agent-skills/package.json) (`exports`)
-- **Fix:** add a light agent-skills subpath that exports the code constants, and import from it.
-
 ### `vat skill test run` with an expired `claude` login is `INTERNAL_ERROR`
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes

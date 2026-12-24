@@ -1,12 +1,10 @@
+import { SKILL_SOURCE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { isFsFaultError, isNotARegularFileError, recordSuppressedFault, safePath, shownName, toForwardSlash, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { applyTreePlanOrLeftover, copyTree, followedRealpath, followedStatSync, mkdirSyncReal, outside, planTreeChanges, renameFileAtomic } from '@vibe-agent-toolkit/utils/io';
 
 import { hashDirectory } from './content-hash.js';
 import { SkillStagingNotOwnedError } from './source-errors.js';
 import type { ResolvedSkillSource, ResolveSkillSourceContext } from './types.js';
-
-/** The `VatError` code of a skill source staging refuses on purpose: one holding a symlink, or a named pipe, socket or device (§7). */
-export const SKILL_SOURCE_UNREADABLE_CODE = 'SKILL_SOURCE_UNREADABLE';
 
 /**
  * A skill source staging refuses on purpose — an entry that is a symlink, which staging never

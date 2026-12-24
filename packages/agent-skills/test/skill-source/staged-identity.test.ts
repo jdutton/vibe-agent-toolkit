@@ -4,6 +4,7 @@
  */
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 
+import { SKILL_SOURCE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { type FaultFsSession, type FaultRule, installFaultFs, plantFiles, untracedFs } from '@vibe-agent-toolkit/utils/testing';
@@ -13,7 +14,6 @@ import { hashDirectory } from '../../src/skill-source/content-hash.js';
 import { resolveNpmSource } from '../../src/skill-source/sources/npm-source.js';
 import { resolvePathSource } from '../../src/skill-source/sources/path-source.js';
 import { resolveVendoredSource } from '../../src/skill-source/sources/vendored-source.js';
-import { SKILL_SOURCE_UNREADABLE_CODE } from '../../src/skill-source/stage.js';
 import type { ResolvedSkillSource } from '../../src/skill-source/types.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 

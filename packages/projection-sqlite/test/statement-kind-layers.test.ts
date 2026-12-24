@@ -11,7 +11,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 
-import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/resources';
+import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
 import { isVatError, readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

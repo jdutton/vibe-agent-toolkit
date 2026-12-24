@@ -54,6 +54,7 @@
  * forgets the tree.
  */
 
+import { PROJECTION_STORE_READ_FAILED_CODE } from '@vibe-agent-toolkit/schema';
 import { appendAll, compareCodeUnits, VatError } from '@vibe-agent-toolkit/utils';
 
 import { parseContentKey, type ContentKey } from '../content-key.js';
@@ -92,9 +93,6 @@ import {
   type RowSetWrite,
 } from './store.js';
 import { PROJECTION_TABLES } from './table-registry.js';
-
-/** The code of a stored tier that could not be read ({@link StoreTierReadError}): the store's refusal. */
-export const PROJECTION_STORE_READ_FAILED_CODE = 'PROJECTION_STORE_READ_FAILED';
 
 /** A stored tier the reader holds per unit: content-keyed blob facts, or row sets. */
 type HeldTierName = 'blob' | 'rowSet';

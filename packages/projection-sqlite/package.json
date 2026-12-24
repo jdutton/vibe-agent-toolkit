@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "@vibe-agent-toolkit/resources": "workspace:*",
+    "@vibe-agent-toolkit/schema": "workspace:*",
     "@vibe-agent-toolkit/utils": "workspace:*"
   },
   "publishConfig": {

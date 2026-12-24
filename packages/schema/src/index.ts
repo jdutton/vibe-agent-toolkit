@@ -27,6 +27,9 @@ export * from './exit-code.js';
 // Which refusal a classified filesystem fault is (side × class)
 export * from './fs-fault-refusals.js';
 
+// The codes the domain packages throw that a command maps to a refusal
+export * from './library-error-codes.js';
+
 // package.json `vat` metadata
 export {
   SKILL_NAME_REGEX,

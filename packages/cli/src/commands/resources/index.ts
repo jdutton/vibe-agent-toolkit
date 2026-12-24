@@ -7,13 +7,10 @@ import { Command, Option } from 'commander';
 
 import { baseOption } from '../../utils/base-option.js';
 import { collectRepeated } from '../../utils/repeatable-option.js';
+import { bindVerbActions } from '../../utils/verb-loaders.js';
 
 import { builtinCheckList, builtinSqlTwins } from './builtin-help.js';
 import { SUPERVISION_SIGNAL_CONTRACT } from './check-supervisor.js';
-import { checkCommand } from './check.js';
-import { queryCommand } from './query.js';
-import { scanCommand } from './scan.js';
-import { validateCommand } from './validate.js';
 
 /** What every subcommand's `--debug` flag says it does. */
 const DEBUG_HELP = 'Enable debug logging';
@@ -137,7 +134,6 @@ Configuration:
     .option('--verbose', 'Show full file list with details')
     .option('--collection <id>', 'Filter by collection ID')
     .addOption(yamlOrJsonFormat())
-    .action(scanCommand)
     .addHelpText(
       'after',
       `
@@ -213,7 +209,6 @@ Examples:
     )
     .addOption(supervisedByOption())
     .addOption(yamlOrJsonFormat())
-    .action(queryCommand)
     .addHelpText(
       'after',
       `
@@ -393,7 +388,6 @@ Examples:
     )
     .addOption(supervisedByOption())
     .addOption(yamlOrJsonFormat())
-    .action(checkCommand)
     .addHelpText(
       'after',
       `
@@ -751,7 +745,6 @@ Examples:
     .option('--check-html-anchors', 'Strictly validate HTML fragment anchors against element ids (default: false; HTML fragments are often runtime-defined by JS)')
     .option('--no-cache', 'Disable every disk cache for this run: the parse cache and the external URL cache (parses every file and checks every URL again; the stored URL answers are replaced or removed)')
     .option('--no-check-frontmatter-links', 'Skip frontmatter URI-reference link validation across all collections (default: enabled)')
-    .action(validateCommand)
     .addHelpText(
       'after',
       `
@@ -953,6 +946,13 @@ Examples:
         and configure schemas per collection in config file
 `
     );
+
+  bindVerbActions(resources, {
+    scan: async () => (await import('./scan.js')).scanCommand,
+    query: async () => (await import('./query.js')).queryCommand,
+    check: async () => (await import('./check.js')).checkCommand,
+    validate: async () => (await import('./validate.js')).validateCommand,
+  });
 
   return resources;
 }

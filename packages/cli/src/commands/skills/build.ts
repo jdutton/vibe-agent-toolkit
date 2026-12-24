@@ -61,9 +61,10 @@ import {
 } from '../../utils/issue-rendering.js';
 import { type createLogger } from '../../utils/logger.js';
 import { requireProjectRoot } from '../../utils/project-root-policy.js';
-import { runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext, type RunContext } from '../../utils/resource-loader.js';
+import { NO_HOME_SETTLED_LISTENER, withRunContext, type RunContext } from '../../utils/resource-loader.js';
 import { verdictBanner } from '../../utils/run-integrity.js';
 import { collectDeclaredEvalSuites, mergeSkillPackagingConfig, publishScope } from '../../utils/skill-packaging-config.js';
+import { runSkillRegistries } from '../../utils/skill-registries.js';
 import { applyConfigVerdicts } from '../../utils/verdict-helpers.js';
 import type { PhaseOutcome } from '../phase-utils.js';
 

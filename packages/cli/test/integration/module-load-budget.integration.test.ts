@@ -552,6 +552,47 @@ function deepConfig(wrap: (inner: unknown) => unknown): string {
   return JSON.stringify({ files: ['a.ts'], deep: nested });
 }
 
+const CONTRACT_PACKAGES = ['schema', 'utils'];
+const RESOURCES_PACKAGES = ['resources', ...CONTRACT_PACKAGES];
+const STORE_PACKAGES = ['projection-sqlite', ...RESOURCES_PACKAGES];
+
+describe('module load budget: the VAT packages a command loads (integration)', () => {
+  let fixture: ReturnType<typeof committedTree>;
+
+  beforeAll(() => {
+    fixture = committedTree('vat-modload-packages-', {
+      'vibe-agent-toolkit.config.yaml': 'resources:\n  include:\n    - "**/*.md"\n',
+      'README.md': '# One\n',
+      'skills/demo/SKILL.md': '---\nname: demo\ndescription: Use when testing which packages a command loads.\n---\n\n# Demo\n',
+    });
+  });
+
+  afterAll(() => {
+    rmSync(fixture.scratch, { recursive: true, force: true });
+  });
+
+  // Exact sets, both ways: a package more is code the command does not use, one fewer is an
+  // expectation to shrink. An import in a module every command shares shows up in most rows at once.
+  it.each([
+    { args: ['--version'], packages: CONTRACT_PACKAGES, status: 0 },
+    { args: ['resources', '--help'], packages: RESOURCES_PACKAGES, status: 0 },
+    { args: ['resources', 'query', 'SELECT path FROM resource_realizations'], packages: STORE_PACKAGES, status: 0 },
+    // A refusal thrown behind the lazy load is still the refusal its code says.
+    { args: ['resources', 'query', 'DELETE FROM blobs'], packages: STORE_PACKAGES, status: 2 },
+    { args: ['resources', 'check', '--budget', '0'], packages: STORE_PACKAGES, status: 0 },
+    { args: ['resources', 'scan'], packages: STORE_PACKAGES, status: 0 },
+    // It judges the files a skill's packaging declares, so it reads skills.
+    { args: ['resources', 'validate'], packages: ['agent-skills', ...STORE_PACKAGES], status: 0 },
+    { args: ['audit', '.'], packages: ['agent-skills', 'claude-marketplace', 'discovery', ...RESOURCES_PACKAGES], status: 0 },
+  ])('vat $args loads $packages', ({ args, packages, status }) => {
+    const run = loadedScriptsOf(binPath, args, fixture.env, fixture.tree);
+
+    expect(run.status, run.stderr).toBe(status);
+    const loaded = run.mainThreadUrls.flatMap((url) => /\/packages\/([^/]+)\/dist\/index\.js$/.exec(url)?.[1] ?? []);
+    expect(new Set(loaded)).toEqual(new Set(packages));
+  });
+});
+
 /** The parse worker's own module: present in the list of any isolate that is one, so it says whether a pool started. */
 const PARSE_WORKER_NEEDLE = 'resources/dist/parse-worker.js';
 

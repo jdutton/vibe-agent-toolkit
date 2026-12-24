@@ -47,7 +47,7 @@
  * `commands/`.
  */
 
-import { FrictionReportSchema } from '@vibe-agent-toolkit/agent-skills';
+import { FrictionReportSchema } from '@vibe-agent-toolkit/agent-skills/report-shapes';
 import { queryableRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type ExitCodeValue, type Report, type ReportZodSchema } from '@vibe-agent-toolkit/schema';
 import type { ZodTypeAny } from 'zod';

@@ -6,6 +6,7 @@
  * the new plugins registered, the replaced ones gone — or changes nothing.
  */
 
+import { PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath, VatError } from '@vibe-agent-toolkit/utils';
 import { type TreeFill, TREE_DEST_NOT_OWNED_CODE, writeFileUnder, type Ownership, pathPresent, type TreeChange } from '@vibe-agent-toolkit/utils/io';
 
@@ -19,7 +20,6 @@ import {
   isEmptyDirectory,
   markerContents,
   marketplaceVerdict,
-  PLUGIN_KEY_INVALID_CODE,
   pluginCacheDir,
   readRegistryFiles,
   recordPluginInstall,

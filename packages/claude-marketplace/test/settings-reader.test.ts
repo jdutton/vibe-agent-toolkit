@@ -6,10 +6,10 @@
  * `integration/settings-reader.integration.test.ts`.
  */
 
+import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '../src/install/plugin-registry.js';
 import { readEffectiveSettings, readSettingsLayers } from '../src/settings/settings-reader.js';
 
 const files = vi.hoisted(() => new Map<string, string | NodeJS.ErrnoException>());

@@ -8,10 +8,10 @@
  * 4. user (`getClaudeUserPaths().userSettingsPath` — honours `CLAUDE_CONFIG_DIR`)
  */
 
+import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everyInOrder, isPathAbsentError, VatError } from '@vibe-agent-toolkit/utils';
 
 import { type InputPurpose, readNamedText, readTreeText } from '../input-reads.js';
-import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '../install/plugin-registry.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import { getManagedSettingsCandidatePaths } from '../paths/managed-settings-path.js';
 import {

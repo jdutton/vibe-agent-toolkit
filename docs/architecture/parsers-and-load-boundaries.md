@@ -419,7 +419,7 @@ invariant.** Two instruments hold it instead, and they answer different question
 | Instrument | Asks | Catches | Cost |
 |---|---|---|---|
 | `packages/utils/test/subpath-purity.test.ts` | *what is in this export subpath's transitive source graph?* | **any** new third-party dependency entering the graph, per package | milliseconds, no spawn |
-| `module-load-budget.integration.test.ts` | *which scripts did this real CLI invocation load?* | a **known** heavy import being re-added, per invocation | ~1.3 s per spawn |
+| `module-load-budget.integration.test.ts` | *which scripts did this real CLI invocation load?* | a **known** heavy import being re-added, per invocation; and, per command, any VAT package outside the exact set it uses | ~1.3 s per spawn |
 
 🔑 **Purity is the default instrument.** It walks each subpath's transitive source graph and asserts
 the **exact** third-party set, with negative controls including one proving the walker throws rather

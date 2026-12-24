@@ -10,11 +10,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { FETCH_CACHE_NOT_OWNED_CODE, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, isVatError, safePath } from '@vibe-agent-toolkit/utils';
 import { AuthPreflightError } from '@vibe-agent-toolkit/utils/process';
 import { describe, expect, it } from 'vitest';
 
-import { FETCH_CACHE_NOT_OWNED_CODE } from '../../src/skill-source/fetch-cache.js';
 import { GitCloneFailedError } from '../../src/skill-source/git-clone.js';
 import { SkillSourceDigestRequiredError, SkillSourceFetchError, SkillStagingNotOwnedError } from '../../src/skill-source/source-errors.js';
 import { SkillSourceUnreadableError } from '../../src/skill-source/stage.js';
@@ -29,7 +29,6 @@ import {
   EvalsRequiredError,
   InternalHarnessError,
   SecurityAckError,
-  SKILL_TEST_REFUSAL_BY_ERROR_CODE,
   SkillBuildError,
   skillTestFailureReason,
 } from '../../src/skill-test/failure-reason.js';

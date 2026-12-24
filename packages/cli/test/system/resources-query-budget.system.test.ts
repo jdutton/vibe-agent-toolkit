@@ -212,7 +212,7 @@ describe('vat resources query --budget', () => {
     expect(progressDirsLeft()).toStrictEqual([]);
   });
 
-  it('costs nothing without --budget: one process, and no CLI module `check --budget 0` does not load', () => {
+  it('costs nothing without --budget: one process, and no CLI module but its own that `check --budget 0` does not load', () => {
     // The CLI's own modules only: which parser modules a run loads depends on the parse cache.
     const cliModules = (urls: readonly string[]): Set<string> =>
       new Set(urls.filter((url) => url.includes('/packages/cli/dist/')).map((url) => url.replace(/^.*\/packages\/cli\/dist\//, '')));
@@ -225,10 +225,7 @@ describe('vat resources query --budget', () => {
     expect(plain.processes.map((entry) => entry.pid)).toEqual([plain.pid]);
     // 🔑 A module a plain query newly imports, statically or not, is one an unsupervised run of
     // the sibling verb does not load — caught here, not by a name a regression would not share.
-    expect([...cliModules(plain.urls)].filter((module) => !baseline.has(module))).toStrictEqual([]);
-    // ⚠️ The baseline loads `query.js` too (`vat resources` registers every verb), so a STATIC
-    // import added to it would join both sets; the one module this verb must never load unasked
-    // is named.
+    expect([...cliModules(plain.urls)].filter((module) => !baseline.has(module))).toStrictEqual(['commands/resources/query.js']);
     expect(plain.urls.filter((url) => url.includes('query-supervision.js'))).toStrictEqual([]);
 
     const supervised = loadedScripts(BIN_PATH, ['resources', 'query', MD_ROWS, '--budget', ROOMY_BUDGET], {}, project);

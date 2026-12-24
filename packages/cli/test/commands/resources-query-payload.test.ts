@@ -8,7 +8,8 @@
  * shown. These are pure: no file system, no clock, no exit.
  */
 
-import { PROJECTION_STATEMENT_REFUSED_CODE, PROJECTION_TABLES, allDerivedSpecs, isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
+import { PROJECTION_TABLES, allDerivedSpecs, isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
+import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
 import { VatError } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 

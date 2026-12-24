@@ -8,12 +8,13 @@
 
 import { readFileSync } from 'node:fs';
 
+import { CONFIG_LOAD_CODE } from '@vibe-agent-toolkit/schema';
 import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, resolveFromImportMeta, NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { createAjvWithUriFormats } from '../src/ajv-factory.js';
-import { CONFIG_LOAD_CODE, parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
+import { parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
 import { declaredTsconfigsOf } from '../src/projection/tsconfig-declared.js';
 import { ProjectConfigSchema } from '../src/schemas/project-config.js';
 

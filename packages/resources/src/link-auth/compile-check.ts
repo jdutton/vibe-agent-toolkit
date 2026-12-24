@@ -29,15 +29,13 @@
  * well-formed.
  */
 
+import { LINK_AUTH_CONFIG_CODE } from '@vibe-agent-toolkit/schema';
 import { VatError } from '@vibe-agent-toolkit/utils';
 import picomatch from 'picomatch';
 
 import type { Provider } from './resolve.js';
 import { compileWhen, namedGroupsOf } from './rewrite.js';
 import { templateReferences } from './template.js';
-
-/** The code every {@link LinkAuthConfigError} carries — a config defect a caller refuses by code. */
-export const LINK_AUTH_CONFIG_CODE = 'LINK_AUTH_CONFIG';
 
 /**
  * Thrown when a provider in `resources.linkAuth` cannot be compiled. The

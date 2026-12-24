@@ -10,7 +10,7 @@ vi.mock('@vibe-agent-toolkit/resources', async (importOriginal) => ({
   claudeContextRelations: () => ({ claude_context_chains: [], claude_context_loads: [] }),
 }));
 
-vi.mock('../../src/commands/audit/distributed-tree.js', () => ({
+vi.mock('../../src/utils/git-trackers.js', () => ({
   gitTrackerForProjectRoot: async () => undefined,
 }));
 

@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 
+import { FETCH_CACHE_NOT_OWNED_CODE } from '@vibe-agent-toolkit/schema';
 import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FETCH_CACHE_NOT_OWNED_CODE, withCachedFetch } from '../../src/skill-source/fetch-cache.js';
+import { withCachedFetch } from '../../src/skill-source/fetch-cache.js';
 import { useScratchTmpdir } from '../test-helpers.js';
 
 describe('withCachedFetch', () => {

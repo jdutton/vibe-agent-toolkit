@@ -13,13 +13,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import {
   NO_GIT_MEMBERS,
   buildResourceProjection,
-  PROJECTION_STATEMENT_REFUSED_CODE,
   type PathProjection,
   type QueryProjection,
   type QueryReferenceSource,
   queryableRelationNames,
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
+import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/schema';
 import { isVatError, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

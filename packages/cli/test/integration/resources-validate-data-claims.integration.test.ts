@@ -26,7 +26,7 @@ import { withAuditRun } from '../../src/commands/audit.js';
 import { scanCommand } from '../../src/commands/resources/scan.js';
 import { runResourcesValidatePhase, type ValidateOptions } from '../../src/commands/resources/validate.js';
 import { captureEnumerationSnapshot, laneById } from '../../src/pipeline-oracles/index.js';
-import { runSkillRegistries } from '../../src/utils/resource-loader.js';
+import { runSkillRegistries } from '../../src/utils/skill-registries.js';
 import { type TreeFile, writeTree } from '../fault-matrix/cases/tree-files.js';
 import { inResourcesValidateRun } from '../helpers/in-run.js';
 import { captureCommand } from '../helpers/stdout-capture.js';

@@ -7,6 +7,7 @@
  * restating them.
  */
 
+import { OKF_UNKNOWN_BUNDLE_CODE } from '@vibe-agent-toolkit/schema';
 import { compareCodeUnits, safePath, VatError } from '@vibe-agent-toolkit/utils';
 import { resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
@@ -21,9 +22,6 @@ export interface OkfBundleRunOptions {
   /** The OKF revision to cross-check a declared `okf_version` against (§12). */
   specVersion?: string;
 }
-
-/** The `VatError` code of a bundle argument the project does not declare under `okf.bundles`. */
-export const OKF_UNKNOWN_BUNDLE_CODE = 'OKF_UNKNOWN_BUNDLE';
 
 /** The error an undeclared bundle name earns, naming what IS declared. */
 function unknownBundleError(requested: string, declared: string[]): Error {

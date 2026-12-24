@@ -8,13 +8,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 
+import { PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { type TreeFill, mkdirSyncReal, applyTreePlan, planTreeChanges, createSymlink, symlinkCapability, TREE_DEST_NOT_OWNED_CODE } from '@vibe-agent-toolkit/utils/io';
 import { diffSnapshots, snapshotTree } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { planPackageInstall, type PackageInstallOptions } from '../../src/install/package-install.js';
-import { PLUGIN_KEY_INVALID_CODE, VAT_MARKETPLACE_MARKER } from '../../src/install/plugin-registry.js';
+import { VAT_MARKETPLACE_MARKER } from '../../src/install/plugin-registry.js';
 import type { ClaudeUserPaths } from '../../src/paths/claude-paths.js';
 import { rejectionOf, setupPluginTestPaths } from '../test-helpers.js';
 

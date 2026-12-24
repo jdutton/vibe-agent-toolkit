@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 
+import { GIT_CLONE_FAILED_CODE, GIT_SUBPATH_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { compareCodeUnits, decodeUtf8Exactly, hideUrlSecrets, isTimedOutError, safePath, shownName, shownUrl, toForwardSlashAnyPlatform, VatError, visibleText, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import {
   frameBatchRecord,
@@ -92,14 +93,6 @@ function refuseTimedOut(args: readonly string[], result: { readonly error?: Erro
 }
 
 /**
- * The code a clone that did not happen is thrown with: the remote would not hand the
- * repository over (unreachable, refused, a ref it does not have, a timeout), or the commit
- * holds a path VAT cannot name (not UTF-8), so no checkout is written. The source the
- * caller named could not be read — never a defect in VAT.
- */
-export const GIT_CLONE_FAILED_CODE = 'GIT_CLONE_FAILED';
-
-/**
  * A git source that could not be cloned. Reason `preflight`: the operator fixes the URL, the ref
  * or the network — or, for a path that is not UTF-8, renames it in the repository.
  */
@@ -109,13 +102,6 @@ export class GitCloneFailedError extends VatError {
     super(GIT_CLONE_FAILED_CODE, message, options);
   }
 }
-
-/**
- * The code a subpath the clone does not hold — absent, or escaping the repo —
- * is thrown with. The source WAS read; the subpath is the caller's argument, so
- * a caller maps it to a usage mistake by code, never by the message.
- */
-export const GIT_SUBPATH_INVALID_CODE = 'GIT_SUBPATH_INVALID';
 
 /**
  * Shallow-clone `parsed` into the caller-provided `targetTempdir`, validate any

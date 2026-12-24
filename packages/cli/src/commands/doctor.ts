@@ -29,6 +29,7 @@ import { refusalCodeOf } from '../utils/command-refusal.js';
 import { loadConfig } from '../utils/config-loader.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../utils/document-writer.js';
 import { projectRootOrNull } from '../utils/project-root-policy.js';
+import { loadDeferredVerbs } from '../utils/verb-loaders.js';
 
 import { renderDoctorBlock } from './doctor-render.js';
 import type { DoctorCheckResult, DoctorData } from './doctor-schema.js';
@@ -669,12 +670,15 @@ function describeLoadFailure(error: unknown): string {
  * former without the latter left doctor strictly less informative than the
  * crash.
  *
+ * A group that loads each verb's module only when it runs has those loaded here
+ * too (`loadDeferredVerbs`), and is named when one cannot be.
+ *
  * @returns A failure listing every command whose module could not be loaded
  */
 export async function checkCommandModules(): Promise<DoctorCheckResult> {
   // Loaded together; the failures are listed in table order whatever order they land in.
   const entries = Object.entries(COMMAND_LOADERS);
-  const outcomes = await Promise.allSettled(entries.map(([, load]) => load()));
+  const outcomes = await Promise.allSettled(entries.map(async ([, load]) => loadDeferredVerbs(await load())));
   const broken = entries.flatMap(([name], index) => {
     const outcome = outcomes[index];
     return outcome?.status === 'rejected' ? [{ name, reason: describeLoadFailure(outcome.reason) }] : [];

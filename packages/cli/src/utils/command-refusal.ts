@@ -18,23 +18,23 @@
  * published-shape registry to do it.
  */
 
-import { GIT_SUBPATH_INVALID_CODE, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/agent-skills';
 import {
+  fsFaultRefusal,
+  type RefusalCode,
   API_REQUEST_CODE,
   API_TRANSPORT_CODE,
   CLAUDE_USER_STATE_UNREADABLE_CODE,
+  CONFIG_LOAD_CODE,
+  GIT_SUBPATH_INVALID_CODE,
+  LINK_AUTH_CONFIG_CODE,
+  OKF_UNKNOWN_BUNDLE_CODE,
   ORG_API_KEY_MISSING_CODE,
   ORG_API_REQUEST_REFUSED_CODE,
   PLUGIN_KEY_INVALID_CODE,
-} from '@vibe-agent-toolkit/claude-marketplace';
-import {
-  CONFIG_LOAD_CODE,
-  LINK_AUTH_CONFIG_CODE,
-  OKF_UNKNOWN_BUNDLE_CODE,
   PROJECTION_STATEMENT_REFUSED_CODE,
   PROJECTION_STORE_READ_FAILED_CODE,
-} from '@vibe-agent-toolkit/resources';
-import { fsFaultRefusal, type RefusalCode } from '@vibe-agent-toolkit/schema';
+  SKILL_TEST_REFUSAL_BY_ERROR_CODE,
+} from '@vibe-agent-toolkit/schema';
 import { ARCHIVE_ENTRY_UNREADABLE_CODE, ARCHIVE_REFUSED_CODE, FS_FAULT_CODE, type FsFaultError, isFsFaultError, isVatError, RAG_DATABASE_UNREADABLE_CODE, RAG_INDEX_EMPTY_CODE, VatError } from '@vibe-agent-toolkit/utils';
 import {
   GIT_FAILED_CODE,

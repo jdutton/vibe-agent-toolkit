@@ -24,12 +24,12 @@ import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../utils/document-writer.js';
+import { gitTrackerForProjectRoot } from '../utils/git-trackers.js';
 import { createLogger, type Logger } from '../utils/logger.js';
 import { populateAndReport } from '../utils/population-wiring.js';
 import { readableDirectoryRefusal, readOperatorFile } from '../utils/project-root-policy.js';
 import { storeMembersOf, withPopulationCache } from '../utils/projection-store.js';
 
-import { gitTrackerForProjectRoot } from './audit/distributed-tree.js';
 import type { InventoryReport } from './inventory-schema.js';
 
 export interface InventoryCommandOptions {

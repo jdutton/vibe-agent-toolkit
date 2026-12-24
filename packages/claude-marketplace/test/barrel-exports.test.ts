@@ -11,11 +11,8 @@ import { describe, expect, it } from 'vitest';
 import { findBarrelDrift } from '../../dev-tools/src/pin-barrel-exports.js';
 
 const BARREL_EXPORTS = [
-  'API_REQUEST_CODE',
-  'API_TRANSPORT_CODE',
   'ApiRequestError',
   'ApiTransportError',
-  'CLAUDE_USER_STATE_UNREADABLE_CODE',
   'ClaudeAuthConfigSchema',
   'ClaudeInstallInventory',
   'ClaudeMarketplaceInventory',
@@ -43,11 +40,8 @@ const BARREL_EXPORTS = [
   'MarketplaceSourceSchema',
   'McpServerPolicySchema',
   'NO_GIT_TRACKER',
-  'ORG_API_KEY_MISSING_CODE',
-  'ORG_API_REQUEST_REFUSED_CODE',
   'OrgApiClient',
   'PLUGIN_CONTRIBUTOR_ID',
-  'PLUGIN_KEY_INVALID_CODE',
   'PLUGIN_KIND',
   'PLUGIN_NOT_INSTALLED',
   'PermissionsConfigSchema',

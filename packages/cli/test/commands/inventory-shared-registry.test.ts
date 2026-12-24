@@ -111,9 +111,8 @@ vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
 
 const { routeInventory } = await import('../../src/commands/inventory.js');
 const { buildAuditReport, resetAuditCaches } = await import('../../src/commands/audit.js');
-const { gitTrackerForProjectRoot, resetGitTrackerCache } = await import(
-  '../../src/commands/audit/distributed-tree.js'
-);
+const { resetGitTrackerCache } = await import('../../src/commands/audit/distributed-tree.js');
+const { gitTrackerForProjectRoot } = await import('../../src/utils/git-trackers.js');
 const { extractClaudePluginInventory, NO_GIT_TRACKER } = await import(
   '@vibe-agent-toolkit/claude-marketplace'
 );

@@ -39,8 +39,9 @@ import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../../utils/doc
 import { formatIssueLines } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
 import { projectRootOrNull, requireInputPath } from '../../utils/project-root-policy.js';
-import { runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../utils/resource-loader.js';
+import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../utils/resource-loader.js';
 import { renderSkillQualityFooter } from '../../utils/skill-quality-footer.js';
+import { runSkillRegistries } from '../../utils/skill-registries.js';
 import { applyConfigVerdicts } from '../../utils/verdict-helpers.js';
 
 import {

@@ -29,7 +29,8 @@ import { endWithRefusal, endWithReport, leftoverIssuesOf, leftoverIssuesOfWarnin
 import { collectPostBuildIssues, formatIssueLines, formatIssueSetHeading } from '../../utils/issue-rendering.js';
 import { createLogger } from '../../utils/logger.js';
 import { requireInputPath, requireProjectRoot } from '../../utils/project-root-policy.js';
-import { runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext, type RunContext } from '../../utils/resource-loader.js';
+import { NO_HOME_SETTLED_LISTENER, withRunContext, type RunContext } from '../../utils/resource-loader.js';
+import { runSkillRegistries } from '../../utils/skill-registries.js';
 import { resolveSkillPath } from '../skill/review.js';
 
 import { packagingFailedIssue } from './build.js';

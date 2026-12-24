@@ -8,13 +8,13 @@ import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
 
+import { SKILL_SOURCE_FETCH_FAILED_CODE } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_DOWNLOAD_MAX_BYTES } from '@vibe-agent-toolkit/utils/archive';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, zipFixture } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SKILL_SOURCE_FETCH_FAILED_CODE } from '../../src/skill-source/source-errors.js';
 import { resolveUrlSource } from '../../src/skill-source/sources/url-source.js';
 import type { ResolvedSkillSource, ResolveSkillSourceContext } from '../../src/skill-source/types.js';
 import { rejectionOf } from '../skill-source/test-helpers.js';

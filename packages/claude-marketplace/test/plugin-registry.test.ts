@@ -8,16 +8,14 @@
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-
+import { CLAUDE_USER_STATE_UNREADABLE_CODE, PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE, isVatError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, TREE_ROLLBACK_INCOMPLETE_CODE, TREE_CLEANUP_INCOMPLETE_CODE, createSymlink, symlinkCapability, normalizedTmpdir, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, diffSnapshots, type FaultRule, snapshotTree } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  CLAUDE_USER_STATE_UNREADABLE_CODE,
   type InstallPluginOptions,
-  PLUGIN_KEY_INVALID_CODE,
   requirePluginPathSegment,
   readInstalledPlugins,
   readKnownMarketplaces,

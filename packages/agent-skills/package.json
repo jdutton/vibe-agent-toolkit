@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./report-shapes": {
+      "types": "./dist/report-shapes.d.ts",
+      "import": "./dist/report-shapes.js"
+    },
     "./schemas/*": "./schemas/*"
   },
   "files": [
