@@ -10,8 +10,9 @@
  * What holds, and what `vat resources check --help` says: on POSIX, once that check returns, the
  * child ends — its one stderr line, exit 2 — and it publishes NOTHING: no document reaches stdout.
  * On Windows the supervisor's `TerminateProcess` closes libuv's kill-on-close job object, and the
- * OS terminates the child at once, mid-check: gone within the bound, no trace, nothing published
- * (`expectOrphanedChildEnding`).
+ * OS terminates the child, as a rule mid-check, gone within the bound. The job and the pipe close in
+ * no promised order, so the same ending, whole or cut off, is allowed there; publishing never is
+ * (`orphanEndingFault`).
  */
 
 import fs from 'node:fs';
@@ -83,7 +84,7 @@ describe('a checks child orphaned inside a check', () => {
     fs.writeFileSync(release, '', 'utf-8');
     // The bound FIRST, from the release — before anything waits on the child.
     expect(await childEndedWithin(ORPHAN_BOUND_MS, running, childPid), running.stderr()).toBe(true);
-    // POSIX: its own ending, unpublished. Windows: terminated with its supervisor, untraced.
+    // Its own ending, unpublished; on Windows the job object may have cut it off, or come first.
     await expectOrphanedChildEnding(running, trace);
   });
 });

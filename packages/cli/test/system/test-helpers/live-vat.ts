@@ -168,11 +168,7 @@ function killIfRunning(pid: number): void {
  *
  * - **POSIX**: nothing kills the child, so it ends ITSELF on reading end-of-file on the stdin pipe
  *   its supervisor held — its one stderr line, exit 2, and no `published` before it.
- * - **Windows**: libuv puts every child it spawns without `detached` in a job object with
- *   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`uv__init_global_job_handle`, `src/win/process.c`). The
- *   supervisor holds the job's only handle, so its `TerminateProcess` closes the job and the OS
- *   terminates the child with it: no handler runs, so there is no trace at all and no line. A child
- *   that had published, or that ended itself, leaves a trace — which fails the case.
+ * - **Windows**: that same ending, cut off wherever the OS got to the child ({@link orphanEndingFault}).
  *
  * @param running - The SIGKILLed supervisor
  * @param trace - The child's trace file
@@ -181,13 +177,45 @@ export async function expectOrphanedChildEnding(running: LiveVat, trace: string)
   const stderr = await running.drained;
   const line = `the process supervising this checks run (pid ${String(running.process.pid)}) is gone`;
   const traced = fs.existsSync(trace) ? fs.readFileSync(trace, 'utf-8') : undefined;
-  if (process.platform === 'win32') {
-    expect(traced, stderr).toBeUndefined();
-    expect(stderr).not.toContain(line);
-    return;
-  }
-  expect(stderr, `TRACE=${String(traced)}`).toContain(line);
-  expect(traced).toBe('exit:2\n');
+  expect(orphanEndingFault(process.platform, { line: stderr.includes(line), trace: traced }), stderr).toBeUndefined();
+}
+
+/** What a checks child left once its supervisor was SIGKILLed. */
+interface OrphanEnding {
+  /** Whether its whole supervisor-gone line reached its stderr. */
+  readonly line: boolean;
+  /** Its trace file's text, or undefined when there is no file. */
+  readonly trace: string | undefined;
+}
+
+/**
+ * What is wrong with how an orphaned checks child ended, on a platform.
+ *
+ * The child ends itself in one order, each step synchronous: it writes its line (Node makes a stderr
+ * pipe blocking on Windows, and a file is written synchronously), then `process.exit(2)` runs the
+ * `exit` handler, which creates the trace file and writes `exit:2` to it.
+ *
+ * - **POSIX**: nothing else ends it, so all of it must be there.
+ * - **Windows**: libuv puts every child it spawns without `detached` in a job object with
+ *   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`uv__init_global_job_handle`, `src/win/process.c`), whose
+ *   only handle the supervisor holds, and the supervisor holds the child's stdin pipe too. A
+ *   terminated process's handles close in no promised order. The job first: the OS terminates the
+ *   child before any of its code runs. The pipe first: the child starts to end itself, and the job may
+ *   still terminate it between any two steps. So it may leave nothing, the line alone, the line and a
+ *   trace file still empty, or all of it. A trace without the line is out of order, and any other
+ *   trace (`published` above all) is a child that went on. A torn line counts as none: with no trace
+ *   it is a child cut off in its first step.
+ *
+ * @param platform - `process.platform`
+ * @param ending - What the child left
+ * @returns The fault, or undefined when the platform allows the ending
+ */
+export function orphanEndingFault(platform: NodeJS.Platform, ending: OrphanEnding): string | undefined {
+  const { line, trace } = ending;
+  if (line && trace === 'exit:2\n') return undefined;
+  if (platform === 'win32' && (trace === undefined || (line && trace === ''))) return undefined;
+  const traced = trace === undefined ? 'no trace' : `the trace ${JSON.stringify(trace)}`;
+  return `the orphaned child left ${line ? 'its line' : 'no line'} and ${traced}`;
 }
 
 /**

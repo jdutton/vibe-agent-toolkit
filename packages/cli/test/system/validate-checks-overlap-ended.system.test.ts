@@ -34,7 +34,7 @@
  * writes its one line to ITS stderr, which overlapped is `stderr.log` in the progress directory the
  * supervisor leaves behind, so the line is kept there and never reaches the terminal (an exception
  * to the same-output invariant); sequential, the line reaches stderr. Windows: the job object ends
- * it with its supervisor, and none of its code runs.
+ * it with its supervisor, before that ending or part way through it (`orphanEndingFault`).
  *
  * Leftovers are judged by the child's pid (`alive`, `kill(pid, 0)` failing ESRCH) and the
  * progress directories in the case's scratch TMPDIR, never `pgrep`.
@@ -61,7 +61,7 @@ import {
   type RunFiles,
   runBothModes,
 } from './test-helpers/checks-overlap.js';
-import { alive, childEndedWithin, killStillRunning, type LiveVat, pidWrittenTo, within } from './test-helpers/live-vat.js';
+import { alive, childEndedWithin, killStillRunning, type LiveVat, orphanEndingFault, pidWrittenTo, within } from './test-helpers/live-vat.js';
 
 // ⛔ Disposal paths: every `vat` process (and its checks child) inherits the scratch TMPDIR.
 const scratch = useScratchTmpdir('vat-scratch-checks-overlap-ended-');
@@ -308,19 +308,14 @@ describe('vat validate — ended from outside, same build, both modes', () => {
     }
     const { overlapped, sequential } = left;
     if (overlapped === undefined || sequential === undefined) throw new Error('a mode was never ended');
-    if (process.platform === 'win32') {
-      // The job object ended the child with its supervisor: none of its code ran.
-      expect([overlapped.trace, sequential.trace]).toStrictEqual([undefined, undefined]);
-      expect(overlapped.stderrLog ?? '').not.toContain(overlapped.gone);
-      expect(sequential.stderr).not.toContain(sequential.gone);
-      return;
-    }
-    // POSIX: the child ended itself on end-of-file, exit 2, its one line where its stderr went.
-    expect([overlapped.trace, sequential.trace]).toStrictEqual(['exit:2\n', 'exit:2\n']);
-    expect(overlapped.stderrLog, 'overlapped: the line, kept in stderr.log').toContain(overlapped.gone);
+    // The child ended itself on end-of-file, exit 2, its one line where its stderr went: overlapped,
+    // kept in stderr.log. On Windows the job object may have cut that off, or come first.
+    const fault = (left: Leftover, stderr: string | undefined): string | undefined =>
+      orphanEndingFault(process.platform, { line: stderr?.includes(left.gone) ?? false, trace: left.trace });
+    expect(fault(overlapped, overlapped.stderrLog), `overlapped: ${String(overlapped.stderrLog)}`).toBeUndefined();
+    expect(fault(sequential, sequential.stderr), `sequential: ${sequential.stderr}`).toBeUndefined();
     expect(overlapped.stderr, 'overlapped: never on the terminal').not.toContain(overlapped.gone);
     expect(sequential.stderrLog, 'sequential: no stderr.log').toBeUndefined();
-    expect(sequential.stderr).toContain(sequential.gone);
   });
 });
 

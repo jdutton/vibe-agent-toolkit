@@ -26,8 +26,8 @@
  *   the child stalls ASYNCHRONOUSLY (`child-only-async-stall.mjs`: it parks at its first I/O, in
  *   the population on a cold store, or just before it publishes on a warm one). POSIX: it ends ITSELF — the OS closes the stdin pipe its supervisor
  *   held, and the child reads end-of-file, says so on stderr and exits 2. Windows: the child sits
- *   in libuv's kill-on-close job object, so the OS terminates it with the supervisor and none of
- *   its code runs (`expectOrphanedChildEnding`). A child blocked inside one SQLite statement reads
+ *   in libuv's kill-on-close job object too, so the OS terminates it with the supervisor, before its
+ *   own ending or part way through it, as the job or the pipe closes first (`orphanEndingFault`). A child blocked inside one SQLite statement reads
  *   nothing until it returns: `checks-supervisor-orphan-loop.system.test.ts`.
  *
  * A Ctrl-C, a SIGTERM, an uncaught throw and a SIGKILL under `vat validate` on a warm store with the
@@ -272,8 +272,8 @@ describe('the checks supervisor ends — its child ends with it', () => {
     // The bound FIRST, at the supervisor's own exit — before anything waits on the child.
     expect(await childEndedWithin(ORPHAN_BOUND_MS, running, childPid), running.stderr()).toBe(true);
     if (process.platform !== 'win32') expect(ending.signal, ending.stderr).toBe('SIGKILL');
-    // POSIX: the child's own ending — its one line, and exit 2. Windows: terminated with its
-    // supervisor by the job object, untraced.
+    // The child's own ending — its one line, and exit 2 — which on Windows the job object may have
+    // cut off at any point, or before it began.
     await expectOrphanedChildEnding(running, trace);
     // Nothing ran in the supervisor, so its progress directory is left — and it shows the child
     // stopped where it stalled: booted, never populated.

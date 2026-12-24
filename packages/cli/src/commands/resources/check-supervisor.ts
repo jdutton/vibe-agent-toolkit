@@ -136,8 +136,10 @@
  * - **Windows**: the OS takes the child down. libuv puts every child spawned
  *   without `detached` in a job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
  *   whose only handle this process holds (`uv__init_global_job_handle`,
- *   `src/win/process.c`), so its `TerminateProcess` terminates the child too, at
- *   once and mid-check: none of the child's code runs, nothing is published.
+ *   `src/win/process.c`), so its `TerminateProcess` terminates the child too,
+ *   mid-check included, and nothing is published. The child's stdin pipe
+ *   (below) may close before the job does: then the child starts to end as on
+ *   POSIX, and may finish.
  * - **POSIX**: the child ends ITSELF. Its stdin is a pipe whose write end only
  *   this process holds and never writes or ends, so however this process dies
  *   the OS closes it and the child reads end-of-file (`endWhenSupervisorGone`).
@@ -146,8 +148,6 @@
  *   returned (a statement blocked inside SQLite reaches nothing until it
  *   returns) — and still before it publishes anything
  *   (`letSupervisorLossSurface`). Either way it exits 2 with one stderr line.
- *   (The pipe is there on Windows too; the job object simply ends the child
- *   first.)
  */
 
 import type { ChildProcess } from 'node:child_process';
