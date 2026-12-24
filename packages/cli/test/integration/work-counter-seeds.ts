@@ -956,7 +956,8 @@ const TS_RESOLVE_SEED = tsResolveQuerySeed();
  */
 const RECOMPUTED_AFTER_EDIT = {
   'store.reads.extent': 1,
-  'store.reads.blob': 1,
+  // The stored files' sizes, then their other rows.
+  'store.reads.blob': 2,
   'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
   'extent.derived': 1,
   'git.calls': POPULATION_GIT_CALLS,
@@ -1042,11 +1043,12 @@ function changedTsconfigSeed(): Seed {
     },
     delta: {
       ...RECOMPUTED_AFTER_EDIT,
-      'store.rows.decoded.persistent': 5,
+      // Every file left is a stored one, so git is asked no size.
+      'git.calls': POPULATION_GIT_CALLS - 1,
+      'store.rows.decoded.persistent': 4,
       'store.writes.persistent': 3,
-      'store.rows.written.persistent': 22,
+      'store.rows.written.persistent': 4,
       'blob.storeServed': 4,
-      'content.gitSized': 4,
       'fs.stat': 4,
       ...TREE_WALK,
       'resolve.ts.outputMapEntries': 2,
@@ -1328,18 +1330,20 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     },
     delta: {
       'store.reads.extent': 1,
-      'store.reads.blob': 1,
+      // The stored document's size, then its other rows.
+      'store.reads.blob': 2,
       'store.rows.decoded.persistent': 3,
       'store.writes.persistent': 2,
-      'store.rows.written.persistent': 16,
+      // The edited document's rows, and the groups of extent rows it changed: the rest are shared.
+      'store.rows.written.persistent': 5,
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       'extent.derived': 1,
       'blob.storeServed': 1,
       'parse.dispatched': 1,
       'parse.cache.written': 1,
       'content.gitRead': 1,
-      // Both keyed members are sized for admission; the served one is never read.
-      'content.gitSized': 2,
+      // Only the edited member: the served one's size is in its stored row.
+      'content.gitSized': 1,
       'fs.stat': 2,
       'git.calls': POPULATION_GIT_CALLS,
       'git.snapshots': 2,
@@ -1349,10 +1353,9 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // A refusal no store holds forces the whole population again on the second
   // run: re-derived, the cyclic one dispatched and refused again, the stored
   // document's key served from the blob tier the miss reads, and the key's
-  // snapshot and the write path's fresh one taken. Two blob reads: the hit reads
-  // the AST reference forms, and the derivation, through the same reader, reads only
-  // the lexical forms the key does not hold (`stored-reads.ts`), with the key's
-  // presence in the same transaction. No row of the hit is decoded again.
+  // snapshot and the write path's fresh one taken. One blob read: the hit's
+  // holds every form the derivation asks for (`stored-reads.ts`), since the lexical
+  // forms are copied inside SQLite. No blob row is decoded again.
   'store.miss.refusedPairs': {
     prepare: async (scope) => {
       const query = queriedTree(scope, { ...PLAIN_TREE, 'deep.md': CYCLIC_FRONTMATTER });
@@ -1360,11 +1363,14 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       return query;
     },
     delta: {
-      'store.rows.decoded.persistent': 16,
+      // The hit's 16, and the tree's 13 extent rows read again: the write merges the contexts another
+      // command filed under this tree, so it reads them under its own lock.
+      'store.rows.decoded.persistent': 29,
+      'store.rows.decoded.repeated': 13,
       'store.reads.extent': 1,
-      'store.reads.blob': 2,
+      'store.reads.blob': 1,
       'store.writes.persistent': 2,
-      'store.rows.written.persistent': 13,
+      // The tree is the one already stored, so no row of it is written.
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       'extent.derived': 1,
       'store.miss.refusedPairs': 1,
@@ -1373,8 +1379,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'parse.refused.keyDetermined': 1,
       // The refused document alone is read again, from git; the stored one is served.
       'content.gitRead': 1,
-      // Both members are sized for admission; the stored one is never read.
-      'content.gitSized': 2,
+      // Only the refused member: the stored one's size is in its stored row.
+      'content.gitSized': 1,
       // Each of the two members the re-derivation keys is probed once.
       'fs.stat': 2,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1710,12 +1716,12 @@ function changedResolveSeed(): Seed {
     },
     delta: {
       ...RECOMPUTED_AFTER_EDIT,
-      'store.rows.decoded.persistent': 4,
+      'store.rows.decoded.persistent': 3,
       'store.writes.persistent': 4,
-      'store.rows.written.persistent': 29,
+      'store.rows.written.persistent': 12,
       'blob.storeServed': 3,
       'content.gitRead': 1,
-      'content.gitSized': 4,
+      'content.gitSized': 1,
       'fs.stat': 4,
       'rowSet.extracted': 1,
       'resolve.tsconfig.configs': 1,
@@ -1794,12 +1800,12 @@ function absentReduceSeed(): Seed {
     },
     delta: {
       ...RECOMPUTED_AFTER_EDIT,
-      'store.rows.decoded.persistent': 5,
+      'store.rows.decoded.persistent': 4,
       'store.writes.persistent': 4,
-      'store.rows.written.persistent': 30,
+      'store.rows.written.persistent': 10,
       'blob.storeServed': 4,
       'content.gitRead': 1,
-      'content.gitSized': 5,
+      'content.gitSized': 1,
       'fs.stat': 5,
       'rowSet.extracted': 1,
       'resolve.tsconfig.configs': 2,

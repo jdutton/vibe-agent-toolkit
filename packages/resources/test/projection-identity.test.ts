@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability, type SymlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
@@ -74,6 +75,19 @@ describe('mintResourceId', () => {
 });
 
 describe('canonicalPathFor', () => {
+  it('spells a directory as git does without looking at the disk, and asks the disk where git cannot say', () => {
+    const root = makeRoot();
+    const answering = (directory: string | null): GitTracker => ({
+      isUsable: () => true,
+      indexPathFor: () => null,
+      indexDirectoryFor: () => directory,
+    }) as unknown as GitTracker;
+
+    // No such directory is on the disk, so only git's answer can be this one.
+    expect(canonicalPathFor(safePath.join(root, 'gone'), { realRoot: root, gitTracker: answering('Git/Spelling') })).toBe('Git/Spelling');
+    expect(canonicalPathFor(safePath.join(root, 'docs'), { realRoot: root, gitTracker: answering(null) })).toBe('docs');
+  });
+
   it('resolves a symlink to its target WHERE NO GIT TRACKER ANSWERS, so both share one identity there', ({ skip }) => {
     // ⚠️ The name states the NON-GIT branch, and only that branch. The context
     // below carries no `gitTracker`, so `canonicalPathFor` cannot take its git

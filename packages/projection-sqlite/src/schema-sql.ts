@@ -6,17 +6,20 @@
  * and where the extent key is spliced in — is unit-testable without SQLite,
  * and without the `node:sqlite` version floor this package's runtime carries.
  *
- * ## The extent key is two extra leading columns, not a table per tree
+ * ## An extent-scoped table has two shapes
  *
- * An extent-scoped table gets `storeRootId` and `storeTreeHash` prepended to
- * its columns *and* to its primary key — see {@link EXTENT_KEY_COLUMNS} for why
- * they are prefixed. That is the whole of SQLite's physical strategy for
- * the `(root, treeHash)` partition: one table holding every tree, with the key
- * prefix doing the pruning a parquet backend would do with a directory per
- * tree. Reading one extent is then a primary-key range scan, which is why no
- * table here needs a secondary index.
+ * In the **run database** its rows lead with `storeRootId` and `storeTreeHash`,
+ * in the columns *and* the primary key ({@link createTableSql}; see
+ * {@link EXTENT_KEY_COLUMNS} for why they are prefixed): one tree, and a
+ * statement may name them.
  *
- * Blob-scoped tables get neither column, because a blob fact is a pure function
+ * In the **fact store** its rows belong to groups that trees share, and lead
+ * with a group and a place in it ({@link createGroupRowTableSql}); a bookkeeping
+ * table lists each tree's groups. Two trees one edit apart differ in a few rows
+ * of tens of thousands, so a tree that owned its rows would store them all
+ * again. `extent-groups.ts` owns that layout.
+ *
+ * Blob-scoped tables get neither, because a blob fact is a pure function
  * of bytes and is shared by every tree that contains those bytes. Giving them a
  * tree key would store the same row once per tree that mentions it — the
  * re-derivation the split exists to avoid.
@@ -32,10 +35,10 @@
  * column both insert and neither conflicts.
  *
  * So this store never relies on a conflict clause to keep a write idempotent.
- * Every write deletes the space it is about to fill and inserts into it (see
- * `store.ts`), which is correct whatever SQLite thinks two NULLs mean — and the
- * per-row variant compares its key columns with `IS` rather than `=` for the
- * same reason, since `= NULL` is never true. The `PRIMARY KEY` is declared for
+ * A blob write deletes the space it is about to fill and inserts into it (see
+ * `store.ts`), which is correct whatever SQLite thinks two NULLs mean, and an
+ * extent write compares keys itself, NULL equal to NULL
+ * (`extent-groups.ts`). The `PRIMARY KEY` is declared for
  * the index it builds and the contract it documents, not for the uniqueness it
  * cannot fully enforce here.
  */
@@ -185,6 +188,21 @@ export const REDUCE_DOCUMENTS_TABLE = STORE_BOOKKEEPING_TABLES.reduceDocuments.n
 /** The column the reduce ledger and its documents are keyed by. */
 export const REDUCE_LEDGER_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.reduceDocuments, REDUCE_KEY_COLUMN));
 
+/** The extent tier's group ledger: per group, its table, the digest of its rows and how many there are. */
+export const EXTENT_GROUPS_TABLE = STORE_BOOKKEEPING_TABLES.extentGroups.name;
+
+/** Which groups each stored tree is made of. */
+export const EXTENT_TREE_GROUPS_TABLE = STORE_BOOKKEEPING_TABLES.extentTreeGroups.name;
+
+/** The column naming a group, in both group tables and in every extent-scoped table's stored rows. */
+export const GROUP_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.extentGroups, declaredColumn(STORE_BOOKKEEPING_TABLES.extentTreeGroups, 'groupId'));
+
+/** The column holding a stored row's place in its group. */
+const GROUP_ORDINAL_COLUMN = 'groupOrdinal';
+
+/** The two columns an extent-scoped table's STORED rows lead with, and their primary key. */
+const GROUP_ROW_COLUMNS = [GROUP_ID_COLUMN, GROUP_ORDINAL_COLUMN] as const;
+
 /**
  * The `CREATE TABLE` for one bookkeeping table, built from its declaration and
  * from nothing else: the declaration is what the shape digest hashes, so a
@@ -232,7 +250,7 @@ export interface StoredTableSpec extends ProjectionColumnTypeSource {
   /**
    * The column naming the resolution context a row belongs to, when it has one.
    *
-   * What a write partitions on — see {@link deleteExtentContextSql}. Absent for
+   * What a write partitions on — see `writeTree` in `extent-groups.ts`. Absent for
    * the three extent-scoped tables that describe the tree or an identity rather
    * than one extent's view of it, which are merged instead.
    */
@@ -261,7 +279,8 @@ export function storedPrimaryKey(spec: StoredTableSpec): readonly string[] {
 }
 
 /**
- * The `CREATE TABLE` for one projection table.
+ * The `CREATE TABLE` for one projection table: a blob-scoped one's in both
+ * databases, an extent-scoped one's in the run database only.
  *
  * `NOT NULL` is emitted for every column the row schema does not make nullable,
  * which turns an encoding bug into an immediate constraint failure rather than
@@ -276,7 +295,7 @@ export function storedPrimaryKey(spec: StoredTableSpec): readonly string[] {
 export function createTableSql(spec: StoredTableSpec): string {
   const leading: string[] = [];
   if (spec.scope === 'extent') {
-    assertNoKeyColumnClash(spec);
+    assertNoKeyColumnClash(spec, EXTENT_KEY_COLUMNS);
     for (const column of EXTENT_KEY_COLUMNS) {
       leading.push(`${quoteIdentifier(column)} TEXT NOT NULL`);
     }
@@ -433,86 +452,56 @@ export function insertSql(spec: StoredTableSpec): string {
 }
 
 /** The `INSERT` for a named table over a named column list. */
-function insertInto(name: string, columns: readonly string[]): string {
+export function insertInto(name: string, columns: readonly string[]): string {
   const placeholders = columns.map(() => '?').join(', ');
   const names = columns.map((column) => quoteIdentifier(column)).join(', ');
   return `INSERT INTO ${quoteIdentifier(name)} (${names}) VALUES (${placeholders})`;
 }
 
 /**
- * The `SELECT` that reads one extent-scoped table back.
+ * The `CREATE TABLE` for one extent-scoped table as the fact store holds it: rows of groups, not of
+ * trees (`extent-groups.ts`). Keyed by group and place in it, so a group's rows lie together; the
+ * row's own primary key is held to by the writer, which orders and compares by it.
  *
- * The column list is the registry's declared columns only — the extent key is
- * in the `WHERE`, so re-selecting it would hand every row two columns the row
- * schema does not declare.
+ * @throws TypeError When a declared column takes a group column's name
+ */
+export function createGroupRowTableSql(spec: StoredTableSpec): string {
+  assertNoKeyColumnClash(spec, GROUP_ROW_COLUMNS);
+  const leading = GROUP_ROW_COLUMNS.map((column) => `${quoteIdentifier(column)} INTEGER NOT NULL`);
+  return `${createTable(spec.name, leading, spec, GROUP_ROW_COLUMNS)} WITHOUT ROWID`;
+}
+
+/** The `INSERT` of one stored group row: group, place, then the declared columns. */
+export function insertGroupRowSql(spec: StoredTableSpec): string {
+  return insertInto(spec.name, [...GROUP_ROW_COLUMNS, ...spec.columns]);
+}
+
+/** How many rows one table holds under one group. */
+export function countGroupRowsSql(spec: StoredTableSpec): string {
+  return `SELECT COUNT(*) AS "total" FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(GROUP_ID_COLUMN)} = ?`;
+}
+
+/** The `DELETE` of one table's rows of one group. */
+export function deleteGroupRowsSql(spec: StoredTableSpec): string {
+  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(GROUP_ID_COLUMN)} = ?`;
+}
+
+/**
+ * The `SELECT` that reads one extent-scoped table back for one tree, in primary-key order, bound as
+ * `(table name, rootId, treeHash)`.
+ *
+ * The order is stated because the groups a row can be in have none, and it is part of the answer:
+ * several readers take the first realization of a resource. Rows of equal key (one holding a NULL)
+ * share a group and keep their order in it. The `CROSS JOIN` makes SQLite walk the tree's groups
+ * and look each up, never scan the table for them.
  */
 export function selectExtentSql(spec: StoredTableSpec): string {
-  const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
-  return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${extentKeyPredicate()}`;
-}
-
-/**
- * The `DELETE` that empties one extent-scoped table's rows for **one context**
- * of one tree.
- *
- * This is the physical half of `writeExtent` being additive: the tree key alone
- * would take out every context under it, so a `vat resources scan` writing the
- * filesystem extent would delete the skill extents `vat inventory` wrote against
- * the same tree. Bound as `(rootId, treeHash, contextId)`.
- *
- * @throws TypeError When the table has no context column to partition on
- */
-export function deleteExtentContextSql(spec: StoredTableSpec): string {
-  const column = spec.contextColumn;
-  if (column === undefined) {
-    throw new TypeError(
-      `Table "${spec.name}" declares no context column, so its rows cannot be replaced one context`
-      + ' at a time. Tables without one are merged by primary key — see deleteRowByKeySql.',
-    );
-  }
-  return `DELETE FROM ${quoteIdentifier(spec.name)}`
-    + ` WHERE ${extentKeyPredicate()} AND ${quoteIdentifier(column)} = ?`;
-}
-
-/**
- * The `DELETE` that removes one extent-scoped table's rows for a **whole tree**.
- *
- * The only statement here that takes out every context under a key at once, and
- * the only one eviction uses. `writeExtent` must never reach for it — a write is
- * additive at context granularity, and the reason
- * {@link deleteExtentContextSql} exists is that clearing the whole key would let
- * one command delete another command's contexts. Eviction is the opposite
- * situation: the tree is being reclaimed entire, so every context under it goes.
- *
- * Bound as `(rootId, treeHash)`, which is a prefix of the table's own primary
- * key, so this is a key range rather than a scan — the same index
- * {@link selectExtentSql} reads through.
- */
-export function deleteExtentSql(spec: StoredTableSpec): string {
-  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${extentKeyPredicate()}`;
-}
-
-/**
- * The `DELETE` that removes the single row a primary key names, so an insert can
- * take its place.
- *
- * The three extent-scoped tables with no context column (`roots`, `resources`,
- * `resource_tags`) describe the tree or an identity rather than one extent's
- * view of it, so they are merged rather than partitioned: two commands that both
- * realize a file contribute the same identity row, and whichever writes last
- * writes the same bytes.
- *
- * 🪤 Every key column is compared with `IS`, not `=`. `resource_tags.value` is
- * nullable and `= NULL` is never true, so an `=` predicate would delete nothing
- * for exactly the rows a conflict clause also cannot dedup (see this module's
- * header) — and the row would insert a second time, silently, on every write.
- * `IS` is SQLite's null-safe comparison and behaves as `=` elsewhere.
- */
-export function deleteRowByKeySql(spec: StoredTableSpec): string {
-  const predicate = storedPrimaryKey(spec)
-    .map((column) => `${quoteIdentifier(column)} IS ?`)
-    .join(' AND ');
-  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${predicate}`;
+  const column = (name: string): string => `r.${quoteIdentifier(name)}`;
+  const id = quoteIdentifier(GROUP_ID_COLUMN);
+  return `SELECT ${spec.columns.map((name) => column(name)).join(', ')} FROM ${quoteIdentifier(EXTENT_TREE_GROUPS_TABLE)} AS l`
+    + ` CROSS JOIN ${quoteIdentifier(spec.name)} AS r ON r.${id} = l.${id}`
+    + ` WHERE l."relation" = ? AND ${extentKeyPredicate()}`
+    + ` ORDER BY ${[...spec.primaryKey, GROUP_ORDINAL_COLUMN].map((name) => column(name)).join(', ')}`;
 }
 
 /**
@@ -605,8 +594,8 @@ export function blobKeyColumn(spec: StoredTableSpec): string {
 }
 
 /**
- * Refuse a table that declares a column of its own by one of the extent key's
- * names.
+ * Refuse a table that declares a column of its own by the name of one put ahead
+ * of it: the extent key's, or a stored group row's.
  *
  * SQLite would reject the `CREATE TABLE` with `duplicate column name`, which
  * names the column but not the reason — and the reason matters, because the
@@ -614,19 +603,19 @@ export function blobKeyColumn(spec: StoredTableSpec): string {
  * {@link EXTENT_KEY_COLUMNS}). A new table taking one of these names
  * should fail here, saying so.
  *
- * @throws TypeError When a declared column collides with an extent key column
+ * @throws TypeError When a declared column collides with a leading column
  */
-function assertNoKeyColumnClash(spec: StoredTableSpec): void {
-  const clash = spec.columns.find((column) => (EXTENT_KEY_COLUMNS as readonly string[]).includes(column));
+function assertNoKeyColumnClash(spec: StoredTableSpec, leading: readonly string[]): void {
+  const clash = spec.columns.find((column) => leading.includes(column));
   if (clash !== undefined) {
     throw new TypeError(
-      `Table "${spec.name}" declares a column named "${clash}", which the extent key already uses`,
+      `Table "${spec.name}" declares a column named "${clash}", which the store puts ahead of every row`,
     );
   }
 }
 
 /** `storeRootId = ? AND storeTreeHash = ?`, in the order {@link EXTENT_KEY_COLUMNS} declares. */
-function extentKeyPredicate(): string {
+export function extentKeyPredicate(): string {
   return EXTENT_KEY_COLUMNS.map((column) => `${quoteIdentifier(column)} = ?`).join(' AND ');
 }
 

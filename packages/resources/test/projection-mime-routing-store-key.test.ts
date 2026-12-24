@@ -24,6 +24,7 @@
  */
 
 import { type GitMembers, openGitObjectReaders } from '@vibe-agent-toolkit/utils/git';
+import { gitMembersOfNoFile } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { NO_DECLARED_MIME_TYPES } from '../src/index.js';
@@ -410,12 +411,7 @@ describe('the two passes of the Claude-context lane', () => {
  * Members that hold no file of the fixture: a run with them keys every file it reads from disk, so
  * only the store key can say whether the run counted them as git-keyed.
  */
-const MEMBERS_OF_NO_FIXTURE_FILE: GitMembers = {
-  repositoryRoot: '/members-of-no-fixture-file',
-  memberAt: () => undefined,
-  sizeOf: () => Promise.reject(new Error('no member is sized')),
-  bytesOf: () => Promise.reject(new Error('no member is read')),
-};
+const MEMBERS_OF_NO_FIXTURE_FILE = gitMembersOfNoFile('/members-of-no-fixture-file');
 
 /** A run's members under the fixture's root, resolving to `members`. */
 function membersResolvingTo(members: GitMembers | null): RunMembersOf {

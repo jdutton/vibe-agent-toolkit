@@ -144,7 +144,7 @@ function askedOf(store: RecordingStore): Asked[] {
 
 /** A write filing `derived`'s blob tier, covering nothing at read: a derived population's. */
 function derivedWrite(derived: Projection): BlobFactsWrite {
-  return { rows: storableBlobFacts({ ...emptyBlobRows(), ...blobTables(derived) }), coveredAtRead: [], settledAtRead: [] };
+  return { rows: storableBlobFacts({ ...emptyBlobRows(), ...blobTables(derived) }), coveredAtRead: [], narrowAtRead: [], settledAtRead: [] };
 }
 
 /** `store`, holding `derived`'s blob tier. */
@@ -448,7 +448,7 @@ function harnessPairWrite(key: ContentKey): { pair: HarnessPair; facts: HarnessB
   const pair: HarnessPair = { contentKey: key, harness: 'claude-code' };
   const facts: HarnessBlobFactsRow = { blob: key, harness: 'claude-code', injectedBytes: 4, injectedTokens: 1, paths: null };
   const imports: HarnessBlobImportRow[] = [{ blob: key, harness: 'claude-code', ordinal: 0, rawRef: '@other.md', target: 'other.md', line: 3 }];
-  return { pair, facts, write: { rows: { ...emptyBlobRows(), harnessBlobFacts: [facts], harnessBlobImports: imports }, coveredAtRead: [key], settledAtRead: [] } };
+  return { pair, facts, write: { rows: { ...emptyBlobRows(), harnessBlobFacts: [facts], harnessBlobImports: imports }, coveredAtRead: [key], narrowAtRead: [], settledAtRead: [] } };
 }
 
 describe('the harness tables, one unit per key', () => {
@@ -514,7 +514,7 @@ describe('a run\'s reads of one store', () => {
     expect(store.asked, 'two asks of one run read once').toHaveLength(1);
 
     // A write that covered `kept` at read and not `moved`: only `moved` can have changed.
-    await run.of(store).writeBlobs({ rows: storableBlobFacts({ ...emptyBlobRows(), ...blobTables(derived) }), coveredAtRead: [kept], settledAtRead: [] });
+    await run.of(store).writeBlobs({ rows: storableBlobFacts({ ...emptyBlobRows(), ...blobTables(derived) }), coveredAtRead: [kept], narrowAtRead: [], settledAtRead: [] });
     await run.of(store).blobs(keys, ALL_BLOB_REQUEST);
     expect(store.asked, 'the re-read asks for the moved key alone').toHaveLength(2);
     expect(store.readKeys.at(-1)).toEqual([moved]);
@@ -566,17 +566,40 @@ async function primedStore(tracker: GitTracker): Promise<{ store: FakeFactStore;
   if (promotedKey === null) throw new Error(`${IGNORED} could not be promoted`);
   await populateBlobsOnOwnDispatcher(builder);
   const store = new FakeFactStore(WIDE_STORE_BUDGETS);
-  await store.writeBlobFacts({ rows: storableBlobFacts({ ...emptyBlobRows(), ...blobTables(builder.build()) }), coveredAtRead: [], settledAtRead: [] });
+  await store.writeBlobFacts({ rows: storableBlobFacts({ ...emptyBlobRows(), ...blobTables(builder.build()) }), coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
   return { store, promotedKey };
 }
 
 /** The stage over `store`, its base read and populate done, as `deriveProjection` runs it. */
 async function stageOverBase(builder: ProjectionBuilder, dispatcher: ParseDispatcher, store: FakeFactStore): Promise<BlobStage> {
-  const stage: BlobStage = { dispatcher, content: runContentSource(builder.base().contentCache), tier: tierOver(store) };
+  const stage: BlobStage = { dispatcher, content: runContentSource(builder.base().contentCache), tier: tierOver(store), request: ALL_BLOB_REQUEST };
   const stored = await stage.tier.cover(keyedContentKeys(builder.base()), ALL_BLOB_REQUEST);
   await populateBlobs(builder, { dispatcher, content: stage.content, stored });
   return stage;
 }
+
+describe('a stage that decodes only some reference forms', () => {
+  beforeAll(suite.beforeAll);
+  afterAll(suite.afterAll);
+  beforeEach(suite.beforeEach);
+
+  it('refuses a contributor that would read the references, rather than hand it a short list', async () => {
+    const tracker = await plantPromotable();
+    const { store } = await primedStore(tracker);
+    const builder = await deferredBase(tracker);
+    const base = builder.base();
+
+    await withParseDispatcher(async (dispatcher) => {
+      const stage = await stageOverBase(builder, dispatcher, store);
+      expect(base.blobReferences.length, 'the premise: a whole request leaves them readable').toBeGreaterThan(0);
+      const attempts = builder.contentPromotionAttempts;
+      await builder.ensureContentKey(IGNORED);
+      await afterClosurePromotion(builder, attempts, { ...stage, request: QUERY_BLOB_REQUEST });
+    });
+
+    expect(() => base.blobReferences).toThrow(/no contributor may read `blobReferences`/u);
+  });
+});
 
 describe('a key a demand promotion adds', () => {
   beforeAll(suite.beforeAll);

@@ -734,7 +734,8 @@ export class FakeFactStore implements FactStore {
    * covered key still in the ledger keeps its rows but for its unsettled
    * PARTITIONED pairs, written per `(blob, partition)` as the interface requires
    * (see {@link applyPairWrite}); every held key is re-stamped with its bytes;
-   * then the newest keys whose bytes fit the budget are kept, the held ones always.
+   * then the newest keys whose bytes fit the budget are kept, the held ones always. A key read
+   * narrowly that left the ledger is not written.
    *
    * @param write - The held rows and what the read covered
    */
@@ -747,10 +748,12 @@ export class FakeFactStore implements FactStore {
   #mergeBlobFacts(write: BlobFactsWrite): void {
     const incoming = this.#bundlesByKey(write.rows);
     const covered = new Set(write.coveredAtRead);
+    const narrow = new Set(write.narrowAtRead);
     const recorded = new Map<ContentKey, number>();
     for (const [key, bundle] of incoming) {
       const stored = this.#ledger.get(key);
       const held = this.#blobs.get(key);
+      if (narrow.has(key) && stored === undefined) continue;
       if (!covered.has(key) || stored === undefined || held === undefined) {
         this.#blobs.set(key, bundle);
         recorded.set(key, bundleBytes(bundle));

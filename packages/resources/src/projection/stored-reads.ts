@@ -74,6 +74,7 @@ import {
   type StoredBlobTier,
 } from './store-hydration.js';
 import {
+  ALL_BLOB_REQUEST,
   type BlobFactsWrite,
   type BlobRequest,
   type BlobScopedRows,
@@ -226,8 +227,14 @@ export interface StoreReads {
   rowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<Pick<RowSetRows, Table>>;
   /** The rows of `request` for one tree, from one read, read only when the run does not already hold them. */
   extent<Table extends ExtentScopedTableName>(key: ExtentKey, request: ExtentRequest<Table>): Promise<Pick<ExtentScopedRows, Table> | undefined>;
-  /** {@link FactStore.writeBlobFacts} through the reader, forgetting what the write moves. @param write - The write */
-  writeBlobs(write: BlobFactsWrite): Promise<void>;
+  /**
+   * {@link FactStore.writeBlobFacts} through the reader, forgetting what the write moves.
+   *
+   * @param write - The write
+   * @returns Every content key its rows name: what the store holds once it is filed, but for a key
+   *   read narrowly that was evicted since, which a copy of these keys finds missing
+   */
+  writeBlobs(write: BlobFactsWrite): Promise<readonly ContentKey[]>;
   /**
    * {@link FactStore.writeRowSets} through the reader, forgetting what the write moves: every row
    * set it holds (a head row of) that was not covered at read. Not named `writeRowSets`: the access
@@ -474,6 +481,21 @@ function keysMovedBy(write: BlobFactsWrite): ReadonlySet<string> {
   return moved;
 }
 
+/** Every key a blob write's rows name, whichever table names it (a `blobs` row alone does not decide). */
+function keysNamedBy(write: BlobFactsWrite): readonly ContentKey[] {
+  const rows = write.rows as unknown as TableRows;
+  const named = new Set<string>();
+  for (const { key } of BLOB_SPECS) {
+    const column = keyColumnOf(key as BlobScopedTableName);
+    for (const row of rows[key] ?? []) named.add(String(row[column]));
+  }
+  return [...named].map((text) => {
+    const key = parseContentKey(text);
+    if (key === undefined) throw new Error(`a blob row names ${JSON.stringify(text)}, which is no content key`);
+    return key;
+  });
+}
+
 /** One identity's rows out of its units' settled rows. */
 function identityRowsOf<Id, Request>(tier: HeldTier<Id, Request>, held: HeldIdentity, units: readonly TableRows[]): TableRows {
   if (held.absent) return {};
@@ -681,6 +703,7 @@ function storeReads(store: FactStore): StoreReads {
     writeBlobs: async (write) => {
       await store.writeBlobFacts(write);
       blobUnits.forget(keysMovedBy(write));
+      return keysNamedBy(write);
     },
     writeSets: async (write) => {
       await store.writeRowSets(write);
@@ -725,9 +748,14 @@ export function runStoredReads(): RunStoredReads {
 export interface StoredTierReads {
   /** Every key asked so far, as one tier. */
   current(): StoredBlobTier;
+  /** The covered keys not every row was asked of: what the write reports as `narrowAtRead`. */
+  narrow(): readonly ContentKey[];
   /** Ask for `request` of `contentKeys`, through the run's reads. */
   cover(contentKeys: readonly ContentKey[], request: BlobRequest<BlobScopedTableName>): Promise<StoredBlobTier>;
 }
+
+/** The request that leaves nothing of a key out. */
+const WHOLE_REQUEST = requestId(ALL_BLOB_REQUEST);
 
 /** The tier one population reads, over the run's reads of its store. */
 export function storedTierReads(reads: StoreReads | undefined): StoredTierReads {
@@ -735,6 +763,7 @@ export function storedTierReads(reads: StoreReads | undefined): StoredTierReads 
   let tier = EMPTY_STORED_TIER;
   return {
     current: () => tier,
+    narrow: () => [...asked].filter(([key, request]) => tier.covered.has(key) && requestId(request) !== WHOLE_REQUEST).map(([key]) => key),
     cover: async (contentKeys, request) => {
       if (reads === undefined) return tier;
       for (const key of contentKeys) {

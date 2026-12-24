@@ -104,16 +104,20 @@ the third:
 | scope | tables | keyed by | lifetime |
 |---|---|---|---|
 | `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key — the two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger — a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
-| `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)` | forever *for that tree* — the extent of a tree is a pure function of that tree |
+| `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)`, through groups of rows that trees share (below) | while the tree is among the most recently used of its root |
 | row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions` | a row set, `(contentKey, instance, variant)`: each table leads its primary key with `blob` and `variant`, and the instance is the table's own | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
 
-Extent-scoped tables carry two extra leading columns holding that key, and their
-primary key is prefixed with it, so reading one tree is a key-range scan and no
-secondary index is needed **for that read**. The database holds no explicitly
-created index at all, and that is a deliberate fit to the one access pattern
-above — read a whole tree back by its key. It does not generalize: a consumer
-that filters on any other column (a path, a directory, a content key, a resource
-kind) gets a full table scan, and would have to bring its own indexes.
+A tree does not own its extent-scoped rows. Each table's rows are dealt into 256
+groups by their primary key; `extent_groups` files a group once, under a digest
+of every value in it, with its row count; `extent_tree_groups` lists the groups a
+tree is made of. A write derives and encodes every row of its tree and inserts
+only the groups no tree holds yet, so two trees one edit apart share nearly
+everything. Rows are read back in primary-key order. A group whose stored rows
+are not as many as its recorded count is rewritten before it is reused, and a
+tree holding one reads as a miss; a value altered in place, the count unchanged,
+is not detected. The tables serve one access pattern, a whole tree by its key: a
+consumer that filters on any other column (a path, a directory, a content key, a
+resource kind) gets a full table scan, and would have to bring its own indexes.
 
 The database lives at
 `<vatCacheNamespaceRoot()>/projection-<shape digest>/projection.db`. The
@@ -134,13 +138,12 @@ served read are both a use, so reverting to a tree after a few edits serves it
 rather than re-deriving it. The read's stamp is best-effort: under contention it
 is skipped, never waited for. That is not
 tidiness: the extent key is a whole-repository tree hash, so any edit anywhere
-mints a brand new full extent. Measured on this repository, five edits took a
-store from 9.83 MB / 18,079 rows to 58.49 MB / 108,474 rows with nothing ever
-reclaimed; with retention it holds flat at 29.4 MB / 54,228 rows over eight.
+mints a new tree, and one far from the others (another branch, a large merge)
+shares little with them.
 
 - The cost is amortized and bounded: the write that adds an extent removes one,
-  through a `DELETE` over a **prefix of each table's own primary key**. No scan,
-  no background process, no command that surprises an operator with a big bill.
+  deleting the groups no kept tree lists, found through an index. No background
+  process, no command that surprises an operator with a big bill.
 - The tree being written can never be the victim — it is by construction the most
   recently used one — so `vat build`'s second phase still reads what its first
   phase wrote.

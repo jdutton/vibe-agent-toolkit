@@ -195,6 +195,8 @@ export class RunContentCache {
    * id) is read from git once per run and parser kind; each path still passes its own admission.
    */
   readonly #memberReads = new Map<string, Promise<{ readonly keyed: KeyedContent; readonly bytes: Uint8Array }>>();
+  /** The size of each member the store already holds facts of, by member key ({@link learnSizes}): git is asked for no other. */
+  readonly #storedSizes = new Map<ContentKey, number>();
   /** {@link openRefusal}'s answer by resolved path: one probe (one `fs.stat`) per file per run, whichever lane asks. */
   readonly #openRefusals = new Map<string, Promise<OpenRefusal | null>>();
 
@@ -226,6 +228,30 @@ export class RunContentCache {
     const overlaps = !relativeEscapesRoot(safePath.relative(source.root, root)) || !relativeEscapesRoot(safePath.relative(root, source.root));
     if (!overlaps) return 'disk';
     return this.#resolvedMembers() === null ? 'disk' : 'git';
+  }
+
+  /**
+   * Learn, in one read of the store, the size of every member under `root` it already holds: the
+   * size is a fact of the object, so {@link key} asks git only for an object new to the store. A
+   * run whose files key from disk learns nothing.
+   *
+   * @param root - The root about to be keyed
+   * @param kindOf - The parser a path's bytes are handed to, by absolute path
+   * @param sizesOf - The stored byte size of each of these keys the store holds
+   */
+  async learnSizes(
+    root: string,
+    kindOf: (absolutePath: string) => ParserKind,
+    sizesOf: (keys: readonly ContentKey[]) => Promise<ReadonlyMap<ContentKey, number>>,
+  ): Promise<void> {
+    if (this.memberKeysUnder(root) === 'disk') return;
+    const members = this.#resolvedMembers();
+    const keys = new Set<ContentKey>();
+    for (const path of members?.paths() ?? []) {
+      const member = relativeEscapesRoot(safePath.relative(root, path)) ? undefined : members?.memberAt(path);
+      if (member !== undefined) keys.add(memberKey(member, kindOf(path)));
+    }
+    for (const [key, size] of await sizesOf([...keys])) this.#storedSizes.set(key, size);
   }
 
   /** The run's members, resolved at most once; a failed resolve is held and rethrown. */
@@ -401,14 +427,15 @@ export class RunContentCache {
   /**
    * Admit a member as a disk read would: refused if its file cannot be opened now (readability is
    * about the file now, not its bytes, so a file git still holds but the run may not open is
-   * unreadable store-on as store-off), then by its object's size, holding that refusal under `key`
-   * as a disk read's is.
+   * unreadable store-on as store-off), then by its object's size, which git is asked for only when
+   * the store does not hold the object ({@link learnSizes}), holding that refusal under `key` as a
+   * disk read's is.
    */
   async #admitMember({ member, members }: FoundMember, absolutePath: string, key: string, parserKind: ParserKind): Promise<void> {
     if (this.#refused.has(key)) throw this.#refused.get(key);
     const refusal = await this.openRefusal(absolutePath);
     if (refusal !== null) throw refusal.refused;
-    const size = await members.sizeOf(member);
+    const size = this.#storedSizes.get(memberKey(member, parserKind)) ?? await members.sizeOf(member);
     try {
       refuseContentBySize(size, parserKind, POPULATION_PARSE_LIMITS.inputBytes);
     } catch (error) {
