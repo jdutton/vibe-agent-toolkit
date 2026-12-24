@@ -25,17 +25,14 @@ type StubLoader = () => Promise<unknown>;
 
 // Mutated per test rather than re-mocked: `checkCommandModules` reads
 // `Object.entries(COMMAND_LOADERS)` on every call, so the live object is enough.
-const { loaderTable, lazyVerbs } = vi.hoisted(() => ({
-  loaderTable: {} as Record<string, () => Promise<unknown>>,
-  lazyVerbs: { resources: { validate: async (): Promise<unknown> => ({}) } },
-}));
+const { loaderTable } = vi.hoisted(() => ({ loaderTable: {} as Record<string, () => Promise<unknown>> }));
 
 vi.mock('../../src/command-loaders.js', () => ({
   COMMAND_LOADERS: loaderTable,
-  LAZY_VERB_LOADERS: lazyVerbs,
 }));
 
 const { checkCommandModules } = await import('../../src/commands/doctor.js');
+const { lazyAction } = await import('../../src/utils/optional-backend.js');
 
 const CHECK_COMMAND_MODULES = 'Command modules';
 const RAG_MODULE = './rag/index.js';
@@ -106,15 +103,17 @@ describe('checkCommandModules', () => {
   });
 
   it('names the group whose own module loads and whose late-loaded verb does not', async () => {
-    lazyVerbs.resources.validate = rejectsWith(moduleNotFound('./resources/validate.js'));
-    setLoaders({ audit: loads, resources: loads });
+    const VALIDATE_MODULE = 'commands/resources/validate.js';
+    const missing = async (): Promise<undefined> => { throw moduleNotFound(VALIDATE_MODULE); };
+    // Bound by the group's own load, as `createResourcesCommand` binds it.
+    const resources: StubLoader = async () => lazyAction('resources validate', null, { file: VALIDATE_MODULE, name: 'validateCommand', load: missing });
+    setLoaders({ audit: loads, resources });
 
     const result = await checkCommandModules();
-    lazyVerbs.resources.validate = loads;
 
     assertCheck(result, CHECK_COMMAND_MODULES, {
       outcome: 'fail',
-      messageContains: ['1 of 2', 'resources', 'ERR_MODULE_NOT_FOUND', './resources/validate.js'],
+      messageContains: ['1 of 2', 'resources', 'ERR_MODULE_NOT_FOUND', VALIDATE_MODULE],
       suggestionContains: 'Reinstall',
     });
   });

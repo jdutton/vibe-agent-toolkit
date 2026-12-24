@@ -8,12 +8,12 @@
 import { dirname } from 'node:path';
 
 import {
+  CONFIG_LOAD_CODE,
   parseConfigAllowingUnknownKeys,
   ProjectConfigSchema,
   readConfigTextSync,
   type ProjectConfig,
 } from '@vibe-agent-toolkit/resources';
-import { CONFIG_LOAD_CODE } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
 import { readEnv, requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';

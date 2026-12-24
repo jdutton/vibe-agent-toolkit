@@ -1,8 +1,7 @@
 ### Changed
 
-- **`vat resources query`, `check` and `scan` start sooner**: they load nothing of the marketplace
-  package, and of the skill package only the shapes of the reports it makes. Answers, messages and exit
-  codes are unchanged. No action needed.
+- **`vat resources scan` starts sooner**: it loads nothing of the marketplace package, and of the
+  skill package only the shapes of the reports it makes. No action needed.
 
 ### Breaking
 

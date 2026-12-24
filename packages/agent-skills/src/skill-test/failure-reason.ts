@@ -1,6 +1,5 @@
 import { isFsFaultError, isVatError, VatError } from '@vibe-agent-toolkit/utils';
 
-
 /**
  * WHY a `vat skill test run` ended on `ExitCode.ERROR`.
  *

@@ -5,7 +5,6 @@
 import { EXAMINED_ALLOWED } from '@vibe-agent-toolkit/resources';
 import { Command, Option } from 'commander';
 
-import { LAZY_VERB_LOADERS } from '../../command-loaders.js';
 import { baseOption } from '../../utils/base-option.js';
 import { lazyAction } from '../../utils/optional-backend.js';
 import { collectRepeated } from '../../utils/repeatable-option.js';
@@ -752,7 +751,11 @@ Examples:
     .option('--check-html-anchors', 'Strictly validate HTML fragment anchors against element ids (default: false; HTML fragments are often runtime-defined by JS)')
     .option('--no-cache', 'Disable every disk cache for this run: the parse cache and the external URL cache (parses every file and checks every URL again; the stored URL answers are replaced or removed)')
     .option('--no-check-frontmatter-links', 'Skip frontmatter URI-reference link validation across all collections (default: enabled)')
-    .action(lazyAction('resources validate', null, LAZY_VERB_LOADERS.resources.validate))
+    .action(lazyAction('resources validate', null, {
+      file: 'commands/resources/validate.js',
+      name: 'validateCommand',
+      load: async () => (await import('./validate.js')).validateCommand,
+    }))
     .addHelpText(
       'after',
       `

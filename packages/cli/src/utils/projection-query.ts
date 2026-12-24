@@ -504,7 +504,7 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
  * Which per-file rows a hit reads from the store: `'all'`, or `'as-named'`, none when no statement
  * names a relation they can reach. When it reads none, `'as-named'` does not notice a stored
  * companion row lost or damaged since it was filed. `'all'` notices one coverage checks: a section,
- * an AST reference, a skill-text row, never a lexical reference or a harness import.
+ * an AST reference, a finding condition, a skill-text row, never a lexical reference or a harness import.
  */
 type PerFileRows = 'all' | 'as-named';
 

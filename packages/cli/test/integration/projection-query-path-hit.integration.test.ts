@@ -7,7 +7,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { readWorkCounters } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { PROJECTION_STORE_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,12 +15,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { DUMPED_RELATIONS, dumpSqlOf, rowsByContent } from '../helpers/cache-differential.js';
 import { ask, askAll, onStore, PATHS, queryLaneDirs, TREE_A } from '../helpers/query-lane-asks.js';
 
-/** What one test makes. */
-const own = queryLaneDirs();
-
 afterEach(() => {
   vi.unstubAllEnvs();
-  own.removeAll();
 });
 
 /** The names of the projection's path relations. */
@@ -30,6 +26,23 @@ const PATH_RELATION_NAMES: ReadonlySet<string> = new Set(
 
 /** Every row of every path relation, and nothing of a per-file one. */
 const EVERY_PATH_ROW = dumpSqlOf(DUMPED_RELATIONS.filter(({ name }) => PATH_RELATION_NAMES.has(name)));
+
+/** The per-file tables a hit over paths alone reads: what its coverage and its refusal report are judged by. */
+const READ_BY_A_PATH_HIT: ReadonlySet<string> = new Set(['blobs', 'blob_conditions', 'harness_blob_facts', 'harness_blob_imports']);
+
+/** A tree with a row in every per-file table: `c.md` has a link with no definition and a dated line, a skill-text match. */
+const EVERY_TABLE_TREE = { ...TREE_A, 'c.md': '# C\n\nSee [the spec][spec-ref].\n\nCurrent as of March 2024.\n', 'CLAUDE.md': '# Memory\n\n@a.md\n' };
+
+/** How many rows the store under `cache` holds of each projection table. */
+function storedRowCounts(cache: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  onStore(cache, (database) => {
+    for (const { name } of storedRelationSpecs().filter(isProjectionTable)) {
+      counts.set(name, (database.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n);
+    }
+  });
+  return counts;
+}
 
 /** Ask a tree the store already holds, and count what the ask did. */
 async function warm(tree: string, statement: string): Promise<{ decoded: number; population: string }> {
@@ -58,23 +71,25 @@ describe('a statement over paths alone, on a store hit', () => {
   let tree = '';
   beforeAll(async () => {
     cache = shared.freshCache();
-    tree = shared.plantTree({ ...TREE_A, 'CLAUDE.md': '# Memory\n\n@a.md\n' });
+    tree = shared.plantTree(EVERY_TABLE_TREE);
     await ask(tree, PATHS);
   });
   beforeEach(() => { vi.stubEnv(VAT_CACHE_DIR_ENV, cache); });
   afterAll(() => { shared.removeAll(); });
 
-  it('decodes no row for what a file holds, where a per-file statement decodes them', async () => {
-    const full = own.plantTree({ ...TREE_A, 'CLAUDE.md': `# Memory\n\n@a.md\n${'\n## More\n\nSee b.md.\n'.repeat(40)}` });
-    await ask(full, PATHS);
+  it('decodes the path rows and the four tables its own checks read, to the row, and no other per-file row', async () => {
+    const stored = storedRowCounts(cache);
+    const unread = [...stored].filter(([name]) => !PATH_RELATION_NAMES.has(name) && !READ_BY_A_PATH_HIT.has(name));
+    const sumOf = (rows: readonly (readonly [string, number])[]): number => rows.reduce((sum, [, count]) => sum + count, 0);
 
-    const [few, many] = [await warm(tree, PATHS), await warm(full, PATHS)];
-    const sections = await warm(full, 'SELECT * FROM blob_sections');
+    const paths = await warm(tree, PATHS);
+    const sections = await warm(tree, 'SELECT * FROM blob_sections');
 
-    expect([few, many, sections].map(({ population }) => population)).toEqual(['store', 'store', 'store']);
-    expect(few.decoded, 'the premise: the hit reads the extent').toBeGreaterThan(0);
-    expect(many.decoded, 'no section and no reference is decoded').toBe(few.decoded);
-    expect(sections.decoded - many.decoded, 'the premise: the tree holds 40 more sections').toBeGreaterThanOrEqual(40);
+    expect([paths, sections].map(({ population }) => population)).toEqual(['store', 'store']);
+    expect(unread.map(([name]) => name).toSorted(compareCodeUnits)).toEqual(['blob_references', 'blob_sections', 'skill_text_facts', 'skill_text_matches']);
+    expect(unread.filter(([, count]) => count === 0), 'the premise: decoding any of them would show').toEqual([]);
+    expect(paths.decoded).toBe(sumOf([...stored]) - sumOf(unread));
+    expect(sections.decoded, 'the premise: a per-file statement decodes them').toBeGreaterThan(paths.decoded);
   });
 
   it('answers every row of every path relation as a store-off run does', async () => {

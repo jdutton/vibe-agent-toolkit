@@ -6,6 +6,7 @@
 
 import {
   NO_GIT_MEMBERS,
+  PROJECTION_STATEMENT_REFUSED_CODE,
   isProjectionTable,
   storedRelationSpecs,
   withPopulationRun,
@@ -13,7 +14,6 @@ import {
   type QueryProjection,
   type QueryReferenceSource,
 } from '@vibe-agent-toolkit/resources';
-import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/resources';
 import { queryProjectionOf } from '@vibe-agent-toolkit/resources/testing';
 import { isVatError } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';

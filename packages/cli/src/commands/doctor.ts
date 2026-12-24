@@ -23,11 +23,12 @@ import {
 import { Option, type Command } from 'commander';
 import * as semver from 'semver';
 
-import { COMMAND_LOADERS, LAZY_VERB_LOADERS } from '../command-loaders.js';
+import { COMMAND_LOADERS } from '../command-loaders.js';
 import type { DocumentFormat } from '../report-schemas.js';
 import { refusalCodeOf } from '../utils/command-refusal.js';
 import { loadConfig } from '../utils/config-loader.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../utils/document-writer.js';
+import { loadLazyVerbsOf } from '../utils/optional-backend.js';
 import { projectRootOrNull } from '../utils/project-root-policy.js';
 
 import { renderDoctorBlock } from './doctor-render.js';
@@ -669,18 +670,18 @@ function describeLoadFailure(error: unknown): string {
  * former without the latter left doctor strictly less informative than the
  * crash.
  *
- * A verb whose module loads only when it runs (`LAZY_VERB_LOADERS`) is loaded
- * here with its group, and a failure is its group's.
+ * A verb whose module loads only when it runs (`lazyAction`) is loaded here with
+ * its group, and a failure is its group's. An optional backend that is not
+ * installed is not a failure.
  *
  * @returns A failure listing every command whose module could not be loaded
  */
 export async function checkCommandModules(): Promise<DoctorCheckResult> {
   // Loaded together; the failures are listed in table order whatever order they land in.
   const entries = Object.entries(COMMAND_LOADERS);
-  const lazyVerbs = new Map(Object.entries(LAZY_VERB_LOADERS));
   const outcomes = await Promise.allSettled(entries.map(async ([name, load]) => {
     await load();
-    await Promise.all(Object.values(lazyVerbs.get(name) ?? {}).map((loadVerb) => loadVerb()));
+    await loadLazyVerbsOf(name);
   }));
   const broken = entries.flatMap(([name], index) => {
     const outcome = outcomes[index];

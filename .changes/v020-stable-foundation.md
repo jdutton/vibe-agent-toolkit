@@ -252,8 +252,9 @@
   stderr** (library-only). A non-JSON registry or settings file throws a `VatError` coded
   `CLAUDE_USER_STATE_UNREADABLE` (also from `listLocalPlugins` and the registry readers); one the OS
   refuses, and a failed copy, write or removal, throws a
-  classified filesystem fault (`FS_FAULT`). New exports: that code, `writeUserState`,
-  `parsePluginKey` and, from `@vibe-agent-toolkit/schema`, `PLUGIN_KEY_INVALID_CODE` (a key with an empty name or marketplace is refused).
+  classified filesystem fault (`FS_FAULT`). New exports: `writeUserState`,
+  `parsePluginKey` and, from `@vibe-agent-toolkit/schema`, `CLAUDE_USER_STATE_UNREADABLE_CODE` and
+  `PLUGIN_KEY_INVALID_CODE` (a key with an empty name or marketplace is refused).
 - **`vat claude plugin build` publishes the report contract** (schema
   `packages/cli/schemas/claude-plugin-build.json`). `status: success` -> `ok|findings|error`;
   `issueCounts` (top level and per plugin) -> `summary`, and every finding is now named in

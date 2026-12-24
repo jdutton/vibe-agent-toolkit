@@ -455,6 +455,10 @@ with a regression test.
   12,600-file repository, bounded at 3 trees per repository, 8 repositories and 50,000 content
   keys (~265 MB), and reclaimed by `vat cache clear`. Turn it off with `VAT_PROJECTION_STORE=off`, or `VAT_CACHE=0` for
   every VAT cache. Set `VAT_PROJECTION_STORE_DIR` per CI job, or concurrent jobs write into one file.
+  A run that finds a cached row lost builds the tree again. `vat resources check` looks at every kind of
+  row; a `vat resources query` that names only relations about paths (`resource_realizations` is one)
+  skips the heading, link, skill-text and `blob_conditions` rows its answer cannot depend on. No run
+  notices a lost `@` import or bare-text reference; `vat cache clear` restores it.
 
 - **`vat resources query <sql> [path]`** — runs one read-only SQL statement (`SELECT`, `WITH` or
   `VALUES`; writes and multi-statement text are refused, exit 2) against the tree's projection.

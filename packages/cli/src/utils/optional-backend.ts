@@ -90,45 +90,97 @@ export interface OptionalBackend {
   readonly packageName: string;
 }
 
+/** Where a late-loaded action comes from: what a broken install is told is missing, and how to load it. */
+interface LazySource<Args extends readonly unknown[]> {
+  /** The action's module, relative to the CLI's build. */
+  readonly file: string;
+  /** The export the action is. */
+  readonly name: string;
+  /** Imports the module and returns the export: `undefined` when a damaged file no longer has it. */
+  readonly load: () => Promise<((...args: Args) => unknown) | undefined>;
+}
+
+/** The load of every verb {@link lazyAction} has bound: binding a verb is what lists it for {@link loadLazyVerbsOf}. */
+const boundVerbs = new Map<ReportVerb, () => Promise<unknown>>();
+
+/** The CLI's own build directory, as the URL its files resolve under. */
+const OWN_FILES = new URL('../', import.meta.url).href;
+
+/**
+ * Whether a load failed because `backend` is not installed, and not because one of the CLI's own
+ * files is gone: Node gives both one code, and names the file it looked for in `url`.
+ */
+function isBackendMissing(backend: OptionalBackend | null, error: unknown): backend is OptionalBackend {
+  if (backend === null || !isModuleMissing(error)) return false;
+  const { url } = error as { url?: unknown };
+  return typeof url !== 'string' || !url.startsWith(OWN_FILES);
+}
+
+/**
+ * Load every module a command group loads only when a verb of it runs, for `vat doctor`. The group's
+ * own module must be loaded and its command built first: that binds the verbs. A backend that is not
+ * installed is optional, so it is no failure.
+ *
+ * @param group - The top-level command, e.g. `rag`
+ * @throws What the first broken module fails with
+ */
+export async function loadLazyVerbsOf(group: string): Promise<void> {
+  const loads = [...boundVerbs].filter(([verb]) => verb.startsWith(`${group} `)).map(([, load]) => load());
+  await Promise.all(loads);
+}
+
 /**
  * Bind a Commander action that loads its implementation on first invocation.
  *
  * The returned function has the same shape Commander expects, so a command
- * declaration keeps every option, description and help block it had — only the
+ * declaration keeps every option, description and help block it had: only the
  * *implementation* moves behind the `await`. Help text is static data and must
  * stay eagerly available, which is exactly why the split is at the action
  * rather than at the command.
  *
- * An absent backend ends the run through the writer as `verb`'s
- * `BACKEND_UNAVAILABLE` refusal — every leaf behind this seam is a report verb
- * with no `--format` and no `--strict`, so the document is YAML and the gate fixed.
+ * An absent backend ends the run through the writer as `verb`'s `BACKEND_UNAVAILABLE` refusal, in
+ * YAML and with no strictness: no verb with a backend has `--format` or `--strict`. Any other
+ * failure is a broken install and is thrown, a missing export as the error a static import of it is.
  *
- * @param verb - The report verb the action is, for the refusal document
- * @param backend - What to name in the error when the import fails to resolve; `null` when the module
- *   is the CLI's own, whose absence is a broken install and is thrown as it is
- * @param load - Imports the module and returns the handler out of it
+ * @param verb - The report verb the action is: the refusal document's, and the group `vat doctor`
+ *   counts a broken module against
+ * @param backend - What to name when it is not installed; `null` for a module that needs no optional
+ *   backend, where `verb` only says whose it is, since no refusal is written here
+ * @param source - The module and the export the action is
  * @returns A Commander action that loads, then delegates
  *
  * @example
  * ```typescript
- * .action(lazyAction('rag index', RAG_BACKEND, async () => (await import('./index-command.js')).indexCommand))
+ * .action(lazyAction('rag index', RAG_BACKEND, {
+ *   file: 'commands/rag/index-command.js',
+ *   name: 'indexCommand',
+ *   load: async () => (await import('./index-command.js')).indexCommand,
+ * }))
  * ```
  */
 export function lazyAction<Args extends readonly unknown[]>(
   verb: ReportVerb,
   backend: OptionalBackend | null,
-  load: () => Promise<(...args: Args) => unknown>,
+  source: LazySource<Args>,
 ): (...args: Args) => Promise<void> {
-  return async (...args: Args): Promise<void> => {
-    let handler: (...handlerArgs: Args) => unknown;
+  const { file, name, load } = source;
+  /** @returns The action, or the backend that is not installed */
+  const loaded = async (): Promise<((...args: Args) => unknown) | OptionalBackend> => {
     try {
-      handler = await load();
+      const action = await load();
+      if (action === undefined) throw new SyntaxError(`The module '${file}' does not provide an export named '${name}'`);
+      return action;
     } catch (error) {
-      if (backend === null || !isModuleMissing(error)) {
-        throw error;
-      }
-      endWithRefusal(verb, 'BACKEND_UNAVAILABLE', missingBackendError(backend), 'yaml', { strict: false }, NOTHING_FINISHED);
+      if (isBackendMissing(backend, error)) return backend;
+      throw error;
     }
-    await handler(...args);
+  };
+  boundVerbs.set(verb, loaded);
+  return async (...args: Args): Promise<void> => {
+    const action = await loaded();
+    if (typeof action !== 'function') {
+      endWithRefusal(verb, 'BACKEND_UNAVAILABLE', missingBackendError(action), 'yaml', { strict: false }, NOTHING_FINISHED);
+    }
+    await action(...args);
   };
 }

@@ -15,7 +15,7 @@ import yaml from 'yaml';
 
 import { RAG_INDEX_REPORT_SCHEMA } from '../src/commands/rag/index-schema.js';
 import { refusalCodeOf } from '../src/utils/command-refusal.js';
-import { lazyAction, missingBackendError, type OptionalBackend } from '../src/utils/optional-backend.js';
+import { lazyAction, loadLazyVerbsOf, missingBackendError, type OptionalBackend } from '../src/utils/optional-backend.js';
 
 const BACKEND: OptionalBackend = {
   feature: 'RAG',
@@ -28,6 +28,17 @@ function moduleNotFound(): Error {
   (error as Error & { code: string }).code = 'ERR_MODULE_NOT_FOUND';
   return error;
 }
+
+/** Node's shape for a file of the CLI's own build that is gone: the same `code`, and the file as a `url`. */
+const ownFileNotFound = (): Error =>
+  Object.assign(moduleNotFound(), { url: new URL('../src/commands/rag/index-command.js', import.meta.url).href });
+
+/** An action's source whose load is `load`. */
+const from = <T>(load: () => Promise<T>): { file: string; name: string; load: () => Promise<T> } =>
+  ({ file: 'commands/rag/index-command.js', name: 'indexCommand', load });
+
+/** What a module without its action is reported as. */
+const NO_EXPORT = "The module 'commands/rag/index-command.js' does not provide an export named 'indexCommand'";
 
 /** Capture stderr, stdout and `process.exit` for one call. */
 function captureExit(): {
@@ -70,7 +81,7 @@ describe('lazyAction', () => {
   it('does not load the backend until the action actually runs', async () => {
     const load = vi.fn(async () => () => undefined);
 
-    const action = lazyAction('rag index', BACKEND, load);
+    const action = lazyAction('rag index', BACKEND, from(load));
 
     // Binding the action is what `createRagCommand` does at startup for every
     // subcommand. If that alone loaded the module, the whole seam would be a
@@ -83,7 +94,7 @@ describe('lazyAction', () => {
 
   it('passes the command arguments through to the loaded handler', async () => {
     const handler = vi.fn();
-    const action = lazyAction('rag index', BACKEND, async () => handler);
+    const action = lazyAction('rag index', BACKEND, from(async () => handler));
 
     await action('docs/', { db: 'custom.db' });
 
@@ -93,7 +104,7 @@ describe('lazyAction', () => {
   it('rag index with an unavailable backend refuses with BACKEND_UNAVAILABLE, exit 2', async () => {
     const captured = captureExit();
     try {
-      const action = lazyAction('rag index', BACKEND, (): Promise<() => unknown> => Promise.reject(moduleNotFound()));
+      const action = lazyAction('rag index', BACKEND, from((): Promise<() => unknown> => Promise.reject(moduleNotFound())));
 
       await expect(action()).rejects.toThrow('EXITED');
 
@@ -115,7 +126,29 @@ describe('lazyAction', () => {
 
   it('throws the import failure of the CLI\'s own module as it is: a broken install, no backend to install', async () => {
     const missing = moduleNotFound();
-    await expect(lazyAction('resources validate', null, (): Promise<() => unknown> => Promise.reject(missing))()).rejects.toBe(missing);
+    await expect(lazyAction('resources validate', null, from((): Promise<() => unknown> => Promise.reject(missing)))()).rejects.toBe(missing);
+  });
+
+  it.each([
+    ['a file of the CLI\'s own that is gone', (): Promise<undefined> => Promise.reject(ownFileNotFound()), 'Cannot find'],
+    ['a module that lost its action', async (): Promise<undefined> => undefined, NO_EXPORT],
+  ])('throws %s from the action and from the load vat doctor makes, with or without a backend', async (_broken, load, said) => {
+    for (const backend of [BACKEND, null]) {
+      const action = lazyAction('rag index', backend, from(load));
+
+      await expect(action()).rejects.toThrow(said);
+      await expect(loadLazyVerbsOf('rag')).rejects.toThrow(said);
+    }
+  });
+
+  it('loads a group\'s own verbs for vat doctor, and takes a backend that is not installed for no failure', async () => {
+    const load = vi.fn((): Promise<() => unknown> => Promise.reject(moduleNotFound()));
+    lazyAction('rag index', BACKEND, from(load));
+
+    await loadLazyVerbsOf('skills');
+    expect(load).not.toHaveBeenCalled();
+    await expect(loadLazyVerbsOf('rag')).resolves.toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it('CONTROL: rethrows an import failure that is NOT a missing module', async () => {
@@ -124,7 +157,7 @@ describe('lazyAction', () => {
     const captured = captureExit();
     try {
       const broken = new SyntaxError('Unexpected token in the backend');
-      const action = lazyAction('rag index', BACKEND, (): Promise<() => unknown> => Promise.reject(broken));
+      const action = lazyAction('rag index', BACKEND, from((): Promise<() => unknown> => Promise.reject(broken)));
 
       await expect(action()).rejects.toThrow('Unexpected token in the backend');
       expect(captured.exits).toEqual([]);
