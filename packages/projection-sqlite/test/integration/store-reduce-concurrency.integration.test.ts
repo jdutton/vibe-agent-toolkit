@@ -22,7 +22,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { runWriterChild } from './run-writer-child.js';
+import { expectKilled, runWriterChild } from './run-writer-child.js';
 
 const WRITER = resolveFromImportMeta(import.meta.url, 'store-writer-child.mjs');
 
@@ -95,14 +95,7 @@ describe('two reduce writers overlapping on keys', () => {
 describe('a reduce writer killed between a key\'s rows and its ledger row', () => {
   it('leaves nothing of that key and the earlier key whole', async () => {
     const result = await runChild(['K', 'reduces-killed']);
-    // POSIX reports the signal. Windows has none: SIGKILL is TerminateProcess, so the child ends with
-    // exit code 1 and signal null. An uncaught throw also exits 1 but writes stderr, so require it empty.
-    if (process.platform === 'win32') {
-      expect(result.code, `the writer was not killed: ${result.stderr}`).toBe(1);
-      expect(result.stderr).toBe('');
-    } else {
-      expect(result.signal, `the writer was not killed: ${result.stderr}`).toBe('SIGKILL');
-    }
+    expectKilled(result);
 
     const rows = rowsByKey();
     for (const [table, count] of Object.entries(WHOLE)) {

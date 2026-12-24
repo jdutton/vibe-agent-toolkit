@@ -456,10 +456,9 @@ function visibleRealizations(
  * depend on projection order.** An identity realized at both `guide.md` and
  * `docs/link.md` resolves `[t](./target.md)` to `target.md` or `docs/target.md`
  * purely by which row is picked — two different destinations, one of them
- * wrong. And projection order is genuinely unstable: `selectExtentSql` carries
- * no `ORDER BY`, so a rehydrated projection returns rows in primary-key order
- * (`extentId`, then `path`) while a freshly derived one returns them in
- * contributor-emission order. "The first row wins" would therefore give one
+ * wrong. And projection order is genuinely unstable: a rehydrated projection
+ * returns rows in primary-key order (`FactStore.readExtent`) while a freshly
+ * derived one returns them in contributor-emission order. "The first row wins" would therefore give one
  * corpus two answers depending on whether a store happened to hit.
  *
  * ⇒ The lowest KEYED path wins, by code point — see {@link compareCodepoints}
@@ -562,9 +561,7 @@ function extentMembers(projection: EdgeLensProjection, lens: EdgeLens): Readonly
  * did not impose.** `ordinal` is the documented order of a blob's references,
  * but the table's row order is whatever the parse layer happened to insert —
  * and, once a projection round-trips a store, whatever the SELECT returns.
- * This is the round-1 `selectExtentSql` argument (no `ORDER BY`, so a
- * rehydrated projection and a derived one disagree) applied to
- * `blob_references` instead of `resource_realizations`: measured, the same rows
+ * So a rehydrated projection and a derived one can disagree: measured, the same rows
  * yielded `refOrdinal` `[0,1,2]` derived and `[2,0,1]` rehydrated. The emitted
  * relation's CONTENT was unaffected, but its row order was — and a caller
  * reading positionally, as this package's own tests do, would see one corpus

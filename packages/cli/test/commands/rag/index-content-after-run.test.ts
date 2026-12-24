@@ -8,9 +8,9 @@
 import { NO_GIT_MEMBERS, RunContentCache } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { gitMembersOfNoFile } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
+import { gitMembersOfNoFile } from '../../../../resources/test/helpers/git-members-fixture.js';
 import { contentReadableAfterRun } from '../../../src/commands/rag/index-command.js';
 
 const ROOT = safePath.join(normalizedTmpdir(), 'vat-rag-content-after-run');

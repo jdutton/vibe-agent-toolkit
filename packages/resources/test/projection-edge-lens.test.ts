@@ -305,7 +305,7 @@ describe('resolveEdges — the authored-only policy', () => {
     // realized at both `a.md` and `docs/link.md` resolves `./target.md` to
     // `target.md` or `docs/target.md` depending purely on the row picked — two
     // different destinations, one of them wrong. And projection order is
-    // genuinely unstable: `selectExtentSql` carries no ORDER BY, so a rehydrated
+    // genuinely unstable: a rehydrated
     // projection returns primary-key order while a derived one returns emission
     // order. "First wins" would give one corpus two answers.
     //

@@ -520,6 +520,20 @@ describe('a run\'s reads of one store', () => {
     expect(store.readKeys.at(-1)).toEqual([moved]);
   });
 
+  it('names every key a write filed, one filed by a condition alone included', async () => {
+    writeFileIn(suite.tempDir, 'doc.md', DOCUMENT);
+    writeFileIn(suite.tempDir, 'binary.md', 'a\u0000b');
+    const builder = await baseBuilderForRoot(suite.tempDir);
+    await populateBlobsOnOwnDispatcher(builder);
+    const derived = builder.build();
+    const keys = keyedContentKeys(derived);
+    expect(derived.blobs.length, 'the premise: a file with no `blobs` row').toBeLessThan(keys.length);
+
+    const named = await runStoredReads().of(new FakeFactStore(WIDE_STORE_BUDGETS)).writeBlobs(derivedWrite(derived));
+
+    expect(new Set(named)).toEqual(new Set(keys));
+  });
+
   it('answer a tree from what they hold when a request differs only in its steps', async () => {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     const tree = { rootId: 'root', treeHash: 'tree' };

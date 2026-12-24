@@ -24,7 +24,6 @@
  */
 
 import { type GitMembers, openGitObjectReaders } from '@vibe-agent-toolkit/utils/git';
-import { gitMembersOfNoFile } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { NO_DECLARED_MIME_TYPES } from '../src/index.js';
@@ -50,6 +49,7 @@ import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { CollectionConfig } from '../src/schemas/project-config.js';
 
 import { noDatabaseFile } from './fake-fact-store.js';
+import { gitMembersOfNoFile } from './helpers/git-members-fixture.js';
 import { NO_REDUCES } from './helpers/no-reduces.js';
 import { inOwnRun } from './helpers/population-run.js';
 import { setupTempCorpus } from './helpers/temp-corpus.js';

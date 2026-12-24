@@ -6,24 +6,25 @@
  *
  * The chain moves the working tree every way git can see: a file edited, added, deleted, renamed,
  * copied or made executable, a directory replaced by a file or a link, an ignore rule, the config,
- * a commit, and a return to an earlier tree. One step loses a stored row instead, which must cost
- * a rebuild and never an answer.
+ * a directory renamed in case alone, and a return to an earlier tree. Two steps leave git's tree as
+ * it is: a commit, and a stored row lost, which must cost a rebuild and never an answer. Git itself
+ * says after each step whether the tree moved, and so whether the store must have answered.
  */
 
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { createSymlink, PROJECTION_STORE_ENV, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
-import { __resetWorkCountersForTest, createTempDir, removeTempDir, seededRandom } from '@vibe-agent-toolkit/utils/testing';
+import { __resetWorkCountersForTest, createTempDir, removeTempDir, seededRandom, tmpdirFoldsCase } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { DUMPED_RELATIONS, dumpSqlOf, rowsByContent } from '../helpers/cache-differential.js';
 import { storeFilesUnder } from '../helpers/projection-store-probe.js';
-import { commitTestFixture, writeCorpus } from '../test-helpers.js';
+import { gitAddAll, initTestGitRepo, writeCorpus } from '../test-helpers.js';
 
 const CONFIG = 'vibe-agent-toolkit.config.yaml';
 
@@ -43,6 +44,9 @@ const TREE: Readonly<Record<string, string>> = {
   'pkg/b/index.ts': "export * from './lib.js';\nexport const b = 1;\n",
   'pkg/b/lib.ts': 'export const lib = 2;\n',
 };
+
+/** A file one ignore rule hides and no step touches. */
+const HIDEABLE = 'docs/draft.tmp.md';
 
 /** Every relation, each row as its JSON text. */
 const DUMP = dumpSqlOf(DUMPED_RELATIONS);
@@ -105,13 +109,13 @@ interface Step {
   readonly ordinal: number;
 }
 
-/** Every regular file of the tree, the git directory aside, sorted. */
+/** Every regular file a step may touch: the ones git sees whatever the ignore rule, the config aside, sorted. */
 function filesOf(root: string): string[] {
   return readdirSync(root, { recursive: true, withFileTypes: true })
     // A link is no file to edit: a step plants one and another takes it away.
     .filter((entry) => !entry.isSymbolicLink() && entry.isFile())
     .map((entry) => toForwardSlash(safePath.relative(root, safePath.join(entry.parentPath, entry.name))))
-    .filter((path) => relativeEscapesRoot(safePath.relative('.git', path)) && path !== CONFIG && path !== '.gitignore')
+    .filter((path) => ['.git', 'dist', CONFIG, '.gitignore', HIDEABLE].every((kept) => relativeEscapesRoot(safePath.relative(kept, path.toLowerCase()))))
     .toSorted((a, b) => (a < b ? -1 : 1));
 }
 
@@ -134,6 +138,29 @@ function edit(root: string, path: string, ordinal: number): void {
 /** The directory a step replaces, and another puts back. */
 const REPLACED = 'docs/sub';
 
+/** Take {@link REPLACED} away, whatever stands there: a link goes itself, never what it points to. */
+function removeReplaced(root: string): void {
+  const at = safePath.join(root, REPLACED);
+  if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() === true) unlinkSync(at);
+  else rmSync(at, { recursive: true, force: true });
+}
+
+/** The ignore rules a chain moves between, each hiding or showing a file the one before did not. */
+const IGNORE_RULES = ['dist/\n', 'dist/\n*.tmp.md\n', ''];
+
+/** The configs a chain moves between. */
+const CONFIGS = ['docs', 'pkg'].map((directory) => `resources:\n  collections:\n    docs:\n      include: ["${directory}/**/*.md"]\n`);
+
+/** Write one of `texts` to `path`, never the one it holds. */
+function redraw({ root, below }: Step, path: string, texts: readonly string[]): void {
+  const absolute = safePath.join(root, path);
+  const others = texts.filter((text) => text !== readFileSync(absolute, 'utf8'));
+  writeFileSync(absolute, others[below(others.length)] ?? '');
+}
+
+const LINK = symlinkCapability();
+
+/** The steps that move git's tree. */
 const EDITS: Readonly<Record<string, (step: Step) => void>> = {
   edit: (step) => edit(step.root, pick(step), step.ordinal),
   add: ({ root, ordinal }) => {
@@ -148,33 +175,51 @@ const EDITS: Readonly<Record<string, (step: Step) => void>> = {
     const from = pick(step);
     writeCorpus(step.root, { [`copies/${String(step.ordinal)}${from.slice(from.lastIndexOf('.'))}`]: readFileSync(safePath.join(step.root, from)) });
   },
-  executable: (step) => chmodSync(safePath.join(step.root, pick(step)), 0o755),
+  // Windows has no mode bit for git to see.
+  ...(process.platform !== 'win32' && { executable: (step: Step) => chmodSync(safePath.join(step.root, pick(step)), 0o755) }),
   directoryToFile: ({ root, ordinal }) => {
-    rmSync(safePath.join(root, REPLACED), { recursive: true, force: true });
+    removeReplaced(root);
     writeFileSync(safePath.join(root, REPLACED), `A file now ${String(ordinal)}\n`);
   },
-  directoryToLink: ({ root }) => {
-    const link = symlinkCapability();
-    if (link === null) return;
-    rmSync(safePath.join(root, REPLACED), { recursive: true, force: true });
-    createSymlink(link, safePath.join(root, 'pkg'), safePath.join(root, REPLACED), 'dir');
-  },
+  ...(LINK !== null && {
+    directoryToLink: ({ root }: Step) => {
+      removeReplaced(root);
+      createSymlink(LINK, safePath.join(root, 'pkg'), safePath.join(root, REPLACED), 'dir');
+    },
+  }),
   directoryBack: ({ root, ordinal }) => {
     const at = safePath.join(root, REPLACED);
-    if (existsSync(at) && !lstatSync(at).isDirectory()) rmSync(at);
+    if (existsSync(at) && !lstatSync(at).isDirectory()) removeReplaced(root);
     writeCorpus(root, { [`${REPLACED}/two.md`]: `# Two again ${String(ordinal)}\n\n[one](../one.md)\n` });
   },
-  ignore: ({ root, below }) => writeFileSync(safePath.join(root, '.gitignore'), ['dist/\n', 'dist/\ncopies/\n', 'dist/\ndocs/sub\n', ''][below(4)] ?? ''),
-  config: ({ root, below }) => writeFileSync(safePath.join(root, CONFIG), `resources:\n  collections:\n    docs:\n      include: ["${below(2) === 0 ? 'docs' : 'pkg'}/**/*.md"]\n`),
+  ignore: (step) => redraw(step, '.gitignore', IGNORE_RULES),
+  config: (step) => redraw(step, CONFIG, CONFIGS),
+  back,
+  // On a volume that folds case git keeps the spelling it has, and the disk shows the new one.
+  ...(tmpdirFoldsCase() && {
+    renameCase: ({ root, ordinal }: Step) => {
+      renameSync(safePath.join(root, 'docs'), safePath.join(root, 'Docs'));
+      writeCorpus(root, { [`renamed-${String(ordinal)}.md`]: '# Renamed\n' });
+    },
+  }),
+};
+
+/** The steps that leave git's tree as it was. */
+const SAME_TREE: Readonly<Record<string, (step: Step) => void>> = {
   commit: ({ root, ordinal }) => {
     runGitOrThrow(['add', '-A'], { cwd: root });
-    runGitOrThrow(['commit', '-q', '--allow-empty', '-m', `step ${String(ordinal)}`], { cwd: root });
-  },
-  back: ({ root }) => {
-    runGitOrThrow(['checkout', '-q', '-f', 'HEAD', '--', '.'], { cwd: root });
+    runGitOrThrow(['commit', '-q', '-m', `step ${String(ordinal)}`], { cwd: root });
   },
   loseStoredRow,
 };
+
+const STEPS = { ...EDITS, ...SAME_TREE };
+
+/** Return to the last commit's tree. */
+function back({ root }: Pick<Step, 'root'>): void {
+  runGitOrThrow(['reset', '-q', '--hard'], { cwd: root });
+  runGitOrThrow(['clean', '-fdq', '-e', HIDEABLE], { cwd: root });
+}
 
 /** Lose one stored realization of the tree last used, leaving what recorded it. */
 function loseStoredRow({ cache }: Step): void {
@@ -193,34 +238,75 @@ function loseStoredRow({ cache }: Step): void {
   }
 }
 
-/** Every kind of edit once, in a seeded order, so a chain skips none. */
+/**
+ * Every step once, in a seeded order: a commit straight after an edit, so it commits something, and
+ * the return to it one or two edits later, while the store still keeps its tree. The rename in case
+ * comes last: git does not see it, so a kept tree is served as it was spelled (`known-defects.md`).
+ */
 function chainOf(random: () => number): string[] {
-  const names = Object.keys(EDITS);
+  const names = Object.keys(STEPS).filter((name) => !['commit', 'back', 'renameCase'].includes(name));
   for (let at = names.length - 1; at > 0; at -= 1) {
     const other = Math.floor(random() * (at + 1));
     [names[at], names[other]] = [names[other] ?? '', names[at] ?? ''];
   }
-  return names;
+  const editAt = (nth: number): number => names.reduce((found, name, at) => (found.count === nth || !(name in EDITS) ? found : { count: found.count + 1, at }), { count: 0, at: 0 }).at;
+  // Past the third edit the store has begun to evict.
+  const committed = 4 + Math.floor(random() * 3);
+  const returned = editAt(committed + 1 + Math.floor(random() * 2));
+  names.splice(returned + 1, 0, 'back');
+  names.splice(editAt(committed) + 1, 0, 'commit');
+  return 'renameCase' in STEPS ? [...names, 'renameCase'] : names;
 }
 
+/** The tree git would commit of what is on the disk, asked through a copy of its index. */
+function treeOf(root: string): string {
+  const env = { GIT_INDEX_FILE: safePath.join(root, '.git', 'chain-index') };
+  copyFileSync(safePath.join(root, '.git', 'index'), env.GIT_INDEX_FILE);
+  runGitOrThrow(['add', '-A'], { cwd: root, env });
+  return runGitOrThrow(['write-tree'], { cwd: root, env });
+}
+
+/** {@link TREE} committed in a repository that keeps its bytes as written, and an ignored tree no step reaches. */
+function plantRepository(prefix: string): string {
+  const root = writeCorpus(scratch(prefix), { ...TREE, [HIDEABLE]: '# Draft\n' });
+  initTestGitRepo(root);
+  // A checkout must write the bytes that were committed, on Windows too.
+  runGitOrThrow(['config', 'core.autocrlf', 'false'], { cwd: root });
+  gitAddAll(root);
+  // Left untracked, so an ignore rule can hide it.
+  runGitOrThrow(['rm', '-q', '--cached', HIDEABLE], { cwd: root });
+  runGitOrThrow(['commit', '-q', '-m', 'fixture'], { cwd: root });
+  writeCorpus(root, { 'dist/out.md': '# Built\n' });
+  return root;
+}
+
+/** How many trees of a root the store keeps. */
+const KEPT_TREES = 3;
+
 describe('a store kept across a chain of random edits', () => {
-  // One order of the edits; another seed is another order, and each costs its own half minute of git.
-  it.each([1])('answers every relation as a store-off run does, after each edit: chain %i', async (seed) => {
+  // One order: a second would take the file past half its time budget. This one has an edit take a
+  // file out of the harness's reach while another holds its bytes, and evicts trees that share rows.
+  it('answers every relation as a store-off run does, after each edit', async () => {
+    const seed = 1;
     const cache = scratch('vat-edit-chain-cache-');
     vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
-    const root = writeCorpus(scratch('vat-edit-chain-tree-'), TREE);
-    commitTestFixture(root);
-    // An ignored tree no edit reaches, which every run enumerates.
-    writeCorpus(root, { 'dist/out.md': '# Built\n' });
+    const root = plantRepository('vat-edit-chain-tree-');
     const random = seededRandom(seed);
     const primed = await dump(root, 'sqlite');
     for (const relation of CHAINED) expect(primed.rows[relation], `the tree fills ${relation}`).toBeDefined();
     const done: string[] = [];
+    // The trees run so far, the last used first.
+    let used = [treeOf(root)];
     for (const [ordinal, name] of chainOf(random).entries()) {
-      EDITS[name]?.({ root, cache, below: (limit) => Math.floor(random() * limit), ordinal });
+      STEPS[name]?.({ root, cache, below: (limit) => Math.floor(random() * limit), ordinal });
       done.push(name);
       const label = `chain ${String(seed)}, after ${done.join(', ')}`;
+      const tree = treeOf(root);
+      expect(tree !== used[0], `${label}: the step moved git's tree`).toBe(name in EDITS);
+      const kept = name !== 'loseStoredRow' && used.slice(0, KEPT_TREES).includes(tree);
+      used = [tree, ...used.filter((other) => other !== tree)];
       const rebuilt = await dump(root, 'sqlite');
+      expect(rebuilt.population, `${label}: a kept tree is served and any other derived`).toBe(kept ? 'store' : 'derived');
       __resetWorkCountersForTest();
       const next = await dump(root, 'sqlite');
       expect(readWorkCounters()['extent.derived'], `${label}: the next run derives nothing`).toBe(0);
@@ -231,21 +317,27 @@ describe('a store kept across a chain of random edits', () => {
     }
   });
 
+  it.skipIf(LINK === null)('replaces a directory by a link', () => {
+    expect(Object.keys(EDITS)).toContain('directoryToLink');
+  });
+
+  it.skipIf(!tmpdirFoldsCase())('renames a directory in case alone', () => {
+    expect(Object.keys(EDITS)).toContain('renameCase');
+  });
+
   // Known defect "An edit to a declared gitignored file is served stale": git's tree cannot see it.
   // Sharing rows must widen it neither way: not into the rebuild of another tree, and not past the
   // three trees a root keeps.
   it('an ignored file\'s edit is in the next rebuild, and an earlier tree is stale only while it is kept', async () => {
     vi.stubEnv(VAT_CACHE_DIR_ENV, scratch('vat-ignored-edit-cache-'));
-    const root = writeCorpus(scratch('vat-ignored-edit-tree-'), TREE);
-    commitTestFixture(root);
-    writeCorpus(root, { 'dist/out.md': '# Built\n' });
+    const root = plantRepository('vat-ignored-edit-tree-');
     const first = await dump(root, 'sqlite');
 
     writeCorpus(root, { 'dist/out.md': '# Built again\n\n[one](../docs/one.md)\n' });
     edit(root, 'docs/one.md', 1);
     expect((await dump(root, 'sqlite')).rows, 'the rebuild of another tree').toEqual((await dump(root, 'off')).rows);
 
-    EDITS['back']?.({ root, cache: '', below: () => 0, ordinal: 0 });
+    back({ root });
     const returned = await dump(root, 'sqlite');
     expect(returned.population).toBe('store');
     expect(returned.rows, 'the kept tree, as it was stored').toEqual(first.rows);
@@ -254,7 +346,7 @@ describe('a store kept across a chain of random edits', () => {
       edit(root, 'docs/one.md', ordinal);
       await dump(root, 'sqlite');
     }
-    EDITS['back']?.({ root, cache: '', below: () => 0, ordinal: 0 });
+    back({ root });
     const evicted = await dump(root, 'sqlite');
     expect(evicted.population, 'three newer trees put it out').toBe('derived');
     expect(evicted.rows).toEqual((await dump(root, 'off')).rows);

@@ -35,9 +35,10 @@
  *   mode `rowsets-until-killed` — write row sets of `nodes` nodes each, four per
  *                      write, until the parent kills the process
  *
- * Usage: node store-writer-child.mjs <directory> <writerId> extents-until-killed <rows>
- *   mode `extents-until-killed` - write trees of `rows` rows a table, each half of the one
- *                      before, one write each, until the parent kills the process
+ * Usage: node store-writer-child.mjs <directory> <writerId> extents-killed <rows> <statement>
+ *   mode `extents-killed` - write four trees of `rows` rows a table, each half of the one before,
+ *                      one write each, the process killed (SIGKILL) inside the last one's
+ *                      transaction, halfway through the runs of the SQL starting with `statement`
  *
  * Usage: node store-writer-child.mjs <directory> <writerId> reduces <answers>
  *   mode `reduces`   - write `answers` stored reduce answers, one write each, keys `shared-<n>`
@@ -60,6 +61,7 @@
  */
 
 import { readdirSync, writeFileSync } from 'node:fs';
+import { StatementSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
@@ -165,6 +167,7 @@ async function coveringWrite() {
     await store.writeBlobFacts({
       rows: mergedBundle(held),
       coveredAtRead: covered,
+      narrowAtRead: [],
       settledAtRead: covered.map((contentKey) => ({ contentKey, harness: 'claude-code' })),
     });
   } finally {
@@ -237,15 +240,39 @@ async function rowSetsUntilKilled(store = openSqliteFactStore({ directory, blobT
 const SHARED_ROOT = 'root-shared';
 
 /**
- * Write one tree after another until the parent kills the process. Each tree is a window half a
- * tree further along the same rows, so every write adds rows, shares some and, past retention, evicts.
+ * File four trees, the process dying inside the fourth write. Each tree is a window half a tree
+ * further along the same rows, so the fourth adds rows, shares some and evicts the oldest tree.
+ *
+ * The third write says how often the statement runs in one; the fourth is killed at half of that,
+ * or at the first run of a statement only an evicting write makes.
  */
-async function extentsUntilKilled(store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES }), write = 0) {
-  const from = Math.floor((iterations * write) / 2);
-  const all = extentBundle('r', from + iterations);
-  const rows = { ...all, roots: all.roots.slice(from), zoneProvenance: all.zoneProvenance.slice(from) };
-  await store.writeExtent({ rootId: SHARED_ROOT, treeHash: `tree-${writerId}-${write}` }, rows);
-  await extentsUntilKilled(store, write + 1);
+async function extentsKilled() {
+  const statement = process.argv[6];
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const file = async (write) => {
+    const from = Math.floor((iterations * write) / 2);
+    const all = extentBundle('r', from + iterations);
+    const rows = { ...all, roots: all.roots.slice(from), zoneProvenance: all.zoneProvenance.slice(from) };
+    await store.writeExtent({ rootId: SHARED_ROOT, treeHash: `tree-${writerId}-${write}` }, rows);
+  };
+  let runs = 0;
+  let killAt = Infinity;
+  const { run } = StatementSync.prototype;
+  StatementSync.prototype.run = function counted(...values) {
+    const result = run.apply(this, values);
+    if (this.sourceSQL.startsWith(statement)) {
+      runs += 1;
+      if (runs >= killAt) process.kill(process.pid, 'SIGKILL');
+    }
+    return result;
+  };
+  await file(0);
+  await file(1);
+  runs = 0;
+  await file(2);
+  killAt = Math.ceil(runs / 2);
+  runs = 0;
+  await file(3);
 }
 
 /** The subjects every reduce writer answers: few, so the writers' answers share them. */
@@ -286,7 +313,7 @@ async function repeatedWrites() {
     const indexes = Array.from({ length: iterations }, (_, index) => index);
     if (mode === 'distinct') {
       await forEachInOrder(indexes, (index) =>
-        store.writeBlobFacts({ rows: blobBundle(key(writerId, index)), coveredAtRead: [], settledAtRead: [] }),
+        store.writeBlobFacts({ rows: blobBundle(key(writerId, index)), coveredAtRead: [], narrowAtRead: [], settledAtRead: [] }),
       );
       await store.writeExtent({ rootId: SHARED_ROOT, treeHash: `tree-${writerId}` }, extentBundle('r', 1));
     } else {
@@ -306,5 +333,5 @@ else if (mode === 'covering-rowsets') await coveringRowSetWrite();
 else if (mode === 'reduces') await reduceWrites();
 else if (mode === 'reduces-killed') await reducesKilled();
 else if (mode === 'rowsets-until-killed') await rowSetsUntilKilled();
-else if (mode === 'extents-until-killed') await extentsUntilKilled();
+else if (mode === 'extents-killed') await extentsKilled();
 else await repeatedWrites();

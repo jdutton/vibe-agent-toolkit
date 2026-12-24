@@ -19,13 +19,16 @@ import {
   openGitObjectReaders,
 } from '@vibe-agent-toolkit/utils/git';
 import { __resetWorkCountersForTest, createTempDir, plantFiles, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { computeContentKey, type ContentKey, formatContentKey } from '../../src/content-key.js';
 import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache, type RunMembersSource } from '../../src/projection/content-cache.js';
+import { populate } from '../../src/projection/merge.js';
 import { collectRealization } from '../../src/projection/realizations.js';
 import { type PopulationRun, withPopulationRun } from '../../src/projection/run-population.js';
+import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { dataStageOverCache } from '../helpers/data-stage-over-cache.js';
+import { filesystemExtentRegistry } from '../helpers/filesystem-population.js';
 import { git } from '../helpers/git-fixture.js';
 
 const DOC = 'doc.md';
@@ -272,6 +275,36 @@ describe('RunContentCache stats over members', () => {
 
     expect(readCounts()).toMatchObject({ read: 0, gitRead: 1 });
     expect(cache.stats).toMatchObject({ misses: 1, hits: 1, entries: 1 });
+  });
+});
+
+describe('a population over a store', () => {
+  it('learns of each member the store holds the size it has', async () => {
+    const files = { [DOC]: LF_TEXT, 'other.md': '# caf\u00E9\n' };
+    committed(files);
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const learned: Promise<ReadonlyMap<ContentKey, number>>[] = [];
+    const { learnSizes } = RunContentCache.prototype;
+    const spy = vi.spyOn(RunContentCache.prototype, 'learnSizes').mockImplementation(function counted(this: RunContentCache, root, kindOf, sizesOf) {
+      return learnSizes.call(this, root, kindOf, (keys) => {
+        const sizes = sizesOf(keys);
+        learned.push(sizes);
+        return sizes;
+      });
+    });
+    try {
+      for (const treeHash of ['first', 'second']) {
+        await withPopulationRun({ root: dir, resolve: (readers) => membersOf(dir, readers) }, (run) =>
+          populate({ root: dir, registry: filesystemExtentRegistry(), cache: { store, treeHash, treeUnchanged: () => true }, run }));
+      }
+    } finally {
+      spy.mockRestore();
+    }
+
+    const [first, second] = await Promise.all(learned);
+    expect(first?.size, 'an empty store holds none').toBe(0);
+    const keyOf = (path: string): ContentKey => formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: oidOf(path) });
+    expect(second).toEqual(new Map(Object.entries(files).map(([path, text]) => [keyOf(path), Buffer.byteLength(text)])));
   });
 });
 

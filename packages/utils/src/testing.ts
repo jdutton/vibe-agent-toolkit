@@ -53,7 +53,6 @@ export * from './testing/fault-fs.js';
 // own wiring, and an `export *` here made them this subpath's API). Pinned by `module-subpaths.test.ts`.
 export { faultFsSpecOf, faultRuleOf, INJECTED_ERRNOS, injectedErrnoError } from './testing/fault-spec.js';
 export type { FaultFsSpec, FaultRule, FaultSpec, FsApi, FsOpFamily, InjectedErrno } from './testing/fault-spec.js';
-export * from './testing/git-members-fixture.js';
 export * from './testing/hostile-tree.js';
 export * from './testing/impersonated-host.js';
 export * from './testing/io-moved.js';

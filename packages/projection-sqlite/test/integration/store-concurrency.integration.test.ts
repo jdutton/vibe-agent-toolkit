@@ -43,7 +43,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
 import { sampleExtentRows, storedRowSetText } from '../fixtures.js';
 
-import { runWriterChild } from './run-writer-child.js';
+import { expectKilled, runWriterChild } from './run-writer-child.js';
 
 /** The writer script, beside this file. */
 const WRITER = resolveFromImportMeta(import.meta.url, 'store-writer-child.mjs');
@@ -556,10 +556,13 @@ describe('a row-set writer killed mid-write', () => {
 describe('an extent writer killed mid-write', () => {
   it('leaves every tree it filed whole, no row no tree lists, and a store that still files and serves', async () => {
     const rowsOfTree = KILL_ARM_NODES;
-    for (const round of [1, 2]) {
+    // Halfway through the rows, halfway through the links, and once the oldest tree is forgotten.
+    for (const [index, statement] of ['INSERT INTO "zone_provenance"', 'INSERT INTO "extent_tree_groups"', 'DELETE FROM "extents"'].entries()) {
+      const round = index + 1;
       const own = `E${String(round)}`;
-      // Its third tree: from there each write adds groups, shares groups and drops some.
-      await killWriterWhen([own, 'extents-until-killed', String(rowsOfTree)], () => treesFiled().some((tree) => tree.startsWith(`tree-${own}-`) && !/-[01]$/u.test(tree)));
+      expectKilled(await runWriterChild(WRITER, directory, [own, 'extents-killed', String(rowsOfTree), statement], running));
+      expect(treesFiled(), `round ${String(round)}: the writes before the killed one`).toContain(`tree-${own}-2`);
+      expect(treesFiled(), `round ${String(round)}: the killed one`).not.toContain(`tree-${own}-3`);
 
       const store = open();
       try {

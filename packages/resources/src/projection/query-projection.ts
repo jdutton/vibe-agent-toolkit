@@ -4,9 +4,10 @@
  * The query lane (`vat resources query`, the checks child of `vat validate`) runs SQL on a run
  * database and reads a few tables in process: the built-in checks, the authored-link lens, the
  * not-admitted findings. In process, nothing reads a LEXICAL reference (`bare-token`,
- * `at-prefixed`, `env-anchored`); only SQL can. On a store hit those rows, most of the tier, are
- * therefore never decoded into JavaScript: the run database copies them from the store inside
- * SQLite, and the in-process projection holds the AST forms alone.
+ * `at-prefixed`, `env-anchored`); only SQL can. With a store, those rows, most of the tier, are
+ * therefore never decoded into JavaScript: once the store holds them, on a hit or after a
+ * derivation's write, the run database copies them inside SQLite, and the in-process projection
+ * holds the AST forms alone.
  *
  * 🔑 The narrowed field is a different field, not a narrower array under the old name. A
  * {@link QueryProjection} has no `blobReferences`, so it is not assignable to a `Projection`, and
@@ -43,18 +44,17 @@ export interface QueryProjection extends Omit<Projection, 'blobReferences'> {
 }
 
 /**
- * Where the run database's `blob_references` come from: the run's own decoded rows (store off, a
- * derived population, or a hit that read every form), or the store a hit was served from,
- * restricted to exactly the content keys the hit admitted. The store is the one the hit read, set
- * by the population: never one the caller supplies beside it. Required and one of the two: there
- * is no default lane.
+ * Where the run database's `blob_references` come from: the run's own decoded rows (no store, or
+ * a run that read every form), or the store that holds them, restricted to exactly the content keys
+ * the population names. The store is the one the population read or wrote, set by the population:
+ * never one the caller supplies beside it. Required and one of the two: there is no default lane.
  */
 export type QueryReferenceSource =
   | { readonly rows: readonly BlobReferenceRow[] }
   | { readonly stored: { readonly tier: 'blob'; readonly store: FactStore; readonly contentKeys: readonly ContentKey[] } };
 
 /**
- * Where a query-lane store hit's `blob_references` reach the run database from: `'copy'` reads the
+ * How a query-lane population with a store hands over its `blob_references`: `'copy'` reads the
  * AST forms and copies every form from the store inside SQLite, as every first population does;
  * `'rows'` reads every form and hands them, as the one repopulation after a copy found a key
  * evicted does (`populateForQuery`). Required, so a caller states it.
