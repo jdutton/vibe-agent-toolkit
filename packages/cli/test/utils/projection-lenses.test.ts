@@ -257,6 +257,17 @@ describe('readsPathsOnly', () => {
     for (const { name } of queryableRelationSpecs()) expect(readsPathsOnly([`SELECT 1 FROM "${name}"`]), name).toBe(paths.has(name));
   });
 
+  it.each([
+    ['beside a path relation', 'SELECT r.path, s.title FROM resource_realizations r JOIN blob_sections s ON s.blob = r.contentKey'],
+    ['in a CTE', 'WITH t AS (SELECT title FROM blob_sections) SELECT title FROM t'],
+    ['in a subquery', 'SELECT path FROM resource_realizations WHERE contentKey IN (SELECT blob FROM blob_sections)'],
+    ['quoted, in another case', 'SELECT title FROM "Blob_Sections"'],
+    ['for every column', 'SELECT ordinal, title FROM (SELECT * FROM [blob_sections])'],
+    ['through a lens', 'SELECT src, kind FROM edges'],
+  ])('is false of a per-file relation named %s', (_how, sql) => {
+    expect(readsPathsOnly([sql])).toBe(false);
+  });
+
   it('counts a relation the planner drops, since hydration fills every named one', () => {
     expect(readsPathsOnly(['SELECT path FROM resource_realizations WHERE EXISTS (SELECT 1 FROM blobs WHERE 0)'])).toBe(false);
   });
