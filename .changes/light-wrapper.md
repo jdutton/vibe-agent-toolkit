@@ -14,7 +14,7 @@
 
 ### Fixed
 
-- **`vat` on an install that lost a package exits 2**, the code for an error, and names the package. It exited 1, the
+- **`vat` on an install that lost a dependency such as `yaml` exits 2**, the code for an error, and names it. It exited 1, the
   code for findings, so CI read a broken install as a failed check. `vat-compile-resources` does the same.
 - **`vat claude plugin install --dev --build` runs the build.** It looked for the CLI where no file is, so it always
   failed with "Cannot find module".
