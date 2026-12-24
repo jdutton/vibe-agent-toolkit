@@ -260,14 +260,18 @@ export {
 // The query lane's in-memory projection: every table, and of `blob_references` the AST forms
 // only, under their own field, so code reading a lexical reference from it does not compile. The
 // run database takes every form from the population's source instead.
+// A run that reads no per-file relation holds a `PathProjection`; `wholeQueryProjection` refuses it to a
+// reader of those rows.
 export {
   isStoredRowsEvicted,
   PROJECTION_STORE_ROWS_EVICTED_CODE,
   StoredRowsEvictedError,
   type StoredRowsEviction,
+  wholeQueryProjection,
+  type PathProjection,
+  type QueryBlobRows,
   type QueryPopulateResult,
   type QueryProjection,
-  type QueryReferences,
   type QueryReferenceSource,
 } from './projection/query-projection.js';
 

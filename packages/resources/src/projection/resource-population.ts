@@ -122,7 +122,7 @@ import {
 } from './merge.js';
 import type { PopulationMembers } from './population-members.js';
 import type { Projection } from './projection.js';
-import type { QueryPopulateResult, QueryProjection, QueryReferences } from './query-projection.js';
+import type { QueryBlobRows, QueryPopulateResults, QueryProjection } from './query-projection.js';
 import { derivedContentOf, storedContentOf, type StoredContent } from './stored-admission.js';
 import type { StoreReads } from './stored-reads.js';
 
@@ -602,17 +602,17 @@ export async function buildResourceListing(
  *   omitted to re-derive every time
  * @param options.collections - The project's `resources.collections`, so a
  *   declared `mimeType` routes the file it matches to a parser
- * @param references - Where a store hit's `blob_references` reach the run database from (`populateForQuery`)
+ * @param blobRows - What a store hit reads of the per-file rows (`populateForQuery`)
  * @returns The populated projection and `populate()`'s outcome for it. A
  *   caller that reports refusals passes the projection to `describeBlobRefusals`,
  *   which reads the stored rows, so a hit reports what the derive did
  */
-export function buildResourceProjection(options: TreePopulationOptions, references: QueryReferences): Promise<QueryPopulateResult> {
+export function buildResourceProjection<Rows extends QueryBlobRows>(options: TreePopulationOptions, blobRows: Rows): Promise<QueryPopulateResults[Rows]> {
   const root = safePath.resolve(options.root);
   // A projection is built to be read: the root is the tree the verb examines,
   // so no output is declared.
   const source = crawlSourceFor(root, []);
-  return populateForQuery(resourcePopulateOptions(options, root, resourceContributors(() => source)), references);
+  return populateForQuery(resourcePopulateOptions(options, root, resourceContributors(() => source)), blobRows);
 }
 
 /**

@@ -353,11 +353,14 @@ export interface ProjectionCompileProbe {
    *   Required rather than defaulted, because an omitted argument would read as
    *   "no values" and silently pass every under-bound statement through the
    *   very preflight meant to catch it early
+   * @returns The relations the compiled program opens for reading, by SQL name, as SQLite reports
+   *   them. A relation the planner drops (`WHERE 0`) is not among them, so a caller deciding what a
+   *   run may leave out must still count every relation the statement names
    * @throws The same errors {@link RunDatabase.query} throws for a statement that is not a
    *   query, is more than one statement, does not pair its placeholders with
    *   `parameters`, or names something the schema lacks
    */
-  assertCompiles(sql: string, parameters: readonly SqliteValue[]): void;
+  assertCompiles(sql: string, parameters: readonly SqliteValue[]): ReadonlySet<string>;
 
   /** Release the connection. Idempotent; every other call refuses afterwards. */
   close(): Promise<void>;
@@ -704,12 +707,12 @@ class SqliteCompileProbe implements ProjectionCompileProbe {
   }
 
   /** @inheritdoc */
-  assertCompiles(sql: string, parameters: readonly SqliteValue[]): void {
+  assertCompiles(sql: string, parameters: readonly SqliteValue[]): ReadonlySet<string> {
     if (this.#closed) throw new Error('This compile probe is closed');
-    // Compiled and discarded: the step callback does nothing. `.all()` is
+    // Compiled and discarded: the step callback only hands back what the program opens. `.all()` is
     // deliberately NOT called — stepping is the unbounded half, and the whole
     // value of this method is being the half that is not.
-    runGated(this.#gate, sql, parameters, () => undefined);
+    return runGated(this.#gate, sql, parameters, (_statement, opened) => opened);
   }
 
   /** @inheritdoc */

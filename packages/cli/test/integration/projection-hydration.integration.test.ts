@@ -14,6 +14,7 @@ import {
   NO_GIT_MEMBERS,
   buildResourceProjection,
   PROJECTION_STATEMENT_REFUSED_CODE,
+  type PathProjection,
   type QueryProjection,
   type QueryReferenceSource,
   queryableRelationNames,
@@ -74,6 +75,15 @@ describe('hydrateRunDatabase: a statement naming only blobs', () => {
 
   it('refuses a projection with no root row, since there is no id to file it under', async () => {
     await expect(hydrateRunDatabase({ projection: { ...projection, roots: [] }, blobReferences, rowSets: new Map() }, { relations: [] })).rejects.toThrow(/no root row/u);
+  });
+});
+
+describe('hydrateRunDatabase: a run that left the per-file rows in the store', () => {
+  it('refuses to fill a per-file relation rather than leave it empty', async () => {
+    const paths: PathProjection & { astReferences?: unknown } = { ...projection };
+    delete paths.astReferences;
+    await expect(hydrateRunDatabase({ projection: paths, blobReferences: undefined, rowSets: new Map() }, planHydration({ statements: [NAMES_BLOBS], roots: paths.roots })))
+      .rejects.toThrow(/left the per-file rows in the store/u);
   });
 });
 

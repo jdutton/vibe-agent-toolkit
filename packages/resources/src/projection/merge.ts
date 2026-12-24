@@ -83,6 +83,7 @@ import type { RealizationConditionRow, ResourceRealizationRow } from '../schemas
 import type { JsonValue } from '../schemas/projection-shared.js';
 
 import { PARSE_REFUSAL_BLOB_CODES, populateBlobs, storableBlobFacts } from './blob-population.js';
+import { unparsedKeys } from './blob-resource-facts.js';
 import { POPULATION_PARSE_LIMITS } from './content-cache.js';
 import type { ContributorRegistry, ExtentContribution, ExtentContributor } from './contributor.js';
 import {
@@ -103,7 +104,7 @@ import {
 import { HARNESS_PROFILES, type HarnessProfile } from './harness/profile.js';
 import { rootIdFor } from './identity.js';
 import { ProjectionBuilder, type Projection } from './projection.js';
-import { QUERY_BLOB_REQUEST, queryProjectionOf, type QueryPopulateResult, type QueryReferences } from './query-projection.js';
+import { PATH_BLOB_REQUEST, type PathProjection, QUERY_BLOB_REQUEST, type QueryBlobRows, type QueryPopulateResults, queryProjectionOf } from './query-projection.js';
 import { collectionMimeConflictCondition } from './realizations.js';
 import { type CollectionMimeResolver, createCollectionMimeResolver, parserKindForResolvedPath } from './router.js';
 import { runContentSource, type PopulationRun, type RunContentSource } from './run-population.js';
@@ -660,7 +661,7 @@ export class ClosureNonConvergenceError extends VatError {
  * @throws Whatever a contributor throws — failures propagate unwrapped
  */
 export async function populate(options: PopulateOptions): Promise<PopulateResult> {
-  const { projection, outcome } = await populateReading(options, ALL_BLOB_REQUEST);
+  const { projection, outcome } = await populateReading(options, ALL_BLOB_REQUEST, readWholeHit);
   return { projection, outcome };
 }
 
@@ -680,19 +681,31 @@ export async function populate(options: PopulateOptions): Promise<PopulateResult
  *   where a store-off run succeeds. A lens that populates after a `'copy'` run reads, through the
  *   run's one reader, only the forms it left out, so no stored row is decoded twice either way.
  *
- * With the store off the population hands its own rows either way.
+ * - `'unread'`: nothing the run asks reads a per-file relation, so a hit decodes only the rows
+ *   the run itself reports from and is judged by ({@link readPathHit}). The store is still asked whether it holds every key, the refusals are
+ *   still read, and the memory files this tree reaches must still have their harness facts, so a
+ *   hit and a miss fall where `'copy'` puts them, but for one case: a stored row that is damaged and
+ *   that nothing here reads goes unnoticed. A miss derives exactly as `'copy'` does.
+ *
+ * With the store off the population hands its own rows whichever is asked.
  *
  * @param options - As {@link populate}
- * @param references - Where a store hit's `blob_references` reach the run database from
- * @returns The query projection, the outcome, and where `blob_references` come from
+ * @param blobRows - What a store hit reads of the per-file rows
+ * @returns The query projection, the outcome, and where `blob_references` come from; for an
+ *   `'unread'` hit, what is held without the per-file rows
  */
-export async function populateForQuery(options: PopulateOptions, references: QueryReferences): Promise<QueryPopulateResult> {
-  const { projection, outcome, served } = await populateReading(options, references === 'copy' ? QUERY_BLOB_REQUEST : ALL_BLOB_REQUEST);
-  return {
-    projection: queryProjectionOf(projection),
-    outcome,
-    blobReferences: served === undefined || references === 'rows' ? { rows: projection.blobReferences } : { stored: served },
-  };
+export async function populateForQuery<Rows extends QueryBlobRows>(options: PopulateOptions, blobRows: Rows): Promise<QueryPopulateResults[Rows]> {
+  const request = blobRows === 'rows' ? ALL_BLOB_REQUEST : QUERY_BLOB_REQUEST;
+  const { projection, outcome, served } = await populateReading<Projection | PathProjection>(options, request, blobRows === 'unread' ? readPathHit : readWholeHit);
+  const result: QueryPopulateResults['unread'] = 'blobReferences' in projection
+    ? {
+        projection: queryProjectionOf(projection),
+        outcome,
+        blobReferences: served === undefined || blobRows === 'rows' ? { rows: projection.blobReferences } : { stored: served },
+      }
+    : { projection, outcome, blobReferences: undefined };
+  // Only `readPathHit` hands back a projection without `blobReferences`, and only `'unread'` runs it.
+  return result as QueryPopulateResults[Rows];
 }
 
 /**
@@ -705,13 +718,15 @@ export async function populateForQuery(options: PopulateOptions, references: Que
  *
  * @param options - As {@link populate}
  * @param request - What the population decodes of the stored blob tier
+ * @param readHit - What a hit reads of the blob tier, and whether it is one
  * @returns The projection, the outcome, and with a store whose blob tier was read the content keys
  *   the store holds whole for it
  */
-async function populateReading(
+async function populateReading<Hit extends PathProjection>(
   options: PopulateOptions,
   request: BlobRequest<BlobScopedTableName>,
-): Promise<PopulateResult & { readonly served: StoredKeys | undefined }> {
+  readHit: HitReader<Hit>,
+): Promise<{ readonly projection: Hit | Projection; readonly outcome: PopulationOutcome; readonly served: StoredKeys | undefined }> {
   const { root } = options;
 
   // Resolved BEFORE anything else, and deliberately before the cache is asked:
@@ -734,7 +749,7 @@ async function populateReading(
   // The run's one reader of the stored blob tier: the hit reads through it, and a hit that turns
   // into a miss (a key uncovered, a pair unsettled) hands the derivation what it already decoded.
   const tier = storedTierReads(parseContent ? storeReadsOf(options) : undefined);
-  const cached = await readCachedProjection(options, { rootId, parseContent, routing, request, tier });
+  const cached = await readCachedProjection(options, { rootId, parseContent, routing, request, tier, readHit });
   if ('hit' in cached) {
     countWork('extent.served', 1);
     return { projection: cached.hit, outcome: populationOutcome('hit'), served: storedKeysOf(options, cached.servedKeys) };
@@ -758,12 +773,25 @@ async function populateReading(
  * the run parses no content), or the pairs it lacked — one content key per pair, empty when it held
  * no extent for this question at all.
  */
-type CachedRead =
-  | { readonly hit: Projection; readonly servedKeys: readonly ContentKey[] | undefined }
+type CachedRead<Hit> =
+  | { readonly hit: Hit; readonly servedKeys: readonly ContentKey[] | undefined }
   | { readonly missed: readonly ContentKey[] };
 
 /** A store that held nothing for this question. */
-const NOTHING_HELD: CachedRead = { missed: [] };
+const NOTHING_HELD: CachedRead<never> = { missed: [] };
+
+/** How a hit reads the blob tier for an extent the store holds, and decides whether it is a hit. */
+type HitReader<Hit> = (
+  extent: ExtentScopedRows,
+  read: {
+    /** The keys the extent names. */
+    readonly contentKeys: readonly ContentKey[];
+    readonly request: BlobRequest<BlobScopedTableName>;
+    readonly tier: StoredTierReads;
+    /** The run's reads of the store, which `tier` reads through too. */
+    readonly reads: StoreReads;
+  },
+) => Promise<CachedRead<Hit>>;
 
 /** The store a population read or filed its blob tier in, and the content keys a hit admitted or a write held. */
 interface StoredKeys {
@@ -1173,10 +1201,11 @@ export function requestedContributors(options: PopulateOptions): readonly Reques
  * @param read.routing - The run's parse routing, whose fingerprint is part of the key
  * @param read.request - What the hit decodes of the blob tier
  * @param read.tier - The run's one reader of the blob tier, which a miss's derivation reads through next
+ * @param read.readHit - What the hit reads of the blob tier, and whether it is one
  * @returns The hydrated projection and the keys its tier was read for, or the pairs it lacked on a
  *   miss — so a miss a refusal caused can be counted (ADR I10)
  */
-async function readCachedProjection(
+async function readCachedProjection<Hit extends PathProjection>(
   options: PopulateOptions,
   read: {
     readonly rootId: string;
@@ -1184,11 +1213,12 @@ async function readCachedProjection(
     readonly routing: CollectionMimeResolver;
     readonly request: BlobRequest<BlobScopedTableName>;
     readonly tier: StoredTierReads;
+    readonly readHit: HitReader<Hit>;
   },
-): Promise<CachedRead> {
-  const { rootId, parseContent, routing } = read;
-  const cache = options.cache;
-  if (cache === undefined) return NOTHING_HELD;
+): Promise<CachedRead<Hit | Projection>> {
+  const { rootId, parseContent, routing, request, tier } = read;
+  const reads = storeReadsOf(options);
+  if (reads === undefined) return NOTHING_HELD;
 
   // Every table and both reconstruction steps: the projection is assembled
   // from all of them, where membership reads three.
@@ -1207,12 +1237,22 @@ async function readCachedProjection(
   // both paths is what keeps hydrated and populated indistinguishable.
   if (!parseContent) return { hit: assembleProjection(extent, emptyBlobRows()), servedKeys: undefined };
 
-  const contentKeys = keyedContentKeys(extent);
+  return read.readHit(extent, { contentKeys: keyedContentKeys(extent), request, tier, reads });
+}
+
+/**
+ * The hit that decodes the per-file rows its request names, judged by the one coverage predicate.
+ *
+ * @param extent - The stored extent
+ * @param read - Its keys, and the reader and request to read them through
+ * @returns The hydrated projection, or the pairs the store lacks
+ */
+const readWholeHit: HitReader<Projection> = async (extent, { contentKeys, request, tier }) => {
   // Every table; every form for `populate` (its projection serves the lexical
   // references to claude context and the harness tables, which the stored
   // admission's narrower read leaves out), the AST forms for the query lane,
   // whose run database copies the rest from the store.
-  const { rows: blobs } = await read.tier.cover(contentKeys, read.request);
+  const { rows: blobs } = await tier.cover(contentKeys, request);
   // See `store-hydration.ts`: an extent written by a run that skipped blob
   // derivation names keys the blob tier does not hold, and accepting it would
   // reduce every closure extent to its own root while reporting success.
@@ -1227,7 +1267,28 @@ async function readCachedProjection(
   // And the other way: the pairs another tree reached and this one does not are not this tree's.
   const { unsettled, rows } = reachedHarnessRows(projection, HARNESS_PROFILE_LIST);
   return unsettled.length === 0 ? { hit: Object.freeze({ ...projection, ...rows }), servedKeys: contentKeys } : { missed: unsettled };
-}
+};
+
+/**
+ * The hit of a run that reads no per-file relation ({@link populateForQuery}'s `'unread'`): the same
+ * two questions as {@link readWholeHit}, asked of fewer rows. A key's rows are filed and evicted
+ * whole, so the store covers it when it holds its `blobs` row or the condition that stands in for
+ * one; what that cannot see is a companion row lost or damaged since. A miss's derivation reads
+ * through the same reader, which holds what was read here.
+ *
+ * @param extent - The stored extent
+ * @param read - Its keys, and the run's reads of the store
+ * @returns What a statement over paths alone needs, or the pairs the store lacks
+ */
+const readPathHit: HitReader<PathProjection> = async (extent, { contentKeys, reads }) => {
+  const { blobs, blobConditions, ...harness } = await reads.blobs(contentKeys, PATH_BLOB_REQUEST);
+  const held = new Set<string>([...blobs.map((row) => row.contentKey), ...unparsedKeys(blobConditions)]);
+  const uncovered = contentKeys.filter((key) => !held.has(key));
+  if (uncovered.length > 0) return { missed: uncovered };
+  const paths: PathProjection = Object.freeze({ ...extent, blobs, blobConditions });
+  const { unsettled } = reachedHarnessRows({ ...paths, ...harness }, HARNESS_PROFILE_LIST);
+  return unsettled.length === 0 ? { hit: paths, servedKeys: undefined } : { missed: unsettled };
+};
 
 /**
  * The extent half of a store hit: key, reuse rule, narrowing, staleness gate.

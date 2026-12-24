@@ -425,6 +425,20 @@ type KeyVerdict =
   | Extract<BlobFactsOutcome, { kind: 'not-admitted' | 'uncovered' }>;
 
 /**
+ * The keys no `blobs` row stands for, read off their conditions alone: not text, or refused. Every
+ * other key the store holds has one, since the derivation files a key with one or the other.
+ *
+ * @param conditions - The condition rows of any keys
+ * @returns The keys that were not parsed
+ */
+export function unparsedKeys(conditions: readonly BlobConditionRow[]): ReadonlySet<string> {
+  return new Set([
+    ...conditions.filter((row) => row.code === BLOB_NOT_TEXT).map((row) => row.blob),
+    ...notAdmittedEntriesByBlob(conditions).keys(),
+  ]);
+}
+
+/**
  * @param contentKey - The key asked about
  * @param rows - Its rows, if the bundle held any
  * @returns What its rows are

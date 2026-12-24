@@ -76,14 +76,16 @@ import {
   storedRelationSpecs,
   storeMissOf,
   tsRoutingFor,
+  wholeQueryProjection,
   withPopulationRun,
   type LensRefusalCode,
   type PopulationCache,
   type PopulationRun,
   type PopulationOutcome,
   PROJECTION_STORE_ROWS_EVICTED_CODE,
+  type PathProjection,
+  type QueryBlobRows,
   type QueryProjection,
-  type QueryReferences,
   type QueryReferenceSource,
   type RowSetDemand,
   type RowSetSource,
@@ -108,6 +110,7 @@ import {
   lensRelationNames,
   lensPopulationOf,
   planHydration,
+  readsPathsOnly,
   type LensEvaluation,
   type LensRefusal,
   type LensRows,
@@ -474,11 +477,13 @@ export function refusedStatement(sql: string, refusals: ReadonlyMap<string, Lens
  *
  * @param statements - Every statement the run will ask, in any order, each with
  *   the values it will bind
+ * @returns The relations the statements' compiled programs open, by SQL name, as SQLite reports them
  * @throws The same legible failure `ask` throws, for the first statement that
  *   does not compile or does not pair its placeholders with its values
  */
-export async function assertQueriesCompile(statements: readonly PreflightStatement[]): Promise<void> {
-  if (statements.length === 0) return;
+export async function assertQueriesCompile(statements: readonly PreflightStatement[]): Promise<ReadonlySet<string>> {
+  const opened = new Set<string>();
+  if (statements.length === 0) return opened;
   // 🔑 A compile PROBE, not the run database: this runs before any lens is
   // evaluated, and the run database has no table for an unevaluated relation.
   // The probe carries every derived relation and cannot answer a query, so its
@@ -487,7 +492,7 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
   try {
     for (const { sql, parameters } of statements) {
       try {
-        probe.assertCompiles(sql, parameters);
+        for (const relation of probe.assertCompiles(sql, parameters)) opened.add(relation);
       } catch (error) {
         throw describedFailure(sql, error, NOTHING_UNHYDRATED);
       }
@@ -495,6 +500,23 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
   } finally {
     await probe.close();
   }
+  return opened;
+}
+
+/**
+ * What the first population reads of the per-file rows: none (`'unread'`) only when every statement
+ * was compiled in the preflight and none reaches a per-file relation; `'copy'` for anything else. A
+ * caller that compiles nothing first (`vat resources check`, whose built-in checks read the
+ * per-file rows in process) therefore always reads them.
+ *
+ * @param options - The run's preflight and statements
+ * @param opened - What {@link assertQueriesCompile} returned for the preflight
+ * @returns What the population is asked for
+ */
+function blobRowsFor(options: { readonly preflight?: readonly PreflightStatement[]; readonly statements: readonly string[] }, opened: ReadonlySet<string>): QueryBlobRows {
+  const compiled = new Set((options.preflight ?? []).map(({ sql }) => sql));
+  const everyCompiled = compiled.size > 0 && options.statements.every((sql) => compiled.has(sql));
+  return everyCompiled && readsPathsOnly(options.statements, opened) ? 'unread' : 'copy';
 }
 
 /**
@@ -539,7 +561,7 @@ export async function withQueriedProjection<T>(
   // else here is shared: a verb that forgot it would silently go back to paying
   // a full population to learn about a typo, and nothing in its output would say
   // so.
-  await assertQueriesCompile(options.preflight ?? []);
+  const blobRows = blobRowsFor(options, await assertQueriesCompile(options.preflight ?? []));
 
   // 🚨 OUTSIDE `withPopulationCache`, and it must stay outside. That helper
   // awaits `openPopulationCache` — a `git write-tree` spawn plus the backend's
@@ -568,19 +590,19 @@ export async function withQueriedProjection<T>(
     const warned = new Set<string>();
     const remembering: Logger = { ...logger, warn: (message) => { warned.add(message); logger.warn(message); } };
     try {
-      return await populateThenAsk({ ...run, logger: remembering, references: 'copy', attempt: 1 }, work);
+      return await populateThenAsk({ ...run, logger: remembering, blobRows, attempt: 1 }, work);
     } catch (error) {
       // Rows the first attempt was served were evicted before hydration copied them. Once:
       // hydration runs before `work`, so nothing of the caller's ran, and the second attempt
       // repeats none of the first's warnings.
       if (!isStoredRowsEvicted(error)) throw error;
       const unrepeated: Logger = { ...logger, warn: (message) => { if (!warned.has(message)) logger.warn(message); } };
-      const references = referencesAfterEviction(error, cache, populationRun);
+      const blobRowsAgain = blobRowsAfterEviction(error, cache, populationRun);
       // Every retry runs with the reduce tier off, whichever tier the first eviction was: a row-set or blob
       // eviction followed by a reduce eviction would otherwise refuse a run the store-off path answers.
       // With the tier off every config is computed, and the answer is the store-off run's.
       try {
-        return await populateThenAsk({ ...run, logger: unrepeated, references, attempt: 2, reduceTier: 'off' }, work);
+        return await populateThenAsk({ ...run, logger: unrepeated, blobRows: blobRowsAgain, attempt: 2, reduceTier: 'off' }, work);
       } catch (error_) {
         throw isStoredRowsEvicted(error_) ? evictedTwice(error_) : error_;
       }
@@ -600,9 +622,9 @@ export async function withQueriedProjection<T>(
  * @param error - The first attempt's eviction
  * @param cache - The run's store; a row-set eviction happens only with one
  * @param populationRun - The run, whose reader of the store forgets the evicted row sets
- * @returns The second attempt's references
+ * @returns What the second attempt's population reads of the per-file rows
  */
-function referencesAfterEviction(error: StoredRowsEvictedError, cache: PopulationCache | undefined, populationRun: PopulationRun): QueryReferences {
+function blobRowsAfterEviction(error: StoredRowsEvictedError, cache: PopulationCache | undefined, populationRun: PopulationRun): QueryBlobRows {
   const { eviction } = error;
   if (eviction.tier === 'blob') return 'rows';
   if (cache === undefined) throw new Error(`A ${eviction.tier === 'rowSet' ? 'row-set' : 'reduce-tier'} eviction reached a run with no store: the store-off data stage reads no stored rows.`, { cause: error });
@@ -658,19 +680,19 @@ interface QueryRun {
  * and ask it ({@link askPopulatedProjection}).
  *
  * @param run - The run's root, logger, statements, base, cache, population run and clock start,
- *   and where a store hit's `blob_references` come from (`populateForQuery`)
+ *   and what a store hit reads of the per-file rows (`populateForQuery`)
  * @param work - What runs against the hydrated database
  * @returns What `work` returns
  */
 async function populateThenAsk<T>(
-  run: QueryRun & { readonly references: QueryReferences },
+  run: QueryRun & { readonly blobRows: QueryBlobRows },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
-  const { root, logger, cache, populationRun, references } = run;
+  const { root, logger, cache, populationRun, blobRows } = run;
   // The cache tell is `populate()`'s own outcome — see `ProjectionProvenance.population`.
   const { projection, outcome, blobReferences } = await populateAndReport(
     { root, run: populationRun, cache, logger, population: 'resources' },
-    (wiring) => buildResourceProjection({ root, ...wiring }, references),
+    (wiring) => buildResourceProjection({ root, ...wiring }, blobRows),
     (result) => result.projection,
     (result) => storeMissOf(result.outcome),
   );
@@ -693,8 +715,10 @@ type QueriedProjectionWork<T> = (
   // ⚠️ Not a second way to ask the same question. Nothing here re-derives,
   // re-filters or re-scopes; a caller wanting a relational answer uses `ask`.
   // Of `blob_references` it holds the AST forms only (`astReferences`): a
-  // lexical reference is answerable by SQL alone.
-  projection: QueryProjection,
+  // lexical reference is answerable by SQL alone. And none of the per-file rows
+  // when no statement reads one: a caller that reads them takes the projection
+  // through `wholeQueryProjection`, which refuses the narrow one.
+  projection: QueryProjection | PathProjection,
   // The shape of an answer, which its rows cannot carry when there are none.
   columnsOf: ColumnsOfStatement,
   // 🔑 One `DATA_FILE_NO_ROWS` or `TS_FILE_NO_ROWS` error finding per routed file of a row-set
@@ -729,8 +753,8 @@ type QueriedProjectionWork<T> = (
  */
 export async function askPopulatedProjection<T>(
   run: QueryRun & {
-    readonly projection: QueryProjection;
-    readonly blobReferences: QueryReferenceSource;
+    readonly projection: QueryProjection | PathProjection;
+    readonly blobReferences: QueryReferenceSource | undefined;
     readonly outcome: Pick<PopulationOutcome, 'population'>;
   },
   work: QueriedProjectionWork<T>,
@@ -783,7 +807,7 @@ export async function askPopulatedProjection<T>(
     const absent = new Set(queryableRelationNames().filter((name) => !plan.relations.includes(name)));
     await writeDataRelations(runDatabase, gitContent === undefined ? data.derived : { ...data.derived, gitContent }, absent);
     await forEachInOrder(lenses, async (lens) => {
-      const evaluation = await evaluateLens(lens, { projection, root, base: run.base, cache, populationRun: run.populationRun, logger });
+      const evaluation = await evaluateLens(lens, { projection: wholeQueryProjection(projection), root, base: run.base, cache, populationRun: run.populationRun, logger });
       if ('refused' in evaluation) {
         for (const relation of lensRelationNames(lens)) refusals.set(relation, evaluation);
         return;
@@ -941,7 +965,7 @@ const NOTHING_STAGED: StagedData = { sources: new Map(), derived: {}, findings: 
  *   not allow that, before any statement runs
  */
 async function stageData(
-  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt' | 'reduceTier'> & { readonly projection: QueryProjection },
+  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt' | 'reduceTier'> & { readonly projection: PathProjection },
   demand: RowSetDemand | undefined,
   gitContent: QueryGitContent,
 ): Promise<StagedData> {
@@ -1087,7 +1111,7 @@ export function tsResolveRelations(answer: TsResolveAnswer | undefined): { reado
  * @param projection.resourceRealizations - Its realizations, the paths a glob can match
  * @returns The findings, resolved
  */
-export function dataRoutingFindings(root: string, projection: Pick<QueryProjection, 'resourceRealizations'>): readonly ValidationIssue[] {
+export function dataRoutingFindings(root: string, projection: Pick<PathProjection, 'resourceRealizations'>): readonly ValidationIssue[] {
   const config = loadConfigCached(root, 'source');
   const routing = dataRoutingFor(config);
   return resolveFindings([

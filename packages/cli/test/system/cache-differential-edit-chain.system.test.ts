@@ -17,6 +17,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, readdirSync, readFileSy
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { compareCodeUnits, readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { createSymlink, PROJECTION_STORE_ENV, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -55,6 +56,10 @@ const HIDEABLE = 'docs/draft.tmp.md';
 /** Every relation, each row as its JSON text. */
 const DUMP = dumpSqlOf(DUMPED_RELATIONS);
 
+/** The relations a hit answers without its per-file rows. */
+const PATH_RELATIONS = DUMPED_RELATIONS.filter(({ name }) => storedRelationSpecs().filter(isProjectionTable).some((spec) => spec.scope === 'extent' && spec.name === name));
+const PATH_DUMP = dumpSqlOf(PATH_RELATIONS);
+
 /** The relations the tree must fill, so an edit that leaves one short is seen. */
 const CHAINED = ['blob_references', 'claude_rule_patterns', 'edges', 'resource_realizations', 'resource_tags', 'ts_imports', 'workspace_dependencies'];
 
@@ -88,15 +93,16 @@ function asOwnProcess(store: 'sqlite' | 'off'): void {
  *
  * @param root - The tree
  * @param store - The store selection
+ * @param statement - The dump, compiled first as `vat resources query` compiles its statement
  * @returns Relation to its rows, a doubled one twice, and where the population came from
  */
-async function dump(root: string, store: 'sqlite' | 'off'): Promise<{ rows: Record<string, string[]>; population: string }> {
+async function dump(root: string, store: 'sqlite' | 'off', statement = DUMP): Promise<{ rows: Record<string, string[]>; population: string }> {
   asOwnProcess(store);
   let answer: { rows: { relation: string; row: string }[]; population: string } | undefined;
   await withQueriedProjection(
-    { root, verb: 'resources query', logger: SILENT, statements: [DUMP], base: 'HEAD' },
+    { root, verb: 'resources query', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: 'HEAD' },
     (query, provenance) => {
-      answer = { rows: query(DUMP) as { relation: string; row: string }[], population: provenance.population };
+      answer = { rows: query(statement) as { relation: string; row: string }[], population: provenance.population };
     },
   );
   if (answer === undefined) throw new Error('the query lane never ran its work');
@@ -368,7 +374,11 @@ describe('a store kept across a chain of random edits', () => {
       __resetWorkCountersForTest();
       const next = await dump(root, 'sqlite');
       expect(readWorkCounters()['extent.derived'], `${label}: the next run derives nothing`).toBe(0);
+      const paths = await dump(root, 'sqlite', PATH_DUMP);
       const reference = await dump(root, 'off');
+      expect(paths.population, `${label}: paths alone are served`).toBe('store');
+      expect(paths.rows, `${label}: paths alone`)
+        .toEqual(Object.fromEntries(Object.entries(reference.rows).filter(([relation]) => PATH_RELATIONS.some(({ name }) => name === relation))));
       expect(reference.population).toBe('derived');
       expect(rebuilt.rows, `${label}: the rebuild`).toEqual(reference.rows);
       expect(next.rows, `${label}: the next run`).toEqual(reference.rows);
