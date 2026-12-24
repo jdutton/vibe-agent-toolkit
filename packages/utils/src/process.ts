@@ -32,9 +32,13 @@ export {
   type ChildOutput,
   type ChildOutputSlot,
   type ChildSpawnOptions,
+  installSqliteWarningFilter,
   openChildOutput,
   spawn,
   spawnSync,
+  startWorker,
+  whenStandardInputEnds,
+  writeOutput,
 } from './io/process/primitives.js';
 
 export {

@@ -8,6 +8,7 @@
  */
 
 import * as fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -102,6 +103,18 @@ describe('input a verb used to ignore is refused (system test)', () => {
     it('naming a directory is INPUT_UNREADABLE', () => {
       mkdirSyncReal(safePath.join(pluginDir, 'settings-dir'), { recursive: true });
       expectAuditRefusal(['--compat', '--settings', 'settings-dir'], 'INPUT_UNREADABLE', 'settings-dir');
+      // Before any clone: this one could only be refused as unreachable.
+      const cloning = run(['audit', pathToFileURL(safePath.join(tempDir, 'no-repo.git')).href, '--compat', '--settings', 'settings-dir']);
+      expect(parseYamlOutput(cloning.stdout)).toMatchObject({ error: { code: 'INPUT_UNREADABLE', message: expect.stringContaining('settings-dir') as string } });
+    });
+
+    it.skipIf(CANNOT_DENY_READS)('naming a file the OS refuses is INPUT_UNREADABLE, before any clone', () => {
+      const locked = safePath.join(pluginDir, 'locked-settings.json');
+      writeFileTree(pluginDir, { 'locked-settings.json': '{}' });
+      fs.chmodSync(locked, 0o000);
+      const cloning = run(['audit', pathToFileURL(safePath.join(tempDir, 'no-repo.git')).href, '--compat', '--settings', 'locked-settings.json']);
+      fs.rmSync(locked, { force: true });
+      expect(parseYamlOutput(cloning.stdout)).toMatchObject({ error: { code: 'INPUT_UNREADABLE', message: expect.stringContaining('locked-settings.json') as string } });
     });
 
     it('naming a file that does not parse is INPUT_UNREADABLE, not a warning beside an unchecked report', () => {

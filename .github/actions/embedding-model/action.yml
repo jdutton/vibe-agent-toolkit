@@ -1,0 +1,42 @@
+# The embedding model the RAG suites load, kept between runs: without it every run needs
+# huggingface.co to answer, and one 504 there fails a pull request that touched none of this.
+#
+# Fetched here once, before suites of several packages start side by side and each fetch it.
+# A fetch that fails fails nothing here: the suites then try for themselves, and say so.
+# Only a run that finds no kept copy depends on the host: the first one of a branch, until
+# main has kept one, and one after GitHub evicted it.
+#
+# Checkout, setup and build are the caller's steps: the package's own code does the fetch.
+name: Embedding model
+description: Restore the RAG suites' ONNX model, or fetch it once and keep it for later runs
+
+runs:
+  using: composite
+  steps:
+    # The model's name, the revision its files are asked for by and the weights' variant.
+    # Held to the provider's defaults by packages/rag/test/ci-model-cache.test.ts.
+    - name: Restore the model
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/vat-onnx-models
+        key: embedding-model-${{ runner.os }}-Xenova_all-MiniLM-L6-v2-main-model_quantized
+    - name: Fetch the model
+      id: fetch
+      if: steps.restore.outputs.cache-hit != 'true'
+      continue-on-error: true
+      shell: bash
+      run: |
+        node --input-type=module -e "
+          import { OnnxEmbeddingProvider } from './packages/rag/dist/index.js';
+          const provider = new OnnxEmbeddingProvider();
+          await provider.embed('fetch the model');
+          await provider.dispose();
+        "
+    # Now, not after the job: a red suite must not cost the next run the model.
+    - name: Keep the model
+      if: steps.fetch.outcome == 'success'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/vat-onnx-models
+        key: ${{ steps.restore.outputs.cache-primary-key }}

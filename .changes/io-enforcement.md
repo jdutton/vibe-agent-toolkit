@@ -9,8 +9,7 @@
 ### Fixed
 
 - **`vat inventory` warns `SCAN_PATH_UNREADABLE` when a skill's links could not be walked** because
-  the OS refused a path, and when it refused a marketplace's declared plugin directory. Both were
-  rows in `parseErrors` with no warning.
+  the OS refused a path. It was a row in `parseErrors` with no warning.
 
 ### Added
 

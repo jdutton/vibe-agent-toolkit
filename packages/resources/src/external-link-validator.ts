@@ -1,7 +1,7 @@
 import type { IssueCode } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { operatorUserName } from '@vibe-agent-toolkit/utils/io';
-import { fetch, NetError, type NetErrorCode, type NetRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, type NetErrorCode, type NetReadRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 
 import { ExternalLinkCache, type LinkRequest, requestKey } from './external-link-cache.js';
 import {
@@ -189,7 +189,7 @@ type Checked =
 	| { readonly statusCode: 0; readonly failure: NetErrorCode; readonly error: string };
 
 /** Make one check's request. A `NetError`'s text holds no URL, header or login, so it can be shown as it is. */
-async function check(url: string, request: Omit<NetRequest, 'body' | 'connectTimeoutMs'>): Promise<Checked> {
+async function check(url: string, request: Omit<NetReadRequest, 'body' | 'connectTimeoutMs'>): Promise<Checked> {
 	try {
 		const answer = await fetch('webCheck', url, {
 			...request,

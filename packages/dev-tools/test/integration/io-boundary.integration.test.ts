@@ -8,24 +8,26 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
+import { ESLint, type Linter } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../../src/common.js';
-import { entryFindings, packageOf } from '../../src/io-boundary/entries.js';
 import { envNameFindings } from '../../src/io-boundary/env-names.js';
-import { IO_SET, ioSetFindings } from '../../src/io-boundary/io-set.js';
-import { IO_BOUNDARY_PERMANENT } from '../../src/io-boundary/permanent.js';
+import { ioFilesFindings } from '../../src/io-boundary/io-files.js';
+import { ioSetFindings } from '../../src/io-boundary/io-set-findings.js';
+import { IO_FILES, IO_SET } from '../../src/io-boundary/io-set.cjs';
 import { PURPOSE_CALLERS } from '../../src/io-boundary/purpose-callers.generated.js';
 import { purposeFindings } from '../../src/io-boundary/purposes.js';
 import { REDUCE_SUBJECTS } from '../../src/io-boundary/reduce-subjects.cjs';
-import { readScanSources, type Scan, scanSources } from '../../src/io-boundary/scan.js';
-import { IO_BOUNDARY_TEMPORARY } from '../../src/io-boundary/temporary-entries.generated.js';
+import { readScanSources, type Scan, scanSources, shippedOutOfScope } from '../../src/io-boundary/scan.js';
 import { REDUCE_ZONES, zoneFindings, type ZoneInputs } from '../../src/io-boundary/zones.js';
 import { shippingCodeSources } from '../../src/package-sources.js';
 import { readWorkspaceGraph, type WorkspacePackage } from '../../src/workspace-graph.js';
+import { NO_TYPED_PROGRAM, treeFiles } from '../eslint-clean-files.js';
 
 const STAND_INS = 'packages/resources/src/projection/ts-stand-ins.ts';
 const RECORDED_CALLS = 'packages/utils/src/recorded-calls.ts';
@@ -33,6 +35,14 @@ const RECORDED_CALLS = 'packages/utils/src/recorded-calls.ts';
 const PACKAGES_WITHOUT_CODE = ['vat-development-agents'];
 /** Every bin written by hand, which no build output stands in for. A package that gains or loses one edits this. */
 const HAND_WRITTEN_BINS = ['packages/resource-compiler/bin/vat-compile-resources', 'packages/vibe-agent-toolkit/bin/vat'];
+
+const RULE = 'io/only-in-io-files';
+/** A use no shipping file makes, on a line of its own whatever the file ends with. */
+const PLANTED = '\n;globalThis.fetch;\n';
+const PLANTED_USE = 'global fetch';
+
+/** A comment that can turn a rule off for a file whose config has it on. */
+const ESLINT_COMMENT = /\/[/*]\s*eslint\b/;
 
 let packages: readonly WorkspacePackage[];
 let debt: string;
@@ -52,7 +62,7 @@ describe('the I/O of the code VAT ships', () => {
   });
 
   it('is read from every published package and every hand-written bin', () => {
-    const scanned = new Set([...sources.keys()].map((file) => packageOf(file)));
+    const scanned = new Set([...sources.keys()].map((file) => /^packages\/([^/]+)\//.exec(file)?.[1]));
     const published = packages.filter((each) => !each.isPrivate).map((each) => each.dir);
     expect(published.filter((dir) => !scanned.has(dir))).toEqual(PACKAGES_WITHOUT_CODE);
     expect([...sources.keys()].filter((file) => /^packages\/[^/]+\/bin\//.test(file)).toSorted(compareCodeUnits)).toEqual(HAND_WRITTEN_BINS);
@@ -62,8 +72,40 @@ describe('the I/O of the code VAT ships', () => {
     expect(ioSetFindings({ ioSet: IO_SET, packages, specifiers: scan.specifiers })).toEqual([]);
   });
 
-  it('has an entry for every use, a use for every entry and a debt heading per exception', () => {
-    expect(entryFindings({ uses: scan.uses, temporary: IO_BOUNDARY_TEMPORARY, permanent: IO_BOUNDARY_PERMANENT, debt })).toEqual([]);
+  it('is made only in the files IO_FILES lists, each use named there and each name used', () => {
+    expect(ioFilesFindings({ scanned: sources.keys(), uses: scan.uses, ioFiles: IO_FILES })).toEqual([]);
+  });
+
+  // ESLint matches files by extension, so it is never asked about a bin.
+  it.each(HAND_WRITTEN_BINS)('red: a use planted in the bin %s is named', (bin) => {
+    const { uses } = scanSources(new Map([[bin, `${sources.get(bin) ?? ''}${PLANTED}`]]));
+    const findings = ioFilesFindings({ scanned: sources.keys(), uses: [...scan.uses, ...uses], ioFiles: IO_FILES });
+    expect(findings).toEqual([expect.stringContaining(`\`${PLANTED_USE}\``)]);
+    expect(findings[0]?.startsWith(`${bin}:`)).toBe(true);
+  });
+
+  it('is read from every script a published package ships as written', () => {
+    expect(shippedOutOfScope(treeFiles(PROJECT_ROOT, ['packages/**/*.{ts,cts,mts,tsx,js,cjs,mjs,jsx}']), packages)).toEqual([]);
+  });
+
+  // The rule and this scan share one scanner, so what is left to differ is whether the rule runs. The
+  // config says so for every file; one file of each distinct config, and each file with an ESLint comment,
+  // is linted with a use planted in it.
+  it('is judged by the lint rule in every shipping file but the bins', async () => {
+    const eslint = new ESLint({ cwd: PROJECT_ROOT, ruleFilter: ({ ruleId }) => ruleId === RULE, overrideConfig: [NO_TYPED_PROGRAM] });
+    const pathOf = (file: string): string => safePath.join(PROJECT_ROOT, file);
+    const files = [...sources.keys()].filter((file) => !HAND_WRITTEN_BINS.includes(file));
+    const configs = new Map(await Promise.all(files.map(async (file) => [file, (await eslint.calculateConfigForFile(pathOf(file))) as Linter.Config | undefined] as const)));
+    expect(files.length).toBeGreaterThan(IO_FILES.length);
+    expect(files.filter((file) => !isDeepStrictEqual(configs.get(file)?.rules?.[RULE], [2, { files: IO_FILES }]))).toEqual([]);
+
+    const onePerConfig = new Map(files.map((file) => [`${file.slice(file.lastIndexOf('.'))} ${JSON.stringify(configs.get(file))}`, file]));
+    const linted = new Set([...onePerConfig.values(), ...files.filter((file) => ESLINT_COMMENT.test(sources.get(file) ?? ''))]);
+    const reported = await Promise.all([...linted].map(async (file) => {
+      const [result] = await eslint.lintText(`${sources.get(file) ?? ''}${PLANTED}`, { filePath: pathOf(file) });
+      return { file, uses: result?.messages.map(({ message }) => /^`([^`]+)`/.exec(message)?.[1] ?? message) };
+    }));
+    expect(reported.filter(({ uses }) => !isDeepStrictEqual(uses, [PLANTED_USE]))).toEqual([]);
   });
 
   it('leaves the root on purpose only where the record says', () => {

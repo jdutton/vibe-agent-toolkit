@@ -5,12 +5,11 @@
  * Uses child_process.spawnSync for git commands (no external dependencies).
  */
 
-import { readdirSync } from 'node:fs';
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
-import { hideUrlSecrets, isTimedOutError, safePath, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
+import { hideUrlSecrets, isTimedOutError, shownUrl, withFsFault } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
-import { disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, currentDirectory, disposeTempDirAfterFailure, copyTree, disposeTempDir } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import type { Logger } from '../../../utils/logger.js';
@@ -214,7 +213,7 @@ function refuseGitWithoutEnvConfig(versionText: string): void {
  * AUTHORIZATION headers, which GitHub answers with 400. A more specific key outranks both (see the guide).
  */
 function githubTokenEnv(url: string, prefix: string): Record<string, string> {
-  const token = nonEmpty(process.env['GH_TOKEN']) ?? nonEmpty(process.env['GITHUB_TOKEN']);
+  const token = nonEmpty(readEnv('GH_TOKEN')) ?? nonEmpty(readEnv('GITHUB_TOKEN'));
   if (token === undefined || !url.startsWith(prefix)) {
     return {};
   }
@@ -237,7 +236,7 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 /** The operator's `GIT_CONFIG_COUNT`. git's `git_parse_ulong` also reads `0x2`, `010`, `1k`; VAT takes only plain decimal. */
 function inheritedConfigCount(): number {
-  const raw = process.env['GIT_CONFIG_COUNT'] ?? '';
+  const raw = readEnv('GIT_CONFIG_COUNT') ?? '';
   if (raw === '') return 0;
   const count = /^(?:0|[1-9]\d*)$/.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isSafeInteger(count)) {
@@ -328,7 +327,7 @@ function deliverCommit(
 export async function publishToGitBranch(options: PublishGitOptions): Promise<unknown> {
   const { branch, dryRun, logger } = options;
 
-  const cwd = process.cwd();
+  const cwd = currentDirectory();
   const target = resolveRemote(options.remote, options.remoteFromConfig, cwd);
 
   logger.info(`   Remote: ${shownUrl(target.url)}`);
@@ -460,15 +459,6 @@ async function commitAndDeliver(tmpRepo: string, cwd: string, remote: PublishRem
   // reading or writing either is the environment's. Links are copied as links.
   await withFsFault({ side: 'environment', action: 'copy the publish tree into the staging repo', path: tmpRepo }, () =>
     copyTree(publishDir, tmpRepo, '', { links: 'preserve', side: 'environment', onto: 'fresh' }));
-
-  // Log what the copy placed in the temp repo (filesystem truth before git touches it)
-  // A link is an entry the copy placed and git will add, so it is listed as
-  // one — this is a record of the tree, not a walk into it.
-  const tmpRepoFiles = readdirSync(tmpRepo, { recursive: true, withFileTypes: true })
-    .filter(entry => (entry.isSymbolicLink() || entry.isFile()) && !entry.parentPath.includes('.git'))
-    .map(entry => safePath.join(entry.parentPath, entry.name))
-    .map(p => safePath.relative(tmpRepo, p));
-  logger.debug(`   Files in tmpRepo after the copy (${tmpRepoFiles.length}):\n${tmpRepoFiles.join('\n')}`);
 
   git(['add', '-A'], { cwd: tmpRepo });
 

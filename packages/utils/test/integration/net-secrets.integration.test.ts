@@ -10,26 +10,30 @@ import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ioTimer } from '../../src/io/place/io-timing.js';
-import { fetch, NetError, type NetErrorCode, type NetRequest } from '../../src/net.js';
+import { fetch, NetError, type NetErrorCode, type NetReadRequest } from '../../src/net.js';
 import { readIoIntent, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
-import { CHECK, type Listening, LocalServers, READ, resolveNoNames, stubProxyEnv } from '../helpers/net-servers.js';
+import { CHECK, type Listening, LocalServers, READ, resolveNoNames, stubProxyEnv, type WriteRequest } from '../helpers/net-servers.js';
 
 const HEADER = 'MARKheader';
 const LOGIN = 'MARKlogin';
 const QUERY = 'MARKquery';
 const PROXY = 'MARKproxy';
+const CONTENT = 'MARKcontent';
 const BASIC = Buffer.from(`${LOGIN}:${LOGIN}`).toString('base64');
-const SECRETS = [HEADER, LOGIN, QUERY, PROXY, BASIC, 'MARK'];
+const SECRETS = [HEADER, LOGIN, QUERY, PROXY, CONTENT, BASIC, 'MARK'];
 
 /** A bound that is meant to run out. */
 const SOON_MS = 20;
 
 const servers = new LocalServers();
 
+const { maxRedirects: _reads, ...BOUNDS } = READ;
+const WRITE: WriteRequest = { ...BOUNDS, method: 'POST', route: 'environment', content: new Uint8Array(Buffer.from(CONTENT.repeat(20_000))), headers: { Authorization: HEADER } };
+
 /** What one way of failing asks, and the proxy it asks through. */
 interface Attempt {
   readonly url: string;
-  readonly request?: Partial<NetRequest>;
+  readonly request?: Partial<NetReadRequest> | WriteRequest;
   readonly proxy?: string;
   /** The server a connection must have reached for the failure to be the one meant. */
   readonly reaches?: Listening;
@@ -91,6 +95,22 @@ const WAYS_TO_FAIL: Readonly<Record<string, { readonly code: NetErrorCode; reado
     code: 'NET_REDIRECT',
     attempt: async () => ({ url: (await servers.http((_request, response) => response.writeHead(302, { location: secretUrl('a.invalid', 'ftp') }).end())).origin }),
   },
+  'a write whose server leaves': {
+    code: 'NET_FAILED',
+    attempt: async () => ({ url: secretUrl((await servers.raw((socket) => socket.once('data', () => socket.destroy()))).at), request: WRITE }),
+  },
+  'a write answered with an answer that cannot be read': {
+    code: 'NET_TOO_LARGE',
+    attempt: async () => ({
+      url: secretUrl((await servers.http((request, response) => request.resume().once('end', () => response.end(CONTENT.repeat(1000))))).at),
+      request: WRITE,
+    }),
+  },
+  'a write that declares its own length': {
+    code: 'NET_FAILED',
+    attempt: async () => ({ url: secretUrl('a.invalid'), request: { ...WRITE, headers: { 'Content-Length': HEADER } } }),
+  },
+  'a write whose proxy refuses': { code: 'NET_PROXY', attempt: async () => ({ url: TARGET, proxy: secretProxy((await servers.tunnel(403)).at), request: WRITE }) },
   'an abort with a reason': {
     code: 'NET_ABORTED',
     attempt: async () => {

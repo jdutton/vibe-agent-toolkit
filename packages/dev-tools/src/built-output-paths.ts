@@ -35,7 +35,6 @@ export type Anchor =
 /** One piece of an evaluated path: text, a value not known statically (`null`), or where it starts. */
 export type Piece = string | null | Anchor;
 export type Pieces = readonly Piece[];
-/** The alternatives an expression may evaluate to. */
 export type Values = readonly Pieces[];
 
 const HOLE: Values = [[null]];
@@ -150,7 +149,6 @@ function appended(values: Values): Values {
   return values.map((pieces) => pieces.filter((piece) => piece !== ABSOLUTE));
 }
 
-/** Every combination of `a` then `b`. */
 function concat(a: Values, b: Values): Values {
   if (a.length * b.length > MAX_ALTERNATIVES) return HOLE;
   return a.flatMap((left) => b.map((right) => [...left, ...right]));
@@ -186,12 +184,10 @@ function isFunctionNode(node: ts.Node | undefined): node is FunctionNode {
   );
 }
 
-/** Whether an object literal's member is named `name`. */
 function isNamed(member: ts.ObjectLiteralElementLike, name: string): boolean {
   return member.name !== undefined && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && member.name.text === name;
 }
 
-/** What a file imports and exports, as names. */
 interface FileBindings {
   readonly imports: ReadonlyMap<string, ImportBinding>;
   readonly reexports: ReadonlyMap<string, ImportBinding>;
@@ -285,7 +281,6 @@ export class Module {
     return value !== undefined && ts.isIdentifier(value) ? this.topLevel(value.text) : value;
   }
 
-  /** The bindings alone, holding no part of the syntax tree. */
   bindings(): FileBindings {
     const named = this.file.statements.flatMap((statement): string[] => {
       const declarations = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
@@ -295,7 +290,6 @@ export class Module {
     return { imports: this.imports, reexports: this.reexports, starReexports: this.starReexports, declared };
   }
 
-  /** `<file>:<line>` of a node. */
   siteOf(node: ts.Node): string {
     const { line } = this.file.getLineAndCharacterOfPosition(node.getStart(this.file));
     return `${this.rel}:${(line + 1).toString()}`;

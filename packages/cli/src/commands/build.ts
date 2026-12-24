@@ -6,7 +6,6 @@
  *   2. vat claude plugin build (Claude plugin tree, skipped if no claude config)
  */
 
-import { readdir } from 'node:fs/promises';
 
 import { checkBrokenPackagedLinks } from '@vibe-agent-toolkit/agent-skills';
 import {
@@ -18,7 +17,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everyInOrder, everywhere, mapConcurrentFailingInOrder, mapInOrder, safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { direntKindFollowing, findConfigFile, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, direntKindFollowing, findConfigFile, pathPresent, readdir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { marksOperandRefusalByHand } from '../command-tree.js';
@@ -277,6 +276,7 @@ const BUILD_VOCABULARY: PhaseVocabulary = {
  * fact and now says so.
  */
 export function selectBuildPhases(
+  cwd: string,
   only: string | undefined,
   configured: ConfiguredBuildSurfaces,
   verbose = false,
@@ -291,8 +291,8 @@ export function selectBuildPhases(
   if (buildsSkills) {
     // What the run writes after this phase: the marketplaces the claude phase replaces — under the
     // directory holding the config the claude phase loads (it finds it the same way), not the cwd.
-    const configPath = findConfigFile(process.cwd());
-    const runOutputs = buildsClaude ? [pluginBuildOutput(configPath === null ? process.cwd() : safePath.resolve(configPath, '..'))] : [];
+    const configPath = findConfigFile(cwd);
+    const runOutputs = buildsClaude ? [pluginBuildOutput(configPath === null ? cwd : safePath.resolve(configPath, '..'))] : [];
     phases.push({
       name: 'skills',
       schema: SKILLS_BUILD_REPORT_SCHEMA,
@@ -309,7 +309,7 @@ export function selectBuildPhases(
   if (buildsClaude) {
     // What this run wrote before the claude phase reads it: the skills phase's `dist/skills`, so a
     // fault there is the run's own output (`destination`), not an input another build wrote.
-    const runOutputs = buildsSkills ? [distSkillsDir(process.cwd())] : [];
+    const runOutputs = buildsSkills ? [distSkillsDir(cwd)] : [];
     phases.push({ name: 'claude', schema: PLUGIN_BUILD_REPORT_SCHEMA, examined: PLUGIN_BUILD_EXAMINED, run: () => runClaudePluginBuildPhase({ verbose }, runOutputs) });
   }
 
@@ -334,7 +334,7 @@ async function buildTopLevelCommand(
   options: BuildCommandOptions,
   command: Command,
 ): Promise<void> {
-  const cwd = process.cwd();
+  const cwd = currentDirectory();
   const { logger } = createPhaseContext(options.debug);
 
   const report = await orchestrate(async (results) => {
@@ -348,7 +348,7 @@ async function buildTopLevelCommand(
     // Spec §7: `vat build` requires a projectRoot.
     requireProjectRoot(cwd, 'vat build');
     const phases = applyPhaseSelection(
-      selectBuildPhases(options.only, configuredBuildSurfaces(cwd), options.verbose === true),
+      selectBuildPhases(cwd, options.only, configuredBuildSurfaces(cwd), options.verbose === true),
       logger,
     );
 

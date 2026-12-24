@@ -3,8 +3,8 @@
  * CHILD stalls, synchronously, right after it appends its `started` progress entry — so the
  * watchdog's kill lands during the population, deterministically.
  *
- * The progress writer is a synchronous `appendFileSync`, which a promise cannot block, so the
- * preload patches `fs.appendFileSync` and, once the call carrying `started` returns, blocks the
+ * The progress writer is a synchronous `writeFileSync` that appends, which a promise cannot block, so the
+ * preload patches `fs.writeFileSync` and, once the call carrying `started` returns, blocks the
  * thread with `Atomics.wait` on a buffer nothing ever notifies. `syncBuiltinESMExports()` makes
  * the ESM `node:fs` binding the writer imports see the patch.
  *

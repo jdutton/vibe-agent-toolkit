@@ -682,7 +682,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Severity:** Important · **Effort:** M · **User-visible:** yes (new findings in the report)
 - **Mechanism:** four conditions change what a built plugin holds and are written as
   `logger.info('warning: …')`, never as a finding, so the report is `status: ok`, `findings: []`:
-  a plugin-local skill directory git does not track ("was NOT packaged"), a plugin-local skill
+  a plugin's file or skill directory git does not track ("NOT copied", "NOT packaged"), a plugin-local skill
   dropped for the pool copy of the same name, the `plugin.json` merge's warnings, and the version
   resolution's. The same file names this shape "the bug" for dead `exclude:` patterns and fixes it
   there (`PLUGIN_EXCLUDE_PATTERN_UNUSED`). Traced.
@@ -691,7 +691,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   field or version than the source says). The only trace is a `warning:` line on stderr, which a
   CI log scrolls past and a script reading the report never receives. Parked for this release by
   the controller: registered, not fixed.
-- **Where:** `discoverPluginLocalSkills`, the collision loop of `buildOnePlugin`,
+- **Where:** `discoverPluginLocalSkills`, `warnOfUntrackedFiles`, the collision loop of `buildOnePlugin`,
   `writeMergedPluginJson` and the `resolveVersion` call in
   [`build.ts`](../../packages/cli/src/commands/claude/plugin/build.ts)
 - **Fix:** one registry code per condition (each is overridable project validation, so each needs a
@@ -716,6 +716,15 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** [`skill-packager.ts:2868-2890`](../../packages/agent-skills/src/skill-packager.ts)
 - **Fix:** run `npm pack` on the written directory, or remove `npm` from the formats.
 
+### The compiler's editor plugin reports a wrong markdown import or fragment twice
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** traced in code. `enhanceDiagnostics` appends its own findings to TypeScript's. For a missing document
+  without a declaration, TypeScript already says that it cannot find the module; for a fragment that is not in the
+  declaration beside the document, that the property does not exist. The plugin then says each again, under code 9999.
+- **Where:** [`diagnostics.ts`](../../packages/resource-compiler/src/language-service/diagnostics.ts)
+- **Fix:** leave out a finding of the plugin where TypeScript has one that starts at the same place.
+
 ## RAG
 
 ### `vat rag stats` publishes a fabricated `lastIndexed` and a constant `examined`
@@ -731,6 +740,23 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`stats-command.ts:18, 26`](../../packages/cli/src/commands/rag/stats-command.ts),
   [`admin-schema.ts:30`](../../packages/cli/src/commands/rag/admin-schema.ts)
 - **Fix:** record the index time when `rag index` writes, and make `lastIndexed` nullable.
+
+### Overlapping `indexResources()` runs store documents twice, with no error
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, to a program that uses the library; no command
+  does it. Not a regression: 0.1.42 does the same.
+- **Mechanism:** `indexResource` looks for a document's rows, embeds it, then adds its rows. Two runs of one
+  `LanceDBRAGProvider` that hold the same new or changed document both look before either adds, so both add. The
+  provider lets index runs and reads overlap; only `close()` and `clear()` wait.
+- **Reproduce:** on an existing index, start two `indexResources()` calls together over the same new documents.
+  Both return `errors: []` and the index holds most of them twice; changed documents, often. Later runs skip
+  them, so the copies stay until the document changes or is deleted.
+- **On a database with no chunk table yet** the overlap also fails aloud: two runs both create the table, and
+  documents are left out with `Table 'rag_chunks' already exists` in `errors`. A `getStats()` meanwhile can throw
+  `RAG_DATABASE_UNREADABLE`, "its files are damaged", because LanceDB lists a table it is still writing.
+- **Where:** `indexResource` and `reconnectAndOpenTable` in
+  [`lancedb-rag-provider.ts`](../../packages/rag-lancedb/src/lancedb-rag-provider.ts)
+- **Fix:** let no two index runs overlap, and create the table where no read can see it half made.
 
 ### A mid-run `rag index` failure discards the partial counts
 
@@ -749,13 +775,69 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Mechanism:** `data.counts.pathsUnreadable` counts only results of type `unknown` whose every
   issue is `SCAN_PATH_UNREADABLE`. Several validators file that code as one issue on a host result
   instead: a plugin, marketplace or registry manifest the OS refused, the agent-instruction
-  presence check, and the packaged-size check. The document then publishes a
+  presence check, the packaged-size check, and the search of a skill for bundled resources nothing links to,
+  when the skill is met by an audit of the root, the plugin or the built skill that holds it. The document then publishes a
   `SCAN_PATH_UNREADABLE` finding while `pathsUnreadable` stays 0, and the refused path is counted
   as a scanned file. Traced.
-- **Where:** [`audit.ts:3219, 3234`](../../packages/cli/src/commands/audit.ts)
+- **Where:** [`audit.ts:3246, 3258`](../../packages/cli/src/commands/audit.ts)
   (`isUnreadablePathResult`, `countFilesByStatus`)
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
+
+### `vat audit` of a marketplace whose plugins are links back to it does not end
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the audit of a marketplace audits each plugin it names, and a plugin that is a link to the
+  marketplace is that marketplace again. The set of directories already seen is made anew for each marketplace,
+  and holds the paths as spelled, not the real ones, so nothing stops until the system refuses the path for
+  its many links. One such plugin gives a finding at the end of the chain; two make the work double at each step.
+- **Reproduce:** the first audit does not end, and with plugin `b` taken out of the manifest it ends, with a
+  `SCAN_PATH_UNREADABLE` finding many levels down.
+
+  ```bash
+  mkdir -p m/.claude-plugin m/plugins
+  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./plugins/a"},{"name":"b","source":"./plugins/b"}]}' > m/.claude-plugin/marketplace.json
+  ln -s ../../m m/plugins/a
+  ln -s ../../m m/plugins/b
+  vat audit m
+  ```
+- **Where:** `auditMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** keep one set of real paths for the whole audited subject, passed as a required argument.
+
+### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json`
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings that are missing and one that is false
+- **Mechanism:** for a directory with both manifests, the audit follows the marketplace only to a plugin that is the
+  directory itself. Its other plugins are never named. From a directory above, they are met in the walk, but
+  the directory with both is judged by one format, and is `UNKNOWN_FORMAT` ("Ambiguous"), an error. A plugin with no
+  `plugin.json` of its own is walked as a plain folder, so its broken `.mcp.json` is not reported either, even
+  when its marketplace is named and has no `plugin.json` beside it.
+- **Reproduce:** the first audit exits 0 and does not mention `kid`; the second reports `kid` and calls `both` ambiguous.
+
+  ```bash
+  mkdir -p w/both/.claude-plugin w/both/plugins/kid/.claude-plugin
+  echo '{"name":"both","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/both/.claude-plugin/plugin.json
+  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"kid","source":"./plugins/kid"}]}' > w/both/.claude-plugin/marketplace.json
+  echo '{"name":"kid","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/both/plugins/kid/.claude-plugin/plugin.json
+  echo '{bad' > w/both/plugins/kid/.mcp.json
+  vat audit w/both
+  vat audit w
+  ```
+- **Where:** `auditSurfaces`, `auditMarketplace` and `validatePluginDirectory` in
+  [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** after the entry above, since it follows more links: audit the marketplace of such a directory as any other, ask
+  for the two manifests by presence, and report the unread files of a plugin that has no manifest.
+
+### `vat audit --compat --settings` does not see hooks written inside `plugin.json`
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a conflict that is missing
+- **Mechanism:** the settings check finds a plugin's hooks by their files. Hooks given in the manifest's own `hooks`
+  field are in none, so a policy that turns hooks off raises no conflict.
+- **Reproduce:** `{"disableAllHooks":true}` in `s.json`, and a plugin `p` whose `plugin.json` holds
+  `"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo hi"}]}]}`.
+  `vat audit p --compat --settings s.json` reports no conflict. The same hooks in `p/hooks/hooks.json` give one.
+- **Where:** [`settings-compat-checker.ts`](../../packages/claude-marketplace/src/settings/settings-compat-checker.ts)
+- **Fix:** read the manifest in the check, and treat an object in `hooks` as a hooks file.
 
 ### `vat audit --warn-unreferenced-files` checks no skill the project config declares
 
@@ -1496,19 +1578,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`committed-verdict-deltas.integration.test.ts`](../../packages/lab/test/integration/committed-verdict-deltas.integration.test.ts)
 - **Fix:** refuse an orphan marker, and strip markers in the stable fold once the deltas file is
   re-baselined.
-
-### The SIGCONT ordering probe can see the signal after the late timer's `setImmediate`
-
-- **Severity:** Minor (flake) · **Effort:** S to M · **User-visible:** unmeasured
-- **Mechanism:** the `--budget` watchdog judges a late poll one event-loop turn later, on the
-  measured ordering that a pending SIGCONT is delivered before the late timer's `setImmediate`
-  runs. The probe that pins that ordering, at the declared Node floor in CI, once read
-  `{"gapMs":540,"inTimer":false,"inImmediate":false}`: the SIGCONT was not seen by the immediate.
-  The test fails on such a run; whether a supervised run can then misjudge a stop is not measured.
-- **Where:** [`resources-budget-stopped.system.test.ts`](../../packages/cli/test/system/resources-budget-stopped.system.test.ts)
-  line 181
-- **Fix:** establish whether the ordering is a guarantee at the floor or only usual, and if only
-  usual, have the watchdog wait for the signal rather than rely on one turn.
 
 ### A unit suite's reads of docs outside its package are hand-kept turbo inputs
 

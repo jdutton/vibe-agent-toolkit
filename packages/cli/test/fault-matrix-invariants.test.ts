@@ -267,10 +267,10 @@ describe('violations', () => {
 const fault = (side: FsSide, faultClass: FsFaultClass, errno: string, origin: SourceOrigin = 'argument'): FsFaultError =>
   new FsFaultError({ side, faultClass, errno, path: '/c/x', origin, action: 'touch x', cause: undefined });
 
-/** A refused run, injected with `errno` on `side`, that published `refusal` from `thrown`. */
-const refused = (injected: { side: FsSide; errno: string }, refusal: string, thrown: unknown): CaseEvidence => ({
+/** A refused run, injected with `errno` on `side` (from an `open`, unless it says), that published `refusal` from `thrown`. */
+const refused = (injected: { side: FsSide; errno: string; syscall?: string }, refusal: string, thrown: unknown): CaseEvidence => ({
   ...withOutcome({ refusal, thrown }),
-  injected,
+  injected: { syscall: 'open', ...injected },
 });
 
 describe('I8: a refusal built from a classified fault is the table\'s refusal for the injected side and class', () => {
@@ -281,7 +281,7 @@ describe('I8: a refusal built from a classified fault is the table\'s refusal fo
 
   it('fires on a refusal the table does not owe, naming both', () => {
     const found = violations(refused({ side: 'source', errno: 'EMFILE' }, 'INPUT_UNREADABLE', fault('source', 'exhausted', 'EMFILE')));
-    expect(found).toEqual(['I8: refused INPUT_UNREADABLE but the table owes RUN_INCOMPLETE for the injected source exhausted fault (EMFILE); the verb classified source/exhausted/argument (EMFILE)']);
+    expect(found).toEqual(['I8: refused INPUT_UNREADABLE but the table owes RUN_INCOMPLETE for the injected source exhausted fault (EMFILE from open); the verb classified source/exhausted/argument (EMFILE)']);
   });
 
   it('fires when the verb put the fault on the wrong side (role by wrapper, not by path)', () => {
@@ -292,6 +292,12 @@ describe('I8: a refusal built from a classified fault is the table\'s refusal fo
   it('reads an absent source by the origin the verb classified it with', () => {
     expect(violations(refused({ side: 'source', errno: 'ENOENT' }, 'CONFIG_INVALID', fault('source', 'absent', 'ENOENT', 'config')))).toEqual([]);
     expect(violations(refused({ side: 'source', errno: 'ENOENT' }, 'USAGE_INVALID', fault('source', 'absent', 'ENOENT', 'config')))).toEqual(only('I8'));
+  });
+
+  it.each(['fstat', 'read', 'close'])('owes an input lost under an open file (%s) the unreadable input, never "nothing is there"', (syscall) => {
+    const lost = { side: 'source', errno: 'ENOENT', syscall } as const;
+    expect(violations(refused(lost, 'INPUT_UNREADABLE', fault('source', 'device', 'ENOENT', 'config')))).toEqual([]);
+    expect(violations(refused(lost, 'CONFIG_INVALID', fault('source', 'absent', 'ENOENT', 'config')))).toEqual(only('I8'));
   });
 
   it('accepts a layout fault an input decided, when the case DECLARES shapeFromSource: source, origin content', () => {
@@ -385,7 +391,7 @@ describe('I8: a refusal built from a classified fault is the table\'s refusal fo
 
   it('judges by the INJECTED errno\'s class, whatever errno the verb ended up classifying', () => {
     const found = violations(refused({ side: 'source', errno: 'EMFILE' }, 'INPUT_UNREADABLE', fault('source', 'refused', 'EACCES')));
-    expect(found).toEqual(only('I8: refused INPUT_UNREADABLE but the table owes RUN_INCOMPLETE for the injected source exhausted fault (EMFILE)'));
+    expect(found).toEqual(only('I8: refused INPUT_UNREADABLE but the table owes RUN_INCOMPLETE for the injected source exhausted fault (EMFILE from open)'));
   });
 
   it('an occupied destination at the syscall is the run stopping, never the user\'s (the preflight owns that)', () => {

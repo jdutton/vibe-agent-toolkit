@@ -689,8 +689,9 @@ vat resources query "SELECT path, field, name, range FROM workspace_dependencies
 ```
 
 **TypeScript config relations**: which TypeScript configurations the `package.json` scripts
-compile, and what TypeScript's own config parser makes of them. Computed per run, never stored,
-read only when a statement names one, by the TypeScript VAT ships (its version is
+compile, and what TypeScript's own config parser makes of them. Read only when a statement names
+one; each config's answer is kept in the projection store and computed again only when something it
+read changed, by the TypeScript VAT ships (its version is
 `data.typescriptVersion` and a stderr line naming the relations it answered; the project's own
 `typescript` is never loaded). The
 answer is over `git_content` only:
@@ -791,7 +792,8 @@ vat resources query "SELECT i.path, i.script, i.config, count(f.path) AS files F
 
 **Resolved import graph relations**: what TypeScript resolves each module reference to, under each
 config the `tsconfig_*` family demands (the configs the scripts compile and their `references`
-closure; no other). Computed per run, never stored, read only when a statement names one, by the
+closure; no other). Read only when a statement names one; each config's answer is kept in the
+projection store and computed again only when something it read changed, by the
 TypeScript VAT ships, over the `ts` instance's rows, the workspace relations and `git_content`;
 nothing is read from disk. **Not a runtime claim:** this is the compiler's and the editor's view
 (the `types` condition, declaration files, `paths`, the config's options), not what Node or a

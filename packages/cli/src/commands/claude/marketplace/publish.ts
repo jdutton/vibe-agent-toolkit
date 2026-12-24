@@ -66,7 +66,8 @@ Description:
 
   Composes:
   - Marketplace artifacts from dist/.claude/plugins/marketplaces/
-  - CHANGELOG.md — copied BYTE-FOR-BYTE from the source. Release notes
+  - CHANGELOG.md — the source's text, unchanged. One in UTF-16 or with
+    a byte-order mark is written as plain UTF-8. Release notes
     for the commit body are extracted from either a pre-stamped
     [version] section matching package.json, or (as a fallback) a
     non-empty [Unreleased] section. Publish fails if neither is

@@ -20,7 +20,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { anchoredAt, buildReport, toFindings, withDurationMs, type Finding, type ValidationConfig } from '@vibe-agent-toolkit/schema';
 import { issueLocation, mapConcurrentFailingInOrder, safePath } from '@vibe-agent-toolkit/utils';
-import { findConfigFile } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findConfigFile } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, findingsGoToStderr, NOTHING_FINISHED, type FinishedWork } from '../../utils/document-writer.js';
@@ -218,7 +218,7 @@ export async function okfValidateReport(
   bundleArg: string | undefined,
   options: OkfValidateOptions,
 ): Promise<OkfValidateReport> {
-  const configPath = findConfigFile(process.cwd());
+  const configPath = findConfigFile(currentDirectory());
   if (!configPath) {
     throw new CommandRefusalError('CONFIG_INVALID', 'No vibe-agent-toolkit.config.yaml found. Run from a project directory.');
   }

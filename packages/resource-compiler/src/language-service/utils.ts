@@ -2,16 +2,13 @@
  * Utility functions for TypeScript AST traversal and markdown path resolution
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types, sonarjs/cognitive-complexity, security/detect-non-literal-regexp, import/order -- TypeScript Language Service plugin API requires any and complex AST traversal */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types, security/detect-non-literal-regexp -- TypeScript Language Service plugin API requires any and complex AST traversal */
 
-import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { toMarkdownResource } from '../compiler/markdown-parser.js';
-import { resolveMarkdownPath as resolveMarkdownPathFromTransformer } from '../transformer/path-resolver.js';
-import type { MarkdownResource } from '../compiler/types.js';
+import { isMarkdownPath, resolveMarkdownPath } from '../transformer/path-resolver.js';
 
-import { getMarkdownResource } from './markdown-cache.js';
+import { getMarkdownResource, type SourcedMarkdown } from './markdown-cache.js';
 
 /**
  * Find the AST node at a specific position in the source file
@@ -62,7 +59,7 @@ export function getMarkdownPathFromImport(
   // Check if it's an import declaration
   if (ts.isImportDeclaration(node)) {
     const moduleSpecifier = node.moduleSpecifier;
-    if (ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text.endsWith('.md')) {
+    if (ts.isStringLiteral(moduleSpecifier) && isMarkdownPath(moduleSpecifier.text)) {
       return moduleSpecifier.text;
     }
   }
@@ -70,7 +67,7 @@ export function getMarkdownPathFromImport(
   // Check if it's a dynamic import
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     const argument = node.arguments[0];
-    if (argument && ts.isStringLiteral(argument) && argument.text.endsWith('.md')) {
+    if (argument && ts.isStringLiteral(argument) && isMarkdownPath(argument.text)) {
       return argument.text;
     }
   }
@@ -83,20 +80,20 @@ export function getMarkdownPathFromImport(
  *
  * @param ts - TypeScript module
  * @param node - AST node to check
- * @param sourceFile - Source file containing the node
+ * @param checker - The program's type checker, which knows what the name stands for
  * @returns Object with markdown path and fragment name, or null
  *
  * @example
  * ```typescript
  * // For: Core.fragments.purposeDriven
- * getMarkdownPathFromExpression(node, sourceFile)
+ * getMarkdownPathFromExpression(ts, node, checker)
  * // → { markdownPath: './core.md', fragmentName: 'purposeDriven' }
  * ```
  */
 export function getMarkdownPathFromExpression(
   ts: any,
   node: any,
-  sourceFile: any,
+  checker: any,
 ): { markdownPath: string; fragmentName: string } | null {
   // Look for patterns like: Core.fragments.purposeDriven
   if (!ts.isPropertyAccessExpression(node)) {
@@ -122,101 +119,18 @@ export function getMarkdownPathFromExpression(
     return null;
   }
 
-  // Find the import declaration for this identifier
-  const importPath = findImportPathForIdentifier(ts, identifier.text, sourceFile);
-  if (!importPath?.endsWith('.md')) {
+  const importPath = importPathOf(ts, identifier, checker);
+  if (!importPath || !isMarkdownPath(importPath)) {
     return null;
   }
 
   return { markdownPath: importPath, fragmentName };
 }
 
-/**
- * Find the import path for a given identifier in the source file
- *
- * @param ts - TypeScript module
- * @param identifierName - Name of the imported identifier
- * @param sourceFile - Source file to search
- * @returns Import path string, or null if not found
- */
-function findImportPathForIdentifier(
-  ts: any,
-  identifierName: string,
-  sourceFile: any,
-): string | null {
-  let importPath: string | null = null;
-
-  function visit(node: any): void {
-    if (importPath) {
-      return;
-    }
-
-    // Check import declarations
-    if (ts.isImportDeclaration(node)) {
-      const clause = node.importClause;
-      if (!clause) {
-        return;
-      }
-
-      const moduleSpecifier = node.moduleSpecifier;
-      if (!ts.isStringLiteral(moduleSpecifier)) {
-        return;
-      }
-
-      // Check default import
-      const defaultName = clause.name;
-      if (defaultName?.text === identifierName) {
-        importPath = moduleSpecifier.text;
-        return;
-      }
-
-      // Check named imports
-      const namedBindings = clause.namedBindings;
-      if (namedBindings?.kind === ts.SyntaxKind.NamedImports) {
-        for (const element of namedBindings.elements) {
-          if (element.name.text === identifierName) {
-            importPath = moduleSpecifier.text;
-            return;
-          }
-        }
-      }
-    }
-
-    ts.forEachChild(node, visit);
-  }
-
-  visit(sourceFile);
-  return importPath;
-}
-
-/**
- * Resolve a markdown import path to an absolute file path
- *
- * @param modulePath - Import path from TypeScript
- * @param containingFile - Absolute path of the file doing the import
- * @param compilerOptions - TypeScript compiler options
- * @returns Absolute path to markdown file, or null if not found
- */
-export function resolveMarkdownPath(
-  modulePath: string,
-  containingFile: string,
-  compilerOptions: any,
-): string | null {
-  return resolveMarkdownPathFromTransformer(modulePath, containingFile, compilerOptions);
-}
-
-/**
- * Load and parse a markdown file with caching
- *
- * @param filePath - Absolute path to markdown file
- * @param within - The tree it is read in: the importing file's directory
- * @returns Parsed markdown resource
- */
-export function loadMarkdownResource(filePath: string, within: string): MarkdownResource {
-  return getMarkdownResource(filePath, within, () => {
-    const content = readFileSync(filePath, 'utf-8');
-    return toMarkdownResource(content);
-  });
+/** The path of the import `identifier` stands for; undefined when it is something else, a parameter of the same name say. */
+function importPathOf(ts: any, identifier: any, checker: any): string | undefined {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return ts.findAncestor(declaration, ts.isImportDeclaration)?.moduleSpecifier.text;
 }
 
 /**
@@ -260,14 +174,14 @@ function escapeRegex(str: string): string {
  * @param info - Plugin create info
  * @param fileName - File being edited
  * @param position - Cursor position
- * @returns Object with sourceFile and node, or null
+ * @returns Object with the program's type checker and the node, or null
  */
 export function getSourceFileAndNode(
   ts: any,
   info: any,
   fileName: string,
   position: number,
-): { sourceFile: any; node: any } | null {
+): { checker: any; node: any } | null {
   const program = info.languageService.getProgram();
   if (!program) {
     return null;
@@ -283,31 +197,28 @@ export function getSourceFileAndNode(
     return null;
   }
 
-  return { sourceFile, node };
+  return { checker: program.getTypeChecker(), node };
 }
 
 /**
  * Common pattern: Resolve markdown path and load resource
  * Returns null if path cannot be resolved or file doesn't exist
  *
- * @param info - Plugin create info
  * @param markdownPath - Import path to markdown file
  * @param containingFile - File containing the import/access
  * @returns Object with absolutePath and resource, or null
  */
 export function resolveAndLoadMarkdown(
-  info: any,
   markdownPath: string,
   containingFile: string,
-): { absolutePath: string; resource: MarkdownResource } | null {
-  const compilerOptions = info.project.getCompilerOptions();
-  const absolutePath = resolveMarkdownPath(markdownPath, containingFile, compilerOptions);
+): { absolutePath: string; resource: SourcedMarkdown } | null {
+  const absolutePath = resolveMarkdownPath(markdownPath, containingFile);
 
-  if (!absolutePath) {
+  if (!absolutePath || !isMarkdownPath(absolutePath)) {
     return null;
   }
 
-  const resource = loadMarkdownResource(absolutePath, dirname(containingFile));
+  const resource = getMarkdownResource(absolutePath, dirname(containingFile));
   return { absolutePath, resource };
 }
 
@@ -316,20 +227,18 @@ export function resolveAndLoadMarkdown(
  * Returns null if resolution fails or fragment doesn't exist
  * This is the shared logic for fragment-based operations (hover, diagnostics, etc.)
  *
- * @param info - Plugin create info
  * @param markdownPath - Import path to markdown file
  * @param fragmentName - camelCase fragment property name
  * @param containingFile - File containing the fragment access
  * @returns Object with absolutePath, resource, and fragment, or null
  */
 export function resolveAndLoadFragment(
-  info: any,
   markdownPath: string,
   fragmentName: string,
   containingFile: string,
-): { absolutePath: string; resource: MarkdownResource; fragment: any } | null {
+): { absolutePath: string; resource: SourcedMarkdown; fragment: any } | null {
   // Resolve markdown path and load resource
-  const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+  const result = resolveAndLoadMarkdown(markdownPath, containingFile);
   if (!result) {
     return null;
   }
@@ -373,7 +282,7 @@ export function enhanceLanguageServiceOperation(
   fileName: string,
   position: number,
   operationName: string,
-  enhancer: (context: { sourceFile: any; node: any }) => any,
+  enhancer: (context: { checker: any; node: any }) => any,
 ): any {
   try {
     // Get the source file and find the node at cursor
@@ -420,7 +329,7 @@ interface FragmentResolutionOptions {
   containingFile: string;
   node: any;
   operationName: string;
-  onSuccess: (result: { absolutePath: string; resource: MarkdownResource; fragment: any }) => any;
+  onSuccess: (result: { absolutePath: string; resource: SourcedMarkdown; fragment: any }) => any;
   onNotFound?: () => any;
 }
 
@@ -436,7 +345,7 @@ export function withFragmentResolution(options: FragmentResolutionOptions): any 
 
   try {
     // Resolve markdown path, load resource, and find fragment
-    const result = resolveAndLoadFragment(info, markdownPath, fragmentName, containingFile);
+    const result = resolveAndLoadFragment(markdownPath, fragmentName, containingFile);
     if (!result) {
       return onNotFound ? onNotFound() : undefined;
     }

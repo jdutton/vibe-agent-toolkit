@@ -2,17 +2,19 @@
  * Markdown compiler orchestrator - coordinates the compilation pipeline
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 
-import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { glob } from 'glob';
+import { relativeEscapesRoot, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
+import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
 import { generateJavaScript } from './javascript-generator.js';
 import { toMarkdownResource } from './markdown-parser.js';
+import { readMarkdownText } from './markdown-text.js';
 import type { CompileOptions, CompileResult } from './types.js';
+
+const DEFAULT_PATTERN = '**/*.md';
 
 /**
  * Compile markdown resources to JavaScript and TypeScript declarations
@@ -41,7 +43,7 @@ import type { CompileOptions, CompileResult } from './types.js';
 export async function compileMarkdownResources(
   options: CompileOptions,
 ): Promise<CompileResult[]> {
-  const { inputDir, outputDir, pattern = '**/*.md', verbose = false } = options;
+  const { inputDir, outputDir, pattern = DEFAULT_PATTERN, verbose = false } = options;
 
   if (verbose) {
     console.log(`Compiling markdown resources from ${inputDir}`);
@@ -49,12 +51,7 @@ export async function compileMarkdownResources(
     console.log(`Output: ${outputDir}`);
   }
 
-  // Find all markdown files matching pattern
-  const files = await glob(pattern, {
-    cwd: inputDir,
-    absolute: false,
-    nodir: true,
-  });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, throughLink: true, unreadable: 'refuse' });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);
@@ -63,10 +60,15 @@ export async function compileMarkdownResources(
   return files.map((file) => compileSingleFile(file, inputDir, outputDir, verbose));
 }
 
+/** The path of a file a pattern found, as the input directory was typed: an absolute pattern may find an absolute one. */
+export function inputFile(inputDir: string, file: string): string {
+  return isAbsolute(file) ? file : safePath.join(inputDir, file);
+}
+
 /**
  * Compile a single markdown file
  *
- * @param relativeFilePath - Path relative to inputDir
+ * @param relativeFilePath - Path relative to inputDir, or absolute
  * @param inputDir - Input directory
  * @param outputDir - Output directory
  * @param verbose - Enable verbose logging
@@ -78,11 +80,16 @@ function compileSingleFile(
   outputDir: string,
   verbose: boolean,
 ): CompileResult {
-  const sourcePath = safePath.join(inputDir, relativeFilePath);
+  const sourcePath = inputFile(inputDir, relativeFilePath);
 
   try {
+    // Such a file has no place in the output: joined, it would land beside it, over whatever is there.
+    if (relativeEscapesRoot(toForwardSlash(relativeFilePath))) {
+      throw new Error(`it is outside the input directory ${inputDir}, so it is not compiled`);
+    }
+
     // Read markdown file
-    const markdownContent = readFileSync(sourcePath, 'utf-8');
+    const markdownContent = readMarkdownText(sourcePath);
 
     if (verbose) {
       console.log(`  Processing ${relativeFilePath}...`);
@@ -116,8 +123,8 @@ function compileSingleFile(
     }
 
     // Write output files
-    writeFileSync(jsPath, jsCode, 'utf-8');
-    writeFileSync(dtsPath, dtsCode, 'utf-8');
+    writeFileSync(jsPath, jsCode);
+    writeFileSync(dtsPath, dtsCode);
 
     if (verbose) {
       console.log(`    ✓ ${toForwardSlash(jsRelativePath)}`);

@@ -103,7 +103,7 @@
 
 import { availableParallelism, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import type { Worker } from 'node:worker_threads';
 
 import {
   countWork,
@@ -111,6 +111,7 @@ import {
   type ForbiddenWorkCountPolicy,
 } from '@vibe-agent-toolkit/utils';
 import { envSnapshot, followedKindSync, readEnv } from '@vibe-agent-toolkit/utils/io';
+import { startWorker } from '@vibe-agent-toolkit/utils/process';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import { ioIsTimed, settleWorkerIo, type WorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
@@ -1871,7 +1872,7 @@ class WorkerParsePool implements ParsePool {
       // and the thread stays in the pool. The heap is NOT left to V8: reaching
       // V8's ceiling can kill the whole process, so the sampler enforces
       // `heapMb` and V8's ceiling is headroom past it (`workerHeapCeilingMb`).
-      worker = new Worker(entry, {
+      worker = startWorker(entry, {
         workerData: { ...workerData, startedAt: performance.timeOrigin + performance.now() } satisfies ParseWorkerData,
         resourceLimits: {
           maxOldGenerationSizeMb: workerHeapCeilingMb(this.#limits.heapMb),

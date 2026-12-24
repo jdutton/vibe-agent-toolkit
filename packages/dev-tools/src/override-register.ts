@@ -86,7 +86,6 @@ export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
 
 /** One range a reached package (or a published workspace) declares for a dependency. */
 export interface Declaration {
-  /** The declaring package's name. */
   readonly from: string;
   readonly range: string;
 }

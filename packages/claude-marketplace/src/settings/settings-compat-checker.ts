@@ -2,12 +2,11 @@
  * Check a plugin directory against effective settings for conflicts.
  */
 
-import * as fs from 'node:fs/promises';
 import { basename } from 'node:path';
 
 import { allowedToolsOf, parseFrontmatter } from '@vibe-agent-toolkit/agent-skills';
 import { MARKDOWN_BY_CONTRACT, type MeasuredContent, type ParseDispatcher, parseRefusedEntryFor, readContentForParse } from '@vibe-agent-toolkit/resources';
-import { isPathAbsentError, mapWithConcurrency, safePath } from '@vibe-agent-toolkit/utils';
+import { mapWithConcurrency, safePath } from '@vibe-agent-toolkit/utils';
 
 import type { SettingsConflict } from '../types.js';
 import { reasonOf, walkFollowingLinks, type WalkedTree } from '../walk-following-links.js';
@@ -103,10 +102,23 @@ async function parseSkillFrontmatter(
   return { frontmatter };
 }
 
+/** Where a plugin keeps its hooks, relative to it. */
+const HOOKS_FILES: ReadonlySet<string> = new Set(['hooks.json', 'hooks/hooks.json']);
+
+/** What the one walk of a plugin found for the checks, and what it could not see. */
+interface CheckedFiles {
+  /** Every SKILL.md, recursively. */
+  readonly skillFiles: string[];
+  /** Whether the plugin holds a hooks file ({@link HOOKS_FILES}), through a link or not. */
+  readonly hasHooks: boolean;
+  /** Every path the walk could not list or follow, and a hooks file or a SKILL.md that is there but no file. */
+  readonly unchecked: SettingsUnchecked[];
+}
+
 /**
- * Every SKILL.md within a plugin directory (recursive), and every directory the
- * walk could not list — the plugin root included, so a plugin that cannot be
- * listed at all is the one thing unchecked rather than a thrown check.
+ * The files the checks compare, from one walk of the plugin directory, and every path the walk
+ * could not see — the plugin root included, so a plugin that cannot be listed at all is the one
+ * thing unchecked rather than a thrown check.
  *
  * The walk is SHARED with the compatibility analyzer (`walkFollowingLinks`):
  * it follows symlinks the way the audit's validator lane does and terminates
@@ -114,33 +126,23 @@ async function parseSkillFrontmatter(
  * and both lost a symlinked skill the same way — a `Dirent` for a link answers
  * `false` to `isFile()` and `isDirectory()` alike.
  */
-async function findSkillFiles(pluginDir: string): Promise<{ skillFiles: string[]; unchecked: SettingsUnchecked[] }> {
+async function findCheckedFiles(pluginDir: string): Promise<CheckedFiles> {
   let tree: WalkedTree;
   try {
     tree = await walkFollowingLinks(pluginDir);
   } catch (error) {
-    return { skillFiles: [], unchecked: [{ path: pluginDir, reason: reasonOf(error) }] };
+    return { skillFiles: [], hasHooks: false, unchecked: [{ path: pluginDir, reason: reasonOf(error) }] };
   }
-  return {
-    skillFiles: tree.files.filter((file) => basename(file) === 'SKILL.md'),
-    unchecked: tree.unlistable,
-  };
+  const isHooks = (path: string): boolean => HOOKS_FILES.has(safePath.relative(pluginDir, path));
+  const hasHooks = tree.files.some(isHooks);
+  const unchecked = [...tree.unlistable];
+  for (const path of tree.notFiles.filter(isHooks)) unchecked.push({ path, reason: 'not a regular file, so it cannot say what hooks the plugin has' });
+  for (const path of tree.notFiles.filter(isSkillFile)) unchecked.push({ path, reason: 'not a regular file, so it cannot say what tools the skill uses' });
+  return { skillFiles: tree.files.filter(isSkillFile), hasHooks, unchecked };
 }
 
-/**
- * Check if a plugin has a hooks.json file. Only an ABSENT file is "no hooks":
- * a refusal (`EACCES`) propagates, and `vat audit` then reports the plugin as
- * one its settings check could not run on rather than as compatible.
- */
-async function hasHooksFile(pluginDir: string): Promise<boolean> {
-  const hooksPath = safePath.join(pluginDir, 'hooks.json');
-  try {
-    await fs.access(hooksPath);
-    return true;
-  } catch (error) {
-    if (isPathAbsentError(error)) return false;
-    throw error;
-  }
+function isSkillFile(path: string): boolean {
+  return basename(path) === 'SKILL.md';
 }
 
 /**
@@ -205,14 +207,8 @@ function toolBlockingConflicts(
   return conflicts;
 }
 
-async function checkHookDisablingConflicts(
-  pluginDir: string,
-  effectiveSettings: EffectiveSettings
-): Promise<SettingsConflict[]> {
-  if (effectiveSettings.disableAllHooks?.value !== true) return [];
-
-  const hasHooks = await hasHooksFile(pluginDir);
-  if (!hasHooks) return [];
+function hookDisablingConflicts(hasHooks: boolean, effectiveSettings: EffectiveSettings): SettingsConflict[] {
+  if (!hasHooks || effectiveSettings.disableAllHooks?.value !== true) return [];
 
   const { provenance } = effectiveSettings.disableAllHooks;
   return [
@@ -275,7 +271,7 @@ export async function checkSettingsCompatibility(
   effectiveSettings: EffectiveSettings,
   dispatcher: ParseDispatcher,
 ): Promise<SettingsCheck> {
-  const { skillFiles, unchecked } = await findSkillFiles(pluginDir);
+  const { skillFiles, hasHooks, unchecked } = await findCheckedFiles(pluginDir);
 
   // Each SKILL.md is read ONCE, here, and every lane below consults the same
   // reading — a file the checker could not read is unchecked for all of them.
@@ -289,7 +285,7 @@ export async function checkSettingsCompatibility(
 
   const conflicts = [
     ...toolBlockingConflicts(skills, effectiveSettings.permissions.deny, pluginDir),
-    ...(await checkHookDisablingConflicts(pluginDir, effectiveSettings)),
+    ...hookDisablingConflicts(hasHooks, effectiveSettings),
     ...modelUnavailabilityConflicts(skills, effectiveSettings, pluginDir),
   ];
 

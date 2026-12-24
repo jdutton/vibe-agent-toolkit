@@ -23,24 +23,20 @@ Every top-level script under `src/`, by basename (generated from the directory; 
 `package-sources`, `parser-bakeoff`, `pin-barrel-exports`, `pin-emitted-schemas`,
 `pre-publish-check`, `prepare-bin`, `print-failed-step-output`, `publish-with-rollback`,
 `resolve-workspace-deps`, `run-vat`, `structure-finding`, `test-tier-budget-allowlist`,
-`test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `typescript-ast`,
-`unlink-all`, `unused-exports-allowlist`, `unused-exports`, `validate-repo-structure`,
-`validate-version`, `vendor-typescript`, `work-counter-register`, `workspace-graph`
+`test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `unlink-all`,
+`unused-exports-allowlist`, `unused-exports`, `validate-repo-structure`, `validate-version`,
+`vendor-typescript`, `work-counter-register`, `workspace-graph`
 <!-- /gen:dev-tools-scripts -->
 
-## The I/O boundary lists
+## The I/O boundary
 
-`bun run io-boundary <flag>` writes the two generated files under `src/io-boundary/` that
-`test/integration/io-boundary.integration.test.ts` holds shipping code to. It takes exactly one flag:
+`src/io-boundary/io-set.cjs` holds what counts as I/O and `IO_FILES`, the only shipping files that may do
+it directly, each with its uses and its reason. The lint rule `io/only-in-io-files` holds every shipping
+script to it, and `test/integration/io-boundary.integration.test.ts` the bins too. Both lists are written
+by hand. A new use is not a new row: do it through `@vibe-agent-toolkit/utils/io`.
 
-- `--seed` writes `temporary-entries.generated.ts`: every direct I/O use that `permanent.ts` does
-  not list. It refuses when the file exists.
-- `--reseed` replaces that file, printing each entry it adds or removes. It lists every use it finds,
-  new ones included, so it is not the fix for a red test: move the file onto the io module and delete
-  its entries by hand. The entries are being removed; the file is deleted when none is left. Neither
-  flag adds a network use the file does not hold.
-- `--purposes` writes `purpose-callers.generated.ts`: every file that states each purpose for
-  leaving the root. Run it after reviewing a new purpose call.
+`bun run io-boundary --purposes` writes `src/io-boundary/purpose-callers.generated.ts`: every file that
+states each purpose for leaving the root. Run it after reviewing a new purpose call.
 
 ## Upgrading the vendored TypeScript
 

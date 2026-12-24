@@ -2,15 +2,15 @@
  * CLI generate-types command implementation
  */
 
-
-import { readFileSync, writeFileSync } from 'node:fs';
-
 import { ExitCode } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import { writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import type { Command } from 'commander';
-import { glob } from 'glob';
 
+import { inputFile } from '../compiler/markdown-compiler.js';
 import { toMarkdownResource } from '../compiler/markdown-parser.js';
+import { readMarkdownText } from '../compiler/markdown-text.js';
 import { generateMarkdownDeclarationFile, getDeclarationPath } from '../transformer/declaration-generator.js';
 
 import { exitWithResults, printOperationSummary } from './compile-utils.js';
@@ -29,14 +29,6 @@ interface GenerateTypeResult {
   error?: string;
 }
 
-/**
- * Process a single markdown file and generate its declaration
- *
- * @param filePath - Path to markdown file
- * @param inputDir - Base input directory
- * @param verbose - Enable verbose logging
- * @returns Generation result
- */
 function processMarkdownFile(
   filePath: string,
   inputDir: string,
@@ -49,7 +41,7 @@ function processMarkdownFile(
     }
 
     // Read and parse markdown
-    const content = readFileSync(filePath, 'utf-8');
+    const content = readMarkdownText(filePath);
     const resource = toMarkdownResource(content);
 
     // Generate declaration
@@ -57,7 +49,7 @@ function processMarkdownFile(
     const declarationPath = getDeclarationPath(filePath);
 
     // Write declaration file
-    writeFileSync(declarationPath, declaration, 'utf-8');
+    writeFileSync(declarationPath, declaration);
 
     if (verbose) {
       const relativeDeclarationPath = safePath.relative(inputDir, declarationPath);
@@ -91,32 +83,23 @@ function processMarkdownFile(
  * @param verbose - Enable verbose logging
  * @returns Array of generation results
  */
-async function generateTypes(
+export async function generateTypes(
   inputDir: string,
   pattern: string,
   verbose: boolean,
 ): Promise<GenerateTypeResult[]> {
   // Find all markdown files
-  const files = await glob(pattern, {
-    cwd: inputDir,
-    absolute: true,
-    nodir: true,
-  });
+  const files = await expandFilePattern(pattern, { directory: inputDir, dotFiles: false, throughLink: true, unreadable: 'refuse' });
 
   if (verbose) {
     console.log(`Found ${files.length} markdown files`);
   }
 
   // Process each file
-  return files.map((filePath) => processMarkdownFile(filePath, inputDir, verbose));
+  const directory = safePath.resolve(inputDir);
+  return files.map((file) => processMarkdownFile(inputFile(directory, file), inputDir, verbose));
 }
 
-
-/**
- * Register the generate-types command with Commander
- *
- * @param program - Commander program instance
- */
 export function registerGenerateTypesCommand(program: Command): void {
   program
     .command('generate-types')

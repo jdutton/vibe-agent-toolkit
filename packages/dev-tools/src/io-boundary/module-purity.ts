@@ -9,7 +9,7 @@
 
 import ts from 'typescript';
 
-import { sourceOf } from '../typescript-ast.js';
+import { sourceOf } from '../typescript-ast.cjs';
 
 import { closedBy, type TypeScope } from './readonly-types.js';
 

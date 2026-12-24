@@ -52,7 +52,6 @@ packages/agent-skills/src/validators/rule-engine/index.ts RulePhase dead
 packages/agent-skills/src/validators/rule-engine/index.ts RuleScope dead
 packages/agent-skills/src/validators/rule-engine/index.ts RuleSubject dead
 packages/claude-marketplace/src/org/org-api-client.ts ApiResponseOutcome dead
-packages/claude-marketplace/src/org/org-api-client.ts isRetryableTransportFailure dead
 packages/claude-marketplace/src/org/org-api-client.ts RetryDecision dead
 packages/claude-marketplace/src/runtime-profiles.ts CapabilityYesNo dead
 packages/claude-marketplace/src/runtime-profiles.ts NetworkLevel dead
@@ -139,7 +138,6 @@ packages/cli/src/commands/claude/plugin/tree-copy.ts SymlinkRefusalReason dead
 packages/cli/src/commands/consistency-check.ts ConsistencyCheckResult dead
 packages/cli/src/commands/consistency-check.ts matchesSimpleGlob dead
 packages/cli/src/commands/corpus/report.ts computeTotals dead
-packages/cli/src/commands/corpus/report.ts runDirectoryName dead
 packages/cli/src/commands/corpus/report.ts RunTotals dead
 packages/cli/src/commands/corpus/runner.ts RunnerOptions dead
 packages/cli/src/commands/corpus/seed.ts Seed dead
@@ -218,14 +216,12 @@ packages/cli/src/skill-resolution/index.ts SkillReference dead
 packages/cli/src/skill-resolution/index.ts stripValidationAllowForDisplay dead
 packages/cli/src/utils/edge-lens-evaluation.ts EVALUATED_LENS_RELATIONS dead
 packages/cli/src/utils/edge-lens-evaluation.ts EvaluatedLenses dead
-packages/cli/src/utils/output.ts WriteAllSyncOptions dead
 packages/cli/src/utils/population-wiring.ts PopulationWiring dead
 packages/cli/src/utils/projection-query.ts PreflightStatement dead
 packages/cli/src/utils/relativize-paths.ts PathEntry dead
 packages/cli/src/utils/resource-loader.ts scopeIncludeToSubtree dead
 packages/cli/src/utils/root-argv.ts RootArgvGrammar dead
 packages/cli/src/utils/skill-quality-footer.ts SKILL_QUALITY_FOOTER_CODES dead
-packages/cli/src/utils/sqlite-experimental-warning.ts RestoreWarningEmitter dead
 packages/cli/src/utils/verdict-helpers.ts verdictToIssue dead
 packages/cli/test/anchor-contract-helpers.ts AnchorSighting dead
 packages/cli/test/anchor-contract-helpers.ts collectAnchors dead

@@ -25,9 +25,12 @@ export {
   readTextContentSync,
 } from './io/fs/text-file.js';
 export * from './io/resolve/asset-reference.js';
+export { resolvePackage } from './io/resolve/primitives.js';
+export { libraryCall } from './io/library/primitives.js';
+export { modelCacheDirectory } from './io/place/primitives.js';
 export { fsBoundary } from './io/fs/fs-boundary.js';
 export { requireConfirmedAbsent, type ConfirmationContext, type ConfirmationProbe } from './io/fs/confirmed-absent.js';
-export { entryPresentAs, pathPresent, type PresenceMode } from './io/fs/path-present.js';
+export { entryPresentAs, entryPresentIn, pathPresent, type PresenceMode } from './io/fs/path-present.js';
 export {
   assertLocalChain,
   type FollowedPathKind,
@@ -175,6 +178,7 @@ export {
 // rules read this subpath, and a member of `outside`, as `node:fs` itself (`fs-binding-scan.cjs`),
 // so a following stat, a raw mkdir or a tree removal taken from here is judged at its call.
 export {
+  changeDirectory,
   chmod,
   currentDirectory,
   existsSync,
@@ -194,6 +198,7 @@ export {
   readdirSync,
   readFile,
   readFileSync,
+  readFileForText,
   readlink,
   readlinkSync,
   realpath,

@@ -4,6 +4,7 @@
  * Validates a marketplace directory with strict requirements:
  * - .claude-plugin/marketplace.json must exist and be valid
  * - Each plugin must have valid plugin.json with version (error, not warning)
+ * - A plugin's hooks/hooks.json and .mcp.json must be JSON that Claude loads (error)
  * - LICENSE file must exist (error)
  * - README.md should exist (warning)
  * - CHANGELOG.md should exist (warning)
@@ -13,7 +14,7 @@
  * declared local plugin walked.
  */
 
-import { readdirSync, type Dirent } from 'node:fs';
+import type { Dirent } from 'node:fs';
 
 import {
   materializeIssue,
@@ -21,7 +22,7 @@ import {
   validateSkill,
   type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
-import { validatePlugin } from '@vibe-agent-toolkit/claude-marketplace';
+import { SHIPPED_JSON_FILES, shippedJsonErrors, validatePlugin } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   anchoredAt,
   buildReport,
@@ -35,7 +36,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, isVatError, mapInOrder, PathEscapesRootError, relativeEscapesRoot, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
-import { followedKindSync, pathPresent, normalizePath, findProjectRoot, direntKindFollowingSync, isLinkChainRefusedError } from '@vibe-agent-toolkit/utils/io';
+import { followedKindSync, pathPresent, normalizePath, findProjectRoot, direntKindFollowingSync, isLinkChainRefusedError, readdirSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { refusalCodeOf } from '../../../utils/command-refusal.js';
@@ -46,6 +47,7 @@ import { createLogger } from '../../../utils/logger.js';
 import { assertReadableDirectoryArgument } from '../../../utils/project-root-policy.js';
 import { relativizePath } from '../../../utils/relativize-paths.js';
 import { runIntegrityFinding } from '../../../utils/run-integrity.js';
+import { inventoryRowIssue } from '../../audit/inventory-findings.js';
 import type { PhaseOutcome } from '../../phase-utils.js';
 
 import type { MarketplaceValidateData, MarketplaceValidateReport } from './validate-schema.js';
@@ -152,9 +154,15 @@ class WalkBoundary {
   unreadable(abs: string, error: unknown): ValidationIssue {
     const fault = fsFaultOf(error);
     if (fault === undefined) throw error;
+    const location = this.notRead(abs);
+    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: read refused with ${fault.errno}` });
+  }
+
+  /** Record `abs` as {@link unreadable} does, for a refusal its reader has already made a finding of. */
+  notRead(abs: string): string {
     const location = issueLocation(abs, this.marketplacePath);
     this.unread.push(location);
-    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: read refused with ${fault.errno}` });
+    return location;
   }
 }
 
@@ -227,6 +235,7 @@ async function validateOneSkill(
       validation: severity,
       resourcesValidation: projectResourcesValidation(marketplacePath),
       side: 'source',
+      unreadable: 'refuse',
     });
     return skillResult.issues;
   } catch (error) {
@@ -476,7 +485,8 @@ async function validateContainedPlugin(
   const manifestRead = !rawResult.issues.some(
     (issue) => issue.code === 'SCAN_PATH_UNREADABLE' && issue.location === manifestLocation,
   );
-  const pluginIssues = resolveFindings(rawResult.issues, validation ?? {});
+  const assets = await assetFindings(pluginDir, marketplacePath, boundary);
+  const pluginIssues = resolveFindings([...rawResult.issues, ...assets], validation ?? {});
   return {
     manifestRead,
     result: {
@@ -485,6 +495,23 @@ async function validateContainedPlugin(
       ...summarizeIssues(pluginIssues),
     },
   };
+}
+
+/** What is wrong with the plugin's `hooks/hooks.json` and `.mcp.json`: with either one broken, Claude does not load the plugin. */
+async function assetFindings(pluginDir: string, marketplacePath: string, boundary: WalkBoundary): Promise<ValidationIssue[]> {
+  // In order: `boundary` records refused and unread paths in the order the run names them.
+  const perFile = await mapInOrder(SHIPPED_JSON_FILES, async (file) => {
+    const path = safePath.join(pluginDir, file);
+    try {
+      if (!boundary.contains(path)) return [];
+    } catch (error) {
+      return [boundary.unreadable(path, error)];
+    }
+    const rows = await shippedJsonErrors(pluginDir, file, 'operatorPath');
+    if (rows.some(({ unreadable }) => unreadable === true)) boundary.notRead(path);
+    return rows.map((row) => inventoryRowIssue(row, marketplacePath));
+  });
+  return perFile.flat();
 }
 
 /** One contained plugin directory's validation, and whether its manifest was opened at all. */
@@ -1050,8 +1077,8 @@ Output (YAML on stdout — the report envelope):
           manifestRead: false and the RESOURCE_CHECK_BROKEN finding names it
           (exit 1) beside the SCAN_PATH_UNREADABLE warning — never a pass. So
           is a plugin's skills/ directory the OS will not list, or a skill
-          directory or SKILL.md it will not stat or read: named in that
-          finding (exit 1), each beside its SCAN_PATH_UNREADABLE warning.
+          directory, SKILL.md, hooks/hooks.json or .mcp.json it will not stat
+          or read: named in that finding (exit 1), each beside its SCAN_PATH_UNREADABLE warning.
 
   stderr prints every error in full; --verbose adds every warning and info.
   The document is the same either way.

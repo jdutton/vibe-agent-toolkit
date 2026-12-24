@@ -9,11 +9,11 @@
  * — never read as empty, which would report a cache still on disk as reclaimed.
  */
 
-import { type Dirent, promises as fs, lstatSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
 
 import { parseCacheDirectory } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, direntKind, everywhere, type FsFaultContext, isPathAbsentError, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
-import { recogniseVatCacheRoot, vatCacheRoot, requireConfirmedAbsent, type EntryKind } from '@vibe-agent-toolkit/utils/io';
+import { outside, recogniseVatCacheRoot, vatCacheRoot, requireConfirmedAbsent, type EntryKind } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../utils/command-refusal.js';
 
@@ -87,7 +87,7 @@ export async function measureRoot(target: string, existing: EntryKind): Promise<
  */
 export function goneNow(target: string): boolean {
   try {
-    lstatSync(target);
+    outside.lstatSync('vatState', target);
     return false;
   } catch (error) {
     return vanished(error, target, { side: 'destination', action: 'examine the cache', path: target });
@@ -114,7 +114,7 @@ export function addUsage(left: TreeUsage, right: TreeUsage): TreeUsage {
 export async function listedOrVanished(dir: string): Promise<Dirent[] | null> {
   const ctx = { side: 'environment', action: 'list the cache', path: dir } as const;
   try {
-    return await fs.readdir(dir, { withFileTypes: true });
+    return await outside.readdir('vatState', dir, { withFileTypes: true });
   } catch (error) {
     vanished(error, dir, ctx);
     return null;
@@ -164,7 +164,7 @@ async function measureTree(dir: string): Promise<TreeUsage> {
  */
 async function sizeOf(target: string): Promise<number> {
   try {
-    const stats = await fs.lstat(target);
+    const stats = await outside.lstat('vatState', target);
     return stats.size;
   } catch (error) {
     vanished(error, target, { side: 'environment', action: 'measure the cache', path: target });

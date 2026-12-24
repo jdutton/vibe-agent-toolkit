@@ -44,7 +44,7 @@ export function enhanceCompletions(
     let parent = context.node.parent;
     while (parent) {
       if (ts.isPropertyAccessExpression(parent)) {
-        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.sourceFile);
+        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.checker);
         if (expressionInfo) {
           // Found markdown fragment access - add completions
           return addMarkdownFragmentCompletions(
@@ -89,7 +89,7 @@ function addMarkdownFragmentCompletions(
 ): any {
   try {
     // Resolve markdown path and load resource
-    const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+    const result = resolveAndLoadMarkdown(markdownPath, containingFile);
     if (!result) {
       return prior;
     }
@@ -103,10 +103,11 @@ function addMarkdownFragmentCompletions(
       kindModifiers: 'declare',
     }));
 
-    // Merge with original completions
+    // One entry a name: the declaration beside the document has its fragments too
+    const named = new Map(fragmentEntries.map((entry) => [entry.name, entry]));
     return {
       ...prior,
-      entries: [...fragmentEntries, ...prior.entries],
+      entries: [...named.values(), ...prior.entries.filter((entry: any) => !named.has(entry.name))],
     };
   } catch (error) {
     // Log error and return original completions
@@ -146,10 +147,10 @@ export function getCompletionEntryDetails(
     let parent = context.node.parent;
     while (parent) {
       if (ts.isPropertyAccessExpression(parent)) {
-        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.sourceFile);
+        const expressionInfo = getMarkdownPathFromExpression(ts, parent, context.checker);
         if (expressionInfo) {
           // Resolve and load the markdown file
-          const result = resolveAndLoadMarkdown(info, expressionInfo.markdownPath, fileName);
+          const result = resolveAndLoadMarkdown(expressionInfo.markdownPath, fileName);
           if (!result) {
             return undefined;
           }

@@ -1,6 +1,6 @@
 /**
  * `commands-import-boundary` — a command module may not reach the filesystem
- * or a package's internals directly. The VALID cases pin the seams a command
+ * or a package's internals directly, nor list a directory through the io module. The VALID cases pin the seams a command
  * IS allowed to use (the utils/resources barrels, the crawl lane, type-only
  * imports) and the scoping (a file outside `commandGlobs` is never checked);
  * the INVALID ones pin every import shape a boundary rule can go blind to.
@@ -16,6 +16,9 @@ const NESTED_COMMAND = '/repo/packages/cli/src/commands/claude/org/skills.ts';
 const NOT_COMMAND = '/repo/packages/cli/src/utils/resource-loader.ts';
 const RATCHET = 'packages/cli/src/commands/audit.ts';
 const FS_IMPORT = "import { readdirSync } from 'node:fs';";
+/** A listing through the io module: counted there, and still a population this command enumerates itself. */
+const IO_LISTING = "import { readdir } from '@vibe-agent-toolkit/utils/io'; await readdir(d);";
+const listing = (name: string) => [{ messageId: 'fsListing', data: { name } }];
 const CUSTOM_SCOPE = [{ commandGlobs: ['packages/lab/src/verbs/**'] }];
 const WITH_RATCHET = [{ allowFiles: [RATCHET] }];
 const WALKERS = [{ forbiddenModules: ['^@vibe-agent-toolkit/resources/', String.raw`(^|/)file-walker\.js$`] }];
@@ -27,6 +30,12 @@ const CASES: RuleCases = {
     { code: "import { crawlDirectory } from '@vibe-agent-toolkit/utils/crawl';", filename: COMMAND },
     { code: "import { safePath } from '@vibe-agent-toolkit/utils';", filename: COMMAND },
     { code: "import { loadConfig } from '../utils/config-loader.js';", filename: COMMAND },
+    // One file's own I/O through the io module, and a function that only shares a listing's name.
+    { code: "import { lstatSync, readTextContent, outside } from '@vibe-agent-toolkit/utils/io'; lstatSync(p); readTextContent(p); outside.lstatSync('vatState', p);", filename: COMMAND },
+    { code: "import { readdir } from '../utils/listing.js'; await readdir(d);", filename: COMMAND },
+    { code: "import type { readdir } from '@vibe-agent-toolkit/utils/io';", filename: COMMAND },
+    { code: IO_LISTING, filename: NOT_COMMAND },
+    { code: IO_LISTING, filename: `/repo/${RATCHET}`, options: WITH_RATCHET },
     // Types do no I/O.
     { code: "import type { Dirent } from 'node:fs';", filename: COMMAND },
     { code: "import type { Stats } from 'fs';", filename: COMMAND },
@@ -56,7 +65,16 @@ const CASES: RuleCases = {
     { code: "const fs = await import('node:fs');", filename: COMMAND, errors: [{ messageId: 'fsImport' }] },
     { code: "const fs = require('node:fs');", filename: COMMAND, errors: [{ messageId: 'fsImport' }] },
     // Re-exporting is importing.
-    { code: "export { readdirSync } from 'node:fs';", filename: COMMAND, errors: [{ messageId: 'fsImport' }] },
+    { code: "export { readFileSync } from 'node:fs';", filename: COMMAND, errors: [{ messageId: 'fsImport' }] },
+    // A listing through the io module, however it is reached.
+    { code: IO_LISTING, filename: COMMAND, errors: listing('readdir') },
+    { code: "import { readdirSync as list } from '@vibe-agent-toolkit/utils/io'; list(d); list(e);", filename: NESTED_COMMAND, errors: [...listing('readdirSync'), ...listing('readdirSync')] },
+    { code: "import { outside } from '@vibe-agent-toolkit/utils/io'; outside.readdirSync('vatState', d);", filename: COMMAND, errors: listing('readdirSync') },
+    { code: "import * as io from '@vibe-agent-toolkit/utils/io'; io.outside.readdir('vatState', d);", filename: COMMAND, errors: listing('readdir') },
+    { code: "const { opendir } = await import('@vibe-agent-toolkit/utils/io'); await opendir(d);", filename: COMMAND, errors: listing('opendir') },
+    { code: "export { readdir } from '@vibe-agent-toolkit/utils/io';", filename: COMMAND, errors: listing('readdir') },
+    // A listing off the filesystem module itself: the import and the listing both have to go.
+    { code: "import { readdirSync } from 'node:fs'; readdirSync(d);", filename: COMMAND, errors: [{ messageId: 'fsImport' }, ...listing('readdirSync')] },
     // The default forbidden pattern: a resources subpath is an internal.
     {
       code: "import { walk } from '@vibe-agent-toolkit/resources/src/projection/walk.js';",

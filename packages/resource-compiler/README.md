@@ -248,7 +248,6 @@ npx vat-compile-resources compile <input> <output> [options]
 **Options:**
 - `-p, --pattern <pattern>` - Glob pattern for markdown files (default: `**/*.md`)
 - `-v, --verbose` - Enable verbose logging
-- `-w, --watch` - Watch mode for automatic recompilation
 
 **Example:**
 
@@ -258,10 +257,11 @@ npx vat-compile-resources compile src/prompts dist/prompts
 
 # Compile with custom pattern
 npx vat-compile-resources compile src docs --pattern "guides/**/*.md"
-
-# Watch mode
-npx vat-compile-resources compile src dist --watch
 ```
+
+A directory the pattern needs that cannot be read fails the command.
+
+To compile again whenever a file changes, run `compile` from a file watcher.
 
 #### `generate-types` - Generate .md.d.ts Declaration Files
 
@@ -463,6 +463,9 @@ diagnostics in the editor. Enable it in `tsconfig.json`:
   }
 }
 ```
+
+The plugin loads only in an editor that runs the project's own TypeScript. VS Code runs its own until you choose
+**TypeScript: Select TypeScript Version**, then **Use Workspace Version**.
 
 ## Development
 

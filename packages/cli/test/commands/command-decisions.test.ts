@@ -51,7 +51,7 @@ describe('install source strings', () => {
 
 describe('isGlobalNpmInstall', () => {
   const npmEnv = (global: string, event: string, command: string): void => {
-    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_lifecycle_event', 'npm_command']) vi.stubEnv(name, undefined as never);
+    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_lifecycle_event', 'NPM_LIFECYCLE_EVENT', 'npm_command', 'NPM_COMMAND']) vi.stubEnv(name, undefined as never);
     vi.stubEnv('npm_config_global', global);
     vi.stubEnv('npm_lifecycle_event', event);
     vi.stubEnv('npm_command', command);
@@ -71,11 +71,11 @@ describe('isGlobalNpmInstall', () => {
     expect(isGlobalNpmInstall()).toBe(false);
   });
 
-  it('finds the global flag under the upper-case spelling a Windows child may receive', () => {
+  it('finds each setting under the upper-case spelling a Windows child may receive', () => {
     for (const name of ['npm_config_global', 'npm_lifecycle_event', 'npm_command']) vi.stubEnv(name, undefined as never);
     vi.stubEnv('NPM_CONFIG_GLOBAL', 'true');
-    vi.stubEnv('npm_lifecycle_event', 'postinstall');
-    vi.stubEnv('npm_command', 'install');
+    vi.stubEnv('NPM_LIFECYCLE_EVENT', 'postinstall');
+    vi.stubEnv('NPM_COMMAND', 'install');
     expect(isGlobalNpmInstall()).toBe(true);
   });
 });
@@ -144,21 +144,21 @@ describe('vat claude plugin uninstall: which invocation is refused before any lo
   const { resolvePluginKeys } = uninstallInternal;
 
   it('a key beside --all is refused, since --all would ignore it', () => {
-    const refusal = refusalOf(() => resolvePluginKeys('p@mp', { all: true }, fakeLogger() as never));
+    const refusal = refusalOf(() => resolvePluginKeys('p@mp', { all: true }, process.cwd(), fakeLogger() as never));
     expect(refusal.refusal).toBe('USAGE_INVALID');
     expect(refusal.message).toContain('"p@mp" would be ignored by --all');
   });
 
   it('no key and no --all is refused with the two usages', () => {
-    expect(refusalOf(() => resolvePluginKeys(undefined, {}, fakeLogger() as never)).message).toContain('vat claude plugin uninstall --all');
+    expect(refusalOf(() => resolvePluginKeys(undefined, {}, process.cwd(), fakeLogger() as never)).message).toContain('vat claude plugin uninstall --all');
   });
 
   it('a well-formed key is the one key to uninstall', () => {
-    expect(resolvePluginKeys('p@mp', {}, fakeLogger() as never)).toEqual(['p@mp']);
+    expect(resolvePluginKeys('p@mp', {}, process.cwd(), fakeLogger() as never)).toEqual(['p@mp']);
   });
 
   it('a key with no marketplace half is refused by the library\'s one rule', () => {
-    expect(() => resolvePluginKeys('p@', {}, fakeLogger() as never)).toThrow(expect.objectContaining({ code: 'PLUGIN_KEY_INVALID' }));
+    expect(() => resolvePluginKeys('p@', {}, process.cwd(), fakeLogger() as never)).toThrow(expect.objectContaining({ code: 'PLUGIN_KEY_INVALID' }));
   });
 });
 

@@ -7,20 +7,17 @@
  * first means "absent". These tests pin that the other two are told apart.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { refuseSyncFs, setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { readPackageJsonOrAbsent } from '../../src/utils/package-json.js';
-import { errno, thrownBy } from '../helpers/refusal-doubles.js';
-
-// The reader names `readFileSync` at import time, so the refusal is injected
-// at the module seam.
-vi.mock('node:fs', async (importOriginal) =>
-  (await import('../helpers/refusal-doubles.js')).spiedModule(importOriginal, ['readFileSync']));
+import { TEXT_ENCODINGS } from '../helpers/encoded-json.js';
+import { thrownBy } from '../helpers/refusal-doubles.js';
 
 describe('readPackageJsonOrAbsent', () => {
   const suite = setupAsyncTempDirSuite('package-json');
@@ -32,14 +29,23 @@ describe('readPackageJsonOrAbsent', () => {
     await suite.beforeEach();
     manifest = safePath.join(suite.getTempDir(), 'package.json');
   });
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
 
   it('returns the parsed object for a manifest that is there', () => {
     writeFileSync(manifest, '{"name":"x","version":"1.2.3"}\n');
 
     expect(readPackageJsonOrAbsent(manifest)).toEqual({ name: 'x', version: '1.2.3' });
+  });
+
+  it.each(TEXT_ENCODINGS)('reads a manifest written in %s', (_name, encode) => {
+    writeFileSync(manifest, encode('{"name":"d\u00e9j\u00e0"}'));
+
+    expect(readPackageJsonOrAbsent(manifest)).toEqual({ name: 'd\u00e9j\u00e0' });
+  });
+
+  it('refuses a directory in its place', () => {
+    mkdirSyncReal(manifest);
+
+    expect(refusalCodeOf(thrownBy(() => readPackageJsonOrAbsent(manifest)))).toBe('INPUT_UNREADABLE');
   });
 
   it('returns undefined when there is no manifest — the one absence the sentinel means', () => {
@@ -68,11 +74,13 @@ describe('readPackageJsonOrAbsent', () => {
 
   it('refuses a manifest the OS will not read as INPUT_UNREADABLE rather than as an absence', () => {
     writeFileSync(manifest, '{}');
-    vi.mocked(readFileSync).mockImplementationOnce(() => {
-      throw errno('EACCES');
-    });
-
-    const error = thrownBy(() => readPackageJsonOrAbsent(manifest));
+    const restore = refuseSyncFs('openSync', manifest, 'EACCES');
+    let error: unknown;
+    try {
+      error = thrownBy(() => readPackageJsonOrAbsent(manifest));
+    } finally {
+      restore();
+    }
     expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
     expect(error).toMatchObject({ cause: expect.objectContaining({ code: 'EACCES' }) });
   });

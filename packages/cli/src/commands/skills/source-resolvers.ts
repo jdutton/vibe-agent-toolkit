@@ -11,12 +11,12 @@
  * `EXTERNAL_API_FAILED` (`downloadNpmPackage`).
  */
 
-import { readdirSync, type Dirent } from 'node:fs';
+import type { Dirent } from 'node:fs';
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, forEachInOrder, type FsSide, safePath, toForwardSlash, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
-import { disposeTempDirAfterFailure, disposeTempDir, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { disposeTempDirAfterFailure, disposeTempDir, pathPresent, readdirSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, errorMessageOf } from '../../utils/command-refusal.js';
 import { leftoverIssue, leftoverIssueOf } from '../../utils/document-writer.js';

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { version, getVersionString } from '../src/version.js';
+import { vatVersion, getVersionString } from '../src/version.js';
 
 /**
  * A stand-in for the resolved path of the binary that is actually executing.
@@ -10,8 +10,8 @@ import { version, getVersionString } from '../src/version.js';
 const BIN = '/repo/packages/cli/dist/bin.js';
 
 describe('version', () => {
-  it('should export version string', () => {
-    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+  it('should read its own version', () => {
+    expect(vatVersion()).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   it('should format version without context', () => {

@@ -9,14 +9,12 @@ import ts from 'typescript';
 
 import { findMarkdownImports } from './import-detector.js';
 import { generateModuleReplacement, replaceImportWithConst } from './module-generator.js';
-import { resolveMarkdownPath, createDefaultCompilerOptions } from './path-resolver.js';
+import { isMarkdownPath, resolveMarkdownPath } from './path-resolver.js';
 
 /**
  * Options for the markdown import transformer
  */
 export interface TransformerOptions {
-  /** TypeScript compiler options for module resolution */
-  compilerOptions?: ts.CompilerOptions;
   /** Enable verbose logging */
   verbose?: boolean;
 }
@@ -47,7 +45,6 @@ export function createTransformer(
   _program?: ts.Program,
   options?: TransformerOptions,
 ): ts.TransformerFactory<ts.SourceFile> {
-  const compilerOptions = options?.compilerOptions ?? createDefaultCompilerOptions();
   const verbose = options?.verbose ?? false;
 
   return (context: ts.TransformationContext) => {
@@ -75,23 +72,18 @@ export function createTransformer(
 
           if (importInfo) {
             // Resolve the markdown file path
-            const resolvedPath = resolveMarkdownPath(
-              importInfo.modulePath,
-              sourceFile.fileName,
-              compilerOptions,
-            );
+            const resolvedPath = resolveMarkdownPath(importInfo.modulePath, sourceFile.fileName);
 
             if (!resolvedPath) {
-              // File not found - log error and preserve original import
-              if (verbose) {
-                console.error(
-                  `[markdown-transformer] Error: Cannot find markdown file: ${importInfo.modulePath}`,
-                );
-              }
+              // Always told: TypeScript is content with the declaration beside a document, and the import stays as written.
+              console.error(
+                `[markdown-transformer] Error: Cannot find markdown file: ${importInfo.modulePath} (imported by ${sourceFile.fileName})`,
+              );
 
               // Return the original node (transformation failed)
               return node;
             }
+            if (!isMarkdownPath(resolvedPath)) return node;
 
             if (verbose) {
               console.log(

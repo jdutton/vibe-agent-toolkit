@@ -8,12 +8,14 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 
 import { isPathAbsentError, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { readTextContent, renameFileAtomic, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
+import { readTextContent, requireFollowedStat } from '@vibe-agent-toolkit/utils/io';
+import { fetch, type NetRequest } from '@vibe-agent-toolkit/utils/net';
+
+import { modelFileCalls } from './model-files.js';
+import { USER_AGENT } from './user-agent.js';
 
 // ---------------------------------------------------------------------------
 // WordPiece Tokenizer
@@ -649,32 +651,15 @@ async function fileExists(filePath: string, within: string): Promise<boolean> {
   }
 }
 
-/**
- * Reject a response body that arrived shorter than the server declared.
- *
- * Deliberately one-sided. A body LONGER than `content-length` is normal — a
- * compressed response declares the compressed size while `arrayBuffer()` hands
- * back the decoded bytes — so only a short read is treated as damage. That
- * asymmetry matters: a two-sided check would reject every gzipped download and
- * break model fetching outright, which is far worse than the truncation it
- * would catch.
- *
- * Without this, a short read (or an error page served with status 200) is
- * written to the cache and, because the cache is guarded only by existence, is
- * never re-fetched — the machine keeps failing to parse it forever with no
- * indication of why.
- */
-function assertCompleteBody(url: string, received: number, declared: string | null): void {
-  if (declared === null) return;
-
-  const expected = Number(declared);
-  if (!Number.isFinite(expected) || received >= expected) return;
-
-  throw new Error(
-    `Incomplete download of ${url}: received ${received.toString()} bytes of the ` +
-      `${expected.toString()} the server declared. Nothing was cached; retry the operation.`,
-  );
-}
+/** The bounds on one file. A slow line that keeps moving must finish, so the whole body has no time limit. */
+const MODEL_REQUEST = {
+  method: 'GET',
+  userAgent: USER_AGENT,
+  maxRedirects: 5,
+  connectTimeoutMs: 10_000,
+  responseTimeoutMs: 30_000,
+  body: { maxBytes: 2_147_483_648, idleMs: 60_000, totalMs: null },
+} as const satisfies NetRequest;
 
 /**
  * Download a file from a URL to a local path, publishing it atomically.
@@ -692,32 +677,35 @@ function assertCompleteBody(url: string, received: number, declared: string | nu
  * rename is atomic, so a reader sees either no file or a complete one.
  */
 async function downloadFile(url: string, destination: string, cacheDir: string): Promise<void> {
-  const directory = dirname(destination);
-  await mkdir(directory, { recursive: true });
+  const files = modelFileCalls(cacheDir);
+  await files.makeDirectory(dirname(destination));
 
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(
-      `Failed to download ${url}: ${response.status.toString()} ${response.statusText}`,
-    );
+  // A body shorter than its declared length is no answer: it is thrown as the connection it was lost with.
+  const { status, body } = await fetch('modelDownload', url, MODEL_REQUEST);
+  if (status < 200 || status >= 300 || body === null) {
+    throw new Error(`Failed to download ${url}: ${status.toString()}`);
   }
-
-  const arrayBuffer = await response.arrayBuffer();
-  assertCompleteBody(url, arrayBuffer.byteLength, response.headers.get('content-length'));
 
   // Sibling temp, so the rename never crosses a filesystem boundary (EXDEV).
   const temporary = `${destination}.${process.pid.toString()}.${randomUUID()}.part`;
-  await writeFile(temporary, Buffer.from(arrayBuffer));
-
   try {
-    await renameFileAtomic(temporary, destination);
+    await files.write(temporary, body);
+    await files.publish(temporary, destination);
   } catch (cause) {
     // A concurrent downloader may already hold the destination open, which on
     // Windows makes the replace fail. Its copy is just as complete as ours, so
     // losing the race is success, not an error.
-    await unlink(temporary).catch(() => undefined);
+    await removePartial(temporary, cacheDir);
     if (!(await fileExists(destination, cacheDir))) throw cause;
+  }
+}
+
+/** Remove what was written of a download that failed; one that will not go is named, as nothing else ever removes it. */
+async function removePartial(temporary: string, cacheDir: string): Promise<void> {
+  try {
+    await modelFileCalls(cacheDir).remove(temporary);
+  } catch (error) {
+    if (!isPathAbsentError(error)) progress(`A partial download was left at ${temporary}: ${String(error)}`);
   }
 }
 
@@ -731,11 +719,6 @@ export const DEFAULT_ONNX_MODEL = 'Xenova/all-MiniLM-L6-v2';
 
 /** Whether the provider fetches the int8-quantized weights when its config does not say. */
 export const DEFAULT_ONNX_QUANTIZED = true;
-
-/** The provider's model cache when its config names none, under `home` (the user's by default). */
-export function defaultOnnxCacheDir(home: string = homedir()): string {
-  return safePath.join(home, '.cache', 'vat-onnx-models');
-}
 
 /** The weights and the vocabulary of one model, as absolute paths. */
 interface OnnxModelFiles {

@@ -286,7 +286,7 @@ const embeddings = await provider.embedBatch(['text1', 'text2', 'text3']);
 
 **First run**: Downloads model (~23MB int8-quantized for all-MiniLM-L6-v2)
 
-**Teardown**: implements `dispose()`. The WASM backend has no finalizer, so a
+**Teardown**: implements `dispose()`, which waits for the embeds under way. The WASM backend has no finalizer, so a
 session that is never released leaks for the life of the process. The provider
 reloads transparently if it is used again after disposal.
 
@@ -327,7 +327,7 @@ const customProvider = new OpenAIEmbeddingProvider({
   up per model, with 8191 (the lowest documented limit) for an unrecognized one
 - **Use case**: Production agents requiring highest quality
 
-**Installation**: `bun add openai` (optional dependency)
+**Installation**: nothing beyond this package
 
 ### Choosing an Embedding Provider
 

@@ -5,6 +5,11 @@
  * all-MiniLM-L6-v2 model. First run downloads model files (~23MB, int8-quantized).
  */
 
+import { execFile } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, inject, it } from 'vitest';
 
@@ -119,3 +124,37 @@ describe('OnnxEmbeddingProvider - Integration Tests', () => {
     atLeastTierTimeout(inject('tierTestTimeout'), 120_000),
   );
 });
+
+/** The built package: a child process has no loader for the sources. */
+const BUILT = pathToFileURL(safePath.join(import.meta.dirname, '../../dist/index.js')).href;
+
+/** Dispose a provider while it embeds, the dispose a little later each time, then embed once more. */
+const DISPOSED_WHILE_EMBEDDING = `
+  import { OnnxEmbeddingProvider } from ${JSON.stringify(BUILT)};
+  const provider = new OnnxEmbeddingProvider();
+  const ends = [];
+  const round = async (later) => {
+    await provider.embed('warm');
+    const embedding = provider.embed('some text').then(({ length }) => length, ({ message }) => message);
+    for (let at = 0; at < later; at++) await null;
+    await provider.dispose();
+    ends.push(await embedding);
+    if (later < 12) await round(later + 1);
+  };
+  await round(0);
+  ends.push((await provider.embed('again')).length);
+  await provider.dispose();
+  console.log(JSON.stringify(ends));`;
+
+it.skipIf(onnxModelUnreachable())(
+  'disposed while it embeds, it ends: the embed is answered or refused, and the next one works',
+  async () => {
+    // In a process of its own, killed when it takes too long: the hang this is for stops every timer in it.
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', DISPOSED_WHILE_EMBEDDING], { timeout: 100_000, killSignal: 'SIGKILL' });
+    const ends = JSON.parse(stdout) as unknown[];
+    expect(ends).toHaveLength(14);
+    expect(ends.filter((end) => end !== 384 && !String(end).includes('provider was closed'))).toEqual([]);
+    expect(ends.at(-1)).toBe(384);
+  },
+  atLeastTierTimeout(inject('tierTestTimeout'), 120_000),
+);

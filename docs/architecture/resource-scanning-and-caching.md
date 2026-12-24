@@ -33,7 +33,7 @@ every command against it, cell by cell; this paragraph is the standard those cel
 extension of this one:
 
 - **Packaging populations — what *ships* — are not settled by it.** `vat claude plugin build` copies
-  tracked files only and warns about untracked skill directories, by declared intent. Under the set
+  tracked files only and warns about the untracked files and skill directories it leaves out, by declared intent. Under the set
   above an untracked-not-ignored skill *would* be in a commit and so should ship; under "you ship what
   you committed" it should not.
 - **Populations with no git behind them are not settled by it.** Outside a working tree neither

@@ -168,6 +168,9 @@ jobs:
           fi
         env:
           CONTRABAND_TOKENS: \${{ secrets.CONTRABAND_TOKENS }}
+      # The model the RAG suites load, so that they do not need huggingface.co on every run.
+      - name: Embedding model
+        uses: ./.github/actions/embedding-model
       # NET_AVAILABLE: the suites that reach a public host skip unless it is set:
       # the GitHub clone suites (audit-git-url, corpus-scan) and, on a cold model
       # cache, the suites that embed with the ONNX model (huggingface.co). A

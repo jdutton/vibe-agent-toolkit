@@ -31,7 +31,10 @@ export const SeveritySchema = z.enum(SEVERITIES);
 /** A finding's severity: `error` fails a gate, `warning` asks for a look, `info` reports. */
 export type Severity = z.infer<typeof SeveritySchema>;
 
-const RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
+/** A severity, or the `ignore` an issue may carry, which is weaker than every one. */
+type RankedSeverity = Severity | 'ignore';
+
+const RANK: Readonly<Record<RankedSeverity, number>> = { error: 0, warning: 1, info: 2, ignore: 3 };
 
 /**
  * Sort order for severities — strongest first, so `findings.sort(compareSeverity)`
@@ -41,7 +44,7 @@ const RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2
  * @param b - Another
  * @returns Negative when `a` is stronger than `b`, positive when weaker, zero when equal
  */
-export function compareSeverity(a: Severity, b: Severity): number {
+export function compareSeverity(a: RankedSeverity, b: RankedSeverity): number {
   return RANK[a] - RANK[b];
 }
 
@@ -58,6 +61,6 @@ export function compareSeverity(a: Severity, b: Severity): number {
  * @param b - Another
  * @returns Whichever of the two is stronger
  */
-export function strongerSeverity(a: Severity, b: Severity): Severity {
+export function strongerSeverity<S extends RankedSeverity>(a: S, b: S): S {
   return compareSeverity(a, b) <= 0 ? a : b;
 }

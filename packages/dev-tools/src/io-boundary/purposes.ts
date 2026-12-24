@@ -19,9 +19,9 @@
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import ts from 'typescript';
 
-import { sourceOf } from '../typescript-ast.js';
+import { sourceOf } from '../typescript-ast.cjs';
 
-import { isInIoModule } from './entries.js';
+import { isInIoModule } from './only-in-io-files.cjs';
 import { constantIn, functionOf, topLevelVariables, type Referent, ValueNames } from './value-names.js';
 
 /** Each purpose, in the registry's order, to the files that state it, sorted. */

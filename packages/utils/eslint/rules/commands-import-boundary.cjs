@@ -3,9 +3,13 @@
  *
  * In a command module — a file under one of the configured command
  * directories — flags any import of the filesystem (`node:fs`,
- * `node:fs/promises`, `fs`, `fs/promises`) and any import whose specifier
+ * `node:fs/promises`, `fs`, `fs/promises`), any import whose specifier
  * matches a configured forbidden-module pattern (a package's internals, a
- * local parser or walker module).
+ * local parser or walker module), and every use of a directory LISTING of the
+ * io module (`@vibe-agent-toolkit/utils/io`): `readdir`, `readdirSync`,
+ * `opendir`, `opendirSync`, `opendirNamesSync`, called as they are or through
+ * `outside`. The rest of that module is allowed: reading one named file or
+ * asking about one path enumerates nothing.
  *
  * A command's job is to parse arguments, call a seam, and render a report. The
  * moment it opens a directory itself it has become a fifth enumeration lane
@@ -17,7 +21,7 @@
  *
  * Shapes covered: static `import`, `import type` is IGNORED (a type does no
  * I/O), `export … from`, dynamic `import('…')` and `require('…')` with a
- * literal specifier.
+ * literal specifier. A listing is followed as `fs-binding-scan.cjs` follows one.
  *
  * Options:
  * - `commandGlobs: string[]` — repo-relative directories that hold commands
@@ -33,6 +37,7 @@
  * @example
  * // BAD — the command is now a walker
  * import { readdirSync } from 'node:fs';
+ * import { readdir } from '@vibe-agent-toolkit/utils/io';
  *
  * // GOOD — the population comes through a declared lane
  * import { crawlDirectory } from '@vibe-agent-toolkit/utils/crawl';
@@ -44,8 +49,11 @@ const {
   createExemptDirectoryMatcher,
   createExemptPathMatcher,
 } = require('./exempt-path-matcher.cjs');
+const { FS_MODULES: FS_MODULE_LIST, fsBindingVisitors } = require('./fs-binding-scan.cjs');
 
-const FS_MODULES = new Set(['node:fs', 'node:fs/promises', 'fs', 'fs/promises']);
+const FS_MODULES = new Set(FS_MODULE_LIST);
+/** The functions that enumerate a directory, by the names Node and the io module give them. */
+const LISTINGS = new Set(['readdir', 'readdirSync', 'opendir', 'opendirSync', 'opendirNamesSync']);
 const DEFAULT_COMMAND_DIRS = ['packages/cli/src/commands/'];
 const DEFAULT_FORBIDDEN = ['^@vibe-agent-toolkit/resources/'];
 
@@ -59,12 +67,26 @@ function literalSpecifier(node) {
   return node?.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
 }
 
+/** One visitor per key, running every one of `visitorSets` that has the key, in order. */
+function mergedVisitors(...visitorSets) {
+  const merged = {};
+  for (const key of new Set(visitorSets.flatMap((visitors) => Object.keys(visitors)))) {
+    const handlers = visitorSets.flatMap((visitors) => visitors[key] ?? []);
+    merged[key] = (node) => {
+      for (const handler of handlers) {
+        handler(node);
+      }
+    };
+  }
+  return merged;
+}
+
 module.exports = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Disallow filesystem and internal-module imports in command modules — a command calls a ' +
+        'Disallow filesystem and internal-module imports and directory listings in command modules — a command calls a ' +
         'declared enumeration lane, it does not become one',
       recommended: false,
       recommendedSeverity: 'warn',
@@ -84,6 +106,10 @@ module.exports = {
       fsImport:
         "Command modules do not import '{{source}}': reading the tree here makes this command an " +
         'undeclared enumeration lane. Go through a seam in @vibe-agent-toolkit/utils or ' +
+        '@vibe-agent-toolkit/resources (see docs/contributing/command-lane-table.md).',
+      fsListing:
+        "Command modules do not list a directory ('{{name}}'): that makes this command an undeclared " +
+        'enumeration lane. Take the population from a seam in @vibe-agent-toolkit/utils or ' +
         '@vibe-agent-toolkit/resources (see docs/contributing/command-lane-table.md).',
       forbiddenModule:
         "Command modules do not import '{{source}}' (matches forbidden pattern /{{pattern}}/): " +
@@ -121,7 +147,7 @@ module.exports = {
       }
     }
 
-    return {
+    const boundary = {
       ImportDeclaration(node) {
         if (node.importKind !== 'type') {
           check(node, literalSpecifier(node.source));
@@ -144,5 +170,13 @@ module.exports = {
         }
       },
     };
+
+    // A listing taken from the filesystem module itself is reported here too, beside its import: both have to go.
+    const listings = fsBindingVisitors(context, {
+      modules: FS_MODULES,
+      banned: LISTINGS,
+      report: (node, name) => context.report({ node, messageId: 'fsListing', data: { name } }),
+    });
+    return mergedVisitors(boundary, listings);
   },
 };

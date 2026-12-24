@@ -141,8 +141,13 @@ describe('refusalCodeOf', () => {
     const keyless = new OrgApiClient({});
     expect(refusalCodeOf(thrownBy(() => keyless.buildAdminHeaders()))).toBe('USAGE_INVALID');
     expect(refusalCodeOf(thrownBy(() => keyless.buildSkillsHeaders()))).toBe('USAGE_INVALID');
-    expect(refusalCodeOf(new ApiRequestError('API error 401', 401, undefined))).toBe('EXTERNAL_API_FAILED');
-    expect(refusalCodeOf(new ApiTransportError('socket hang up', 0))).toBe('EXTERNAL_API_FAILED');
+    expect(refusalCodeOf(new ApiRequestError('API error 401', 401, undefined, 'refused'))).toBe('EXTERNAL_API_FAILED');
+    expect(refusalCodeOf(new ApiTransportError('socket hang up', { contentSent: null, status: null, outcome: 'not-sent' }))).toBe('EXTERNAL_API_FAILED');
+  });
+
+  it('reads an id that would address something else than was asked as USAGE_INVALID', async () => {
+    const refused = await new OrgApiClient({ apiKey: 'sk-made-up' }).deleteSkill('..').catch((error: unknown) => error);
+    expect(refusalCodeOf(refused)).toBe('USAGE_INVALID');
   });
 
   it('reads a RAG query over an index with nothing in it as INPUT_UNREADABLE, by the code rag-lancedb throws', () => {

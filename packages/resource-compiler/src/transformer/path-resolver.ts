@@ -1,16 +1,20 @@
 /**
- * Path resolution utilities for markdown imports
- * Resolves relative and node_modules paths using TypeScript's module resolution
+ * A relative or absolute path as written; a package path as Node looks for the package, the file asked
+ * for by its own name. TypeScript's resolution is not used: it knows no markdown, so all it can answer
+ * for `pkg/core.md` is the declaration beside it, `core.md.d.ts`.
  */
 
-import { dirname, isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute } from 'node:path';
 
-import { safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
-import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
-import ts from 'typescript';
+import { nodeModulesAbove, relativeEscapesRoot, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
+import { ASSET_REFERENCE_UNREADABLE_CODE, entryPresentIn, followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
+
+import { exportedPath } from './package-exports.js';
+
+const PACKAGE_JSON = 'package.json';
 
 /** Whether `candidate` resolves, its link chain read beneath the importing file's directory (a refusal throws). */
-export function markdownPathPresent(candidate: string, containingFile: string): boolean {
+function markdownPathPresent(candidate: string, containingFile: string): boolean {
   return followedKindSync(candidate, dirname(containingFile)) !== 'absent';
 }
 
@@ -19,25 +23,22 @@ export function markdownPathPresent(candidate: string, containingFile: string): 
  *
  * @param modulePath - The import path (e.g., "./core.md", "@pkg/prompts/core.md")
  * @param containingFile - The absolute path of the file doing the import
- * @param compilerOptions - TypeScript compiler options for module resolution
- * @returns Absolute path to the markdown file, or null if not found
+ * @returns Absolute path to the file, or null if not found. A package may map the path to a file that is no
+ *   document: see {@link isMarkdownPath}
+ * @throws When the system refuses a look, a link leads to the network, or a package's own manifest is broken
  *
  * @example
  * ```typescript
  * // Relative import
- * resolveMarkdownPath('./core.md', '/path/to/file.ts', options)
+ * resolveMarkdownPath('./core.md', '/path/to/file.ts')
  * // → '/path/to/core.md'
  *
  * // Node modules import
- * resolveMarkdownPath('@pkg/prompts/core.md', '/path/to/file.ts', options)
+ * resolveMarkdownPath('@pkg/prompts/core.md', '/path/to/file.ts')
  * // → '/path/to/node_modules/@pkg/prompts/core.md'
  * ```
  */
-export function resolveMarkdownPath(
-  modulePath: string,
-  containingFile: string,
-  compilerOptions: ts.CompilerOptions,
-): string | null {
+export function resolveMarkdownPath(modulePath: string, containingFile: string): string | null {
   // Handle relative paths (normalize to forward slashes for cross-platform)
   const normalizedPath = toForwardSlashAnyPlatform(modulePath);
   // eslint-disable-next-line local/no-dotdot-containment -- this classifies an import SPECIFIER as relative (module-resolution grammar: `./` and `../` are the relative forms), not a path as contained; nothing here is a sink.
@@ -51,16 +52,15 @@ export function resolveMarkdownPath(
   }
 
   // Handle node_modules paths
-  return resolveNodeModulesPath(modulePath, containingFile, compilerOptions);
+  return resolvePackagePath(modulePath, dirname(containingFile));
 }
 
-/**
- * Resolve a relative markdown import path
- *
- * @param modulePath - Relative path (e.g., "./core.md", "../shared/core.md")
- * @param containingFile - Absolute path of the importing file
- * @returns Absolute path to the markdown file, or null if not found
- */
+/** Whether a path, as an import writes it or as it resolves, is a markdown file's. Anything else is for Node to load. */
+export function isMarkdownPath(path: string): boolean {
+  return path.endsWith('.md');
+}
+
+/** {@link resolveMarkdownPath} for a relative path. */
 function resolveRelativePath(modulePath: string, containingFile: string): string | null {
   const containingDir = dirname(containingFile);
   const absolutePath = safePath.resolve(containingDir, modulePath);
@@ -69,76 +69,60 @@ function resolveRelativePath(modulePath: string, containingFile: string): string
 }
 
 /**
- * Resolve a node_modules markdown import path
- *
- * @param modulePath - Package path (e.g., "@pkg/prompts/core.md")
- * @param containingFile - Absolute path of the importing file
- * @param compilerOptions - TypeScript compiler options
- * @returns Absolute path to the markdown file, or null if not found
+ * {@link resolveMarkdownPath} for a package's path. The package first, as Node picks it: the one the
+ * importer is in, when it has that name and says what it exports; else the one in the nearest
+ * `node_modules` that has it, and no other. In it, the file its `exports` map the path to. Of a path an
+ * installed one says nothing of, the file that is there: Node would refuse it, but nothing here is loaded.
  */
-function resolveNodeModulesPath(
-  modulePath: string,
-  containingFile: string,
-  compilerOptions: ts.CompilerOptions,
-): string | null {
-  // Try TypeScript's module resolution
-  const result = ts.resolveModuleName(
-    modulePath,
-    containingFile,
-    compilerOptions,
-    ts.sys,
-  );
-
-  if (result.resolvedModule) {
-    return result.resolvedModule.resolvedFileName;
+function resolvePackagePath(modulePath: string, containingDir: string): string | null {
+  const [name] = /^@[^/]*\/[^/]*/.exec(modulePath) ?? /^[^/]*/.exec(modulePath) ?? [''];
+  const subpath = modulePath.slice(name.length + 1);
+  const plainSubpath = safePath.join('.', subpath);
+  if (relativeEscapesRoot(plainSubpath)) return null;
+  const own = packageAround(containingDir);
+  const ownManifest = own === undefined ? undefined : manifestOf(own, modulePath);
+  if (own !== undefined && ownManifest?.name === name && ownManifest.exports !== undefined && ownManifest.exports !== null) {
+    return presentIn(own, exportedPath(ownManifest.exports, `./${subpath}`) ?? null);
   }
 
-  // Fallback: manually search node_modules
-  return searchNodeModules(modulePath, containingFile);
+  const holder = nodeModulesAbove(containingDir).find((directory) => entryPresentIn(directory, name, 'packageResolution'));
+  if (holder === undefined) return null;
+  const directory = safePath.join(holder, name);
+  const exported = exportedPath(manifestOf(directory, modulePath)?.exports, `./${subpath}`);
+  return presentIn(directory, exported === undefined ? plainSubpath : exported);
 }
 
-/**
- * Manually search node_modules for a markdown file
- *
- * @param modulePath - Package path
- * @param containingFile - Absolute path of the importing file
- * @returns Absolute path to the markdown file, or null if not found
- */
-function searchNodeModules(modulePath: string, containingFile: string): string | null {
-  let currentDir = dirname(containingFile);
+/** The path of the package's file `inPackage`; `null` when it has none, or the package closes it (`null`). */
+function presentIn(directory: string, inPackage: string | null): string | null {
+  return inPackage !== null && entryPresentIn(directory, inPackage, 'packageResolution') ? safePath.joinUnderRoot(directory, inPackage) : null;
+}
 
-  // Walk up the directory tree looking for node_modules
-  while (true) {
-    const nodeModulesPath = safePath.join(currentDir, 'node_modules', modulePath);
-
-    if (markdownPathPresent(nodeModulesPath, containingFile)) {
-      return nodeModulesPath;
-    }
-
-    const parentDir = dirname(currentDir);
-    if (parentDir === currentDir) {
-      // Reached root directory
-      break;
-    }
-
-    currentDir = parentDir;
+/** The directory of the package `directory` is in, as Node finds it: the nearest with a `package.json`, not past a `node_modules`. */
+function packageAround(directory: string): string | undefined {
+  for (let at = directory; basename(at) !== 'node_modules'; at = dirname(at)) {
+    if (entryPresentIn(at, PACKAGE_JSON, 'packageResolution')) return at;
+    if (dirname(at) === at) return undefined;
   }
-
-  return null;
+  return undefined;
 }
 
-/**
- * Create default compiler options for module resolution
- *
- * @returns Default TypeScript compiler options
- */
-export function createDefaultCompilerOptions(): ts.CompilerOptions {
-  return {
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2024,
-    module: ts.ModuleKind.NodeNext,
-    esModuleInterop: true,
-    allowSyntheticDefaultImports: true,
-    resolveJsonModule: true,
-  };
+/** The text of a `package.json`: a named pipe is refused, not waited on, and a byte-order mark is no part of it. */
+function textOf(manifest: string): string {
+  const reader = outside.openForReadingSync('packageResolution', manifest);
+  try {
+    return new TextDecoder('utf-8').decode(reader.readAll());
+  } finally {
+    reader.close();
+  }
+}
+
+/** What the `package.json` in `directory` says; `undefined` when there is none. */
+function manifestOf(directory: string, modulePath: string): { name?: unknown; exports?: unknown } | undefined {
+  if (!entryPresentIn(directory, PACKAGE_JSON, 'packageResolution')) return undefined;
+  const manifest = safePath.join(directory, PACKAGE_JSON);
+  try {
+    return (JSON.parse(textOf(manifest)) as { name?: unknown; exports?: unknown } | null) ?? undefined;
+  } catch (cause) {
+    throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(cause)}). Fix or reinstall the package.`, { cause });
+  }
 }

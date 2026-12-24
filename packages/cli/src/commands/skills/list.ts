@@ -15,7 +15,7 @@ import { notAdmittedFindings, type ParseDispatcher, type ParseRefusedResource, p
 import { buildReport, toFindings, type ValidationConfig, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { mapInOrder, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type { DirectoryRefusal } from '@vibe-agent-toolkit/utils/crawl';
-import { isTreeChangeResidue, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, isTreeChangeResidue, direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { loadConfig } from '../../utils/config-loader.js';
@@ -264,7 +264,7 @@ const USER_SEARCH_ROOTS = 2;
 
 /** A project directory: the argument (refused when it names no readable directory), or the cwd. */
 async function listProjectSkills(pathArg: string | undefined, logger: ReturnType<typeof createLogger>): Promise<Listing> {
-  const rootDir = pathArg === undefined ? process.cwd() : assertReadableDirectoryArgument(pathArg);
+  const rootDir = pathArg === undefined ? currentDirectory() : assertReadableDirectoryArgument(pathArg);
   logger.info(`📋 Listing skills in: ${rootDir}`);
 
   const config = loadConfig(rootDir, 'source');

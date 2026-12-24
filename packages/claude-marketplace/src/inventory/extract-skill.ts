@@ -28,7 +28,7 @@ import {
 import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import { type InventoryPopulation } from './inventory-population.js';
-import { recordedFailure, recordOnce } from './recorded-failure.js';
+import { recordedFailure } from './recorded-failure.js';
 import { ClaudeSkillInventory } from './types.js';
 
 type ParseErrors = ClaudeSkillInventory['parseErrors'];
@@ -342,10 +342,12 @@ function parseRefusedRow(entry: ParseRefusedResource): ParseErrors[number] {
 	return { path: entry.filePath, message: entry.reason, parseRefused: entry.code };
 }
 
-/** The row for a SKILL.md the crawl met and could not read: it is not in the registry, so none of its links are walked. */
+/** The one row for a SKILL.md the crawl met and could not read, in place of what its frontmatter read said: it is not in the registry, so none of its links are walked. */
 function recordUnreadSkill(absolute: string, registry: ResourceRegistry, parseErrors: ParseErrors): void {
 	const unread = registry.getUnreadableResources().find((entry) => safePath.resolve(entry.filePath) === absolute);
-	if (unread !== undefined) recordOnce(parseErrors, absolute, Object.assign(new Error(unread.reason), { code: unread.code }));
+	if (unread === undefined) return;
+	const cause = Object.assign(new Error(unread.reason), { code: unread.code });
+	parseErrors.splice(0, parseErrors.length, recordedFailure(absolute, unread.reason, cause));
 }
 
 async function walkLinkedFiles(
@@ -388,8 +390,10 @@ async function walkLinkedFiles(
 		}
 	} catch (e) {
 		// A row only for an unlistable directory or what the classifier allowlists.
-		if (!(e instanceof DirectoryListingRefusedError)) classifyParseFailure(e);
-		parseErrors.push(recordedFailure(absolute, `link walk failed: ${(e as Error).message}`, e));
+		const isUnlistable = e instanceof DirectoryListingRefusedError;
+		if (!isUnlistable) classifyParseFailure(e);
+		// The row is about the directory: the skill was read.
+		parseErrors.push(recordedFailure(isUnlistable ? e.refusal.directory : absolute, `link walk failed: ${(e as Error).message}`, e));
 	}
 	return linked;
 }

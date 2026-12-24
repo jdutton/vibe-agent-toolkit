@@ -12,6 +12,7 @@
  * reaching these functions through the command group cannot happen by accident.
  */
 
+import { setEnv } from '@vibe-agent-toolkit/utils/io';
 import type { Command } from 'commander';
 
 /**
@@ -91,7 +92,7 @@ export function registerCacheControl(program: Command): void {
 export function applyCacheControl(rootOptions: CacheControlOptions, actionCommand: Command): void {
   if (rootOptions.cache !== false) return;
 
-  process.env['VAT_CACHE'] = '0';
+  setEnv('VAT_CACHE', '0');
 
   // `attributeName()`, not `name()`: for `--no-cache` the latter returns
   // 'no-cache', so a check written against it never matches and the handoff

@@ -11,51 +11,16 @@ import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-import type { MarkdownResource } from '../../src/compiler/types.js';
 import {
   getMarkdownResource,
   clearCache,
   invalidateFile,
   getCacheStats,
+  type SourcedMarkdown,
 } from '../../src/language-service/markdown-cache.js';
 
 // Test fixture constant
 const TEST_MD_CONTENT = '## Fragment\nContent';
-
-/** `chmod 000` denies nothing to uid 0 and binds nothing on Windows. */
-
-// Test loader factory
-function createTestLoader(fragments: string): () => MarkdownResource {
-  return () => ({
-    frontmatter: {},
-    content: fragments,
-    fragments: [
-      {
-        heading: 'Fragment',
-        slug: 'fragment',
-        camelCase: 'fragment',
-        header: '## Fragment',
-        body: 'Content',
-        text: fragments,
-      },
-    ],
-  });
-}
-
-// Helper to create a loader that counts calls
-function createCountingLoader(baseLoader: () => MarkdownResource): {
-  loader: () => MarkdownResource;
-  getCallCount: () => number;
-} {
-  let calls = 0;
-  return {
-    loader: () => {
-      calls++;
-      return baseLoader();
-    },
-    getCallCount: () => calls,
-  };
-}
 
 // Helper to setup multiple test files
 function setupTestFiles(
@@ -88,11 +53,9 @@ function setupTwoFilesInCache(
     throw new Error('Expected 2 files');
   }
 
-  const loader = createTestLoader(TEST_MD_CONTENT);
-
   // Load both resources into cache
-  getMarkdownResource(file1, dirname(file1), loader);
-  getMarkdownResource(file2, dirname(file2), loader);
+  getMarkdownResource(file1, dirname(file1));
+  getMarkdownResource(file2, dirname(file2));
 
   return { file1, file2, cleanup };
 }
@@ -101,7 +64,7 @@ describe('markdown-cache', () => {
   let testDir: string;
   let testFile: string;
   /** The test file's resource, its own directory the tree it is read in. */
-  const resourceOfTestFile = (loader: Parameters<typeof getMarkdownResource>[2]): ReturnType<typeof getMarkdownResource> => getMarkdownResource(testFile, dirname(testFile), loader);
+  const resourceOfTestFile = (): SourcedMarkdown => getMarkdownResource(testFile, dirname(testFile));
 
   beforeEach(() => {
     // Create temp directory for test files
@@ -119,85 +82,31 @@ describe('markdown-cache', () => {
   });
 
   describe('getMarkdownResource', () => {
-    it('should load resource using loader on first call', () => {
-      writeFileSync(testFile, TEST_MD_CONTENT);
-
-      let loaderCalls = 0;
-      const loader = createTestLoader(TEST_MD_CONTENT);
-      const wrappedLoader = () => {
-        loaderCalls++;
-        return loader();
-      };
-
-      const resource = resourceOfTestFile(wrappedLoader);
-
-      expect(loaderCalls).toBe(1);
-      expect(resource.fragments).toHaveLength(1);
-      expect(resource.fragments[0]?.heading).toBe('Fragment');
+    it('parses the file, and keeps its whole text', () => {
+      const text = `---\ntitle: Test\n---\n${TEST_MD_CONTENT}`;
+      writeFileSync(testFile, text);
+      const resource = resourceOfTestFile();
+      expect(resource.frontmatter).toEqual({ title: 'Test' });
+      expect(resource.fragments.map((fragment) => fragment.heading)).toEqual(['Fragment']);
+      expect(resource.source).toBe(text);
     });
 
-    it('should return cached resource on subsequent calls', () => {
+    it('reads the file again only when its modification time is another one', () => {
       writeFileSync(testFile, TEST_MD_CONTENT);
-
-      const { loader, getCallCount } = createCountingLoader(createTestLoader(TEST_MD_CONTENT));
-
-      // First call
-      resourceOfTestFile(loader);
-      expect(getCallCount()).toBe(1);
-
-      // Second call - should use cache
-      resourceOfTestFile(loader);
-      expect(getCallCount()).toBe(1);
-
-      // Third call - should still use cache
-      resourceOfTestFile(loader);
-      expect(getCallCount()).toBe(1);
+      utimesSync(testFile, 1000, 1000);
+      const first = resourceOfTestFile();
+      expect(resourceOfTestFile()).toBe(first);
+      writeFileSync(testFile, '## Other');
+      utimesSync(testFile, 2000, 2000);
+      expect(resourceOfTestFile().fragments[0]?.heading).toBe('Other');
     });
 
-    it('should invalidate cache when file is modified', async () => {
+    it('throws for a file that is not there, one it holds included', () => {
+      expect(resourceOfTestFile).toThrow('ENOENT');
       writeFileSync(testFile, TEST_MD_CONTENT);
-
-      const { loader, getCallCount } = createCountingLoader(createTestLoader(TEST_MD_CONTENT));
-
-      // First call
-      resourceOfTestFile(loader);
-      expect(getCallCount()).toBe(1);
-
-      // Wait a bit and modify file
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
-      const newTime = Date.now() / 1000;
-      utimesSync(testFile, newTime, newTime);
-
-      // Second call - should reload due to mtime change
-      resourceOfTestFile(loader);
-      expect(getCallCount()).toBe(2);
-    });
-
-    it('should handle non-existent files gracefully', () => {
-      const nonExistentFile = safePath.join(testDir, 'does-not-exist.md');
-
-      const emptyLoader = (): MarkdownResource => ({
-        frontmatter: {},
-        content: '',
-        fragments: [],
-      });
-
-      let loaderCalls = 0;
-      const wrappedLoader = () => {
-        loaderCalls++;
-        return emptyLoader();
-      };
-
-      // First call - file doesn't exist
-      getMarkdownResource(nonExistentFile, dirname(nonExistentFile), wrappedLoader);
-      expect(loaderCalls).toBe(1);
-
-      // Second call - should use cached version (mtime is consistently 0 for non-existent files)
-      // This is correct behavior - the cache key is still valid
-      getMarkdownResource(nonExistentFile, dirname(nonExistentFile), wrappedLoader);
-      expect(loaderCalls).toBe(1);
+      resourceOfTestFile();
+      rmSync(testFile);
+      expect(resourceOfTestFile).toThrow('ENOENT');
     });
 
     it.skipIf(CANNOT_DENY_READS)('propagates a refusal to stat the file rather than caching under mtime 0', () => {
@@ -205,14 +114,13 @@ describe('markdown-cache', () => {
       // refused file would be cached once, forever, under the same key as an
       // absent one, and never reloaded when its permissions were fixed.
       writeFileSync(testFile, TEST_MD_CONTENT);
-      const { loader, getCallCount } = createCountingLoader(createTestLoader(TEST_MD_CONTENT));
       chmodSync(testDir, 0o000);
       try {
-        expect(() => resourceOfTestFile(loader)).toThrow(/EACCES/);
+        expect(() => resourceOfTestFile()).toThrow(/EACCES/);
       } finally {
         chmodSync(testDir, 0o700);
       }
-      expect(getCallCount()).toBe(0);
+      expect(resourceOfTestFile().fragments).toHaveLength(1);
     });
   });
 
@@ -220,10 +128,8 @@ describe('markdown-cache', () => {
     it('should remove all entries from cache', () => {
       writeFileSync(testFile, TEST_MD_CONTENT);
 
-      const loader = createTestLoader(TEST_MD_CONTENT);
-
       // Load a resource
-      resourceOfTestFile(loader);
+      resourceOfTestFile();
 
       // Cache should have one entry
       let stats = getCacheStats();

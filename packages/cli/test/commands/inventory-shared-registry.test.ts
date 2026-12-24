@@ -490,6 +490,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
     // dead shape alive in the one test whose job is to be the honest control.
     const inventory = (await extractClaudePluginInventory(gitPluginDir, {
       gitTrackerSource: NO_GIT_TRACKER,
+      purpose: 'operatorPath',
     })) as unknown as PluginInventoryShape;
 
     expectLinksFound(inventory);

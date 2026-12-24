@@ -23,12 +23,10 @@
  * a capture taken on macOS is comparable against a Windows checkout.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { forEachInOrder, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
-import { followedKindSync, planTreeChanges, applyTreePlan } from '@vibe-agent-toolkit/utils/io';
+import { followedKindSync, planTreeChanges, applyTreePlan, mkdir, readdirSync, readFileSync, writeFile } from '@vibe-agent-toolkit/utils/io';
 
 import {
   MANIFEST_FILENAME,
@@ -103,7 +101,7 @@ export async function writeSnapshot(
         write: (staged) => forEachInOrder(oracleArtifacts, async ({ relative, text }) => {
           const file = safePath.join(staged, relative);
           await mkdir(dirname(file), { recursive: true });
-          await writeFile(file, toLf(text), 'utf8');
+          await writeFile(file, toLf(text), { encoding: 'utf8' });
         }),
       },
     },
@@ -191,7 +189,7 @@ function readManifest(root: string, manifestPath: string): SnapshotManifest {
     );
   }
 
-  const raw = readFileSync(manifestPath, 'utf8');
+  const raw = readFileSync(manifestPath).toString('utf8');
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -255,7 +253,7 @@ function readArtifact(root: string, name: string): string {
     );
   }
 
-  return toLf(readFileSync(file, 'utf8'));
+  return toLf(readFileSync(file).toString('utf8'));
 }
 
 /**

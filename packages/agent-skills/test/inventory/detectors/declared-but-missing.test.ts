@@ -50,6 +50,19 @@ describe('detectDeclaredButMissing', () => {
 		expect(issues[0]?.code).toBe(DECLARED_BUT_MISSING_CODE);
 	});
 
+	it('does not call a file missing that the system refused to look at, and still names one that is', () => {
+		const refused = makeComponentRef('locked/c.md', false);
+		const missing = makeComponentRef('commands/gone.md', false);
+		const inv = {
+			...makePluginInventory({ commands: [refused, missing] }),
+			parseErrors: [
+				{ path: refused.resolvedPath, message: 'EACCES', unreadable: true as const },
+				{ path: missing.resolvedPath, message: 'not valid' },
+			],
+		};
+		expect(detectDeclaredButMissing(inv, PROJECT_ROOT).map(({ message }) => message)).toEqual([expect.stringContaining('commands/gone.md')]);
+	});
+
 	it('returns no issues when all field lists are null', () => {
 		expect(detectDeclaredButMissing(makePluginInventory(), PROJECT_ROOT)).toEqual([]);
 	});

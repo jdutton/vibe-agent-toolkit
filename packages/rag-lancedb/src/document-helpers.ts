@@ -112,7 +112,7 @@ export function missingDocumentColumns(
  * over the record this build writes), so a printed type that differs is a type
  * that differs.
  */
-export interface DocumentColumn {
+interface DocumentColumn {
   name: string;
   type: string;
 }

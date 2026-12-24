@@ -13,11 +13,11 @@
  * root as a parameter — never call `findProjectRoot` themselves.
  */
 
-import { accessSync, constants, readFileSync, type Stats } from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
-import { findProjectRoot, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, decodeTextContent, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
+import { findProjectRoot, followedKindSync, isLinkChainRefusedError, outside, readTextContentSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 import type { Logger } from './logger.js';
@@ -159,14 +159,57 @@ export function requireInputPath(resolved: string, within: string, absent: Absen
 }
 
 /**
- * Read a UTF-8 input file, refusing like {@link requireInputPath}.
+ * The text of an input file, in the encoding its byte-order mark names and without the mark (UTF-8
+ * when it has none), refusing like {@link requireInputPath}.
  *
  * @throws {CommandRefusalError} `absent` when nothing is there (the refusal its origin owes)
  * @throws {FsFaultError} when it cannot be read
  */
 export function readInputFile(resolved: string, absent: AbsentInput): string {
   try {
-    return readFileSync(resolved, 'utf-8');
+    return readTextContentSync(resolved).text;
+  } catch (error) {
+    throw classifyInputFault(resolved, error, absent);
+  }
+}
+
+/**
+ * {@link readInputFile} for a file the operator NAMED on the command line. It may be a pipe (a shell's
+ * `<(...)`), read to its end; a file VAT finds by itself never may.
+ */
+export function readOperatorFile(resolved: string, absent: AbsentInput): string {
+  try {
+    return decodeTextContent(outside.readFileSync('operatorPath', resolved)).text;
+  } catch (error) {
+    throw classifyInputFault(resolved, error, absent);
+  }
+}
+
+/**
+ * Whether `resolved`, which the OS lets this process read, is a directory. `false` for what the walk of
+ * its links cannot follow (a pipe under `/dev/fd` on Linux, a network link): the read of it decides.
+ */
+function isKnownDirectory(resolved: string): boolean {
+  try {
+    return followedKindSync(resolved, resolved) === 'directory';
+  } catch (error) {
+    if (isLinkChainRefusedError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Refuse a file the operator named that is absent, a directory or not readable, leaving its content
+ * unread: a pipe gives it once, to the later read that uses it.
+ *
+ * @throws as {@link readOperatorFile}
+ */
+export function refuseUnreadableOperatorFile(resolved: string, absent: AbsentInput): void {
+  try {
+    outside.accessSync('operatorPath', resolved, ['read']);
+    if (isKnownDirectory(resolved)) {
+      throw Object.assign(new Error('EISDIR: illegal operation on a directory, read'), { code: 'EISDIR', syscall: 'read', path: resolved });
+    }
   } catch (error) {
     throw classifyInputFault(resolved, error, absent);
   }
@@ -202,7 +245,7 @@ function directoryRefusal(resolved: string): unknown {
  */
 export function unlistableDirectoryRefusal(dir: string): unknown {
   try {
-    accessSync(dir, constants.R_OK | constants.X_OK);
+    outside.accessSync('operatorPath', dir, ['read', 'enter']);
     return undefined;
   } catch (error) {
     return classifyFsFault(error, argumentPath(dir));

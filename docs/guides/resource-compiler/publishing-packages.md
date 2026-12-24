@@ -118,8 +118,7 @@ npm install -D tsup  # Or your preferred build tool
     "build:copy": "node scripts/post-build.js",
     "build": "npm run generate:resources && npm run build:code && npm run build:copy",
     "clean": "rm -rf dist generated",
-    "prepublishOnly": "npm run build",
-    "watch": "vat-compile-resources compile resources/ generated/resources/ --watch"
+    "prepublishOnly": "npm run build"
   },
   "files": [
     "dist",

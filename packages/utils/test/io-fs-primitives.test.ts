@@ -13,6 +13,7 @@ import nodeOs from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  accessSync,
   currentDirectory,
   homeDirectory,
   lstat,
@@ -40,6 +41,7 @@ import {
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { withGivenRoot } from '../src/io/place/root-store.js';
 import { safePath } from '../src/path-core.js';
+import { CANNOT_DENY_READS } from '../src/testing/platform-gates.js';
 import { setupAsyncTempDirSuite } from '../src/testing/temp-dir.js';
 import type { IoCounter } from '../src/work-counters.js';
 
@@ -132,10 +134,24 @@ describe('io/fs/primitives', () => {
     });
   });
 
+  // Windows judges no directory by these needs, and root is refused nothing.
+  it.skipIf(CANNOT_DENY_READS)('a directory that lists but cannot be entered is refused only to a caller that must enter it', () => {
+    nodeFs.chmodSync(at('dir'), 0o444);
+    try {
+      expect(readdirSync(at('dir'))).toEqual(['inner.txt']);
+      expect(accessSync(at('dir'), ['read'])).toBeUndefined();
+      expect(() => accessSync(at('dir'), ['read', 'enter'])).toThrow(expect.objectContaining({ code: 'EACCES', path: at('dir') }));
+      expect(() => accessSync(at('dir'), ['write'])).toThrow(expect.objectContaining({ code: 'EACCES' }));
+    } finally {
+      nodeFs.chmodSync(at('dir'), 0o755);
+    }
+  });
+
   describe('an operation counts when it throws', () => {
     it.each<[string, () => unknown, IoCounter]>([
       ['lstatSync', () => lstatSync(at('absent')), 'io.fs.lstat'],
       ['lstat', () => lstat(at('absent')), 'io.fs.lstat'],
+      ['accessSync', () => accessSync(at('absent'), ['read']), 'io.fs.access'],
       ['readdirSync', () => readdirSync(at('absent')), 'io.fs.readdir'],
       ['readFileSync', () => readFileSync(at('absent')), 'io.fs.reads'],
       ['readFile', () => readFile(at('absent')), 'io.fs.reads'],

@@ -34,6 +34,8 @@ export {
 	type SharedPopulationSource,
 } from './inventory-population.js';
 export {
+	SHIPPED_JSON_FILES,
+	shippedJsonErrors,
 	extractClaudePluginInventory,
 	type ClaudePluginInventoryOptions,
 } from './extract-plugin.js';

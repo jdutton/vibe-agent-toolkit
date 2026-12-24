@@ -6,12 +6,11 @@
  * rather than runtime errors when users request verbose help.
  */
 
-import { readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { followedKindSync } from '@vibe-agent-toolkit/utils/io';
+import { followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
 import { isEntrypoint } from '@vibe-agent-toolkit/utils/process';
 
 /**
@@ -78,7 +77,7 @@ export function validateHelpFiles(): void {
 
   // Reverse direction: a doc nobody serves and nobody classified.
   const required = new Set<string>(REQUIRED_HELP_FILES);
-  const present = readdirSync(docsDir).filter(f => f.endsWith('.md'));
+  const present = outside.readdirSync('vatAsset', docsDir).filter(f => f.endsWith('.md'));
   const unclassified = present.filter(f => !required.has(f) && !PROSE_ONLY_HELP_FILES.has(f));
 
   if (unclassified.length > 0) {

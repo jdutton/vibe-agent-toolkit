@@ -27,7 +27,6 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 export interface EmittedSchemaTarget {
   /** Basename of the emitted file, and the `definitions` key inside it. */
   readonly name: string;
-  /** The Zod schema the artifact is generated from. */
   readonly schema: ZodTypeAny;
   /**
    * Applied to the rendered document before it is written. For constraints
@@ -58,7 +57,6 @@ export function writeEmittedSchemas(outputDir: string, targets: readonly Emitted
 
 /** One way a committed schema directory disagrees with its generator. */
 export interface EmittedSchemaDrift {
-  /** The artifact's basename. */
   readonly name: string;
   readonly kind: 'missing' | 'stale' | 'unlisted';
 }

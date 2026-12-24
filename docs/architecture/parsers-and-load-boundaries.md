@@ -445,8 +445,8 @@ These are two different wins and only one of them comes from `await import()`:
   `dependency` of `@vibe-agent-toolkit/rag` and is lazily imported at its use site, so an adopter
   who installs `rag` downloads the wasm whether or not they ever embed.
 
-Getting the install-size win needs `optionalDependencies` plus a graceful failure, or a separate
-package. The same package already demonstrates the shape: `openai` is declared under
+Getting the install-size win needs an optional peer dependency plus a graceful failure, or a separate
+package. The CLI demonstrates the shape: it declares `rag` and `rag-lancedb` under
 `peerDependenciesMeta` as optional.
 
 ### The worked example to copy: `optional-backend.ts`

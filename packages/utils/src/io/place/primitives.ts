@@ -38,7 +38,7 @@ import type { HostClass } from '../net/policy.js';
 
 import { classifyPlace, type PlaceGiven, VAT_INSTALL_DIRECTORIES } from './classify.js';
 import { asCountingsOwnIo } from './counting-window.js';
-import { type IoOperation, ioTimer, type TimedPlace } from './io-timing.js';
+import { type CountedPlace, type IoOperation, ioTimer, type TimedPlace } from './io-timing.js';
 import { type IoPurpose, purposeReaches } from './purposes.js';
 import { currentRootSpellings, keepResolvedRoot, namedSpellingOf, resolvedRoot, type RootSpellings } from './root-store.js';
 
@@ -52,7 +52,7 @@ const STATE_PLACE = 'vatState';
 const REALPATH = 'io.fs.realpath';
 
 /** Count one operation at a place that is known without classifying a path. */
-function countAt(op: IoOperation, place: TimedPlace): TimedPlace {
+function countAt(op: IoOperation, place: CountedPlace): CountedPlace {
   countIo(op, 1);
   countIo(`io.place.${place}`, 1);
   return place;
@@ -63,7 +63,7 @@ function countAt(op: IoOperation, place: TimedPlace): TimedPlace {
  * (the one fallback rule, {@link nativeRealpathNeedsJsWalk}, with the node functions called directly
  * so this module imports no fs module). Each node call counts `io.fs.realpath` and `place`, and is timed there.
  */
-function countedRealpath(path: string, place: TimedPlace): string {
+function countedRealpath(path: string, place: CountedPlace): string {
   try {
     return ioTimer.sync(REALPATH, countAt(REALPATH, place), () => nodeFs.realpathSync.native(path));
   } catch (error: unknown) {
@@ -73,7 +73,7 @@ function countedRealpath(path: string, place: TimedPlace): string {
 }
 
 /** `named`'s spellings: named, then real when it resolves and differs. Never throws. */
-function spellingsOf(named: string, place: TimedPlace): RootSpellings {
+function spellingsOf(named: string, place: CountedPlace): RootSpellings {
   try {
     const real = toForwardSlash(countedRealpath(named, place));
     return { spellings: real === named ? [named] : [named, real], failure: null };
@@ -207,17 +207,41 @@ function cacheRootSpellings(): readonly string[] {
   return keptCache.value.spellings;
 }
 
-let keptState: { readonly temp: readonly string[]; readonly cache: readonly string[]; readonly all: readonly string[] } | undefined;
+/**
+ * The directory VAT keeps the model files it downloads in: under the home directory and not VAT's cache
+ * root, which is cleared, and by default lies in a temp directory.
+ *
+ * @returns Absolute, forward-slashed; it may not exist
+ */
+export function modelCacheDirectory(): string {
+  return safePath.join(nodeOs.homedir(), '.cache', 'vat-onnx-models');
+}
+
+/** {@link modelCacheDirectory}, for counting: as it is named, which is how every model file is, so with no realpath. */
+function modelDirectorySpellings(): readonly string[] {
+  try {
+    return [modelCacheDirectory()];
+  } catch (error) {
+    // Only a user with no home directory, as in some containers: no model file is under it, and counting fails no operation.
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_SYSTEM_ERROR') throw error;
+    return [];
+  }
+}
+
+let keptState: { readonly temp: readonly string[]; readonly cache: readonly string[]; readonly model: string | undefined; readonly all: readonly string[] } | undefined;
 
 /**
- * The spellings of VAT's state roots (temp and cache), asked only for a path outside the root.
+ * The spellings of VAT's state roots (temp, cache and the model directory), asked only for a path outside the root.
  *
  * @returns Absolute, forward-slashed spellings
  */
 export function vatStateSpellings(): readonly string[] {
   const temp = tempRootSpellings().spellings;
   const cache = cacheRootSpellings();
-  if (keptState?.temp !== temp || keptState.cache !== cache) keptState = { temp, cache, all: [...temp, ...cache] };
+  const models = modelDirectorySpellings();
+  if (keptState?.temp !== temp || keptState.cache !== cache || keptState.model !== models[0]) {
+    keptState = { temp, cache, model: models[0], all: [...temp, ...cache, ...models] };
+  }
   return keptState.all;
 }
 
@@ -265,7 +289,7 @@ export function classifiedAtWalked<T>(handed: string, walked: string, call: () =
  *
  * Kept in this module: every exported form makes the call it counts.
  */
-function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null): TimedPlace {
+function countPlaced(entryPoint: string, op: IoOperation, path: string, purpose: IoPurpose | null): CountedPlace {
   const at = walkedTo?.handed === path ? walkedTo.walked : path;
   const { place, inside } = classifyPlace(at, currentGiven());
   countAt(op, place);
@@ -331,6 +355,12 @@ export function performLater(entryPoint: string, path: string, purpose: IoPurpos
 /** {@link performSync} for a git process, at place git by construction: its cwd is never classified. */
 export function performAtGit<T>(op: IoOperation, call: () => T): T {
   return ioTimer.sync(op, countAt(op, 'git'), call);
+}
+
+/** {@link performSync} for the operations that touch no place: counts `op` alone, and is timed at place `none`. */
+export function performNowhere<T>(op: 'io.process.threads' | 'io.process.outputs' | 'io.sqlite.opens', call: () => T): T {
+  countIo(op, 1);
+  return ioTimer.sync(op, 'none', call);
 }
 
 /** Where every request acts. */

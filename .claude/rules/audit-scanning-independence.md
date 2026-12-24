@@ -16,5 +16,5 @@ files, a `.claude-plugin/` marker), subtree ownership between a plugin and the s
 and the two exclude bases.
 
 Do not converge that with `discovery.scan()` (it classifies skills/markdown for a different
-question) and do not add a second walker: a new `node:fs` import in a command module is a lint
-error (`local/commands-import-boundary`).
+question) and do not add a second walker: a new `node:fs` import or directory listing in a command
+module is a lint error (`local/commands-import-boundary`).

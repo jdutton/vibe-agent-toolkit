@@ -22,7 +22,7 @@ const NO_CLOSE = (): void => {};
  * @returns The function that closes it; a shared no-op when no window is installed
  */
 export function openIoWindow(): () => void {
-  const open: unknown = Reflect.get(globalThis, WINDOW_KEY);
+  const open = (globalThis as { [WINDOW_KEY]?: unknown })[WINDOW_KEY];
   if (typeof open !== 'function') {
     return NO_CLOSE;
   }

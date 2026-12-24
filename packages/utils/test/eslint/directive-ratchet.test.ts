@@ -44,7 +44,6 @@ const CEILINGS: Readonly<Record<string, number>> = {
   '@typescript-eslint/explicit-module-boundary-types': 6,
   '@typescript-eslint/no-explicit-any': 8,
   '@typescript-eslint/prefer-nullish-coalescing': 1,
-  'import/order': 1,
   'local/no-bare-symlink-in-tests': 1,
   // `failure-reason.ts`: a property read that throws IS "declared nothing";
   // `parse-worker.ts` `acquireCollector`: any refusal means "no collector", whose
@@ -56,7 +55,7 @@ const CEILINGS: Readonly<Record<string, number>> = {
   // +1 each: `clean-build.ts` is the build script of `utils` itself and
   // cannot import the wrappers from a `dist/` it has not produced; the lab's io
   // `counter.cts` captures the raw function to wrap it.
-  'local/no-fs-mkdirSync': 6,
+  'local/no-fs-mkdirSync': 3,
   // One in `claude-context-rules.ts` (`globSegments`, its only split) splits
   // `paths:` globs, whose separator is the gitignore dialect's `/` on every
   // host — and a `\` there is an ESCAPE, so normalising it would change the
@@ -85,14 +84,14 @@ const CEILINGS: Readonly<Record<string, number>> = {
   'security/detect-non-literal-regexp': 16,
   'security/detect-possible-timing-attacks': 1,
   'security/detect-unsafe-regex': 8,
-  'sonarjs/cognitive-complexity': 2,
+  'sonarjs/cognitive-complexity': 1,
   'sonarjs/disabled-auto-escaping': 1,
   'sonarjs/function-return-type': 2,
   'sonarjs/no-alphabetical-sort': 1,
   'sonarjs/no-nested-functions': 1,
   'sonarjs/regex-complexity': 1,
   'sonarjs/void-use': 1,
-  'unicorn/prefer-structured-clone': 4,
+  'unicorn/prefer-structured-clone': 1,
 };
 
 /** `// eslint-disable…` or `/* eslint-disable…` — a directive, as opposed to prose that mentions one. */

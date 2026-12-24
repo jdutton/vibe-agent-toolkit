@@ -4,94 +4,61 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-module-boundary-types -- TypeScript Language Service plugin API requires any */
 
-import { readFileSync } from 'node:fs';
+import { isMarkdownPath, resolveMarkdownPath } from '../transformer/path-resolver.js';
 
 import {
   findNodeAtPosition,
   getMarkdownPathFromImport,
   getMarkdownPathFromExpression,
-  resolveMarkdownPath,
   resolveAndLoadMarkdown,
   findHeadingPosition,
 } from './utils.js';
 
 /**
- * Enhance definition results with markdown file and fragment locations
+ * Where the document or fragment at `position` is defined
  *
- * @param ts - TypeScript module
- * @param info - Plugin create info
- * @param fileName - File being edited
- * @param position - Cursor position
- * @returns Enhanced definition info, or original if no enhancements needed
+ * @returns The definition, and the text in the file being edited that leads there; undefined where there is no document
+ *   to go to, and TypeScript's own answer stands
  */
-export function enhanceDefinitions(
+export function markdownDefinition(
   ts: any,
   info: any,
   fileName: string,
   position: number,
-): readonly any[] | undefined {
+): { definitions: any[]; textSpan: { start: number; length: number } } | undefined {
   try {
-    // Get the source file and program
     const program = info.languageService.getProgram();
-    if (!program) {
-      return info.languageService.getDefinitionAtPosition(fileName, position);
-    }
+    const sourceFile = program?.getSourceFile(fileName);
+    const node = sourceFile && findNodeAtPosition(ts, sourceFile, position);
+    if (!node) return undefined;
 
-    const sourceFile = program.getSourceFile(fileName);
-    if (!sourceFile) {
-      return info.languageService.getDefinitionAtPosition(fileName, position);
-    }
-
-    // Find the node at cursor position
-    const node = findNodeAtPosition(ts, sourceFile, position);
-    if (!node) {
-      return info.languageService.getDefinitionAtPosition(fileName, position);
-    }
-
-    // Check if clicking on a markdown import
-    const importPath = getMarkdownPathFromImport(ts, node);
-    if (importPath) {
-      return createMarkdownFileDefinition(info, importPath, fileName);
-    }
-
-    // Check if clicking on a fragment property
-    const expressionInfo = getMarkdownPathFromExpression(ts, node, sourceFile);
-    if (expressionInfo) {
-      return createMarkdownFragmentDefinition(
-        info,
-        expressionInfo.markdownPath,
-        expressionInfo.fragmentName,
-        fileName,
-      );
-    }
-
-    // Not a markdown context - return original definitions
-    return info.languageService.getDefinitionAtPosition(fileName, position);
+    const definitions = definitionsOf(ts, info, node, program.getTypeChecker(), fileName);
+    const start = node.getStart(sourceFile);
+    return definitions && { definitions, textSpan: { start, length: node.getEnd() - start } };
   } catch (error) {
     info.project.projectService.logger.info(
       `markdown-import-plugin: Error enhancing definitions: ${String(error)}`,
     );
-    return info.languageService.getDefinitionAtPosition(fileName, position);
+    return undefined;
   }
 }
 
-/**
- * Create definition info for a markdown file
- *
- * @param info - Plugin create info
- * @param markdownPath - Import path to markdown file
- * @param containingFile - File containing the import
- * @returns Definition info array, or undefined if not found
- */
+/** The definition of what `node` names: the path of a markdown import, or a fragment of one. */
+function definitionsOf(ts: any, info: any, node: any, checker: any, fileName: string): any[] | undefined {
+  const importPath = getMarkdownPathFromImport(ts, ts.isStringLiteral(node) ? node.parent : node);
+  if (importPath) return createMarkdownFileDefinition(importPath, fileName);
+  // The cursor is on the fragment's name, a part of the expression.
+  const expression = getMarkdownPathFromExpression(ts, ts.isIdentifier(node) ? node.parent : node, checker);
+  return expression ? createMarkdownFragmentDefinition(info, expression.markdownPath, expression.fragmentName, fileName) : undefined;
+}
+
 function createMarkdownFileDefinition(
-  info: any,
   markdownPath: string,
   containingFile: string,
 ): any[] | undefined {
-  const compilerOptions = info.project.getCompilerOptions();
-  const absolutePath = resolveMarkdownPath(markdownPath, containingFile, compilerOptions);
+  const absolutePath = resolveMarkdownPath(markdownPath, containingFile);
 
-  if (!absolutePath) {
+  if (!absolutePath || !isMarkdownPath(absolutePath)) {
     return undefined;
   }
 
@@ -107,15 +74,6 @@ function createMarkdownFileDefinition(
   ];
 }
 
-/**
- * Create definition info for a markdown fragment
- *
- * @param info - Plugin create info
- * @param markdownPath - Import path to markdown file
- * @param fragmentName - camelCase fragment property name
- * @param containingFile - File containing the fragment access
- * @returns Definition info array, or undefined if not found
- */
 function createMarkdownFragmentDefinition(
   info: any,
   markdownPath: string,
@@ -124,7 +82,7 @@ function createMarkdownFragmentDefinition(
 ): any[] | undefined {
   try {
     // Resolve markdown path and load resource
-    const result = resolveAndLoadMarkdown(info, markdownPath, containingFile);
+    const result = resolveAndLoadMarkdown(markdownPath, containingFile);
     if (!result) {
       return undefined;
     }
@@ -137,8 +95,8 @@ function createMarkdownFragmentDefinition(
       return undefined;
     }
 
-    // Read markdown file content to find heading position
-    const content = readFileSync(absolutePath, 'utf-8');
+    // The text the fragments were read from, so the position is in the same version of the file
+    const content = resource.source;
     const position = findHeadingPosition(content, fragment.heading);
 
     if (!position) {

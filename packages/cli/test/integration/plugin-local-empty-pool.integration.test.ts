@@ -55,9 +55,9 @@ const zero = buildReport({ examined: 0, findings: [], data: null, gate: ORCHESTR
 const UNREAD_RUN = {} as unknown as RunContext;
 
 const ORCHESTRATORS: ReadonlyArray<readonly [name: string, select: (root: string) => PhaseSelection]> = [
-  ['vat build', (root) => selectBuildPhases(undefined, configuredBuildSurfaces(root))],
-  ['vat validate', (root) => selectValidateSurfaces(loadConfig(root, 'source'), { root, verbose: false, debug: false, base: undefined, context: UNREAD_RUN, checksTurn: () => Promise.reject(new Error('no checks turn: the phase is selected, never run')) })],
-  ['vat verify', (root) => selectVerifyPhases(loadConfig(root, 'source'), UNREAD_RUN)],
+  ['vat build', (root) => selectBuildPhases(root, undefined, configuredBuildSurfaces(root))],
+  ['vat validate', (root) => selectValidateSurfaces(loadConfig(root, 'source'), { cwd: root, root, verbose: false, debug: false, base: undefined, context: UNREAD_RUN, checksTurn: () => Promise.reject(new Error('no checks turn: the phase is selected, never run')) })],
+  ['vat verify', (root) => selectVerifyPhases(root, loadConfig(root, 'source'), UNREAD_RUN)],
 ];
 
 describe.each(ORCHESTRATORS)('%s over a pool include that matches nothing', (_name, select) => {

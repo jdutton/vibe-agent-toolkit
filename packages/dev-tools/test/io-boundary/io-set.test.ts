@@ -5,7 +5,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyModule, IO_SET, ioSetFindings, type IoSet, type IoSetInputs, memberDoesIo, type MemberRule } from '../../src/io-boundary/io-set.js';
+import { ioSetFindings, type IoSetInputs } from '../../src/io-boundary/io-set-findings.js';
+import { classifyModule, IO_SET, type IoSet, memberDoesIo, type MemberRule } from '../../src/io-boundary/io-set.cjs';
 
 const FILE = 'packages/planted/src/a.ts';
 
@@ -34,7 +35,7 @@ describe('ioSetFindings', () => {
   it.each(['dependencies', 'optionalDependencies', 'peerDependencies'])('red: a published %s entry in no column', (field) => {
     const packages = [...CLOSED.packages, { name: '@planted/c', isPrivate: false, manifest: { [field]: { axios: '^1' } } }];
     expect(ioSetFindings({ ...CLOSED, packages })).toEqual([
-      "@planted/c: the dependency 'axios' is in no column of io-set.ts; read what it does and add it to `packages`",
+      "@planted/c: the dependency 'axios' is in no column of io-set.cjs; read what it does and add it to `packages`",
     ]);
   });
 
@@ -48,21 +49,28 @@ describe('ioSetFindings', () => {
   ])('red: loading %s, in no column', (specifier, name, table) => {
     const specifiers = new Map([...CLOSED.specifiers, [specifier, FILE]]);
     expect(ioSetFindings({ ...CLOSED, specifiers })).toEqual([
-      `${FILE}: loads '${specifier}', which is in no column of io-set.ts; read what it does and add '${name}' to \`${table}\``,
+      `${FILE}: loads '${specifier}', which is in no column of io-set.cjs; read what it does and add '${name}' to \`${table}\``,
     ]);
+  });
+
+  it('red: a published package that needs a private one, which no user can install', () => {
+    const packages = [...CLOSED.packages, { name: '@planted/c', isPrivate: false, manifest: { dependencies: { '@planted/tools': 'workspace:*' } } }];
+    const specifiers = new Map([...CLOSED.specifiers, ['@planted/tools/sub', FILE]]);
+    const why = 'which is private, so no user can install it; move what is needed into a published package';
+    expect(ioSetFindings({ ...CLOSED, packages, specifiers })).toEqual([`@planted/c: depends on '@planted/tools', ${why}`, `${FILE}: loads '@planted/tools/sub', ${why}`]);
   });
 
   it.each([
     ['io and pure', { ...PLANTED_SET, packages: { ...PLANTED_SET.packages, pure: ['zod', 'which'] } }, 'which', 'packages'],
     ['io and perMember', { ...PLANTED_SET, builtins: { ...PLANTED_SET.builtins, io: ['fs', 'os'] } }, 'os', 'builtins'],
   ])('red: a name in two columns, %s', (_where, ioSet, name, table) => {
-    expect(ioSetFindings({ ...CLOSED, ioSet })).toEqual([`io-set.ts: '${name}' has more than one row in \`${table}\`; keep the one that is true`]);
+    expect(ioSetFindings({ ...CLOSED, ioSet })).toEqual([`io-set.cjs: '${name}' has more than one row in \`${table}\`; keep the one that is true`]);
   });
 
   it('red: a package row nothing declares or loads', () => {
     const ioSet = { ...PLANTED_SET, packages: { ...PLANTED_SET.packages, pure: ['zod', 'left-pad'] } };
     expect(ioSetFindings({ ...CLOSED, ioSet })).toEqual([
-      "io-set.ts: no published package depends on 'left-pad' and no scanned file loads it; delete its row",
+      "io-set.cjs: no published package depends on 'left-pad' and no scanned file loads it; delete its row",
     ]);
   });
 

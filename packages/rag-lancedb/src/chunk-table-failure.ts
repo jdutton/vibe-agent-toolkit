@@ -12,13 +12,14 @@
  * - otherwise, damaged files: remove it and index again.
  */
 
-import fs from 'node:fs';
+import type { Dirent } from 'node:fs';
 
-import type { Table } from '@lancedb/lancedb';
 import { fsFaultOf, RAG_DATABASE_UNREADABLE_CODE, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 import type { ZodObject, ZodRawShape } from 'zod';
 
 import { TABLE_NAME } from './database-directory.js';
+import type { RagField, RagTable } from './lancedb-primitives.js';
 import { serializeMetadata, type LanceDBRow } from './schema.js';
 
 /** The core columns every chunk row this provider writes carries (`chunkToLanceRow`). */
@@ -51,7 +52,7 @@ function permissionRefusal(path: string, error: unknown): RefusedPath | undefine
 
 function refusedFile(path: string): RefusedPath | undefined {
   try {
-    fs.accessSync(path, fs.constants.R_OK);
+    outside.accessSync('operatorPath', path, ['read']);
     return undefined;
   } catch (error) {
     return permissionRefusal(path, error);
@@ -60,9 +61,9 @@ function refusedFile(path: string): RefusedPath | undefined {
 
 /** The first entry under `dir` (or `dir` itself) the OS will not let this process list or read. */
 function firstRefusedPath(dir: string): RefusedPath | undefined {
-  let entries: fs.Dirent[];
+  let entries: Dirent[];
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = outside.readdirSync('operatorPath', dir, { withFileTypes: true });
   } catch (error) {
     return permissionRefusal(dir, error);
   }
@@ -79,11 +80,11 @@ function firstRefusedPath(dir: string): RefusedPath | undefined {
 }
 
 /** The table's columns as its schema reports them, or why the schema would not read. */
-type StoredColumns = { readonly fields: ReadonlyArray<{ name: string; type: unknown }> } | { readonly schemaError: unknown };
+type StoredColumns = { readonly fields: readonly RagField[] } | { readonly schemaError: unknown };
 
-async function storedColumns(table: Table): Promise<StoredColumns> {
+async function storedColumns(table: RagTable): Promise<StoredColumns> {
   try {
-    return { fields: (await table.schema()).fields };
+    return { fields: await table.fields() };
   } catch (schemaError) {
     return { schemaError };
   }
@@ -94,15 +95,15 @@ async function storedColumns(table: Table): Promise<StoredColumns> {
  *
  * @returns One phrase per difference; empty when they match
  */
-function columnDifferences(fields: ReadonlyArray<{ name: string; type: unknown }>, shape: ChunkTableShape): string[] {
+function columnDifferences(fields: readonly RagField[], shape: ChunkTableShape): string[] {
   const present = new Set(fields.map((field) => field.name));
   // Serializing an empty record yields every metadata column at its sentinel.
   const metadataColumns = Object.keys(serializeMetadata<Record<string, unknown>>({}, shape.metadataSchema));
   const missing = [...CORE_CHUNK_COLUMNS, ...metadataColumns].filter((column) => !present.has(column));
   const differences = missing.length > 0 ? [`it has no ${missing.join(', ')} column${missing.length === 1 ? '' : 's'}`] : [];
-  const vectorType = fields.find((field) => field.name === 'vector')?.type as { listSize?: unknown } | undefined;
-  if (typeof vectorType?.listSize === 'number' && vectorType.listSize !== shape.dimensions) {
-    differences.push(`its vectors have ${vectorType.listSize} dimensions and the embedding model makes ${shape.dimensions}`);
+  const listSize = fields.find((field) => field.name === 'vector')?.listSize ?? null;
+  if (listSize !== null && listSize !== shape.dimensions) {
+    differences.push(`its vectors have ${listSize} dimensions and the embedding model makes ${shape.dimensions}`);
   }
   return differences;
 }
@@ -114,7 +115,7 @@ function columnDifferences(fields: ReadonlyArray<{ name: string; type: unknown }
  */
 export function foreignTableRefusal(
   shape: ChunkTableShape,
-  fields: ReadonlyArray<{ name: string; type: unknown }>,
+  fields: readonly RagField[],
   cause?: unknown,
 ): VatError | undefined {
   const differences = columnDifferences(fields, shape);
@@ -135,7 +136,7 @@ export function foreignTableRefusal(
  * @param table - The open table, when the failure was a read of one (not the open)
  * @returns A `RAG_DATABASE_UNREADABLE` error whose message says why and what to do
  */
-export async function chunkTableReadFailure(shape: ChunkTableShape, cause: unknown, table?: Table): Promise<VatError> {
+export async function chunkTableReadFailure(shape: ChunkTableShape, cause: unknown, table?: RagTable): Promise<VatError> {
   const where = `The '${TABLE_NAME}' table at ${shape.dbPath}`;
   const refused = firstRefusedPath(safePath.join(shape.dbPath, `${TABLE_NAME}.lance`));
   if (refused) {

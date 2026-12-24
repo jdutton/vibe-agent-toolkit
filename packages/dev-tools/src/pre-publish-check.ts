@@ -25,7 +25,6 @@
  * 17. The npm registry guard (`npm-registry-guard.ts`): a package on npm that is no longer a
  *     workspace package must be deprecated; on a prerelease, a prerelease or absent `latest`
  *     is reported as a warning
- * 18. No package has temporary I/O entries left (stable versions only)
  *
  * Usage:
  *   tsx packages/dev-tools/src/pre-publish-check.ts --root DIR [--allow-branch BRANCH] [--skip-git-checks] [--release-readiness] [--tag VERSION] [--registry URL]
@@ -49,8 +48,6 @@ import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import { log, safeExecSync } from './common.js';
-import { ioBoundaryRefusal } from './io-boundary/stable-tag-gate.js';
-import { IO_BOUNDARY_TEMPORARY } from './io-boundary/temporary-entries.generated.js';
 import { isPrereleaseVersion, readKnownDefects, releaseReadinessDefectRefusal } from './known-defects-gate.js';
 import {
   checkBeforePublish,
@@ -433,7 +430,6 @@ try {
   for (const { name: pkg, pkgJson } of publishablePackages) {
     const files = pkgJson['files'] as string[] | undefined;
 
-    // Check if files field exists
     if (!files || files.length === 0) {
       missingFiles.push(pkg);
       continue;
@@ -508,7 +504,6 @@ try {
   for (const { name: pkg, pkgJson } of publishablePackages) {
     const missing: string[] = [];
 
-    // Check for repository field
     const repository = pkgJson['repository'];
     if (!repository) {
       missing.push('repository');
@@ -519,12 +514,10 @@ try {
       }
     }
 
-    // Check for author field
     if (!pkgJson['author']) {
       missing.push('author');
     }
 
-    // Check for license field
     if (!pkgJson['license']) {
       missing.push('license');
     }
@@ -590,7 +583,6 @@ try {
 }
 
 try {
-  // Read CHANGELOG.md
   const changelogPath = safePath.join(projectRoot, 'CHANGELOG.md');
   if (!existsSync(changelogPath)) {
     log('✗ CHANGELOG.md not found', 'red');
@@ -792,19 +784,6 @@ if (releaseReadiness) {
 
       log(`✓ CHANGELOG section for v${currentVersion} has content`, 'green');
     }
-  }
-
-  // Check 18: temporary I/O entries. The list is this script's own, not the --root tree's. Last,
-  // so a stable version it refuses has still been through every check above.
-  console.log('');
-  console.log('Checking temporary I/O entries that block the stable tag...');
-  {
-    const refusal = ioBoundaryRefusal({ version: currentVersion, releaseReadiness, temporary: IO_BOUNDARY_TEMPORARY });
-    if (refusal !== undefined) {
-      log(`✗ ${refusal}`, 'red');
-      process.exit(ExitCode.FINDINGS);
-    }
-    log('✓ No temporary I/O entry blocks this version', 'green');
   }
 }
 

@@ -14,24 +14,26 @@
  * lab's io counter and the refusal doubles patch that object, and a captured reference is blind to
  * them.
  *
- * No raw handle leaves: {@link openFile}, {@link openForReading} and {@link openForReadingNoFollow} return counted objects, never
- * a FileHandle, a file descriptor or a Dir.
+ * No raw handle leaves: {@link openFile}, {@link openForReading}, {@link openForReadingNoFollow} and the
+ * synchronous forms return counted objects, never a FileHandle, a file descriptor or a Dir.
  *
  * Each operation is written once, taking the purpose first (`null` for an ordinary call): the
  * exports here are the ordinary calls, and {@link outside} is the same operations with a REQUIRED
  * purpose.
  *
- * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName}, {@link operatorUserName} and
- * {@link currentDirectory} read process state, as the environment does; a later primitive acting on a path built from them is
+ * Uncounted by design: {@link homeDirectory}, {@link tempDirectoryName}, {@link operatorUserName},
+ * {@link currentDirectory} and {@link changeDirectory} act on process state, as the environment does; a later primitive acting on a path built from them is
  * classified. Closing a file is not counted, so not timed: it moves no bytes and touches no new place.
  */
 
+import { constants } from 'node:buffer';
 import nodeFs, { type BigIntStats, type Dirent, type MakeDirectoryOptions, type RmOptions, type Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import nodeOs from 'node:os';
 
 import { isLinkLoopError } from '../../errors/errno-table.js';
-import { linkRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
+import { linkRefused, openRefused, refuseSpecialFile, refuseUnlessNamed } from '../../special-file.js';
+import { TextTooLargeError } from '../../text-content.js';
 import { countIo } from '../../work-counters.js';
 import { readEnv } from '../env.js';
 import type { IoOperation } from '../place/io-timing.js';
@@ -208,6 +210,28 @@ const existsSyncAs = (purpose: CalledWith, path: string): boolean => {
   return performSync('existsSync', OP.access, path, purpose, () => nodeFs.existsSync(path));
 };
 
+/** What a caller must be allowed to do with a path; `enter` is to run a file, or to reach what is in a directory. */
+type PathNeed = 'read' | 'write' | 'enter';
+
+/** Node's flag for each need. Read at the call, so a partial `node:fs` mock need not supply it. */
+const NEED_FLAGS = {
+  read: () => nodeFs.constants.R_OK,
+  write: () => nodeFs.constants.W_OK,
+  enter: () => nodeFs.constants.X_OK,
+} as const satisfies Readonly<Record<PathNeed, () => number>>;
+
+/**
+ * Refuse a path this process may not use as `needs` say, all of them at once. A listing does not
+ * answer this: a directory that can be read but not entered lists, and nothing in it opens.
+ * Windows judges only that the path is there and, for `write` of a file, its read-only attribute.
+ *
+ * @throws What `access` throws: `EACCES` or `EPERM` when refused, `ENOENT` when nothing is there
+ */
+const accessSyncAs = (purpose: CalledWith, path: string, needs: readonly [PathNeed, ...PathNeed[]]): void => {
+  const mode = needs.reduce((flags, need) => flags | NEED_FLAGS[need](), 0);
+  performSync('accessSync', OP.access, path, purpose, () => nodeFs.accessSync(path, mode));
+};
+
 // ---- whole-file read and write --------------------------------------------------------------
 
 const readFileSyncAs = (purpose: CalledWith, path: string): Buffer => {
@@ -219,6 +243,26 @@ const readFileSyncAs = (purpose: CalledWith, path: string): Buffer => {
 /** `readFile` itself, not an open and its reads: one node call, no `fstat`, no refusal of a special file. */
 const readFileAs = async (purpose: CalledWith, path: string): Promise<Buffer> => {
   const bytes = await performAsync('readFile', OP.reads, path, purpose, () => nodeFs.promises.readFile(path));
+  countRead(bytes.byteLength);
+  return bytes;
+};
+
+/**
+ * `readFile`, of a pipe too, given up at the most bytes one string can hold: a file that never ends does.
+ *
+ * @throws TextTooLargeError past that size
+ */
+const readFileForTextAs = async (purpose: CalledWith, path: string): Promise<Buffer> => {
+  const bytes = await performAsync('readFile', OP.reads, path, purpose, async () => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of nodeFs.createReadStream(path) as AsyncIterable<Buffer>) {
+      size += chunk.byteLength;
+      if (size > constants.MAX_STRING_LENGTH) throw new TextTooLargeError(size);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  });
   countRead(bytes.byteLength);
   return bytes;
 };
@@ -484,6 +528,7 @@ function noFollowFlag(): number {
 const OPEN_FOR_READING = 'openForReading';
 const OPEN_FOR_READING_SYNC = 'openForReadingSync';
 const OPEN_NO_FOLLOW = 'openForReadingNoFollow';
+const OPEN_NO_FOLLOW_SYNC = 'openForReadingNoFollowSync';
 
 /** What the one `fstat` of an open says of the file: all a {@link CountedReader} keeps of it. */
 type OpenedFacts = Pick<CountedReader, 'size' | 'mode'>;
@@ -496,7 +541,9 @@ async function openJudged(
   flags: number,
   judge: (handle: FileHandle) => Promise<OpenedFacts>,
 ): Promise<CountedReader> {
-  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags));
+  const handle = await performAsync(entryPoint, OP.open, path, purpose, () => nodeFs.promises.open(path, flags)).catch((error: unknown) => {
+    throw openRefused(path, error);
+  });
   let facts: OpenedFacts;
   try {
     facts = await judge(handle);
@@ -516,6 +563,22 @@ async function openJudged(
     readAll: () => bytesToEndOf(read, size),
     close: () => handle.close(),
   };
+}
+
+/** The path as it stood before an open that would follow a link: a link or special file is refused, never opened. */
+function refuseBeforeOpen(before: BigIntStats, path: string): void {
+  if (before.isSymbolicLink()) throw linkRefused(path);
+  refuseSpecialFile(before, path);
+}
+
+/** What a reader keeps of a `bigint` stat. */
+function factsOf(opened: BigIntStats): OpenedFacts {
+  return { size: Number(opened.size), mode: Number(opened.mode) };
+}
+
+/** `error` as an open with the flag means it: a loop is how the OS refuses a link, or one among the directories above, which is links as well. */
+function asRefusedLink(error: unknown, noFollow: number, path: string): unknown {
+  return noFollow !== 0 && isLinkLoopError(error) ? linkRefused(path, error) : error;
 }
 
 /**
@@ -560,46 +623,65 @@ const openForReadingAs = async (purpose: CalledWith, path: string): Promise<Coun
 const openForReadingNoFollowAs = async (purpose: CalledWith, path: string): Promise<CountedReader> => {
   const noFollow = noFollowFlag();
   const look = (): Promise<BigIntStats> => performAsync(OPEN_NO_FOLLOW, OP.lstat, path, purpose, () => nodeFs.promises.lstat(path, { bigint: true }));
-  if (noFollow === 0) {
-    const before = await look();
-    if (before.isSymbolicLink()) throw linkRefused(path);
-    refuseSpecialFile(before, path);
-  }
+  if (noFollow === 0) refuseBeforeOpen(await look(), path);
   try {
     return await openJudged(OPEN_NO_FOLLOW, purpose, path, readWithoutBlocking() | noFollow, async (handle) => {
       const opened = await performAsync(OPEN_NO_FOLLOW, OP.stat, path, purpose, () => handle.stat({ bigint: true }));
       refuseSpecialFile(opened, path);
       if (noFollow === 0) refuseUnlessNamed(opened, await look(), path);
-      return { size: Number(opened.size), mode: Number(opened.mode) };
+      return factsOf(opened);
     });
   } catch (error: unknown) {
-    // How the flag refuses a link; a loop among the directories above answers it too, and is links as well.
-    if (noFollow !== 0 && isLinkLoopError(error)) throw linkRefused(path, error);
-    throw error;
+    throw asRefusedLink(error, noFollow, path);
   }
 };
 
-/** {@link openForReadingAs}, synchronously. */
-const openForReadingSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
-  const fd = performSync(OPEN_FOR_READING_SYNC, OP.open, path, purpose, () => nodeFs.openSync(path, readWithoutBlocking()));
-  let stats: Stats;
+/** {@link openJudged}, synchronously. */
+function openJudgedSync(entryPoint: string, purpose: CalledWith, path: string, flags: number, judge: (fd: number) => OpenedFacts): CountedReaderSync {
+  let fd: number;
   try {
-    stats = performSync(OPEN_FOR_READING_SYNC, OP.stat, path, purpose, () => nodeFs.fstatSync(fd));
-    refuseSpecialFile(stats, path);
+    fd = performSync(entryPoint, OP.open, path, purpose, () => nodeFs.openSync(path, flags));
+  } catch (error: unknown) {
+    throw openRefused(path, error);
+  }
+  let facts: OpenedFacts;
+  try {
+    facts = judge(fd);
   } catch (error: unknown) {
     nodeFs.closeSync(fd);
     throw error;
   }
-  const later = performLater(OPEN_FOR_READING_SYNC, path, purpose);
+  const { size, mode } = facts;
+  const later = performLater(entryPoint, path, purpose);
   const read: CountedReaderSync['read'] = (buffer, position) =>
     countRead(later.sync(OP.reads, () => nodeFs.readSync(fd, buffer, 0, buffer.byteLength, position)));
-  return {
-    read,
-    size: stats.size,
-    mode: stats.mode,
-    readAll: () => bytesToEndOfSync(read, stats.size),
-    close: () => nodeFs.closeSync(fd),
-  };
+  return { read, size, mode, readAll: () => bytesToEndOfSync(read, size), close: () => nodeFs.closeSync(fd) };
+}
+
+/** {@link openForReadingAs}, synchronously. */
+const openForReadingSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
+  return openJudgedSync(OPEN_FOR_READING_SYNC, purpose, path, readWithoutBlocking(), (fd) => {
+    const stats = performSync(OPEN_FOR_READING_SYNC, OP.stat, path, purpose, () => nodeFs.fstatSync(fd));
+    refuseSpecialFile(stats, path);
+    return stats;
+  });
+};
+
+/** {@link openForReadingNoFollowAs}, synchronously: the same steps, refusals and counts. */
+const openForReadingNoFollowSyncAs = (purpose: CalledWith, path: string): CountedReaderSync => {
+  const noFollow = noFollowFlag();
+  const look = (): BigIntStats => performSync(OPEN_NO_FOLLOW_SYNC, OP.lstat, path, purpose, () => nodeFs.lstatSync(path, { bigint: true }));
+  if (noFollow === 0) refuseBeforeOpen(look(), path);
+  try {
+    return openJudgedSync(OPEN_NO_FOLLOW_SYNC, purpose, path, readWithoutBlocking() | noFollow, (fd) => {
+      const opened = performSync(OPEN_NO_FOLLOW_SYNC, OP.stat, path, purpose, () => nodeFs.fstatSync(fd, { bigint: true }));
+      refuseSpecialFile(opened, path);
+      if (noFollow === 0) refuseUnlessNamed(opened, look(), path);
+      return factsOf(opened);
+    });
+  } catch (error: unknown) {
+    throw asRefusedLink(error, noFollow, path);
+  }
 };
 
 // ---- the ordinary calls ---------------------------------------------------------------------
@@ -616,8 +698,10 @@ export const realpath = Object.assign(ordinary(realpathAs), { native: ordinary(r
 export const readlinkSync = ordinary(readlinkSyncAs);
 export const readlink = ordinary(readlinkAs);
 export const existsSync = ordinary(existsSyncAs);
+export const accessSync = ordinary(accessSyncAs);
 export const readFileSync = ordinary(readFileSyncAs);
 export const readFile = ordinary(readFileAs);
+export const readFileForText = ordinary(readFileForTextAs);
 export const writeFileSync = ordinary(writeFileSyncAs);
 export const writeFile = ordinary(writeFileAs);
 export const mkdirSync = ordinary(mkdirSyncAs);
@@ -636,6 +720,7 @@ export const openFile = ordinary(openFileAs);
 export const openForReading = ordinary(openForReadingAs);
 export const openForReadingSync = ordinary(openForReadingSyncAs);
 export const openForReadingNoFollow = ordinary(openForReadingNoFollowAs);
+export const openForReadingNoFollowSync = ordinary(openForReadingNoFollowSyncAs);
 
 /**
  * The same operations with a REQUIRED first `purpose`, no default: the calls made outside the root
@@ -657,8 +742,10 @@ export const outside = Object.freeze({
   readlinkSync: purposed(readlinkSyncAs),
   readlink: purposed(readlinkAs),
   existsSync: purposed(existsSyncAs),
+  accessSync: purposed(accessSyncAs),
   readFileSync: purposed(readFileSyncAs),
   readFile: purposed(readFileAs),
+  readFileForText: purposed(readFileForTextAs),
   writeFileSync: purposed(writeFileSyncAs),
   writeFile: purposed(writeFileAs),
   mkdirSync: purposed(mkdirSyncAs),
@@ -677,6 +764,7 @@ export const outside = Object.freeze({
   openForReading: purposed(openForReadingAs),
   openForReadingSync: purposed(openForReadingSyncAs),
   openForReadingNoFollow: purposed(openForReadingNoFollowAs),
+  openForReadingNoFollowSync: purposed(openForReadingNoFollowSyncAs),
 });
 
 // ---- process state, uncounted ---------------------------------------------------------------
@@ -719,4 +807,13 @@ function accountName(): string | undefined {
  */
 export function currentDirectory(): string {
   return process.cwd();
+}
+
+/**
+ * Move this process to `path` (`process.chdir`); every later {@link currentDirectory} answers it. Counts nothing.
+ *
+ * @throws What `process.chdir` throws, unchanged
+ */
+export function changeDirectory(path: string): void {
+  process.chdir(path);
 }

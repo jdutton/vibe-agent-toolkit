@@ -7,10 +7,8 @@
  * - skillsDir (~/.claude/skills): legacy skills (symlinks or directories)
  */
 
-import { lstatSync, readdirSync } from 'node:fs';
-
 import { classifyFsFault, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { isTreeChangeResidue } from '@vibe-agent-toolkit/utils/io';
+import { isTreeChangeResidue, outside } from '@vibe-agent-toolkit/utils/io';
 
 import type { ClaudeUserPaths } from '../paths/claude-paths.js';
 
@@ -86,21 +84,18 @@ function collectLegacySkills(paths: ClaudeUserPaths): ListedLegacySkill[] {
   const legacySkills: ListedLegacySkill[] = [];
 
   try {
-    const entries = readdirSync(paths.skillsDir, { withFileTypes: true });
+    const entries = outside.readdirSync('claudeSettings', paths.skillsDir, { withFileTypes: true });
     for (const entry of entries) {
       // A tree-change leftover (`.<name>.vat-staged-*`) beside a skill is not a skill.
       if (isTreeChangeResidue(entry.name) || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
-      const skillPath = safePath.join(paths.skillsDir, entry.name);
-      const stat = lstatSync(skillPath);
       legacySkills.push({
         name: entry.name,
-        path: skillPath,
-        type: stat.isSymbolicLink() ? 'symlink' : 'directory',
+        path: safePath.join(paths.skillsDir, entry.name),
+        type: entry.isSymbolicLink() ? 'symlink' : 'directory',
       });
     }
   } catch (error) {
-    // No skillsDir — or one (or an entry in it) that vanished during the read, the
-    // concurrent-deletion race — is no legacy skills beyond those collected so far.
+    // No skillsDir — or one that vanished before the read — is no legacy skills.
     // A listing the OS REFUSES is not: reporting it as "no legacy skills" is the
     // quiet answer that is wrong, so the refusal reaches `vat plugins list`. The
     // listing itself is the probe: nothing asks first whether the directory exists.

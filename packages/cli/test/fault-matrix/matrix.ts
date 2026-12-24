@@ -136,7 +136,7 @@ async function injectAndJudge(plan: PlannedCase, index: number): Promise<void> {
     fired: session.fired,
     firedAfterExit,
     ...(plan.c.registered === undefined ? {} : { registered: plan.c.registered(r) }),
-    injected: { side: point.side, errno: point.rule.errno },
+    injected: { side: point.side, errno: point.rule.errno, syscall: point.call.op },
     ...(record.via === 'top level' || record.refusal === undefined ? {} : { refusalOfRecord: record.refusal }),
     ...(plan.c.shapeFromSource === true ? { shapeFromSource: true } : {}),
     ...(plan.c.packagingFinding === true ? { packagingFinding: true } : {}),

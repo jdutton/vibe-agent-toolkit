@@ -6,7 +6,7 @@
  */
 
 // Public API exports (for programmatic use)
-export { version, getVersionString, type VersionContext } from './version.js';
+export { vatVersion, getVersionString, type VersionContext } from './version.js';
 
 // Utilities (for programmatic use)
 export { createLogger, type Logger, type LoggerOptions } from './utils/logger.js';

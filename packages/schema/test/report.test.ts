@@ -50,8 +50,10 @@ describe('Severity', () => {
     expect(compareSeverity('error', 'info')).toBeLessThan(0);
     expect(compareSeverity('info', 'warning')).toBeGreaterThan(0);
     expect(compareSeverity('warning', 'warning')).toBe(0);
+    expect(compareSeverity('ignore', 'info')).toBeGreaterThan(0);
     expect(strongerSeverity('warning', 'info')).toBe('warning');
     expect(strongerSeverity('info', 'error')).toBe('error');
+    expect(strongerSeverity('ignore', 'info')).toBe('info');
     // The property that matters: the result is never weaker than either input.
     for (const a of SEVERITIES) {
       for (const b of SEVERITIES) {

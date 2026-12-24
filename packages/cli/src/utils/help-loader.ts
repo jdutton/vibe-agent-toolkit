@@ -3,11 +3,11 @@
  * Markdown docs are the source of truth for CLI help
  */
 
-import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
 import { writeStdoutSync } from './output.js';
 
@@ -27,8 +27,7 @@ export function loadVerboseHelp(section?: string): string {
   const helpPath = safePath.join(packageRoot, 'docs', filename);
 
   try {
-    const content = readFileSync(helpPath, 'utf-8');
-    return content;
+    return outside.readFileSync('vatAsset', helpPath).toString('utf8');
   } catch (error) {
     // Fallback if markdown file not found
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -54,10 +53,8 @@ Please report this issue at: https://github.com/jdutton/vibe-agent-toolkit/issue
  * and `> file` lost their tail, while an interactive TTY (unbuffered) looked fine.
  * That directly violates this package's own rule that help must survive piping.
  *
- * `writeSync` in a drain loop is the fix: it cannot return before the bytes are
- * handed to the pipe, so `process.exit` has nothing left to lose.
- *
- * The loop itself now lives in `output.ts` as `writeStdoutSync`, because the very
+ * `writeStdoutSync` is the fix: it cannot return before the bytes are handed to
+ * the pipe, so `process.exit` has nothing left to lose. It is shared because the very
  * same defect was later found in the command-document writer — every command's
  * YAML summary was being truncated at one pipe buffer. Two copies of this reasoning is exactly
  * how the second lane went unfixed for so long, so there is one.

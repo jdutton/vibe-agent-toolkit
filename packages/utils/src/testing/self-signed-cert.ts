@@ -17,14 +17,20 @@ const oid = (hex: string): Buffer => der(0x06, Buffer.from(hex, 'hex'));
 const sequence = (...contents: readonly Uint8Array[]): Buffer => der(SEQUENCE, ...contents);
 const TRUE = der(0x01, Buffer.from([0xff]));
 
-/** A server's key and certificate, in the forms `node:https` takes. */
-export function selfSignedCert(): { readonly key: string; readonly cert: string } {
+/**
+ * A server's key and certificate, in the forms `node:https` takes.
+ *
+ * @param host - A name it is valid for besides the address; without one it is valid for no name
+ */
+export function selfSignedCert(host?: string): { readonly key: string; readonly cert: string } {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const ecdsaWithSha256 = sequence(oid('2a8648ce3d040302'));
   const name = sequence(der(0x31, sequence(oid('550403'), der(0x0c, Buffer.from('127.0.0.1')))));
   const validity = sequence(der(0x17, Buffer.from('250101000000Z')), der(0x17, Buffer.from('491231235959Z')));
   const basicConstraints = sequence(oid('551d13'), TRUE, der(0x04, sequence(TRUE)));
-  const subjectAltName = sequence(oid('551d11'), der(0x04, sequence(der(0x87, Buffer.from([127, 0, 0, 1])))));
+  const validFor = [der(0x87, Buffer.from([127, 0, 0, 1]))];
+  if (host !== undefined) validFor.push(der(0x82, Buffer.from(host)));
+  const subjectAltName = sequence(oid('551d11'), der(0x04, sequence(...validFor)));
   const toBeSigned = sequence(
     der(0xa0, der(0x02, Buffer.from([2]))),
     der(0x02, Buffer.from([1])),

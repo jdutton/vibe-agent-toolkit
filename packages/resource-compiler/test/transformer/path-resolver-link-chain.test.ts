@@ -16,7 +16,7 @@ import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-too
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDefaultCompilerOptions, resolveMarkdownPath } from '../../src/transformer/path-resolver.js';
+import { resolveMarkdownPath } from '../../src/transformer/path-resolver.js';
 
 vi.mock('../../../utils/dist/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
@@ -45,10 +45,10 @@ describe.skipIf(CAPABILITY === null)('resolveMarkdownPath never resolves an impo
   it('throws the refusal for an import naming the link, instead of answering not found', () => {
     const containingFile = project();
 
-    expect(() => resolveMarkdownPath('./smb.md', containingFile, createDefaultCompilerOptions()))
+    expect(() => resolveMarkdownPath('./smb.md', containingFile))
       .toThrow(expect.objectContaining({ code: 'LINK_CHAIN_REFUSED' }));
     // Positive control: a local import resolves, and an absent one is still "not found".
-    expect(resolveMarkdownPath('./plain.md', containingFile, createDefaultCompilerOptions())).toMatch(/\/src\/plain\.md$/);
-    expect(resolveMarkdownPath('./gone.md', containingFile, createDefaultCompilerOptions())).toBeNull();
+    expect(resolveMarkdownPath('./plain.md', containingFile)).toMatch(/\/src\/plain\.md$/);
+    expect(resolveMarkdownPath('./gone.md', containingFile)).toBeNull();
   });
 });

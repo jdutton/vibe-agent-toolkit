@@ -141,7 +141,6 @@ export function tierOf(file: string): TestTier | undefined {
  * Unit entries first, then integration, then system; slowest first within a tier.
  */
 export const TEST_TIER_BUDGET_ALLOWLIST: readonly TestTierBudgetEntry[] = [
-  { file: 'packages/claude-marketplace/test/org/org-api-client.test.ts', measuredMs: 11576, mechanisms: [MECHANISM.unclassified], note: '102 cases driving an injected https transport through connect/inactivity timeouts and retry delays on real timers' },
   { file: 'packages/dev-tools/test/eslint-allowlist-ratchets.test.ts', measuredMs: 9124, mechanisms: [MECHANISM.eslint] },
   { file: 'packages/resources/test/parse-pool.test.ts', measuredMs: 6201, mechanisms: [MECHANISM.tempTree, MECHANISM.workerPool] },
   { file: 'packages/claude-marketplace/test/permission-matcher.test.ts', measuredMs: 5845, mechanisms: [MECHANISM.tempTree, MECHANISM.git] },

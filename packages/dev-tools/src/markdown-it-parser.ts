@@ -536,13 +536,11 @@ function collectHtmlAnchors(anchors: Set<string>, source: string): void {
   }
 }
 
-/** Everything one pass over the token stream yields. */
 interface MarkdownItFacts {
   spanFacts: SpanFacts;
   structure: StructureFacts;
 }
 
-/** Mutable state threaded through the single token walk. */
 interface TokenWalkState {
   spans: SourceSpan[];
   buckets: LinkBuckets;
@@ -683,7 +681,6 @@ function openMarkdownItSession(processor: MarkdownIt, content: string): ParseSes
 /** Built on first use and kept — see {@link markdownItParser}. */
 let sharedProcessor: MarkdownIt | undefined;
 
-/** The shared instance, built on first use. */
 function processor(): MarkdownIt {
   sharedProcessor ??= createMarkdownItProcessor();
   return sharedProcessor;

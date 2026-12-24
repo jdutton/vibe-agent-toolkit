@@ -187,9 +187,8 @@ More content`,
         "'./resources/core.md'",
       );
 
-      expect(definitions).toBeDefined();
-      expect(definitions?.length).toBeGreaterThan(0);
-      expect(definitions?.[0]?.fileName).toContain('core.md');
+      // The document, not the declaration beside it that TypeScript answers.
+      expect(definitions?.map((definition) => definition.fileName)).toEqual([safePath.join(projectDir, 'src/resources/core.md')]);
     });
 
     it('should provide go-to-definition for fragments', () => {
@@ -220,8 +219,7 @@ const frag = Core.fragments.purposeDriven;
 
       const diagnostics = languageService.getSemanticDiagnostics(fileName);
 
-      const markdownError = diagnostics.find((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n').includes('missing.md'));
-      expect(markdownError).toBeDefined();
+      expect(diagnostics.map((d) => d.messageText)).toContain('Cannot find markdown file: ./resources/missing.md');
     });
 
     it('should report error for non-existent fragment', () => {

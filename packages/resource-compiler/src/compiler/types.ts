@@ -40,8 +40,6 @@ export interface CompileOptions {
   inputDir: string;
   /** Output directory for compiled JavaScript/TypeScript */
   outputDir: string;
-  /** Enable watch mode for automatic recompilation */
-  watch?: boolean;
   /** Enable verbose logging */
   verbose?: boolean;
   /** File glob pattern (default: "**\/*.md") */

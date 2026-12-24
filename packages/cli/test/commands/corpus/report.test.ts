@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 import * as yaml from 'yaml';
 
-import { writeRunOutput, writeRunReport, type RunReport, type PluginRow } from '../../../src/commands/corpus/report.js';
+import { runDirectoryName, writeRunOutput, writeRunReport, type RunReport, type PluginRow } from '../../../src/commands/corpus/report.js';
 import { refusalCodeOf } from '../../../src/utils/command-refusal.js';
 
 const FROZEN_TIMESTAMP = '2026-05-01T18:34:56Z';
@@ -16,7 +16,7 @@ function readSummary(runDir: string): Record<string, unknown> {
   return yaml.parse(readFileSync(safePath.join(runDir, SUMMARY_FILE), 'utf-8')) as Record<string, unknown>;
 }
 
-function makeTempOutDir(): string {
+function makeRunDir(): string {
   return mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-corpus-report-'));
 }
 
@@ -50,7 +50,7 @@ function cleanRow(name: string, source = '.', filesScanned = 1): PluginRow {
 
 describe('writeRunReport', () => {
   it('writes summary.yaml with totals derived from plugin rows', async () => {
-    const outDir = makeTempOutDir();
+    const runDir = makeRunDir();
     const report = makeReport([
       cleanRow('a'),
       {
@@ -78,10 +78,7 @@ describe('writeRunReport', () => {
       },
     ]);
 
-    const runDir = writeRunReport(report, outDir);
-
-    const summaryPath = safePath.join(runDir, SUMMARY_FILE);
-    expect(statSync(summaryPath).isFile()).toBe(true);
+    writeRunReport(report, runDir);
 
     const written = readSummary(runDir);
 
@@ -98,20 +95,20 @@ describe('writeRunReport', () => {
   });
 
   it('includes reviewed total when --with-review was set', async () => {
-    const outDir = makeTempOutDir();
+    const runDir = makeRunDir();
     const reviewedRow = cleanRow('a');
     reviewedRow.review = { status: 'ok', duration_ms: 100, output_path: 'a-review.md' };
     const report = makeReport([reviewedRow]);
     report.flags.with_review = true;
 
-    const runDir = writeRunReport(report, outDir);
+    writeRunReport(report, runDir);
     const totals = readSummary(runDir)['totals'] as Record<string, number>;
     expect(totals['reviewed']).toBe(1);
     expect(totals['review_error']).toBe(0);
   });
 
   it('counts rows whose review lane failed in review_error', async () => {
-    const outDir = makeTempOutDir();
+    const runDir = makeRunDir();
     const okRow = cleanRow('a');
     okRow.review = {
       status: 'ok',
@@ -130,24 +127,24 @@ describe('writeRunReport', () => {
     const report = makeReport([okRow, partialRow]);
     report.flags.with_review = true;
 
-    const runDir = writeRunReport(report, outDir);
+    writeRunReport(report, runDir);
     const totals = readSummary(runDir)['totals'] as Record<string, number>;
     expect(totals['reviewed']).toBe(2);
     expect(totals['review_error']).toBe(1);
   });
 
-  it('creates a date-sha-named subdirectory under outDir', async () => {
-    const outDir = makeTempOutDir();
+  // The scan makes the run directory, once, before its first entry writes into it.
+  it('makes no directory: one that is gone refuses the run', () => {
     const report = makeReport([cleanRow('x', '.', 0)]);
+    const gone = safePath.join(makeRunDir(), 'gone');
 
-    const runDir = writeRunReport(report, outDir);
+    expect(refusalCodeOf(thrownBy(() => writeRunReport(report, gone)))).toBe('RUN_INCOMPLETE');
+  });
+});
 
-    // Run dir name format: <YYYY-MM-DD>-<short-sha>
-    // safePath.join always returns forward slashes (cross-platform), so split is safe here.
-    // eslint-disable-next-line local/no-hardcoded-path-split -- safePath normalizes to forward slashes
-    const segments = runDir.split('/');
-    const last = segments.at(-1) ?? '';
-    expect(last).toMatch(/^\d{4}-\d{2}-\d{2}-[a-f0-9]{8}$/);
+describe('runDirectoryName', () => {
+  it('is the UTC date of the run and the commit of VAT', () => {
+    expect(runDirectoryName({ generated_at: FROZEN_TIMESTAMP, vat_commit: 'bfba3329' })).toBe('2026-05-01-bfba3329');
   });
 });
 

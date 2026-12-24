@@ -183,13 +183,29 @@ describe('configFileFindings', () => {
 
   it('wants each file the config imports or reads by a fixed path hashed by both lint tasks, or globally', () => {
     const withInputs = (lint: string[], rootLint: string[]): string => turbo(lint, rootLint).replace('{"tasks"', '{"globalDependencies":["shared.json"],"tasks"');
-    writeFiles(tempRoot(), { 'eslint.config.js': CONFIG, 'turbo.json': withInputs(['$TURBO_ROOT$/rules/**', '$TURBO_ROOT$/data/list.ts'], ['rules/**', 'data/list.ts']) });
+    writeFiles(tempRoot(), { 'eslint.config.js': CONFIG, 'rules/local.cjs': '', 'turbo.json': withInputs(['$TURBO_ROOT$/rules/**', '$TURBO_ROOT$/data/list.ts'], ['rules/**', 'data/list.ts']) });
     expect(configFileFindings(tempRoot())).toEqual([]);
 
     writeFiles(tempRoot(), { 'turbo.json': withInputs(['$TURBO_ROOT$/data/list.ts'], ['rules/**']) });
     expect(configFileFindings(tempRoot()).map((f) => f.message)).toEqual([
       expect.stringMatching(/reads rules\/local\.cjs, which no input of the "lint" task/),
       expect.stringMatching(/reads data\/list\.ts, which no input of the "\/\/#lint:root" task/),
+    ]);
+  });
+
+  it('wants what those files load in turn, whichever way round they load each other', () => {
+    const inputs = (...names: string[]): string => turbo(names.map((name) => `$TURBO_ROOT$/${name}`), names);
+    writeFiles(tempRoot(), {
+      'eslint.config.js': "import local from './rules/local.cjs';\nimport './support.js';",
+      'rules/local.cjs': "const { x } = require('../lib/deep.cjs');\nconst path = require('node:path');\n// require('./comment.cjs')",
+      'lib/deep.cjs': "require('../rules/local.cjs');\nrequire('./deeper.cjs');",
+      'lib/deeper.cjs': '',
+      'support.js': "export * from './rules/local.cjs';",
+      'turbo.json': inputs('rules/*', 'support.js', 'lib/deep.cjs'),
+    });
+    expect(configFileFindings(tempRoot()).map((f) => f.message)).toEqual([
+      expect.stringMatching(/reads lib\/deeper\.cjs, which no input of the "lint" task/),
+      expect.stringMatching(/reads lib\/deeper\.cjs, which no input of the "\/\/#lint:root" task/),
     ]);
   });
 });

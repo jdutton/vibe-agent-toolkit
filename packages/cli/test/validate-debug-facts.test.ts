@@ -5,13 +5,9 @@
  */
 
 import { WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
-import { VALIDATE_DEBUG_FACTS_ENV } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
-import {
-  debugFactsDirectory,
-  validateDebugFacts,
-} from '../src/commands/validate-debug-facts.js';
+import { validateDebugFacts } from '../src/commands/validate-debug-facts.js';
 
 /** A counter snapshot: every counter at `base`, with `overrides` on top. */
 function snapshot(base: number, overrides: Partial<Record<WorkCounter, number>>): Readonly<Record<WorkCounter, number>> {
@@ -43,16 +39,5 @@ describe('validateDebugFacts', () => {
       parentStoreWritesUntilChildExit: 0,
       parentParseCacheWritesUntilChildExit: 0,
     });
-  });
-});
-
-describe('debugFactsDirectory', () => {
-  it('turns the seam off when the env is unset or empty', () => {
-    expect(debugFactsDirectory({})).toBeNull();
-    expect(debugFactsDirectory({ [VALIDATE_DEBUG_FACTS_ENV]: '' })).toBeNull();
-  });
-
-  it('names the directory the env names', () => {
-    expect(debugFactsDirectory({ [VALIDATE_DEBUG_FACTS_ENV]: '/tmp/facts' })).toBe('/tmp/facts');
   });
 });

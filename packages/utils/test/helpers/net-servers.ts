@@ -13,7 +13,7 @@ import { networkInterfaces } from 'node:os';
 
 import { onTestFinished, vi } from 'vitest';
 
-import type { NetRequest } from '../../src/net.js';
+import type { NetReadRequest, NetRequest } from '../../src/net.js';
 import { selfSignedCert } from '../../src/testing/self-signed-cert.js';
 
 const LOOPBACK = '127.0.0.1';
@@ -102,10 +102,10 @@ export class LocalServers {
     return await this.raw((socket) => socket.resume());
   }
 
-  /** A proxy that answers CONNECT with `status`, and opens the tunnel when it is 200. */
-  async tunnel(status: number): Promise<Listening> {
+  /** A proxy that answers CONNECT with `status`, and opens the tunnel when it is 200. `scheme` is how the proxy itself is reached. */
+  async tunnel(status: number, scheme: 'http' | 'https' = 'http'): Promise<Listening> {
     const received: Received[] = [];
-    const server = nodeHttp.createServer();
+    const server = scheme === 'https' ? nodeHttps.createServer(this.tls) : nodeHttp.createServer();
     server.on('connect', ({ method, url, headers }, client: Socket) => {
       received.push({ method, url, headers });
       if (status !== 200) {
@@ -115,7 +115,20 @@ export class LocalServers {
       const { hostname, port } = new URL(`http://${url ?? ''}`);
       openTunnel(client, { host: hostname, port: Number(port) }, 'HTTP/1.1 200 OK\r\n\r\n');
     });
-    return await this.#listen('http', server, received);
+    return await this.#listen(scheme, server, received);
+  }
+
+  /** A proxy that asks the target itself, with the headers it was sent. `scheme` is how the proxy itself is reached. */
+  async forward(scheme: 'http' | 'https' = 'http'): Promise<Listening> {
+    return await this[scheme]((request, response) => {
+      const asked = nodeHttp.request(request.url ?? '', { method: request.method, headers: request.headers, agent: false }, (answer) => {
+        response.writeHead(answer.statusCode ?? 0, answer.headers);
+        answer.pipe(response);
+      });
+      asked.on('error', () => response.destroy());
+      response.once('close', () => asked.destroy());
+      request.pipe(asked);
+    });
   }
 
   /** A SOCKS5 proxy that asks for no login and connects to whatever IPv4 address it is told. */
@@ -145,6 +158,8 @@ export class LocalServers {
 
   async #web(scheme: string, server: nodeHttp.Server | nodeHttps.Server, answer: RequestListener, address = LOOPBACK): Promise<Listening> {
     const received: Received[] = [];
+    // It would otherwise close a connection the client forgot, and hide that it did.
+    server.keepAliveTimeout = 0;
     server.on('request', (request, response) => {
       received.push({ method: request.method, url: request.url, headers: request.headers });
       answer(request, response);
@@ -265,8 +280,10 @@ export const over = (scheme: string, rest: string): string => `${scheme}://${res
 /** A time no test reaches: a wait this long ends by what the test does, or the test hangs. */
 export const NEVER_MS = 600_000;
 
+export type WriteRequest = Exclude<NetRequest, NetReadRequest>;
+
 /** A request that is read whole and never runs out of time. */
-export const READ: NetRequest = {
+export const READ: NetReadRequest = {
   method: 'GET',
   userAgent: 'vat-test',
   maxRedirects: 5,
@@ -276,4 +293,4 @@ export const READ: NetRequest = {
 };
 
 /** A link check's request. */
-export const CHECK: NetRequest = { ...READ, body: 'discard' };
+export const CHECK: NetReadRequest = { ...READ, body: 'discard' };

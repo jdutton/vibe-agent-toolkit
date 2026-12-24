@@ -54,6 +54,7 @@ export * from './testing/fault-fs.js';
 export { faultFsSpecOf, faultRuleOf, INJECTED_ERRNOS, injectedErrnoError } from './testing/fault-spec.js';
 export type { FaultFsSpec, FaultRule, FaultSpec, FsApi, FsOpFamily, InjectedErrno } from './testing/fault-spec.js';
 export * from './testing/hostile-tree.js';
+export * from './testing/impersonated-host.js';
 export * from './testing/io-moved.js';
 export * from './testing/lfs-fixture.js';
 export * from './testing/parse-limit-fixtures.js';

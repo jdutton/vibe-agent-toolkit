@@ -40,7 +40,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { shippingCodeSources } from '../src/package-sources.js';
-import { isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.js';
+import { isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf, sourceOf } from '../src/typescript-ast.cjs';
 
 import { shippingImporters } from './shipping-importers.js';
 
@@ -240,7 +240,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resource-compiler/src/transformer/ast-helpers.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/import-detector.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/module-generator.ts': PROJECT_TYPESCRIPT,
-  'packages/resource-compiler/src/transformer/path-resolver.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/transformer.ts': PROJECT_TYPESCRIPT,
 };
 

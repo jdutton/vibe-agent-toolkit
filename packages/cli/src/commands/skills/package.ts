@@ -21,7 +21,7 @@ import {
 import type { ParseResult } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Gate, type Report, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, issueLocation, isVatError, safePath, toForwardSlash, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
-import { findProjectRoot, followedStatSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findProjectRoot, followedStatSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
@@ -224,6 +224,7 @@ async function validateForPackage(
       validation: {},
       resourcesValidation: {},
       side: 'source',
+      unreadable: 'refuse',
     }),
   );
 
@@ -366,7 +367,7 @@ function calculateZipSize(skillPath: string, linkedFiles: string[], within: stri
 
 /** A path as the report publishes it: relative to the working directory, forward slashes. */
 function reportPath(path: string): string {
-  return toForwardSlash(safePath.relative(process.cwd(), safePath.resolve(path)));
+  return toForwardSlash(safePath.relative(currentDirectory(), safePath.resolve(path)));
 }
 
 /** The frontmatter `version` as the report publishes it: a string, or `null` when none is declared. */
@@ -576,7 +577,7 @@ function runPackage(
   const skillPath = resolvePackageSource(skillPathArg);
   // Spec §7: `vat skills package` requires a projectRoot — fails fast at
   // the CLI boundary if no config or git ancestor exists.
-  const projectRoot = requireProjectRoot(process.cwd(), 'vat skills package');
+  const projectRoot = requireProjectRoot(currentDirectory(), 'vat skills package');
 
   logger.info(`📦 Packaging skill: ${skillPathArg}`);
   const target = resolveTarget(options.target ?? DEFAULT_TARGET);

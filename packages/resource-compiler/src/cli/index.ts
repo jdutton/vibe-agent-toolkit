@@ -2,12 +2,12 @@
  * CLI entry point for resource compiler
  */
 
+import { readEnv } from '@vibe-agent-toolkit/utils/io';
 import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
 import { Command } from 'commander';
 
 import { registerCompileCommand } from './compile-command.js';
 import { registerGenerateTypesCommand } from './generate-types-command.js';
-import { registerWatchCommand } from './watch-command.js';
 
 /**
  * Create and configure the CLI program
@@ -24,7 +24,6 @@ export function createCLIProgram(): Command {
 
   // Register commands
   registerCompileCommand(program);
-  registerWatchCommand(program);
   registerGenerateTypesCommand(program);
 
   return program;
@@ -50,7 +49,7 @@ export async function runCLI(argv?: string[]): Promise<void> {
   // to truncating with nothing to distinguish it from a working run. Read from
   // the environment rather than a parsed flag because this has to happen before
   // Commander sees the arguments, and this CLI declares no global `--debug`.
-  if (process.env['VAT_DEBUG'] === '1') {
+  if (readEnv('VAT_DEBUG') === '1') {
     console.error(`[vat debug] ${describeStdioBlocking(stdioBlocking)}`);
   }
 

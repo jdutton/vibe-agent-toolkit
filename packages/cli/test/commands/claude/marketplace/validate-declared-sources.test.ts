@@ -26,23 +26,18 @@
  * resolution — the half that was wrong — is what is under test.
  */
 
-import nodeFs, { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import nodeFs, { chmodSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { MarketplaceValidateReport } from '../../../../src/commands/claude/marketplace/validate-schema.js';
 import { runMarketplaceValidatePhase } from '../../../../src/commands/claude/marketplace/validate.js';
 import { publishedPhase } from '../../../helpers/published-phase.js';
-import { errno, realBehind, refuseOnDefault, refusingOnly } from '../../../helpers/refusal-doubles.js';
+import { errno, refuseOnDefault } from '../../../helpers/refusal-doubles.js';
 import { reportData } from '../../../report-envelope.js';
-
-// `readdirSync` is a named import in the command, so the refused-`skills/` case injects at the
-// module seam. A source's `stat` goes through utils' link-following, which reaches the kernel through
-// the DEFAULT `node:fs` object, so the refused-source case injects there. Every other case is real.
-vi.mock('node:fs', async (importOriginal) =>
-  (await import('../../../helpers/refusal-doubles.js')).spiedModule(importOriginal, ['readdirSync']));
 
 const RUN_INTEGRITY_CODE = 'RESOURCE_CHECK_BROKEN';
 /**
@@ -53,6 +48,7 @@ const RUN_INTEGRITY_CODE = 'RESOURCE_CHECK_BROKEN';
 const SYMLINK_CAP = symlinkCapability();
 const MANIFEST_DIR = '.claude-plugin';
 const PLUGIN_JSON = 'plugin.json';
+const HOOKS_JSON = 'hooks/hooks.json';
 /** The root-relative path most cases put their declared plugin at. */
 const PLUGIN_A = 'plugins/a';
 /** The one declared entry most cases share: `a`, at the conventional location. */
@@ -148,6 +144,23 @@ async function expectUnreadRefusal(root: string, unreadPath: string): Promise<Ma
   expect(integrity[0]?.severity).toBe('error');
   expect(integrity[0]?.message).toContain(`\`${unreadPath}\``);
   return doc;
+}
+
+/** The refusal of `HOOKS_JSON` alone, beside the finding of the plugin's broken `.mcp.json`. */
+async function expectHooksUnreadBesideMcp(root: string): Promise<void> {
+  const doc = await expectUnreadRefusal(root, `${PLUGIN_A}/${HOOKS_JSON}`);
+  const codesAt = (path: string): string[] => doc.findings.filter(({ location }) => location === path).map(({ code }) => code);
+  expect(codesAt(`${PLUGIN_A}/${HOOKS_JSON}`)).toEqual(['SCAN_PATH_UNREADABLE']);
+  expect(codesAt(`${PLUGIN_A}/.mcp.json`)).toEqual(['PLUGIN_INVALID_JSON']);
+}
+
+/** A marketplace of plugin `a`, whose `.mcp.json` is broken and whose `hooks/` is empty. */
+function writeBrokenMcp(root: string): string {
+  writeMarketplace(root, [DECLARED_A]);
+  writePlugin(safePath.join(root, PLUGIN_A), 'a');
+  mkdirSyncReal(safePath.join(root, PLUGIN_A, 'hooks'));
+  writeFileSync(safePath.join(root, PLUGIN_A, '.mcp.json'), '{bad');
+  return root;
 }
 
 describe('marketplace validate — the denominator is the DECLARED local sources', () => {
@@ -305,17 +318,94 @@ describe('marketplace validate — the denominator is the DECLARED local sources
     writeMarketplace(root, [DECLARED_A]);
     writePlugin(safePath.join(root, PLUGIN_A), 'a');
     mkdirSyncReal(safePath.join(root, PLUGIN_A, 'skills', 's1'), { recursive: true });
-    vi.mocked(readdirSync).mockImplementation(
-      refusingOnly(safePath.join(root, PLUGIN_A, 'skills'), errno('EACCES'), realBehind(readdirSync)),
-    );
+    refuseOnDefault(nodeFs, 'readdirSync', safePath.join(root, PLUGIN_A, 'skills'), errno('EACCES'));
 
     try {
       const doc = await expectUnreadRefusal(root, 'plugins/a/skills');
       const unreadable = doc.findings.filter((i) => i.code === 'SCAN_PATH_UNREADABLE');
-      expect(unreadable.map((i) => i.location)).toEqual(['plugins/a/skills']);
-      expect(unreadable[0]?.message).toContain('EACCES');
+      // One from the agent-instruction check, one from the skills this lane could not list.
+      expect(unreadable.map((i) => i.location)).toEqual(['plugins/a/skills', 'plugins/a/skills']);
+      for (const { message } of unreadable) expect(message).toContain('EACCES');
     } finally {
-      vi.mocked(readdirSync).mockRestore();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each([HOOKS_JSON, '.mcp.json'])('reports a declared plugin whose %s is not JSON, which Claude would not load', async (file) => {
+    const root = safePath.join(tmp, `asset-not-json-${file.replaceAll('/', '-')}`);
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    mkdirSyncReal(safePath.join(root, PLUGIN_A, 'hooks'), { recursive: true });
+    writeFileSync(safePath.join(root, PLUGIN_A, file), '{bad');
+
+    const { exitCode, doc } = await validate(root);
+
+    expect(exitCode).toBe(1);
+    expect(doc.findings.filter((i) => i.severity === 'error').map((i) => [i.code, i.location])).toEqual([
+      ['PLUGIN_INVALID_JSON', `${PLUGIN_A}/${file}`],
+    ]);
+    expect(reportData(doc).plugins.map((p) => [p.path, p.manifestRead, p.summary.errors])).toEqual([[PLUGIN_A, true, 1]]);
+  });
+
+  it('reports a hooks.json with a byte-order mark, and passes a well-formed one', async () => {
+    const root = safePath.join(tmp, 'asset-marked');
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    const hooks = safePath.join(root, PLUGIN_A, HOOKS_JSON);
+    writeJson(hooks, { hooks: {} });
+    await expectPassedValidating(root, [['a', PLUGIN_A]]);
+
+    writeFileSync(hooks, '\uFEFF{"hooks":{}}');
+    const { exitCode, doc } = await validate(root);
+    expect(exitCode).toBe(1);
+    expect(doc.findings.map((i) => i.code)).toContain('PLUGIN_INVALID_JSON');
+  });
+
+  it('refuses the RUN when the OS will not read a plugin\'s hooks.json', async () => {
+    const root = safePath.join(tmp, 'hooks-unreadable');
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    mkdirSyncReal(safePath.join(root, PLUGIN_A, HOOKS_JSON), { recursive: true });
+
+    const doc = await expectUnreadRefusal(root, `${PLUGIN_A}/${HOOKS_JSON}`);
+    const unreadable = doc.findings.filter((i) => i.code === 'SCAN_PATH_UNREADABLE');
+    expect(unreadable.map((i) => i.location)).toEqual([`${PLUGIN_A}/${HOOKS_JSON}`]);
+    expect(unreadable[0]?.message).toContain('EISDIR');
+    expect(unreadable[0]?.message).not.toContain(toForwardSlash(tmp));
+    expect(reportData(doc).plugins.map((p) => [p.path, p.manifestRead])).toEqual([[PLUGIN_A, true]]);
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('keeps every other finding beside a hooks/ the OS will not open', async () => {
+    const root = writeBrokenMcp(safePath.join(tmp, 'hooks-dir-unreadable'));
+    const hooks = safePath.join(root, PLUGIN_A, 'hooks');
+    chmodSync(hooks, 0o000);
+    try {
+      await expectHooksUnreadBesideMcp(root);
+    } finally {
+      chmodSync(hooks, 0o755);
+    }
+  });
+
+  it('keeps every other finding beside a hooks.json that links to itself', async ({ skip }) => {
+    const cap = SYMLINK_CAP ?? skip();
+    const root = writeBrokenMcp(safePath.join(tmp, 'hooks-self-link'));
+    createSymlink(cap, 'hooks.json', safePath.join(root, PLUGIN_A, HOOKS_JSON), 'file');
+    await expectHooksUnreadBesideMcp(root);
+  });
+
+  it('refuses the RUN when the OS will not list a directory of a skill\'s bundled resources', async () => {
+    const root = safePath.join(tmp, 'skill-resources-unlistable');
+    writeMarketplace(root, [DECLARED_A]);
+    writePlugin(safePath.join(root, PLUGIN_A), 'a');
+    const skill = safePath.join(root, PLUGIN_A, 'skills', 's1');
+    const references = safePath.join(skill, 'references');
+    mkdirSyncReal(references, { recursive: true });
+    writeFileSync(safePath.join(skill, 'SKILL.md'), '---\nname: s1\ndescription: A skill with a directory the system will not list.\n---\n\nBody.\n');
+    refuseOnDefault(nodeFs, 'readdirSync', references, errno('EACCES'));
+    try {
+      await expectUnreadRefusal(root, 'plugins/a/skills/s1/SKILL.md');
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 
@@ -626,6 +716,16 @@ describe.skipIf(SYMLINK_CAP === null)('marketplace validate — containment hold
     createSymlink(cap, safePath.join(outsideSkills, 'leak', 'SKILL.md'), safePath.join(root, SKILL_LEAK), 'file');
 
     await expectRefusedBelowSource(root, SKILL_LEAK);
+  });
+
+  it('refuses a hooks.json file link that points out, by name, and does not parse it', async () => {
+    const { root, plugin } = containedPluginRoot('hooks-out');
+    const outsideHooks = safePath.join(tmp, 'outside', 'broken-hooks.json');
+    writeFileSync(outsideHooks, '{bad');
+    mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
+    createSymlink(cap, outsideHooks, safePath.join(plugin, HOOKS_JSON), 'file');
+
+    await expectRefusedBelowSource(root, `${PLUGIN_A}/${HOOKS_JSON}`);
   });
 
   it('refuses a plugin.json file link that points out, by name, and does not parse it', async () => {

@@ -3,7 +3,6 @@
  * Top-level command: vat audit [path]
  */
 
-import * as fs from 'node:fs';
 import { basename } from 'node:path';
 
 import {
@@ -45,6 +44,7 @@ import {
   validatePlugin,
   type ClaudeMarketplaceInventory,
   type ClaudePluginInventory,
+  type ClaudePluginInventoryOptions,
   type CompatibilityResult,
   type EffectiveSettings,
   type Target,
@@ -71,11 +71,13 @@ import {
   type SeverityConfig,
   type SeverityCounts,
   resolveFindings,
+  compareSeverity,
+  type IssueSeverity,
   type ValidationIssue,
   withAddedFindings,
   type ValidationConfig,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, mapInOrder, relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, fsFaultOf, isPathAbsentError, issueLocation, relativeEscapesRoot, safePath, toForwardSlash, appendAll } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
 import {
   gitFindRoot,
@@ -83,7 +85,7 @@ import {
   isGitUrl,
   parseGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
-import { followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches, lstatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import {
@@ -109,7 +111,7 @@ import {
   issuesToRenderAtVerbosity,
 } from '../utils/issue-rendering.js';
 import { createLogger } from '../utils/logger.js';
-import { classifyInputFault, readInputFile, unlistableDirectoryRefusal } from '../utils/project-root-policy.js';
+import { classifyInputFault, refuseUnreadableOperatorFile, unlistableDirectoryRefusal } from '../utils/project-root-policy.js';
 import { relativizePath } from '../utils/relativize-paths.js';
 import { type RunContext, runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
 import { RUN_INTEGRITY_CODE } from '../utils/run-integrity.js';
@@ -128,6 +130,7 @@ import {
 } from './audit/distributed-tree.js';
 import { withClonedRepo } from './audit/git-url-clone.js';
 import { addMisconfigurationIssues, buildHierarchicalOutput, type HierarchicalOutput } from './audit/hierarchical-output.js';
+import { inventoryRowIssue, withRelativePath } from './audit/inventory-findings.js';
 import {
   renderProvenanceHeader,
   rewritePathsInResults,
@@ -154,7 +157,11 @@ import {
  * with them to every lane that validates a skill, so each project root an audit
  * reaches is crawled once per run (see {@link withAuditRun}, which opens the run).
  */
-type AuditRunOptions = AuditOptions & { readonly registries: RunSkillRegistries };
+type AuditRunOptions = AuditOptions & {
+  readonly registries: RunSkillRegistries;
+  /** Whose files the run reads: `claudeSettings` for what Claude installed (`--user`), `operatorPath` for a path it was given. */
+  readonly purpose: ClaudePluginInventoryOptions['purpose'];
+};
 
 /**
  * An audit's options with the `validation:` its caller sets in place of every one the project's
@@ -712,7 +719,7 @@ async function validateSingleSkill(
 
   // Fallback: basic validation. Severity is applied by `applySeverityFilter`.
   // The audited skill is the verb's input.
-  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
+  const validateOptions: ValidateOptions = { skillPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', unreadable: 'report', run: options.registries };
   if (options.warnUnreferencedFiles) {
     validateOptions.checkUnreferencedFiles = true;
   }
@@ -819,6 +826,10 @@ Description:
   for URL forms.
   Default: current directory
   Use --user to audit user-level installation automatically
+
+  Name a plugin or a marketplace to check what it declares: from a directory
+  above it, or with --user, a component file its manifest names that is not
+  there, or a plugin source that is not, goes unreported.
 
   --user scope:
   - By default, scans $CLAUDE_CONFIG_DIR if set, otherwise ~/.claude.
@@ -1029,7 +1040,7 @@ async function auditUserDirectories(
     // In order: the targets share the run and the logger.
     await forEachInOrder(targets, async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
-      appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run), logger, scanRoot));
+      appendAll(scanned, await auditSubject(target, recursive, inAuditRun({ ...options, validation: undefined }, run, 'claudeSettings'), logger, scanRoot));
     });
 
     // The `--user` report is assembled here rather than by `buildAuditReport`, so
@@ -1098,7 +1109,7 @@ function deriveScanRoot(targetPath: string): string {
  * root. `null` (no config and no git anywhere above) falls back to the target.
  */
 function deriveConfigRoot(targetPath: string | undefined): string {
-  const start = targetPath === undefined ? process.cwd() : deriveScanRoot(targetPath);
+  const start = targetPath === undefined ? currentDirectory() : deriveScanRoot(targetPath);
   return findProjectRoot(start) ?? start;
 }
 
@@ -1291,7 +1302,7 @@ function refuseUnusableSettingsFlag(options: AuditCommandOptions): void {
     throw new CommandRefusalError('USAGE_INVALID', '--settings is not supported with --user. Audit the plugin directory with --compat --settings instead, or drop --settings.');
   }
   if (typeof options.settings !== 'string') return;
-  readInputFile(safePath.resolve(options.settings), { origin: 'argument', message: `Path does not exist: ${safePath.resolve(options.settings)}` });
+  refuseUnreadableOperatorFile(safePath.resolve(options.settings), { origin: 'argument', message: `Path does not exist: ${safePath.resolve(options.settings)}` });
 }
 
 /**
@@ -1357,7 +1368,7 @@ async function auditReportInRun(
   logger.debug(`Auditing resources at: ${scanPath}`);
 
   const scanRoot = deriveScanRoot(scanPath);
-  const scanned = await auditSubject(scanPath, recursive, inAuditRun(options, run), logger, scanRoot);
+  const scanned = await auditSubject(scanPath, recursive, inAuditRun(options, run, 'operatorPath'), logger, scanRoot);
 
   // Build config-aware context scoped to the single derived config root —
   // used by compat analysis to resolve the plugin-level `targets` union.
@@ -1522,7 +1533,7 @@ export async function auditCommand(
       return;
     }
 
-    const scanPath = targetPath ? safePath.resolve(targetPath) : process.cwd();
+    const scanPath = targetPath ? safePath.resolve(targetPath) : currentDirectory();
     const unusable = await unusableRootRefusal(scanPath);
     if (unusable !== undefined) throw unusable;
     process.exit(exitCodeForReport(publishAudit(await buildAuditAtPath(scanPath, options), [])));
@@ -1555,7 +1566,7 @@ export async function auditCommand(
 async function unusableRootRefusal(scanPath: string): Promise<unknown> {
   let isDirectory: boolean;
   try {
-    isDirectory = fs.lstatSync(scanPath).isDirectory();
+    isDirectory = lstatSync(scanPath).isDirectory();
   } catch (error) {
     // Absent is the invocation's mistake; any other error (an `EACCES` parent) is
     // the input's refusal — never a scan that starts anyway.
@@ -1570,205 +1581,124 @@ async function unusableRootRefusal(scanPath: string): Promise<unknown> {
   );
 }
 
-/**
- * Dispatch a single surface to the matching validator. Keeps the multi-surface
- * branch of {@link auditSubject} focused so cognitive complexity stays
- * within the ESLint budget.
- */
-function validateSurface(
-  surface: Surface,
-  options: AuditRunOptions,
-  logger: ReturnType<typeof createLogger>,
-  locationRoot: string,
-): Promise<ValidationResult> {
-  if (surface.type === RESOURCE_TYPE_AGENT_SKILL) {
-    // No crawl: this arm only runs for a MULTI-surface root, which in practice is
-    // skill-claude-plugin (SKILL.md beside .claude-plugin/plugin.json). The plugin
-    // surface below crawls that same directory at any depth, so crawling here
-    // would report every agent-instruction file in it a second time.
-    return validateSingleSkill(surface.path, options, logger, locationRoot, false);
-  }
-  if (surface.type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
-    return validatePlugin(surface.path, { locationRoot });
-  }
-  return validateMarketplace(surface.path, { locationRoot });
+/** What every step of auditing one named path is told. */
+interface SubjectScan {
+  readonly recursive: boolean;
+  readonly options: AuditRunOptions;
+  readonly logger: ReturnType<typeof createLogger>;
+  readonly locationRoot: string;
 }
 
 /**
- * Validate every surface enumerated at a directory root (used when
- * `enumerateSurfaces` returns more than one — e.g., skill-claude-plugin).
- */
-function validateMultipleSurfaces(
-  surfaces: readonly Surface[],
-  scanPath: string,
-  options: AuditRunOptions,
-  logger: ReturnType<typeof createLogger>,
-  locationRoot: string,
-): Promise<ValidationResult[]> {
-  logger.debug(
-    `Detected ${surfaces.length.toString()} surfaces at ${scanPath}: ${surfaces.map((s) => s.type).join(', ')}`,
-  );
-  // In order: the surfaces share the population cache and the logger.
-  return mapInOrder(surfaces, (surface) => validateSurface(surface, options, logger, locationRoot));
-}
-
-/**
- * Additive inventory-detector pass — runs the pure-function detectors
- * introduced in Tasks 3.2/3.3/4b.1 alongside the existing audit pipeline.
- * This is NOT a replacement for any existing walker; it is a parallel check
- * that appends findings to the same ValidationResult after the primary
- * validation has already run.
+ * Validate every surface at a directory root that has more than one (a SKILL.md beside a plugin or a marketplace). The
+ * other plugins of a marketplace among them are not entered.
  *
- * When `prebuiltInv` is provided for the `claude-plugin` type, the caller has
- * already extracted the inventory (e.g., to surface parse errors) and the
- * extractor is not called again.
+ * No crawl for the skill: the plugin surface crawls that same directory at any depth, so crawling here would report
+ * every agent-instruction file in it a second time.
  */
-async function runInventoryDetectors(
-  scanPath: string,
-  type: ValidationResult['type'],
-  locationRoot: string,
-  prebuiltInv?: ClaudePluginInventory | ClaudeMarketplaceInventory,
-): Promise<ValidationIssue[]> {
-  if (type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
-    const inv = prebuiltInv?.kind === 'plugin' ? prebuiltInv : await pluginInventoryAt(scanPath);
-    return [
-      ...detectDeclaredButMissing(inv, locationRoot),
-      ...detectPresentButUndeclared(inv, locationRoot),
-      ...detectReferenceTargetMissing(inv, locationRoot),
-      ...(inv.vendor === 'claude-code' ? detectSkillClaudePluginNameMismatch(inv, locationRoot) : []),
-    ];
-  }
-  if (type === 'marketplace') {
-    const inv = prebuiltInv?.kind === 'marketplace' ? prebuiltInv : await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot });
-    return detectMarketplacePluginSourceMissing(inv, locationRoot);
-  }
-  return [];
-}
-
-/**
- * Recurse into co-located, path-source plugins declared by a marketplace and
- * dispatch each through the same audit pipeline used when audit is pointed
- * directly at a plugin.
- *
- * Only `discovered.plugins[]` are visited — the marketplace extractor populates
- * that list with path-source entries that exist on disk; remote (git/npm)
- * sources never appear there. Each plugin path is also de-duplicated and
- * compared against the marketplace path itself to avoid re-auditing a
- * co-located self-source (e.g., `source: "./"`).
- */
-async function recurseIntoMarketplacePlugins(
-  marketplaceInv: ClaudeMarketplaceInventory,
-  recursive: boolean,
-  options: AuditRunOptions,
-  logger: ReturnType<typeof createLogger>,
-  locationRoot: string,
-): Promise<ValidationResult[]> {
-  const marketplaceRoot = safePath.resolve(marketplaceInv.path);
-  const seen = new Set<string>([marketplaceRoot]);
+async function auditSurfaces(surfaces: readonly Surface[], scan: SubjectScan): Promise<ValidationResult[]> {
+  const { options, logger, locationRoot } = scan;
+  // A skill that is a surface here is not validated again as a part of the plugin beside it.
+  const validated = new Set(surfaces.filter((surface) => surface.type === RESOURCE_TYPE_AGENT_SKILL).map((surface) => safePath.resolve(surface.path)));
   const results: ValidationResult[] = [];
-  // In order: the `seen` dedupe must see each plugin before the next one starts.
-  await forEachInOrder(marketplaceInv.discovered.plugins, async (plugin) => {
-    const pluginPath = safePath.resolve(plugin.path);
-    if (seen.has(pluginPath)) {
-      logger.debug(`  Skipping marketplace-recurse into already-visited path: ${pluginPath}`);
-      return;
+  // In order: the surfaces share the population cache and the logger.
+  await forEachInOrder(surfaces, async ({ type, path }) => {
+    if (type === RESOURCE_TYPE_AGENT_SKILL) {
+      results.push(await validateSingleSkill(path, options, logger, locationRoot, false));
+    } else if (type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
+      appendAll(results, await auditPlugin(path, await validatePlugin(path, { locationRoot }), scan, validated));
+    } else {
+      results.push(await validateMarketplace(path, { locationRoot }));
+      if (!surfaces.some((surface) => surface.type === RESOURCE_TYPE_CLAUDE_PLUGIN)) appendAll(results, await auditOwnPlugin(path, scan, validated));
     }
-    seen.add(pluginPath);
-    logger.debug(`  Recursing into marketplace path-source plugin: ${pluginPath}`);
-    // Same run root — recursing into a co-located plugin must NOT re-anchor.
-    const pluginResults = await auditSubject(pluginPath, recursive, options, logger, locationRoot);
-    appendAll(results, pluginResults);
   });
   return results;
 }
 
-/**
- * Append plugin inventory findings to the matching plugin result in a
- * multi-surface result list. Mutates in place.
- */
-async function appendPluginInventoryToSurfaceResults(
-  surfaceResults: ValidationResult[],
-  scanPath: string,
-  logger: ReturnType<typeof createLogger>,
-  locationRoot: string,
-): Promise<void> {
-  const inventoryIssues = await runInventoryDetectors(scanPath, RESOURCE_TYPE_CLAUDE_PLUGIN, locationRoot);
-  logger.debug(`Inventory detectors emitted ${inventoryIssues.length.toString()} issues for plugin (multi-surface) at ${scanPath}`);
-  for (const r of surfaceResults) {
-    if (r.type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
-      appendIssues(r, inventoryIssues);
-      break;
-    }
-  }
+/** The plugin at `dir`, whose manifest's findings are on `result`, and every skill it ships that is not in `validated`. */
+async function auditPlugin(dir: string, result: ValidationResult, scan: SubjectScan, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
+  const inv = await pluginInventoryAt(dir, scan.options.purpose);
+  const results = [result, ...await validatePluginSkills(inv, scan, validated)];
+  appendIssues(result, detectorFindings(inv, scan.locationRoot));
+  fileReadFailures(result, inv.parseErrors.filter(({ path }) => !validated.has(path)), results, scan.locationRoot);
+  return results;
 }
 
 /**
- * Surface `inventory.parseErrors[]` as `PLUGIN_INVALID_JSON` findings on
- * `result`, skipping the entries another lane already files under their own
- * code:
- *
- * - the plugin.json manifest entry, covered by `validatePlugin`;
- * - every `SKILL.md` entry. The skill extractor records a SKILL.md it could
- *   not open, could not parse, or could not link-walk on the plugin's
- *   `parseErrors[]` — and each of those is the SKILL's finding, filed on the
- *   skill by its own validation (`SCAN_PATH_UNREADABLE`,
- *   `SKILL_MISSING_FRONTMATTER`) in both the plugin-target lane
- *   (`validatePluginSkillsViaInventory`, over the same inventory) and the
- *   directory lane (the walk reaches every SKILL.md beneath the plugin).
- *   Re-filing it here was a second copy under a code that names a file it is
- *   not (plugin.json) and a format it is not (JSON), at error severity beside
- *   the skill lane's warning, and carrying the build host's absolute path.
- *
- * What remains — hooks/hooks.json, .mcp.json, a directory the crawl could not
- * list — is appended with error severity when the SUBJECT is defective, and
- * as `SCAN_PATH_UNREADABLE` (warning) when the row is marked `unreadable`
- * (the OS refused the path); the message is spelled scan-root-relative
- * wherever it names the file.
+ * The marketplace at `dir`, whose manifest's findings are on `result`, the plugin it is itself, and each other plugin it
+ * holds on this disk as if it were named. Its remote plugins (git, npm) are declarations: they are not fetched.
  */
-function appendInventoryParseErrors(
-	result: ValidationResult,
-	inv: ClaudePluginInventory,
-	locationRoot: string,
+async function auditMarketplace(dir: string, result: ValidationResult, scan: SubjectScan): Promise<ValidationResult[]> {
+  const { recursive, options, logger, locationRoot } = scan;
+  const inv = await extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose });
+  appendIssues(result, detectorFindings(inv, locationRoot));
+  fileReadFailures(result, inv.parseErrors, [result], locationRoot);
+  const results = [result, ...await auditOwnPlugin(dir, scan, new Set())];
+  const seen = new Set<string>([safePath.resolve(dir)]);
+  // In order: the `seen` dedupe must see each plugin before the next one starts.
+  await forEachInOrder(inv.discovered.plugins, async (plugin) => {
+    const pluginPath = safePath.resolve(plugin.path);
+    if (seen.has(pluginPath)) return;
+    seen.add(pluginPath);
+    logger.debug(`  Recursing into marketplace path-source plugin: ${pluginPath}`);
+    // Same run root: a plugin of the marketplace is not re-anchored.
+    appendAll(results, await auditSubject(pluginPath, recursive, options, logger, locationRoot));
+  });
+  return results;
+}
+
+/** The plugin a marketplace is itself: `enumerateSurfaces` names only the marketplace when it holds its own directory (`"./"`). */
+async function auditOwnPlugin(dir: string, scan: SubjectScan, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
+  return hasPluginManifest(dir) ? auditPlugin(dir, await validatePlugin(dir, { locationRoot: scan.locationRoot }), scan, validated) : [];
+}
+
+/** Whether a marketplace's own directory has a plugin.json, readable or not. */
+function hasPluginManifest(dir: string): boolean {
+  return pathPresent(safePath.join(dir, '.claude-plugin', 'plugin.json'), { follow: dir }, everywhere('source'), 'probe');
+}
+
+/**
+ * File on `result` each file or directory of an inventory that could not be read or used: the one way `rows` reach a result.
+ *
+ * One file, one finding: a file that already has one in `results`, all of this audit so far, is not filed again (a
+ * manifest its validator refused, a SKILL.md the skill's own validation reported), nor is a path beneath a directory
+ * the system refused.
+ */
+function fileReadFailures(
+  result: ValidationResult,
+  rows: ClaudePluginInventory['parseErrors'],
+  results: readonly ValidationResult[],
+  locationRoot: string,
 ): void {
-	const pluginJsonSuffix = safePath.join('.claude-plugin', 'plugin.json');
-	// One refused path, one refusal: the distributed-tree detector crawls the
-	// same directories and files the ones it cannot list on this same result.
-	const refusalsFiled = new Set(
-		result.issues.filter((issue) => issue.code === 'SCAN_PATH_UNREADABLE').map((issue) => issue.location),
-	);
-	const parseIssues: ValidationIssue[] = [];
-	for (const err of inv.parseErrors) {
-		if (err.path.endsWith(pluginJsonSuffix) || basename(err.path) === 'SKILL.md') continue;
-		const location = issueLocation(err.path, locationRoot);
-		if (err.parseRefused !== undefined) {
-			// Read but never parsed: its own code, not a JSON defect, in the one
-			// refusal sentence built here from the row's code and reason, located
-			// against this report's root. The skill lane may already have filed it
-			// on this result — one file, one finding.
-			if (!result.issues.some((issue) => issue.code === err.parseRefused && issue.location === location)) {
-				appendAll(parseIssues, notAdmittedIssues(
-					{ unreadable: [], parseRefused: [{ filePath: err.path, code: err.parseRefused, reason: err.message }] },
-					{ locationRoot, consequence: SKILL_REACHED_REFUSAL_CONSEQUENCE },
-				));
-			}
-			continue;
-		}
-		const message = withRelativePath(err.message, err.path, locationRoot);
-		if (err.unreadable !== true) {
-			parseIssues.push({ severity: 'error', code: 'PLUGIN_INVALID_JSON', message, location });
-			continue;
-		}
-		// A path the OS refused was not examined; that is the run degrading, not
-		// a defect of the plugin, and it is filed at the severity every other lane
-		// gives a refusal. Under `PLUGIN_INVALID_JSON` (error) an `EACCES` on one
-		// skill directory failed the whole audit over a mode bit.
-		if (refusalsFiled.has(location)) continue;
-		refusalsFiled.add(location);
-		parseIssues.push(materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${message}` }));
-	}
-	// Status was hand-set to 'error' here while the counts and description kept
-	// describing the pre-append list. One appender derives all three.
-	appendIssues(result, parseIssues);
+  const refused = rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path);
+  const filed = new Set(results.flatMap(({ issues }) => issues.map(({ location }) => location)));
+  const isBeneathRefused = (path: string): boolean => refused.some((directory) => directory !== path && isWithin(directory, path));
+  const failures = rows.flatMap((row): ValidationIssue[] => {
+    const location = issueLocation(row.path, locationRoot);
+    if (filed.has(location)) return [];
+    if (row.parseRefused !== undefined) {
+      // Read but never parsed: its own code, and the one refusal sentence, located against this report's root.
+      return notAdmittedIssues(
+        { unreadable: [], parseRefused: [{ filePath: row.path, code: row.parseRefused, reason: row.message }] },
+        { locationRoot, consequence: SKILL_REACHED_REFUSAL_CONSEQUENCE },
+      );
+    }
+    return row.unreadable === true && isBeneathRefused(row.path) ? [] : [inventoryRowIssue(row, locationRoot)];
+  });
+  appendIssues(result, failures);
+}
+
+/** What the detectors say of the plugin or marketplace the audit was told of. One met from above is not judged by them. */
+function detectorFindings(inv: ClaudePluginInventory | ClaudeMarketplaceInventory, locationRoot: string): ValidationIssue[] {
+  const findings = inv.kind === 'marketplace' ? detectMarketplacePluginSourceMissing(inv, locationRoot) : [
+    ...detectDeclaredButMissing(inv, locationRoot),
+    ...detectPresentButUndeclared(inv, locationRoot),
+    ...detectReferenceTargetMissing(inv, locationRoot),
+    ...(inv.vendor === 'claude-code' ? detectSkillClaudePluginNameMismatch(inv, locationRoot) : []),
+  ];
+  // What the system refused to show is not known to be missing.
+  const refused = new Set(inv.parseErrors.filter(({ unreadable }) => unreadable === true).map(({ path }) => issueLocation(path, locationRoot)));
+  return findings.filter(({ location }) => location === undefined || !refused.has(location));
 }
 
 /**
@@ -1791,8 +1721,8 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 }
 
 /** The command's options inside `run`: its skill registries ride with them. */
-function inAuditRun(options: AuditOptions, run: RunContext): AuditRunOptions {
-	return { ...options, registries: runSkillRegistries(run) };
+function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose']): AuditRunOptions {
+	return { ...options, registries: runSkillRegistries(run), purpose };
 }
 
 /**
@@ -1809,7 +1739,7 @@ function inAuditRun(options: AuditOptions, run: RunContext): AuditRunOptions {
  * Guarding the seven dispatch sites individually would have been the same mistake
  * a seventh time. This function is what every one of them is reached through, so
  * it is where "the environment refused this subject" becomes a finding instead of
- * an abort. It is also the recursion point — `recurseIntoMarketplacePlugins` and
+ * an abort. It is also the recursion point — `auditMarketplace` and
  * the `--user` target loop both re-enter here, inside the audit's one run — so an
  * unreadable plugin costs its own subject and nothing else.
  *
@@ -1869,6 +1799,10 @@ async function auditSubject(
  * LAST, once `--exclude` ({@link withoutExcludedRefusals}) and the severities have taken out what
  * they take out: a finding is dropped only for one that is still in the report.
  *
+ * And only for one that is at least as severe: a skill that rates the refusal lower
+ * than the project speaks for itself alone, so the project's finding stays beside
+ * the skill's and still decides the exit code.
+ *
  * The hosted issue wins and the synthetic result is dropped, not the reverse:
  * the detector's copy says which SKILL's crawl was cut short, which the
  * synthetic result cannot, and it is the only copy the direct-target lane ever
@@ -1889,26 +1823,25 @@ async function auditSubject(
  * warning carries the latter either way.
  */
 function dedupeUnreadablePathResults(results: ValidationResult[]): ValidationResult[] {
-	const filed = new Set<string>();
-	const pathsOnSkills: string[] = [];
+	const filed: FiledSeverities = new Map();
+	const pathsOnSkills: { path: string; severity: IssueSeverity }[] = [];
 	const hosted = results.map((result) => {
 		if (result.type === 'unknown') return result;
-		const isRepeat = repeats();
-		const kept = withoutRefusals(result, ({ location }) => isRepeat(location));
+		const inThisResult: FiledSeverities = new Map();
+		const kept = withoutRefusals(result, (issue) => isFiled(inThisResult, issue));
 		for (const issue of kept.issues) {
 			if (issue.code !== 'SCAN_PATH_UNREADABLE') continue;
-			if (issue.location !== undefined) filed.add(issue.location);
+			isFiled(filed, issue);
 			const path = refusedPathOf(result, issue);
-			if (path !== undefined) pathsOnSkills.push(path);
+			if (path !== undefined) pathsOnSkills.push({ path, severity: issue.severity });
 		}
 		return kept;
 	});
-	const isFiled = repeats(filed);
 	return hosted.flatMap((result) => {
 		if (result.type !== 'unknown') return [result];
 		// By `relative`: on Windows two spellings of one path can differ in the case of the drive letter.
-		const isOnSkill = pathsOnSkills.some((path) => safePath.relative(path, result.path) === '');
-		const kept = withoutRefusals(result, ({ location }) => isOnSkill || isFiled(location));
+		const onSkills = pathsOnSkills.filter(({ path }) => safePath.relative(path, result.path) === '');
+		const kept = withoutRefusals(result, (issue) => onSkills.some(({ severity }) => compareSeverity(severity, issue.severity) <= 0) || isFiled(filed, issue));
 		return kept.issues.length === 0 ? [] : [kept];
 	});
 }
@@ -1918,14 +1851,18 @@ function refusedPathOf(result: ValidationResult, { message }: ValidationIssue): 
 	return refusedPathsOfSkills.get(result.path)?.find((refused) => refused.message === message)?.absPath;
 }
 
-/** Whether a location was asked about before, or is in `seen`. An issue with none is never a repeat: nothing says of what. */
-function repeats(seen: Set<string> = new Set()): (location: string | undefined) => boolean {
-	return (location) => {
-		if (location === undefined) return false;
-		if (seen.has(location)) return true;
-		seen.add(location);
-		return false;
-	};
+/** The severity a finding was filed at, by its location. */
+type FiledSeverities = Map<string, IssueSeverity>;
+
+/**
+ * Whether `filed` holds the location of `issue` at its severity or a worse one; it does from now on.
+ * An issue with no location is never filed: nothing says of what.
+ */
+function isFiled(filed: FiledSeverities, { location, severity }: ValidationIssue): boolean {
+	if (location === undefined) return false;
+	if (compareSeverity(filed.get(location) ?? 'ignore', severity) <= 0) return true;
+	filed.set(location, severity);
+	return false;
 }
 
 /** `result` minus each `SCAN_PATH_UNREADABLE` that `isDropped`. */
@@ -1996,22 +1933,11 @@ async function validateAuditSubject(
 	// validate each independently. This intentionally bypasses
 	// detectResourceFormat's single-answer collapse so the skill surface is not
 	// swallowed by the plugin surface.
+	const scan: SubjectScan = { recursive, options, logger, locationRoot };
 	const surfaces = await enumerateSurfaces(scanPath);
 	if (surfaces.length > 1) {
-		const surfaceResults = await validateMultipleSurfaces(surfaces, scanPath, options, logger, locationRoot);
-		if (surfaces.some((s) => s.type === RESOURCE_TYPE_CLAUDE_PLUGIN)) {
-			// Build exclusion set from skill paths already validated as surfaces, so that
-			// validatePluginSkillsViaInventory does not double-count a root SKILL.md that
-			// enumerateSurfaces already returned as an agent-skill surface.
-			const alreadyValidated = new Set(
-				surfaces
-					.filter((s) => s.type === RESOURCE_TYPE_AGENT_SKILL)
-					.map((s) => safePath.resolve(s.path)),
-			);
-			appendAll(surfaceResults, (await validatePluginSkillsViaInventory(scanPath, options, logger, locationRoot, alreadyValidated)));
-			await appendPluginInventoryToSurfaceResults(surfaceResults, scanPath, logger, locationRoot);
-		}
-		return surfaceResults;
+		logger.debug(`Detected ${surfaces.length.toString()} surfaces at ${scanPath}: ${surfaces.map((s) => s.type).join(', ')}`);
+		return auditSurfaces(surfaces, scan);
 	}
 
 	// For plugin/marketplace directories or registry files, use unified validator
@@ -2020,29 +1946,8 @@ async function validateAuditSubject(
 	if (resourceFormat.type !== 'unknown') {
 		logger.debug(`Detected ${resourceFormat.type} at: ${scanPath}`);
 		const result = await validate(scanPath, { validatePlugin, locationRoot });
-		if (resourceFormat.type === RESOURCE_TYPE_CLAUDE_PLUGIN) {
-			// Build the inventory once; reuse it for both parse-error surfacing and detectors.
-			const inv = await pluginInventoryAt(scanPath);
-			appendInventoryParseErrors(result, inv, locationRoot);
-			const pluginInventoryIssues = await runInventoryDetectors(scanPath, RESOURCE_TYPE_CLAUDE_PLUGIN, locationRoot, inv);
-			appendIssues(result, pluginInventoryIssues);
-			logger.debug(`Inventory detectors emitted ${pluginInventoryIssues.length.toString()} issues for plugin at ${scanPath}`);
-			// Also validate every skill the plugin ships via the inventory walker.
-			const skillResults = await validatePluginSkillsViaInventory(scanPath, options, logger, locationRoot);
-			return [result, ...skillResults];
-		}
-		if (resourceFormat.type === 'marketplace') {
-			// Build the marketplace inventory once; reuse it for both detectors and
-			// recursion into co-located, path-source plugins. discovered.plugins[]
-			// is populated only for path sources that exist on disk (git/npm/unknown
-			// sources are declarations only and stay out of scope).
-			const marketplaceInv = await extractClaudeMarketplaceInventory(scanPath, { gitTrackerSource: gitTrackerForProjectRoot });
-			const marketplaceInventoryIssues = await runInventoryDetectors(scanPath, 'marketplace', locationRoot, marketplaceInv);
-			appendIssues(result, marketplaceInventoryIssues);
-			logger.debug(`Inventory detectors emitted ${marketplaceInventoryIssues.length.toString()} issues for marketplace at ${scanPath}`);
-			const pluginResults = await recurseIntoMarketplacePlugins(marketplaceInv, recursive, options, logger, locationRoot);
-			return [result, ...pluginResults];
-		}
+		if (resourceFormat.type === RESOURCE_TYPE_CLAUDE_PLUGIN) return auditPlugin(scanPath, result, scan, new Set());
+		if (resourceFormat.type === 'marketplace') return auditMarketplace(scanPath, result, scan);
 		return [result];
 	}
 
@@ -2091,28 +1996,17 @@ async function isScannableDirectory(scanPath: string, locationRoot: string): Pro
 	}
 }
 
-/**
- * Inventory-driven plugin skill walker. Builds the plugin inventory via
- * `extractClaudePluginInventory` and dispatches `validateSingleSkill` for each
- * discovered skill, including root-level skills in skill-claude-plugin shape.
- *
- * @param excludeSkillPaths - Resolved absolute paths to skip. Used in the
- *   multi-surface branch to avoid double-counting a root SKILL.md that
- *   `validateMultipleSurfaces` already validated as an `agent-skill` surface.
- */
-async function validatePluginSkillsViaInventory(
-	scanPath: string,
-	options: AuditRunOptions,
-	logger: ReturnType<typeof createLogger>,
-	locationRoot: string,
-	excludeSkillPaths: ReadonlySet<string> = new Set(),
+/** Validate each skill an inventory found, root-level skill included, but for the paths in `validated`. */
+async function validatePluginSkills(
+	inv: ClaudePluginInventory,
+	{ options, logger, locationRoot }: SubjectScan,
+	validated: ReadonlySet<string>,
 ): Promise<ValidationResult[]> {
-	const inv = await pluginInventoryAt(scanPath);
 	const results: ValidationResult[] = [];
 	// In order: the skills share the population cache and the logger.
 	await forEachInOrder(inv.discovered.skills, async (skill) => {
 		const resolvedPath = safePath.resolve(skill.files.skillMd);
-		if (excludeSkillPaths.has(resolvedPath)) {
+		if (validated.has(resolvedPath)) {
 			logger.debug(`  Skipping already-validated skill (inventory): ${skill.files.skillMd}`);
 			return;
 		}
@@ -2213,15 +2107,6 @@ interface PluginCompatEntry {
 }
 
 /**
- * `message`, with `absolutePath` spelled root-relative wherever it appears.
- * An OS refusal names the path it refused, absolutely; every other path in
- * the document is relative to `root`, and this one leaks the build host.
- */
-function withRelativePath(message: string, absolutePath: string, locationRoot: string): string {
-  return message.replaceAll(absolutePath, issueLocation(absolutePath, locationRoot) || '.');
-}
-
-/**
  * Run compatibility analysis on plugin results and return a map of path -> PluginCompatEntry.
  * Non-plugin results are skipped silently.
  * When effectiveSettings is provided, also runs settings conflict detection.
@@ -2266,6 +2151,11 @@ export async function runCompatAnalysis(
   return compatMap;
 }
 
+/** The entry of a plugin's own result: a marketplace that is its own plugin has a result at the same path. */
+function compatEntryOf(result: ValidationResult, compatMap: ReadonlyMap<string, PluginCompatEntry>): PluginCompatEntry | undefined {
+  return result.type === RESOURCE_TYPE_CLAUDE_PLUGIN ? compatMap.get(result.path) : undefined;
+}
+
 /**
  * File what the lanes found, and what they could not look at, as findings on each plugin's own
  * result — so the envelope's status, the row's status and the file counts say what the
@@ -2276,7 +2166,7 @@ function fileLaneFindings(results: ValidationResult[], compatMap: ReadonlyMap<st
   const locationOf = (absolutePath: string): string => issueLocation(absolutePath, locationRoot) || '.';
   const filed: FiledFinding[] = results.flatMap((result) => result.issues.map((issue) => ({ code: issue.code, location: issue.location ?? locationOf(result.path) })));
   for (const result of results) {
-    const entry = compatMap.get(result.path);
+    const entry = compatEntryOf(result, compatMap);
     if (entry === undefined) continue;
     const issues = compatLaneIssues(locationOf(result.path), {
       compatibility: entry.compat,
@@ -2390,7 +2280,7 @@ function mergeCompatIntoResults(
   locationRoot: string,
 ): ResultWithCompat[] {
   return results.map(r => {
-    const entry = compatMap.get(r.path);
+    const entry = compatEntryOf(r, compatMap);
     if (entry === undefined) return r;
     const merged: ResultWithCompat = { ...r, compatibility: entry.compat };
     if (entry.settings !== undefined) merged.settings = renderSettingsBlock(entry.settings, locationRoot);
@@ -2685,9 +2575,15 @@ function logSettingsTotals(
   }
 }
 
+/** What the summary line adds for paths the audit could not read, which no file count has. */
+function unreadNote({ pathsUnreadable }: FileStatusCounts): string {
+  return pathsUnreadable > 0 ? `, and ${pathsUnreadable} path(s) it could not read` : '';
+}
+
 /**
  * The human channel for the directory lane, read off the WRITTEN report — the
- * file counts, and the findings of the files that carry an actionable one. The
+ * file counts, and the findings of the files that carry an actionable one. Which
+ * line it is, the findings decide: an unreadable path is in no file count. The
  * exit code is not decided here: the caller ends on `exitCodeForReport`.
  */
 function handleAuditResults(
@@ -2704,11 +2600,11 @@ function handleAuditResults(
 
   if (logRunIntegrity(written, logger)) {
     // Rendered above; there is no file verdict to print over zero files.
-  } else if (errorCount > 0) {
-    logger.error(`Audit found ${errorCount} file(s) with errors`);
+  } else if (results.some(hasErrors)) {
+    logger.error(`Audit found ${errorCount} file(s) with errors${unreadNote(data.counts)}`);
     logFindingsForStatus(results, hasErrors, root, logger.error.bind(logger), verbose);
-  } else if (warningCount > 0) {
-    logger.info(`Audit passed with warnings: ${warningCount} file(s)`);
+  } else if (results.some(hasOnlyWarnings)) {
+    logger.info(`Audit passed with warnings: ${warningCount} file(s)${unreadNote(data.counts)}`);
     logFindingsForStatus(results, hasOnlyWarnings, root, logger.info.bind(logger), verbose);
   } else {
     // `ok` over info findings still means "nothing actionable", NOT "nothing
@@ -2943,7 +2839,7 @@ async function handleFileEntry(
 
     // Wild mode: basic validation. Severity is applied by `applySeverityFilter`.
     // The audited skill is the verb's input.
-    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', run: options.registries };
+    const validateOptions: ValidateOptions = { skillPath: fullPath, locationRoot, validation: undeclaredSkillValidation(options), resourcesValidation: {}, side: 'source', unreadable: 'report', run: options.registries };
     if (options.warnUnreferencedFiles) {
       validateOptions.checkUnreferencedFiles = true;
     }
@@ -2958,16 +2854,27 @@ async function handleFileEntry(
   return null;
 }
 
+/** An inventory whose read failures are filed on `result` once the walk has validated every skill. */
+interface PendingInventory {
+  readonly result: ValidationResult;
+  readonly inv: ClaudePluginInventory;
+}
+
 /**
- * Validate a directory the population found holding `.claude-plugin/` — a
- * plugin or a marketplace, whichever the unified validator decides.
+ * Validate a directory the population found holding `.claude-plugin/`: a plugin, a marketplace, or one that is both,
+ * which has a result for each.
  */
-async function validatePluginDirectory(dir: string, logger: ReturnType<typeof createLogger>, locationRoot: string): Promise<ValidationResult> {
+async function validatePluginDirectory(
+  dir: string,
+  logger: ReturnType<typeof createLogger>,
+  locationRoot: string,
+  purpose: AuditRunOptions['purpose'],
+): Promise<{ results: ValidationResult[]; pending: PendingInventory }> {
   logger.debug(`Validating resource directory: ${dir}`);
   const result = await validate(dir, { validatePlugin, locationRoot });
-  const inv = await pluginInventoryAt(dir);
-  appendInventoryParseErrors(result, inv, locationRoot);
-  return result;
+  const isBoth = result.type === 'marketplace' && hasPluginManifest(dir);
+  const plugin = isBoth ? await validatePlugin(dir, { locationRoot }) : result;
+  return { results: isBoth ? [result, plugin] : [result], pending: { result: plugin, inv: await pluginInventoryAt(dir, purpose) } };
 }
 
 /**
@@ -3066,13 +2973,14 @@ function getOrCreateInventoryRegistry(
  * answers `undefined` for a root it cannot serve — so there is no "no root, no source"
  * case to encode here.
  */
-function pluginInventoryAt(dir: string): Promise<Awaited<ReturnType<typeof extractClaudePluginInventory>>> {
+function pluginInventoryAt(dir: string, purpose: AuditRunOptions['purpose']): Promise<Awaited<ReturnType<typeof extractClaudePluginInventory>>> {
   const projectRoot = findProjectRoot(dir);
   return extractClaudePluginInventory(dir, {
     ...(projectRoot === null
       ? {}
       : { sharedRegistry: () => getOrCreateInventoryRegistry(projectRoot) }),
     gitTrackerSource: gitTrackerForProjectRoot,
+    purpose,
   });
 }
 
@@ -3197,13 +3105,15 @@ async function validateScanSubject(
   logger: ReturnType<typeof createLogger>,
   scanCtx: ScanContext,
   claims: SubtreeClaims,
+  inventories: PendingInventory[],
 ): Promise<ValidationResult[]> {
   const { locationRoot } = scanCtx;
   try {
     if (subject.kind === 'plugin') {
-      const result = await validatePluginDirectory(subject.dir, logger, locationRoot);
+      const { results, pending } = await validatePluginDirectory(subject.dir, logger, locationRoot, options.purpose);
+      inventories.push(pending);
       claims.claim(subject.dir);
-      return [result];
+      return results;
     }
     const subjectCtx: ScanContext = { ...scanCtx, crawledRoot: claims.owner(subject.path) };
     const result = await handleFileEntry({ name: basename(subject.path) }, subject.path, options, logger, subjectCtx);
@@ -3254,12 +3164,13 @@ async function scanDirectory(
   // walk-up below lands on a cached ancestor instead of re-walking to `/`.
   findProjectRoot(dirPath);
 
+  // No tracker means no git root, or a scan root that is itself gitignored
+  // (the operator's explicit intent wins); either way ignored files are in.
+  const respectGitignore = scanCtx.gitTracker !== null && !(options.includeArtifacts ?? false);
   const population = await enumerateAuditPopulation({
     scanDir: dirPath,
     recursive,
-    // No tracker means no git root, or a scan root that is itself gitignored
-    // (the operator's explicit intent wins); either way ignored files are in.
-    respectGitignore: scanCtx.gitTracker !== null && !(options.includeArtifacts ?? false),
+    respectGitignore,
     userExcludes: options.exclude ?? [],
     projectExcludes: scanCtx.projectExcludes,
   });
@@ -3282,10 +3193,17 @@ async function scanDirectory(
   });
 
   const claims = new SubtreeClaims();
+  const inventories: PendingInventory[] = [];
   // In order: `claims` resolves each subtree against the subjects before it.
   await forEachInOrder(population.subjects, async (subject) => {
-    appendAll(results, await validateScanSubject(subject, options, logger, scanCtx, claims));
+    appendAll(results, await validateScanSubject(subject, options, logger, scanCtx, claims, inventories));
   });
+  // Last: a skill's own finding is filed by then.
+  const isLeftOut = (path: string): boolean =>
+    basename(path) === 'SKILL.md' && (population.isExcluded(path) || (respectGitignore && scanCtx.gitTracker?.isIgnored(path) === true));
+  for (const { result, inv } of inventories) {
+    fileReadFailures(result, inv.parseErrors.filter(({ path }) => !isLeftOut(path)), results, scanCtx.locationRoot);
+  }
   return results;
 }
 
@@ -3366,10 +3284,10 @@ function logHierarchicalSummary(
 
   if (logRunIntegrity(written, logger)) {
     // Rendered above; there is no skill verdict to print over zero skills.
-  } else if (filesWithErrors > 0) {
-    logger.error(`Audit found ${filesWithErrors} skill(s) with errors (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
-  } else if (filesWithWarnings > 0) {
-    logger.info(`Audit passed with warnings: ${filesWithWarnings} skill(s) (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
+  } else if (results.some(hasErrors)) {
+    logger.error(`Audit found ${filesWithErrors} skill(s) with errors${unreadNote(data.counts)} (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
+  } else if (results.some(hasOnlyWarnings)) {
+    logger.info(`Audit passed with warnings: ${filesWithWarnings} skill(s)${unreadNote(data.counts)} (${totalSkills} scanned, ${skillsWithIssues} with issues)`);
   } else if (skillsWithIssues > 0) {
     // Nothing actionable is NOT "nothing to see". Saying only "N passed" over
     // a pile of info findings is how they stayed invisible.

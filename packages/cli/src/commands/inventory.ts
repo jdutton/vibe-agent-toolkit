@@ -16,7 +16,7 @@ import {
 	projectionCrawlSelected,
 	type SharedPopulationSource,
 } from '@vibe-agent-toolkit/claude-marketplace';
-import { type PopulationCache, withPopulationRun } from '@vibe-agent-toolkit/resources';
+import { keyContent, type ParsePoolPolicy, type PopulationCache, withParseDispatcher, withPopulationRun } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { findProjectRoot, pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -26,7 +26,7 @@ import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js'
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../utils/document-writer.js';
 import { createLogger, type Logger } from '../utils/logger.js';
 import { populateAndReport } from '../utils/population-wiring.js';
-import { readableDirectoryRefusal, readInputFile } from '../utils/project-root-policy.js';
+import { readableDirectoryRefusal, readOperatorFile } from '../utils/project-root-policy.js';
 import { storeMembersOf, withPopulationCache } from '../utils/projection-store.js';
 
 import { gitTrackerForProjectRoot } from './audit/distributed-tree.js';
@@ -191,8 +191,10 @@ function routeInventoryNow(
 	}
 	const absolute = safePath.resolve(pathArg);
 	if (absolute.endsWith('SKILL.md') || absolute.endsWith('skill.md')) {
-		// Read, not only stat'ed: a SKILL.md the OS will not open is the subject unread.
-		readInputFile(absolute, absentSkillMd(absolute));
+		// Read here: a SKILL.md the OS will not open is the subject unread, and a pipe gives its content
+		// once, so the extractor is answered from this read.
+		const skillMd = readOperatorFile(absolute, absentSkillMd(absolute));
+		const content: ParsePoolPolicy['content'] = { read: (_path, parserKind) => Promise.resolve(keyContent(skillMd, parserKind)) };
 		// No shared registry: there is nothing to share it WITH. The extractor derives the
 		// same root from the same skill path and crawls it exactly once, so handing it a
 		// registry here would only duplicate that derivation — and get it wrong the moment
@@ -203,7 +205,10 @@ function routeInventoryNow(
 		// spawn for every distinct target this skill's link graph reaches. It is also not
 		// optional to hand over: the extractor requires a source, so a lane that wanted
 		// none would have to say `NO_GIT_TRACKER` out loud.
-		return extractClaudeSkillInventory(absolute, { gitTrackerSource: gitTrackerForProjectRoot, dispatcher: undefined });
+		return withParseDispatcher(
+			(dispatcher) => extractClaudeSkillInventory(absolute, { gitTrackerSource: gitTrackerForProjectRoot, dispatcher }),
+			{ policy: { size: 1, content } },
+		);
 	}
 	// Anything else must be a directory the process can read: an absent path, a
 	// file, or one the OS refuses is refused here rather than inventoried as a
@@ -235,6 +240,7 @@ function routeInventoryNow(
 		// output is the two arms agreeing about ONE lane, not evidence about the flip.
 		return extractClaudeMarketplaceInventory(absolute, {
 			gitTrackerSource: gitTrackerForProjectRoot,
+			purpose: 'operatorPath',
 		});
 	}
 	// Lazy, not eager: the extractor calls this only when it is about to walk its first
@@ -255,6 +261,7 @@ function routeInventoryNow(
 			...(sharedRegistry !== undefined && { sharedRegistry }),
 			...(sharedPopulation !== undefined && { sharedPopulation }),
 			gitTrackerSource: gitTrackerForProjectRoot,
+			purpose: 'operatorPath',
 		});
 	});
 }

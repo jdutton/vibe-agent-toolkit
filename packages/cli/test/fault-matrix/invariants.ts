@@ -69,8 +69,8 @@ export interface CaseEvidence {
   firedAfterExit?: readonly FsCall[];
   /** The units the registry names after the run; absent when the verb keeps no registry. */
   registered?: readonly string[];
-  /** The one fault the run was injected with: the side its rule declares, and its errno. Absent for an uninjected run. */
-  injected?: { readonly side: Side; readonly errno: string };
+  /** The one fault the run was injected with: the side its rule declares, its errno and the call that raised it. Absent for an uninjected run. */
+  injected?: { readonly side: Side; readonly errno: string; readonly syscall: string };
   /** The refusal I8 judges when it is not the top level's: a declared composite's failed phase (`composite.ts`). */
   refusalOfRecord?: string;
   /** The case DECLARES that its verb classifies a write with `shapeFromSource` (`VerbCase.shapeFromSource`); never inferred. */
@@ -232,7 +232,7 @@ function registryAgrees(e: CaseEvidence): string[] {
 
 /**
  * The refusals the table allows for the injected fault: its row for the injected side and the
- * injected errno's class, read with the origin the verb classified. A shape fault on a write
+ * injected errno's class (an absence from a call on an open file is a lost device), read with the origin the verb classified. A shape fault on a write
  * whose layout an input decided — a layout fault (`isLayoutFault`) — may also be that input's (`source`, origin `content`, as
  * `shapeFromSource` reports it) — only when the case DECLARES `shapeFromSource`, and only with
  * exactly that signature. The signature alone proves nothing: a verb that classifies every read
@@ -311,6 +311,9 @@ function claimAgrees(e: CaseEvidence): string[] {
   return [];
 }
 
+/** The calls on a file that has opened, written out: read from the product, the matrix would agree with any set it held. */
+const OPEN_FILE_CALLS: ReadonlySet<string> = new Set(['fstat', 'read', 'close']);
+
 /**
  * I8: a refused run whose refusal was built from a classified fault refuses as the table says for
  * what was injected. A wrapper that carries the fault as a cause and re-codes it is judged the same
@@ -320,14 +323,15 @@ function refusalOwedByTable(e: CaseEvidence): string[] {
   const { injected, outcome } = e;
   const thrown = classifiedFaultIn(outcome.thrown);
   if ((outcome.exitCode ?? 0) === 0 || injected === undefined || thrown === undefined) return [];
-  const faultClass = fsFaultOf({ code: injected.errno })?.faultClass;
+  const byErrno = fsFaultOf({ code: injected.errno })?.faultClass;
+  const faultClass = byErrno === 'absent' && OPEN_FILE_CALLS.has(injected.syscall) ? 'device' : byErrno;
   if (faultClass === undefined) throw new Error(`fault matrix: injected errno ${injected.errno} has no fault class`);
   const owed = owedRefusals(injected, faultClass, thrown, e.shapeFromSource === true);
   const refusal = e.refusalOfRecord ?? outcome.refusal;
   if (refusal !== undefined && owed.includes(refusal)) return [];
   if (publishedAsPackagingFinding(e, owed, thrown)) return [];
   if (answeredByPresencePreflight(e, faultClass, thrown, refusal)) return [];
-  return [`I8: refused ${refusal ?? 'nothing'} but the table owes ${owed.join(' or ')} for the injected ${injected.side} ${faultClass} fault (${injected.errno}); the verb classified ${thrown.side}/${thrown.faultClass}/${thrown.origin} (${thrown.errno})`];
+  return [`I8: refused ${refusal ?? 'nothing'} but the table owes ${owed.join(' or ')} for the injected ${injected.side} ${faultClass} fault (${injected.errno} from ${injected.syscall}); the verb classified ${thrown.side}/${thrown.faultClass}/${thrown.origin} (${thrown.errno})`];
 }
 
 /**

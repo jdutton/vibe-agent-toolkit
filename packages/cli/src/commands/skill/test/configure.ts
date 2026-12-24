@@ -13,7 +13,7 @@ import { upsertTestConfig } from '@vibe-agent-toolkit/agent-skills';
 import { parseConfigAllowingUnknownKeys, type ProjectConfig, ProjectConfigSchema, readConfigText } from '@vibe-agent-toolkit/resources';
 import { buildReport, type Gate } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, isFsFaultError, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
-import { replaceFile, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, replaceFile, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 import * as yaml from 'yaml';
 
@@ -234,7 +234,8 @@ async function configureCommand(
   const logger = createLogger(options.debug ? { debug: true } : {});
 
   try {
-    const projectRoot = requireProjectRoot(process.cwd(), 'vat skill test configure');
+    const cwd = currentDirectory();
+    const projectRoot = requireProjectRoot(cwd, 'vat skill test configure');
     const configPath = safePath.join(projectRoot, CONFIG_FILENAME);
     const updatedYaml = await updateSkillTestConfig(
       configPath,
@@ -257,7 +258,7 @@ async function configureCommand(
     endWithReport('skill test configure', buildReport({
       examined: 1,
       findings: [],
-      data: { configPath: toForwardSlash(safePath.relative(process.cwd(), configPath)), skill: skillName },
+      data: { configPath: toForwardSlash(safePath.relative(cwd, configPath)), skill: skillName },
       gate: CONFIGURE_GATE,
     }), 'yaml');
   } catch (error) {

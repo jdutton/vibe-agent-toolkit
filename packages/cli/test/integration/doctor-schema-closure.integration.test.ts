@@ -50,6 +50,13 @@ function expectMissingRefReported(result: ReturnType<typeof checkConfigValid>): 
   expect(result.message).toContain(`$ref './title.json' in ${ROOT_SCHEMA}`);
 }
 
+/** Assert the doctor check failed on an invalid root schema, saying what is wrong with it. */
+function expectInvalidReported(result: ReturnType<typeof checkConfigValid>, detail: string): void {
+  expect(result.outcome).toBe('fail');
+  expect(result.message).toContain(`Invalid: ${ROOT_SCHEMA}`);
+  expect(result.message).toContain(detail);
+}
+
 describe('vat doctor checks the whole schema closure (integration)', () => {
   const suite = setupSyncTempDirSuite('vat-doctor-closure');
   let projectDir: string;
@@ -60,7 +67,6 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
     suite.beforeEach();
     projectDir = suite.getTempDir();
     writeConfig(projectDir, ROOT_SCHEMA);
-    vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -69,13 +75,13 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
   it('passes when every file in the closure loads and compiles', () => {
     writeClosure(projectDir, JSON.stringify({ type: 'string' }));
 
-    expect(checkConfigValid().outcome).toBe('pass');
+    expect(checkConfigValid(projectDir).outcome).toBe('pass');
   });
 
   it('reports a $ref naming no file as missing, naming the ref and its file relative to the project', () => {
     writeClosure(projectDir, undefined);
 
-    const result = checkConfigValid();
+    const result = checkConfigValid(projectDir);
 
     expectMissingRefReported(result);
     expect(result.message).not.toContain(projectDir);
@@ -84,18 +90,14 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
   it('reports a file in the closure that does not parse as invalid', () => {
     writeClosure(projectDir, '{ not json');
 
-    const result = checkConfigValid();
-
-    expect(result.outcome).toBe('fail');
-    expect(result.message).toContain(`Invalid: ${ROOT_SCHEMA}`);
-    expect(result.message).toContain('does not parse');
+    expectInvalidReported(checkConfigValid(projectDir), 'does not parse');
   });
 
   it('names an invalid root schema once, with what is wrong with it', () => {
     writeClosure(projectDir, JSON.stringify({ type: 'string' }));
     writeFileSync(safePath.join(projectDir, ROOT_SCHEMA), '{ not json');
 
-    const invalid = checkConfigValid().message.split('\n').find((line) => line.includes('Invalid:'));
+    const invalid = checkConfigValid(projectDir).message.split('\n').find((line) => line.includes('Invalid:'));
 
     expect(invalid).toContain(`Invalid: ${ROOT_SCHEMA} (does not parse`);
     expect(invalid?.split(ROOT_SCHEMA)).toHaveLength(2);
@@ -104,21 +106,17 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
   it('reports a closure that loads but does not compile under the collection strictSchema as invalid', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     writeClosure(projectDir, JSON.stringify({ type: 'string', format: 'no-such-format' }));
-    expect(checkConfigValid().outcome).toBe('pass');
+    expect(checkConfigValid(projectDir).outcome).toBe('pass');
     writeConfig(projectDir, ROOT_SCHEMA, '        strictSchema: true\n');
 
-    const result = checkConfigValid();
-
-    expect(result.outcome).toBe('fail');
-    expect(result.message).toContain(`Invalid: ${ROOT_SCHEMA}`);
-    expect(result.message).toContain('unknown format "no-such-format"');
+    expectInvalidReported(checkConfigValid(projectDir), 'unknown format "no-such-format"');
   });
 
   it('loads a dataSchema closure too, counting it as a referenced schema file', () => {
     writeClosure(projectDir, JSON.stringify({ type: 'string' }));
     writeDataConfig(projectDir, ROOT_SCHEMA);
 
-    const result = checkConfigValid();
+    const result = checkConfigValid(projectDir);
 
     expect(result.outcome).toBe('pass');
     expect(result.message).toContain('Schema files: 1 referenced');
@@ -128,7 +126,7 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
     writeClosure(projectDir, undefined);
     writeDataConfig(projectDir, ROOT_SCHEMA);
 
-    const result = checkConfigValid();
+    const result = checkConfigValid(projectDir);
 
     expectMissingRefReported(result);
   });
@@ -136,7 +134,7 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
   it('names a missing schema once when two references name it', () => {
     writeConfig(projectDir, 'schemas/none.json', "        dataSchema: 'schemas/none.json'\n");
 
-    const result = checkConfigValid();
+    const result = checkConfigValid(projectDir);
 
     expect(result.outcome).toBe('fail');
     expect(result.message.split('schemas/none.json')).toHaveLength(2);
@@ -145,7 +143,7 @@ describe('vat doctor checks the whole schema closure (integration)', () => {
   it('reports a network path as the schema unreadable', () => {
     writeConfig(projectDir, '//evil-host/share/s.json');
 
-    const result = checkConfigValid();
+    const result = checkConfigValid(projectDir);
 
     expect(result.outcome).toBe('fail');
     expect(result.message).toContain('Unreadable: //evil-host/share/s.json');

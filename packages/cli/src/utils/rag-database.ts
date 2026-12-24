@@ -4,11 +4,11 @@
  * Apart from the command modules, which do not read the filesystem themselves.
  */
 
-import { accessSync, constants, readdirSync, type Stats } from 'node:fs';
+import type { Stats } from 'node:fs';
 
 import { foreignDatabaseEntries, linkedDatabasePath, type DatabaseDirectoryEntry } from '@vibe-agent-toolkit/rag-lancedb';
 import { classifyFsFault, type FsFaultContext, type FsSide, isFileInTheWayError, isPathAbsentError, isVatError, RAG_INDEX_EMPTY_CODE, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
-import { TREE_DEST_NOT_OWNED_CODE, mkdirSyncReal, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { TREE_DEST_NOT_OWNED_CODE, mkdirSyncReal, outside, readdirSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 
@@ -192,5 +192,5 @@ export function requireWritableDatabase(dbPath: string, explicit: boolean): void
   }
   // LanceDB writes its tables into whatever directory it is handed: `--db .` filled the project root.
   refuseForeignEntries(dbPath, listDatabase(dbPath, explicit, 'destination'), explicit, 'Nothing was indexed', 'a RAG database, an empty directory or a path that does not exist yet');
-  withFsFaultSync({ ...fault, action: 'write into the RAG database directory' }, () => accessSync(dbPath, constants.W_OK));
+  withFsFaultSync({ ...fault, action: 'write into the RAG database directory' }, () => outside.accessSync('operatorPath', dbPath, ['write']));
 }

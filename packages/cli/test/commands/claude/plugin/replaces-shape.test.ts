@@ -8,28 +8,20 @@
  * claude-marketplace's `planPackageInstall` tests, and by the fault matrix.
  */
 
-import { readFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 
-import { HOSTILE_NAMES } from '@vibe-agent-toolkit/utils/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { HOSTILE_NAMES, refuseAsyncFs, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { readPackageJson } from '../../../../src/commands/claude/plugin/helpers.js';
 import { assertSkillEntryName } from '../../../../src/commands/claude/plugin/install.js';
+import { TEXT_ENCODINGS } from '../../../helpers/encoded-json.js';
 
-vi.mock('node:fs/promises', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  readFile: vi.fn(),
-}));
-
-// `readPackageJson` asks whether the package.json is there before it reads it; the read is this
-// test's (mocked above), so the probe answers for it.
-vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  pathPresent: vi.fn(() => true),
-}));
-
-beforeEach(() => {
-  vi.clearAllMocks();
+const scratch = tempDirTracker('vat-replaces-shape-');
+afterEach(() => {
+  scratch.cleanupAll();
 });
 
 describe('assertSkillEntryName', () => {
@@ -43,9 +35,18 @@ describe('assertSkillEntryName', () => {
   });
 });
 
-/** `readFile` answers every read with a package.json whose `vat.replaces` is `replaces`. */
-function packageWith(replaces: unknown): void {
-  vi.mocked(readFile).mockResolvedValue(JSON.stringify({ name: '@test/pkg', version: '1.0.0', vat: { replaces } }) as never);
+const FROM = { side: 'source', label: 'The package directory' } as const;
+
+/** A package directory whose package.json is `manifest`. */
+function packageDir(manifest: string | Buffer): string {
+  const dir = scratch.create();
+  writeFileSync(safePath.join(dir, 'package.json'), manifest);
+  return dir;
+}
+
+/** A package directory whose package.json declares `vat.replaces` as `replaces`. */
+function packageWith(replaces: unknown): string {
+  return packageDir(JSON.stringify({ name: '@test/pkg', version: '1.0.0', vat: { replaces } }));
 }
 
 describe('readPackageJson — vat.replaces shape', () => {
@@ -56,9 +57,7 @@ describe('readPackageJson — vat.replaces shape', () => {
     ['an unknown key', { flatskills: ['ab'] }, 'flatskills'],
     ['a non-object', 'ab', 'vat.replaces'],
   ])('refuses %s as INPUT_UNREADABLE naming the package and the field', async (_label, replaces, field) => {
-    packageWith(replaces);
-
-    const read = readPackageJson('/pkg', { side: 'source', label: 'The package directory /pkg' });
+    const read = readPackageJson(packageWith(replaces), FROM);
 
     await expect(read).rejects.toMatchObject({ refusal: 'INPUT_UNREADABLE' });
     await expect(read).rejects.toThrow('@test/pkg');
@@ -66,10 +65,38 @@ describe('readPackageJson — vat.replaces shape', () => {
   });
 
   it('accepts the documented shape, and a package with no vat.replaces', async () => {
-    packageWith({ plugins: ['p'], flatSkills: ['s'] });
-    await expect(readPackageJson('/pkg', { side: 'source', label: 'The package directory /pkg' })).resolves.toMatchObject({ vat: { replaces: { plugins: ['p'], flatSkills: ['s'] } } });
+    await expect(readPackageJson(packageWith({ plugins: ['p'], flatSkills: ['s'] }), FROM)).resolves.toMatchObject({ vat: { replaces: { plugins: ['p'], flatSkills: ['s'] } } });
+    await expect(readPackageJson(packageDir(JSON.stringify({ name: '@test/pkg', version: '1.0.0' })), FROM)).resolves.toMatchObject({ name: '@test/pkg' });
+  });
+});
 
-    vi.mocked(readFile).mockResolvedValue(JSON.stringify({ name: '@test/pkg', version: '1.0.0' }) as never);
-    await expect(readPackageJson('/pkg', { side: 'source', label: 'The package directory /pkg' })).resolves.toMatchObject({ name: '@test/pkg' });
+describe('readPackageJson — the file itself', () => {
+  it.each(TEXT_ENCODINGS)('reads one written in %s', async (_name, encode) => {
+    await expect(readPackageJson(packageDir(encode('{"name":"@test/d\u00e9j\u00e0"}')), FROM)).resolves.toMatchObject({ name: '@test/d\u00e9j\u00e0' });
+  });
+
+  it('refuses a directory that holds none, naming what the user named', async () => {
+    const read = readPackageJson(scratch.create(), FROM);
+    await expect(read).rejects.toMatchObject({ refusal: 'INPUT_UNREADABLE' });
+    await expect(read).rejects.toThrow('The package directory holds no package.json');
+  });
+
+  it('refuses one that is not JSON', async () => {
+    await expect(readPackageJson(packageDir('{ not json'), FROM)).rejects.toMatchObject({ refusal: 'INPUT_UNREADABLE' });
+  });
+
+  // Classified here: only this read knows the file is the package's, wherever its link leads.
+  it('refuses a directory in its place, and a read the OS refuses, on the side the package is on', async () => {
+    const dir = scratch.create();
+    mkdirSyncReal(safePath.join(dir, 'package.json'));
+    await expect(readPackageJson(dir, FROM)).rejects.toMatchObject({ side: 'source', errno: 'EISDIR' });
+
+    const refused = packageDir('{}');
+    const restore = refuseAsyncFs('open', safePath.join(refused, 'package.json'), 'EACCES');
+    try {
+      await expect(readPackageJson(refused, FROM)).rejects.toMatchObject({ side: 'source', errno: 'EACCES' });
+    } finally {
+      restore();
+    }
   });
 });

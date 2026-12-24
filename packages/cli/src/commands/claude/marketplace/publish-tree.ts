@@ -7,11 +7,12 @@
  */
 
 
-import { safePath, sideWithin, withFsFault } from '@vibe-agent-toolkit/utils';
+import { parseShippedJson, safePath, sideWithin, withFsFault } from '@vibe-agent-toolkit/utils';
 import { copyTree, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
-import { configNamedFileAbsent, readInputFile, requireInputPath } from '../../../utils/project-root-policy.js';
+import { classifyInputFault, configNamedFileAbsent, readInputFile, requireInputPath } from '../../../utils/project-root-policy.js';
+import { readShippedText } from '../../../utils/shipped-text.js';
 
 import {
   parseUnreleasedSection,
@@ -90,7 +91,7 @@ function deriveLabelVersion(
 }
 
 /**
- * Read the configured changelog, copy it byte-for-byte into outputDir, and
+ * Read the configured changelog, write its text to outputDir as plain UTF-8, and
  * return the release-note string for the commit body. Accepts both Keep a
  * Changelog workflows:
  *   (B) pre-stamped `## [version]` section — preferred when a label version
@@ -137,19 +138,22 @@ async function extractChangelogDelta(
  *
  * @throws {CommandRefusalError} `INPUT_UNREADABLE`, naming the build output project-relative
  */
-function readBuiltMarketplaceJson(outputDir: string, marketplaceName: string): { plugins?: PublishedPluginInfo[] } {
+async function readBuiltMarketplaceJson(outputDir: string, marketplaceName: string): Promise<{ plugins?: PublishedPluginInfo[] }> {
   const built = `dist/.claude/plugins/marketplaces/${marketplaceName}`;
-  const raw = readInputFile(safePath.join(outputDir, '.claude-plugin', 'marketplace.json'), {
-    origin: 'content',
-    message: `Marketplace build output at ${built} holds no .claude-plugin/marketplace.json — the build did not finish. Run "vat build" first.`,
+  const path = safePath.join(outputDir, '.claude-plugin', 'marketplace.json');
+  const raw = await readShippedText(path).catch((error: unknown) => {
+    throw classifyInputFault(path, error, {
+      origin: 'content',
+      message: `Marketplace build output at ${built} holds no .claude-plugin/marketplace.json — the build did not finish. Run "vat build" first.`,
+    });
   });
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseShippedJson(raw, 'claude-loads-a-mark');
   } catch (error) {
     throw new CommandRefusalError(
       'INPUT_UNREADABLE',
-      `${built}/.claude-plugin/marketplace.json is not valid JSON. Run "vat build" to regenerate it.`,
+      `${built}/.claude-plugin/marketplace.json is not valid JSON: ${(error as Error).message}. Run "vat build" to regenerate it.`,
       { cause: error },
     );
   }
@@ -220,7 +224,7 @@ export async function composePublishTree(options: ComposeOptions): Promise<Compo
   //     version for label derivation. The build pipeline writes this file; we
   //     just observe it here. Defensive parsing because marketplace.json is
   //     build output, not validated input at this layer.
-  const marketplaceJson = readBuiltMarketplaceJson(buildDir, marketplaceName);
+  const marketplaceJson = await readBuiltMarketplaceJson(buildDir, marketplaceName);
   // Plugins without a resolved version don't contribute to the label — skip them.
   const publishedPlugins = (marketplaceJson.plugins ?? [])
     .filter((p): p is { name: string; version: string } =>

@@ -11,7 +11,8 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import unicorn from 'eslint-plugin-unicorn';
 
 import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefusal, workspacePackages } from './eslint-config-support.js';
-import { NETWORK } from './packages/dev-tools/src/io-boundary/network-set.cjs';
+import { IO_FILES, SHIPPING_SCRIPTS } from './packages/dev-tools/src/io-boundary/io-set.cjs';
+import { rule as onlyInIoFiles } from './packages/dev-tools/src/io-boundary/only-in-io-files.cjs';
 import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
 
@@ -190,23 +191,18 @@ const UNIT_TIER_IO_RATCHET = { allowFiles: [
 
 /**
  * Ratchet for `local/commands-import-boundary`: the command modules under
- * `packages/cli/src/commands/` that still import `node:fs` (59 sites in 45
- * files when seeded). A command's job is to parse arguments, call
- * a seam and render a report; one that opens the tree itself is an
- * enumeration lane nobody documented — `vat audit` carried a ~700-line walker
+ * `packages/cli/src/commands/` that still list a directory themselves, through the io module. A
+ * command's job is to parse arguments, call a seam and render a report; one that enumerates the tree
+ * itself is an enumeration lane nobody documented: `vat audit` carried a ~700-line walker
  * beside the four declared lanes until it was moved onto `crawlDirectory`.
- * Every other command file is held to the rule at `error` today, so a NEW
- * `node:fs` import in a command is a desk-time failure. The list may only
- * SHRINK: an entry leaves when its file routes the I/O through a seam in
- * `@vibe-agent-toolkit/utils` / `@vibe-agent-toolkit/resources` (or the I/O
+ * Every other command file is held to the rule at `error`, so a new listing (or any
+ * `node:fs` import) in a command is a desk-time failure. The list may only
+ * SHRINK: an entry leaves when its file takes the names from a seam in
+ * `@vibe-agent-toolkit/utils` / `@vibe-agent-toolkit/resources` (or the listing
  * moves to the library package it belongs to); never add one.
  *
- * Each entry names WHAT the file still does with `fs`, so the next reader can
- * tell an enumeration (`ENUM` — a `readdir`, the shape the rule exists for)
- * from a probe or a copy, and retire the enumerations first.
+ * Each entry names WHAT the file lists.
  */
-/** Named once: two ratchets list this file. */
-const DOCTOR_COMMAND_FILE = 'packages/cli/src/commands/doctor.ts';
 /** Named once: the bootstrap that builds utils, so it can import none of the primitives three rules point at. */
 const CLEAN_BUILD_FILE = 'packages/dev-tools/src/clean-build.ts';
 /** Named once: three lists (existsSync, link-following, unsafe-member) name each of these maintainer tools. */
@@ -214,27 +210,22 @@ const BUMP_VERSION_FILE = 'packages/dev-tools/src/bump-version.ts';
 const PRE_PUBLISH_CHECK_FILE = 'packages/dev-tools/src/pre-publish-check.ts';
 /** Every package's TypeScript product source — the scope of the `src`-only blocks below. */
 const PRODUCT_SOURCE_TS = 'packages/*/src/**/*.ts';
+/** The same, whatever the script's extension. */
+const PACKAGE_SOURCE_SCRIPTS = 'packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}';
 
 /** `local/no-raw-signal-listener` over product source; `allow` names the one helper that listens. */
 const NO_RAW_SIGNAL_LISTENER = ['error', { allow: ['packages/utils/src/terminating-signals.ts'] }];
 
 const COMMANDS_IMPORT_BOUNDARY_RATCHET = { allowFiles: [
-  'packages/cli/src/commands/audit.ts',                               // existsSync/stat probes only — the walker is gone (audit/scan-population.ts)
-  'packages/cli/src/commands/build.ts',                               // ENUM: readdir for phase output; existsSync probes
-  'packages/cli/src/commands/cache/cache-measure.ts',                 // ENUM: readdir/lstat measuring a cache tree before its remove plan (clear, prune)
-  'packages/cli/src/commands/claude/marketplace/git-publish.ts',      // ENUM: readdirSync of the publish tree
-  'packages/cli/src/commands/claude/marketplace/validate.ts',         // ENUM: readdirSync over plugins/ and skills/ (lane table: raw-readdir)
-  'packages/cli/src/commands/claude/org/skills.ts',                   // ENUM: readdirSync collectFiles + node_modules listing (lane table: raw-readdir)
-  'packages/cli/src/commands/claude/plugin/build.ts',                 // ENUM: readdir; mkdir/cp/writeFile — marketplace build
-  'packages/cli/src/commands/claude/plugin/helpers.ts',               // existsSync/stat probes, readFile
-  'packages/cli/src/commands/claude/plugin/install.ts',               // ENUM: readdirSync ×1 (package listing); statSync; mkdir — the zip lane's staging dir
-  'packages/cli/src/commands/claude/plugin/plugin-validators.ts',     // ENUM: readdir; readFile
-  'packages/cli/src/commands/claude/plugin/tree-copy.ts',             // ENUM: readdir; realpath/lstat/copyFile — tree copy
-  'packages/cli/src/commands/corpus/report.ts',                       // mkdirSync — the run directory
-  'packages/cli/src/commands/corpus/scan.ts',                         // mkdirSync/readFileSync
-  DOCTOR_COMMAND_FILE,                                                // readFileSync/existsSync probes
-  'packages/cli/src/commands/resources/check-progress.ts',            // appendFileSync — cost log
-  'packages/cli/src/commands/skills/source-resolvers.ts',             // ENUM: readdirSync of an install/list source dir; existsSync — source staging
+  'packages/cli/src/commands/build.ts',                               // the built marketplaces, plugins and skills, for its report
+  'packages/cli/src/commands/cache/cache-measure.ts',                 // a cache tree, measured before its remove plan (clear, prune)
+  'packages/cli/src/commands/claude/marketplace/validate.ts',         // plugins/ and skills/ (lane table: raw-readdir)
+  'packages/cli/src/commands/claude/org/skills.ts',                   // a skill's files and node_modules (lane table: raw-readdir)
+  'packages/cli/src/commands/claude/plugin/build.ts',                 // the built skills under dist/
+  'packages/cli/src/commands/claude/plugin/install.ts',               // a package's directories
+  'packages/cli/src/commands/claude/plugin/plugin-validators.ts',     // plugins/, for the case of each name
+  'packages/cli/src/commands/claude/plugin/tree-copy.ts',             // a plugin's own tree
+  'packages/cli/src/commands/skills/source-resolvers.ts',             // an install/list source directory
 ] };
 
 /**
@@ -384,9 +375,7 @@ const REGISTRY_ITERATION_ALLOW = { allowFiles: [
 export const NO_UNSAFE_BACKLOG = [
   'packages/agent-skills/src/skill-test/pipeline.ts', // 1
   'packages/cli/src/bin.ts', // 1
-  DOCTOR_COMMAND_FILE, // 9
   'packages/cli/src/utils/config-loader.ts', // 1
-  'packages/cli/src/version.ts', // 3
   BUMP_VERSION_FILE, // 15
   'packages/dev-tools/src/determine-publish-tags.ts', // 3
   PRE_PUBLISH_CHECK_FILE, // 3
@@ -821,49 +810,8 @@ const restrictedImports = (lifted) => ['error', {
 }];
 const noRestrictedImportsConfig = restrictedImports(null);
 
-// The network ban: in a published package's `src`, a request VAT makes in this process is made with
-// `fetch` from `@vibe-agent-toolkit/utils/net`, and the names of `NETWORK` (`network-set.cjs`, which the
-// boundary scan reads too) are refused everywhere but in the primitives file that wraps them. What a
-// child process such as git or npm requests is not covered: it is counted as a process start. Types are
-// let through, as the scan lets them.
-//
-// Only the scan catches: `process.getBuiltinModule('https')`; `globalThis` handed on, assigned, cast or
-// read by a computed member (`Reflect.get(globalThis, 'fetch')`), or reached through itself; a loader
-// under another name (`load('https')`) or called indirectly (`require.apply(null, ['https'])`); and
-// anything in the extensionless bins, which ESLint does not lint.
-const NETWORK_PRIMITIVES_FILE = 'packages/utils/src/io/net/primitives.ts';
-const NETWORK_MESSAGE = 'Make a request with fetch from @vibe-agent-toolkit/utils/net: the one path that is counted and bounded, uses the proxy, and keeps URLs and credentials out of its errors.';
-/** The source of a regex for every spelling of `names`: a built-in with or without `node:`, a package or a file of it. */
-const networkSpecifier = (names) => {
-  const spelled = (known) => known.filter((name) => names.includes(name)).join('|').replaceAll('/', String.raw`\u002f`);
-  return String.raw`^(?:node:)?(?:${spelled(NETWORK.builtins)})$|^(?:${spelled(NETWORK.packages)})(?:\u002f|$)`;
-};
-const NETWORK_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(`/${networkSpecifier([...NETWORK.builtins, ...NETWORK.packages])}/`, NETWORK_MESSAGE);
-/**
- * The static half and the globals, but for the name `lifted`. The import rule is typescript-eslint's, a
- * rule of its own here, so no block that sets `no-restricted-imports` can drop the ban.
- */
-const networkRules = (lifted) => {
-  const names = Object.values(NETWORK).flat().filter((name) => name !== lifted);
-  const globals = NETWORK.globals.filter((name) => names.includes(name));
-  return {
-    '@typescript-eslint/no-restricted-imports': ['error', { patterns: [{ regex: networkSpecifier(names), message: NETWORK_MESSAGE, allowTypeImports: true }] }],
-    'no-restricted-globals': ['error', ...globals.map((name) => ({ name, message: NETWORK_MESSAGE }))],
-    'no-restricted-properties': ['error', ...['globalThis', 'global'].flatMap((object) => globals.map((property) => ({ object, property, message: NETWORK_MESSAGE })))],
-  };
-};
-/**
- * The files that still reach the network themselves, each by the one name its row lifts: a static import
- * or a global, never a dynamic load. `network-ban.integration.test.ts` holds the rows to the uses the
- * boundary scan finds, both ways; a row goes when its file moves onto `utils/net`.
- */
-const NETWORK_EXEMPTIONS = [
-  { file: 'packages/claude-marketplace/src/org/org-api-client.ts', name: 'https', reason: 'sends POST and DELETE, which `utils/net` does not, and its errors report how far the upload got' },
-  { file: 'packages/rag/src/embedding-providers/onnx-utils.ts', name: 'fetch', reason: 'downloads the embedding model weights; not yet moved' },
-];
-/** What the network ban does not cover under a `src/`: the primitives, `utils`' test support and the private packages. */
-const NETWORK_BAN_IGNORES = [
-  NETWORK_PRIMITIVES_FILE,
+/** What ships to no user under a `src/`: `utils`' test support, whose load is a use itself, and the private packages. */
+const NOT_SHIPPED = [
   'packages/utils/src/testing/**', 'packages/utils/src/testing.ts', 'packages/utils/src/test-helpers.ts',
   ...privatePackageSources(),
 ];
@@ -1129,24 +1077,26 @@ export default [
       'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX],
     },
   },
-  // The network ban (see NETWORK_MESSAGE): its static half, then its dynamic half beside what the block
-  // above restricts. The blocks below that restate `no-restricted-syntax` for one published file carry it too.
+  // Direct I/O, in every file VAT ships and whatever its extension, is for the files `IO_FILES` lists
+  // (`io-set.cjs`), each with its reason. There is no backlog: move the code onto the io module. The
+  // rule is the boundary scan run on one file, so the two cannot disagree on what a use is.
+  //
+  // A disable comment that names it, or names no rule, is refused. ESLint cannot refuse the comment that
+  // sets it to `off`, or one that disables the refusal first; `io-boundary.integration.test.ts` reads
+  // the source, so it sees the use whatever a comment says, and the extensionless bins as well.
   {
-    files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
-    ignores: NETWORK_BAN_IGNORES,
-    plugins: { '@typescript-eslint': tseslint },
-    rules: networkRules(null),
-  },
-  ...NETWORK_EXEMPTIONS.map(({ file, name }) => ({ files: [file], rules: networkRules(name) })),
-  {
-    files: [PRODUCT_SOURCE_TS],
-    ignores: NETWORK_BAN_IGNORES,
-    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
+    files: SHIPPING_SCRIPTS,
+    ignores: NOT_SHIPPED,
+    plugins: { io: { rules: { 'only-in-io-files': onlyInIoFiles } }, 'eslint-comments': eslintComments },
+    rules: {
+      'io/only-in-io-files': ['error', { files: IO_FILES }],
+      'eslint-comments/no-restricted-disable': ['error', 'io/only-in-io-files'],
+    },
   },
   // The git-silence classifier: the one file that may spell its two sentences (see GIT_NO_ANSWER_PROSE).
   {
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
-    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
   // The files each elapsed-value ban lets through (see ELAPSED_VALUE_BANS).
   { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO) } },
@@ -1157,7 +1107,7 @@ export default [
     files: [ARCHIVE_PRIMITIVES_FILE],
     rules: {
       'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN, patterns: elapsedValuePatterns(IO_TIMER) }],
-      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX],
+      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX],
     },
   },
   // `existsSync` folds "could not look" into "absent", over product `src/` (the rule
@@ -1189,7 +1139,7 @@ export default [
   // modules are where a purpose is threaded and a computed path is loaded; the private packages
   // are not covered by those checks. No backlog, no allowlist.
   {
-    files: ['packages/*/src/**/*.{ts,cts,mts,js,cjs,mjs}'],
+    files: [PACKAGE_SOURCE_SCRIPTS],
     ignores: ['packages/utils/src/io/**', ...privatePackageSources()],
     plugins: { local: localRules },
     rules: { 'local/io-shape': 'error' },
@@ -1198,7 +1148,7 @@ export default [
   // selectors are lifted for it, and the specifier bans every other file carries are not.
   {
     files: ['packages/utils/src/errors/vat-error.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
 
   // Plain JS / CJS / MJS files (eslint configs, dev-tools scripts, the rule
@@ -1253,12 +1203,6 @@ export default [
     files: ['**/*.mts'],
     languageOptions: { parser: tsparser, parserOptions: { ecmaVersion: 2024, sourceType: 'module' } },
     rules: { 'no-restricted-imports': noRestrictedImportsConfig, 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX] },
-  },
-  // The dynamic half of the network ban in the module flavours PRODUCT_SOURCE_TS does not match.
-  {
-    files: ['packages/*/src/**/*.{cts,mts,js,cjs,mjs}'],
-    ignores: NETWORK_BAN_IGNORES,
-    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX, ...NETWORK_RESTRICTED_SYNTAX] },
   },
   // Product source in the module flavours the TS blocks above do not match: a `.mts`, `.js` or
   // `.mjs` under `src/` handles a signal the same way, so the one-installation ban reaches it too.

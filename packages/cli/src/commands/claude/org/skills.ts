@@ -1,7 +1,6 @@
 /**
  * `vat claude org skills` — manage organization skills via Skills API.
  */
-import { readFileSync, readdirSync } from 'node:fs';
 import type { Dirent, Stats } from 'node:fs';
 import {   basename } from 'node:path';
 
@@ -16,11 +15,11 @@ import {
   formatBytes,
   hostAddedToSkillZip,
   NEVER_UPLOADED_DIR_NAMES,
-  readDeclaredSkillName,
 } from '@vibe-agent-toolkit/agent-skills';
 import {
   ApiRequestError,
   ApiTransportError,
+  attemptMayHaveActed,
   buildMultipartFormData,
   skillVersionsPath,
 } from '@vibe-agent-toolkit/claude-marketplace';
@@ -32,11 +31,11 @@ import type {
 import { parseInputRefusal, SKILL_TEXT_DECLARATION, skillTextFactsOf, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { createAllowUsageLedger, runValidationFramework } from '@vibe-agent-toolkit/schema';
 import type { RefusalCode, ValidationConfig, ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll } from '@vibe-agent-toolkit/utils';
+import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll, plainUtf8Problem, visibleText } from '@vibe-agent-toolkit/utils';
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
-import { withTempDir, direntKindFollowingSync, requireFollowedStatSync, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent, readdirSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { resolveSkillPackagingConfig } from '../../../skill-resolution/packaging-config.js';
@@ -55,7 +54,27 @@ const SKILL_ID_ARG = '<skill-id>';
 const SKILL_ID_DESC = 'Skill ID (slug)';
 const DEBUG_OPT_DESC = 'Enable debug logging';
 
+/** How an operator sees what is there, before they repeat a write that may have landed. */
+const CHECK_SKILLS = '`vat claude org skills list`, or `vat claude org skills versions list <skill-id>`';
+
 // ── Helpers ────────────────────────────────────────────────────────────
+
+/**
+ * A write that failed and may have landed all the same: its answer was lost, or could not be read.
+ *
+ * Its own class so that every report made of it says so: the message, the row of a batch, and
+ * whether "nothing was published" may be claimed.
+ */
+class UnconfirmedWriteError extends CommandRefusalError {
+	constructor(message: string, options?: ErrorOptions) {
+		super('EXTERNAL_API_FAILED', message, options);
+	}
+}
+
+/** `error` as an {@link UnconfirmedWriteError} saying `advice`, when the API may have carried the request out; `error` itself otherwise. */
+function explainUnconfirmed(error: unknown, advice: string): unknown {
+	return attemptMayHaveActed(error) ? new UnconfirmedWriteError(`${errorMessageOf(error)}\n${advice}`, { cause: error }) : error;
+}
 
 export interface SkillUploadResult {
 	id: string;
@@ -117,11 +136,11 @@ function readSkillUploadResponse(
 			[fields.id, id], [fields.displayTitle, displayTitle],
 			[fields.version, version], [fields.createdAt, createdAt],
 		].filter(([, value]) => value === undefined).map(([key]) => String(key));
-		const present = Object.keys(body).join(', ') || '(none)';
-		throw new CommandRefusalError(
-			'EXTERNAL_API_FAILED',
+		const present = visibleText(Object.keys(body).join(', ')) || '(none)';
+		throw new UnconfirmedWriteError(
 			`${endpoint} returned a body with no usable ${missing.join(', ')}. Keys present: ${present}. `
-			+ 'Refusing to report success for an upload whose identifiers cannot be read.',
+			+ 'Refusing to report success for an upload whose identifiers cannot be read. The API accepted it, '
+			+ `so it was probably published: check (${CHECK_SKILLS}) before re-running this command.`,
 		);
 	}
 
@@ -345,6 +364,8 @@ export function withRemedy(error: unknown, candidates: readonly VendorRefusalRem
 		`${message}\n${matched.remedy}`,
 		error.statusCode,
 		error.retryAfterHeader,
+		error.outcome,
+		{ cause: error },
 	);
 }
 
@@ -436,72 +457,53 @@ const DELETE_REMEDIES: readonly VendorRefusalRemedy[] = [EXISTING_VERSIONS_REFUS
 const DELETE_REMEDIES_AFTER_ALL: readonly VendorRefusalRemedy[] = [];
 
 /** DELETE one skill, explaining the refusals this invocation could earn. */
-async function deleteSkillOrExplain(
-	client: OrgApiClient,
+export async function deleteSkillOrExplain(
+	client: Pick<OrgApiClient, 'deleteSkill'>,
 	skillId: string,
 	remedies: readonly VendorRefusalRemedy[],
 ): Promise<unknown> {
 	try {
 		return await client.deleteSkill<unknown>(skillId);
 	} catch (error) {
-		throw withRemedy(error, remedies);
+		throw explainDelete(withRemedy(error, remedies), '`vat claude org skills list`');
 	}
 }
 
+/** A failed delete that may have happened all the same, saying where to look: it cannot be undone, and is not to be assumed either way. */
+const explainDelete = (error: unknown, where: string): unknown =>
+	explainUnconfirmed(error, `Check whether it is gone with ${where}. Deleting it again is safe: what is already gone is answered 404.`);
+
 /**
- * A failure that got NO answer from the server, re-thrown saying what was
- * actually sent and what a retry would risk.
+ * A failed upload, re-thrown saying what running the command again would risk.
  *
- * ⛔ **The trigger is a RECORDED FACT, never the error's class.** Only an
- * {@link ApiTransportError} is annotated: it exists only once the transport has
- * been reached and carries `bytesSent` read off the socket. Anything else — a
- * missing credential (thrown before any socket opens), a bad URL, a response VAT
- * refused to read — passes through with its own message untouched.
+ * The client's own message says what is known: nothing was sent, the API may have acted, or it
+ * accepted the request and its answer was lost. It never replays a POST, so the retry is the
+ * operator's, and after anything but "nothing was sent" it can leave two skills behind.
  *
- * Two outcomes, because the byte count decides which is TRUE:
- *
- * - **Nothing left the machine** (`bytesSent === 0`: DNS never resolved, the
- *   connection was refused, the handshake failed). The outcome is not unknown,
- *   it is known: nothing happened. Saying "check what exists" here would send
- *   an operator to look for a skill that was never sent.
- * - **Some bytes went out and no status came back.** Now the outcome genuinely
- *   is unknown, and the part the operator cannot see is how far it got. The
- *   client never replays a POST — one that failed with no status may still have
- *   taken effect — so the retry is theirs, and it can leave two skills behind.
- *
- * **No threshold.** There is no constant here for "close to the ceiling" and
- * there must not be: an invented margin is a number nobody can re-derive. The
- * bytes sent, the body size and the ceiling are printed and the reader draws
- * their own conclusion.
+ * **No threshold.** There is no constant here for "close to the ceiling" and there must not be: an
+ * invented margin is a number nobody can re-derive. The bytes sent, the body size and the ceiling
+ * are printed and the reader draws their own conclusion.
  */
-export function explainAnsweredNothing(error: unknown, bodyBytes: number): unknown {
-	if (!(error instanceof ApiTransportError)) return error;
-	if (error.bytesSent === 0) {
+export function explainUploadFailure(error: unknown, bodyBytes: number): unknown {
+	if (error instanceof ApiTransportError && error.outcome === 'not-sent') {
 		return new CommandRefusalError(
 			'EXTERNAL_API_FAILED',
-			`${error.message}\nNo byte of the request left this machine, so nothing was created and `
-			+ 'there is nothing to clean up. Fix the connection and re-run the same command.',
+			`${error.message}\nNothing was created, and there is nothing to clean up. Fix the connection and re-run the same command.`,
 			{ cause: error },
 		);
 	}
-	return new CommandRefusalError(
-		'EXTERNAL_API_FAILED',
-		`${error.message}\nThe connection closed before the API answered, so this is not a verdict on `
-		+ `the upload. VAT had sent ${formatBytes(error.bytesSent)} of a ${formatBytes(bodyBytes)} `
-		+ `request body against a ${formatBytes(API_SKILL_MAX_UPLOAD_BYTES)} ceiling; the API has `
-		+ 'been observed to drop a connection near that ceiling instead of returning 413. Whether '
-		+ 'anything was created is unknown — VAT never replays a POST, because one that failed with '
-		+ 'no status may still have taken effect. Check what exists '
-		+ '(`vat claude org skills list`, or `vat claude org skills versions list <skill-id>`) '
-		+ 'before re-running this command.',
-		{ cause: error },
-	);
+	const lost = error instanceof ApiTransportError && error.outcome === 'unknown'
+		? `VAT had handed over ${formatBytes(error.contentSent ?? 0)} of a ${formatBytes(bodyBytes)} request body against a `
+			+ `${formatBytes(API_SKILL_MAX_UPLOAD_BYTES)} ceiling; the API has been observed to drop a connection near that `
+			+ 'ceiling instead of returning 413. '
+		: '';
+	return explainUnconfirmed(error, `${lost}Check what exists (${CHECK_SKILLS}) before re-running this command: running it again can publish a duplicate.`);
 }
 
 /**
  * THE one call that crosses the wire, with both post-hoc explanations applied:
- * the transport annotation (which describes the REQUEST) first, then whichever
- * vendor refusals this endpoint can actually earn.
+ * what is known of the REQUEST first, then whichever vendor refusals this
+ * endpoint can actually earn.
  *
  * Shared so the two upload endpoints cannot drift on either. Reading the
  * response is deliberately OUTSIDE the try — a response-shape refusal is VAT's
@@ -516,7 +518,7 @@ async function sendUpload<T>(
 	try {
 		return await send();
 	} catch (error) {
-		throw remedy(explainAnsweredNothing(error, bodyBytes));
+		throw remedy(explainUploadFailure(error, bodyBytes));
 	}
 }
 
@@ -529,7 +531,7 @@ async function sendUpload<T>(
 export function resolveSourceArgument(source: string): string {
 	return isAbsoluteAnyPlatform(source)
 		? toForwardSlashAnyPlatform(source)
-		: safePath.resolve(process.cwd(), source);
+		: safePath.resolve(currentDirectory(), source);
 }
 
 /**
@@ -812,20 +814,28 @@ function skillMdOf(files: readonly ArchiveEntry[], root: string): ArchiveEntry |
  */
 function declaredNameOf(archive: OpenedArchive, entry: ArchiveEntry | undefined, unreadable: ZipEntryFailure[]): Promise<string | undefined> {
 	if (entry === undefined) return Promise.resolve(undefined);
-	const skillMdPath = toForwardSlashAnyPlatform(entry.name);
+	return nameDeclaredIn(toForwardSlashAnyPlatform(entry.name), '', entry.size, () => inflateOrRecord(archive, entry, unreadable));
+}
+
+/**
+ * The name a SKILL.md held in memory declares, `undefined` when it declares none or `read` gives nothing.
+ *
+ * @param size - Its size in bytes, held to the parse input cap before `read` is called
+ */
+function nameDeclaredIn(skillMdPath: string, within: string, size: number, read: () => Buffer | undefined): Promise<string | undefined> {
 	return withParseDispatcher((dispatcher) => {
-		const read = (): Promise<string | undefined> => {
-			const tooLarge = parseInputRefusal(entry.size, { dispatcher });
+		const declared = (): Promise<string | undefined> => {
+			const tooLarge = parseInputRefusal(size, { dispatcher });
 			if (tooLarge !== undefined) return Promise.reject(tooLarge);
-			const bytes = inflateOrRecord(archive, entry, unreadable);
-			// Decoded as the disk lane decodes (a BOM, UTF-16 included), and measured in the entry's
-			// own bytes, the unit its declared size was held to.
+			const bytes = read();
+			// Decoded as every lane decodes one (a BOM, UTF-16 included), and measured in its own
+			// bytes, the unit its size was held to.
 			return bytes === undefined
 				? Promise.resolve(undefined)
 				: declaredSkillNameIn({ content: decodeTextContent(bytes).text, byteLength: bytes.length }, { dispatcher });
 		};
 		// A parse refused for this run is the run's refusal, never "declares no name".
-		return declaredNameOrRefuse(skillMdPath, read(), '');
+		return declaredNameOrRefuse(skillMdPath, declared(), within);
 	});
 }
 
@@ -846,9 +856,14 @@ async function sendSkillUpload(
 /**
  * The name a SKILL.md declares, which is both the uploaded skill's display
  * title and the top-level directory the API keys it by.
+ *
+ * @param content - The bytes that will be uploaded: read from the file again, it could declare another
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE` when those bytes are not plain UTF-8: the upload sends them as they are
  */
-async function requireDeclaredName(skillMdPath: string): Promise<string> {
-	const declared = await declaredNameOrRefuse(skillMdPath, readDeclaredSkillName(skillMdPath, { dispatcher: undefined }), safePath.join(skillMdPath, '..', '..'));
+async function requireDeclaredName(skillMdPath: string, content: Buffer): Promise<string> {
+	const problem = plainUtf8Problem(content.toString('utf8'), 'claude-loads-a-mark');
+	if (problem !== undefined) throw new CommandRefusalError('INPUT_UNREADABLE', `${skillMdPath} cannot be uploaded: ${problem}.`);
+	const declared = await nameDeclaredIn(skillMdPath, safePath.join(skillMdPath, '..', '..'), content.length, () => content);
 	if (declared === undefined) {
 		throw new CommandRefusalError(
 			'USAGE_INVALID',
@@ -1055,6 +1070,19 @@ function statNamedPath(path: string, within: string, absentMessage: string): Sta
 }
 
 /**
+ * The bytes of a file {@link collectFiles} listed, from that file itself: one replaced since by a link
+ * or a pipe is refused, never read through or waited on. A directory above it that was replaced by a
+ * link since is not noticed.
+ */
+async function readToUpload(path: string): Promise<Buffer> {
+	try {
+		return await readRegularFile(path);
+	} catch (error) {
+		throw classifyFsFault(error, { side: 'source', origin: 'content', action: 'read a file to upload', path });
+	}
+}
+
+/**
  * Package a skill directory into the multipart file set the API takes.
  *
  * Deliberately separate from SENDING it. Creating a skill and adding a version to
@@ -1071,24 +1099,31 @@ async function prepareSkillUpload(
 	const skillMdPath = safePath.join(skillDir, 'SKILL.md');
 	statNamedPath(skillMdPath, skillDir, `SKILL.md not found in ${skillDir}. Is this a built skill directory?`);
 
+	const collected = await collectSkillUploadFiles(skillDir);
+	// Each file once: what is checked, weighed and named after is what is sent.
+	const read: { readonly relativePath: string; readonly content: Buffer }[] = [];
+	await forEachInOrder(collected.files, async ({ relativePath, absolutePath }) => {
+		read.push({ relativePath, content: await readToUpload(absolutePath) });
+	});
+	// A disk that ignores case answers to `SKILL.md` whatever the file is called.
+	const skillMd = read.find(({ relativePath }) => relativePath === 'SKILL.md')
+		?? read.find(({ relativePath }) => relativePath.toLowerCase() === 'skill.md');
+	if (skillMd === undefined) {
+		throw new CommandRefusalError('INPUT_UNREADABLE', `${skillMdPath} is not among the files to upload: it is the skill's test input, or was removed while it was read.`);
+	}
+
 	// The skill's own declared name — not the directory it happens to sit in,
 	// which for a built or extracted tree carries no reliable identity.
-	const declaredName = await requireDeclaredName(skillMdPath);
+	const declaredName = await requireDeclaredName(skillMdPath, skillMd.content);
 	const displayTitle = titleOverride ?? declaredName;
 
 	// API requires files inside a top-level directory (e.g. skill_name/SKILL.md)
 	const dirName = declaredName;
-	const collected = await collectSkillUploadFiles(skillDir);
-	const files: MultipartFile[] = [];
-
-	for (const file of collected.files) {
-		const content = readFileSync(file.absolutePath);
-		files.push({
-			fieldName: 'files[]',
-			filename: `${dirName}/${file.relativePath}`,
-			content,
-		});
-	}
+	const files = read.map(({ relativePath, content }): MultipartFile => ({
+		fieldName: 'files[]',
+		filename: `${dirName}/${relativePath}`,
+		content,
+	}));
 
 	// FILE BYTES of the bundle actually sent, and says so: the ceiling is enforced
 	// on the multipart body, which is larger.
@@ -1284,6 +1319,8 @@ export function findSkillsDir(packageDir: string): string | undefined {
 export interface SkillUploadFailure {
 	readonly skill: string;
 	readonly error: { readonly code: RefusalCode; readonly message: string };
+	/** Whether it may have been published all the same: check before uploading it again. */
+	readonly unconfirmed: boolean;
 }
 
 /**
@@ -1291,7 +1328,7 @@ export interface SkillUploadFailure {
  * refusal would be. Exported for testing.
  */
 export function skillUploadFailure(skill: string, error: unknown): SkillUploadFailure {
-	return { skill, error: { code: refusalCodeOf(error), message: errorMessageOf(error) } };
+	return { skill, error: { code: refusalCodeOf(error), message: errorMessageOf(error) }, unconfirmed: error instanceof UnconfirmedWriteError };
 }
 
 /** The document `install --from-npm` publishes. */
@@ -1329,10 +1366,32 @@ export function summarizeNpmInstall(
 		...(leftover === undefined ? {} : { warnings: [leftoverIssueOf(leftover)] }),
 	};
 	if (errors.length === 0) return summary;
-	// Some landed: the workspace is in a mixed state (`partial`). None did: `failed`.
-	return orgCommandFailure(summary, results.length > 0
+	// Some landed, or may have: the workspace is in a mixed state (`partial`). None did: `failed`.
+	return orgCommandFailure(summary, results.length > 0 || errors.some(({ unconfirmed }) => unconfirmed)
 		? { kind: 'partial', failed: errors.length }
 		: { kind: 'failed', cause: `no skill from ${source} uploaded` });
+}
+
+/** Upload each of `skillNames` from `skillsDir`, going on after one that fails. Exported for testing. */
+export async function uploadEachSkill(
+	skillNames: readonly string[],
+	skillsDir: string,
+	client: OrgApiClient,
+	logger: UploadLogger,
+): Promise<{ readonly results: readonly SkillUploadResult[]; readonly errors: readonly SkillUploadFailure[] }> {
+	const results: SkillUploadResult[] = [];
+	const errors: SkillUploadFailure[] = [];
+	// In order: one rate-limited API, and the result and failure lists follow `skillNames`.
+	await forEachInOrder(skillNames, async (skillName) => {
+		try {
+			results.push(await uploadSkillDir(client, safePath.join(skillsDir, skillName), undefined, logger));
+		} catch (error) {
+			const failure = skillUploadFailure(skillName, error);
+			logger.info(`   ⚠ ${skillName}: ${failure.error.message}`);
+			errors.push(failure);
+		}
+	});
+	return { results, errors };
 }
 
 /**
@@ -1375,23 +1434,7 @@ export async function installFromNpm(
 
 		logger.info(`Found ${toUpload.length} skill(s) to upload from ${npmPackage}`);
 
-		const results: SkillUploadResult[] = [];
-		const errors: SkillUploadFailure[] = [];
-
-		// In order: one rate-limited API, and the result and failure lists follow `toUpload`.
-		await forEachInOrder(toUpload, async (skillName) => {
-			const skillDir = safePath.join(skillsDir, skillName);
-			try {
-				const result = await uploadSkillDir(client, skillDir, undefined, logger);
-				results.push(result);
-			} catch (error) {
-				const failure = skillUploadFailure(skillName, error);
-				logger.info(`   ⚠ ${skillName}: ${failure.error.message}`);
-				errors.push(failure);
-			}
-		});
-
-		return { results, errors };
+		return await uploadEachSkill(toUpload, skillsDir, client, logger);
 	});
 	return summarizeNpmInstall(npmPackage, value.results, value.errors, leftover);
 }
@@ -1530,17 +1573,28 @@ function refuseOrWarnOnArchive(
 	}
 }
 
+/** DELETE one version, saying so when it may have happened though the request failed. */
+async function deleteVersionOrExplain(client: Pick<OrgApiClient, 'deleteSkillVersion'>, skillId: string, version: string): Promise<unknown> {
+	try {
+		return await client.deleteSkillVersion<unknown>(skillId, version);
+	} catch (error) {
+		throw explainDelete(error, `\`vat claude org skills versions list ${skillId}\``);
+	}
+}
+
 /** One version the sweep could not delete, and the reason it gave. */
 export interface VersionDeleteFailure {
 	readonly version: string;
 	readonly reason: string;
+	/** Whether it may be gone all the same: the answer was lost. */
+	readonly unconfirmed: boolean;
 }
 
 /** What a `--all` sweep did to the versions it was handed. */
 export interface VersionSweep {
 	/** Versions this run destroyed. Irreversible, and the record of it. */
 	readonly deleted: readonly string[];
-	/** Versions still there, each with why. Empty means the sweep is complete. */
+	/** Versions still there, or not known to be gone, each with why. Empty means the sweep is complete. */
 	readonly failures: readonly VersionDeleteFailure[];
 }
 
@@ -1571,11 +1625,12 @@ export async function deleteEveryVersion(
 	// In order: one rate-limited API, and both lists follow the order versions were handed in.
 	await forEachInOrder(versions, async (version) => {
 		try {
-			await client.deleteSkillVersion(skillId, version);
+			await deleteVersionOrExplain(client, skillId, version);
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
-			failures.push({ version, reason });
-			logger.info(`   ⚠ version ${version} was not deleted: ${reason}`);
+			const reason = errorMessageOf(error);
+			const unconfirmed = error instanceof UnconfirmedWriteError;
+			failures.push({ version, reason, unconfirmed });
+			logger.info(`   ⚠ version ${version} ${unconfirmed ? 'may or may not have been deleted' : 'was not deleted'}: ${reason}`);
 			return;
 		}
 		deleted.push(version);
@@ -1593,12 +1648,33 @@ export function describeVersionSweepFailures(failures: readonly VersionDeleteFai
 	return failures.map(failure => `${failure.version}: ${failure.reason}`).join('; ');
 }
 
+/**
+ * What a `--all` run that did not finish knows of the skill itself. `not-known`: its own delete was
+ * sent, and the answer lost. `not-found`: the API answered that delete with 404.
+ */
+type SkillState = 'still-there' | 'not-known' | 'not-found';
+
+/** What the failure that ended a `--all` run says of the skill. Any but its own delete's leaves it there. */
+function skillStateAfter(error: unknown): SkillState {
+	if (error instanceof UnconfirmedWriteError) return 'not-known';
+	return error instanceof ApiRequestError && error.statusCode === 404 ? 'not-found' : 'still-there';
+}
+
+/** What an operator is told of the skill in each state. */
+const SKILL_STATE_NOTES: Readonly<Record<SkillState, (skillId: string) => string>> = {
+	'still-there': () => 'The skill itself still exists. Re-run `--all` once the cause is cleared: it will attempt only what is left.',
+	'not-known': () => 'Whether the skill itself still exists is not known: check with `vat claude org skills list`.',
+	'not-found': (skillId) => `The API knows no skill ${skillId}, so there may be nothing left to delete: check with \`vat claude org skills list\`.`,
+};
+
 /** What {@link reportHalfDeleted} needs to describe a run that destroyed some of what it was asked to. */
 export interface HalfDeletedReport {
 	readonly skillId: string;
 	readonly deletedVersions: readonly string[];
-	/** Versions still present. Empty when the sweep completed and the SKILL delete is what failed. */
-	readonly failedVersions: readonly string[];
+	/** The versions the sweep did not delete. Empty when it completed and the SKILL delete is what failed. */
+	readonly failures: readonly VersionDeleteFailure[];
+	/** What is known of the skill itself: see {@link SkillState}. */
+	readonly skill: SkillState;
 	/** Why the run stopped. Not `error`: on this verb `error` is the refusal's `{ code, message }`. */
 	readonly reason: string;
 }
@@ -1610,24 +1686,29 @@ export interface HalfDeletedReport {
  * 🔑 The deleted list is a RECORD, not a progress counter: deletion is
  * irreversible, and throwing here would DISCARD the document. So the lists
  * travel with the failure as a `partial` outcome, ending on 2; `failedVersions`
- * is what a re-run still has to deal with.
+ * and `unconfirmedVersions` are what a re-run still has to deal with, and
+ * `unconfirmed` is whether the skill itself may be gone.
  */
 export function reportHalfDeleted(report: HalfDeletedReport): OrgCommandFailure {
-	const { skillId, deletedVersions, failedVersions } = report;
-	// Some writes landed (the deleted versions) and some did not: every version
-	// still there, plus the skill itself, which is never deleted on this path.
-	const outcome: OrgFailureOutcome = { kind: 'partial', failed: failedVersions.length + 1 };
+	const { skillId, deletedVersions, failures, skill } = report;
+	const named = (unconfirmed: boolean): string[] => failures.filter((failure) => failure.unconfirmed === unconfirmed).map(({ version }) => version);
+	const failedVersions = named(false);
+	const unconfirmedVersions = named(true);
+	// Some writes landed, or may have, and some did not: every version not known to be gone, plus the skill itself.
+	const outcome: OrgFailureOutcome = { kind: 'partial', failed: failures.length + 1 };
 	return orgCommandFailure({
 		id: skillId,
 		deleted: false,
+		unconfirmed: skill === 'not-known',
 		deletedVersions,
 		failedVersions,
+		unconfirmedVersions,
 		reason: report.reason,
 		note:
 			`${String(deletedVersions.length)} version(s) of ${skillId} were deleted and cannot be `
-			+ `restored; ${String(failedVersions.length)} could not be deleted and are still there. `
-			+ 'The skill itself still exists — the API refuses a skill that still has versions. '
-			+ 'Re-run `--all` once the cause is cleared: it will attempt only what is left.',
+			+ `restored; ${String(failedVersions.length)} could not be deleted and are still there; `
+			+ `${String(unconfirmedVersions.length)} may or may not have been deleted. `
+			+ SKILL_STATE_NOTES[skill](skillId),
 	}, outcome);
 }
 
@@ -1779,8 +1860,12 @@ Exit Codes:
   0 - Every skill uploaded
   2 - At least one skill failed to upload (--from-npm uploads several; the ones
       that landed are still listed under skills, each failure under errors as
-      { skill, error: { code, message } }), or the run was refused: no
-      API key, no such source, unusable input ({ error: { code, message } })
+      { skill, error: { code, message }, unconfirmed }), or the run was refused:
+      no API key, no such source, unusable input ({ error: { code, message } })
+
+  An upload is never sent twice. When its answer is lost, the message says
+  whether nothing was sent, it may have been published, or the API accepted it;
+  under --from-npm the last two are unconfirmed: true. Look before re-running.
 
 Examples:
   $ vat claude org skills install dist/skills/org-admin
@@ -1800,11 +1885,12 @@ Examples:
 			await executeOrgCommand('claude org skills delete', options.debug, async ({ client, logger }) => {
 				// Every version this run actually destroyed: a RECORD — see `reportHalfDeleted`.
 				const deletedVersions: string[] = [];
-				const halfDeleted = (error: unknown, failedVersions: readonly string[]): OrgCommandFailure =>
+				const halfDeleted = (error: unknown, failures: readonly VersionDeleteFailure[]): OrgCommandFailure =>
 					reportHalfDeleted({
 						skillId,
 						deletedVersions,
-						failedVersions,
+						failures,
+						skill: skillStateAfter(error),
 						reason: errorMessageOf(error),
 					});
 
@@ -1819,9 +1905,9 @@ Examples:
 					appendAll(deletedVersions, sweep.deleted);
 					if (sweep.failures.length > 0) {
 						const detail = describeVersionSweepFailures(sweep.failures);
-						// Nothing was destroyed, so the refusal (EXTERNAL_API_FAILED, exit 2) is the
-						// honest ending.
-						if (deletedVersions.length === 0) {
+						// Nothing was destroyed, and nothing may have been, so the refusal
+						// (EXTERNAL_API_FAILED, exit 2) is the honest ending.
+						if (deletedVersions.length === 0 && !sweep.failures.some(({ unconfirmed }) => unconfirmed)) {
 							throw new CommandRefusalError(
 								'EXTERNAL_API_FAILED',
 								`No version of ${skillId} could be deleted, so the skill was left alone. `
@@ -1831,7 +1917,7 @@ Examples:
 						// The skill delete is not attempted: the API refuses a skill that still
 						// has versions, so it would spend a round trip to be told what is
 						// already known here.
-						return halfDeleted(new Error(detail), sweep.failures.map(failure => failure.version));
+						return halfDeleted(new Error(detail), sweep.failures);
 					}
 				}
 
@@ -1848,7 +1934,7 @@ Examples:
 				} catch (error) {
 					if (deletedVersions.length === 0) throw error;
 					// The sweep completed — every version is gone — and the SKILL delete is
-					// what failed, so nothing is left in `failedVersions`.
+					// what failed, so no version is left.
 					return halfDeleted(error, []);
 				}
 				const deleted = reportDelete(raw, skillId, SKILL_DELETED_TYPES);
@@ -1872,22 +1958,26 @@ Description:
   --all deletes irreversibly and in a loop, and it ATTEMPTS EVERY VERSION even
   when one refuses — one refusal is a fact about one version, not about the ones
   after it. When the sweep ends with anything left, the versions it destroyed are
-  listed under deletedVersions, the ones still there under failedVersions, why
-  under reason, and the run exits 2 with that record published. The skill itself
-  is then left alone, because the API refuses a skill that still has versions.
-  When nothing was deleted at all, it publishes only the refusal
+  listed under deletedVersions, the ones still there under failedVersions, the
+  ones whose answer was lost under unconfirmedVersions, why under reason, and the
+  run exits 2 with that record published. The skill itself is then left alone,
+  because the API refuses a skill that still has versions. When every version is
+  gone and the answer to the skill's own delete is lost, unconfirmed is true.
+  When nothing can have been deleted at all, it publishes only the refusal
   ({ error: { code, message } }), also at 2.
 
-  A version delete whose response is lost is replayed, and the replay is answered
-  404 because the first attempt already removed it. That 404 is read as the
-  delete it is, not as a failure — the version appears under deletedVersions.
+  A delete whose response is lost is replayed, and the replay is answered 404
+  when the first attempt already removed it. That 404 is read as the delete it
+  is, not as a failure — a version then appears under deletedVersions. A 404
+  after a connection that was never made stays a failure.
 
 Exit Codes:
   0 - The skill was deleted
-  2 - The skill was NOT deleted: the API named a different outcome, or --all
-      destroyed some versions and could not destroy the rest (the document
-      lists both); or the run was refused — no API key, the first request was
-      refused, or --all deleted no version at all ({ error: { code, message } })
+  2 - The skill was not confirmed deleted: the API named a different outcome, or
+      --all destroyed some versions and not, or not surely, the rest (the
+      document lists them); or the run was refused — no API key, the first
+      request failed, or --all deleted no version ({ error: { code, message } },
+      whose message says when the delete may have happened all the same)
 
 Example:
   $ vat claude org skills delete skill_abc123 --all
@@ -1926,7 +2016,7 @@ Example:
 			await executeOrgCommand('claude org skills versions delete', options.debug, async ({ client, logger }) => {
 				logger.info(`Deleting version ${version} of skill ${skillId}`);
 				return reportVersionDelete(
-					await client.deleteSkillVersion<unknown>(skillId, version),
+					await deleteVersionOrExplain(client, skillId, version),
 					skillId,
 					version,
 				);
@@ -1946,7 +2036,8 @@ Output:
 Exit Codes:
   0 - The version was deleted
   2 - The API named an outcome other than a deletion, or the run was refused:
-      no API key, or the request was refused ({ error: { code, message } })
+      no API key, or the request failed ({ error: { code, message } }, whose
+      message says when the delete may have happened all the same)
 
 Example:
   $ vat claude org skills versions delete skill_abc123 1775007400733130
@@ -2009,8 +2100,9 @@ Exit Codes:
   0 - The version was published
   2 - The run was refused ({ error: { code, message } }): no API key, no such
       source, not a directory,
-      over the upload ceiling, or a response the version identifier
-      cannot be read from
+      over the upload ceiling, or a response the version identifier cannot be
+      read from. The message says when it may have been published all the same:
+      look with \`vat claude org skills versions list\` before re-running
 
 Example:
   $ vat claude org skills versions add skill_abc123 dist/skills/org-admin

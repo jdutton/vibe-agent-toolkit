@@ -1,6 +1,7 @@
 /**
  * Build-time validators for plugin declarations.
  *
+ * - listPluginDirs: the directories under plugins/, listed once a build.
  * - verifyPluginDirCaseMatch: guards against macOS/Windows case-insensitive FS drift
  *   (plugin: "foo-bar" -> plugins/Foo-Bar/ locally would break on Linux CI).
  * - verifyNoCaseCollidingPluginNames: rejects pairs whose toLowerCase() collides.
@@ -12,13 +13,12 @@
  * refuses `INPUT_UNREADABLE`.
  */
 
-import { readFileSync, type Dirent } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
-
-import { classifyFsFault, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
-import { direntKindFollowing } from '@vibe-agent-toolkit/utils/io';
+import { SHIPPED_JSON_FILES } from '@vibe-agent-toolkit/claude-marketplace';
+import { classifyFsFault, forEachInOrder, type FsSide, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
+import { direntKindFollowing, readdir, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
+import { readShippedText } from '../../../utils/shipped-text.js';
 
 /**
  * The value `read` returns, or `undefined` when there is nothing at `path`.
@@ -35,40 +35,46 @@ function unlessAbsentSync<T>(path: string, read: () => T): T | undefined {
 }
 
 /** {@link unlessAbsentSync} for an async read. */
-async function unlessAbsent<T>(path: string, read: () => Promise<T>): Promise<T | undefined> {
+async function unlessAbsent<T>(path: string, side: FsSide, read: () => Promise<T>): Promise<T | undefined> {
   try {
     return await read();
   } catch (error) {
     if (isPathAbsentError(error)) return undefined;
-    throw classifyFsFault(error, { side: 'source', origin: 'content', action: 'read the plugin', path });
+    throw classifyFsFault(error, { side, origin: 'content', action: 'read the plugin', path });
   }
 }
 
-/** Parse `text` as JSON, refusing text that is not JSON as `INPUT_UNREADABLE` under `label`. */
-function parseJsonInput(text: string, label: string): unknown {
+/** What `parse` makes of `text`, refusing text that is not JSON as `INPUT_UNREADABLE` under `label`. */
+function parseJsonInput(text: string, label: string, parse: (text: string) => unknown): unknown {
   try {
-    return JSON.parse(text);
+    return parse(text);
   } catch (e) {
     throw new CommandRefusalError('INPUT_UNREADABLE', `${label} is not valid JSON: ${(e as Error).message}`, { cause: e });
   }
 }
 
-export async function verifyPluginDirCaseMatch(
-  projectRoot: string,
-  pluginName: string,
-): Promise<void> {
+/**
+ * The names under `<projectRoot>/plugins/` that are directories, or link to one; none when there is
+ * no `plugins/`, as for a plugin assembled from `files:` alone.
+ *
+ * @throws {FsFaultError} `INPUT_UNREADABLE` when the OS will not list it
+ */
+export async function listPluginDirs(projectRoot: string): Promise<readonly string[]> {
   const pluginsBase = safePath.join(projectRoot, 'plugins');
-  const entries: Dirent[] | undefined = await unlessAbsent(pluginsBase, () => readdir(pluginsBase, { withFileTypes: true }));
-  if (entries === undefined) return;
+  const entries = await unlessAbsent(pluginsBase, 'source', () => readdir(pluginsBase, { withFileTypes: true }));
+  if (entries === undefined) return [];
 
   const kinds = await Promise.all(entries.map((e) => direntKindFollowing(pluginsBase, e, projectRoot)));
-  const matchInsensitive = entries.find(
-    (e, i) => kinds[i] === 'directory' && e.name.toLowerCase() === pluginName.toLowerCase(),
-  );
-  if (matchInsensitive && matchInsensitive.name !== pluginName) {
+  return entries.filter((_, i) => kinds[i] === 'directory').map((e) => e.name);
+}
+
+/** Refuse a plugin whose directory, among {@link listPluginDirs}' `dirNames`, is spelled in another case. */
+export function verifyPluginDirCaseMatch(dirNames: readonly string[], pluginName: string): void {
+  const matchInsensitive = dirNames.find((name) => name.toLowerCase() === pluginName.toLowerCase());
+  if (matchInsensitive !== undefined && matchInsensitive !== pluginName) {
     throw new CommandRefusalError(
       'CONFIG_INVALID',
-      `Plugin "${pluginName}" declared in config, but on-disk directory is "plugins/${matchInsensitive.name}/". ` +
+      `Plugin "${pluginName}" declared in config, but on-disk directory is "plugins/${matchInsensitive}/". ` +
         `Names must match exactly (case-sensitive). This check catches macOS/Windows case-insensitive FS drift ` +
         `that would break on Linux CI. Rename the directory or the config entry to match.`,
     );
@@ -98,14 +104,9 @@ export function verifyNoCaseCollidingPluginNames(names: readonly string[]): void
   }
 }
 
-async function parseJsonFileIfPresent(path: string, label: string): Promise<void> {
-  const text = await unlessAbsent(path, () => readFile(path, 'utf-8'));
-  if (text !== undefined) parseJsonInput(text, label);
-}
-
 /**
  * The author-supplied `.claude-plugin/plugin.json` in a plugin source dir, or
- * `undefined` when there is none.
+ * `undefined` when there is none. In any encoding: the build writes the merged one itself.
  *
  * @throws {CommandRefusalError} `INPUT_UNREADABLE` when it cannot be read or is not JSON
  */
@@ -113,16 +114,22 @@ export function readAuthorPluginJson(
   pluginSourceDir: string,
 ): (Record<string, unknown> & { version?: string }) | undefined {
   const path = safePath.join(pluginSourceDir, '.claude-plugin', 'plugin.json');
-  const text = unlessAbsentSync(path, () => readFileSync(path, 'utf-8'));
-  return text === undefined
+  const content = unlessAbsentSync(path, () => readTextContentSync(path));
+  return content === undefined
     ? undefined
-    : parseJsonInput(text, 'Author .claude-plugin/plugin.json') as Record<string, unknown>;
+    : parseJsonInput(content.text, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;
 }
 
-export async function parsePluginJsonFiles(pluginSourceDir: string): Promise<void> {
-  await parseJsonFileIfPresent(
-    safePath.join(pluginSourceDir, 'hooks', 'hooks.json'),
-    'hooks/hooks.json',
-  );
-  await parseJsonFileIfPresent(safePath.join(pluginSourceDir, '.mcp.json'), '.mcp.json');
+/**
+ * Refuse a plugin whose `hooks/hooks.json` or `.mcp.json` Claude would not load.
+ *
+ * @param side - `source` for the plugin as authored, `destination` for the one this run built
+ * @param labelOf - What the refusal calls the file
+ */
+export async function parsePluginJsonFiles(pluginDir: string, side: FsSide, labelOf: (file: string) => string): Promise<void> {
+  await forEachInOrder(SHIPPED_JSON_FILES, async (file) => {
+    const path = safePath.join(pluginDir, file);
+    const raw = await unlessAbsent(path, side, () => readShippedText(path));
+    if (raw !== undefined) parseJsonInput(raw, labelOf(file), (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
+  });
 }

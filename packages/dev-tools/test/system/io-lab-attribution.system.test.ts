@@ -1,11 +1,11 @@
 /**
- * The I/O boundary at run time: five real commands of the built CLI, over trees planted here, run
+ * The I/O boundary at run time: real commands of the built CLI, over trees planted here, run
  * under the lab's io counter (`lab/dist/facets/io/counter.cjs`), and what Node saw is held against
  * what the source says.
  *
  * 1. Every call a VAT file outside `io/<area>/primitives.ts` makes to `node:fs` or
- *    `node:child_process` has an entry for that member, and every library that calls them is one
- *    `io-set.ts` says does I/O: the source scan has no blind spot these commands reach.
+ *    `node:child_process` is a use its row of `IO_FILES` names, and every library that calls them is one
+ *    `io-set.cjs` says does I/O: the source scan has no blind spot these commands reach.
  * 2. Each `io.fs.*` and `io.process.*` operation counter agrees with the calls the primitives made.
  *
  * Agrees means equals, but for what the counter cannot see:
@@ -14,10 +14,11 @@
  *   too often passes here;
  * - the git processes `@vibe-validate/git` starts itself. One call of it is one count, so the spawns
  *   lie between the primitives' own and those plus the library's;
- * - PATH searches, module resolution, dynamic imports, bytes and places, which are no `node:fs` call
- *   and are not compared.
+ * - how many documents the writes to standard output were: at least one, at most one per write;
+ * - PATH searches, module resolution, dynamic imports, thread starts, database opens, library calls,
+ *   bytes and places, which are no `node:fs` call and are not compared.
  *
- * No command here reaches {@link NOT_EXERCISED}, nor the primitives `opendirNamesSync`, `rmSync`,
+ * No command here reaches the primitives `openForReadingNoFollowSync`, `opendirNamesSync`, `rmSync`,
  * `rmdir`, `unlink`, `unlinkSync`, `symlinkSync`, `spawnSync`, `openChildOutput` and
  * `zipOfLocalFolder`.
  *
@@ -43,8 +44,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type IoDump, normalizeSite, readDumps } from '../../../lab/src/facets/io/dump.js';
 import { readWorkDumps } from '../../../lab/src/harness/work-dump.js';
 import { type CallSite, countReadings, directIo } from '../../src/io-boundary/attribution.js';
-import { IO_BOUNDARY_PERMANENT } from '../../src/io-boundary/permanent.js';
-import { IO_BOUNDARY_TEMPORARY } from '../../src/io-boundary/temporary-entries.generated.js';
+import { IO_FILES } from '../../src/io-boundary/io-set.cjs';
 
 const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..');
 const VAT = safePath.join(REPO_ROOT, 'packages/cli/dist/bin.js');
@@ -57,11 +57,10 @@ const AUDIT = 'audit, over the hostile tree';
 const BUILD = 'skills build, over an earlier output';
 const INSTALL = 'claude plugin install, into a temp home';
 const SUPERVISE = 'validate, supervising its checks in a child';
-const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE] as const;
+const FORWARD = 'resources check, forwarding its child\'s document';
+const NAMES = [VALIDATE, AUDIT, BUILD, INSTALL, SUPERVISE, FORWARD] as const;
 type Name = (typeof NAMES)[number];
 
-/** Operations none of the five performs: `existsSync` answers only a missing asset reference. */
-const NOT_EXERCISED = ['io.fs.access'];
 /** Performed only where the fixtures can hold a link, which Windows refuses an account without the privilege. */
 const NEED_A_LINK = new Set(['io.fs.readlink', 'io.fs.symlink']);
 
@@ -145,6 +144,7 @@ function plantCommands(base: string): Readonly<Record<Name, Command>> {
     },
     [INSTALL]: { args: ['claude', 'plugin', 'install', plugin], cwd: base, exits: [0], env: {} },
     [SUPERVISE]: { args: ['validate'], cwd: checked, exits: [1], env: {} },
+    [FORWARD]: { args: ['resources', 'check'], cwd: checked, exits: [1], env: {} },
   };
 }
 
@@ -241,7 +241,7 @@ describe('the I/O boundary at run time', () => {
 
   it.each(NAMES)('%s: every call outside the primitives is accounted for', (name) => {
     const { sites } = runOf(name);
-    const inputs = { builtLine, temporary: IO_BOUNDARY_TEMPORARY, permanent: IO_BOUNDARY_PERMANENT };
+    const inputs = { builtLine, ioFiles: IO_FILES };
 
     expect(directIo({ ...inputs, sites }).findings).toEqual([]);
     // Not blind: one planted call is a finding. Planted, so it stays red when no real one is left.
@@ -272,11 +272,11 @@ describe('the I/O boundary at run time', () => {
     expect(runOf(SUPERVISE).stderr).toContain('[CUSTOM:mdrows]');
   });
 
-  it('together they perform every operation but the ones named here', () => {
+  it('together they perform every operation compared here', () => {
     const readings = NAMES.flatMap((name) => countReadings({ ...runOf(name), builtLine }).readings);
     const performed = new Set(readings.filter(({ counted }) => (counted ?? 0) > 0).map(({ op }) => op));
     const never = [...new Set(readings.map(({ op }) => op))].filter((op) => !performed.has(op));
 
-    expect(links === null ? never.filter((op) => !NEED_A_LINK.has(op)) : never).toEqual(NOT_EXERCISED);
+    expect(links === null ? never.filter((op) => !NEED_A_LINK.has(op)) : never).toEqual([]);
   });
 });

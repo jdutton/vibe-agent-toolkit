@@ -1,6 +1,7 @@
 /**
  * `vat claude org workspaces` — manage organization workspaces via Admin API.
  */
+import { apiIdSegment } from '@vibe-agent-toolkit/claude-marketplace';
 import { Command } from 'commander';
 
 import { endWithRefusal, NOTHING_FINISHED } from '../../../utils/document-writer.js';
@@ -58,7 +59,7 @@ function createMembersSubgroup(): Command {
           // Encoded, not spliced: the id is opaque and comes straight from argv, and one
           // carrying a `/` would address a different resource.
           const resp = await client.get<WorkspaceMembersResponse>(
-            `/v1/organizations/workspaces/${encodeURIComponent(workspaceId)}/members`,
+            `/v1/organizations/workspaces/${apiIdSegment(workspaceId)}/members`,
             params,
           );
           return {
@@ -154,7 +155,7 @@ Example:
     .action(async (workspaceId: string, options: { debug?: boolean }) => {
       await executeOrgCommand('claude org workspaces get', options.debug, ({ client }) => {
         // Encoded, not spliced: same opaque-id-from-argv class as `skillVersionsPath`.
-        return client.get<Workspace>(`/v1/organizations/workspaces/${encodeURIComponent(workspaceId)}`);
+        return client.get<Workspace>(`/v1/organizations/workspaces/${apiIdSegment(workspaceId)}`);
       });
     })
     .addHelpText('after', `

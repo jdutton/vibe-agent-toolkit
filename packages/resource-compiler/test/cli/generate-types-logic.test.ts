@@ -9,55 +9,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
-import { glob } from 'glob';
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 
-import { toMarkdownResource } from '../../src/compiler/markdown-parser.js';
-import { generateMarkdownDeclarationFile, getDeclarationPath } from '../../src/transformer/declaration-generator.js';
-import { createMultipleMarkdownFiles, verifyOperationResults } from '../test-file-helpers.js';
-
-/**
- * Direct implementation of generate-types logic for testing
- */
-async function generateTypesForDirectory(
-  inputDir: string,
-  pattern: string,
-): Promise<Array<{ sourcePath: string; declarationPath: string; success: boolean; error?: string }>> {
-  const files = await glob(pattern, {
-    cwd: inputDir,
-    absolute: true,
-    nodir: true,
-  });
-
-  const results = [];
-
-  for (const filePath of files) {
-    try {
-      const content = readFileSync(filePath, 'utf-8');
-      const resource = toMarkdownResource(content);
-      const declaration = generateMarkdownDeclarationFile(filePath, resource);
-      const declarationPath = getDeclarationPath(filePath);
-
-      writeFileSync(declarationPath, declaration, 'utf-8');
-
-      results.push({
-        sourcePath: filePath,
-        declarationPath,
-        success: true,
-      });
-    } catch (error) {
-      // Carried into the result so a failing case shows WHY, not just that.
-      results.push({
-        sourcePath: filePath,
-        declarationPath: getDeclarationPath(filePath),
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  return results;
-}
+import { generateTypes } from '../../src/cli/generate-types-command.js';
+import { createMultipleMarkdownFiles, refusedListing, verifyOperationResults } from '../test-file-helpers.js';
 
 const suite = setupSyncTempDirSuite('gen-types-logic');
 let inputDir: string;
@@ -86,7 +41,7 @@ Content here.`;
       const mdPath = safePath.join(inputDir, 'test.md');
       writeFileSync(mdPath, mdContent, 'utf-8');
 
-      const results = await generateTypesForDirectory(inputDir, '**/*.md');
+      const results = await generateTypes(inputDir, '**/*.md', false);
 
       expect(results).toHaveLength(1);
       expect(results[0]?.success).toBe(true);
@@ -108,7 +63,7 @@ Content here.`;
 
       createMultipleMarkdownFiles(inputDir, files);
 
-      const results = await generateTypesForDirectory(inputDir, '**/*.md');
+      const results = await generateTypes(inputDir, '**/*.md', false);
 
       expect(results).toHaveLength(3);
       expect(results.every((r) => r.success)).toBe(true);
@@ -122,6 +77,19 @@ Content here.`;
       }
     });
 
+    it('answers absolute paths in a stable order', async () => {
+      createMultipleMarkdownFiles(inputDir, ['b.md', 'a/z.md', 'a.md']);
+      const results = await generateTypes(inputDir, '**/*.md', false);
+      expect(results.map((result) => result.sourcePath)).toEqual(['a.md', 'a/z.md', 'b.md'].map((name) => safePath.join(inputDir, name)));
+    });
+
+    it('takes no dot name, and an input directory relative to the working one', async () => {
+      createMultipleMarkdownFiles(inputDir, ['in/a.md', 'in/.b.md', 'in/.shut/c.md']);
+      const results = await generateTypes(safePath.relative(process.cwd(), safePath.join(inputDir, 'in')), '**/*.md', false);
+      expect(results.map((result) => result.sourcePath)).toEqual([safePath.join(inputDir, 'in/a.md')]);
+      expect(existsSync(safePath.join(inputDir, 'in/a.md.d.ts'))).toBe(true);
+    });
+
     it('should maintain directory structure', async () => {
       const files = [
         'root.md',
@@ -132,7 +100,7 @@ Content here.`;
 
       createMultipleMarkdownFiles(inputDir, files, (file) => `# ${file}\n\n## Content\n\nTest content`);
 
-      const results = await generateTypesForDirectory(inputDir, '**/*.md');
+      const results = await generateTypes(inputDir, '**/*.md', false);
 
       expect(results).toHaveLength(4);
       expect(results.every((r) => r.success)).toBe(true);
@@ -145,12 +113,24 @@ Content here.`;
   });
 
   describe('error handling', () => {
+    it('fails, naming the directory, when one cannot be read', async () => {
+      createMultipleMarkdownFiles(inputDir, ['a.md', 'shut/b.md']);
+      const shut = safePath.join(inputDir, 'shut');
+      const session = refusedListing(inputDir, shut);
+      try {
+        await expect(generateTypes(inputDir, '**/*.md', false)).rejects.toThrow('EACCES');
+      } finally {
+        session.restore();
+      }
+      expect(existsSync(safePath.join(inputDir, 'a.md.d.ts'))).toBe(false);
+    });
+
     it('should continue on individual file errors', async () => {
       writeFileSync(safePath.join(inputDir, 'valid.md'), '# Valid\n\n## Section\n\nContent', 'utf-8');
       writeFileSync(safePath.join(inputDir, 'broken.md'), '---\nbroken: [unclosed\n---\n\n## Test', 'utf-8');
       writeFileSync(safePath.join(inputDir, 'also-valid.md'), '# Also Valid\n\n## Section\n\nMore', 'utf-8');
 
-      const results = await generateTypesForDirectory(inputDir, '**/*.md');
+      const results = await generateTypes(inputDir, '**/*.md', false);
 
       verifyOperationResults(results, 3, 2);
 
@@ -175,7 +155,7 @@ Content`;
 
       writeFileSync(safePath.join(inputDir, 'complex.md'), mdContent, 'utf-8');
 
-      await generateTypesForDirectory(inputDir, '**/*.md');
+      await generateTypes(inputDir, '**/*.md', false);
 
       const dtsContent = readFileSync(safePath.join(inputDir, 'complex.md.d.ts'), 'utf-8');
 
@@ -194,7 +174,7 @@ Content without frontmatter.`;
 
       writeFileSync(safePath.join(inputDir, 'simple.md'), mdContent, 'utf-8');
 
-      await generateTypesForDirectory(inputDir, '**/*.md');
+      await generateTypes(inputDir, '**/*.md', false);
 
       const dtsContent = readFileSync(safePath.join(inputDir, 'simple.md.d.ts'), 'utf-8');
 
@@ -213,7 +193,7 @@ No H2 headings here.`;
 
       writeFileSync(safePath.join(inputDir, 'no-fragments.md'), mdContent, 'utf-8');
 
-      await generateTypesForDirectory(inputDir, '**/*.md');
+      await generateTypes(inputDir, '**/*.md', false);
 
       const dtsContent = readFileSync(safePath.join(inputDir, 'no-fragments.md.d.ts'), 'utf-8');
 

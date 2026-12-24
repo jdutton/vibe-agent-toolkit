@@ -118,8 +118,8 @@
     //   (a shared test helper, a dev-tools generator), and what those import in
     //   turn: listed per package in a generated `packages/<pkg>/turbo.json`
     //   (`bun run generate:lint-config`; `validate-structure` checks it);
-    // - the rule sources, `eslint-config-support.js`, the reduce subjects, the network
-    //   names and the ignore files (`eslint.config.js` reads all of them for every package);
+    // - the rule sources, `eslint-config-support.js`, the reduce subjects, the I/O rule
+    //   with its list and the ignore files (`eslint.config.js` reads all of them for every package);
     // - `bun.lock`: a program reaching another package's source reads that
     //   package's external types, which this package's own external-dependency
     //   hash does not cover; and the installed linter and TypeScript manifests,
@@ -139,8 +139,8 @@
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/bun.lock",
         "$TURBO_ROOT$/eslint-config-support.js",
-        "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/reduce-subjects.cjs",
-        "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/network-set.cjs",
+        "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/*.cjs",
+        "$TURBO_ROOT$/packages/dev-tools/src/typescript-ast.cjs",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/packages/dev-tools/corpus/compat-empirical/run/.gitignore",
         "$TURBO_ROOT$/node_modules/typescript/package.json",
@@ -173,8 +173,8 @@
       "inputs": [
         "*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "package.json", "packages/*/package.json", ".gitignore", "packages/dev-tools/corpus/compat-empirical/run/.gitignore",
-        "packages/utils/eslint/**", "packages/dev-tools/src/io-boundary/reduce-subjects.cjs",
-        "packages/dev-tools/src/io-boundary/network-set.cjs",
+        "packages/utils/eslint/**", "packages/dev-tools/src/io-boundary/*.cjs",
+        "packages/dev-tools/src/typescript-ast.cjs",
         "node_modules/typescript/package.json",
         "node_modules/eslint/package.json",
         "node_modules/@eslint/js/package.json",
@@ -304,6 +304,8 @@
         "$TURBO_ROOT$/docs/architecture/resource-projection.md",
         "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-adoption-and-configuration.md",
         "$TURBO_ROOT$/packages/*/src/**", "!$TURBO_ROOT$/packages/*/src/vendor/**",
+        "$TURBO_ROOT$/packages/utils/eslint/**",
+        "$TURBO_ROOT$/packages/resource-compiler/language-service.js",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/docs/**",
         "$TURBO_ROOT$/packages/*/resources/**",
@@ -339,8 +341,8 @@
     // and dependsOn, and its inputs as a superset: the parity check enforces it. The two
     // check-port proofs run this checkout's built `vat` (`check-port-differential.ts`), so the
     // cli build is ordered before it, as the lab's tasks order it.
-    // `io-boundary.integration.test.ts` reads every shipping source, the hand-written bins, every
-    // manifest and `debt.md`; `config-paths.integration.test.ts` loads the root ESLint config, with
+    // `io-boundary.integration.test.ts` reads every shipping source, utils' ESLint rules, the
+    // hand-written bins, every manifest and `debt.md`, and asks the root config about each source; `config-paths.integration.test.ts` loads the root ESLint config, with
     // the support file, manifests and ignore file that one reads, and asks whether each path it names
     // exists. Deleting or renaming a named file changes this hash because every such path is under a
     // package's `src/`, `test/` or manifest here, or in `utils`, whose build is upstream. The root
@@ -360,6 +362,8 @@
         "!$TURBO_ROOT$/packages/*/src/vendor/**",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/turbo.json",
+        "$TURBO_ROOT$/packages/utils/eslint/**",
+        "$TURBO_ROOT$/packages/resource-compiler/language-service.js",
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/vitest.*setup.*"
       ],

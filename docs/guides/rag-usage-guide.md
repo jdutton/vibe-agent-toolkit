@@ -270,8 +270,8 @@ const provider = await LanceDBRAGProvider.create({
 });
 ```
 
-`OpenAIEmbeddingProvider` loads the `openai` package on its first embed; it is an optional
-dependency, so install it in your project before using this path.
+`OpenAIEmbeddingProvider` needs nothing installed. When `apiKey` is `undefined` it reads
+`OPENAI_API_KEY`. A missing or unusable key fails its first embed.
 
 A database is bound to the embedding model that built it. Changing the provider means re-indexing
 into a fresh path (or `vat rag clear` first).
@@ -554,6 +554,14 @@ const provider = await LanceDBRAGProvider.create({
 - `close()` releases the connection; a later `indexResources()`, `deleteResource()`,
   `getDocument()`, `query()` or `getStats()` on the same instance reopens it and does the work
   it reports.
+- `close()` and `clear()` wait for every operation already called on the same instance, a whole
+  `indexResources()` run included, and operations called after them wait for them. An embedding
+  provider that calls either from inside `embed()` or `embedBatch()` gets a rejection, because each
+  would wait for the other. From `onProgress`, start one without awaiting it: it runs
+  when the index run is over. An embedding provider that serves its calls from one long-lived loop is
+  not recognised as being inside an operation, so it must not call the provider back.
+- Index runs do not wait for each other: await one `indexResources()` before starting another.
+  Two that overlap can store the same document twice, with nothing in `errors`.
 
 ---
 

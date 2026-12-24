@@ -7,14 +7,12 @@
  * imports pool skills (from dist/skills/) via the `skills:` selector.
  */
 
-import { mkdir, readdir } from 'node:fs/promises';
-
 import { conventionalSuiteProbe, getMarketplaceOutputDir, getPluginSourceDir, isSkillPackagingInputError, listPluginSourceSkillDirs, listUntrackedPluginSkillDirs, materializeIssue, packageSkillInto, packagingConfigToPackageOptions, pluginDirInMarketplace, skillNameToFsPath, stagedPathMapper, type ConventionalSuiteProbe, type DeclaredEvalSuite, type PackageSkillResult, type RunSkillRegistries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import { type ClaudeMarketplaceConfig, type ClaudeMarketplacePluginEntry, type ExternalPluginSource, type ProjectConfig, type SkillsConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Finding, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { compareCodeUnits, everyInOrder, foldedSegment, forEachInOrder, type FsSide, isSingleFsSegment, issueLocation, mapInOrder, safePath, type SideOfPath, sideWithin, toForwardSlash, VatError, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, compareCodeUnits, everyInOrder, foldedSegment, forEachInOrder, type FsSide, isSingleFsSegment, issueLocation, mapInOrder, safePath, shownName, type SideOfPath, sideWithin, toForwardSlash, VatError, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
-import { planTreeChanges, pathPresent, isTreeChangeResidue, writeFileUnder, applyTreePlan, direntKindFollowing } from '@vibe-agent-toolkit/utils/io';
+import { planTreeChanges, pathPresent, isTreeChangeResidue, writeFileUnder, applyTreePlan, direntKindFollowing, mkdir, readdir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../../utils/command-refusal.js';
@@ -33,6 +31,7 @@ import { readPackageJsonOrAbsent } from '../../../utils/package-json.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
 import { runSkillRegistries, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
 import { collectDeclaredEvalSuites, mergeSkillPackagingConfig, pluginLocalSkillConfigEntry } from '../../../utils/skill-packaging-config.js';
+import { isWithin } from '../../audit/distributed-tree.js';
 import type { PhaseOutcome } from '../../phase-utils.js';
 import { packagingFailedIssue } from '../../skills/build.js';
 import { discoverSkillsFromConfig, namedSkillsOrRefuse, readPluginLocalSkillName, skillParseRefusal } from '../../skills/skill-discovery.js';
@@ -41,9 +40,10 @@ import { assertMarketplaceDeclared, loadClaudeProjectConfig } from '../claude-co
 import type { PluginBuildData } from './build-schema.js';
 import { buildMarketplaceJson, type MarketplaceJsonPluginEntry } from './marketplace-json.js';
 import { resolvePluginChangelogPath } from './plugin-changelog.js';
-import { applyPluginFiles } from './plugin-files.js';
+import { applyPluginFiles, pluginFilesDest } from './plugin-files.js';
 import { mergePluginJson, resolveVersion } from './plugin-json-merge.js';
 import {
+  listPluginDirs,
   parsePluginJsonFiles,
   readAuthorPluginJson,
   verifyNoCaseCollidingPluginNames,
@@ -58,6 +58,9 @@ export interface PluginBuildCommandOptions {
 }
 
 const CLAUDE_PLUGIN_DIRNAME = '.claude-plugin';
+
+/** The run's one listing of the project's `plugins/` directories. */
+type PluginDirNames = () => Promise<readonly string[]>;
 
 interface PluginBuildResult {
   pluginName: string;
@@ -410,6 +413,11 @@ async function buildMarketplacesInRun(
   // outliving the run would keep answering for a tree that has since changed.
   const suiteProbe = conventionalSuiteProbe();
 
+  // `plugins/` is listed at most once a run, by the first plugin built from this project: every
+  // plugin is checked against the same names.
+  let pluginDirs: Promise<readonly string[]> | undefined;
+  const pluginDirNames: PluginDirNames = () => (pluginDirs ??= listPluginDirs(configDir));
+
   const allPluginNames: string[] = [];
   for (const mp of Object.values(marketplaces)) {
     for (const p of mp.plugins) allPluginNames.push(p.name);
@@ -437,6 +445,7 @@ async function buildMarketplacesInRun(
       registries,
       projectSkills,
       suiteProbe,
+      pluginDirNames,
       outputs,
       logger,
       verbose,
@@ -648,6 +657,7 @@ interface BuildMarketplaceInput {
   projectSkills: readonly DeclaredEvalSuite[];
   /** The run's conventional-suite probe, created once beside `projectSkills`. */
   suiteProbe: ConventionalSuiteProbe;
+  pluginDirNames: PluginDirNames;
   /** What the run writes — its one declaration (see `buildClaudePluginMarketplaces`). */
   outputs: readonly string[];
   logger: ReturnType<typeof createLogger>;
@@ -724,7 +734,7 @@ function landedMarketplace(built: MarketplaceBuildResult, landedPath: (value: st
 
 /** The whole marketplace build, into `marketplaceDir`: its plan's staged tree. */
 async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir: string): Promise<MarketplaceBuildResult> {
-  const { name, config, availableSkills, configDir, skillsConfig, rootVersion, registries, projectSkills, suiteProbe, outputs, logger, verbose } = input;
+  const { name, config, availableSkills, configDir, skillsConfig, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } = input;
   const plugins: PluginBuildResult[] = [];
   const externalPlugins: ExternalPluginBuildResult[] = [];
 
@@ -763,6 +773,7 @@ async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir
       registries,
       projectSkills,
       suiteProbe,
+      pluginDirNames,
       outputs,
       logger,
       verbose,
@@ -1017,6 +1028,7 @@ interface PluginLocalSkill {
  */
 function discoverPluginLocalSkills(
   pluginSourceDir: string,
+  untrackedSkillDirs: readonly string[],
   run: SkillTextRun,
   logger: ReturnType<typeof createLogger>,
 ): Promise<PluginLocalSkill[]> {
@@ -1024,9 +1036,9 @@ function discoverPluginLocalSkills(
   // just created and has not `git add`ed is simply absent from the built plugin, and
   // a build that says "success" while omitting it reads as one that shipped it.
   // Gitignored dirs are excluded from this list — ignoring one IS the instruction.
-  for (const dir of listUntrackedPluginSkillDirs(pluginSourceDir)) {
+  for (const dir of untrackedSkillDirs) {
     logger.info(
-      `warning: skills/${dir}/SKILL.md exists but is not tracked by git, so it was NOT packaged ` +
+      `warning: ${shownName(safePath.join('skills', dir, 'SKILL.md'))} exists but is not tracked by git, so it was NOT packaged ` +
         `into this plugin (the plugin build ships tracked files only). Run \`git add\` on it, or ` +
         `add it to .gitignore to silence this.`,
     );
@@ -1340,6 +1352,30 @@ function resolveCollidingSkills(
   return { colliding, packageable, conflicts };
 }
 
+/** Most file names one warning lists. */
+const UNTRACKED_NAMES_SHOWN = 10;
+
+/** Warn, in one line, of the plugin's files the copy left out as untracked and no later phase shipped, but for the skill directories warned of on their own. */
+function warnOfUntrackedFiles(
+  leftOut: readonly string[],
+  { pluginDef, configDir, logger }: Pick<BuildPluginInput, 'pluginDef' | 'configDir' | 'logger'>,
+  pluginSourceDir: string,
+  pluginDir: string,
+  untrackedSkillDirs: readonly string[],
+): void {
+  const mapped = new Set((pluginDef.files ?? []).map(({ source }) => safePath.resolve(configDir, source)));
+  const missing = leftOut.filter((rel) => !untrackedSkillDirs.some((dir) => isWithin(safePath.join(pluginSourceDir, 'skills', dir), safePath.join(pluginSourceDir, rel)))
+    && !mapped.has(safePath.join(pluginSourceDir, rel))
+    && !pathPresent(safePath.join(pluginDir, rel), 'entry', everywhere('destination'), 'probe'));
+  if (missing.length === 0) return;
+  const more = missing.length > UNTRACKED_NAMES_SHOWN ? ` and ${missing.length - UNTRACKED_NAMES_SHOWN} more` : '';
+  logger.info(
+    `warning: plugin '${pluginDef.name}': ${missing.slice(0, UNTRACKED_NAMES_SHOWN).map((rel) => shownName(rel)).join(', ')}${more}: not tracked by git, so NOT copied ` +
+      `into this plugin (the plugin build ships tracked files only). Run \`git add\` on what should ship, or ` +
+      `add it to .gitignore to silence this.`,
+  );
+}
+
 interface BuildPluginInput {
   /** The marketplace tree the plugin is built into: its plan's staged tree. */
   marketplaceDir: string;
@@ -1355,6 +1391,7 @@ interface BuildPluginInput {
   projectSkills: readonly DeclaredEvalSuite[];
   /** The run's conventional-suite probe, created once beside `projectSkills`. */
   suiteProbe: ConventionalSuiteProbe;
+  pluginDirNames: PluginDirNames;
   /** What the run writes — its one declaration (see `buildClaudePluginMarketplaces`). */
   outputs: readonly string[];
   logger: ReturnType<typeof createLogger>;
@@ -1368,7 +1405,7 @@ type PluginBuildOutcome =
   | { kind: 'gated'; failure: PluginGateFailure };
 
 async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome> {
-  const { marketplaceDir, pluginDef, marketplaceAvailable, configDir, skillsConfig, owner, rootVersion, registries, projectSkills, suiteProbe, outputs, logger, verbose } =
+  const { marketplaceDir, pluginDef, marketplaceAvailable, configDir, skillsConfig, owner, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } =
     input;
   const pluginDir = pluginDirInMarketplace(marketplaceDir, pluginDef.name);
   const pluginSourceDir = getPluginSourceDir(configDir, pluginDef);
@@ -1376,7 +1413,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   logger.info(`      Building plugin: ${pluginDef.name}`);
 
   // Phase 1: validators.
-  await verifyPluginDirCaseMatch(configDir, pluginDef.name);
+  verifyPluginDirCaseMatch(await pluginDirNames(), pluginDef.name);
 
   // Confirmed: a wrong absent would silently build the plugin without its own directory.
   const pluginSourceExists = pathPresent(pluginSourceDir, { follow: configDir }, pluginSourceSideOf(configDir, pluginDef, pluginSourceDir), 'confirmed');
@@ -1396,15 +1433,17 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
     );
   }
 
+  // The author's own first: one the copy cannot carry, such as a named pipe, is refused here and not left out in silence.
   if (pluginSourceExists) {
-    await parsePluginJsonFiles(pluginSourceDir);
+    await parsePluginJsonFiles(pluginSourceDir, 'source', (file) => file);
   }
   await writingMarketplace(`create ${pluginDir}`, () => mkdir(pluginDir, { recursive: true }));
 
   // Phase 1.4: discover the plugin's own skills ONCE (recursive; git-visible only),
   // resolving each declared name. Every phase below reads this list.
+  const untrackedSkillDirs = listUntrackedPluginSkillDirs(pluginSourceDir);
   const localSkills = pluginSourceExists
-    ? await discoverPluginLocalSkills(pluginSourceDir, registries, logger)
+    ? await discoverPluginLocalSkills(pluginSourceDir, untrackedSkillDirs, registries, logger)
     : [];
 
   // Phase 1.5: collision referee. Resolve the plugin's pool selector BEFORE the
@@ -1519,6 +1558,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
         // says nothing about it.
         unusedExcludePatterns: pluginDef.exclude ?? [],
         symlinksCopied: [],
+        untrackedLeftOut: [],
       };
   for (const link of treeResult.symlinksCopied) {
     logger.info(`         ${link} (symlink, copied by content)`);
@@ -1553,6 +1593,13 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
     });
     explicitFilesCopied = pluginDef.files.length;
   }
+
+  // Then what ships: a `files:` entry may have mapped another file to the same place.
+  await parsePluginJsonFiles(pluginDir, 'destination', (file) => {
+    const mapped = pluginDef.files?.findLast(({ dest }) => pluginFilesDest(dest) === file);
+    const label = `${file} of plugin '${pluginDef.name}'`;
+    return mapped === undefined ? label : `${label}, mapped from ${mapped.source} by \`files:\`,`;
+  });
 
   // Phase 5: plugin.json merge-write (always last, always wins).
   // Read author plugin.json once, resolve version once — single source of
@@ -1589,6 +1636,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
     );
     logger.info(`         CHANGELOG.md`);
   }
+  warnOfUntrackedFiles(treeResult.untrackedLeftOut, input, pluginSourceDir, pluginDir, untrackedSkillDirs);
 
   return { kind: 'built', result: {
     pluginName: pluginDef.name,

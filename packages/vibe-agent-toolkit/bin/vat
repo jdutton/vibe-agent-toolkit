@@ -5,22 +5,10 @@
  * This file is the entry point when installed globally via npm
  */
 
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
 import { installLastResortExit } from '@vibe-agent-toolkit/schema';
 
 // A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1.
 installLastResortExit();
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
-
-// Resolve CLI package
-const cliPkg = require.resolve('@vibe-agent-toolkit/cli/package.json');
-const cliRoot = dirname(cliPkg);
-const wrapperPath = join(cliRoot, 'dist/bin/vat.js');
-
-// Execute CLI wrapper (use file:// URL for Windows compatibility with Node.js v24+)
-await import(pathToFileURL(wrapperPath).href);
+// Dynamic, so it runs with the exit above in place: a static import of a missing cli would end on Node's 1.
+await import('@vibe-agent-toolkit/cli/vat');

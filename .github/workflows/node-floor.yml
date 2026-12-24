@@ -85,6 +85,10 @@ jobs:
       - name: vat resources query runs at the floor
         run: node packages/cli/dist/bin.js resources query "SELECT count(*) AS n FROM resources"
 
+      # The model the RAG suites load, so that they do not need huggingface.co on every run.
+      - name: Embedding model
+        uses: ./.github/actions/embedding-model
+
       # The full gate, at the floor: publish.yml's `pre-publish` runs the same
       # `bun run validate` on this Node, with no contraband list. Without this
       # step the tag push was the first place the floor met the integration and

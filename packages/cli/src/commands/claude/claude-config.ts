@@ -5,7 +5,7 @@
 import { dirname } from 'node:path';
 
 import type { ClaudeConfig, ProjectConfig } from '@vibe-agent-toolkit/resources';
-import { findConfigFile } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, findConfigFile } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../utils/command-refusal.js';
 import { loadConfig } from '../../utils/config-loader.js';
@@ -33,7 +33,7 @@ export function loadClaudeProjectConfig(): {
   projectConfig: ProjectConfig | undefined;
   claudeConfig: ClaudeConfig | undefined;
 } {
-  const configPath = findConfigFile(process.cwd());
+  const configPath = findConfigFile(currentDirectory());
   if (!configPath) {
     throw new CommandRefusalError('CONFIG_INVALID', 'No vibe-agent-toolkit.config.yaml found. Run from a project directory.');
   }

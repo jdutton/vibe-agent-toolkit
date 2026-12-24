@@ -66,7 +66,6 @@ export function parseAllowlist(text: string): UnusedExportFile[] {
   return [...byFile.entries()].map(([file, unused]) => ({ file, unused }));
 }
 
-/** The committed allowlist, parsed. */
 export function loadUnusedExportsAllowlist(): UnusedExportFile[] {
   return parseAllowlist(readFileSync(UNUSED_EXPORTS_ALLOWLIST_PATH, 'utf8'));
 }

@@ -56,12 +56,12 @@ factor or a TODO. Tells and fixes: [`docs/contributing/drift-classes.md`](docs/c
   (enforced by: `no-restricted-imports`)
 - Shipping code does I/O (files, processes, network, environment) only through the `utils` io module
   (`packages/utils/src/io/`); a network request goes through `fetch` from
-  `@vibe-agent-toolkit/utils/net`; the files that do not yet are `NETWORK_EXEMPTIONS` in
-  `eslint.config.js`, each with its reason. A new member of the I/O
-  set in a file fails until it has an entry. The temporary entries are being removed and the list is
-  deleted when empty: move the code, never add or re-seed an entry to admit one. (enforced by:
-  `io-boundary.integration.test.ts`; network names also by the network ban in `eslint.config.js`,
-  literal purposes by `local/io-shape`; that nobody adds an entry or an exemption is not)
+  `@vibe-agent-toolkit/utils/net`. The only files that may do it directly are the rows of `IO_FILES` in
+  `packages/dev-tools/src/io-boundary/io-set.cjs`, each with its uses and its reason: code that defines
+  the I/O, or runs where the io module cannot load. Move the code; never add a row, or a name to one,
+  to admit it. (enforced by: `io/only-in-io-files` in `eslint.config.js`;
+  `io-boundary.integration.test.ts` for the bins, a dependency nobody has classified and a comment that
+  turns the rule off; literal purposes by `local/io-shape`; that nobody adds a row is not)
 - Every config-supplied "where is this file?" value resolves through `resolveAssetReference` from
   `@vibe-agent-toolkit/utils/io` — never a parallel path-only resolver. Scope, exclusions and the
   call-site templates: [`.claude/rules/asset-references.md`](.claude/rules/asset-references.md).
@@ -171,8 +171,8 @@ the coverage job in CI — never in a turbo lane; not on Windows).
   package in every task's hash. How it is keyed: [`docs/build-system.md`](docs/build-system.md#lint).
   (enforced by: `validate-structure` (every `lint` script exactly, generated `tsconfig.eslint.json`
   and `packages/*/turbo.json` lint inputs from each TypeScript program, ESLint ignoring what the
-  tracked ignore files ignore, the ignore-file list, the config's relative imports and fixed reads, the
-  linter-manifest inputs and the `lint:root` places, each both ways) and `eslint.config.js` (refuses
+  tracked ignore files ignore, the ignore-file list, the config's fixed reads and what it
+  loads by a relative path, directly or through another file, the linter-manifest inputs and the `lint:root` places, each both ways) and `eslint.config.js` (refuses
   an unbuilt package lint); the root dependency is not enforced)
 - **A green commit is NOT a green PR.** Run `bun run validate` before pushing; CI runs the full
   tier on ubuntu and Windows.

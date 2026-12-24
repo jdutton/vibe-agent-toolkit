@@ -5,11 +5,12 @@
  * Absence at all layers means no declaration — not "assumed compatible."
  */
 
-import { readFile } from 'node:fs/promises';
 import { dirname, basename } from 'node:path';
 
-import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
+import { textOf } from './input-reads.js';
 import type { Target } from './types.js';
 
 interface MarketplaceManifest {
@@ -40,7 +41,7 @@ const WALK_STOP_BASENAMES = new Set(['node_modules', '.git']);
  * or if the found manifest is invalid JSON or lacks `defaults.targets` — a
  * corrupt manifest is reported by the inventory lane that owns it, not here.
  *
- * A manifest that is THERE and the OS refuses to read (`EACCES`, `EISDIR`) is
+ * A manifest that is THERE and the OS refuses to read (`EACCES`, `EISDIR`, a named pipe) is
  * neither absent nor corrupt, and propagates: walking past it would answer
  * "no marketplace here" for a marketplace that is here, and the caller
  * (`analyzeCompatibility`, via `vat audit`) already reports a thrown analysis
@@ -61,7 +62,7 @@ async function walkUpForTargets(currentDir: string, depth: number): Promise<Targ
   const manifestPath = safePath.join(currentDir, '.claude-plugin', 'marketplace.json');
   let raw: string | undefined;
   try {
-    raw = await readFile(manifestPath, 'utf8');
+    raw = await textOf(outside.openForReading('projectRootSearch', manifestPath));
   } catch (error) {
     // Not present here — keep walking. Anything else stays loud.
     if (!isPathAbsentError(error)) throw error;
@@ -84,7 +85,7 @@ async function walkUpForTargets(currentDir: string, depth: number): Promise<Targ
 function targetsOf(raw: string): Target[] | undefined {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseShippedJson(raw, 'claude-loads-a-mark');
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return undefined;

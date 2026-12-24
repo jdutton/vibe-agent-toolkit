@@ -15,7 +15,7 @@ import {
   type ProjectConfig,
 } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
-import { requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
 import * as yaml from 'yaml';
 
 import { errorMessageOf } from './command-refusal.js';
@@ -71,12 +71,12 @@ export class ConfigLoadError extends VatError {
  * const config = loadConfig('/path/to/project', 'source');
  *
  * // Test usage with override
- * process.env.VAT_TEST_CONFIG = '/path/to/test/fixtures/config.yaml';
+ * process.env['VAT_TEST_CONFIG'] = '/path/to/test/fixtures/config.yaml';
  * const config = loadConfig('/any/path', 'source'); // Uses override path
  * ```
  */
 export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectConfig | undefined {
-  const override = process.env['VAT_TEST_CONFIG'];
+  const override = readEnv('VAT_TEST_CONFIG');
   const configPath = configPathFor(projectRoot);
   // The override is the operator's own path (its own `within`); the config sits beneath the project root.
   // A probe the OS refuses is a fault, never "no config here".
@@ -160,7 +160,7 @@ function configPresent(configPath: string, within: string, projectSide: FsSide):
  * @returns The config file's absolute path, forward-slashed
  */
 export function configPathFor(projectRoot: string): string {
-  return process.env['VAT_TEST_CONFIG'] ?? safePath.join(projectRoot, CONFIG_FILENAME);
+  return readEnv('VAT_TEST_CONFIG') ?? safePath.join(projectRoot, CONFIG_FILENAME);
 }
 
 /**

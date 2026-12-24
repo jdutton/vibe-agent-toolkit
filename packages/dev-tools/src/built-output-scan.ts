@@ -72,7 +72,6 @@ export interface ScanFinding {
   readonly message: string;
 }
 
-/** What the scan reads out of the scanned files. */
 export interface TestTreeScan {
   readonly reaches: readonly FileReach[];
   readonly findings: readonly ScanFinding[];
@@ -91,7 +90,6 @@ const PACKAGE_FILE = /^packages\/[^/]+\/(test|src)\/(.+)$/;
 const SRC_HELPER = /(?:^|\/)(?:testing\/|[^/]*test-helpers)/;
 /** A vitest setup or global-setup file's name. */
 const SETUP_NAME = /^(?:vitest\.[^/]*setup|[^/]*global-?setup)\.[cm]?[jt]s$/i;
-/** A file directly in a package's root directory. */
 const PACKAGE_ROOT_FILE = /^packages\/[^/]+\/[^/]+$/;
 
 /** Whether a repo-relative file is a vitest setup or global-setup file at the repo root or a package root. */
@@ -99,7 +97,6 @@ function isSetupFile(rel: string): boolean {
   const name = rel.slice(rel.lastIndexOf('/') + 1);
   return SETUP_NAME.test(name) && (name === rel || PACKAGE_ROOT_FILE.test(rel));
 }
-/** The directory under `packages/` a file sits in. */
 const PACKAGE_DIR = /^packages\/([^/]+)\//;
 
 /** Whether a repo-relative file is test code the rule reads. */
@@ -295,7 +292,6 @@ function classify(pieces: Pieces, workspace: Workspace, owner: string | undefine
   return landing(locate(rooted).segments as readonly string[], workspace);
 }
 
-/** The pieces after the last anchor. */
 function withoutAnchor(pieces: Pieces): Pieces {
   const last = pieces.findLastIndex((piece) => piece !== null && typeof piece === 'object');
   return pieces.slice(last + 1);
@@ -304,7 +300,6 @@ function withoutAnchor(pieces: Pieces): Pieces {
 /** Longest stretch of an expression a finding quotes. */
 const EXPRESSION_SHOWN = 160;
 
-/** Everything one scanned module contributes. */
 interface ModuleScan {
   readonly reaches: readonly FileReach[];
   readonly findings: readonly ScanFinding[];
@@ -312,7 +307,6 @@ interface ModuleScan {
   readonly loads: readonly string[];
 }
 
-/** Judge every path sink of one module. */
 function scanModule(module: Module, evaluator: PathEvaluator, workspace: Workspace): ModuleScan {
   const owner = PACKAGE_DIR.exec(module.rel)?.[1];
   const reaches: FileReach[] = [];
@@ -359,7 +353,6 @@ function syntaxFindings({ rel, file, syntaxErrors }: Module): ScanFinding[] {
  * value inside mutually recursive helpers can depend on the order they are evaluated in.
  */
 export interface ScanLimits {
-  /** How many scanned files are parsed together. */
   readonly filesTogether: number;
   /**
    * How many characters of source one evaluator may parse beyond what its first files needed, before the
@@ -369,7 +362,6 @@ export interface ScanLimits {
   readonly evaluatorSource: number;
 }
 
-/** The limits for a whole repository. */
 export const REPOSITORY_LIMITS: ScanLimits = { filesTogether: 50, evaluatorSource: 3_000_000 };
 
 /**
@@ -399,7 +391,6 @@ function scanIfAnswerable(module: Module, evaluator: PathEvaluator, workspace: W
   }
 }
 
-/** The workspace as the classifier reads it. */
 function workspaceOf(graph: WorkspaceGraph): Workspace {
   return { dirs: new Set(graph.packages.map((pkg) => pkg.dir)), names: new Map(graph.packages.map((pkg) => [pkg.name, pkg.dir] as const)) };
 }

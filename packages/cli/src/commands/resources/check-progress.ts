@@ -15,7 +15,7 @@
  * So the child's report of what it has finished has to be DURABLE at every
  * instant, not merely sent. stdout is buffered by the pipe and lost with the
  * process; an IPC message needs a live event loop to be delivered, which is the
- * exact resource the hung child does not have. An `appendFileSync` per unit is
+ * exact resource the hung child does not have. A synchronous append per unit is
  * on disk before the next unit starts, which is the only property that matters.
  *
  * Keeping it off stdout has a second benefit worth stating: stdout stays the one
@@ -39,10 +39,10 @@
  * exactly and automatically by the schema the reader compiles with.
  */
 
-import { appendFileSync } from 'node:fs';
-
 import { CHECK_REFUSAL_REASON_SCHEMA, POPULATION_ORIGINS } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type ValidationIssue, ValidationIssueSchema } from '@vibe-agent-toolkit/schema';
+import { outside } from '@vibe-agent-toolkit/utils/io';
+import { whenStandardInputEnds } from '@vibe-agent-toolkit/utils/process';
 import { z } from 'zod';
 
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
@@ -195,7 +195,7 @@ const ConvertingEntrySchema = z.object({
  * running from the final cost line and a budget that expired there SIGKILLed a
  * run whose work was complete — a false failure that discards a correct result.
  *
- * One `appendFileSync` buys severity resolution and serialisation a fresh budget
+ * One appended line buys severity resolution and serialisation a fresh budget
  * window. It carries no fields: the fact that it was written is the whole
  * message.
  *
@@ -369,7 +369,7 @@ function startedUnit(
 /**
  * Open the log for append, and hand back the one-line-per-unit writer.
  *
- * ⚠️ `appendFileSync`, and it must stay synchronous. The child that writes these
+ * ⚠️ The append must stay synchronous. The child that writes these
  * lines is about to enter a blocking native call; an asynchronous write would be
  * queued behind work the event loop never gets back to, so the line naming the
  * rule that hangs would exist only in memory — where `SIGKILL` destroys it.
@@ -381,7 +381,7 @@ export function createProgressWriter(
   child: Pick<SupervisedChild, 'progressLog'>,
 ): (entry: ProgressEntry) => void {
   return (entry) => {
-    appendFileSync(child.progressLog, `${JSON.stringify(entry)}\n`, 'utf-8');
+    outside.writeFileSync('vatState', child.progressLog, `${JSON.stringify(entry)}\n`, { encoding: 'utf-8', flag: 'a' });
   };
 }
 
@@ -417,30 +417,15 @@ export function createProgressWriter(
  *
  * @param verb - The supervised verb, which names the run in the stderr line
  * @param supervisorPid - The supervisor's pid, named in the stderr line
- * @param stdin - This process's stdin: the caller passes `process.stdin`; a test hands it a stream
- *   it owns
  */
-export function endWhenSupervisorGone(
-  verb: SupervisedVerb,
-  supervisorPid: number,
-  stdin: NodeJS.ReadableStream & { unref?: () => void },
-): void {
-  let ended = false;
-  const end = (): void => {
-    if (ended) return;
-    ended = true;
+export function endWhenSupervisorGone(verb: SupervisedVerb, supervisorPid: number): void {
+  whenStandardInputEnds(() => {
     process.stderr.write(
       `vat ${verb}: the process supervising this ${SUPERVISED_RUN_NOUN[verb]} run (pid ${String(supervisorPid)})`
       + ' is gone, so nothing bounds the run or reads its report. Ending it unfinished.\n',
     );
     process.exit(ExitCode.ERROR);
-  };
-  stdin.once('end', end);
-  stdin.once('close', end);
-  stdin.once('error', end);
-  // Flowing, so end-of-file is read at all; the supervisor never writes, so nothing arrives.
-  stdin.resume();
-  stdin.unref?.();
+  });
 }
 
 /**

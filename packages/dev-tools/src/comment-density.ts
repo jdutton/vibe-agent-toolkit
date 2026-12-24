@@ -69,8 +69,8 @@ export const FALL_TOLERANCE_POINTS = 1;
 /** Repo-relative path of the ceilings module, for messages. */
 export const CEILINGS_MODULE = 'packages/dev-tools/src/comment-density-ceilings.ts';
 
-/** `packages/<dir>/src/**` TypeScript sources that are not tests or declarations. */
-const SOURCE_FILE = /^packages\/([^/]+)\/src\/.+\.(?:ts|cts|mts)$/;
+/** `packages/<dir>/src/` scripts that are not tests or declarations, whatever their extension: code moved to another would leave the measure. */
+export const SOURCE_FILE = /^packages\/([^/]+)\/src\/.+\.[cm]?[jt]s$/;
 const EXCLUDED_SOURCE = /\.(?:d|test|integration\.test|system\.test)\.(?:ts|cts|mts)$/;
 
 /** Classify one line by its first non-space characters. */

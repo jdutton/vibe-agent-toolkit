@@ -118,8 +118,7 @@ const config: KnipConfig = {
         '@vibe-agent-toolkit/dev-tools',
         // The heavy RAG backends are opt-in optional peerDependencies loaded via
         // dynamic import() through src/utils/optional-backend.ts, so knip sees
-        // them as "referenced optional peers". Intentional, and the same shape
-        // already blessed for `openai` in packages/rag below: referencing one is
+        // them as "referenced optional peers". Intentional: referencing one is
         // the whole point — the seam catches ERR_MODULE_NOT_FOUND and reports the
         // package to install. Declaring them as optionalDependencies instead is
         // what shipped ~300 MB to every adopter; see the note in
@@ -133,13 +132,6 @@ const config: KnipConfig = {
     // dev-tools: scripts are invoked via tsx from root, not from src/index.ts
     'packages/dev-tools': {
       entry: [SRC_TS],
-    },
-
-    // rag: OpenAI is an opt-in optional peerDependency loaded via dynamic
-    // import() (bring-your-own-backend), so knip sees it as a "referenced
-    // optional peer". Intentional — not auto-installed for consumers.
-    'packages/rag': {
-      ignoreDependencies: ['openai'],
     },
 
     // resource-compiler has CLI entry points beyond index.ts, plus four subpath exports.
@@ -163,8 +155,7 @@ const config: KnipConfig = {
     // `eslint` is an OPTIONAL peer here (for adopters of the `./eslint` subpath) and
     // a ROOT devDependency for this repo's own rule suites — the per-package devDep
     // was a duplicate and is gone. The hand-written `index.d.cts` types the subpath
-    // against `eslint`, so knip reads a "referenced optional peer" — intentional,
-    // the same shape blessed for `openai` in packages/rag above.
+    // against `eslint`, so knip reads a "referenced optional peer" — intentional.
     'packages/utils': {
       entry: [...sourceEntriesFromExports('utils'), 'eslint/index.cjs', 'eslint/rules/*.cjs'],
       project: [SRC_TS, 'eslint/*.cjs', 'eslint/rules/*.cjs'],

@@ -4,6 +4,7 @@
 
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 
 import { toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
@@ -13,7 +14,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 
 import { compileMarkdownResources } from '../../src/compiler/markdown-compiler.js';
 import type { CompileResult } from '../../src/compiler/types.js';
-import { createMultipleMarkdownFiles, verifyOperationResults } from '../test-file-helpers.js';
+import { createMultipleMarkdownFiles, refusedListing, verifyOperationResults } from '../test-file-helpers.js';
 
 /**
  * Helper to compile a single markdown file and verify results
@@ -48,6 +49,70 @@ describe('compileMarkdownResources', () => {
     outputDir = safePath.join(tempDir, 'output');
     mkdirSyncReal(inputDir);
     mkdirSyncReal(outputDir);
+  });
+
+  describe('the files it takes', () => {
+    it('are compiled in a stable order', async () => {
+      createMultipleMarkdownFiles(inputDir, ['b.md', 'a/z.md', 'a.md']);
+      const results = await compileMarkdownResources({ inputDir, outputDir });
+      expect(results.map((result) => result.sourcePath)).toEqual(['a.md', 'a/z.md', 'b.md'].map((name) => safePath.join(inputDir, name)));
+    });
+
+    it('are not in a dot directory, nor of a dot name', async () => {
+      createMultipleMarkdownFiles(inputDir, ['a.md', '.hidden.md', '.shut/b.md']);
+      const results = await compileMarkdownResources({ inputDir, outputDir });
+      expect(results.map((result) => result.sourcePath)).toEqual([safePath.join(inputDir, 'a.md')]);
+    });
+
+    it('keep their frontmatter behind a byte-order mark, which is no part of the text', async () => {
+      const [result] = await compileAndVerifyFile(inputDir, outputDir, 'marked.md', '\uFEFF---\ntitle: Marked\n---\n\n## One\n');
+      expect(result?.success).toBe(true);
+      const { meta, text } = await import(pathToFileURL(safePath.join(outputDir, 'marked.js')).href) as { meta: unknown; text: string };
+      expect(meta).toEqual({ title: 'Marked' });
+      expect(text.trimStart()).toMatch(/^## One/);
+    });
+
+    it.each<[string, (root: string) => string]>([
+      ['an absolute pattern', (root) => safePath.join(root, 'other/sub/*.md')],
+      ['a pattern that climbs', () => '../other/sub/*.md'],
+    ])('are refused outside it, by %s, and nothing is written beside the output', async (_what, patternIn) => {
+      const root = safePath.join(inputDir, '..');
+      createMultipleMarkdownFiles(root, ['other/sub/o.md']);
+      const handWritten = safePath.join(root, 'other/sub/o.js');
+      writeFileSync(handWritten, 'mine');
+      const results = await compileMarkdownResources({ inputDir, outputDir, pattern: patternIn(root) });
+      expect(results).toEqual([expect.objectContaining({ success: false, error: expect.stringMatching(/^it is outside the input directory .*input, so it is not compiled$/) })]);
+      expect(readFileSync(handWritten, 'utf-8')).toBe('mine');
+      expect(existsSync(safePath.join(root, 'other/sub/o.d.ts'))).toBe(false);
+    });
+
+    it.each<[string, (root: string) => string]>([
+      ['an absolute pattern inside it', () => safePath.join(inputDir, '**/*.md')],
+      ['a pattern that climbs and comes back', () => '../input/**/*.md'],
+    ])('are compiled by %s, each to its place', async (_what, patternIn) => {
+      createMultipleMarkdownFiles(inputDir, ['sub/a.md']);
+      const results = await compileMarkdownResources({ inputDir, outputDir, pattern: patternIn(inputDir) });
+      expect(results.map(({ success, jsPath }) => ({ success, jsPath }))).toEqual([{ success: true, jsPath: safePath.join(outputDir, 'sub/a.js') }]);
+      expect(existsSync(safePath.join(outputDir, 'sub/a.d.ts'))).toBe(true);
+    });
+
+    it('are found in an input directory given relative to the working one', async () => {
+      createMultipleMarkdownFiles(inputDir, ['sub/a.md']);
+      const results = await compileMarkdownResources({ inputDir: safePath.relative(process.cwd(), inputDir), outputDir });
+      expect(results.map((result) => result.success)).toEqual([true]);
+      expect(existsSync(safePath.join(outputDir, 'sub/a.js'))).toBe(true);
+    });
+
+    it('are none, loudly, when a directory cannot be read', async () => {
+      createMultipleMarkdownFiles(inputDir, ['a.md', 'shut/b.md']);
+      const session = refusedListing(inputDir, safePath.join(inputDir, 'shut'));
+      try {
+        await expect(compileMarkdownResources({ inputDir, outputDir })).rejects.toThrow('EACCES');
+      } finally {
+        session.restore();
+      }
+      expect(existsSync(safePath.join(outputDir, 'a.js'))).toBe(false);
+    });
   });
 
   describe('single file compilation', () => {

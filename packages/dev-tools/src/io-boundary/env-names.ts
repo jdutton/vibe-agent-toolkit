@@ -3,7 +3,7 @@
  * reads or writes is in it and can be read off the source.
  *
  * A name is used by a string literal that spells it, an import of the `env.ts` constant that holds
- * it, a `process.env` use of a package not yet migrated, or a member of a copied environment: a
+ * it, a `process.env` use (which `io/only-in-io-files` refuses besides), or a member of a copied environment: a
  * value called `env`, `environment` or `...Env`, or declared `ProcessEnv`.
  *
  * Not seen: a name the operator chose, which goes through `readOperatorEnv`; a copied environment
@@ -15,10 +15,10 @@
 import { appendAll } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 
-import { sourceOf } from '../typescript-ast.js';
+import { sourceOf } from '../typescript-ast.cjs';
 
-import type { Scope } from './lexical-scope.js';
-import type { Use } from './scan.js';
+import type { Scope } from './lexical-scope.cjs';
+import type { Use } from './scan-file.cjs';
 import { constantIn, topLevelVariables, unwrapped, ValueNames } from './value-names.js';
 
 // Read off `ts` once: a walk asks these of every node, and the test runner makes each read of `ts` slow.
@@ -160,7 +160,7 @@ function unlisted(at: string, name: string): string {
 }
 
 /** Each variable `uses` names on `process.env` itself. */
-function unmigrated(uses: readonly Use[]): { readonly at: string; readonly name: string }[] {
+function direct(uses: readonly Use[]): { readonly at: string; readonly name: string }[] {
   return uses.flatMap(({ file, kind, member, line }) => {
     const name = kind === 'process' ? NAMED_USE.exec(member)?.[1] : undefined;
     return name === undefined ? [] : [{ at: `${file}:${line}`, name }];
@@ -183,7 +183,7 @@ export function envNameFindings({ sources, uses }: EnvNameInputs): string[] {
     for (const name of read.used) used.add(name);
     appendAll(findings, read.findings);
   }
-  for (const { at, name } of unmigrated(uses)) {
+  for (const { at, name } of direct(uses)) {
     used.add(name);
     if (!registry.names.has(name)) findings.push(unlisted(at, name));
   }

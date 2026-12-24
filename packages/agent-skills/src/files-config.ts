@@ -568,7 +568,7 @@ export async function verifyDestSet(
 ): Promise<void> {
   // Dot files too, as the copy's own expansion has them: otherwise a dropped dot file
   // is invisible to integrity.
-  const actual = (await expandFilePattern('**/*', { directory: destDir, dotFiles: true, unreadable: 'refuse' })).sort((a, b) => a.localeCompare(b));
+  const actual = (await expandFilePattern('**/*', { directory: destDir, dotFiles: true, throughLink: false, unreadable: 'refuse' })).sort((a, b) => a.localeCompare(b));
   const expected = [...expectedRel].sort((a, b) => a.localeCompare(b));
 
   const expectedSet = new Set(expected);
@@ -723,7 +723,7 @@ async function expandGlobEntry(
     if (!isFsFaultError(fault) || isMachineFault(fault)) throw fault;
     onRefused(fault);
   };
-  const allMatches = (await expandFilePattern(remainder, { directory: absoluteBase, dotFiles: true, unreadable: { degrade: unreadable } }))
+  const allMatches = (await expandFilePattern(remainder, { directory: absoluteBase, dotFiles: true, throughLink: false, unreadable: { degrade: unreadable } }))
     .sort((a, b) => a.localeCompare(b));
 
   // BEFORE the never-package split, because the two ask different questions and

@@ -5,11 +5,12 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { loadSeedFile } from '../../../src/commands/corpus/seed.js';
+import { TEXT_ENCODINGS } from '../../helpers/encoded-json.js';
 
-function writeSeed(content: string): string {
+function writeSeed(content: string | Buffer): string {
   const dir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-corpus-seed-'));
   const file = safePath.join(dir, 'seed.yaml');
-  writeFileSync(file, content, 'utf-8');
+  writeFileSync(file, content);
   return file;
 }
 
@@ -34,6 +35,11 @@ ${METADATA}
       confidence: 'first-party',
       maturity: 'production',
     });
+  });
+
+  it.each(TEXT_ENCODINGS)('parses one written in %s', (_name, encode) => {
+    const file = writeSeed(encode(`plugins:\n  - source: .\n    name: encoded\n${METADATA}\n`));
+    expect(loadSeedFile(file).plugins.map(({ name }) => name)).toEqual(['encoded']);
   });
 
   it('parses an entry with a validation block', () => {

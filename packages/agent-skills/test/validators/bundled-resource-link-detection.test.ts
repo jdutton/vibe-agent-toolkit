@@ -36,13 +36,13 @@ function makeSkillDir(
   return skillDir;
 }
 
-function runDetector(skillDir: string, linkedFiles: readonly string[] = []) {
+function runDetector(skillDir: string, linkedFiles: readonly string[] = [], unreadable: 'refuse' | 'report' = 'refuse') {
   return detectBundledResourceWithoutLinks(
     () => Promise.resolve(fs.readFileSync(safePath.join(skillDir, 'SKILL.md'), 'utf-8')),
     skillDir,
     linkedFiles,
     skillDir,
-    'source',
+    { side: 'source', unreadable },
   );
 }
 
@@ -128,6 +128,25 @@ describe('detectBundledResourceWithoutLinks', () => {
     const skillDir = makeSkillDir(getTempDir(), { references: ['detail.md'] });
     await withSyncFsRefused('readdirSync', safePath.join(skillDir, 'references'), 'EACCES', async () => {
       await expect(runDetector(skillDir)).rejects.toThrow(/EACCES/);
+    });
+  });
+
+  it('reports a refused subdir where the caller goes on, and still judges its siblings', async () => {
+    const skillDir = makeSkillDir(getTempDir(), { references: ['detail.md'], scripts: ['dead.sh'] });
+    await withSyncFsRefused('readdirSync', safePath.join(skillDir, 'references'), 'EACCES', async () => {
+      const issues = await runDetector(skillDir, [], 'report');
+      expect(issues.map(({ code, location }) => [code, location])).toEqual([
+        ['SCAN_PATH_UNREADABLE', 'references'],
+        ['SKILL_REFERENCES_BUT_NO_LINKS', 'scripts'],
+      ]);
+      expect(issues[0]?.message).toContain('references: listing refused with EACCES');
+    });
+  });
+
+  it('throws when the machine ran out, whatever the caller does: that says nothing about the skill', async () => {
+    const skillDir = makeSkillDir(getTempDir(), { references: ['detail.md'] });
+    await withSyncFsRefused('readdirSync', safePath.join(skillDir, 'references'), 'EMFILE', async () => {
+      await expect(runDetector(skillDir, [], 'report')).rejects.toThrow(/EMFILE/);
     });
   });
 

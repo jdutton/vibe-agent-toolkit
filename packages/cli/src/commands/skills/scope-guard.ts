@@ -16,7 +16,7 @@
 
 import type { RefusalCode } from '@vibe-agent-toolkit/schema';
 import { everywhere, isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
-import { pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../utils/command-refusal.js';
 import { readableDirectoryRefusal } from '../../utils/project-root-policy.js';
@@ -74,7 +74,7 @@ export function unscopableSkillsPath(pathArg: string | undefined): ScopeRefusal 
   const refusal = readableDirectoryRefusal(resolved);
   if (refusal !== undefined) return { refusal: refusalCodeOf(refusal), reason: errorMessageOf(refusal) };
 
-  if (process.env['VAT_TEST_CONFIG'] !== undefined) return undefined;
+  if (readEnv('VAT_TEST_CONFIG') !== undefined) return undefined;
   let configPresent: boolean;
   try {
     // The directory the operator named: its own `within`. A probe the OS refuses is its source

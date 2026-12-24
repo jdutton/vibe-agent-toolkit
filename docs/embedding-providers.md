@@ -143,7 +143,7 @@ Two rules follow:
 | Provider | Speed | Quality | Cost | API Key | Dimensions | `maxInputTokens` | Runtime | Install |
 |----------|-------|---------|------|---------|------------|------------------|---------|---------|
 | **ONNX** | Fast | Good | Free | No | 384 | 256 | WASM (`onnxruntime-web`) | Nothing to install beyond `@vibe-agent-toolkit/rag` |
-| **OpenAI** | Medium | Excellent | $$ | Yes | 1536/3072 | 8192 (8191 for ada-002) | Cloud API | `npm install openai` |
+| **OpenAI** | Medium | Excellent | $$ | Yes | 1536/3072 | 8192 (8191 for ada-002) | Cloud API | Nothing to install beyond `@vibe-agent-toolkit/rag` |
 
 Note how far apart those input limits are — 32x — and that dimensions tell you
 nothing about them. The default local model produces 384-dimension vectors from
@@ -271,8 +271,6 @@ a result.
 ```typescript
 import { OpenAIEmbeddingProvider } from '@vibe-agent-toolkit/rag';
 
-// Install first: npm install openai
-
 const provider = new OpenAIEmbeddingProvider({
   apiKey: process.env.OPENAI_API_KEY!,
   model: 'text-embedding-3-small',   // Default (1536 dims)
@@ -304,11 +302,15 @@ rather than over-claims. (The ada-002 off-by-one is the entire provenance of the
 8191 that used to be hardcoded into the chunker and applied to every provider.)
 
 **Details:**
-- **API key required** - Get from https://platform.openai.com/api-keys
+- **API key required** - Get from https://platform.openai.com/api-keys. `OPENAI_API_KEY` is read when
+  `apiKey` is `undefined`; an empty one is an error
 - **Cost**: ~$0.0001/1K tokens (text-embedding-3-small)
 - **Network latency** - API call per batch
 - **Rate limits** - 3,000 RPM (tier 1), 5,000 RPM (tier 2+)
 - **Production-ready** - Widely tested, highly reliable
+- **Another server**: `OPENAI_BASE_URL` names one that speaks the same protocol. It has to answer in
+  `encoding_format: base64`; one that ignores it is refused. `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`
+  are sent when set. An `http://` server is reached directly, never through a proxy.
 
 ## Installing Provider Dependencies
 
@@ -331,21 +333,7 @@ of `@vibe-agent-toolkit/rag`, so once that package is present local embeddings w
 install. "Batteries-included" below is scoped to that: it means no *second* install on top of the
 RAG package, not that `vat rag` runs from a bare CLI install.
 
-**OpenAI is an optional peer dependency** — install only if you want it:
-
-```bash
-# OpenAI (cloud, API key required)
-npm install openai
-```
-
-**Error if not installed:**
-
-```typescript
-// Without 'openai' installed:
-const provider = new OpenAIEmbeddingProvider({ apiKey: 'sk-...' });
-await provider.embed('What is RAG?');
-// Error: OpenAI SDK not installed. Install with: bun add openai
-```
+**`OpenAIEmbeddingProvider` needs nothing further either**: only an API key.
 
 ## Creating a Custom Provider
 
@@ -837,20 +825,6 @@ break.
 
 ## Troubleshooting
 
-### "Module not installed" errors
-
-**Problem:**
-```
-Error: OpenAI SDK not installed. Install with: bun add openai
-```
-
-**Solution:**
-```bash
-npm install openai
-# or
-bun add openai
-```
-
 ### Dimension mismatch errors
 
 **Problem:**
@@ -870,7 +844,7 @@ Error: Vector dimension mismatch. Expected 384, got 1536.
 
 **Problem:**
 ```
-Error: Invalid API key
+The embedding request failed: status 401, code invalid_api_key, request req_...
 ```
 
 **Solution:**

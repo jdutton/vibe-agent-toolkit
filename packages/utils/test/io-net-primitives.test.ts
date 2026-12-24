@@ -9,14 +9,14 @@ import nodeHttp from 'node:http';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fetch, type NetRequest, type NetResponse } from '../src/net.js';
+import { fetch, type NetReadRequest, type NetRequest, type NetResponse } from '../src/net.js';
 import { readWorkCounters, resetWorkCounterState } from '../src/work-counters.js';
 
 import { over, stubProxyEnv } from './helpers/net-servers.js';
 
 const URL_ASKED = over('http', 'a.test/');
 const BODY = { maxBytes: 10, idleMs: 300, totalMs: 1000 };
-const REQUEST: NetRequest = { method: 'GET', userAgent: 'ua', maxRedirects: 1, connectTimeoutMs: 100, responseTimeoutMs: 200, body: BODY };
+const REQUEST = { method: 'GET', userAgent: 'ua', maxRedirects: 1, connectTimeoutMs: 100, responseTimeoutMs: 200, body: BODY } satisfies NetRequest;
 
 /** A connection still to be made. */
 class FakeSocket extends EventEmitter {
@@ -40,6 +40,8 @@ class FakeMessage extends EventEmitter {
 class FakeRequest extends EventEmitter {
   readonly socket = new FakeSocket();
   readonly end = vi.fn();
+  /** Each piece handed over, with what to call once it was accepted. */
+  readonly write = vi.fn<(piece: Uint8Array, accepted: (error?: Error) => void) => void>();
   readonly destroy = vi.fn();
 
   connect(): void {
@@ -69,7 +71,7 @@ function slot(n: number): PromiseWithResolvers<FakeRequest> {
 /** The `n`th request, once it is made. */
 const request = async (n = 0): Promise<FakeRequest> => await slot(n).promise;
 
-const start = (more: Partial<NetRequest> = {}): Promise<NetResponse> => {
+const start = (more: Partial<NetReadRequest> = {}): Promise<NetResponse> => {
   const answer = fetch('webCheck', URL_ASKED, { ...REQUEST, ...more });
   // Awaited by the test after it has driven the request.
   answer.catch(() => undefined);
@@ -160,6 +162,97 @@ describe('each bound', () => {
   });
 });
 
+/** A `POST` of `bytes`, under the same bounds as every read here. */
+const writeOf = (bytes: number): NetRequest => {
+  const { userAgent, connectTimeoutMs, responseTimeoutMs, body } = REQUEST;
+  return { userAgent, connectTimeoutMs, responseTimeoutMs, body, method: 'POST', route: 'environment', content: new Uint8Array(bytes) };
+};
+
+/** A write of `bytes`, whose first piece was handed over. */
+async function writing(bytes: number, signal?: AbortSignal): Promise<{ readonly answer: Promise<NetResponse>; readonly made: FakeRequest }> {
+  const answer = fetch('serviceApi', URL_ASKED, { ...writeOf(bytes), ...(signal === undefined ? {} : { signal }) });
+  answer.catch(() => undefined);
+  const made = await request();
+  made.connect();
+  return { answer, made };
+}
+
+describe('content', () => {
+  const PIECE = 65_536;
+  const pieces = (made: FakeRequest): number[] => made.write.mock.calls.map(([piece]) => piece.byteLength);
+  const accept = (made: FakeRequest, error?: Error): void => made.write.mock.lastCall?.[1](error);
+
+  it('is handed over once there is a connection, each piece once the one before was accepted', async () => {
+    const answer = fetch('serviceApi', URL_ASKED, writeOf(PIECE + 1));
+    const made = await request();
+    made.emit('socket', made.socket);
+    expect(pieces(made)).toEqual([]);
+    made.socket.emit('connect');
+    expect(pieces(made)).toEqual([PIECE]);
+    accept(made);
+    expect([pieces(made), made.end.mock.calls.length]).toEqual([[PIECE, 1], 0]);
+    accept(made);
+    expect(made.end).toHaveBeenCalledOnce();
+    const message = new FakeMessage(200);
+    made.emit('response', message);
+    message.emit('end');
+    expect((await answer).status).toBe(200);
+  });
+
+  it('that keeps being accepted outlasts the bound on the answer, which then runs from its end', async () => {
+    const { answer, made } = await writing(3 * PIECE);
+    for (let accepted = 0; accepted < 3; accepted += 1) {
+      await vi.advanceTimersByTimeAsync(199);
+      accept(made);
+    }
+    expect(made.end).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(199);
+    made.emit('response', new FakeMessage(500, { 'content-encoding': 'gzip' }));
+    expect(await answer).toMatchObject({ status: 500, body: null });
+  });
+
+  it('that is no longer accepted ends it, and the piece on its way counts as sent', async () => {
+    const { answer, made } = await writing(3 * PIECE);
+    accept(made);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(answer).rejects.toMatchObject({ code: 'NET_TIMEOUT', contentSent: 2 * PIECE, status: null });
+  });
+
+  it('is held back once the server has refused it', async () => {
+    const refused = await writing(3 * PIECE);
+    const message = new FakeMessage(413);
+    refused.made.emit('response', message);
+    accept(refused.made);
+    expect(pieces(refused.made)).toEqual([PIECE]);
+    message.emit('end');
+    expect((await refused.answer).status).toBe(413);
+  });
+
+  it('that is aborted ends it, and the piece on its way counts as sent', async () => {
+    const stop = new AbortController();
+    const { answer } = await writing(3 * PIECE, stop.signal);
+    stop.abort();
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: PIECE, status: null });
+  });
+
+  it('is not handed over after a piece that failed', async () => {
+    const { answer, made } = await writing(3 * PIECE);
+    accept(made, new Error('secret'));
+    expect(pieces(made)).toEqual([PIECE]);
+    made.emit('error', Object.assign(new Error('secret'), { code: 'EPIPE' }));
+    await expect(answer).rejects.toMatchObject({ code: 'NET_FAILED', contentSent: PIECE });
+  });
+
+  it('goes on after an early success, whose body has its own bounds', async () => {
+    const { answer, made } = await writing(2 * PIECE);
+    made.emit('response', new FakeMessage(200));
+    accept(made);
+    expect(pieces(made)).toEqual([PIECE, PIECE]);
+    await vi.advanceTimersByTimeAsync(300);
+    await expect(answer).rejects.toMatchObject({ message: 'no body within 300 ms from a.test:80', status: 200 });
+  });
+});
+
 describe('between requests', () => {
   it('a 429 waits as long as it asks, with nothing open', async () => {
     const answer = start({ body: 'discard', retry429: { times: 1 } });
@@ -178,7 +271,7 @@ describe('between requests', () => {
     await (await request()).answer(429);
     await vi.advanceTimersByTimeAsync(1);
     stop.abort();
-    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: 0, status: 429 });
   });
 
   it('an abort made before the wait begins ends it at once', async () => {
@@ -189,7 +282,20 @@ describe('between requests', () => {
     first.destroy.mockImplementation(() => stop.abort());
     await first.answer(429);
     expect(vi.getTimerCount()).toBe(0);
-    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED' });
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: 0, status: 429 });
+  });
+
+  it('an abort made as a redirect is followed says what was answered', async () => {
+    const stop = new AbortController();
+    const answer = start({ signal: stop.signal });
+    const first = await request();
+    first.destroy.mockImplementation(() => stop.abort());
+    await first.answer(302, { location: '/next' });
+    await expect(answer).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: 0, status: 302 });
+  });
+
+  it('an abort made before anything was asked says that nothing was', async () => {
+    await expect(start({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'NET_ABORTED', contentSent: null, status: null });
   });
 
   it('the signal is listened to by what is going on, and by nothing once it is over', async () => {
@@ -218,6 +324,20 @@ describe('between requests', () => {
   });
 });
 
+it('a proxy\'s connection is taken with bytes unread on it, where Node would ask whether there are', async () => {
+  const answer = start({ body: 'discard' });
+  const made = await request();
+  const handles = [{ hasPendingRead: () => true }, {}, null];
+  for (const _handle of handles) {
+    made.emit('proxy', { proxy: 'made-up', socket: Object.assign(new FakeSocket(), { _handle, setTimeout: vi.fn() }) });
+  }
+  await made.answer(200);
+  expect((await answer).status).toBe(200);
+  expect(handles[0]?.hasPendingRead?.()).toBe(false);
+  // Nothing is added where Node has no such question.
+  expect(handles.slice(1)).toEqual([{}, null]);
+});
+
 describe('a failure', () => {
   it('of the connection is the first one heard, not what closing it raises', async () => {
     const answer = start();
@@ -244,7 +364,7 @@ describe('a failure', () => {
     made.connect();
     // Before the event returns: Node then sends whatever is already written.
     expect(made.destroy).toHaveBeenCalled();
-    await expect(answer).rejects.toThrow('request to a.test:80 not sent (ERR_OTHER)');
+    await expect(answer).rejects.toMatchObject({ message: 'request to a.test:80 not sent (ERR_OTHER)', contentSent: null });
   });
 
   it('by abort while waiting for the answer closes the request', async () => {

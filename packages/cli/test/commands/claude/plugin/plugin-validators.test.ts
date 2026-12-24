@@ -6,12 +6,14 @@ import { refuseAsyncFs, refuseSyncFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  listPluginDirs,
   parsePluginJsonFiles,
   readAuthorPluginJson,
   verifyNoCaseCollidingPluginNames,
   verifyPluginDirCaseMatch,
 } from '../../../../src/commands/claude/plugin/plugin-validators.js';
 import { refusalCodeOf } from '../../../../src/utils/command-refusal.js';
+import { ENCODINGS_REFUSED_AS_SHIPPED, TEXT_ENCODINGS } from '../../../helpers/encoded-json.js';
 import { createTempDirTracker } from '../../../system/test-common.js';
 
 const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-plugin-val-');
@@ -32,18 +34,28 @@ describe('plugin-validators', () => {
     it('passes when on-disk dir name matches declared plugin name exactly', async () => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, 'plugins', 'foo-bar'), { recursive: true });
-      await expect(verifyPluginDirCaseMatch(root, 'foo-bar')).resolves.toBeUndefined();
+      const dirs = await listPluginDirs(root);
+      expect(dirs).toEqual(['foo-bar']);
+      expect(() => verifyPluginDirCaseMatch(dirs, 'foo-bar')).not.toThrow();
     });
 
     it('throws when declared name case does not match on-disk case', async () => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, 'plugins', 'Foo-Bar'), { recursive: true });
-      await expect(verifyPluginDirCaseMatch(root, 'foo-bar')).rejects.toThrow(/case/i);
+      const dirs = await listPluginDirs(root);
+      expect(() => verifyPluginDirCaseMatch(dirs, 'foo-bar')).toThrow(/case/i);
     });
 
     it('no-ops silently when plugins dir does not exist (files-only plugin)', async () => {
       const root = createTempDir();
-      await expect(verifyPluginDirCaseMatch(root, 'foo-bar')).resolves.toBeUndefined();
+      await expect(listPluginDirs(root)).resolves.toEqual([]);
+    });
+
+    it('leaves out a file: only a directory can hold a plugin', async () => {
+      const root = createTempDir();
+      mkdirSyncReal(safePath.join(root, 'plugins'), { recursive: true });
+      await writeFile(safePath.join(root, 'plugins', 'Foo-Bar'), '');
+      await expect(listPluginDirs(root)).resolves.toEqual([]);
     });
   });
 
@@ -70,7 +82,7 @@ describe('plugin-validators', () => {
       mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
       await writeFile(safePath.join(plugin, 'hooks', 'hooks.json'), '{"events":{}}');
       await writeFile(safePath.join(plugin, '.mcp.json'), '{"mcpServers":{}}');
-      await expect(parsePluginJsonFiles(plugin)).resolves.toBeUndefined();
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).resolves.toBeUndefined();
     });
 
     it('throws on malformed hooks.json', async () => {
@@ -78,7 +90,7 @@ describe('plugin-validators', () => {
       const plugin = safePath.join(root, 'plugins', 'p1');
       mkdirSyncReal(safePath.join(plugin, 'hooks'), { recursive: true });
       await writeFile(safePath.join(plugin, 'hooks', 'hooks.json'), '{not json');
-      await expect(parsePluginJsonFiles(plugin)).rejects.toThrow(/hooks\.json/);
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).rejects.toThrow(/hooks\.json/);
     });
 
     it('throws on malformed .mcp.json', async () => {
@@ -86,14 +98,44 @@ describe('plugin-validators', () => {
       const plugin = safePath.join(root, 'plugins', 'p1');
       mkdirSyncReal(plugin, { recursive: true });
       await writeFile(safePath.join(plugin, '.mcp.json'), 'bogus');
-      await expect(parsePluginJsonFiles(plugin)).rejects.toThrow(/\.mcp\.json/);
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).rejects.toThrow(/\.mcp\.json/);
     });
 
     it('no-ops silently when neither file is present', async () => {
       const root = createTempDir();
       const plugin = safePath.join(root, 'plugins', 'p1');
       mkdirSyncReal(plugin, { recursive: true });
-      await expect(parsePluginJsonFiles(plugin)).resolves.toBeUndefined();
+      await expect(parsePluginJsonFiles(plugin, 'source', String)).resolves.toBeUndefined();
+    });
+  });
+
+  // The build writes plugin.json again, merged, so it may read any encoding.
+  it.each(TEXT_ENCODINGS)('reads a plugin.json in %s', async (_name, encode) => {
+    const root = createTempDir();
+    mkdirSyncReal(safePath.join(root, '.claude-plugin'), { recursive: true });
+    await writeFile(safePath.join(root, '.claude-plugin', 'plugin.json'), encode('{"name":"d\u00e9j\u00e0"}'));
+    expect(readAuthorPluginJson(root)).toStrictEqual({ name: 'd\u00e9j\u00e0' });
+  });
+
+  // These ship byte for byte, and Claude refuses to load them.
+  describe.each(ENCODINGS_REFUSED_AS_SHIPPED)('a plugin file the build copies as it is, in %s', (_name, encode, named) => {
+    it.each(['hooks/hooks.json', '.mcp.json'])('refuses %s, naming the encoding', async (file) => {
+      const root = createTempDir();
+      mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
+      await writeFile(safePath.join(root, file), encode('{}'));
+      const error = await refusedWith(() => undefined, () => parsePluginJsonFiles(root, 'source', String));
+      expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
+      expect((error as Error).message).toContain(`${file} is not valid JSON: it is written as ${named}`);
+    });
+  });
+
+  describe('something other than a file where a plugin file belongs', () => {
+    it('refuses a directory, naming it', async () => {
+      const root = createTempDir();
+      mkdirSyncReal(safePath.join(root, '.mcp.json'), { recursive: true });
+      mkdirSyncReal(safePath.join(root, '.claude-plugin', 'plugin.json'), { recursive: true });
+      expect(refusalCodeOf(await refusedWith(() => undefined, () => parsePluginJsonFiles(root, 'source', String)))).toBe('INPUT_UNREADABLE');
+      expect(refusalCodeOf(await refusedWith(() => undefined, async () => readAuthorPluginJson(root)))).toBe('INPUT_UNREADABLE');
     });
   });
 
@@ -101,12 +143,12 @@ describe('plugin-validators', () => {
   // answers false for EACCES too, so a plugin file the OS refused was skipped
   // as if it were not there.
   describe('a refused read is INPUT_UNREADABLE, never absent', () => {
-    it('verifyPluginDirCaseMatch over a plugins/ dir it may not list', async () => {
+    it('listPluginDirs over a plugins/ dir it may not list', async () => {
       const root = createTempDir();
       mkdirSyncReal(safePath.join(root, 'plugins', 'p1'), { recursive: true });
       const error = await refusedWith(
         refuseAsyncFs('readdir', safePath.join(root, 'plugins'), 'EACCES'),
-        () => verifyPluginDirCaseMatch(root, 'p1'),
+        () => listPluginDirs(root),
       );
       expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
     });
@@ -116,7 +158,7 @@ describe('plugin-validators', () => {
       mkdirSyncReal(safePath.join(root, 'hooks'), { recursive: true });
       const hooks = safePath.join(root, 'hooks', 'hooks.json');
       await writeFile(hooks, '{}');
-      const error = await refusedWith(refuseAsyncFs('readFile', hooks, 'EACCES'), () => parsePluginJsonFiles(root));
+      const error = await refusedWith(refuseAsyncFs('open', hooks, 'EACCES'), () => parsePluginJsonFiles(root, 'source', String));
       expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
       expect((error as Error).message).toContain('EACCES');
       expect((error as Error).message).not.toContain('not valid JSON');
@@ -133,7 +175,7 @@ describe('plugin-validators', () => {
 
       await writeFile(manifest, '{"name":"p"}');
       expect(readAuthorPluginJson(root)).toStrictEqual({ name: 'p' });
-      const error = await refusedWith(refuseSyncFs('readFileSync', manifest, 'EACCES'), async () => readAuthorPluginJson(root));
+      const error = await refusedWith(refuseSyncFs('openSync', manifest, 'EACCES'), async () => readAuthorPluginJson(root));
       expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
     });
   });

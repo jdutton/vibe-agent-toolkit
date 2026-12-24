@@ -6,6 +6,9 @@
  * error/dispose paths without a real model download or WASM inference.
  */
 
+import type * as UtilsIo from '@vibe-agent-toolkit/utils/io';
+import { modelCacheDirectory } from '@vibe-agent-toolkit/utils/io';
+import { errnoError } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { OnnxEmbeddingProvider } from '../../src/embedding-providers/onnx-embedding-provider.js';
@@ -13,15 +16,38 @@ import {
   BertTokenizer,
   DEFAULT_ONNX_MODEL,
   DEFAULT_ONNX_QUANTIZED,
-  defaultOnnxCacheDir,
   ensureModelFiles,
 } from '../../src/embedding-providers/onnx-utils.js';
 import type * as OnnxUtils from '../../src/embedding-providers/onnx-utils.js';
+import { loadOnnx } from '../../src/onnx-primitives.js';
 
 const mockRelease = vi.fn();
 const mockRun = vi.fn();
 const mockSessionCreate = vi.fn();
 const mockEnv = { wasm: { numThreads: 0 } };
+/** What stops the library loading, or nothing. */
+const library = vi.hoisted(() => ({ failure: undefined as Error | undefined, missing: undefined as Error | undefined }));
+
+/** Why each model file was read. */
+const readPurposes = vi.hoisted(() => [] as string[]);
+
+/** What the model file holds: the planted path, as bytes. */
+const modelBytes = (path: string): Uint8Array => new Uint8Array(Buffer.from(path));
+
+vi.mock('@vibe-agent-toolkit/utils/io', async (original) => {
+  const actual = await original<typeof UtilsIo>();
+  return {
+    ...actual,
+    outside: { ...actual.outside, readFile: async (purpose: string, path: string) => {
+      readPurposes.push(purpose);
+      return modelBytes(path);
+    } },
+    resolvePackage: (from: string, specifier: string) => {
+      if (library.missing !== undefined) throw library.missing;
+      return actual.resolvePackage(from, specifier);
+    },
+  };
+});
 
 vi.mock('onnxruntime-web', () => ({
   Tensor: class MockTensor {
@@ -32,9 +58,12 @@ vi.mock('onnxruntime-web', () => ({
     ) {}
   },
   InferenceSession: {
-    create: (path: string) => mockSessionCreate(path) as unknown,
+    create: (bytes: Uint8Array) => mockSessionCreate(Buffer.from(bytes).toString()) as unknown,
   },
-  env: mockEnv,
+  get env() {
+    if (library.failure !== undefined) throw library.failure;
+    return mockEnv;
+  },
 }));
 
 vi.mock('../../src/embedding-providers/onnx-utils.js', async (importOriginal) => {
@@ -86,6 +115,9 @@ function batchLosing(truncatedTexts: number, droppedTokens: number): () => Token
  */
 function installProviderMocks(firstBatch: () => TokenizedBatch): void {
   vi.clearAllMocks();
+  readPurposes.length = 0;
+  library.failure = undefined;
+  library.missing = undefined;
   mockEnv.wasm.numThreads = 0;
 
   mockEnsureModelFiles.mockResolvedValue({
@@ -118,7 +150,7 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
 
     await provider.embed('hello');
 
-    expect(mockEnsureModelFiles).toHaveBeenCalledWith(DEFAULT_ONNX_MODEL, defaultOnnxCacheDir(), DEFAULT_ONNX_QUANTIZED);
+    expect(mockEnsureModelFiles).toHaveBeenCalledWith(DEFAULT_ONNX_MODEL, modelCacheDirectory(), DEFAULT_ONNX_QUANTIZED);
   });
 
   it('dispose() before any embed call is a no-op', async () => {
@@ -162,6 +194,41 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
     expect(mockRelease).not.toHaveBeenCalled();
   });
 
+  it('asks once for a model that will not load, however many texts come, until dispose()', async () => {
+    mockEnsureModelFiles.mockRejectedValueOnce(new Error('network down'));
+    const provider = new OnnxEmbeddingProvider();
+    // Both wait on the one load, and both are told how it ended.
+    const together = await Promise.allSettled([provider.embed('a'), provider.embed('b')]);
+    expect(together.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(mockEnsureModelFiles).toHaveBeenCalledTimes(1);
+
+    await expect(provider.embed('c')).rejects.toThrow('network down');
+    await expect(provider.embed('d')).rejects.toThrow('network down');
+    expect(mockEnsureModelFiles).toHaveBeenCalledTimes(1);
+
+    await provider.dispose();
+    await expect(provider.embed('e')).resolves.toHaveLength(EMBEDDING_DIM);
+    expect(mockEnsureModelFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds no session when the vocabulary will not load', async () => {
+    mockFromVocabFile.mockRejectedValueOnce(new Error('no vocabulary'));
+    const provider = new OnnxEmbeddingProvider();
+    await expect(provider.embed('hello')).rejects.toThrow(/Failed to load ONNX model/);
+    expect(mockSessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('says the library is not installed only when it is not', async () => {
+    library.missing = Object.assign(new Error("Cannot find module 'onnxruntime-web'"), { code: 'MODULE_NOT_FOUND' });
+    await expect(new OnnxEmbeddingProvider().embed('hello')).rejects.toThrow('onnxruntime-web is not installed. Reinstall dependencies: npm install');
+
+    library.missing = undefined;
+    library.failure = errnoError('EACCES', 'open', 'ort.wasm');
+    const failure = await new OnnxEmbeddingProvider().embed('hello').catch((error: unknown) => error as Error);
+    expect(failure).toMatchObject({ message: expect.stringMatching(/^onnxruntime-web is installed, but it did not load: .*EACCES/u), cause: library.failure });
+    expect(mockEnsureModelFiles).not.toHaveBeenCalled();
+  });
+
   it('dispose() propagates a failure to release the session rather than leaking it silently', async () => {
     // The WASM backend has no finalizer: a session whose release() failed is
     // leaked for the life of the process. "Nothing to release" (init failed)
@@ -171,6 +238,57 @@ describe('OnnxEmbeddingProvider - session lifecycle', () => {
     await provider.embed('hello');
 
     await expect(provider.dispose()).rejects.toThrow('release refused');
+  });
+
+  it.each([
+    ['settles', (run: PromiseWithResolvers<unknown>) => run.resolve({ last_hidden_state: { data: new Float32Array(SEQ_LEN * EMBEDDING_DIM) } }), 'fulfilled'],
+    ['fails', (run: PromiseWithResolvers<unknown>) => run.reject(new Error('run failed')), 'rejected'],
+  ])('dispose() frees the session only once a run still using it %s', async (_how, end, status) => {
+    const provider = new OnnxEmbeddingProvider();
+    await provider.embed('warm');
+    const run = Promise.withResolvers<unknown>();
+    const started = Promise.withResolvers<void>();
+    mockRun.mockImplementationOnce(async () => {
+      started.resolve();
+      return await run.promise;
+    });
+    const embedding = Promise.allSettled([provider.embed('x')]);
+    const disposed = provider.dispose();
+    await started.promise;
+    await new Promise(setImmediate);
+    expect(mockRelease).not.toHaveBeenCalled();
+
+    end(run);
+    await disposed;
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect((await embedding)[0].status).toBe(status);
+  });
+
+  it('hands back a copy, whatever the library later writes in the same memory', async () => {
+    const shared = Float32Array.of(1, 2);
+    mockRun.mockResolvedValue({ y: { data: shared } });
+    const model = await (await loadOnnx())(modelBytes('model'), 1);
+    const first = await model.run({}, 'y');
+    shared.fill(9);
+    expect(first).toEqual(Float32Array.of(1, 2));
+  });
+
+  it('a run that starts after the release began is refused, and never reaches the library', async () => {
+    const model = await (await loadOnnx())(modelBytes('model'), 1);
+    const released = model.release();
+    await expect(model.run({}, 'y')).rejects.toThrow('provider was closed');
+    await released;
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['its own cache as its own state', {}, 'vatState'],
+    ['a cache the operator named as theirs', { cacheDir: '/named/cache' }, 'operatorPath'],
+    ['a model the operator named as theirs', { modelPath: '/named/model' }, 'operatorPath'],
+  ])('reads %s', async (_what, config, purpose) => {
+    await new OnnxEmbeddingProvider(config).embed('hello');
+    expect(readPurposes).toEqual([purpose]);
   });
 
   it('quantized: true (the default) requests the quantized model file', async () => {

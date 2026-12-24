@@ -9,6 +9,7 @@ import { writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { type FaultFsSession, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { expect } from 'vitest';
 
 /**
@@ -55,4 +56,9 @@ export function verifyOperationResults<T extends { success: boolean }>(
   expect(failedResults).toHaveLength(expectedTotal - expectedSuccessCount);
 
   return { validResults, failedResults };
+}
+
+/** Refuse to list `directory`, as a mode would where the user is not root; `restore()` ends it. */
+export function refusedListing(within: string, directory: string): FaultFsSession {
+  return installFaultFs({ within, faults: [{ op: 'readdir', path: (path) => path === directory, errno: 'EACCES' }] });
 }

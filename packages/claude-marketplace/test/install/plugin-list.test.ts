@@ -6,8 +6,8 @@ import { writeFileSync } from 'node:fs';
 
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { refuseSyncFs } from '@vibe-agent-toolkit/utils/testing';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { ioBesideProject, refuseSyncFs } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { listLocalPlugins } from '../../src/install/plugin-list.js';
@@ -105,6 +105,28 @@ describe('listLocalPlugins', () => {
     const result = listLocalPlugins(paths);
     expect(result.legacySkillsDir).toBe(0);
     expect(result.legacySkills).toHaveLength(0);
+  });
+
+  it('tells a linked skill from a directory by the listing alone', async (ctx) => {
+    const cap = symlinkCapability();
+    if (cap === null) return ctx.skip('this process may not make a link');
+    const paths = getPaths();
+    mkdirSyncReal(safePath.join(paths.skillsDir, 'b-dir'), { recursive: true });
+    createSymlink(cap, safePath.join(paths.skillsDir, 'b-dir'), safePath.join(paths.skillsDir, 'a-link'), 'dir');
+
+    // Present, so neither absence is confirmed by a listing of its own.
+    writeFileSync(paths.installedPluginsPath, JSON.stringify({ version: 2, plugins: {} }));
+    writeFileSync(paths.knownMarketplacesPath, '{}');
+
+    let listed: string[] = [];
+    const moved = await ioBesideProject(paths.claudeDir, () => {
+      listed = listLocalPlugins(paths).legacySkills.map(({ name, type }) => `${name}: ${type}`);
+    });
+
+    expect(new Set(listed)).toEqual(new Set(['a-link: symlink', 'b-dir: directory']));
+    expect(moved['io.fs.readdir']).toBe(1);
+    expect(moved['io.fs.lstat']).toBeUndefined();
+    expect(moved['io.place.unintended']).toBeUndefined();
   });
 
   it('propagates a skillsDir the OS refuses to list instead of reporting no legacy skills', () => {

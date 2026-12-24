@@ -28,8 +28,8 @@ describe('a name in ENV_NAMES is used', () => {
     ['a literal write', `${IMPORT} setEnv('VAT_CACHE', '0');`],
     ['a literal handed to a helper', "knob('VAT_CACHE');"],
     ['the constant that holds it', "import { CACHE_ENV } from '@vibe-agent-toolkit/utils/io'; readFlag(CACHE_ENV);"],
-    ['an unmigrated read', 'process.env.VAT_CACHE;'],
-    ['an unmigrated write', "process.env.VAT_CACHE = '0';"],
+    ['a direct read', 'process.env.VAT_CACHE;'],
+    ['a direct write', "process.env.VAT_CACHE = '0';"],
   ])('by %s', (_form, body) => {
     expect(findingsFor(body)).toEqual([]);
   });

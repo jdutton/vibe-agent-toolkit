@@ -20,6 +20,7 @@ import {
 import type { Target } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   buildReport,
+  compareSeverity,
   countBySeverity,
   toFindings,
   withDurationMs,
@@ -29,6 +30,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { resolveProjectDeclaredEvalSuites, resolveProjectResourcesValidation, resolveSkillPackagingConfig, withValidation } from '../../skill-resolution/packaging-config.js';
@@ -119,9 +121,8 @@ function groupIssuesBySection(
     grouped.get(section)?.push(issue);
   }
 
-  const severityRank: Record<string, number> = { error: 0, warning: 1, info: 2 };
   for (const list of grouped.values()) {
-    list.sort((a, b) => (severityRank[a.severity] ?? 3) - (severityRank[b.severity] ?? 3));
+    list.sort((a, b) => compareSeverity(a.severity, b.severity));
   }
   return grouped;
 }
@@ -259,7 +260,7 @@ export async function reviewSkill(pathArg: string, options: SkillReviewOptions, 
   // operates with or without a governing project). Per-skill config now flows
   // through the shared resolveSkillPackagingConfig walk-up (the same one audit
   // uses), so review, audit, and skill test stay in lockstep.
-  const projectRoot = projectRootOrNull(process.cwd());
+  const projectRoot = projectRootOrNull(currentDirectory());
 
   const skillPath = resolveSkillPath(pathArg);
   logger.debug(`Reviewing SKILL.md at: ${skillPath}`);

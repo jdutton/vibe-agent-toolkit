@@ -15,12 +15,15 @@ interface Window {
   depth: number;
 }
 
+interface Holder {
+  [WINDOW_KEY]?: Window;
+}
+
 function window(): Window {
-  const holder = globalThis as unknown as Record<symbol, Window | undefined>;
-  const existing = holder[WINDOW_KEY];
+  const existing = (globalThis as Holder)[WINDOW_KEY];
   if (existing !== undefined) return existing;
   const created: Window = { depth: 0 };
-  holder[WINDOW_KEY] = created;
+  (globalThis as Holder)[WINDOW_KEY] = created;
   return created;
 }
 

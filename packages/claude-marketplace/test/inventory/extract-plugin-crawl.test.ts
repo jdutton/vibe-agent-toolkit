@@ -1,5 +1,5 @@
+import type * as Fs from 'node:fs';
 import { writeFileSync } from 'node:fs';
-import type * as FsPromises from 'node:fs/promises';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -15,23 +15,17 @@ import type { ClaudePluginInventory } from '../../src/inventory/types.js';
  * directory read twice appears twice. Counts, not a set: the defect this file exists to
  * catch is a *repeat* of a read that already happened, which a set cannot see.
  *
- * `vi.spyOn` is not an option: an ESM module namespace is not configurable, and
- * `extract-plugin.ts` imports `readdir` as a *named* binding, which a spy installed on
- * the default export object would never reach. Replacing the module is the only
- * interception the production call site actually goes through.
+ * The module is replaced, `default` included, since that is the binding the io module reads it by.
  */
 const readdirCalls = vi.hoisted(() => [] as string[]);
 
-vi.mock('node:fs/promises', async importOriginal => {
-	const actual = await importOriginal<typeof FsPromises>();
-	const counted = {
-		...actual,
-		readdir: (...args: Parameters<typeof actual.readdir>) => {
-			const target = args[0];
-			readdirCalls.push(typeof target === 'string' ? target : String(target));
-			return actual.readdir(...args);
-		},
+vi.mock('node:fs', async importOriginal => {
+	const actual = await importOriginal<typeof Fs>();
+	const readdir = (...args: Parameters<typeof actual.promises.readdir>): unknown => {
+		readdirCalls.push(String(args[0]));
+		return actual.promises.readdir(...args);
 	};
+	const counted = { ...actual, promises: { ...actual.promises, readdir } };
 	return { ...counted, default: counted };
 });
 
@@ -49,14 +43,11 @@ function writeAt(dir: string, file: string, content: string): void {
 }
 
 /**
- * A plugin whose tree can tell "walked once" apart from "walked twice".
+ * A plugin whose tree can tell "listed once" apart from "listed twice".
  *
- * The whole-tree crawl behind `unexpected` is not the only thing that reads directories:
- * `commands/` is walked by component discovery and `skills/` is listed by skill
- * discovery, so those two are legitimately read more than once and cannot witness the
- * defect. The directories returned here are reached by the crawl and by *nothing else*,
- * there are seven of them at four different depths, and the tree holds both filenames
- * the crawl looks for — so a per-filename crawl doubles every one of them.
+ * Skill discovery lists `skills/`, component discovery walks `commands/` and `agents/`, and the
+ * whole-tree crawl behind `unexpected` meets all three again; the rest is reached by the crawl
+ * alone, at four depths, holding both filenames it looks for. Returns every directory.
  */
 function buildFixture(root: string): string[] {
 	const claudePluginDir = safePath.join(root, CLAUDE_PLUGIN_DIR);
@@ -70,10 +61,12 @@ function buildFixture(root: string): string[] {
 	writeAt(alpha, SKILL_MD, skillMd('alpha'));
 	writeAt(beta, SKILL_MD, skillMd('beta'));
 	writeAt(safePath.join(root, 'commands'), 'foo.md', '# foo\n');
+	writeAt(safePath.join(root, 'agents', 'team'), 'bar.md', '# bar\n');
 	writeAt(nested, SKILL_MD, skillMd('stray'));
 	writeAt(nestedManifestDir, PLUGIN_JSON, JSON.stringify({ name: 'stray-nested' }));
 
-	return [root, claudePluginDir, alpha, beta, docs, nested, nestedManifestDir];
+	const listedByDiscovery = ['skills', 'commands', 'agents', 'agents/team'].map(dir => safePath.join(root, dir));
+	return [root, claudePluginDir, alpha, beta, docs, nested, nestedManifestDir, ...listedByDiscovery];
 }
 
 /**
@@ -88,7 +81,7 @@ function buildFixture(root: string): string[] {
 describe('extractClaudePluginInventory whole-tree crawl', () => {
 	const suite = setupAsyncTempDirSuite('extract-plugin-crawl');
 	let root = '';
-	let crawlOnlyDirs: string[] = [];
+	let directories: string[] = [];
 	let inventory: ClaudePluginInventory;
 
 	beforeAll(suite.beforeAll);
@@ -97,18 +90,18 @@ describe('extractClaudePluginInventory whole-tree crawl', () => {
 	beforeEach(async () => {
 		await suite.beforeEach();
 		root = safePath.join(suite.getTempDir(), 'plugin');
-		crawlOnlyDirs = buildFixture(root);
+		directories = buildFixture(root);
 		readdirCalls.length = 0;
-		inventory = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER });
+		inventory = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
 	});
 
-	it('reads every crawl-only directory exactly once', () => {
-		const counts = crawlOnlyDirs.map(dir => ({
+	it('lists every directory of the plugin exactly once', () => {
+		const counts = directories.map(dir => ({
 			dir: safePath.relative(root, dir) || '.',
 			reads: readdirCalls.filter(seen => seen === dir).length,
 		}));
 
-		expect(counts).toEqual(crawlOnlyDirs.map(dir => ({
+		expect(counts).toEqual(directories.map(dir => ({
 			dir: safePath.relative(root, dir) || '.',
 			reads: 1,
 		})));
@@ -129,5 +122,6 @@ describe('extractClaudePluginInventory whole-tree crawl', () => {
 	it('discovers both declared skills and the command', () => {
 		expect(inventory.discovered.skills.map(s => s.manifest.name)).toEqual(['alpha', 'beta']);
 		expect(inventory.discovered.commands).toHaveLength(1);
+		expect(inventory.discovered.agents.map(a => a.manifestPath)).toEqual(['./agents/team/bar.md']);
 	});
 });

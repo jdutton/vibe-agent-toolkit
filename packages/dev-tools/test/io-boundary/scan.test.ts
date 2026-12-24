@@ -3,18 +3,44 @@
  * The real tree is held by the integration tier.
  */
 
+import { createRequire } from 'node:module';
+
+import * as parser from '@typescript-eslint/parser';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
+import { Linter } from 'eslint';
 import { describe, expect, it, vi } from 'vitest';
 
-import { IO_SET, ioSetFindings, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.js';
-import { Scope } from '../../src/io-boundary/lexical-scope.js';
-import { NETWORK } from '../../src/io-boundary/network-set.cjs';
-import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources } from '../../src/io-boundary/scan.js';
+import { PROJECT_ROOT } from '../../src/common.js';
+import { NETWORK, TEST_SUPPORT_LOAD } from '../../src/io-boundary/io-set.cjs';
+import type * as LexicalScope from '../../src/io-boundary/lexical-scope.cjs';
+import { rule } from '../../src/io-boundary/only-in-io-files.cjs';
+import { inScope, jsxRefusal, publishedBins, type ScopePackage, scanSources, shippedOutOfScope } from '../../src/io-boundary/scan.js';
+
+// The class the scanner itself holds: an import would load the test runner's own copy of the module.
+const { Scope } = createRequire(import.meta.url)('../../src/io-boundary/lexical-scope.cjs') as typeof LexicalScope;
 
 const FILE = 'packages/planted/src/a.ts';
 
-/** `body`'s uses as `<kind> <member>`, in the scan's order. */
+const linter = new Linter({ cwd: PROJECT_ROOT });
+
+/** What the lint rule says `file` uses when no file may use anything: the use each message quotes first. */
+function lintedUses(body: string, file: string): string[] {
+  const messages = linter.verify(body, {
+    files: ['**/*.{ts,cts,mts,js,cjs,mjs}'],
+    languageOptions: { parser },
+    linterOptions: { reportUnusedDisableDirectives: 'off' },
+    plugins: { io: { rules: { 'only-in-io-files': rule } } },
+    rules: { 'io/only-in-io-files': ['error', { files: [] }] },
+  }, { filename: safePath.join(PROJECT_ROOT, file) });
+  return messages.map(({ fatal, message }) => (fatal === true ? message : /^`([^`]+)`/.exec(message)?.[1] ?? message));
+}
+
+/** `body`'s uses as `<kind> <member>`, in the scan's order. The lint rule must find the same ones. */
 function usesIn(body: string, file = FILE): string[] {
-  return scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
+  const uses = scanSources(new Map([[file, body]])).uses.map(({ kind, member }) => `${kind} ${member}`);
+  expect(lintedUses(body, file).toSorted(compareCodeUnits)).toEqual(uses.toSorted(compareCodeUnits));
+  return uses;
 }
 
 const SYS = 'package typescript#sys';
@@ -45,10 +71,13 @@ describe('scanSources: loading a module', () => {
     ['getBuiltinModule', "process.getBuiltinModule('node:fs');", ['builtin node:fs#*', 'process getBuiltinModule']],
     ['a package', "import { glob } from 'glob';", ['package glob']],
     ['a package subpath', "import x from '@lancedb/lancedb/embedding';", ['package @lancedb/lancedb']],
-    ['a package by require', "const { OpenAI } = require('openai');", ['package openai']],
+    ['a package by require', "const { glob } = require('glob');", ['package glob']],
     ['a pure package', "import { z } from 'zod';", []],
     ['a pure built-in', "import path from 'node:path'; path.join('a');", []],
     ['a relative module', "import { x } from './fs.js'; await import('./fs.js');", []],
+    ["worker_threads' values and the message port", "import { isMainThread, parentPort, resourceLimits, threadId, workerData } from 'node:worker_threads';", []],
+    ['a thread started', "import { threadId, Worker } from 'node:worker_threads';", ['builtin node:worker_threads#Worker']],
+    ['a channel by name, or a pair of ports', "import { BroadcastChannel, MessageChannel } from 'node:worker_threads';", ['builtin node:worker_threads#BroadcastChannel', 'builtin node:worker_threads#MessageChannel']],
   ])('%s', (_form, body, expected) => {
     expect(usesIn(body)).toEqual(expected);
   });
@@ -152,6 +181,8 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     ['an alias of it', `${TS} type Compiler = typeof ts;`, [WHOLE]],
     ['a field', `${TS} interface Input { readonly typescript?: typeof ts }`, [WHOLE]],
     ['a type predicate', `${TS} function f(a: unknown): a is typeof ts { return true; }`, [WHOLE]],
+    ['a cast around globalThis', `${TS} (globalThis as { t: typeof ts }).t;`, [WHOLE]],
+    ['a cast around globalThis, by its import', "(globalThis as { t: typeof import('typescript') }).t.sys;", [WHOLE]],
     ['a pick of an I/O member', `${TS} type Host = Pick<typeof ts, 'sys'>;`, [WHOLE]],
     ['its namespace', "import type * as ts from '../vendor/typescript.cjs'; let a: typeof ts.default;", [WHOLE]],
     ['its default by name', "import { type default as compiler } from '../vendor/typescript.cjs'; let a: typeof compiler;", [WHOLE]],
@@ -274,7 +305,17 @@ describe('scanSources: globals and whole objects', () => {
     ['process cast', '(process as Host).cwd();', ['value process']],
     ['process in a shorthand', 'take({ process });', ['value process']],
     ['process by a computed member', 'process[name]();', ['value process']],
-    ['globalThis cast', '(globalThis as { gc?: unknown }).gc;', ['value globalThis']],
+    ['globalThis cast, for a name that does no I/O', '(globalThis as { gc?: unknown }).gc; (globalThis as unknown as Held).mark = 1;', []],
+    ['globalThis cast, for an I/O name', '(globalThis as Held).fetch(u); (globalThis as Held).process.cwd();', ['global fetch', 'process cwd']],
+    ['globalThis assigned an I/O name', '(globalThis as Held).fetch = stub; globalThis.process = other;', ['global fetch', 'value process']],
+    ['a symbol of its own', "const KEY = Symbol.for('vat.x'); (globalThis as Held)[KEY] ??= 1; globalThis[KEY] = 2;", []],
+    ["a symbol of someone else's", "const KEY = Symbol.for('undici.globalDispatcher.1'); (globalThis as Held)[KEY];", ['value globalThis']],
+    ['a symbol made otherwise', 'const KEY = Symbol.for(name); globalThis[KEY];', ['value globalThis']],
+    ['a symbol from a Symbol of its own', "function f(Symbol) { const KEY = Symbol.for('vat.x'); return globalThis[KEY]; }", ['value globalThis']],
+    ['a symbol that can change', "let KEY = Symbol.for('vat.x'); globalThis[KEY];", ['value globalThis']],
+    ['a string constant', "const KEY = 'fetch'; globalThis[KEY];", ['value globalThis']],
+    ['a cast globalThis held or handed on', 'const held = globalThis as Held; take(globalThis as Held);', ['value globalThis']],
+    ['a cast globalThis taken apart', 'const { gc } = globalThis as Held;', ['value globalThis']],
     ['globalThis passed', "Reflect.get(globalThis, 'fetch');", ['value globalThis']],
     ['extends', 'class A extends process.Base {}', ['process Base']],
     ['a parameter decorator', 'class A { constructor(@inject(fetch) a) {} }', ['global fetch']],
@@ -298,17 +339,10 @@ describe('scanSources: the network', () => {
     expect(usesIn(`function f(${name}) { ${name}(); }`)).toEqual([]);
   });
 
-  it.each(NETWORK.packages)('refuses the package %s, as a use or as a package nobody classified', (name) => {
-    const { uses, specifiers } = scanSources(new Map([[FILE, `import { taken } from '${name}';`]]));
-    const unclassified = ioSetFindings({ ioSet: IO_SET, packages: [], specifiers }).filter((finding) => finding.includes(`loads '${name}'`));
-    expect([...uses.map(({ member }) => member), ...unclassified]).toEqual([expect.stringContaining(name)]);
+  it.each(NETWORK.packages)('refuses the package %s, whether or not anything here depends on it', (name) => {
+    expect(usesIn(`import { taken } from '${name}';`)).toEqual([`package ${name}`]);
   });
 
-  it('is let through in the network primitives alone, not beside them', () => {
-    const body = "import https from 'node:https';";
-    expect(usesIn(body, 'packages/utils/src/io/net/primitives.ts')).toEqual([]);
-    expect(usesIn(body, 'packages/utils/src/io/net/policy.ts')).toEqual(['builtin node:https#*']);
-  });
 });
 
 describe('scanSources: a local name is not the global', () => {
@@ -361,17 +395,10 @@ describe('scanSources: what it reports', () => {
     ]);
   });
 
-  it('inside the io module only the primitives and env.ts may use the I/O set', () => {
-    const body = "import fs from 'node:fs';";
-    expect(usesIn(body, 'packages/utils/src/io/fs/text-file.ts')).toEqual(['builtin node:fs#*']);
-    expect(usesIn(body, 'packages/utils/src/io/fs/tree-change/primitives.ts')).toEqual(['builtin node:fs#*']);
-    expect(usesIn(body, 'packages/utils/src/primitives.ts')).toEqual(['builtin node:fs#*']);
-    expect(usesIn(body, 'packages/utils/src/io/fs/primitives.ts')).toEqual([]);
-    expect(usesIn(body, 'packages/utils/src/io/env.ts')).toEqual([]);
-  });
-
-  it('still lists what the primitives load, so the I/O set is closed over them', () => {
-    const { specifiers } = scanSources(new Map([['packages/utils/src/io/process/primitives.ts', "import which from 'which';"]]));
+  it('reports the files that may use the I/O set like any other: IO_FILES is what lets them', () => {
+    const file = 'packages/utils/src/io/process/primitives.ts';
+    const { uses, specifiers } = scanSources(new Map([[file, "import which from 'which';"]]));
+    expect(uses).toEqual([{ file, kind: 'package', member: 'which', line: 1 }]);
     expect([...specifiers.keys()]).toEqual(['which']);
   });
 });
@@ -398,6 +425,7 @@ describe('the scan scope', () => {
     { dir: 'single', isPrivate: false, manifest: { bin: './bin/single' } },
     { dir: 'utils', isPrivate: false, manifest: {} },
     { dir: 'tools', isPrivate: true, manifest: { bin: './bin/tools' } },
+    { dir: 'resource-compiler', isPrivate: false, manifest: {} },
   ];
 
   it('takes a published package bin that is not build output', () => {
@@ -407,8 +435,18 @@ describe('the scan scope', () => {
   it('refuses a JSX source of a published package, which it cannot read, instead of skipping it', () => {
     expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/test/a.tsx'], packages)).toBeUndefined();
     expect(jsxRefusal(['packages/tools/src/a.tsx', 'packages/planted/src/a.tsx', 'packages/planted/src/deep/b.jsx'], packages)).toBe(
-      'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.ts to read them',
+      'io-boundary: the scan does not read JSX, so these would ship unchecked: packages/planted/src/a.tsx, packages/planted/src/deep/b.jsx; teach scan.ts and typescript-ast.cjs to read them',
     );
+  });
+
+  it('red: a script a manifest ships as written that no scope takes', () => {
+    const manifest = { files: ['dist', 'src', 'extra.js', 'lib/', '!lib/left-out.js'], bin: './bin/a.js' };
+    const files = ['dist/a.js', 'src/a.ts', 'bin/a.js', 'extra.js', 'lib/deep/b.cjs', 'lib/c.d.ts', 'lib/data.json', 'lib/left-out.js', 'test/a.ts'].map((file) => `packages/planted/${file}`);
+    const missed = ['packages/planted/extra.js', 'packages/planted/lib/deep/b.cjs'];
+    expect(shippedOutOfScope(files, [{ dir: 'planted', isPrivate: false, manifest }])).toEqual(missed);
+    expect(shippedOutOfScope(files, [{ dir: 'planted', isPrivate: true, manifest }])).toEqual([]);
+    // With no `files`, npm ships the whole directory.
+    expect(shippedOutOfScope(files, [{ dir: 'planted', isPrivate: false, manifest: {} }])).toEqual(expect.arrayContaining([...missed, 'packages/planted/test/a.ts']));
   });
 
   it.each([
@@ -430,7 +468,13 @@ describe('the scan scope', () => {
     ['packages/utils/src/testing/plant-files.ts', false],
     ['packages/utils/src/test-helpers.ts', false],
     ['packages/planted/src/testing.ts', true],
-    ['packages/utils/eslint/rules/a.cjs', false],
+    ['packages/utils/eslint/rules/a.cjs', true],
+    ['packages/utils/eslint/index.cjs', true],
+    ['packages/utils/eslint/index.d.cts', false],
+    ['packages/utils/test/eslint/a.ts', false],
+    ['packages/planted/eslint/a.cjs', false],
+    ['packages/resource-compiler/language-service.js', true],
+    ['packages/resource-compiler/other.js', false],
   ])('%s: %s', (file, expected) => {
     expect(inScope(file, packages)).toBe(expected);
   });

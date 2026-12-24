@@ -2,8 +2,8 @@
  * Tests for OpenAIEmbeddingProvider
  *
  * These tests are primarily type and configuration tests.
- * Real API tests require OPENAI_API_KEY and are skipped by default. How the `openai`
- * package is loaded is tested under plain Node: `integration/openai-loading.integration.test.ts`.
+ * Real API tests require OPENAI_API_KEY and are skipped by default. The request itself is
+ * tested against a local server: `integration/openai-embedding-request.integration.test.ts`.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';

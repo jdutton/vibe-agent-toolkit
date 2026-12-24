@@ -166,6 +166,20 @@ describe('analyzeCompatibility — a file the analyzer cannot parse', () => {
     expect(result.fileCounts.skillFiles).toBe(0);
   });
 
+  it('lists what it would scan and is no file, but not a package directory with the name of a script', async () => {
+    const { root } = getFixture();
+    const plugin = safePath.join(root, 'no-files-plugin');
+    const noFiles = ['commands/c.md', 'hooks.json', 'skills/s/scripts/run.py'];
+    await fs.mkdir(safePath.join(plugin, '.claude-plugin'), { recursive: true });
+    await fs.writeFile(safePath.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'no-files' }), 'utf-8');
+    for (const path of [...noFiles, 'skills/s/assets', 'node_modules/chart.js']) await fs.mkdir(safePath.join(plugin, path), { recursive: true });
+
+    const { unchecked } = await analyzeCompatibility(plugin, plugin, parseDispatcher());
+
+    expect(unchecked.map(({ path }) => path).toSorted((a, b) => a.localeCompare(b))).toEqual(noFiles);
+    expect(new Set(unchecked.map(({ reason }) => reason))).toEqual(new Set(['not a regular file, so what it holds was not checked']));
+  });
+
   it('reports nothing unchecked for a plugin whose every file it read', async () => {
     const { root } = getFixture();
     const clean = safePath.join(root, 'clean-plugin');

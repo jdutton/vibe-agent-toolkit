@@ -17,15 +17,6 @@ companies. Line numbers drift: search for the symbol.
 
 ## Filesystem and I/O
 
-### File I/O is done directly in most of the code, not through one counted module
-- **Where:** every entry of `IO_BOUNDARY_TEMPORARY`
-  (`packages/dev-tools/src/io-boundary/temporary-entries.generated.ts`): a shipping file outside the
-  io module that still uses a member of the I/O set (`packages/dev-tools/src/io-boundary/io-set.ts`).
-- **Survives:** the `utils` io module (`@vibe-agent-toolkit/utils/io`, `/git`, `/process`,
-  `/crawl`, `/archive`, `/net`).
-- **Removed by:** migrating each file and deleting its entries; the list is deleted when it is empty.
-  **Effort:** L.
-
 ### Real-path containment is computed in several places
 - **Where:** `isUnderRoot` (`utils/src/io/fs/path-containment.ts`) is the relation; these compare real
   paths with their own code: `isUnderSource` (`cli/src/commands/claude/plugin/tree-copy.ts`),
@@ -123,48 +114,6 @@ companies. Line numbers drift: search for the symbol.
 - **Survives:** both; test support is never reached from a run.
 - **Removed by:** moving test support onto the io module, if its counts are ever wanted.
   **Effort:** M.
-
-### The ESLint plugin lists its rule directory
-- **Where:** `packages/utils/eslint/index.cjs` reads its `rules/` directory with `readdirSync`
-  when ESLint loads it; the plugin runs inside ESLint and is outside the io-boundary scan.
-- **Survives:** the plugin.
-- **Removed by:** a generated rule index. **Effort:** S.
-
-### Process-wide hooks reached through globalThis or process (permanent exception)
-- **Where:** `utils/src/work-counters.ts` (a test-setup flag on `globalThis`),
-  `utils/src/errors/suppressed-faults.ts` (a registry on `globalThis`),
-  `utils/src/io/place/counting-window.ts` (the counting window on `globalThis`),
-  `resources/src/projection/io-window.ts` (the lab io window), `resources/src/parse-collector.ts`
-  (`globalThis.gc`), `utils/src/terminating-signals.ts` (`process.kill` on itself),
-  `cli/src/bin.ts` (`process.chdir`) and `cli/src/utils/sqlite-experimental-warning.ts` (patches
-  `process.emitWarning`).
-- **Survives:** each, as listed in `IO_BOUNDARY_PERMANENT`
-  (`packages/dev-tools/src/io-boundary/permanent.ts`).
-- **Removed by:** nothing planned. **Effort:** S.
-
-### Code loading by createRequire beside io/resolve (permanent exception)
-- **Where:** the wrapper `packages/vibe-agent-toolkit/bin/vat` resolves the cli with `createRequire`,
-  then loads it with an `import()` of the path it found.
-- **Survives:** the wrapper's own load. **Removed by:** io/resolve. **Effort:** S.
-
-### Worker threads outside the io module (permanent exception)
-- **Where:** `node:worker_threads` in `resources/src/parse-{pool,worker,cache,collector,timing}.ts`.
-- **Survives:** the parse pool; its file I/O goes through io, and its counts and times return in `WorkerIo`.
-- **Removed by:** nothing planned. **Effort:** M.
-
-### SQLite files opened outside the io module (permanent exception)
-- **Where:** `node:sqlite` `DatabaseSync` in `projection-sqlite/src/run-database.ts` and `store.ts`,
-  counted by `store.*` and `hydration.*`.
-- **Survives:** the store's counters.
-- **Removed by:** an io/sqlite open primitive. **Effort:** S.
-
-### Output written by writeSync outside the io module (permanent exception)
-- **Where:** `cli/src/utils/output.ts` writes stdout and stderr with `node:fs` `writeSync`.
-- **Survives:** the one stdout writer. **Removed by:** nothing planned. **Effort:** S.
-
-### LanceDB's native addon does its own I/O (permanent exception)
-- **Where:** `@lancedb/lancedb` in `rag-lancedb/src`.
-- **Survives:** the addon. **Removed by:** nothing planned. **Effort:** L.
 
 ## Network
 

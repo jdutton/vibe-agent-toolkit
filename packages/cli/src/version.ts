@@ -2,20 +2,17 @@
  * Version information and context detection
  */
 
-import { readFileSync } from 'node:fs';
-import {  dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { outside, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-// Read version from package.json at build time
-const packageJson = JSON.parse(
-  readFileSync(safePath.resolve(__dirname, '../package.json'), 'utf-8')
-);
-
-export const version: string = packageJson.version;
+/**
+ * This CLI's own version, from its own manifest. A function, not a value read as the module loads:
+ * the entry point calls it once its last-resort exit is in place, so a manifest that cannot be read
+ * ends as an error of VAT's rather than as Node's.
+ */
+export function vatVersion(): string {
+  const manifest = outside.readFileSync('vatAsset', resolveFromImportMeta(import.meta.url, '../package.json'));
+  return (JSON.parse(manifest.toString('utf8')) as { version: string }).version;
+}
 
 export interface VersionContext {
   type: 'dev' | 'local' | 'global';
@@ -49,7 +46,7 @@ function formatVersionLine(ver: string, context: VersionContext | null): string 
  *
  * **Why the binary path is unconditional.** The `-dev (<path>)` suffix is
  * CWD-derived: `bin/vat.ts` computes its context from
- * `findNodeWorkspaceRoot(process.cwd())`, so the *same* branch build invoked by
+ * `findNodeWorkspaceRoot` of the working directory, so the *same* branch build invoked by
  * absolute path from an adopter checkout resolves `Context: global` and printed
  * a bare `0.1.41-rc.8` — byte-identical to what the released rc.8 prints. The
  * only way to tell them apart was `VAT_DEBUG=1` plus knowing to look for the

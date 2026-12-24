@@ -8,10 +8,9 @@
  * 4. user (`getClaudeUserPaths().userSettingsPath` — honours `CLAUDE_CONFIG_DIR`)
  */
 
-import * as fs from 'node:fs/promises';
-
 import { classifyFsFault, everyInOrder, isPathAbsentError, VatError } from '@vibe-agent-toolkit/utils';
 
+import { type InputPurpose, readNamedText, readTreeText } from '../input-reads.js';
 import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '../install/plugin-registry.js';
 import { getClaudeProjectPaths, getClaudeUserPaths } from '../paths/claude-paths.js';
 import { getManagedSettingsCandidatePaths } from '../paths/managed-settings-path.js';
@@ -43,10 +42,10 @@ export interface ReadSettingsOptions {
  * @throws FsFaultError for a file the OS refuses; VatError {@link CLAUDE_USER_STATE_UNREADABLE_CODE}
  *   for one that is not JSON, naming the file
  */
-async function tryReadJson(filePath: string): Promise<unknown> {
+async function tryReadJson(filePath: string, read: () => Promise<string>): Promise<unknown> {
   let content: string;
   try {
-    content = await fs.readFile(filePath, 'utf-8');
+    content = await read();
   } catch (err) {
     if (isPathAbsentError(err)) return null;
     throw classifyFsFault(err, { side: 'source', origin: 'config', action: 'read a settings file', path: filePath });
@@ -66,9 +65,10 @@ function selectSettingsSchema(level: SettingsLevel) {
 
 async function tryReadLayer(
   filePath: string,
-  level: SettingsLevel
+  level: SettingsLevel,
+  read: () => Promise<string>,
 ): Promise<SettingsLayer | null> {
-  const raw = await tryReadJson(filePath);
+  const raw = await tryReadJson(filePath, read);
   if (raw === null) return null;
 
   const schema = selectSettingsSchema(level);
@@ -88,23 +88,31 @@ async function tryReadLayer(
   };
 }
 
+/** A layer where Claude looks for it, which nobody named: a pipe there is refused, not waited on. */
+function tryReadFoundLayer(filePath: string, level: SettingsLevel, purpose: InputPurpose): Promise<SettingsLayer | null> {
+  return tryReadLayer(filePath, level, () => readTreeText(purpose, filePath));
+}
+
 async function tryAddLayer(
   layers: SettingsLayer[],
   filePath: string,
-  level: SettingsLevel
+  level: SettingsLevel,
+  purpose: InputPurpose,
 ): Promise<void> {
-  const layer = await tryReadLayer(filePath, level);
+  const layer = await tryReadFoundLayer(filePath, level, purpose);
   if (layer !== null) layers.push(layer);
 }
 
 async function readManagedLayer(options: ReadSettingsOptions): Promise<SettingsLayer | null> {
-  if (options.settingsFile) {
-    return tryReadLayer(options.settingsFile, 'managed');
+  const { settingsFile } = options;
+  if (settingsFile) {
+    // The operator's file stands in for the managed one, wherever it is, and may be a pipe.
+    return tryReadLayer(settingsFile, 'managed', () => readNamedText(settingsFile));
   }
   let found: SettingsLayer | null = null;
   // In order: the first candidate present wins, and an unreadable one refuses before any later one is read.
   await everyInOrder(getManagedSettingsCandidatePaths(), async (candidate) => {
-    found = await tryReadLayer(candidate, 'managed');
+    found = await tryReadFoundLayer(candidate, 'managed', 'claudeSettings');
     return found === null;
   });
   return found;
@@ -128,12 +136,12 @@ export async function readSettingsLayers(
   // 2 & 3. Project settings (local overrides base)
   if (options.projectDir) {
     const { projectSettingsLocalPath, projectSettingsPath } = getClaudeProjectPaths(options.projectDir);
-    await tryAddLayer(layers, projectSettingsLocalPath, 'project-local');
-    await tryAddLayer(layers, projectSettingsPath, 'project');
+    await tryAddLayer(layers, projectSettingsLocalPath, 'project-local', 'operatorPath');
+    await tryAddLayer(layers, projectSettingsPath, 'project', 'operatorPath');
   }
 
   // 4. User settings
-  await tryAddLayer(layers, getClaudeUserPaths().userSettingsPath, 'user');
+  await tryAddLayer(layers, getClaudeUserPaths().userSettingsPath, 'user', 'claudeSettings');
 
   return layers;
 }

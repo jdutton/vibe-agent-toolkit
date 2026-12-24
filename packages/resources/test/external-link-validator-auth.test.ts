@@ -5,7 +5,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { CODE_REGISTRY } from '@vibe-agent-toolkit/schema';
 import { isSingleFsSegment, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { fetch, NetError } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, NO_REQUEST_MADE } from '@vibe-agent-toolkit/utils/net';
 import { removeScratchDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -663,7 +663,7 @@ describe('ExternalLinkValidator — unsupported host falls through', () => {
 
 describe('ExternalLinkValidator — no answer on the authenticated branch', () => {
   it('is reported by its failure, with no LINK_AUTH_* code, and never cached', async () => {
-    mockedFetch.mockRejectedValue(new NetError('NET_PROXY', 'proxy failed: said so'));
+    mockedFetch.mockRejectedValue(new NetError('NET_PROXY', 'proxy failed: said so', NO_REQUEST_MADE));
     const validator = authValidator();
 
     const first = await validator.validateLink(HOST);

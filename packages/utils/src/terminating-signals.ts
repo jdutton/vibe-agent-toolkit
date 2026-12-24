@@ -15,6 +15,8 @@
  * default stop is never replaced.
  */
 
+import { kill } from './io/process/primitives.js';
+
 /**
  * The signals that end a process by default disposition — `kill <pid>`, `kill -INT <pid>`,
  * `timeout(1)`, a CI runner stopping or cancelling a step, a closed terminal, Ctrl-C, `Ctrl-\`,
@@ -89,7 +91,7 @@ const HOLD_INTERVAL_MS = 2 ** 31 - 1;
 export function reRaiseSignal(signal: NodeJS.Signals, fallbackExitCode: number): never {
   unlisten();
   if (process.platform !== 'win32') {
-    process.kill(process.pid, signal);
+    kill(process.pid, signal);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RERAISE_GRACE_MS);
   }
   process.exit(fallbackExitCode);

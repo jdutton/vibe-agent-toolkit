@@ -46,7 +46,7 @@ import type ts from './vendor/typescript.cjs';
 
 /**
  * TypeScript's members that do I/O: `sys`, what builds a host or a program on it, and the config-file
- * readers. The `typescript` row of dev-tools' `io-boundary/io-set.ts`, held equal to it by a type test.
+ * readers. The `typescript` row of dev-tools' `io-boundary/io-set.cjs`, held equal to it by a type test.
  */
 export type TypeScriptIoMember =
   | 'sys' | 'setSys' | 'server' | 'createCompilerHost' | 'createIncrementalCompilerHost' | 'createProgram'

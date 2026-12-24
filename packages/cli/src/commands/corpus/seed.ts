@@ -10,7 +10,7 @@ import * as yaml from 'yaml';
 import { z } from 'zod';
 
 import { CommandRefusalError, errorMessageOf } from '../../utils/command-refusal.js';
-import { readInputFile } from '../../utils/project-root-policy.js';
+import { readOperatorFile } from '../../utils/project-root-policy.js';
 
 const ValidationAllowEntrySchema = z.object({
   code: z.string().min(1),
@@ -78,7 +78,7 @@ function parseSeed(path: string, raw: string): Seed {
  *   `source` or `name`
  */
 export function loadSeedFile(path: string): Seed {
-  const raw = readInputFile(path, { origin: 'argument', message: `Seed file not found: ${path}` });
+  const raw = readOperatorFile(path, { origin: 'argument', message: `Seed file not found: ${path}` });
   const seed = parseSeed(path, raw);
 
   const sources = new Set<string>();

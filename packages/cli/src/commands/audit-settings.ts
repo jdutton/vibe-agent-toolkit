@@ -11,13 +11,13 @@
 import {
   analyzeRuleConflicts,
   auditSettings,
-  getSettingsFileFields,
   resolveSettingsPaths,
   validateSettingsFile,
   type EffectiveSettings,
   type ProvenanceValue,
   type RuleConflict,
   type SettingsPathEntry,
+  type SettingsValidateResult,
 } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   buildReport,
@@ -28,6 +28,7 @@ import {
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
 import { isAbsoluteAnyPlatform, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readEnv, currentDirectory } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js';
@@ -184,9 +185,9 @@ function declaredType(type: string | undefined): SettingsType | undefined {
  * `vat audit <missing>` gives), a classified fault on the argument for one the OS
  * refuses. Neither is a finding about the file — a finding needs a file that was read.
  */
-async function readSettingsFile<T>(filePath: string, read: () => Promise<T>): Promise<T> {
+async function readSettingsFile(filePath: string, type: SettingsType | undefined): Promise<SettingsValidateResult> {
   try {
-    return await read();
+    return await validateSettingsFile(filePath, type);
   } catch (error) {
     throw classifyInputFault(filePath, error, { origin: 'argument', message: `Settings file does not exist: ${filePath}` });
   }
@@ -194,10 +195,7 @@ async function readSettingsFile<T>(filePath: string, read: () => Promise<T>): Pr
 
 async function runValidateFile(filePath: string, type: string | undefined, root: string, logger: Logger): Promise<AuditSettingsReport> {
   const settingsType = declaredType(type);
-  const result = await readSettingsFile(filePath, () => validateSettingsFile(filePath, settingsType));
-  // `null` means the file is not a JSON object — distinct from "no fields", and
-  // published as `fields: null` rather than as an empty list.
-  const fields = await readSettingsFile(filePath, () => getSettingsFileFields(filePath));
+  const result = await readSettingsFile(filePath, settingsType);
 
   const issues: ValidationIssue[] = result.findings.map((finding) => locatedAt(finding, filePath, root));
 
@@ -211,7 +209,7 @@ async function runValidateFile(filePath: string, type: string | undefined, root:
     // The one document named — whether it parses is a finding about it.
     examined: 1,
     findings: toFindings(issues),
-    data: { mode: 'file', root, file: spell(filePath, root), detectedType: result.detectedType, typeConfidence: result.typeConfidence, fields },
+    data: { mode: 'file', root, file: spell(filePath, root), detectedType: result.detectedType, typeConfidence: result.typeConfidence, fields: result.fields },
     gate: SETTINGS_GATE,
   });
 }
@@ -278,9 +276,9 @@ function buildMarketplacesSummary(
 
     // Check for GitHub repos without GITHUB_TOKEN
     for (const [name, entry] of Object.entries(pv.value)) {
-      if (entry.source.source === 'github' && !process.env['GITHUB_TOKEN']) {
+      if (entry.source.source === 'github' && !readEnv('GITHUB_TOKEN')) {
         marketplaceWarnings.push({
-          message: `Marketplace '${name}' sources from a private GitHub repo but GITHUB_TOKEN is not set`,
+          message: `Marketplace '${name}' is on GitHub and GITHUB_TOKEN is not set, which a private repository would need`,
           file: pv.provenance.file,
         });
       }
@@ -439,7 +437,7 @@ export async function runAuditSettings(
 
   try {
     // The report's one stated root: every path in it is relative to where it ran.
-    const report = await runMode(options, toForwardSlash(process.cwd()), logger);
+    const report = await runMode(options, toForwardSlash(currentDirectory()), logger);
     reportFindings(report.findings, { verbose: true, write: logger.warn });
     endWithReport('audit settings', report, 'yaml');
   } catch (error) {

@@ -43,17 +43,6 @@
     "zod": "^3.25.0",
     "zod-to-json-schema": "^3.24.5"
   },
-  "devDependencies": {
-    "openai": "^6.16.0"
-  },
-  "peerDependencies": {
-    "openai": "^6.16.0"
-  },
-  "peerDependenciesMeta": {
-    "openai": {
-      "optional": true
-    }
-  },
   "repository": {
     "type": "git",
     "url": "https://github.com/jdutton/vibe-agent-toolkit.git"

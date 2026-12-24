@@ -17,7 +17,7 @@
  * `VAT_TEST_ROOT` is separate from the above: it only changes the directory
  * project-root detection (priorities 3–5) starts from — it never names a
  * binary. For every `VAT_*` variable above, an empty string is treated as
- * unset (`if (process.env[...])`), matching the historical behaviour.
+ * unset, matching the historical behaviour.
  *
  * Features:
  * - Version detection and comparison
@@ -27,16 +27,21 @@
  * Works in both git and non-git directories.
  */
 
-import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
 import { installExitDumps, isPathAbsentError, safePath, shownUrl } from '@vibe-agent-toolkit/utils';
-import { followedKindSync, findNodeWorkspaceRoot } from '@vibe-agent-toolkit/utils/io';
-import { describeStdioBlocking, makeStdioBlocking } from '@vibe-agent-toolkit/utils/process';
+import {
+  currentDirectory,
+  envSnapshot,
+  findNodeWorkspaceRoot,
+  followedKindSync,
+  outside,
+  readEnv,
+  resolvePackage,
+} from '@vibe-agent-toolkit/utils/io';
+import { describeStdioBlocking, makeStdioBlocking, spawn } from '@vibe-agent-toolkit/utils/process';
 
 import { superviseCli } from './supervise-cli.js';
 
@@ -87,7 +92,7 @@ type Context = 'dev' | 'local' | 'global';
  */
 function spawnCli(binPath: string, context: Context, contextPath?: string): void {
   const env = {
-    ...process.env,
+    ...envSnapshot(),
     VAT_CONTEXT: context,
     VAT_CONTEXT_PATH: contextPath,
   };
@@ -104,10 +109,8 @@ function spawnCli(binPath: string, context: Context, contextPath?: string): void
  * The explicit overrides, in precedence order. A named target that cannot be
  * run is an error, never a fall-through — see the header docstring.
  */
-function explicitOverride(
-  env: NodeJS.ProcessEnv,
-): { binPath: string; contextPath: string; variable: 'VAT_BIN' | 'VAT_ROOT_DIR' } | null {
-  const vatBin = env['VAT_BIN'];
+function explicitOverride(): { binPath: string; contextPath: string; variable: 'VAT_BIN' | 'VAT_ROOT_DIR' } | null {
+  const vatBin = readEnv('VAT_BIN');
   if (vatBin) {
     const binPath = safePath.resolve(vatBin);
     if (basename(binPath) === 'vat.js' && basename(dirname(binPath)) === 'bin') {
@@ -118,7 +121,7 @@ function explicitOverride(
     // <root>/packages/cli/dist/bin.js: dist → cli → packages → <root> is FOUR hops.
     return { binPath, contextPath: dirname(dirname(dirname(dirname(binPath)))), variable: 'VAT_BIN' };
   }
-  const rootDir = env['VAT_ROOT_DIR'];
+  const rootDir = readEnv('VAT_ROOT_DIR');
   if (rootDir) {
     const binPath = safePath.join(rootDir, 'packages/cli/dist/bin.js');
     // Beneath the directory the operator named: its links are read before followed.
@@ -139,15 +142,16 @@ function refuseOverride(variable: string, path: string, why: string): never {
  * Simple detection: both wrapper and bin.js must exist in project structure
  *
  * @param projectRoot - Root directory of the project
+ * @param debug - Whether to say what was looked for
  * @returns Path to bin.js if detected, null otherwise
  */
-function getDevModeBinary(projectRoot: string): string | null {
+function getDevModeBinary(projectRoot: string, debug: boolean): string | null {
   const wrapperPath = safePath.join(projectRoot, 'packages/cli/dist/bin/vat.js');
   const binPath = safePath.join(projectRoot, 'packages/cli/dist/bin.js');
   // Beneath the project root found from the operator's cwd: its links are read before followed.
   const present = (path: string): boolean => followedKindSync(path, projectRoot) !== 'absent';
 
-  if (process.env['VAT_DEBUG'] === '1') {
+  if (debug) {
     console.error(`[vat debug] Dev check - wrapper: ${wrapperPath} (${present(wrapperPath)})`);
     console.error(`[vat debug] Dev check - bin: ${binPath} (${present(binPath)})`);
   }
@@ -175,7 +179,7 @@ function getDevModeBinary(projectRoot: string): string | null {
  * That is the exact failure `findLocalInstall` exists to prevent, and it was
  * invisible on npm/bun, where the flat layout makes the probe succeed.
  *
- * `createRequire` resolution walks the ancestor `node_modules` chain itself, which
+ * That resolver walks the ancestor `node_modules` chain itself, which
  * is what the hand-rolled loop here used to do — and it does so correctly for
  * npm, bun, pnpm and yarn PnP without enumerating any of their layouts.
  *
@@ -200,7 +204,7 @@ function getDevModeBinary(projectRoot: string): string | null {
  * @returns Path to the local `dist/bin.js` if one is installed and built, else null.
  */
 function findLocalInstall(projectRoot: string): string | null {
-  // The base need not exist — `createRequire` treats it purely as the directory
+  // The base need not exist: Node's resolver treats it purely as the directory
   // to resolve relative to.
   const fromProject = safePath.join(projectRoot, 'noop.js');
   const umbrellaManifest = tryResolve(fromProject, 'vibe-agent-toolkit/package.json');
@@ -232,7 +236,7 @@ function findLocalInstall(projectRoot: string): string | null {
  */
 function tryResolve(fromPath: string, specifier: string): string | null {
   try {
-    return createRequire(fromPath).resolve(specifier);
+    return resolvePackage(fromPath, specifier);
   } catch (error) {
     if (isResolutionNotFound(error)) return null;
     throw error;
@@ -246,21 +250,21 @@ function isResolutionNotFound(error: unknown): boolean {
 }
 
 /**
- * Read version from package.json
+ * The version a package.json names, for the debug lines only: a command that runs another install
+ * needs nothing from this one's manifest, so a fault is a line of the output and never ends the run.
+ *
  * @param packageJsonPath - Path to package.json file
- * @returns Version string or null if not found
+ * @returns The version, why it cannot be read, or null if not found
  */
-function readVersion(packageJsonPath: string): string | null {
+function versionLine(packageJsonPath: string): string | null {
   try {
-    const content = readFileSync(packageJsonPath, 'utf-8');
-    const pkg = JSON.parse(content) as { version?: string };
+    const content = outside.readFileSync('vatAsset', packageJsonPath);
+    const pkg = JSON.parse(content.toString('utf8')) as { version?: string };
     return pkg.version ?? null;
   } catch (error) {
-    // No existence probe: the read's own absence is "not found". A manifest the
-    // OS refuses, or one that is not JSON, is not — this wrapper is about to
-    // dispatch to that very install, and a broken manifest is the first fact worth seeing.
+    // No existence probe: the read's own absence is "not found".
     if (isPathAbsentError(error)) return null;
-    throw error;
+    return `unreadable: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -271,10 +275,10 @@ function main(): void {
   // VAT_TEST_ROOT: legacy test override that pins the project root to a
   // specific directory. Applied at the bin boundary so library code stays
   // pure — no library function reads this variable.
-  const testRoot = process.env['VAT_TEST_ROOT'];
-  const cwd = testRoot ? safePath.resolve(testRoot) : process.cwd();
+  const testRoot = readEnv('VAT_TEST_ROOT');
+  const cwd = testRoot ? safePath.resolve(testRoot) : currentDirectory();
   const args = process.argv.slice(2);
-  const debug = process.env['VAT_DEBUG'] === '1';
+  const debug = readEnv('VAT_DEBUG') === '1';
 
   // Reported here rather than in the block further down because every dispatch
   // path below ends in `spawnCli`.
@@ -283,7 +287,7 @@ function main(): void {
   // Priority 1 & 2: Explicit override via VAT_BIN or VAT_ROOT_DIR. A named
   // target that cannot be run exits here (ExitCode.ERROR) — it never falls
   // through to dev/local/global resolution below.
-  const override = explicitOverride(process.env);
+  const override = explicitOverride();
   if (override) {
     if (debug) {
       console.error(`[vat debug] Using ${override.variable} override`);
@@ -300,14 +304,12 @@ function main(): void {
 
   let binPath: string;
   let context: Context;
-  let binDir: string;
 
   // Priority 3: Check for developer mode (inside vibe-agent-toolkit repo)
-  const devBin = getDevModeBinary(projectRoot);
+  const devBin = getDevModeBinary(projectRoot, debug);
   if (devBin) {
     binPath = devBin;
     context = 'dev';
-    binDir = dirname(dirname(devBin)); // packages/cli/dist -> packages/cli
   }
   // Priority 4: Check for local install (node_modules)
   else {
@@ -315,28 +317,18 @@ function main(): void {
     if (localBin) {
       binPath = localBin;
       context = 'local';
-      binDir = dirname(dirname(localBin)); // node_modules/@vibe-agent-toolkit/cli/dist -> node_modules/@vibe-agent-toolkit/cli
     }
     // Priority 5: Use global install (this script's location)
     else {
       binPath = safePath.resolve(__dirname, '../bin.js');
       context = 'global';
-      binDir = dirname(__dirname); // dist -> cli root
     }
   }
 
-  // Read versions for comparison
-  // __dirname = dist/bin, so go up twice to reach package.json at cli root
-  const globalPkgPath = safePath.join(dirname(dirname(__dirname)), 'package.json');
-  const globalVersion = readVersion(globalPkgPath);
-  let localVersion: string | null = null;
-  if (context === 'local') {
-    const localPkgPath = safePath.join(binDir, 'package.json');
-    localVersion = readVersion(localPkgPath);
-  }
-
-  // Debug output
   if (debug) {
+    // Each manifest is two levels above the entry it belongs to: dist/bin.js, or this file's dist/bin.
+    const globalVersion = versionLine(safePath.join(dirname(dirname(__dirname)), 'package.json'));
+    const localVersion = context === 'local' ? versionLine(safePath.join(dirname(dirname(binPath)), 'package.json')) : null;
     console.error(`[vat debug] CWD: ${cwd}`);
     console.error(`[vat debug] Project root: ${projectRoot}`);
     console.error(`[vat debug] Context: ${context}`);

@@ -1,12 +1,10 @@
 /**
- * `readSettingsLayers` / `readEffectiveSettings` against a FAKE filesystem: each
- * case scripts what `readFile` answers per path, so the layer order, the skip of
+ * `readSettingsLayers` / `readEffectiveSettings` with its reads FAKED: each
+ * case scripts what a read answers per path, so the layer order, the skip of
  * an absent file, and the refusal of an unreadable or malformed one are pinned
  * with no real settings file. The real-file wiring is in
  * `integration/settings-reader.integration.test.ts`.
  */
-
-import type * as FsPromises from 'node:fs/promises';
 
 import { FS_FAULT_CODE } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,14 +14,13 @@ import { readEffectiveSettings, readSettingsLayers } from '../src/settings/setti
 
 const files = vi.hoisted(() => new Map<string, string | NodeJS.ErrnoException>());
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const real = await importOriginal<typeof FsPromises>();
-  const readFile = vi.fn((path: string) => {
-    const answer = files.get(String(path));
-    if (answer === undefined) return Promise.reject(Object.assign(new Error(`ENOENT: ${String(path)}`), { code: 'ENOENT' }));
+vi.mock('../src/input-reads.js', () => {
+  const read = (path: string): Promise<string> => {
+    const answer = files.get(path);
+    if (answer === undefined) return Promise.reject(Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }));
     return typeof answer === 'string' ? Promise.resolve(answer) : Promise.reject(answer);
-  });
-  return { ...real, readFile, default: { ...real, readFile } };
+  };
+  return { readNamedText: read, readTreeText: (_purpose: string, path: string) => read(path) };
 });
 
 vi.mock('../src/paths/managed-settings-path.js', () => ({ getManagedSettingsCandidatePaths: () => ['/sys/a.json', '/sys/b.json'] }));
@@ -101,6 +98,49 @@ describe('readSettingsLayers', () => {
   it('refuses a file that parses and fails its level\'s schema, naming it', async () => {
     files.set(USER, JSON.stringify({ model: 42 }));
     await expect(readSettingsLayers()).rejects.toMatchObject({ code: CLAUDE_USER_STATE_UNREADABLE_CODE, message: expect.stringContaining(`Invalid settings file ${USER}`) });
+  });
+});
+
+/** Every kind the vendor's table lists, with its fields: https://code.claude.com/docs/en/plugins/marketplace-reference#marketplace-sources */
+const SOURCES = [
+  { source: 'url', url: 'https://example.com/m.json' },
+  { source: 'github', repo: 'owner/repo' },
+  { source: 'git', url: 'https://git.example.com/m.git' },
+  { source: 'npm', package: '@scope/m' },
+  { source: 'file', path: '/opt/m/marketplace.json' },
+  { source: 'directory', path: '/opt/m' },
+  { source: 'settings', name: 'm', plugins: [] },
+  { source: 'skills-dir' },
+  { source: 'hostPattern', hostPattern: '^git[.]example[.]com$' },
+  { source: 'pathPattern', pathPattern: '^/opt/' },
+];
+
+describe('a marketplace source', () => {
+  it.each(SOURCES)('of the kind $source is accepted with its fields, wherever a settings file names one', async (source) => {
+    const settings = { extraKnownMarketplaces: { m: { source } }, strictKnownMarketplaces: [source], blockedMarketplaces: [source] };
+    files.set('/sys/a.json', JSON.stringify(settings));
+    const [layer] = await readSettingsLayers();
+    expect(layer?.settings).toEqual(settings);
+  });
+
+  it.each([
+    [{ source: 'github' }, 'repo'],
+    [{ source: 'github', repo: 7 }, 'repo'],
+    [{ source: 'github', repo: 'o/r', ref: 7 }, 'ref'],
+    [{ source: 'url' }, 'url'],
+    [{ source: 'npm' }, 'package'],
+    [{ source: 'hostPattern' }, 'hostPattern'],
+    [{ source: '' }, 'source'],
+  ])('%j is refused, naming the file and the field', async (source, field) => {
+    files.set('/sys/a.json', JSON.stringify({ extraKnownMarketplaces: { m: { source } } }));
+    const refused = await readSettingsLayers().then(() => 'read', String);
+    expect(refused).toContain('/sys/a.json');
+    expect(refused.replaceAll(/[\s\\"]/g, '')).toContain(`path:[extraKnownMarketplaces,m,source,${field}]`);
+  });
+
+  it('without a kind is refused, naming the file', async () => {
+    files.set('/sys/a.json', JSON.stringify({ blockedMarketplaces: [{ repo: 'owner/repo' }] }));
+    await expect(readSettingsLayers()).rejects.toThrow('/sys/a.json');
   });
 });
 

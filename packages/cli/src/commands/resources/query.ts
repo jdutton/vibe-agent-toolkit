@@ -57,6 +57,7 @@
 
 import { buildReport, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, leaveFindingsToSupervisor, NOTHING_FINISHED, type FinishedWork } from '../../utils/document-writer.js';
@@ -325,7 +326,7 @@ export function querySupervisionOf(options: {
  */
 function superviseHere(child: SupervisedChild): (entry: ProgressEntry) => void {
   leaveFindingsToSupervisor();
-  endWhenSupervisorGone(QUERY_VERB, child.supervisorPid, process.stdin);
+  endWhenSupervisorGone(QUERY_VERB, child.supervisorPid);
   const progress = createProgressWriter(child);
   progress({ kind: 'started' });
   return progress;
@@ -367,10 +368,11 @@ export async function queryCommand(
 
   try {
     if (pathArg !== undefined) assertDirectoryArgument(pathArg);
+    const startDir = pathArg ?? currentDirectory();
     const { budgetSecs, child } = querySupervisionOf(options);
     if (!runsInThisProcess({ supervisedBy: options.supervisedBy, budgetSecs })) {
       // Loud, as the in-process run resolves it; the child is handed this root and is silent.
-      const root = projectRootOrLoudCwd(pathArg ?? process.cwd(), logger);
+      const root = projectRootOrLoudCwd(startDir, logger);
       const { superviseQuery } = await import('./query-supervision.js');
       return await superviseQuery({
         sql,
@@ -388,8 +390,8 @@ export async function queryCommand(
     // policy is where root discovery belongs. A supervised child was handed the
     // root its supervisor already resolved (and announced), so it says nothing.
     const projectRoot = child === undefined
-      ? projectRootOrLoudCwd(pathArg ?? process.cwd(), logger)
-      : projectRootOrNull(pathArg ?? process.cwd()) ?? safePath.resolve(pathArg ?? process.cwd());
+      ? projectRootOrLoudCwd(startDir, logger)
+      : projectRootOrNull(startDir) ?? safePath.resolve(startDir);
 
     const outcome = await runProjectionQuery({
       root: projectRoot,

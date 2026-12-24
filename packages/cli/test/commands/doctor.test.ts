@@ -25,6 +25,7 @@ import {
   checkNodeVersion,
   checkVatVersion,
   doctorReport,
+  readOwnManifest,
 } from '../../src/commands/doctor.js';
 import { errno } from '../helpers/refusal-doubles.js';
 import {
@@ -60,8 +61,11 @@ vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => {
   // from the same `existsSync` script as every other presence question the tests stage.
   const fakeFs = await import('node:fs');
   const { dirname } = await import('node:path');
+  const readFake = (path: string): string => fakeFs.readFileSync(path) as unknown as string;
   return {
     ...actual,
+    outside: { ...(actual['outside'] as Record<string, unknown>), readFileSync: (_purpose: string, path: string) => Buffer.from(readFake(path)) },
+    readTextContentSync: (path: string) => ({ text: readFake(path) }),
     resolveAssetReference: vi.fn(actual['resolveAssetReference'] as (...args: unknown[]) => unknown),
     followedKindSync: vi.fn((path: string) => (fakeFs.existsSync(path) ? 'directory' : 'absent')),
     pathPresent: vi.fn((path: string) => fakeFs.existsSync(path)),
@@ -110,7 +114,7 @@ async function checkWithSchemaResolutionThrowing(error: Error): Promise<DoctorCh
     throw error;
   });
   try {
-    return checkConfigValid();
+    return checkConfigValid(process.cwd());
   } finally {
     cleanup();
   }
@@ -141,7 +145,7 @@ describe('doctor command - unit tests', () => {
     it('passes on the declared floor itself', async () => {
       await mockDoctorEnvironment({ nodeVersion: 'v22.16.0' });
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       assertCheckPassed(result, CHECK_NODE_VERSION, 'v22.16.0');
       assertCheckPassed(result, CHECK_NODE_VERSION, 'meets requirement');
@@ -150,7 +154,7 @@ describe('doctor command - unit tests', () => {
     it('passes above the floor', async () => {
       await mockDoctorEnvironment({ nodeVersion: 'v24.13.1' });
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       assertCheckPassed(result, CHECK_NODE_VERSION, 'v24.13.1');
     });
@@ -173,7 +177,7 @@ describe('doctor command - unit tests', () => {
     ])('fails on %s — %s', async (nodeVersion) => {
       await mockDoctorEnvironment({ nodeVersion });
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       assertCheckFailed(result, CHECK_NODE_VERSION, 'does not satisfy', 'https://nodejs.org');
     });
@@ -199,7 +203,7 @@ describe('doctor command - unit tests', () => {
         toolName === 'node' ? 'v24.13.1' : null,
       );
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       assertCheckFailed(result, CHECK_NODE_VERSION, 'does not satisfy', 'https://nodejs.org');
       // The floor-failing version is the one the RUNNING interpreter reports...
@@ -217,7 +221,7 @@ describe('doctor command - unit tests', () => {
       await mockDoctorEnvironment({ nodeVersion: 'v24.13.1' });
       vi.mocked(readFileSync).mockImplementation(refusedRead);
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       expect(result.outcome).toBe('undetermined');
       expect(result.message).toContain(CANNOT_READ_MANIFEST);
@@ -228,7 +232,7 @@ describe('doctor command - unit tests', () => {
       await mockDoctorEnvironment({ nodeVersion: 'v24.13.1' });
       vi.mocked(readFileSync).mockReturnValue('{ not json');
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       expect(result.outcome).toBe('undetermined');
       expect(result.message).toContain(CANNOT_READ_MANIFEST);
@@ -243,7 +247,7 @@ describe('doctor command - unit tests', () => {
         throw new TypeError(DEFECT);
       });
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       expect(result.outcome).toBe('fail');
       expect(result.message).toContain(DEFECT);
@@ -254,7 +258,7 @@ describe('doctor command - unit tests', () => {
       mockDoctorFileSystem({ nodeEngines: null });
       await mockDoctorEnvironment({ nodeVersion: 'v24.13.1' });
 
-      const result = checkNodeVersion();
+      const result = checkNodeVersion(readOwnManifest());
 
       assertCheckFailed(
         result,
@@ -300,7 +304,7 @@ describe('doctor command - unit tests', () => {
       await mockDoctorEnvironment();
       vi.mocked(existsSync).mockReturnValue(true); // .git exists
 
-      const result = checkGitRepository();
+      const result = checkGitRepository(process.cwd());
 
       assertCheckPassed(result, 'Git repository', 'git repository');
     });
@@ -309,7 +313,7 @@ describe('doctor command - unit tests', () => {
       await mockDoctorEnvironment();
       vi.mocked(existsSync).mockReturnValue(false); // No .git
 
-      const result = checkGitRepository();
+      const result = checkGitRepository(process.cwd());
 
       assertCheckFailed(
         result,
@@ -324,7 +328,7 @@ describe('doctor command - unit tests', () => {
     it('passes when config exists', async () => {
       mockDoctorFileSystem({ configExists: true });
 
-      const result = checkConfigFile();
+      const result = checkConfigFile(process.cwd());
 
       assertCheckPassed(result, 'Configuration file', 'Found');
     });
@@ -332,7 +336,7 @@ describe('doctor command - unit tests', () => {
     it('fails when config not found', async () => {
       mockDoctorFileSystem({ configExists: false });
 
-      const result = checkConfigFile();
+      const result = checkConfigFile(process.cwd());
 
       assertCheckFailed(
         result,
@@ -348,7 +352,7 @@ describe('doctor command - unit tests', () => {
       mockDoctorFileSystem({ configExists: true });
       const cleanup = await mockDoctorConfig({ valid: true });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckPassed(result, CHECK_CONFIG_VALID, 'valid');
       cleanup();
@@ -361,7 +365,7 @@ describe('doctor command - unit tests', () => {
         errors: ['YAML syntax error'],
       });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckFailed(
         result,
@@ -375,7 +379,7 @@ describe('doctor command - unit tests', () => {
     it('fails when config not found', async () => {
       mockDoctorFileSystem({ configExists: false });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckFailed(
         result,
@@ -391,7 +395,7 @@ describe('doctor command - unit tests', () => {
         config: { resources: { collections: { docs: { validation: { frontmatterSchema: UNINSTALLED_SCHEMA } } } } },
       });
 
-      const result = checkConfigValid();
+      const result = checkConfigValid(process.cwd());
 
       assertCheckFailed(result, CHECK_CONFIG_VALID, `Missing: ${UNINSTALLED_SCHEMA}`, 'Create missing schema files');
       cleanup();
@@ -423,7 +427,7 @@ describe('doctor command - unit tests', () => {
         fetchLatestVersion: vi.fn().mockResolvedValue('0.1.0'),
       };
 
-      const result = await checkVatVersion(versionChecker);
+      const result = await checkVatVersion(readOwnManifest(), versionChecker);
 
       assertCheckPassed(result, CHECK_VAT_VERSION, 'up to date');
       expect(versionChecker.fetchLatestVersion).toHaveBeenCalled();
@@ -435,7 +439,7 @@ describe('doctor command - unit tests', () => {
         fetchLatestVersion: vi.fn().mockResolvedValue('0.2.0'),
       };
 
-      const result = await checkVatVersion(versionChecker);
+      const result = await checkVatVersion(readOwnManifest(), versionChecker);
 
       assertCheck(result, CHECK_VAT_VERSION, {
         outcome: 'pass', // Advisory only
@@ -450,7 +454,7 @@ describe('doctor command - unit tests', () => {
         fetchLatestVersion: vi.fn().mockResolvedValue('0.2.0'),
       };
 
-      const result = await checkVatVersion(versionChecker);
+      const result = await checkVatVersion(readOwnManifest(), versionChecker);
 
       assertCheck(result, CHECK_VAT_VERSION, {
         outcome: 'pass',
@@ -464,7 +468,7 @@ describe('doctor command - unit tests', () => {
         fetchLatestVersion: vi.fn().mockRejectedValue(new Error('Network error')),
       };
 
-      const result = await checkVatVersion(versionChecker);
+      const result = await checkVatVersion(readOwnManifest(), versionChecker);
 
       assertCheckUndetermined(result, CHECK_VAT_VERSION, 'Unable to check');
     });
@@ -477,7 +481,7 @@ describe('doctor command - unit tests', () => {
         fetchLatestVersion: vi.fn().mockResolvedValue('0.2.0'),
       };
 
-      const result = await checkVatVersion(versionChecker);
+      const result = await checkVatVersion(readOwnManifest(), versionChecker);
 
       assertCheckUndetermined(result, CHECK_VAT_VERSION, 'Unable to determine version');
     });
@@ -492,39 +496,15 @@ describe('doctor command - unit tests', () => {
         packageVersion: '0.1.0',
       });
 
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync(readOwnManifest(), FAKE_PROJECT_ROOT);
 
       assertCheckPassed(result, CHECK_CLI_BUILD, 'up to date');
     });
 
     it('fails when CLI is stale', async () => {
-      // Mock: source has v0.2.0, running CLI has v0.1.0
-      // The challenge is that both paths read the same file in reality,
-      // but we need to differentiate them for testing.
-      // Running version is read via file:// URL, source is read via safePath.join()
-      let readCallCount = 0;
-      vi.mocked(readFileSync).mockImplementation((path): string => {
-        const locationStr = path.toString();
-        readCallCount++;
+      mockDoctorFileSystem({ isVatSourceTree: true, packageVersion: '0.2.0' });
 
-        // First call: running CLI version (via URL - contains file://)
-        // Second call: source version (via join - no file://)
-        if (readCallCount === 1 || locationStr.startsWith('file://')) {
-          // Running CLI has old version
-          return JSON.stringify({
-            name: CLI_PACKAGE_NAME,
-            version: '0.1.0'
-          });
-        }
-        // Source has newer version
-        return JSON.stringify({
-          name: CLI_PACKAGE_NAME,
-          version: '0.2.0'
-        });
-      });
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync({ manifest: { name: CLI_PACKAGE_NAME, version: '0.1.0' } }, FAKE_PROJECT_ROOT);
 
       assertCheckFailed(
         result,
@@ -537,33 +517,30 @@ describe('doctor command - unit tests', () => {
     it('skips when not in VAT source tree', async () => {
       mockDoctorFileSystem({ isVatSourceTree: false });
 
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync(readOwnManifest(), FAKE_PROJECT_ROOT);
 
       assertCheckSkipped(result, CHECK_CLI_BUILD, 'not in VAT source tree');
     });
 
+    it('skips outside the source tree even when its own manifest cannot be read', () => {
+      mockDoctorFileSystem({ isVatSourceTree: false });
+
+      assertCheckSkipped(checkCliBuildSync({ error: new Error(UNREADABLE) }, FAKE_PROJECT_ROOT), CHECK_CLI_BUILD, 'not in VAT source tree');
+    });
+
     it('skips when projectRoot is null', () => {
-      const result = checkCliBuildSync(null);
+      const result = checkCliBuildSync(readOwnManifest(), null);
 
       assertCheckSkipped(result, CHECK_CLI_BUILD, 'no project root');
     });
 
     it('reports UNDETERMINED (not pass) when the version files cannot be read', async () => {
-      // In the VAT source tree, but reading package.json blows up: the build
+      // In the VAT source tree, but the running CLI's own package.json could not be read: the build
       // may or may not be stale and we cannot tell. "Could not tell" must not
       // render as a passing check.
-      vi.mocked(existsSync).mockReturnValue(true);
-      let call = 0;
-      vi.mocked(readFileSync).mockImplementation((): string => {
-        call++;
-        // First read is isVatSourceTree's probe — let it confirm the source tree.
-        if (call === 1) {
-          return JSON.stringify({ name: CLI_PACKAGE_NAME, version: '0.1.0' });
-        }
-        throw new Error(UNREADABLE);
-      });
+      mockDoctorFileSystem({ isVatSourceTree: true });
 
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync({ error: new Error(UNREADABLE) }, FAKE_PROJECT_ROOT);
 
       assertCheckUndetermined(result, CHECK_CLI_BUILD, 'Could not determine build status');
     });
@@ -575,7 +552,7 @@ describe('doctor command - unit tests', () => {
       vi.mocked(existsSync).mockReturnValue(true);
       vi.mocked(readFileSync).mockImplementation(refusedRead);
 
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync(readOwnManifest(), FAKE_PROJECT_ROOT);
 
       assertCheckUndetermined(result, CHECK_CLI_BUILD, 'Could not determine');
       // The reason travels with the verdict: "unreadable" alone sends the user
@@ -590,7 +567,7 @@ describe('doctor command - unit tests', () => {
         throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
       });
 
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync(readOwnManifest(), FAKE_PROJECT_ROOT);
 
       assertCheckSkipped(result, CHECK_CLI_BUILD, 'not in VAT source tree');
     });
@@ -601,7 +578,7 @@ describe('doctor command - unit tests', () => {
         throw new TypeError(DEFECT);
       });
 
-      const result = checkCliBuildSync(FAKE_PROJECT_ROOT);
+      const result = checkCliBuildSync(readOwnManifest(), FAKE_PROJECT_ROOT);
 
       assertCheckUndetermined(result, CHECK_CLI_BUILD, DEFECT);
     });

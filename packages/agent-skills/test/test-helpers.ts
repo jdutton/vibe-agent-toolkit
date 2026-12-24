@@ -48,7 +48,7 @@ export function validateSkillThrough(
     locationRoot,
     validation: {},
     resourcesValidation: {},
-    side: 'source',
+    side: 'source', unreadable: 'refuse',
     run: { source, dispatcher: route.dispatcher, crawlOnce: (_key, crawl) => crawl() },
   });
 }
@@ -273,7 +273,7 @@ export function createSkillAndValidate(
 ): Promise<ValidationResult> {
   const skillPath = safePath.join(tempDir, 'SKILL.md');
   fs.writeFileSync(skillPath, content);
-  return validateSkill({ run: undefined, resourcesValidation: {}, side: 'source', skillPath, validation: {} });
+  return validateSkill({ run: undefined, resourcesValidation: {}, side: 'source', unreadable: 'refuse', skillPath, validation: {} });
 }
 
 /**
@@ -323,7 +323,7 @@ export function validateSkillWithTransitiveChecking(
   rootDir?: string,
 ): Promise<ValidationResult> {
   return validateSkill({ run: undefined, resourcesValidation: {},
-    side: 'source',
+    side: 'source', unreadable: 'refuse',
     skillPath,
     rootDir: rootDir ?? path.dirname(skillPath),
     validation: {},
@@ -335,14 +335,16 @@ export function validateSkillWithTransitiveChecking(
  *
  * @param skillPath - Path to SKILL.md
  * @param rootDir - Root directory for scanning files
+ * @param unreadable - What a directory that cannot be listed does
  * @returns Validation result
  */
 export function validateSkillWithUnreferencedFileCheck(
   skillPath: string,
   rootDir: string,
+  unreadable: 'refuse' | 'report' = 'report',
 ): Promise<ValidationResult> {
   return validateSkill({ run: undefined, resourcesValidation: {},
-    side: 'source',
+    side: 'source', unreadable,
     skillPath,
     rootDir,
     checkUnreferencedFiles: true,

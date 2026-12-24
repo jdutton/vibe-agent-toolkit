@@ -133,7 +133,7 @@ function merged(rows: readonly BreakdownRow[]): BreakdownRow[] {
 /** A worker's awaited time under its own name: added to its blocking time, waits would read as time it worked. */
 const awaitedRow = (row: BreakdownRow): BreakdownRow => ({ ...row, name: `${row.name} (awaited)` });
 
-const ioRow = ({ op, place, ms: elapsed, calls }: IoTimeRow): BreakdownRow => ({ name: `${op} at ${place}`, ms: elapsed, calls });
+const ioRow = ({ op, place, ms: elapsed, calls }: IoTimeRow): BreakdownRow => ({ name: place === 'none' ? op : `${op} at ${place}`, ms: elapsed, calls });
 
 const passRow = ({ pass, elapsedMs, calls }: ParseDumpPass): BreakdownRow => ({ name: pass, ms: elapsedMs, calls });
 

@@ -1,5 +1,5 @@
 /**
- * `readRegularFile` and `copyTree` never open what a link points at. Each race is made to happen
+ * `readRegularFile`, `copyTree` and `openForReadingNoFollowSync` never open what a link points at. Each race is made to happen
  * at one moment, by swapping inside the very call after which it is meant to strike, never by timing.
  *
  * Every case runs twice: as this host opens a file, and as Windows must, where there is no
@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FS_FAULT_CODE } from '../../src/errors/fs-fault.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { openForReadingNoFollowSync } from '../../src/io/fs/primitives.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import { copyTree } from '../../src/io/fs/tree-change/copy-tree.js';
 import { proveTreeReadable, readRegularFile } from '../../src/io/fs/tree-change/readable-tree.js';
@@ -68,6 +69,42 @@ function swapForLink({ file, secret }: Planted): void {
   createSymlink(cap, secret, file, 'file');
 }
 
+/** {@link afterFirst} for a synchronous call; the answers are those for `path` alone. */
+function afterFirstSync(method: 'lstatSync' | 'openSync', path: string, then: () => void): readonly unknown[] {
+  const real = nodeFs[method] as (...args: unknown[]) => unknown;
+  const answers: unknown[] = [];
+  vi.spyOn(nodeFs, method).mockImplementation(((...args: unknown[]) => {
+    const answer = real(...args);
+    if (args[0] === path) {
+      answers.push(answer);
+      if (answers.length === 1) then();
+    }
+    return answer;
+  }) as never);
+  return answers;
+}
+
+/** The whole file, read through the synchronous open. */
+function readNoFollowSync(path: string): string {
+  const reader = openForReadingNoFollowSync(path);
+  try {
+    return reader.readAll().toString();
+  } finally {
+    reader.close();
+  }
+}
+
+/** The descriptors `closeSync` was handed from here on. */
+function closings(): unknown[] {
+  const closed: unknown[] = [];
+  const real = nodeFs.closeSync;
+  vi.spyOn(nodeFs, 'closeSync').mockImplementation((fd) => {
+    closed.push(fd);
+    real(fd);
+  });
+  return closed;
+}
+
 /** Run `then` once, right after the first `method` call on `path` has answered; returns every answer, as they come. */
 function afterFirst(method: 'lstat' | 'open' | 'readdir', path: string, then: () => void): readonly unknown[] {
   const real = (nodeFs.promises[method] as (...args: unknown[]) => Promise<unknown>).bind(nodeFs.promises);
@@ -85,6 +122,11 @@ function afterFirst(method: 'lstat' | 'open' | 'readdir', path: string, then: ()
   return answers;
 }
 
+const HOSTS = [
+  { how: 'as this host opens a file', hides: false },
+  { how: 'where there is no O_NOFOLLOW', hides: true },
+];
+
 /** Nothing happens: the calls are only watched. */
 const onlyWatched = (): void => undefined;
 
@@ -101,10 +143,7 @@ async function refusalOf(work: Promise<unknown>): Promise<unknown> {
   );
 }
 
-describe.each([
-  { how: 'as this host opens a file', hides: false },
-  { how: 'where there is no O_NOFOLLOW', hides: true },
-])('an open that never follows a link, $how', ({ hides }) => {
+describe.each(HOSTS)('an open that never follows a link, $how', ({ hides }) => {
   const planted = (): Planted => {
     host.hidesNoFollow = hides;
     return plant();
@@ -169,6 +208,39 @@ describe.each([
   });
 });
 
+describe.each(HOSTS)('the synchronous open that never follows a link, $how', ({ hides }) => {
+  const planted = (): Planted => {
+    host.hidesNoFollow = hides;
+    return plant();
+  };
+
+  it('reads a regular file, with its size', () => {
+    const { file } = planted();
+    const reader = openForReadingNoFollowSync(file);
+    try {
+      expect([reader.size, reader.readAll().toString()]).toEqual([5, 'notes']);
+    } finally {
+      reader.close();
+    }
+  });
+
+  it('leaves a directory to the read, and says a missing file is missing', () => {
+    const { src } = planted();
+    expect(() => readNoFollowSync(src)).toThrow(expect.objectContaining({ code: 'EISDIR' }));
+    expect(() => readNoFollowSync(safePath.join(src, 'absent.md'))).toThrow(expect.objectContaining({ code: 'ENOENT' }));
+  });
+
+  it.for(['standing', 'dangling'] as const)('refuses a %s link, naming it, and never opens it', (kind, { skip }) => {
+    if (symlinkCapability() === null) skip(SKIP_NO_LINKS);
+    const at = planted();
+    swapForLink(at);
+    if (kind === 'dangling') nodeFs.rmSync(at.secret);
+    const opened = afterFirstSync('openSync', at.file, onlyWatched);
+    expect(() => readNoFollowSync(at.file)).toThrow(expect.objectContaining({ ...REFUSED_LINK, path: at.file }));
+    expect(opened).toEqual([]);
+  });
+});
+
 describe('where there is no O_NOFOLLOW, each moment of a swap', () => {
   const planted = (): Planted => {
     host.hidesNoFollow = true;
@@ -194,6 +266,30 @@ describe('where there is no O_NOFOLLOW, each moment of a swap', () => {
     });
     expect(await refusalOf(readRegularFile(at.file))).toMatchObject({ code: 'EBUSY', path: at.file });
     expect(handles).toEqual(ONE_CLOSED);
+  });
+
+  it('the synchronous open refuses a link put there after the first look, and closes the file it led to', ({ skip }) => {
+    if (symlinkCapability() === null) skip(SKIP_NO_LINKS);
+    const at = planted();
+    const closed = closings();
+    const opened = afterFirstSync('openSync', at.file, onlyWatched);
+    afterFirstSync('lstatSync', at.file, () => swapForLink(at));
+    expect(() => readNoFollowSync(at.file)).toThrow(expect.objectContaining(REFUSED_LINK));
+    expect(opened).toHaveLength(1);
+    expect(closed).toEqual(opened);
+  });
+
+  it('the synchronous open refuses a link gone again by the second look', ({ skip }) => {
+    if (symlinkCapability() === null) skip(SKIP_NO_LINKS);
+    const at = planted();
+    const closed = closings();
+    afterFirstSync('lstatSync', at.file, () => swapForLink(at));
+    const opened = afterFirstSync('openSync', at.file, () => {
+      nodeFs.unlinkSync(at.file);
+      nodeFs.writeFileSync(at.file, 'notes');
+    });
+    expect(() => readNoFollowSync(at.file)).toThrow(expect.objectContaining({ code: 'EBUSY', path: at.file }));
+    expect(closed).toContain(opened[0]);
   });
 
   it('another file at the name by the second look is refused', async () => {

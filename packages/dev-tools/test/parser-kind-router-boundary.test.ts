@@ -34,7 +34,7 @@
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { importIsTypeOnly, nodesOf, sourceOf } from '../src/typescript-ast.js';
+import { importIsTypeOnly, nodesOf, sourceOf } from '../src/typescript-ast.cjs';
 
 import { shippingImporters } from './shipping-importers.js';
 

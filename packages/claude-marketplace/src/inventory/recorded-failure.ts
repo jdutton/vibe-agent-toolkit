@@ -15,13 +15,16 @@ export function recordedFailure(path: string, message: string, cause: unknown): 
 /**
  * Record `cause` against `path` unless that row is already there: one path is
  * probed or listed by more than one lane (a declared `skills` ref and discovery,
- * discovery and the whole-tree crawl), and one refusal is one row.
+ * discovery and the whole-tree crawl, the link walk of each skill), and one refusal is one row.
  */
 export function recordOnce(parseErrors: InventoryParseError[], path: string, cause: unknown): void {
-	const message = (cause as Error).message;
-	if (!parseErrors.some((row) => row.path === path && row.message === message)) {
-		parseErrors.push(recordedFailure(path, message, cause));
-	}
+	addOnce(parseErrors, recordedFailure(path, (cause as Error).message, cause));
+}
+
+/** Add `added` unless its path has a row that says the same, or both say the path was refused. */
+export function addOnce(parseErrors: InventoryParseError[], added: InventoryParseError): void {
+	const isSame = (row: InventoryParseError): boolean => row.path === added.path && (row.message === added.message || (row.unreadable === true && added.unreadable === true));
+	if (!parseErrors.some(isSame)) parseErrors.push(added);
 }
 
 /** What a probe of a path found: something, nothing, or a refusal already recorded. */

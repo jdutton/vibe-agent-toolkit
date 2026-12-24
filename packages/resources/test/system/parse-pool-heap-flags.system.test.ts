@@ -29,10 +29,12 @@ describe('a process-wide heap flag', () => {
   it('is named in the refusal when it lowers the limit', () => {
     // Lower than `heapMb`, the flag caps V8's ceiling, and the pool stops the
     // job at half of it, so the refusal names that value, not the configured one.
-    const outcome = heapBreachUnder(onCommandLine('--max-old-space-size=64'), 1024, 0);
+    // Half must leave room to load the parser: at 32 MiB a thread can die before it
+    // is ready (seen on Windows CI), which is another refusal.
+    const outcome = heapBreachUnder(onCommandLine('--max-old-space-size=512'), 1024, 0);
 
-    expect(outcome.limit).toBe('heapMb');
-    expect(outcome.bound).toContain('32 MiB heap');
+    expect(outcome.limit, outcome.bound).toBe('heapMb');
+    expect(outcome.bound).toContain('256 MiB heap');
     expect(outcome.bound).toContain('--max-old-space-size');
   });
 

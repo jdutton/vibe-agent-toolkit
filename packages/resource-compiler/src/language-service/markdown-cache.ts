@@ -3,14 +3,21 @@
  * Prevents re-parsing markdown files on every IDE operation
  */
 
-
 import { followedStatSync } from '@vibe-agent-toolkit/utils/io';
 
+import { toMarkdownResource } from '../compiler/markdown-parser.js';
+import { readMarkdownText } from '../compiler/markdown-text.js';
 import type { MarkdownResource } from '../compiler/types.js';
+
+/** A parsed markdown file with the text it was parsed from. */
+export interface SourcedMarkdown extends MarkdownResource {
+  /** The whole file, frontmatter included. */
+  source: string;
+}
 
 interface CacheEntry {
   /** Parsed markdown resource */
-  resource: MarkdownResource;
+  resource: SourcedMarkdown;
   /** File modification time (milliseconds since epoch) */
   mtime: number;
 }
@@ -19,43 +26,20 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>();
 
 /**
- * Get a cached markdown resource or load it using the provided loader
- * Invalidates cache if file has been modified since last load
+ * A markdown file, parsed: read again only when its modification time is another one.
  *
  * @param filePath - Absolute path to markdown file
- * @param within - The tree it is read in (the importing file's directory)
- * @param loader - Function to load and parse the markdown file
- * @returns Parsed markdown resource
- *
- * @example
- * ```typescript
- * const resource = getMarkdownResource('/path/to/file.md', '/path/to', () => {
- *   const content = readFileSync('/path/to/file.md', 'utf-8');
- *   return toMarkdownResource(content);
- * });
- * ```
+ * @param within - The tree it is read in: the importing file's directory
+ * @throws When the file is not there, or cannot be read
  */
-export function getMarkdownResource(
-  filePath: string,
-  within: string,
-  loader: () => MarkdownResource,
-): MarkdownResource {
-  // Get current file modification time. A file that is not there caches under
-  // mtime 0 (the loader decides what an absent file means). A file the OS
-  // refuses to stat must NOT share that slot (it throws): cached once under
-  // the same key as an absent one, it would never be reloaded once its
-  // permissions were fixed. The language-service entry points catch and log.
-  const currentMtime = followedStatSync(filePath, within)?.mtimeMs ?? 0;
-
+export function getMarkdownResource(filePath: string, within: string): SourcedMarkdown {
+  const mtime = followedStatSync(filePath, within)?.mtimeMs;
   const cached = cache.get(filePath);
-  if (cached?.mtime === currentMtime) {
-    return cached.resource;
-  }
+  if (cached !== undefined && cached.mtime === mtime) return cached.resource;
 
-  // Load and cache the resource
-  const resource = loader();
-  cache.set(filePath, { resource, mtime: currentMtime });
-
+  const source = readMarkdownText(filePath);
+  const resource = { ...toMarkdownResource(source), source };
+  if (mtime !== undefined) cache.set(filePath, { resource, mtime });
   return resource;
 }
 

@@ -62,6 +62,7 @@ const IO_EXPORTS = [
   'applyTreePlanOrLeftover',
   'assertLocalChain',
   'canonicalPath',
+  'changeDirectory',
   'chmod',
   'contentAnswer',
   'copyRegularFile',
@@ -78,6 +79,7 @@ const IO_EXPORTS = [
   'ensureTimingDirectory',
   'entryIdentities',
   'entryPresentAs',
+  'entryPresentIn',
   'envSnapshot',
   'exceedsDecodableLength',
   'existsSync',
@@ -102,6 +104,7 @@ const IO_EXPORTS = [
   'isTreeChangeResidue',
   'isUnderRoot',
   'isWithinUnder',
+  'libraryCall',
   'lstat',
   'lstatSync',
   'makeDirectoryUnder',
@@ -111,6 +114,7 @@ const IO_EXPORTS = [
   'mkdirSyncReal',
   'mkdirSyncRealAs',
   'mkdtemp',
+  'modelCacheDirectory',
   'normalizePath',
   'normalizeTimingDirectory',
   'normalizedTmpdir',
@@ -128,6 +132,7 @@ const IO_EXPORTS = [
   'readDecodableBytes',
   'readEnv',
   'readFile',
+  'readFileForText',
   'readFileSync',
   'readOperatorEnv',
   'readRegularFile',
@@ -157,6 +162,7 @@ const IO_EXPORTS = [
   'resetProjectRootCaches',
   'resolveAssetReference',
   'resolveFromImportMeta',
+  'resolvePackage',
   'rm',
   'rmSync',
   'rmdir',
@@ -204,6 +210,7 @@ const PROCESS_EXPORTS = [
   'getToolVersion',
   'handleTerminatingSignals',
   'hasShellSyntax',
+  'installSqliteWarningFilter',
   'isEntrypoint',
   'isPathLike',
   'isProtectedName',
@@ -228,7 +235,10 @@ const PROCESS_EXPORTS = [
   'spawnHardened',
   'spawnHeadlessClaude',
   'spawnSync',
+  'startWorker',
+  'whenStandardInputEnds',
   'windowsShellQuote',
+  'writeOutput',
 ];
 
 const PATH_EXPORTS = [
@@ -382,6 +392,7 @@ const TESTING_EXPORTS = [
   'hostileArchive',
   'hostileArchiveRows',
   'hostileTreePerTest',
+  'impersonateHost',
   'injectedErrnoError',
   'installFaultFs',
   'ioBesideProject',
@@ -426,7 +437,9 @@ const TESTING_EXPORTS = [
   'zipFixture',
 ];
 
-const NET_EXPORTS = ['NetError', 'fetch'];
+const NET_EXPORTS = ['NO_REQUEST_MADE', 'NetError', 'fetch', 'isKeyText', 'retryAfterMs', 'withoutKey'];
+
+const SQLITE_EXPORTS = ['openDatabase', 'openMemoryDatabase'];
 
 const ARCHIVE_EXPORTS = [
   'ARCHIVE_DOWNLOAD_MAX_BYTES',
@@ -477,6 +490,7 @@ const PINNED: Readonly<Record<string, readonly string[]>> = {
   './process': PROCESS_EXPORTS,
   './recorded-calls': RECORDED_CALLS_EXPORTS,
   './reduce-outcomes': REDUCE_OUTCOMES_EXPORTS,
+  './sqlite': SQLITE_EXPORTS,
   './testing': TESTING_EXPORTS,
   './text': TEXT_EXPORTS,
   './worker-io': WORKER_IO_EXPORTS,
@@ -541,7 +555,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'RefuseListingContext',
     'UnreadablePolicy',
   ],
-  './expand': [],
+  './expand': ['UnreadablePathRuling'],
   './git': [
     'BatchFrame',
     'BatchHeader',
@@ -637,6 +651,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
   ],
   './net': [
     'NetErrorCode',
+    'NetReadRequest',
     'NetRequest',
     'NetResponse',
   ],
@@ -675,6 +690,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'RecordedCalls',
   ],
   './reduce-outcomes': [],
+  './sqlite': [],
   './testing': [
     'AbsenceObservation',
     'AbsenceRows',
@@ -688,9 +704,11 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'FsApi',
     'FsCall',
     'FsOpFamily',
+    'HostRequest',
     'HostileArchiveRow',
     'HostileTree',
     'HostileTreePerTest',
+    'ImpersonatedHost',
     'InjectedErrno',
     'LfsFixtureRepo',
     'NormalizeContext',
@@ -810,6 +828,7 @@ const LOADERS: Readonly<Record<string, () => Promise<Record<string, unknown>>>> 
   './process': async () => await import('../src/process.js'),
   './recorded-calls': async () => await import('../src/recorded-calls.js'),
   './reduce-outcomes': async () => await import('../src/reduce-outcomes.js'),
+  './sqlite': async () => await import('../src/sqlite.js'),
   './testing': async () => await import('../src/testing.js'),
   './text': async () => await import('../src/text.js'),
   './worker-io': async () => await import('../src/worker-io.js'),

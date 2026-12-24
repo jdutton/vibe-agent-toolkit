@@ -24,6 +24,7 @@ import {
   API_TRANSPORT_CODE,
   CLAUDE_USER_STATE_UNREADABLE_CODE,
   ORG_API_KEY_MISSING_CODE,
+  ORG_API_REQUEST_REFUSED_CODE,
   PLUGIN_KEY_INVALID_CODE,
 } from '@vibe-agent-toolkit/claude-marketplace';
 import {
@@ -114,9 +115,11 @@ const REFUSAL_BY_ERROR_CODE: Readonly<Record<string, RefusalCode>> = {
   [GitObjectReadError.code]: 'BACKEND_UNAVAILABLE',
   // An org command run without the key its endpoint authenticates with: nothing was sent.
   [ORG_API_KEY_MISSING_CODE]: 'USAGE_INVALID',
+  // An id or a path that would address something else than was asked: nothing was sent.
+  [ORG_API_REQUEST_REFUSED_CODE]: 'USAGE_INVALID',
   // The Anthropic API answered with a non-success status (`ApiRequestError`)…
   [API_REQUEST_CODE]: 'EXTERNAL_API_FAILED',
-  // …or never answered at all (`ApiTransportError`).
+  // …or with nothing that could be read (`ApiTransportError`).
   [API_TRANSPORT_CODE]: 'EXTERNAL_API_FAILED',
   // `vat rag query` over an index with no chunk table (rag-lancedb's query): nothing to search.
   // The constant lives in utils so this map need not load the optional backend that throws it.

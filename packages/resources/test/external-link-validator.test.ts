@@ -1,5 +1,5 @@
 import { promised } from '@vibe-agent-toolkit/utils';
-import { fetch, NetError, type NetErrorCode, type NetRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
+import { fetch, NetError, NO_REQUEST_MADE, type NetErrorCode, type NetReadRequest, type NetResponse } from '@vibe-agent-toolkit/utils/net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExternalLinkCache } from '../src/external-link-cache.js';
@@ -26,13 +26,18 @@ function answerAlways(status: number, headers: Record<string, string> = {}): voi
 }
 
 /** HEAD and GET get different answers. */
-function answerByMethod(answers: Record<NetRequest['method'], () => NetResponse>): void {
-	mockedFetch.mockImplementation((_purpose, _url, { method }) => promised(answers[method]));
+function answerByMethod(answers: Record<NetReadRequest['method'], () => NetResponse>): void {
+	mockedFetch.mockImplementation((_purpose, _url, request) => promised(answers[asRead(request).method]));
 }
 
 const refuse = (code: NetErrorCode, message = 'said so') => (): never => {
-	throw new NetError(code, message);
+	throw new NetError(code, message, NO_REQUEST_MADE);
 };
+
+/** A link check changes nothing at the server. */
+function asRead(request: Parameters<typeof fetch>[2]): NetReadRequest {
+	return 'maxRedirects' in request ? request : expect.fail(`a ${request.method} was sent`);
+}
 
 const methodsSent = (): string[] => mockedFetch.mock.calls.map(([, , { method }]) => method);
 
@@ -86,7 +91,7 @@ describe('ExternalLinkValidator', () => {
 
 			await suite.validator.validateLink(EXAMPLE_URL);
 
-			expect(mockedFetch.mock.calls.map(([, , request]) => [request.method, request.retry429])).toEqual([
+			expect(mockedFetch.mock.calls.map(([, , request]) => [request.method, asRead(request).retry429])).toEqual([
 				['HEAD', undefined],
 				['GET', { times: 2, withoutHeaderMs: 60_000 }],
 			]);
@@ -98,7 +103,7 @@ describe('ExternalLinkValidator', () => {
 
 			await validator.validateLink(EXAMPLE_URL);
 
-			const requests = mockedFetch.mock.calls.map(([, , request]) => request);
+			const requests = mockedFetch.mock.calls.map(([, , request]) => asRead(request));
 			expect(requests.map(({ responseTimeoutMs }) => responseTimeoutMs)).toEqual([1234, 1234]);
 			expect(requests.map(({ userAgent }) => userAgent)).toEqual(['TestBot/1.0', 'TestBot/1.0']);
 			expect(requests[1]?.retry429?.times).toBe(0);
@@ -116,7 +121,7 @@ describe('ExternalLinkValidator', () => {
 
 	describe('failures', () => {
 		it.each(NET_ERROR_CODES)('reports %s by its code, with no status, and asks again next time', async (code) => {
-			mockedFetch.mockRejectedValue(new NetError(code, 'said so'));
+			mockedFetch.mockRejectedValue(new NetError(code, 'said so', NO_REQUEST_MADE));
 
 			const first = await suite.validator.validateLink(BROKEN_URL);
 			const second = await suite.validator.validateLink(BROKEN_URL);
@@ -288,7 +293,7 @@ describe('ExternalLinkValidator', () => {
 
 	it('answers many links in the order they were given', async () => {
 		mockedFetch.mockImplementation((_purpose, url) =>
-			url === BROKEN_URL ? Promise.reject(new NetError('NET_FAILED', 'said so')) : Promise.resolve(netAnswer(200)),
+			url === BROKEN_URL ? Promise.reject(new NetError('NET_FAILED', 'said so', NO_REQUEST_MADE)) : Promise.resolve(netAnswer(200)),
 		);
 
 		const results = await suite.validator.validateLinks([EXAMPLE_URL, BROKEN_URL, OTHER_URL]);

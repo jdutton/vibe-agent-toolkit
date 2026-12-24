@@ -4,7 +4,7 @@
  * `files` allowlist.
  *
  * Every one of those lanes used to spell the read as `existsSync` →
- * `readFileSync` → `JSON.parse` inside one `try { … } catch { return <absent> }`,
+ * read → `JSON.parse` inside one `try { … } catch { return <absent> }`,
  * which made "there is no package.json" indistinguishable from "there is one
  * and it is not JSON" and from "there is one and the OS refused it". The first
  * is the sentinel's meaning; the other two were reported as it — a build
@@ -13,9 +13,8 @@
  * already broken; the reader's job is to say so, not to proceed around it.
  */
 
-import { readFileSync } from 'node:fs';
-
 import { classifyFsFault, isPathAbsentError } from '@vibe-agent-toolkit/utils';
+import { readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
 
@@ -29,7 +28,7 @@ import { CommandRefusalError } from './command-refusal.js';
 export function readPackageJsonOrAbsent(pkgPath: string): Record<string, unknown> | undefined {
   let raw: string;
   try {
-    raw = readFileSync(pkgPath, 'utf-8');
+    raw = readTextContentSync(pkgPath).text;
   } catch (error) {
     if (isPathAbsentError(error)) return undefined;
     throw classifyFsFault(error, { side: 'source', origin: 'content', action: 'read package.json', path: pkgPath });

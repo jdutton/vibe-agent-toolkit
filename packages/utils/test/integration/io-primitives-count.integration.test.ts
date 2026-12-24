@@ -19,12 +19,14 @@ import * as expandPrimitives from '../../src/io/expand/primitives.js';
 import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
 import * as fsPrimitives from '../../src/io/fs/primitives.js';
 import * as gitPrimitives from '../../src/io/git/primitives.js';
+import * as libraryPrimitives from '../../src/io/library/primitives.js';
 import * as netPrimitives from '../../src/io/net/primitives.js';
-import { CHILD_RUNNING, ioTimer } from '../../src/io/place/io-timing.js';
+import { CHILD_RUNNING, ioTimer, SQLITE_STATEMENT } from '../../src/io/place/io-timing.js';
 import * as placePrimitives from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
 import * as processPrimitives from '../../src/io/process/primitives.js';
 import * as resolvePrimitives from '../../src/io/resolve/primitives.js';
+import * as sqlitePrimitives from '../../src/io/sqlite/primitives.js';
 import { safePath, toForwardSlash } from '../../src/path-core.js';
 import { type HostileTree, hostileTreePerTest } from '../../src/testing/hostile-tree.js';
 import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, resetWorkCounterState } from '../../src/work-counters.js';
@@ -55,10 +57,12 @@ const MODULES: Readonly<Record<Area, Readonly<Record<string, unknown>>>> = {
   expand: expandPrimitives,
   fs: fsPrimitives,
   git: gitPrimitives,
+  library: libraryPrimitives,
   net: netPrimitives,
   place: placePrimitives,
   process: processPrimitives,
   resolve: resolvePrimitives,
+  sqlite: sqlitePrimitives,
 };
 
 // ---- exports --------------------------------------------------------------------------------
@@ -155,8 +159,10 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
   readlinkSync: (fs, t) => settled(() => fs.readlinkSync(t.linkIn ?? t.member)),
   readlink: (fs, t) => settled(() => fs.readlink(t.linkIn ?? t.member)),
   existsSync: (fs, t) => fs.existsSync(t.member),
+  accessSync: (fs, t) => fs.accessSync(t.member, ['read', 'enter']),
   readFileSync: (fs, t) => fs.readFileSync(fileIn(t)),
   readFile: (fs, t) => fs.readFile(fileIn(t)),
+  readFileForText: (fs, t) => fs.readFileForText(fileIn(t)),
   writeFileSync: (fs, t) => fs.writeFileSync(fresh(t, 'written.txt'), WRITTEN),
   writeFile: (fs, t) => fs.writeFile(fresh(t, 'written.txt'), WRITTEN),
   mkdirSync: (fs, t) => fs.mkdirSync(fresh(t, 'made')),
@@ -185,6 +191,7 @@ const FS_OPERATIONS: Readonly<Record<keyof FsSurface | 'realpathSync.native' | '
     const reader = await fs.openForReadingNoFollow(fileIn(t));
     await reader.close();
   },
+  openForReadingNoFollowSync: (fs, t) => fs.openForReadingNoFollowSync(fileIn(t)).close(),
 };
 
 const ORDINARY: FsSurface = fsPrimitives;
@@ -205,7 +212,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     zipOfLocalFolder: op((t) => archivePrimitives.zipOfLocalFolder(t.member)),
   },
   expand: {
-    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, unreadable: 'refuse' })),
+    expandFilePattern: op((t) => expandPrimitives.expandFilePattern('**/*', { directory: t.member, dotFiles: true, throughLink: false, unreadable: 'refuse' })),
   },
   fs: {
     ...(Object.fromEntries(Object.entries(FS_OPERATIONS).map(([name, call]) => [name, op((t) => call(ORDINARY, t))])) as Record<keyof typeof FS_OPERATIONS, Driver>),
@@ -213,6 +220,8 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     outside: op(() => fsPrimitives.outside),
     homeDirectory: op(() => fsPrimitives.homeDirectory()),
     currentDirectory: op(() => fsPrimitives.currentDirectory()),
+    // To where it already is: every test in this file runs there.
+    changeDirectory: op(() => fsPrimitives.changeDirectory(process.cwd())),
     tempDirectoryName: op(() => fsPrimitives.tempDirectoryName()),
     operatorUserName: op(() => fsPrimitives.operatorUserName()),
   },
@@ -228,6 +237,9 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     GIT_MODE_GITLINK: op(() => gitPrimitives.GIT_MODE_GITLINK),
     GIT_MODE_SYMLINK: op(() => gitPrimitives.GIT_MODE_SYMLINK),
     stripGitEnv: op(() => gitPrimitives.stripGitEnv({ GIT_DIR: '/x', PATH: '/bin' })),
+  },
+  library: {
+    libraryCall: op((t) => libraryPrimitives.libraryCall('onnxruntime-web', 'vatState', t.member, () => Promise.resolve())),
   },
   net: {
     fetch: async (t) => {
@@ -245,6 +257,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     performSteps: op((t) => placePrimitives.performSteps('probe', 'io.fs.access', t.member, null)(() => undefined)),
     performLater: op((t) => placePrimitives.performLater('probe', t.member, null).sync('io.fs.access', () => undefined)),
     performAtGit: op(() => placePrimitives.performAtGit('io.process.spawns', () => undefined)),
+    performNowhere: op(() => placePrimitives.performNowhere('io.process.outputs', () => undefined)),
     performAtNetwork: op(() => placePrimitives.performAtNetwork('probe', 'webCheck', 'remote', () => Promise.resolve())),
     performLookup: op((t) => placePrimitives.performLookup('probe', 'io.fs.access', 'packageResolution', () => t.member)),
     classifiedAtWalked: op((t) => placePrimitives.classifiedAtWalked(t.member, t.outside, () => undefined)),
@@ -256,6 +269,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     cacheRootIfDecided: inFreshTemp(() => placePrimitives.cacheRootIfDecided()),
     vatStateSpellings: inFreshTemp(() => placePrimitives.vatStateSpellings()),
     configuredVatCacheRoot: op(() => placePrimitives.configuredVatCacheRoot()),
+    modelCacheDirectory: op(() => placePrimitives.modelCacheDirectory()),
     defaultCacheRootUnder: op((t) => placePrimitives.defaultCacheRootUnder(t.root)),
   },
   process: {
@@ -273,6 +287,23 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
     }),
     // Signal 0 to this process: a probe that sends nothing.
     kill: op(() => processPrimitives.kill(process.pid, 0)),
+    startWorker: op(async (t) => {
+      const entry = fresh(t, 'thread.mjs');
+      writeFileSync(entry, '');
+      await new Promise((resolve) => processPrimitives.startWorker(entry, {}).on('exit', resolve));
+    }),
+    // No bytes: this process's own standard output is the runner's.
+    writeOutput: op(() => processPrimitives.writeOutput(new Uint8Array())),
+    whenStandardInputEnds: op(() => {
+      const heard = ['end', 'close', 'error'].map((event) => [event, process.stdin.listeners(event)] as const);
+      processPrimitives.whenStandardInputEnds(() => undefined);
+      // Taken off again: this process's standard input is the runner's.
+      for (const [event, before] of heard) {
+        for (const listener of process.stdin.listeners(event).filter((each) => !before.includes(each))) process.stdin.off(event, listener as () => void);
+      }
+      process.stdin.pause();
+    }),
+    installSqliteWarningFilter: op(() => processPrimitives.installSqliteWarningFilter()()),
   },
   resolve: {
     resolvePackage: op(() => resolvePrimitives.resolvePackage(import.meta.url, 'which')),
@@ -280,6 +311,14 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
       const path = moduleIn(t);
       return await inRoot(t, () => resolvePrimitives.importModule(path));
     },
+  },
+  sqlite: {
+    openDatabase: op((t) => {
+      const database = sqlitePrimitives.openDatabase('vatState', fresh(t, 'opened.db'));
+      database.exec('CREATE TABLE made (id INTEGER)');
+      database.close();
+    }),
+    openMemoryDatabase: op(() => sqlitePrimitives.openMemoryDatabase().close()),
   },
 };
 
@@ -316,6 +355,7 @@ const FETCHED = 'fetched';
 const PAYLOAD_BYTES: Readonly<Record<string, number>> = {
   'fs readFileSync': Buffer.byteLength(MEMBER_TEXT),
   'fs readFile': Buffer.byteLength(MEMBER_TEXT),
+  'fs readFileForText': Buffer.byteLength(MEMBER_TEXT),
   'fs writeFileSync': Buffer.byteLength(WRITTEN),
   'fs writeFile': Buffer.byteLength(WRITTEN),
   'net fetch': Buffer.byteLength(FETCHED),
@@ -351,7 +391,7 @@ function deltaOf(label: string, each: readonly Placed[]): IoDelta {
   for (const { counts, place, placings } of each) {
     const ops = Object.keys(counts);
     for (const [op, amount] of Object.entries(counts)) add(op, amount === PAYLOAD ? payloadOf(label, op) : amount);
-    add(place === 'classified' ? drivenPlace(label, ops.find((op) => !BYTE_COUNTERS.has(op as never)) ?? '') : place, placings);
+    if (place !== 'none') add(place === 'classified' ? drivenPlace(label, ops.find((op) => !BYTE_COUNTERS.has(op as never)) ?? '') : place, placings);
   }
   return delta;
 }
@@ -394,12 +434,12 @@ function callsOf(delta: IoDelta, except: IoCounter | undefined): IoDelta {
   return Object.fromEntries(Object.entries(delta).filter(([counter]) => !apart.has(counter)));
 }
 
-/** The calls timed since the reset, by the counter each op and place has. A child's run is no call: its start is. */
+/** The calls timed since the reset, by the counter each op and place has. A child's run is no call, as its start is; a statement is timed and counted by none. */
 function timedCalls(): Record<string, number> {
   const timed: Record<string, number> = {};
   for (const { op: name, place, calls } of ioTimer.read().rows) {
-    if (name === CHILD_RUNNING) continue;
-    for (const counter of [name, `io.place.${place}`]) timed[counter] = (timed[counter] ?? 0) + calls;
+    if (name === CHILD_RUNNING || name === SQLITE_STATEMENT) continue;
+    for (const counter of place === 'none' ? [name] : [name, `io.place.${place}`]) timed[counter] = (timed[counter] ?? 0) + calls;
   }
   return timed;
 }
@@ -456,6 +496,8 @@ function surfaceOf(object: object): string[] {
 const NEEDS_OWN_TREE: ReadonlySet<string> = new Set([
   ...['writeFileSync', 'writeFile', 'mkdirSync', 'mkdir', 'mkdtemp', 'rmSync', 'rm', 'rmdir', 'unlink', 'unlinkSync', 'rename', 'symlinkSync', 'symlink', 'chmod', 'openFile'].map((name) => `fs ${name}`),
   'process openChildOutput',
+  'process startWorker',
+  'sqlite openDatabase',
   ...['tempRootSpellings', 'resolvedTempRootSpellings', 'cacheRootIfDecided', 'vatStateSpellings'].map((name) => `place ${name}`),
 ]);
 

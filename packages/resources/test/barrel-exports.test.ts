@@ -318,6 +318,7 @@ const BARREL_EXPORTS = [
   'isStoredRowsEvicted',
   'isVatCacheRootEntryName',
   'issuesFromCheckRows',
+  'keyContent',
   'keyedContentKeys',
   'listingRefusalRemedy',
   'loadConfig',

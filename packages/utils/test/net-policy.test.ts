@@ -17,6 +17,7 @@ import {
   type HopLimits,
   NetError,
   nextHop,
+  onlyHop,
   notSent,
   proxyRefused,
   proxyRouteOf,
@@ -68,6 +69,10 @@ describe('firstHop', () => {
 
   it.each([['hOsT', 'a Host'], ['eXpEcT', 'an Expect'], ['tRaIlEr', 'a Trailer']])('refuses %s, which does not go with a request made here', (name, named) => {
     expect(failureOf(() => firstHop(START, { [name]: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: `request to a.test:443 not sent: ${named} header cannot be set` });
+  });
+
+  it.each([['cOnTeNt-LeNgTh', 'a Content-Length'], ['tRaNsFeR-eNcOdInG', 'a Transfer-Encoding'], ['HOST', 'a Host']])('refuses %s with content, whose length only the content says', (name, named) => {
+    expect(failureOf(() => onlyHop(START, { [name]: 'secret' }))).toMatchObject({ code: 'NET_FAILED', message: `request to a.test:443 not sent: ${named} header cannot be set` });
   });
 });
 
@@ -288,6 +293,16 @@ describe('what a failure is called', () => {
     ['fields that are not Node\'s', { code: 'user:secret', syscall: 'the secret' }, 'NET_FAILED', 'connection to a.test:443 failed'],
   ])('%s', (_what, fields, code, message) => {
     expect(connectionFailure(foreign(fields), DIRECT)).toMatchObject({ code, message });
+  });
+
+  it.each(['socket hang up', 'Client network socket disconnected before secure TLS connection was established'])('repeats what Node says when it has no syscall: %s', (text) => {
+    const hungUp = foreign({ code: 'ECONNRESET' }, text);
+    expect(connectionFailure(hungUp, DIRECT)).toMatchObject({ code: 'NET_FAILED', message: `ECONNRESET a.test:443 (${text})` });
+    expect(connectionFailure(hungUp, PROXIED)).toMatchObject({ code: 'NET_PROXY', message: `proxy failed: ECONNRESET proxy.test:3128 (${text})` });
+  });
+
+  it.each(['socket hang up: secret', 'secret socket hang up', 'Socket Hang Up', 'socket hang up\n', ''])('repeats nothing that only looks like it: %j', (text) => {
+    expect(connectionFailure(foreign({ code: 'ECONNRESET' }, text), DIRECT).message).toBe('ECONNRESET a.test:443');
   });
 
   it('reads the first try of an AggregateError, whose own message is empty', () => {

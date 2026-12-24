@@ -97,6 +97,12 @@ describe('one process', () => {
     expect(process.unattributedMs).toBe(1000 - 50 - 640);
   });
 
+  it('names a call that touched no place by its operation alone', () => {
+    const rows = [{ op: 'io.process.outputs', place: 'none', mode: 'sync', calls: 1, ms: 5 }] as const;
+    const process = onlyProcess(ioDump({ own: { rows: [...rows], inFlight: [] } }), parseDump());
+    expect(process.main.map(({ name }) => name)).toContain('io.process.outputs');
+  });
+
   it('keeps what it waited for and what its workers did in tables of their own, a worker\'s awaited time under its own name', () => {
     const process = onlyProcess(ioDump(), parseDump());
     expect(process.waiting).toEqual([

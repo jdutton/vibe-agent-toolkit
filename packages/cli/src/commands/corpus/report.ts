@@ -8,8 +8,6 @@
  * compute aggregates.
  */
 
-import { mkdirSync } from 'node:fs';
-
 import type { SeverityCounts } from '@vibe-agent-toolkit/schema';
 import { safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 
@@ -125,7 +123,7 @@ export function computeTotals(report: RunReport): RunTotals {
  * Build the run directory name: `<YYYY-MM-DD>-<vat-short-sha>`.
  * Date is the UTC date of `generated_at`.
  */
-export function runDirectoryName(report: RunReport): string {
+export function runDirectoryName(report: Pick<RunReport, 'generated_at' | 'vat_commit'>): string {
   const datePart = report.generated_at.slice(0, 10); // 'YYYY-MM-DD'
   return `${datePart}-${report.vat_commit}`;
 }
@@ -148,19 +146,14 @@ export function writeRunOutput(what: string, write: () => void): void {
 }
 
 /**
- * Write `summary.yaml` (and create the run directory) under `outDir`.
- * Returns the absolute path of the created run directory. Per-plugin
+ * Write `summary.yaml` into `runDir`, the run directory the scan made. Per-plugin
  * sibling files (audit outputs, review outputs) are written by the
  * runner — this function only writes the summary index, through the
  * writer's `corpus-summary` artifact.
  *
- * @throws {FsFaultError} a `destination` fault (`RUN_INCOMPLETE`) when the OS refuses the directory or the file
+ * @throws {FsFaultError} a `destination` fault (`RUN_INCOMPLETE`) when the OS refuses the file
  */
-export function writeRunReport(report: RunReport, outDir: string): string {
-  const runDir = safePath.join(outDir, runDirectoryName(report));
-  // eslint-disable-next-line local/no-fs-mkdirSync -- the corpus output dir is caller-supplied; mkdir-recursive is the right call here
-  writeRunOutput(runDir, () => mkdirSync(runDir, { recursive: true }));
-
+export function writeRunReport(report: RunReport, runDir: string): void {
   const totals = computeTotals(report);
   const dump = {
     generated_at: report.generated_at,
@@ -174,6 +167,4 @@ export function writeRunReport(report: RunReport, outDir: string): string {
 
   const summaryPath = safePath.join(runDir, 'summary.yaml');
   writeRunOutput(summaryPath, () => writeArtifactFile('corpus-summary', summaryPath, dump));
-
-  return runDir;
 }

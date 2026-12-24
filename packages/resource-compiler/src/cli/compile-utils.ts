@@ -3,7 +3,6 @@
  */
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import type { Command } from 'commander';
 
 import type { CompileResult } from '../compiler/types.js';
 
@@ -53,18 +52,4 @@ export function printCompilationSummary(results: CompileResult[]): void {
 export function exitWithResults(results: OperationResult[]): never {
   const failureCount = results.filter((r) => !r.success).length;
   process.exit(failureCount > 0 ? ExitCode.FINDINGS : ExitCode.OK);
-}
-
-/**
- * Add common compile/watch options to a command
- *
- * @param command - Commander command instance
- * @returns Command with options added
- */
-export function addCompileOptions(command: Command): Command {
-  return command
-    .argument('<input>', 'Input directory containing markdown files')
-    .argument('<output>', 'Output directory for compiled files')
-    .option('-p, --pattern <pattern>', 'Glob pattern for markdown files', '**/*.md')
-    .option('-v, --verbose', 'Enable verbose logging', false);
 }

@@ -3,8 +3,8 @@
  * `io.*` counters. Pure, over the call sites of merged dumps: `test/system/io-lab-attribution.system.test.ts`
  * runs the commands.
  *
- * - {@link directIo}: a call from a VAT file outside the primitives needs an entry for the member it
- *   calls. Without one the scan has a blind spot. A library's call needs `io-set.ts` to say that
+ * - {@link directIo}: a call from a VAT file outside the primitives needs a row of `IO_FILES` that names
+ *   the member it calls. Without one the scan has a blind spot. A library's call needs `io-set.cjs` to say that
  *   library does I/O.
  * - {@link countReadings}: per operation, the calls the primitives made equal what they counted, or
  *   are at most that where a FileHandle hides some.
@@ -18,17 +18,16 @@
  * - a read by VAT itself, with one of {@link LOADER_METHODS}, on a line that also loads a module and
  *   does not spell the method;
  * - a direct `fs.openSync` on the same line as a listed `fs.readFileSync`: it reads as that call's own;
- * - which member an entry for a whole module (`node:fs#*`) meant: it excuses them all.
+ * - which member a row's whole module (`node:fs#*`) meant: it excuses them all.
  */
 
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
 import ts from 'typescript';
 
-import { nodesOf, sourceOf as parsed } from '../typescript-ast.js';
-import { packageNameOf } from '../workspace-graph.js';
+import { nodesOf, packageNameOf, sourceOf as parsed } from '../typescript-ast.cjs';
 
-import { labelOf, type PermanentEntry, type TemporaryEntries } from './entries.js';
-import { classifyModule } from './io-set.js';
+import { classifyModule, type IoFile } from './io-set.cjs';
+import { labelOf } from './only-in-io-files.cjs';
 
 /** Calls to one node function from one place in the built code. */
 export interface CallSite {
@@ -46,8 +45,8 @@ type BuiltLine = (file: string, line: number) => string;
 interface DirectIoInputs {
   readonly sites: readonly CallSite[];
   readonly builtLine: BuiltLine;
-  readonly temporary: TemporaryEntries;
-  readonly permanent: readonly PermanentEntry[];
+  /** `IO_FILES`. */
+  readonly ioFiles: readonly IoFile[];
 }
 
 /** The verdict on every call made outside the primitives. */
@@ -89,15 +88,16 @@ const GIT_LIBRARY = 'node_modules/@vibe-validate/git/';
 const LOADS_A_MODULE = /\b(?:import|require|createRequire)\(/;
 const OPEN_SYNC = 'fs.openSync';
 const READ_SYNC = 'fs.readSync';
+const WRITE_SYNC = 'fs.writeSync';
 const CLOSE_SYNC = 'fs.closeSync';
 const READ_FILE_SYNC = 'fs.readFileSync';
 /** What Node's loader calls to read a module. */
 const LOADER_METHODS: ReadonlySet<string> = new Set(['fs.realpathSync', READ_FILE_SYNC, OPEN_SYNC, READ_SYNC, CLOSE_SYNC]);
-/** A library that is no row of `io-set.ts` because only another library depends on it, and that other. */
+/** A library that is no row of `io-set.cjs` because only another library depends on it, and that other. */
 export const PART_OF: ReadonlyMap<string, string> = new Map([['isexe', 'which']]);
 
 const READS_A_FILE = [OPEN_SYNC, READ_SYNC, CLOSE_SYNC];
-const WRITES_A_FILE = [OPEN_SYNC, 'fs.writeSync', 'fs.fsyncSync', CLOSE_SYNC];
+const WRITES_A_FILE = [OPEN_SYNC, WRITE_SYNC, 'fs.fsyncSync', CLOSE_SYNC];
 /** The public functions a node function calls inside itself, for the ones VAT's code calls. */
 const INNER: Readonly<Record<string, readonly string[]>> = {
   [READ_FILE_SYNC]: READS_A_FILE,
@@ -116,6 +116,7 @@ const NODE_CALL = /\b(nodeFs|nodeChildProcess)\.([\w.]+)\(/g;
 const READ_SPELLINGS = '`nodeFs.<member>(...)` or `nodeChildProcess.<member>(...)`';
 
 const SPAWNS = 'io.process.spawns';
+const OUTPUTS = 'io.process.outputs';
 const HANDLE_OPENER = 'fs.promises.open';
 /** What a primitive also does through a FileHandle, whose methods the counter does not patch. */
 const HANDLE_OPS: ReadonlySet<string> = new Set(['io.fs.stat', 'io.fs.reads', 'io.fs.writes', 'io.fs.chmod']);
@@ -127,9 +128,9 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'io.fs.readdir': ['fs.readdirSync', 'fs.promises.readdir', 'fs.opendirSync'],
   'io.fs.realpath': ['fs.realpathSync', 'fs.realpathSync.native', 'fs.realpath', 'fs.realpath.native'],
   'io.fs.readlink': ['fs.readlinkSync', 'fs.promises.readlink'],
-  'io.fs.access': ['fs.existsSync'],
+  'io.fs.access': ['fs.existsSync', 'fs.accessSync'],
   'io.fs.open': [OPEN_SYNC, HANDLE_OPENER],
-  'io.fs.reads': [READ_FILE_SYNC, 'fs.promises.readFile', READ_SYNC],
+  'io.fs.reads': [READ_FILE_SYNC, 'fs.promises.readFile', READ_SYNC, 'fs.createReadStream'],
   'io.fs.writes': ['fs.writeFileSync', 'fs.promises.writeFile'],
   'io.fs.mkdir': ['fs.mkdirSync', 'fs.promises.mkdir', 'fs.promises.mkdtemp'],
   'io.fs.remove': ['fs.rmSync', 'fs.promises.rm', 'fs.promises.rmdir', 'fs.promises.unlink', 'fs.unlinkSync'],
@@ -137,6 +138,7 @@ const MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'io.fs.symlink': ['fs.symlinkSync', 'fs.promises.symlink'],
   'io.fs.chmod': ['fs.promises.chmod'],
   [SPAWNS]: ['child_process.spawn', 'child_process.spawnSync'],
+  [OUTPUTS]: [WRITE_SYNC],
 };
 
 /** Closing a file is uncounted by design (`io/fs/primitives.ts`). */
@@ -181,11 +183,11 @@ function methodsBySite(sites: readonly CallSite[]): ReadonlyMap<string, Readonly
 /** Whether a call is one a node function called at the same site makes inside itself. */
 function isInner(method: string, text: string, beside: ReadonlySet<string> | undefined): boolean {
   if (spells(text, method)) return false;
-  if (method === 'fs.writeSync' && WRITES_A_STREAM.test(text)) return true;
+  if (method === WRITE_SYNC && WRITES_A_STREAM.test(text)) return true;
   return [...(beside ?? [])].some((outer) => INNER[outer]?.includes(method) === true);
 }
 
-/** The entry labels that account for a call to `method`: the member, the whole module, or `fs.promises`. */
+/** The names in a row that account for a call to `method`: the member, the whole module, or `fs.promises`. */
 function labelsFor(method: string): string[] {
   const [module, member = '', inner = ''] = method.split('.');
   if (module === 'child_process') return [`node:child_process#${member}`, 'node:child_process#*'];
@@ -193,18 +195,18 @@ function labelsFor(method: string): string[] {
   return [`node:fs#${member}`, 'node:fs#*', ...own];
 }
 
-/** Whether one of `source`'s entries, of either list, accounts for a call to `method`. */
-function hasEntry(source: string, method: string, { temporary, permanent }: DirectIoInputs): boolean {
-  const listed = new Set([...(temporary[source] ?? []), ...permanent.filter((entry) => entry.file === source).map(labelOf)]);
-  return labelsFor(method).some((member) => listed.has(labelOf({ kind: 'builtin', member })));
+/** Whether `source`'s row accounts for a call to `method`. */
+function isListed(source: string, method: string, { ioFiles }: DirectIoInputs): boolean {
+  const listed = ioFiles.find(({ file }) => file === source)?.uses ?? [];
+  return labelsFor(method).some((member) => listed.includes(labelOf({ kind: 'builtin', member })));
 }
 
-/** What a library's call gets wrong, or undefined when `io-set.ts` says the library does I/O. */
+/** What a library's call gets wrong, or undefined when `io-set.cjs` says the library does I/O. */
 function libraryFinding({ site, method, count }: CallSite): string | undefined {
   const name = packageNameOf(site.slice(LIBRARY.length));
   const { rule } = classifyModule(PART_OF.get(name) ?? name);
   if (rule !== undefined && rule !== 'pure') return undefined;
-  return `${site}: the library '${name}' called ${method} ${String(count)} time(s), and io-set.ts does not say it does I/O; move it to \`io\``;
+  return `${site}: the library '${name}' called ${method} ${String(count)} time(s), and io-set.cjs does not say it does I/O; move it to \`io\``;
 }
 
 function total(sites: readonly CallSite[]): number {
@@ -225,8 +227,8 @@ export function directIo(inputs: DirectIoInputs): DirectIo {
     const refused = site.startsWith(LIBRARY) && !loading ? libraryFinding(call) : undefined;
     if (refused !== undefined) findings.push(refused);
     else if (loading || site.startsWith(LIBRARY) || isInner(method, text, bySite.get(site))) notCompared.push(call);
-    else if (!hasEntry(sourceOf(file), method, inputs)) {
-      findings.push(`${sourceOf(file)}: called ${method} ${String(count)} time(s) at ${site} and has no entry for it; the scan does not see how, so fix the scan, or do it through @vibe-agent-toolkit/utils/io`);
+    else if (!isListed(sourceOf(file), method, inputs)) {
+      findings.push(`${sourceOf(file)}: called ${method} ${String(count)} time(s) at ${site} and IO_FILES does not give it that; the scan does not see how, so fix the scan, or do it through @vibe-agent-toolkit/utils/io`);
     }
   }
   if (notCompared.length === inputs.sites.length) findings.push('attribution: no call from VAT was seen, so nothing was checked; pass the call sites of a command that ran');
@@ -240,7 +242,8 @@ function readingOf(op: string, members: readonly string[], own: readonly CallSit
   if (HANDLE_OPS.has(op) && own.some(({ method }) => method === HANDLE_OPENER)) hidden = Infinity;
   // One git call the library makes for VAT is one count, however many processes it starts.
   if (op === SPAWNS) hidden = total(sites.filter((call) => call.site.startsWith(GIT_LIBRARY) && call.method.startsWith('child_process.')));
-  return { op, counted: counters.get(op), atLeast: seen, atMost: seen + hidden };
+  // One document is one count, however many writes a full pipe cut it into.
+  return { op, counted: counters.get(op), atLeast: op === OUTPUTS ? Math.min(seen, 1) : seen, atMost: seen + hidden };
 }
 
 function readingFinding({ op, counted, atLeast, atMost }: CountReading): string[] {

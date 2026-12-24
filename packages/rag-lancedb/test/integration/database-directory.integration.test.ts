@@ -5,7 +5,7 @@ import { TREE_DEST_NOT_OWNED_CODE, symlinkCapability, createSymlink, realpathNat
 import { CANNOT_DENY_READS, installFaultFs, registerScratchTmpdir, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { linkedDatabasePath, removeRagDatabase } from '../../src/database-directory.js';
+import { foreignDatabaseEntries, linkedDatabasePath, removeRagDatabase } from '../../src/database-directory.js';
 
 /** A database directory at `<dir>/<name>` holding one table with one data file. */
 function database(dir: string, name: string): string {
@@ -29,6 +29,23 @@ async function removalError(path: string): Promise<unknown> {
     return error;
   }
 }
+
+/** What a listing said of a name that is something else by the time it is read. */
+const LISTED_AS_FILE = [{ name: '.DS_Store', isFile: () => true }];
+
+describe('foreignDatabaseEntries', () => {
+  const scratch = registerScratchTmpdir('vat-rag-entries-', { beforeEach, afterEach });
+
+  it('counts a litter file swapped for a link after the listing as foreign, though the link leads to litter', ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    const elsewhere = safePath.join(scratch(), 'elsewhere');
+    writeFileSync(elsewhere, DS_STORE);
+    const db = database(scratch(), 'db');
+    createSymlink(cap, elsewhere, safePath.join(db, '.DS_Store'), 'file');
+
+    expect(foreignDatabaseEntries(db, LISTED_AS_FILE)).toEqual(['.DS_Store']);
+  });
+});
 
 describe('removeRagDatabase', () => {
   let dir = '';

@@ -40,7 +40,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, type FsSide, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, type FsSide, isFsFaultError, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import {
   BUILD_OUTPUT_GLOBS,
   crawlDirectory,
@@ -461,7 +461,11 @@ async function withOwnBundle(
   });
   const copies = registry.getAllResources().map((resource) => ({ ...resource, links: resource.links.map((link) => ({ ...link })) }));
   const layered = ResourceRegistry.fromResources(root, copies, registry.config === undefined ? undefined : { config: registry.config });
-  await layered.addResources(bundle);
+  await layered.addResources(bundle).catch((error: unknown) => {
+    // A registry takes every file it reads for an input; these are the run's own output.
+    if (!isFsFaultError(error)) throw error;
+    throw classifyFsFault(error.cause, { side: 'destination', action: `read back the packaged ${error.path ?? bundleDir}`, path: error.path ?? bundleDir });
+  });
   layered.resolveLinks();
   return layered;
 }

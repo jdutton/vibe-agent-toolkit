@@ -149,6 +149,7 @@ describe('vat corpus scan — integration', () => {
 
     const summary = yaml.parse(readFileSync(summaryPath, 'utf-8')) as Record<string, unknown>;
     expect(summary['plugins'] as unknown[]).toHaveLength(2);
+    expect(summary['vat_version']).toBe((JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version: string }).version);
     expect((summary['totals'] as Record<string, number>)['plugins']).toBe(2);
 
     const cleanAudit = safePath.join(runDir, 'clean-audit.yaml');
@@ -220,6 +221,20 @@ function todaysRunDirName(): string {
 }
 
 describe('vat corpus scan — which failures are an entry, and which are the run', () => {
+  it.each([
+    { what: 'names a file', below: [], remedy: 'remove it' },
+    { what: 'is under a file', below: ['runs'], remedy: 'Could not write' },
+  ])('refuses the run as RUN_INCOMPLETE when --out $what', async ({ below, remedy }) => {
+    const file = safePath.join(workspace, 'a-file');
+    writeFileSync(file, 'kept', 'utf-8');
+
+    const { exitCode, document } = await runScan(seedPath, safePath.join(file, ...below));
+
+    expect(document).toMatchObject({ status: 'error', error: { code: 'RUN_INCOMPLETE', message: expect.stringContaining(remedy) as string } });
+    expect(exitCode).toBe(2);
+    expect(readFileSync(file, 'utf-8')).toBe('kept');
+  });
+
   it('a git-URL entry whose audit file cannot be written under --out refuses the run as RUN_INCOMPLETE', async () => {
     const origin = safePath.join(workspace, 'url-origin');
     makeSkill(safePath.join(origin, 'plugins', 'clean'), 'A clean fixture skill that should pass audit without findings.');

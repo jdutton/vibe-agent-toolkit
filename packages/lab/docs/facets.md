@@ -224,7 +224,7 @@ the median wall whole, one block per vat process:
   startup (process start to the moment io timing began, once the entry point's modules had loaded)
   and idle (the event loop had nothing to run) stand beside it. `UNATTRIBUTED` is the wall less all
   of them. It is always printed and never clamped: below zero, something was counted twice. It holds
-  computing, garbage collection, SQLite, console output, modules loaded after startup, the blocking
+  computing, garbage collection, console output, modules loaded after startup, the blocking
   part of an awaited pass (encoding a cache entry), and blocking calls made outside vat's io module.
 - **`io.process.spawns at git`** counts vat's calls, not processes. A tree snapshot goes through
   `@vibe-validate/git` and is one call that starts four git processes, so a run with one snapshot
@@ -235,7 +235,9 @@ the median wall whole, one block per vat process:
   can explain, taking every recorded wait as if none overlapped, so the true figure can be higher.
 - **WAITING** rows are awaited operations. They overlap, so `in flight` (at least one open) and
   `summed` are shown and neither is added to the wall. Both include the wait for a busy main thread,
-  so they are upper bounds on what the disk took.
+  so they are upper bounds on what the disk took. A call into a library that does its own io includes what
+  the library does on this thread, which `MAIN THREAD` holds as `UNATTRIBUTED`: LanceDB's rows are part
+  computing, and onnxruntime-web's are nearly all computing the embeddings, not disk.
 - **WORKER THREADS** rows are other threads' time. `worker-job` holds that thread's passes and io. What a
   worker awaited is a row of its own, marked `(awaited)`, apart from the time it was blocked.
 
@@ -337,7 +339,8 @@ nothing; it sets that variable per repeat, as `crawl` sets its own.
   opening the dump to see where the I/O went.
 - Counters compare exactly, with one declared exception table (`comparedExactly` in
   `work/types.ts`): `parse.refused.load` depends on machine load and `parse.redispatched` on a cache
-  entry vanishing mid-run, so both are reported in every mode; in
+  entry vanishing mid-run, and `io.process.threads` follows the processor count and the parses stopped
+  at their time limit, so all three are reported in every mode; in
   `cold` mode `parse.dispatched` and `parse.cache.hit` are reported too, because the dispatcher's
   look-ahead window can have two files with one content key in flight and both miss. A
   reported-only counter is printed and listed when it moves, never makes `stable` false and never
