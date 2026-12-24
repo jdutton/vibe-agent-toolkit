@@ -19,8 +19,12 @@
  *
  * `node:http` and `node:https` are looked up at call time on their default objects, so a test's
  * double is seen. They, `node:tls` and the proxy library are loaded by the first request, never with
- * this module, which nearly every command loads: each of them loads TLS, and loading TLS makes Node read
- * the machine's certificates on another thread. TLS checks are Node's own: VAT has no setting that turns them off, and Node's
+ * this module, which nearly every command loads: loading TLS makes Node load its root certificates on
+ * another thread. `node:https` needs TLS; an `import` of `node:http` loads it too, because a namespace
+ * reads every export and `http.WebSocket` is a getter that does. So a relative `NODE_EXTRA_CA_CERTS`
+ * is looked for in the directory the process is in at its first request, not where it started.
+ *
+ * TLS checks are Node's own: VAT has no setting that turns them off, and Node's
  * `NODE_TLS_REJECT_UNAUTHORIZED` still applies.
  */
 

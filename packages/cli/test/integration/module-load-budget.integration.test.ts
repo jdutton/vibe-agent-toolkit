@@ -376,9 +376,10 @@ describe('module load budget (integration)', () => {
     expectParserAbsent(urls);
   });
 
-  it('a validate that checks no external link loads no TLS: Node reads the machine\'s certificates with it', () => {
-    // A built-in is in no coverage file, so each process says on exit whether it loaded one. The
-    // probe reaches the checks child and every parse worker too, through `NODE_OPTIONS`.
+  it('a validate that checks no external link loads no TLS: Node loads its root certificates with it', () => {
+    // A built-in is in no coverage file, so each thread says whether it loaded one. The probe reaches
+    // the checks child and every parse worker too, through `NODE_OPTIONS`. A process says on exit; a
+    // parse worker is ended without one, so it says before each answer it posts.
     const dir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-modload-tls-'));
     try {
       const said = mkdtempSync(safePath.join(dir, 'said-'));
@@ -390,25 +391,27 @@ describe('module load budget (integration)', () => {
       const probe = safePath.join(dir, 'probe.mjs');
       writeFileSync(probe, [
         "import { writeFileSync } from 'node:fs';",
-        "import { threadId } from 'node:worker_threads';",
-        `process.on('exit', () => writeFileSync(\`${said}/\${process.pid}-\${threadId}\`, String(process.moduleLoadList.includes('NativeModule tls'))));`,
+        "import { isMainThread, parentPort, threadId } from 'node:worker_threads';",
+        `const say = () => writeFileSync(\`${said}/\${process.pid}-\${threadId}\`, \`\${isMainThread ? 'process' : 'worker'} \${process.moduleLoadList.includes('NativeModule tls')}\`);`,
+        "if (isMainThread) process.on('exit', say);",
+        "else { const post = parentPort.postMessage; parentPort.postMessage = function (...args) { say(); return post.apply(this, args); }; }",
       ].join('\n'));
       const ran = (args: readonly string[]): { status: number | null; loadedTls: string[] } => {
         const { status } = spawnSync(NODE_EXECUTABLE, args, {
           cwd: project,
-          env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(probe).href}`, VAT_CACHE_DIR: safePath.join(dir, 'cache') },
+          env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(probe).href}`, VAT_CACHE_DIR: safePath.join(dir, 'cache'), VAT_PARSE_POOL_SIZE: '2' },
         });
         const files = readdirSync(said);
         const loadedTls = files.map((file) => readFileSync(safePath.join(said, file), 'utf-8'));
         for (const file of files) rmSync(safePath.join(said, file));
         return { status, loadedTls };
       };
-      expect(ran(['--input-type=module', '-e', "await import('node:https')"]), 'the probe sees a load').toEqual({ status: 0, loadedTls: ['true'] });
+      expect(ran(['--input-type=module', '-e', "await import('node:https')"]), 'the probe sees a load').toEqual({ status: 0, loadedTls: ['process true'] });
 
       const { status, loadedTls } = ran([binPath, 'validate']);
       expect(status).toBe(0);
-      expect(loadedTls.length, 'the run and its checks child both said').toBeGreaterThan(1);
-      expect(new Set(loadedTls)).toEqual(new Set(['false']));
+      expect(loadedTls.filter((one) => one.startsWith('process')).length, 'the run and its checks child both said').toBeGreaterThan(1);
+      expect(new Set(loadedTls), 'and a parse worker, none having loaded it').toEqual(new Set(['process false', 'worker false']));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
