@@ -1915,7 +1915,7 @@ answer:
 | Code | What | Fix |
 |---|---|---|
 | `TSCONFIG_INVOKED_MISSING` | A script names a tsconfig file that is not git content. At the `package.json`; the invocation row's `config` is null | Point the script at a config that exists, or commit the config |
-| `TSCONFIG_INVOKED_UNKNOWN` | A script runs a compiler whose project the script text does not settle: a `cd` earlier in the script or a launcher option that changes the directory, an argument the shell expands or a response file, a bare compiler with no `tsconfig.json` at or above the package inside the root, or arguments that may be another command's (`concurrently "tsc" "node server.js"`, `concurrently -n tsc "tsc -p a"`) (`kind` `unsettled-project`); or a script names a compiler in text that is not read as commands: a word that holds more than a name (`"tsc -p a"`), a command substitution, or the text from a here-document, a here-string, a process substitution or an unclosed quote on (`kind` `unread-command`, or `printed-text` for an argument of `echo` or `printf` in a script with no pipe). Scripts are read by the rules of `sh`, not `cmd`. At the `package.json`; there is no invocation row | Name the project with `-p` from the package's own directory, or accept that the script is not covered |
+| `TSCONFIG_INVOKED_UNKNOWN` | A script runs a compiler whose project the script text does not settle: a `cd` earlier in the script or a launcher option that changes the directory, an argument the shell expands or a response file, a bare compiler with no `tsconfig.json` at or above the package inside the root, or a compiler after a word not known to pass its arguments on (`concurrently tsc "node server.js"`, `npm-run-all tsc`) (`kind` `unsettled-project`); or a script names a compiler in text that is not read as commands: a word that holds more than a name (`"tsc -p a"`), a command substitution, or the text from a here-document, a here-string, a process substitution or an unclosed quote on (`kind` `unread-command`, or `printed-text` for an argument of `echo` or `printf` in a script with no pipe). Scripts are read by the rules of `sh`, not `cmd`. At the `package.json`; there is no invocation row | Name the project with `-p` from the package's own directory, or accept that the script is not covered |
 | `TSCONFIG_REACHES_OUTSIDE_GIT` | A literal `files` entry, or an `include` entry with no `*` or `?`, names a path that is not git content (`kind` `files-entry` or `include-entry`, `reached` the path). At the config; the path is not a member | Commit the file, or remove the entry |
 
 Its **refusals** refuse every `tsconfig_*` relation together (published as `INPUT_UNREADABLE`, or
@@ -1929,7 +1929,8 @@ first), the message names up to five more, each with its code, and counts the re
 the others are fixed: a config only a broken one references, and, when an `extends` target or a
 `package.json` cannot be read or a text is past a document limit, the configs of that level that
 were read. A check that
-reads a refused relation has the first config as its finding's `location`. A path is classified as outside the analysis root
+reads a refused relation has the first config as its finding's `location`, or, for a project outside the root, the
+`package.json` whose script names it. A path is classified as outside the analysis root
 from the paths TypeScript asked about, never from its diagnostic text. A run with no git answer is
 refused by the git snapshot's own code, never one of these, and `git_content` has no code of its
 own.

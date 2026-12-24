@@ -37,10 +37,9 @@
  * compiler named where commands are not read: inside a word that holds more than a name
  * (`concurrently "tsc -p a"`, `sh -c 'tsc;eslint'`, `--exec=tsc`, a command substitution), or the text
  * from a here-document, a here-string, a process substitution or a quote that never closes. So a script
- * naming a compiler gives a row or a condition, unless the arguments show that tsc compiles no project;
- * they show it only when they are tsc's own: after a launcher the reader does not know to pass them on
- * (`concurrently "tsc" "node a.js"`), or beside an argument with a blank in it, they do not. After such
- * a launcher a second word naming a compiler (`concurrently -n tsc "tsc -p a"`) leaves the project unsettled too.
+ * naming a compiler gives a row or a condition, unless the arguments show that tsc compiles no project.
+ * They are read only when they are tsc's own: after a launcher the reader does not know to pass them on
+ * (`concurrently -n tsc "npm run build"`) the project is unsettled, whatever they say.
  * The condition's `kind` tells the cases apart: `unsettled-project` for a segment that runs a compiler,
  * `unread-command` for one named in text, `printed-text` when that text is an argument of `echo` or
  * `printf` in a script with no pipe, which could hand it to a shell. A name that is part of a longer one (`npm run build:tsc`) names no compiler.
@@ -92,9 +91,8 @@ const HOLDS_MORE = /[\s;&|()<>'"`=\\]/u;
 /** What a command name ends at inside such text, a variable's default (`${TSC:-tsc}`) included. */
 const NAME_BREAK = /\$\{\w+:?[-+?=]|[\s;&|()<>'"`=\\${}]/u;
 /**
- * The words before a compiler that, with options and assignments, leave the arguments after it the compiler's own. After any other
- * (`concurrently tsc "node a.js"`) they may be another command's, so they never show that nothing compiles,
- * nor, when another word names a compiler too (`concurrently -n tsc "tsc -p a"`), which one does.
+ * The words before a compiler that, with options and assignments, leave the arguments after it the
+ * compiler's own. After any other (`concurrently tsc "node a.js"`) they are never trusted.
  */
 const PASSES_ARGUMENTS = new Set(['npx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun', 'node', 'exec', 'dlx', 'run', 'x', 'env', 'cross-env', 'time', 'typescript']);
 /** The commands that only print their arguments, unless a pipe hands them on. */
@@ -350,9 +348,8 @@ function reportUnread(context: Context, script: Script, text: string, where: str
 /** Report the words of a segment that name a compiler without being one that {@link readSegment} reads. */
 function reportArguments(context: Context, script: Script, segment: number, tokens: readonly string[], sink: Sink): void {
   const prints = PRINTS.has(tokens[0] ?? '');
-  const printed = prints && !script.piped;
+  const kind = prints && !script.piped && !/\$\(|`/u.test(tokens.join(' ')) ? 'printed-text' : 'unread-command';
   for (const token of tokens.filter((word) => prints || !isCompiler(word, context.compilers))) {
-    const kind = printed && !/\$\(|`/u.test(token) ? 'printed-text' : 'unread-command';
     reportUnread(context, script, token, `an argument of segment ${String(segment)}`, kind, sink);
   }
 }
@@ -387,14 +384,9 @@ function passesArguments(token: string): boolean {
   return token.startsWith('-') || token.includes('=') || PASSES_ARGUMENTS.has(basenameOf(token).split('@')[0] ?? '');
 }
 
-/**
- * @returns The word that says a compiler's arguments may not be its own: a launcher not known to pass
- *   them on, when they compile nothing or another word names a compiler; or a compiler among arguments that compile nothing
- */
+/** @returns The word a compiler's arguments may belong to: a launcher not known to pass them on, or a compiler among arguments that compile nothing */
 function otherCommand({ launcher, args }: { readonly launcher: readonly string[]; readonly args: readonly string[] }, none: boolean, compilers: readonly string[]): string | undefined {
-  const named = [...launcher, ...args].find((token) => compilerNamedIn(token, compilers) !== undefined);
-  if (!none && named === undefined) return undefined;
-  return launcher.find((token) => !passesArguments(token)) ?? (none ? named : undefined);
+  return launcher.find((token) => !passesArguments(token)) ?? (none ? args.find((token) => compilerNamedIn(token, compilers) !== undefined) : undefined);
 }
 
 /** @returns Why the arguments do not settle the project, or undefined when they do; `other` is a word they may belong to */

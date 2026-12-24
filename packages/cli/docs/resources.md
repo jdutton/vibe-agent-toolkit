@@ -730,12 +730,11 @@ answer is over `git_content` only:
   `cd` earlier in the script or a
   launcher option that changes the directory (`-C`, `--dir`, `--cwd`, `--prefix`, `--filter`), an
   argument the shell expands (`packages/*`, `$VAR`) or a response file, a bare `tsc` with no
-  `tsconfig.json` at or above the package inside the root, or arguments that would compile nothing but
-  may be another command's (`concurrently "tsc" "node server.js"`), or a second name of a compiler
-  after such a launcher (`concurrently -n tsc "tsc -p a"`). Limits: a bare argument is read as a source
+  `tsconfig.json` at or above the package inside the root, or a compiler after a word not known
+  to pass its arguments on, whatever they say (`concurrently tsc "node server.js"`, `npm-run-all tsc`;
+  known are `npx`, `bunx`, `npm`, `pnpm`, `yarn`, `bun`, `node`, `env`, `cross-env`, `time`). Limits: a bare argument is read as a source
   file by its extension, after skipping the values of the common value-taking options; a package
-  manager runner that changes the working directory other than by those flags (`yarn workspace x tsc`,
-  `pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
+  manager runner that changes the working directory other than by those flags (`pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
 - **Which configs are parsed.** Only demanded ones: the configs the invocations name, the configs
   `resources.typescript.configs` declares, and their `references` closure. A config reached only through `extends` is parsed as part of its chain and
   has no `tsconfig_configs` row. Path columns are relative to the root, `.` for the root itself.

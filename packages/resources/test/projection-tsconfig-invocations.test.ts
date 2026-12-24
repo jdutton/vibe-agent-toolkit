@@ -158,7 +158,7 @@ describe('invocationsOf', () => {
   it.each([
     ['cd x && tsc', 'unsettled-project'], ['concurrently "tsc" "node a.js"', 'unsettled-project'],
     ['concurrently "tsc -p a"', 'unread-command'], ['echo "$(tsc -p a)"', 'unread-command'], ['echo "tsc', 'unread-command'],
-    ['echo "run tsc"', 'printed-text'], ['echo running tsc', 'printed-text'], ['echo "tsc" || true', 'printed-text'],
+    ['echo "run tsc"', 'printed-text'], ['echo running tsc', 'printed-text'], ['echo $( tsc -p a )', 'unread-command'], ['echo "tsc" || true', 'printed-text'],
     ['echo "tsc -p x" | sh', 'unread-command'], ['echo tsc | sh', 'unread-command'], ['echo "tsc -p x" |& sh', 'unread-command'],
     ['${TSC:-tsc} -p x', 'unread-command'], ["printf 'tsc;'", 'printed-text'],
   ])('the condition of %j has kind %s', (script, kind) => {
@@ -167,6 +167,7 @@ describe('invocationsOf', () => {
 
   it.each([
     'concurrently -n tsc "tsc -p packages/a" "vite"', 'concurrently --names tsc "tsc -b packages/a packages/b"', 'npm-run-all -p tsc "tsc -p packages/a"',
+    'concurrently -n tsc "npm run build" "vite"', 'concurrently --names tsc npm:build npm:serve', 'npm-run-all -p tsc lint', 'sh -c tsc -p a.json',
     'concurrently --names tsc -b "tsc -p packages/a"', 'run-p tsc -p "tsc -p packages/a"', 'concurrently tsc tsc-native',
   ])('gives no row for %j: which command compiles is not known', (script) => {
     const { invocations, conditions } = run([['x', script]]);
