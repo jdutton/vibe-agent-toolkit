@@ -249,8 +249,8 @@ describe('RunContentCache over members', () => {
     rmSync(path);
     const cache = new RunContentCache({ root: dir, resolve: () => members });
 
-    await expect(cache.key(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', path });
-    await expect(cache.read(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', path });
+    await expect(cache.key(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
+    await expect(cache.read(path, 'markdown')).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
   });
 
@@ -369,7 +369,7 @@ describe('RunContentCache.readPastCap', () => {
     rmSync(path);
     const cache = new RunContentCache({ root: dir, resolve: () => members });
 
-    await expect(cache.readPastCap(path)).rejects.toMatchObject({ code: 'ENOENT', path });
+    await expect(cache.readPastCap(path)).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' });
 
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
   });
