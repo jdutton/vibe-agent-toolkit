@@ -17,10 +17,12 @@
  *
  * ## What a damaged group does
  *
- * A digest names what a group was WRITTEN with. The ledger therefore also holds its row count, and
- * a write counts the rows really there before it reuses a group, rewriting it in place when they
- * differ; a read whose rows do not add up to the counts is a miss, so the run derives the tree and
- * its write repairs it. Damage that keeps the count (a value altered in place) is not detected.
+ * A digest names what a group was WRITTEN with. The group ledger therefore also holds its row
+ * count, and the manifest how many groups the tree was made of. A tree that lists fewer groups, or
+ * one with no ledger row, or whose rows do not add up to the counts, is a miss ({@link readTree}):
+ * the run derives it and its write repairs it. A write counts the rows really there before it reuses
+ * a group, rewriting it in place when they differ, and a group that takes a new id takes it from
+ * whatever still named it. Damage that keeps every count (a value altered in place) is not detected.
  *
  * ## Order
  *
@@ -41,11 +43,14 @@ import {
   type StoredTableSpec,
   allSpecs,
   countGroupRowsSql,
+  countTreeRowsSql,
   deleteGroupRowsSql,
   extentKeyPredicate,
+  groupsOfContextsSql,
   insertGroupRowSql,
   insertInto,
   selectExtentSql,
+  selectGroupRowsSql,
 } from './schema-sql.js';
 import { decodeRow, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
 
@@ -53,8 +58,8 @@ import { decodeRow, encodeRow, type RowColumns, type SqliteResultValue, type Sql
  * How many groups one table's rows are dealt into.
  *
  * An edit rewrites whole groups, so more groups write fewer rows per edit and cost more links per
- * tree. At 32,000 files a group holds about 130 rows. Changing it strands nothing: a stored tree
- * lists the groups it has, and the next write deals the rows again.
+ * tree. At 32,000 files a group holds about 130 rows. A stored group records which part it is, so a
+ * store written under another number has to be cleared.
  */
 const GROUPS_PER_TABLE = 256;
 
@@ -69,6 +74,7 @@ interface EncodedRow {
 
 /** Some of one table's rows, in order, and the digest they are filed under. */
 interface RowGroup {
+  readonly bucket: number;
   readonly digest: string;
   readonly rows: readonly EncodedRow[];
 }
@@ -80,10 +86,12 @@ export interface ExtentTablePlan {
   readonly columns: RowColumns;
   /** Where each primary-key column is in {@link ExtentTablePlan.columns}, in key order. */
   readonly keyPositions: readonly number[];
-  /** Where the context column is, or -1 for the tables that have none and are merged by key. */
-  readonly contextPosition: number;
   readonly insertRow: StatementSync;
   readonly selectTree: StatementSync;
+  readonly countTree: StatementSync;
+  readonly selectGroup: StatementSync;
+  /** Absent for the tables with no context column. */
+  readonly groupsOfContexts: StatementSync | undefined;
   readonly countRows: StatementSync;
   readonly deleteRows: StatementSync;
 }
@@ -96,7 +104,9 @@ export interface ExtentGroupTables {
   readonly forgetGroup: StatementSync;
   readonly unlistedGroups: StatementSync;
   readonly linkGroup: StatementSync;
+  readonly unlinkGroup: StatementSync;
   readonly unlinkTree: StatementSync;
+  readonly treeGroups: StatementSync;
   readonly treeCounts: StatementSync;
 }
 
@@ -114,17 +124,21 @@ export function prepareExtentGroupTables(database: DatabaseSync): ExtentGroupTab
     plans: allSpecs().filter((spec) => spec.scope === 'extent').map((spec) => prepareTable(database, spec)),
     findGroup: database.prepare(`SELECT ${id} AS "id", "rowCount" FROM ${groups} WHERE "relation" = ? AND "digest" = ?`),
     // A NULL id takes the next one: the column is the table's rowid.
-    recordGroup: database.prepare(`INSERT OR REPLACE INTO ${groups} (${id}, "relation", "digest", "rowCount") VALUES (?, ?, ?, ?)`),
+    recordGroup: database.prepare(`INSERT OR REPLACE INTO ${groups} (${id}, "relation", "digest", "bucket", "rowCount") VALUES (?, ?, ?, ?, ?)`),
     forgetGroup: database.prepare(`DELETE FROM ${groups} WHERE ${id} = ?`),
     unlistedGroups: database.prepare(
       `SELECT ${id} AS "id", "relation" FROM ${groups} AS g WHERE NOT EXISTS (SELECT 1 FROM ${links} AS l WHERE l.${id} = g.${id})`,
     ),
     linkGroup: database.prepare(insertInto(EXTENT_TREE_GROUPS_TABLE, STORE_BOOKKEEPING_TABLES.extentTreeGroups.columns.map(({ name }) => name))),
+    unlinkGroup: database.prepare(`DELETE FROM ${links} WHERE ${id} = ?`),
     unlinkTree: database.prepare(`DELETE FROM ${links} WHERE ${extentKeyPredicate()}`),
-    // A listed group whose ledger row is gone counts nothing, so its rows are more than the total.
+    treeGroups: database.prepare(
+      `SELECT l.${id} AS "id", g."bucket" AS "bucket" FROM ${links} AS l JOIN ${groups} AS g ON g.${id} = l.${id} WHERE l."relation" = ? AND ${extentKeyPredicate()}`,
+    ),
+    // A listed group whose ledger row is gone is not counted, so the tree has fewer than it was written with.
     treeCounts: database.prepare(
-      `SELECT l."relation" AS "relation", TOTAL(g."rowCount") AS "rows"`
-      + ` FROM ${links} AS l LEFT JOIN ${groups} AS g ON g.${id} = l.${id} WHERE ${extentKeyPredicate()} GROUP BY l."relation"`,
+      `SELECT l."relation" AS "relation", COUNT(*) AS "groups", SUM(g."rowCount") AS "rows"`
+      + ` FROM ${links} AS l JOIN ${groups} AS g ON g.${id} = l.${id} WHERE ${extentKeyPredicate()} GROUP BY l."relation"`,
     ),
   };
 }
@@ -137,16 +151,18 @@ function prepareTable(database: DatabaseSync, spec: StoredTableSpec): ExtentTabl
     spec,
     columns,
     keyPositions: spec.primaryKey.map((column) => declaredPosition(spec, names, column)),
-    contextPosition: spec.contextColumn === undefined ? -1 : declaredPosition(spec, names, spec.contextColumn),
     insertRow: database.prepare(insertGroupRowSql(spec)),
     selectTree: database.prepare(selectExtentSql(spec)),
+    countTree: database.prepare(countTreeRowsSql(spec)),
+    selectGroup: database.prepare(selectGroupRowsSql(spec)),
+    groupsOfContexts: spec.contextColumn === undefined ? undefined : database.prepare(groupsOfContextsSql(spec, spec.contextColumn)),
     countRows: database.prepare(countGroupRowsSql(spec)),
     deleteRows: database.prepare(deleteGroupRowsSql(spec)),
   };
 }
 
 /**
- * Where a key or context column is among a table's declared columns.
+ * Where a key column is among a table's declared columns.
  *
  * @throws TypeError When the row schema declares no such column: every row would share one key
  */
@@ -166,15 +182,18 @@ export type StoredTree = ReadonlyMap<ExtentTablePlan, readonly unknown[]>;
  *
  * @param tables - The statements
  * @param key - Which root, which tree
+ * @param groupCount - How many groups the manifest says it was made of
  * @param plans - The tables to read
  * @returns The stored rows by table, or `undefined` for a damaged tree
  */
 export function readTree(
   tables: ExtentGroupTables,
   key: ExtentKey,
+  groupCount: number,
   plans: readonly ExtentTablePlan[],
 ): StoredTree | undefined {
-  const counts = new Map(tables.treeCounts.all(key.rootId, key.treeHash).map((row) => [row['relation'], Number(row['rows'])]));
+  const counts = recordedCounts(tables, key, groupCount);
+  if (counts === undefined) return undefined;
   const rows = new Map<ExtentTablePlan, readonly unknown[]>();
   for (const plan of plans) {
     const stored = plan.selectTree.all(plan.spec.name, key.rootId, key.treeHash);
@@ -182,6 +201,31 @@ export function readTree(
     rows.set(plan, stored);
   }
   return rows;
+}
+
+/**
+ * How many rows of each table a tree's groups were filed with, or `undefined` when it does not list
+ * the `groupCount` groups it was made of.
+ */
+function recordedCounts(tables: ExtentGroupTables, key: ExtentKey, groupCount: number): ReadonlyMap<unknown, number> | undefined {
+  const counts = tables.treeCounts.all(key.rootId, key.treeHash);
+  if (counts.reduce((total, row) => total + Number(row['groups']), 0) !== groupCount) return undefined;
+  return new Map(counts.map((row) => [row['relation'], Number(row['rows'])]));
+}
+
+/**
+ * Whether a tree holds every group and row it was written with: {@link readTree}'s rule, without
+ * reading the rows.
+ *
+ * @param tables - The statements
+ * @param key - Which root, which tree
+ * @param groupCount - How many groups the manifest says it was made of
+ * @returns Whether its rows can be kept
+ */
+export function treeIsWhole(tables: ExtentGroupTables, key: ExtentKey, groupCount: number): boolean {
+  const counts = recordedCounts(tables, key, groupCount);
+  return counts !== undefined && tables.plans.every((plan) =>
+    Number(plan.countTree.get(plan.spec.name, key.rootId, key.treeHash)?.['total']) === (counts.get(plan.spec.name) ?? 0));
 }
 
 /**
@@ -199,49 +243,96 @@ export function encodeExtentRows(plan: ExtentTablePlan, rows: readonly Readonly<
   });
 }
 
+/** What {@link writeTree} did. */
+export interface FiledTree {
+  /** How many rows were inserted. */
+  readonly inserted: number;
+  /** How many groups the tree is made of. */
+  readonly groupCount: number;
+  /** The held rows read back, by table: those of the groups the write had to file again. */
+  readonly reread: StoredTree;
+}
+
 /**
  * File one tree: every table's incoming rows, with the rows the tree already holds that this write
  * does not answer for. Called under the write lock.
  *
  * Additive by context, as the port states. In a table with a context column a held row stays when
  * its context is not among `contexts`, the union the whole write names, so a table the write has no
- * rows for still loses its rows of a rewritten context. In the three without one, a held row stays
- * unless an incoming row has its key.
+ * rows for still loses its rows of a rewritten context. In a table without one, a held row stays
+ * unless an incoming row has its key. A held group that no incoming row is dealt into, and that
+ * holds no row of a named context, is listed again unread.
  *
  * @param tables - The statements
  * @param key - Which root, which tree
  * @param incoming - Every extent-scoped table's encoded rows
  * @param contexts - Every resolution context the write names
- * @param held - The tree's stored rows, or `undefined` when it holds none that can be used
- * @returns How many rows were inserted
+ * @param whole - Whether the tree is held with all its rows ({@link treeIsWhole}); otherwise none is kept
+ * @returns What was filed
  */
 export function writeTree(
   tables: ExtentGroupTables,
   key: ExtentKey,
   incoming: ReadonlyMap<ExtentTablePlan, readonly EncodedRow[]>,
   contexts: ReadonlySet<string>,
-  held: StoredTree | undefined,
-): number {
-  let inserted = 0;
+  whole: boolean,
+): FiledTree {
+  const kept = new Map([...incoming].map(([plan, rows]) => {
+    const buckets = dealRows(rows);
+    return [plan, { buckets, ...(whole ? joinHeldRows(tables, key, plan, buckets, contexts) : { untouched: [], reread: [] }) }];
+  }));
   tables.unlinkTree.run(key.rootId, key.treeHash);
-  for (const [plan, rows] of incoming) {
-    const kept = keptRows(plan, held?.get(plan) ?? [], rows, contexts);
-    for (const group of groupRows(plan, kept.length === 0 ? rows : [...kept, ...rows])) {
-      const { id, written } = fileGroup(tables, plan, group);
+  let inserted = 0;
+  let groupCount = 0;
+  for (const [plan, { buckets, untouched }] of kept) {
+    const filed = [...buckets].filter(([, rows]) => rows.length > 0).map(([bucket, rows]) => fileGroup(tables, plan, groupOf(plan, bucket, rows)));
+    for (const id of [...untouched, ...filed.map((group) => group.id)]) {
       tables.linkGroup.run(key.rootId, key.treeHash, plan.spec.name, id);
-      inserted += written;
+      groupCount += 1;
     }
+    for (const { written } of filed) inserted += written;
   }
-  return inserted;
+  return { inserted, groupCount, reread: new Map([...kept].map(([plan, { reread }]) => [plan, reread])) };
 }
 
-/** The held rows of one table a write leaves in place: see {@link writeTree}. */
-function keptRows(plan: ExtentTablePlan, held: readonly unknown[], incoming: readonly EncodedRow[], contexts: ReadonlySet<string>): readonly EncodedRow[] {
-  if (held.length === 0) return [];
-  const stored = encodeExtentRows(plan, held.map((row) => decodeRow(plan.columns, row as Record<string, SqliteResultValue>)));
-  if (plan.contextPosition !== -1) return stored.filter((row) => !contexts.has(String(row.values[plan.contextPosition])));
+/**
+ * Put the held rows one table keeps into the buckets of the incoming ones, ahead of them: see
+ * {@link writeTree}.
+ *
+ * @returns The groups left as they are, and every row that was read back
+ */
+function joinHeldRows(
+  tables: ExtentGroupTables,
+  key: ExtentKey,
+  plan: ExtentTablePlan,
+  buckets: Map<number, EncodedRow[]>,
+  contexts: ReadonlySet<string>,
+): { untouched: number[]; reread: unknown[] } {
+  const tree = [plan.spec.name, key.rootId, key.treeHash];
+  const rewritten = new Set((plan.groupsOfContexts?.all(...tree, JSON.stringify([...contexts])) ?? []).map((row) => Number(row['id'])));
+  const untouched: number[] = [];
+  const reread: unknown[] = [];
+  for (const { id, bucket } of tables.treeGroups.all(...tree) as { id: number; bucket: number }[]) {
+    const incoming = buckets.get(bucket) ?? [];
+    if (incoming.length === 0 && !rewritten.has(id)) {
+      untouched.push(id);
+      continue;
+    }
+    const held = plan.selectGroup.all(id);
+    for (const row of held) reread.push(row);
+    buckets.set(bucket, [...keptRows(plan, held, incoming, contexts), ...incoming]);
+  }
+  return { untouched, reread };
+}
+
+/** The held rows of one group a write leaves in place: see {@link writeTree}. */
+function keptRows(plan: ExtentTablePlan, held: readonly Record<string, unknown>[], incoming: readonly EncodedRow[], contexts: ReadonlySet<string>): readonly EncodedRow[] {
+  const encoded = (rows: readonly Record<string, unknown>[]): readonly EncodedRow[] =>
+    encodeExtentRows(plan, rows.map((row) => decodeRow(plan.columns, row as Record<string, SqliteResultValue>)));
+  const { contextColumn } = plan.spec;
+  if (contextColumn !== undefined) return encoded(held.filter((row) => !contexts.has(String(row[contextColumn]))));
   const replaced = new Set(incoming.map((row) => row.key));
-  return stored.filter((row) => !replaced.has(row.key));
+  return encoded(held).filter((row) => !replaced.has(row.key));
 }
 
 /**
@@ -249,12 +340,14 @@ function keptRows(plan: ExtentTablePlan, held: readonly unknown[], incoming: rea
  * rewriting it when the rows under it are not as many as it was written with.
  */
 function fileGroup(tables: ExtentGroupTables, plan: ExtentTablePlan, group: RowGroup): { id: number; written: number } {
-  const { digest, rows } = group;
+  const { bucket, digest, rows } = group;
   const stored = tables.findGroup.get(plan.spec.name, digest);
   if (stored !== undefined && Number(stored['rowCount']) === rows.length && Number(plan.countRows.get(stored['id'] ?? null)?.['total']) === rows.length) {
     return { id: Number(stored['id']), written: 0 };
   }
-  const id = Number(tables.recordGroup.run(stored?.['id'] ?? null, plan.spec.name, digest, rows.length).lastInsertRowid);
+  const id = Number(tables.recordGroup.run(stored?.['id'] ?? null, plan.spec.name, digest, bucket, rows.length).lastInsertRowid);
+  // An id is given again once its ledger row is lost: a tree still listing it must not take these rows for its own.
+  if (stored === undefined) tables.unlinkGroup.run(id);
   plan.deleteRows.run(id);
   for (const [ordinal, row] of rows.entries()) plan.insertRow.run(id, ordinal, ...row.values);
   return { id, written: rows.length };
@@ -274,14 +367,8 @@ export function dropUnlistedGroups(tables: ExtentGroupTables): void {
   }
 }
 
-/**
- * Deal one table's rows into groups, each in key order and named by its content.
- *
- * Rows of equal key keep the order they were given in: only a key holding a NULL may repeat.
- *
- * @throws TypeError When two rows share a key that holds no NULL: a bundle naming one identity twice
- */
-function groupRows(plan: ExtentTablePlan, rows: readonly EncodedRow[]): readonly RowGroup[] {
+/** Deal one table's rows into buckets by key, in the order given. */
+function dealRows(rows: readonly EncodedRow[]): Map<number, EncodedRow[]> {
   const buckets = new Map<number, EncodedRow[]>();
   for (const row of rows) {
     const bucket = bucketOf(row.key);
@@ -289,15 +376,24 @@ function groupRows(plan: ExtentTablePlan, rows: readonly EncodedRow[]): readonly
     if (into === undefined) buckets.set(bucket, [row]);
     else into.push(row);
   }
-  return [...buckets.values()].map((bucket) => {
-    bucket.sort((left, right) => compareCodeUnits(left.key, right.key));
-    for (const [index, row] of bucket.entries()) {
-      if (!row.keyHasNull && row.key === bucket[index + 1]?.key) {
-        throw new TypeError(`Two rows of "${plan.spec.name}" in one tree have the same primary key: ${row.key}`);
-      }
+  return buckets;
+}
+
+/**
+ * One bucket's rows in key order, named by their content.
+ *
+ * Rows of equal key keep the order they were given in: only a key holding a NULL may repeat.
+ *
+ * @throws TypeError When two rows share a key that holds no NULL: a bundle naming one identity twice
+ */
+function groupOf(plan: ExtentTablePlan, bucket: number, unordered: readonly EncodedRow[]): RowGroup {
+  const rows = unordered.toSorted((left, right) => compareCodeUnits(left.key, right.key));
+  for (const [index, row] of rows.entries()) {
+    if (!row.keyHasNull && row.key === rows[index + 1]?.key) {
+      throw new TypeError(`Two rows of "${plan.spec.name}" in one tree have the same primary key: ${row.key}`);
     }
-    return { digest: groupDigest(plan.spec.name, bucket.map((row) => row.values)), rows: bucket };
-  });
+  }
+  return { bucket, digest: groupDigest(plan.spec.name, rows.map((row) => row.values)), rows };
 }
 
 /**

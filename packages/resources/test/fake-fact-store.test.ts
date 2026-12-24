@@ -8,9 +8,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BLOB_WRITER_CONTRACT,
+  EXTENT_WRITER_CONTRACT,
   REDUCE_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
   type BlobWriterContractFactory,
+  type ExtentWriterContractFactory,
   type ReduceWriterContractFactory,
   type RowSetWriterContractFactory,
 } from '../src/testing.js';
@@ -68,6 +70,25 @@ describe('the store double keeps the blob writer contract', () => {
     expect(() => new FakeFactStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes: budget })).toThrow(RangeError);
     expect(() => new FakeFactStore({ ...WIDE_STORE_BUDGETS, reduceTierBudgetBytes: budget })).toThrow(RangeError);
   });
+});
+
+const openFakeForExtents: ExtentWriterContractFactory = () => {
+  const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+  return Promise.resolve({
+    store,
+    loseRealization: (key) => {
+      store.loseRealization(key);
+      return Promise.resolve();
+    },
+  });
+};
+
+describe('the store double keeps the extent writer contract', () => {
+  for (const contractCase of EXTENT_WRITER_CONTRACT) {
+    it(contractCase.name, async () => {
+      await expect(contractCase.run(openFakeForExtents), contractCase.mutant).resolves.toBeUndefined();
+    });
+  }
 });
 
 describe('the store double keeps the row-set writer contract', () => {

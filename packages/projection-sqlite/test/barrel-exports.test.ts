@@ -33,7 +33,6 @@ const BARREL_EXPORTS = [
   'openProjectionCompileProbe',
   'openSqliteFactStore',
   'selectBlobFactsSql',
-  'selectExtentSql',
   'storedColumns',
   'storedPrimaryKey',
 ];

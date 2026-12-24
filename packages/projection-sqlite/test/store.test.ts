@@ -34,6 +34,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import {
   BLOB_WRITER_CONTRACT,
+  EXTENT_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
   contractRowSet,
   contractReduceSubject,
@@ -42,6 +43,7 @@ import {
   uncoveredBlobWrite,
   uncoveredRowSetWrite,
   type BlobWriterContractFactory,
+  type ExtentWriterContractFactory,
   type RowSetWriterContractFactory,
 } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
@@ -1797,6 +1799,36 @@ function rowSetStoredBytes(at: string = directory): Record<string, number> {
     database.close();
   }
 }
+
+/** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
+const openForExtentContract: ExtentWriterContractFactory = () => {
+  const at = mkdtempSync(safePath.join(directory, 'extent-contract-'));
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  return Promise.resolve({
+    store: opened,
+    loseRealization: ({ rootId, treeHash }) => {
+      const database = new DatabaseSync(safePath.join(at, 'projection.db'));
+      try {
+        const lost = database.prepare(
+          'DELETE FROM "resource_realizations" WHERE ("groupId", "groupOrdinal") IN (SELECT r."groupId", r."groupOrdinal" FROM "resource_realizations" AS r'
+          + ' JOIN "extent_tree_groups" AS l ON l."groupId" = r."groupId" WHERE l."storeRootId" = ? AND l."storeTreeHash" = ? LIMIT 1)',
+        ).run(rootId, treeHash);
+        expect(lost.changes).toBe(1);
+      } finally {
+        database.close();
+      }
+      return Promise.resolve();
+    },
+  });
+};
+
+describe('the extent writer contract', () => {
+  for (const contractCase of EXTENT_WRITER_CONTRACT) {
+    it(contractCase.name, async () => {
+      await expect(contractCase.run(openForExtentContract), contractCase.mutant).resolves.toBeUndefined();
+    });
+  }
+});
 
 describe('the row-set writer contract', () => {
   for (const contractCase of ROW_SET_WRITER_CONTRACT) {

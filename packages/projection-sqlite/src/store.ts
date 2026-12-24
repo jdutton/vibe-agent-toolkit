@@ -152,7 +152,7 @@ import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isP
 import { entryPresentAs, markVatCacheRoot, mkdirSyncRealAs, outside } from '@vibe-agent-toolkit/utils/io';
 import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
-import { dropUnlistedGroups, encodeExtentRows, prepareExtentGroupTables, readTree, writeTree, type ExtentGroupTables, type ExtentTablePlan, type StoredTree } from './extent-groups.js';
+import { dropUnlistedGroups, encodeExtentRows, prepareExtentGroupTables, readTree, treeIsWhole, writeTree, type ExtentGroupTables, type ExtentTablePlan, type StoredTree } from './extent-groups.js';
 import {
   BLOB_KEYS_TABLE,
   BLOB_KEY_COLUMN,
@@ -981,7 +981,9 @@ function sleepBriefly(milliseconds: number): void {
 function createSchema(database: DatabaseSync): void {
   // Built from the declaration the shape digest hashes: a store written before a
   // bookkeeping column existed lives under another digest, so `IF NOT EXISTS`
-  // never meets a table of another shape.
+  // never meets a bookkeeping table of another shape. The two columns a group's
+  // rows lead with are not in that digest: a change to them, within one VAT
+  // version, needs the cache cleared.
   for (const table of Object.values(STORE_BOOKKEEPING_TABLES)) {
     database.exec(createBookkeepingTableSql(table));
     for (const statement of createBookkeepingIndexSql(table)) database.exec(statement);
@@ -1128,18 +1130,18 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     })),
     extentGroups: prepareExtentGroupTables(database),
     recordExtent: database.prepare(
-      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}") VALUES (?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}", "groupCount") VALUES (?, ?, ?, ?, ?)`,
     ),
     // A `REPLACE` rather than an `UPDATE`, so a use moves the row's `rowid` as a
     // write does and the tie-break below orders by use too. It carries `writtenAt`
     // over unchanged, and inserts nothing for a key with no manifest row.
     recordExtentUse: database.prepare(
-      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}")`
-      + ` SELECT "storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", ? FROM "${EXTENTS_TABLE}"`
+      `INSERT OR REPLACE INTO "${EXTENTS_TABLE}" ("storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", "${USED_AT_COLUMN}", "groupCount")`
+      + ` SELECT "storeRootId", "storeTreeHash", "${WRITTEN_AT_COLUMN}", ?, "groupCount" FROM "${EXTENTS_TABLE}"`
       + ' WHERE "storeRootId" = ? AND "storeTreeHash" = ?',
     ),
     extentPresent: database.prepare(
-      `SELECT 1 FROM "${EXTENTS_TABLE}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`,
+      `SELECT "groupCount" FROM "${EXTENTS_TABLE}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`,
     ),
     // `LIMIT -1 OFFSET ?` is SQLite's spelling of "everything past the first N".
     // Least recently used first: `usedAt` is stamped by a write and by a served
@@ -1851,39 +1853,40 @@ function readReduceRows(tables: StoreTables, keys: readonly string[], relation: 
  * @param tables - The connection's statements
  * @param key - Which root, which tree
  * @param rows - The extent-scoped tables; any of them may be empty
- * @returns The rows the tree already held, which the write read back to keep the contexts it does
- *   not name: `undefined` for a new tree
+ * @returns The rows the tree already held that the write read back, to file them again with its own
  */
-function writeExtentRows(tables: StoreTables, key: ExtentKey, rows: ExtentScopedRows): StoredTree | undefined {
+function writeExtentRows(tables: StoreTables, key: ExtentKey, rows: ExtentScopedRows): StoredTree {
   const bundle = rows as unknown as Record<string, readonly Record<string, unknown>[]>;
   const groups = tables.extentGroups;
   const contexts = contextsNamedBy(bundle, groups.plans);
   const incoming = new Map(groups.plans.map((plan) => [plan, encodeExtentRows(plan, bundle[plan.spec.key] ?? [])]));
-  let held: StoredTree | undefined;
+  let reread: StoredTree = new Map();
   let evicted = 0;
   let written = 0;
   inTransaction(tables.database, () => {
-    const filed = tables.extentPresent.get(key.rootId, key.treeHash) !== undefined;
     // Under the write lock, so no other command's contexts can land between this read and the write.
-    if (filed) held = readTree(groups, key, groups.plans);
-    written = writeTree(groups, key, incoming, contexts, held);
+    const manifest = tables.extentPresent.get(key.rootId, key.treeHash);
+    const whole = manifest !== undefined && treeIsWhole(groups, key, Number(manifest['groupCount']));
+    const filed = writeTree(groups, key, incoming, contexts, whole);
+    written = filed.inserted;
+    reread = filed.reread;
     // Recorded on every write, including one that names no context at all:
     // the manifest row is the only thing separating "written and empty" from
     // "never written", and an additive write is still a write.
     const now = new Date().toISOString();
-    tables.recordExtent.run(key.rootId, key.treeHash, now, now);
+    tables.recordExtent.run(key.rootId, key.treeHash, now, now, filed.groupCount);
     // AFTER the manifest row, inside the same transaction. Before it, this
     // write's own tree would not yet be in the ordering and a retention of one
     // would evict the newest tree the store had — the one it is replacing.
     evicted = evictPastRetention(tables, key.rootId) + evictRootsPastRetention(tables);
-    if (filed || evicted > 0) dropUnlistedGroups(groups);
+    if (manifest !== undefined || evicted > 0) dropUnlistedGroups(groups);
   });
   countWrite(written);
   // Outside the transaction, because SQLite refuses `incremental_vacuum`
   // inside one, and only when something was actually freed — an ordinary
   // steady-state write evicts nothing and must pay nothing.
   if (evicted > 0) tables.database.exec(INCREMENTAL_VACUUM_SQL);
-  return held;
+  return reread;
 }
 
 /**
@@ -2357,8 +2360,8 @@ function readExtentRows<Table extends ExtentScopedTableName>(
     // them apart, since both produce zero rows from every table — and it is
     // read inside the same snapshot as the tables, so a hit cannot be
     // followed by rows from a different write.
-    if (tables.extentPresent.get(key.rootId, key.treeHash) === undefined) return undefined;
-    return readTree(tables.extentGroups, key, plans);
+    const manifest = tables.extentPresent.get(key.rootId, key.treeHash);
+    return manifest === undefined ? undefined : readTree(tables.extentGroups, key, Number(manifest['groupCount']), plans);
   });
   if (stored === undefined) return { rows: undefined, decoded: 0, slots: [] };
   const rows = Object.fromEntries([...stored].map(([plan, raw]) => [plan.spec.key, decodeRows(plan, raw)]));
@@ -2548,12 +2551,9 @@ export class SqliteFactStore implements FactStore {
   writeExtent(key: ExtentKey, rows: ExtentScopedRows): Promise<void> {
     return promised(() => {
       this.#assertOpen();
-      const held = writeExtentRows(this.#tables, key, rows);
-      if (held !== undefined) {
-        const observed = workCountsObserved();
-        const { decoded, slots } = decodedOf(key, held, observed);
-        countDecoded(decoded, observed ? recordDecoded(this.#ledger, slots) : 0);
-      }
+      const observed = workCountsObserved();
+      const { decoded, slots } = decodedOf(key, writeExtentRows(this.#tables, key, rows), observed);
+      countDecoded(decoded, observed ? recordDecoded(this.#ledger, slots) : 0);
       // Every write replaces the rows of each context it names, in every extent table.
       this.#ledger.decoded.delete(extentLedgerEntry(key));
     });

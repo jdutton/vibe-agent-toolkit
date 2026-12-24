@@ -116,7 +116,7 @@ export type ProjectionTableNamesOfScope<Scope extends string> = {
 /** The tables whose rows are a pure function of a blob's bytes. */
 export type BlobScopedTableName = ProjectionTableNamesOfScope<'blob'>;
 
-/** The eight tables whose rows describe what is present in one tree. */
+/** The tables whose rows describe what is present in one tree. */
 export type ExtentScopedTableName = ProjectionTableNamesOfScope<'extent'>;
 
 /** Some of the projection's tables, each as a flat row array. */
@@ -608,7 +608,7 @@ export interface FactStore {
   /**
    * Record the extent of one tree — **additively, at context granularity**.
    *
-   * **Atomic across the eight tables.** A reader must never observe one table
+   * **Atomic across every extent-scoped table.** A reader must never observe one table
    * updated and another not — a projection half from one tree and half from
    * another is not a projection of anything.
    *
@@ -632,8 +632,8 @@ export interface FactStore {
    * nothing but the blob tier, and enumeration is over half of what the cache
    * exists to save.
    *
-   * The three tables with no context column (`roots`, `resources`,
-   * `resourceTags`) are facts about the tree or about an identity rather than
+   * The tables with no context column (`roots`, `resources`, `resourceTags`,
+   * `claudeRulePatterns`) are facts about the tree or about an identity rather than
    * about one extent's view of it, so they are **merged by primary key**: two
    * commands that both realize a file contribute the same identity row, and
    * whichever writes last writes the same bytes.
@@ -650,6 +650,17 @@ export interface FactStore {
    * the subset a run is owed is `store-hydration.ts`'s job, which is also where
    * the rule for the context-less tables lives. Tables, though, are the
    * caller's to name: a table not requested is never decoded.
+   *
+   * Each table comes back in **primary-key order**, whatever order it was
+   * written in: no value first, numbers by value, strings by their UTF-8 bytes.
+   * Several readers take the first realization of a resource, so the order is
+   * part of the answer.
+   *
+   * A tree the store can tell has **lost rows is a miss**, exactly as one never
+   * written, and the write that follows files it whole.
+   *
+   * `EXTENT_WRITER_CONTRACT` (`@vibe-agent-toolkit/resources/testing`) holds
+   * every backend to these rules and to {@link FactStore.writeExtent}'s.
    */
   readExtent<Table extends ExtentScopedTableName>(
     key: ExtentKey,

@@ -61,7 +61,6 @@ export {
   deleteBlobFactsSql,
   insertSql,
   selectBlobFactsSql,
-  selectExtentSql,
   storedColumns,
   storedPrimaryKey,
 } from './schema-sql.js';

@@ -155,10 +155,11 @@ const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
  *   holds no resources" and "this tree was never scanned" are the same empty
  *   result. `usedAt` (ISO-8601, stamped by a write and by a served read) orders
  *   a root's trees for eviction, least recently used first, `rowid` breaking the
- *   tie; `writtenAt` stays the last write's stamp.
+ *   tie; `writtenAt` stays the last write's stamp. `groupCount` is how many groups the tree was
+ *   made of when written: a tree that lists fewer is damaged, and reads as never written.
  * - `extent_groups` and `extent_tree_groups` are how trees share their rows: the extent-scoped rows
  *   are stored in groups, `extent_groups` holds each group's table (`relation`), the digest of its
- *   rows and how many there are (`rowCount`, checked before a group is reused or a tree served), and
+ *   rows, which part of the table it is (`bucket`) and how many rows there are (`rowCount`, checked before a group is reused or a tree served), and
  *   `extent_tree_groups` lists the groups each tree is made of. A group no tree lists is deleted.
  * - `blob_keys` records, per content key, when a write last held it and the
  *   logical bytes its stored rows measure (`storedRowBytes`, summed over every
@@ -177,12 +178,12 @@ const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
 export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
   extents: {
     name: 'extents',
-    columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, USED_AT],
+    columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, USED_AT, { name: 'groupCount', type: 'INTEGER' }],
     primaryKey: [...EXTENT_KEY_COLUMNS],
   },
   extentGroups: {
     name: 'extent_groups',
-    columns: [GROUP_ID, RELATION, { name: 'digest', type: 'TEXT' }, { name: 'rowCount', type: 'INTEGER' }],
+    columns: [GROUP_ID, RELATION, { name: 'digest', type: 'TEXT' }, { name: 'bucket', type: 'INTEGER' }, { name: 'rowCount', type: 'INTEGER' }],
     primaryKey: [GROUP_ID.name],
     indexes: [[RELATION.name, 'digest']],
   },

@@ -44,19 +44,21 @@ boundary, or every invocation prints it.
 import { ALL_EXTENT_REQUEST, splitProjectionByScope } from '@vibe-agent-toolkit/resources';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
+  DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   openSqliteFactStore,
 } from '@vibe-agent-toolkit/projection-sqlite';
 
-// Both budgets are required: one per byte-budgeted tier.
+// Every budget is required: one per byte-budgeted tier.
 const store = openSqliteFactStore({
   blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+  reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
 });
 
 const { blobs, extent } = splitProjectionByScope(projection);
 // Nothing was read first, so nothing is covered: every held key is written.
-await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], settledAtRead: [] });
+await store.writeBlobFacts({ rows: blobs, coveredAtRead: [], narrowAtRead: [], settledAtRead: [] });
 await store.writeExtent({ rootId, treeHash }, extent);
 
 // Every table; a caller that reads fewer names them, and the rest are never decoded.
@@ -110,12 +112,14 @@ the third:
 A tree does not own its extent-scoped rows. Each table's rows are dealt into 256
 groups by their primary key; `extent_groups` files a group once, under a digest
 of every value in it, with its row count; `extent_tree_groups` lists the groups a
-tree is made of. A write derives and encodes every row of its tree and inserts
+tree is made of, and `extents` records how many there were. A write derives and encodes every row of its tree and inserts
 only the groups no tree holds yet, so two trees one edit apart share nearly
-everything. Rows are read back in primary-key order. A group whose stored rows
-are not as many as its recorded count is rewritten before it is reused, and a
-tree holding one reads as a miss; a value altered in place, the count unchanged,
-is not detected. The tables serve one access pattern, a whole tree by its key: a
+everything. A write to a tree already held adds or replaces the contexts it
+names, and reads back only the groups its own rows fall in. Rows are read back in
+primary-key order. A tree that lists fewer groups than it was made of, lists one
+`extent_groups` does not hold, or has more or fewer rows than those groups record
+reads as a miss, and the write that follows files it whole. A value altered in
+place, the counts unchanged, is not detected. The tables serve one access pattern, a whole tree by its key: a
 consumer that filters on any other column (a path, a directory, a content key, a
 resource kind) gets a full table scan, and would have to bring its own indexes.
 

@@ -14,11 +14,10 @@
  *
  * So {@link FakeFactStore} is deliberately the dumbest store that can
  * answer: one bundle per `(rootId, treeHash)`, one bundle per content key, and a
- * counter on every method. It does **not** implement `writeExtent`'s
- * additive-per-context semantics; that contract is a property of a *backend* and
- * is tested against the real one in `projection-sqlite`. What is under test
- * through it is the driver's *reuse rule*, which is backend-independent by
- * construction.
+ * counter on every method. It keeps the contracts of
+ * `@vibe-agent-toolkit/resources/testing` that the shipped backend keeps, so what
+ * is under test through it is the driver's *reuse rule*, which is
+ * backend-independent by construction.
  */
 
 import { countWork, promised } from '@vibe-agent-toolkit/utils';
@@ -72,6 +71,33 @@ const BLOB_COLUMN = 'blob';
 
 /** The projection tables, through the registry's one accessor. */
 const PROJECTION_SPECS = storedRelationSpecs().filter((spec) => isProjectionTable(spec));
+
+/** The tables describing one tree. */
+const EXTENT_SPECS = PROJECTION_SPECS.filter((spec) => spec.scope === 'extent');
+
+type ExtentSpec = (typeof EXTENT_SPECS)[number];
+
+/** A row's primary key, as one text. */
+function identityOf(spec: ExtentSpec, row: Readonly<Record<string, unknown>>): string {
+  return JSON.stringify(spec.primaryKey.map((column) => row[column] ?? null));
+}
+
+/** Primary-key order as a backend stores it: no value first, numbers by value, strings by their UTF-8 bytes. */
+function compareByKey(spec: ExtentSpec, left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>): number {
+  for (const column of spec.primaryKey) {
+    const [a, b] = [left[column] ?? null, right[column] ?? null];
+    if (a === b) continue;
+    if (a === null || b === null) return a === null ? -1 : 1;
+    const order = typeof a === 'number' && typeof b === 'number' ? a - b : Buffer.compare(Buffer.from(a as string), Buffer.from(b as string));
+    if (order !== 0) return order;
+  }
+  return 0;
+}
+
+/** How many rows a bundle holds. */
+function rowCountOf(rows: RowBundle): number {
+  return Object.values(rows).reduce((total, table) => total + table.length, 0);
+}
 
 /** The row-set tables, through the registry's one accessor. */
 const ROW_SET_SPECS = storedRelationSpecs().filter((spec) => isRowSetTable(spec));
@@ -442,7 +468,8 @@ export class FakeFactStore implements FactStore {
   writeBlobFactsCalls = 0;
 
   /** One bundle per `(rootId, treeHash)`; a later write replaces the earlier one. */
-  readonly #extents = new Map<string, ExtentScopedRows>();
+  /** Each tree's rows, and how many it was written with. */
+  readonly #extents = new Map<string, { readonly rows: RowBundle; readonly total: number }>();
 
   /** One bundle per content key, which is the granularity the real read takes. */
   readonly #blobs = new Map<ContentKey, RowBundle>();
@@ -520,7 +547,7 @@ export class FakeFactStore implements FactStore {
    */
   copy(): FakeFactStore {
     const copy = new FakeFactStore(this.#budgets);
-    for (const [key, rows] of this.#extents) copy.#extents.set(key, rows);
+    for (const [key, held] of this.#extents) copy.#extents.set(key, held);
     for (const [key, bundle] of this.#blobs) copy.#blobs.set(key, bundle);
     for (const [key, bytes] of this.#ledger) copy.#ledger.set(key, bytes);
     for (const [text, set] of this.#rowSets) copy.#rowSets.set(text, set);
@@ -837,18 +864,42 @@ export class FakeFactStore implements FactStore {
   }
 
   /**
-   * Store one tree's extent under its key.
-   *
-   * Wholesale replacement, not the additive-per-context merge a real backend
-   * owes — see this file's header on why that contract is tested elsewhere.
+   * Store one tree's extent under its key, replacing the contexts the rows name.
    *
    * @param key - Which root, which tree
-   * @param rows - The eight extent-scoped tables
+   * @param rows - The extent-scoped tables
    */
   writeExtent(key: ExtentKey, rows: ExtentScopedRows): Promise<void> {
     this.writeExtentCalls++;
-    this.#extents.set(extentKeyOf(key), rows);
+    const held = this.#wholeExtent(key);
+    const incoming = rows as unknown as RowBundle;
+    const contexts = new Set(EXTENT_SPECS.flatMap(({ key: table, contextColumn }) => (contextColumn === undefined ? [] : (incoming[table] ?? []).map((row) => row[contextColumn]))));
+    const merged = Object.fromEntries(EXTENT_SPECS.map((spec) => {
+      const written = incoming[spec.key] ?? [];
+      const identities = new Set(written.map((row) => identityOf(spec, row)));
+      const kept = (held?.[spec.key] ?? []).filter((row) => (spec.contextColumn === undefined ? !identities.has(identityOf(spec, row)) : !contexts.has(row[spec.contextColumn])));
+      return [spec.key, [...kept, ...written].sort((left, right) => compareByKey(spec, left, right))];
+    }));
+    this.#extents.set(extentKeyOf(key), { rows: merged, total: rowCountOf(merged) });
     return Promise.resolve();
+  }
+
+  /** One tree's rows, or `undefined` when it was never written or has lost one since. */
+  #wholeExtent(key: ExtentKey): RowBundle | undefined {
+    const held = this.#extents.get(extentKeyOf(key));
+    if (held === undefined) return undefined;
+    return rowCountOf(held.rows) === held.total ? held.rows : undefined;
+  }
+
+  /**
+   * Lose one realization of a tree, as a fault in a backend's file would.
+   *
+   * @param key - The tree
+   */
+  loseRealization(key: ExtentKey): void {
+    const held = this.#extents.get(extentKeyOf(key));
+    if (held === undefined) throw new Error('no such tree');
+    this.#extents.set(extentKeyOf(key), { ...held, rows: { ...held.rows, resourceRealizations: (held.rows['resourceRealizations'] ?? []).slice(1) } });
   }
 
   /**
@@ -864,7 +915,7 @@ export class FakeFactStore implements FactStore {
     request: ExtentRequest<Table>,
   ): Promise<Pick<ExtentScopedRows, Table> | undefined> {
     this.readExtentCalls++;
-    const held = this.#extents.get(extentKeyOf(key));
+    const held = this.#wholeExtent(key);
     if (held === undefined) return Promise.resolve(undefined);
     const picked = Object.fromEntries(request.tables.map((table) => [table, held[table]]));
     return Promise.resolve(picked as unknown as Pick<ExtentScopedRows, Table>);

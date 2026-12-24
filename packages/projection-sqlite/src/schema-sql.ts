@@ -476,6 +476,23 @@ export function insertGroupRowSql(spec: StoredTableSpec): string {
   return insertInto(spec.name, [...GROUP_ROW_COLUMNS, ...spec.columns]);
 }
 
+/** How many rows one table holds for one tree, bound as {@link selectExtentSql} is. */
+export function countTreeRowsSql(spec: StoredTableSpec): string {
+  return `SELECT COUNT(*) AS "total" FROM ${treeRowsSql(spec)}`;
+}
+
+/** The groups of one tree holding a row of the contexts in a JSON array, bound as {@link selectExtentSql} is and then that array. */
+export function groupsOfContextsSql(spec: StoredTableSpec, contextColumn: string): string {
+  return `SELECT DISTINCT l.${quoteIdentifier(GROUP_ID_COLUMN)} AS "id" FROM ${treeRowsSql(spec)}`
+    + ` AND r.${quoteIdentifier(contextColumn)} IN (SELECT value FROM json_each(?))`;
+}
+
+/** One table's rows of one group, in the order they were filed. */
+export function selectGroupRowsSql(spec: StoredTableSpec): string {
+  return `SELECT ${spec.columns.map((name) => quoteIdentifier(name)).join(', ')} FROM ${quoteIdentifier(spec.name)}`
+    + ` WHERE ${quoteIdentifier(GROUP_ID_COLUMN)} = ? ORDER BY ${quoteIdentifier(GROUP_ORDINAL_COLUMN)}`;
+}
+
 /** How many rows one table holds under one group. */
 export function countGroupRowsSql(spec: StoredTableSpec): string {
   return `SELECT COUNT(*) AS "total" FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(GROUP_ID_COLUMN)} = ?`;
@@ -492,16 +509,22 @@ export function deleteGroupRowsSql(spec: StoredTableSpec): string {
  *
  * The order is stated because the groups a row can be in have none, and it is part of the answer:
  * several readers take the first realization of a resource. Rows of equal key (one holding a NULL)
- * share a group and keep their order in it. The `CROSS JOIN` makes SQLite walk the tree's groups
- * and look each up, never scan the table for them.
+ * share a group and keep their order in it.
  */
 export function selectExtentSql(spec: StoredTableSpec): string {
   const column = (name: string): string => `r.${quoteIdentifier(name)}`;
-  const id = quoteIdentifier(GROUP_ID_COLUMN);
-  return `SELECT ${spec.columns.map((name) => column(name)).join(', ')} FROM ${quoteIdentifier(EXTENT_TREE_GROUPS_TABLE)} AS l`
-    + ` CROSS JOIN ${quoteIdentifier(spec.name)} AS r ON r.${id} = l.${id}`
-    + ` WHERE l."relation" = ? AND ${extentKeyPredicate()}`
+  return `SELECT ${spec.columns.map((name) => column(name)).join(', ')} FROM ${treeRowsSql(spec)}`
     + ` ORDER BY ${[...spec.primaryKey, GROUP_ORDINAL_COLUMN].map((name) => column(name)).join(', ')}`;
+}
+
+/**
+ * One table's rows `r` of one tree through its links `l`. The `CROSS JOIN` makes SQLite walk the
+ * tree's groups and look each up, never scan the table for them.
+ */
+function treeRowsSql(spec: StoredTableSpec): string {
+  const id = quoteIdentifier(GROUP_ID_COLUMN);
+  return `${quoteIdentifier(EXTENT_TREE_GROUPS_TABLE)} AS l CROSS JOIN ${quoteIdentifier(spec.name)} AS r ON r.${id} = l.${id}`
+    + ` WHERE l."relation" = ? AND ${extentKeyPredicate()}`;
 }
 
 /**

@@ -99,6 +99,16 @@ function damage(sql: string): number {
   }
 }
 
+/** The one number a query of the store file answers, as `n`. */
+function count(sql: string): number {
+  const database = new DatabaseSync(safePath.join(directory, 'projection.db'), { readOnly: true });
+  try {
+    return Number(database.prepare(sql).get()?.['n']);
+  } finally {
+    database.close();
+  }
+}
+
 /** Delete one stored realization, leaving its group's ledger row as it was. */
 function loseOneRow(): void {
   expect(damage('DELETE FROM "resource_realizations" WHERE ("groupId", "groupOrdinal") IN (SELECT "groupId", "groupOrdinal" FROM "resource_realizations" LIMIT 1)')).toBe(1);
@@ -111,7 +121,7 @@ describe('trees share the rows they have in common', () => {
 
     const written = await rowsWrittenBy(tree('two'), extentOf(edited(rows, 7)));
 
-    // One file, one table, one group. Twice the mean group: a hash deals unevenly.
+    // One file, one table, one group: at most four times the mean, since a hash deals unevenly.
     expect(written).toBeGreaterThan(0);
     expect(written).toBeLessThanOrEqual((FILES / GROUPS) * 4);
     expect((await held(tree('one')))?.[7]).toEqual(rows[7]);
@@ -143,6 +153,50 @@ describe('trees share the rows they have in common', () => {
     const rows = realizations(2);
     await expect(store.writeExtent(tree('one'), extentOf([...rows, ...rows]))).rejects.toThrow(/same primary key/u);
     expect(await held(tree('one'))).toBeUndefined();
+  });
+});
+
+describe('a tree written again', () => {
+  it('leaves no group behind that no tree lists', async () => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    await store.writeExtent(tree('one'), extentOf(edited(rows, 7)));
+    expect(await held(tree('one'))).toEqual(edited(rows, 7));
+    expect(count('SELECT COUNT(*) AS "n" FROM "extent_groups" WHERE "groupId" NOT IN (SELECT "groupId" FROM "extent_tree_groups")')).toBe(0);
+    expect(count('SELECT COUNT(*) AS "n" FROM "resource_realizations"')).toBe(FILES);
+  });
+
+  it('reads back, for a small context added to a large tree, only the groups it joins', async () => {
+    const rows = realizations(FILES);
+    const closure = realizations(3, CLOSURE_CONTEXT);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    __resetWorkCountersForTest();
+
+    await store.writeExtent(tree('one'), extentOf(closure, CLOSURE_CONTEXT));
+
+    // Three rows and one context: four groups at most, each at most four times the mean.
+    const counters = readWorkCounters();
+    expect(counters['store.rows.decoded.persistent']).toBeLessThanOrEqual(4 * (FILES / GROUPS) * 4);
+    expect(counters['store.rows.written.persistent']).toBeLessThanOrEqual(4 * (FILES / GROUPS) * 4);
+    expect(await held(tree('one'))).toEqual([...closure, ...rows]);
+  });
+
+  it('replaces the rows of the context it names wherever they were, and keeps the others', async () => {
+    const closure = realizations(FILES, CLOSURE_CONTEXT);
+    await store.writeExtent(tree('one'), extentOf(realizations(FILES)));
+    await store.writeExtent(tree('one'), extentOf(closure, CLOSURE_CONTEXT));
+    await store.writeExtent(tree('one'), extentOf(realizations(2)));
+    expect(await held(tree('one'))).toEqual([...closure, ...realizations(2)]);
+  });
+});
+
+describe('a string that is not well-formed Unicode', () => {
+  it('is compared as SQLite stores it', async () => {
+    // `resources` has no context column, so a second write is matched to the held row by its key.
+    const resource = { ...sampleExtentRows('root-1').resources[0], resourceId: 'res-\uD800' } as ExtentScopedRows['resources'][number];
+    await store.writeExtent(tree('one'), { ...extentOf([]), resources: [resource] });
+    await store.writeExtent(tree('one'), { ...extentOf([], CLOSURE_CONTEXT), resources: [resource] });
+    expect((await store.readExtent(tree('one'), ALL_EXTENT_REQUEST))?.resources).toEqual([{ ...resource, resourceId: 'res-\uFFFD' }]);
   });
 });
 
@@ -196,9 +250,35 @@ describe('a group whose rows are not all there', () => {
     expect(extent?.resourceRealizations).toHaveLength(3);
   });
 
-  it('is a miss when its ledger row is what went', async () => {
-    await store.writeExtent(tree('one'), extentOf(realizations(FILES)));
-    expect(damage('DELETE FROM "extent_groups" WHERE "groupId" = (SELECT MIN("groupId") FROM "extent_groups" WHERE "relation" = \'resource_realizations\')')).toBe(1);
+  it.each([
+    ['one link', 'DELETE FROM "extent_tree_groups" WHERE "groupId" = (SELECT MIN("groupId") FROM "extent_tree_groups" WHERE "relation" = \'resource_realizations\')'],
+    ['every link', 'DELETE FROM "extent_tree_groups"'],
+    ['one ledger row', 'DELETE FROM "extent_groups" WHERE "groupId" = (SELECT MIN("groupId") FROM "extent_groups" WHERE "relation" = \'resource_realizations\')'],
+  ])('is a miss when what went is %s, and is whole after the next write', async (_label, sql) => {
+    const rows = realizations(FILES);
+    await store.writeExtent(tree('one'), extentOf(rows));
+    expect(damage(sql)).toBeGreaterThan(0);
+    expect(await held(tree('one'))).toBeUndefined();
+    await store.writeExtent(tree('one'), extentOf(rows));
+    expect(await held(tree('one'))).toEqual(rows);
+  });
+
+  it.each([
+    ['its ledger row', false],
+    ['its ledger row and its rows', true],
+  ])('never answers with another tree\'s rows, once %s went and the id was given again', async (_label, rowsToo) => {
+    // One realization, so the newest group is the one lost and the one written next takes its id.
+    const [first, second] = realizations(2);
+    if (first === undefined || second === undefined) throw new Error('two realizations');
+    await store.writeExtent(tree('one'), extentOf([first]));
+    const newest = '(SELECT "groupId" FROM "extent_tree_groups" WHERE "relation" = \'resource_realizations\')';
+    if (rowsToo) expect(damage(`DELETE FROM "resource_realizations" WHERE "groupId" = ${newest}`)).toBe(1);
+    // Every other ledger row stays at a lower id only when this one was the highest: lose the higher ones too.
+    expect(damage(`DELETE FROM "extent_groups" WHERE "groupId" >= ${newest}`)).toBeGreaterThan(0);
+
+    await store.writeExtent(tree('two'), extentOf([second]));
+
+    expect(await held(tree('two'))).toEqual([second]);
     expect(await held(tree('one'))).toBeUndefined();
   });
 });
