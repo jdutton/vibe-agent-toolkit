@@ -247,6 +247,7 @@ describe('a built skill validated against a view that predates the build', () =>
         registries,
         unreadable: 'refuse',
         outputs: [safePath.join(root, 'out', 'demo')],
+        checkUnreferencedFiles: false,
       });
     });
 

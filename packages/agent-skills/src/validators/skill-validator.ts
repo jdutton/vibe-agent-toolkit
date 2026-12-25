@@ -203,7 +203,7 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
 
   // Unreferenced file detection
   if (options.checkUnreferencedFiles) {
-    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side, unreadable: options.unreadable }, linkedFiles, issues, runContentOf(run.dispatcher));
+    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side, unreadable: options.unreadable }, { read: linkedFiles.map(({ path }) => path), isAccountedFor: () => false }, issues, runContentOf(run.dispatcher));
   }
 
   // Build metadata
@@ -542,27 +542,32 @@ function listMarkdownFiles(
   return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, throughLink: false, unreadable: { degrade } });
 }
 
+/** The files a skill's links reach, SKILL.md aside. */
+export interface ReachedFiles {
+  /** Those the walk read: each may also name a file in words. */
+  readonly read: readonly string[];
+  /** Whether a file the walk did not read is one a link points at, or one the skill has another use for. */
+  readonly isAccountedFor: (path: string) => boolean;
+}
+
 /**
  * Detect .md files in the skill directory that are not reachable from SKILL.md.
  *
  * Excludes SKILL.md, CLAUDE.md, and navigation file patterns (README.md, etc.).
  */
-async function detectUnreferencedFiles(
+export async function detectUnreferencedFiles(
   skillPath: string,
   skillDir: string,
   where: Parameters<typeof listMarkdownFiles>[1],
-  linkedFiles: readonly LinkedFileWalkRecord[],
+  reached: ReachedFiles,
   issues: ValidationIssue[],
   content: RunContentCache,
 ): Promise<void> {
   const { locationRoot } = where;
   const listed = await listMarkdownFiles(skillDir, where, issues);
 
-  // Collect all visited paths (SKILL.md + linked files)
-  const visitedPaths = new Set<string>([safePath.resolve(skillPath)]);
-  for (const lf of linkedFiles) {
-    visitedPaths.add(lf.path);
-  }
+  // SKILL.md and every file read from it: what may also name a file in words.
+  const visitedPaths = new Set<string>([safePath.resolve(skillPath), ...reached.read]);
 
   const unreferencedFiles: string[] = [];
 
@@ -575,8 +580,7 @@ async function detectUnreferencedFiles(
       continue;
     }
 
-    // Skip files that were visited during traversal
-    if (visitedPaths.has(absPath)) {
+    if (visitedPaths.has(absPath) || reached.isAccountedFor(absPath)) {
       continue;
     }
 

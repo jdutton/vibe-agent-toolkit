@@ -1029,19 +1029,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** [`settings-compat-checker.ts`](../../packages/claude-marketplace/src/settings/settings-compat-checker.ts)
 - **Fix:** read the manifest in the check, and treat an object in `hooks` as a hooks file.
 
-### `vat audit --warn-unreferenced-files` checks no skill the project config declares
-
-- **Severity:** Important · **Effort:** S · **User-visible:** yes, as findings that are missing
-- **Mechanism:** the option reaches only `validateSkill`, the lane of a skill no config governs. A skill
-  that `skills.include` matches goes through `validateSkillForPackaging`, which never runs the check, and
-  nothing says so.
-- **Reproduce:** a project whose config has `skills.include: ["skills/a/SKILL.md"]`, and `skills/a` and
-  `skills/b` each with an `orphan.md` nothing links. `vat audit . --warn-unreferenced-files` reports
-  `skills/b/orphan.md` only, and `vat audit skills/a --warn-unreferenced-files` is `ok`.
-- **Where:** `warnUnreferencedFiles` in [`audit.ts`](../../packages/cli/src/commands/audit.ts);
-  `detectUnreferencedFiles` in [`skill-validator.ts`](../../packages/agent-skills/src/validators/skill-validator.ts)
-- **Fix:** run the check in both lanes, leaving out what the skill's `files:` ships.
-
 ### `vat audit` reads one marketplace.json several times, so its findings can describe two versions
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** only when the file is saved during the run

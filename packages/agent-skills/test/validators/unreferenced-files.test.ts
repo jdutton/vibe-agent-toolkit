@@ -10,8 +10,9 @@ import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { type InjectedErrno, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
+import type { SkillValidationSharedContext } from '../../src/validators/packaging-validator.js';
 import type { ValidationResult } from '../../src/validators/types.js';
-import { createSkillContent, setupTempDir, validateSkillWithUnreferencedFileCheck } from '../test-helpers.js';
+import { createSkillContent, setupTempDir, validateForPackagingInRun, validateSkillWithUnreferencedFileCheck } from '../test-helpers.js';
 
 const UNREFERENCED = 'Markdown file not referenced from SKILL.md link graph: ';
 const UNREADABLE_CODE = 'SCAN_PATH_UNREADABLE';
@@ -109,5 +110,46 @@ describe('markdown files nothing in the skill links to', () => {
 
     await expect(validatedWhileRefused(skillPath, [safePath.join(dirname(skillPath), 'locked')], 'EMFILE'))
       .rejects.toThrow(expect.objectContaining({ code: 'FS_FAULT', errno: 'EMFILE', side: 'source' }));
+  });
+});
+
+/** Every unreferenced-file finding and refusal of the skill at `skillPath`, checked as a declared one. */
+async function declared(skillPath: string, config: Parameters<typeof validateForPackagingInRun>[2], shared: Partial<Omit<SkillValidationSharedContext, 'registries'>>): Promise<string[]> {
+  const { allErrors } = await validateForPackagingInRun(skillPath, {}, config, 'source', { locationRoot: dirname(skillPath), ...shared });
+  return allErrors
+    .filter(({ code }) => ['SKILL_UNREFERENCED_FILE', 'SKILL_IMPLICIT_REFERENCE', UNREADABLE_CODE].includes(code))
+    .map(({ code, location }) => `${code} ${location ?? ''}`);
+}
+
+// The lane of a skill a config declares: how deep its links are followed, and what is left out of its bundle,
+// say nothing about whether a file is linked.
+describe('markdown files nothing in a declared skill links to', () => {
+  const { getTempDir } = setupTempDir('unreferenced-declared-');
+
+  it('names each one, and none that is linked past the depth, left out of the bundle, shipped by files: or test input', async () => {
+    const skillPath = plant(getTempDir(), '\n# Notes\n\nSee [one](one.md), [out](out.md) and `named.md`.\n', ['two.md', 'out.md', 'named.md', 'loose.md', 'evals/case.md', 'given.md', 'more/a.md']);
+    writeFileSync(safePath.join(dirname(skillPath), 'one.md'), '# One\n\nSee [two](two.md).\n');
+    writeFileSync(safePath.join(dirname(skillPath), 'evals', 'evals.json'), '{}');
+    const config = {
+      linkFollowDepth: 0,
+      excludeReferencesFromBundle: { rules: [{ patterns: ['**/out.md'] }] },
+      files: [{ source: 'given.md', dest: 'given.md' }, { source: 'more/*.md', dest: 'more/' }],
+    } as const;
+
+    expect(await declared(skillPath, config as never, { checkUnreferencedFiles: true })).toEqual(['SKILL_UNREFERENCED_FILE loose.md', 'SKILL_IMPLICIT_REFERENCE named.md']);
+    expect(await declared(skillPath, config as never, { checkUnreferencedFiles: false })).toEqual([]);
+  });
+
+  it('reports a directory it cannot list, and still names the files it can see', async () => {
+    const skillPath = plant(getTempDir(), '\n# Notes\n', ['loose.md', LOCKED_NOTE]);
+    const locked = safePath.join(dirname(skillPath), 'locked');
+    // One fault answers one call, and the crawl of the project lists it before this check does.
+    const refusal = { family: 'list', op: 'readdir', path: (path: string) => path === locked, errno: 'EACCES' } as const;
+    const session = installFaultFs({ within: dirname(skillPath), faults: [refusal, { ...refusal }] });
+    try {
+      expect(await declared(skillPath, undefined, { checkUnreferencedFiles: true, unreadable: { degrade: () => {} } })).toEqual([`${UNREADABLE_CODE} locked`, 'SKILL_UNREFERENCED_FILE loose.md']);
+    } finally {
+      session.restore();
+    }
   });
 });

@@ -286,6 +286,7 @@ export async function reviewSkill(pathArg: string, options: SkillReviewOptions, 
       unreadable: 'refuse',
       // A review only reads the project.
       outputs: [],
+      checkUnreferencedFiles: false,
     }),
   );
   // The anchor root for a single-skill review is the skill's own project

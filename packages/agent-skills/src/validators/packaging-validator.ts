@@ -50,12 +50,13 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues, unreadableGlobPathToIssue } from '../files-config.js';
+import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry, unreadableGlobPathToIssue } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
+  insideAnyOf,
   partitionTestInputFileEntries,
   resolveTestInputDirs,
   testInputExcludeRules,
@@ -76,6 +77,7 @@ import {
 } from './portability-issues.js';
 import { materializeIssue } from './rule-engine/index.js';
 import { REGISTRY_INCLUDE, type RunSkillRegistries } from './run-skill-registries.js';
+import { detectUnreferencedFiles } from './skill-validator.js';
 import { SOURCE_ONLY_CODES } from './source-only-codes.js';
 import {
   VALIDATION_RULES,
@@ -506,6 +508,11 @@ export interface SkillValidationSharedContext {
    * (`vat skills validate`, `vat audit`). Required: only the calling verb knows.
    */
   outputs: readonly string[];
+  /**
+   * Whether to report markdown in the skill's directory that nothing in the skill links to. Required:
+   * a verb whose flag asks for it must not lose the answer for the skills a config declares.
+   */
+  checkUnreferencedFiles: boolean;
   /** Pre-populated tracker for the repo that contains the skill. */
   gitTracker?: GitTracker;
   /**
@@ -822,6 +829,9 @@ export async function validateSkillForPackaging(
     ...outsideSkillDirLinksToIssues(outsideSkillDirLinks, locationRoot),
   ]);
 
+  const isDeclared = isDeclaredFile(packagedFiles, testInputDirs, projectRoot);
+  appendAll(rawIssues, await unreferencedFileIssues(skillPath, registry as WalkableRegistry, walkOptions, isDeclared, { shared, locationRoot, side }));
+
   const fileCount = bundledFiles.length + 1; // +1 for SKILL.md itself
   const maxLinkDepth = maxBundledDepth;
 
@@ -917,6 +927,39 @@ export async function validateSkillForPackaging(
       excludedReferences: excludedDetails,
     },
   };
+}
+
+/** Whether a file is in a skill's directory for a reason its config gives: a `files:` entry ships it, or it is test input. */
+function isDeclaredFile(packagedFiles: readonly SkillFileEntry[], testInputDirs: readonly string[], projectRoot: string): (path: string) => boolean {
+  const isTestInput = insideAnyOf(testInputDirs);
+  return (path) => isTestInput(path) || packagedFiles.some((entry) =>
+    safePath.resolve(projectRoot, entry.source) === path || globEntryDest(entry, projectRoot, path) !== undefined);
+}
+
+/**
+ * The markdown in the skill's directory that nothing in the skill links to, when the run asks for it.
+ * Every link is followed, whatever the bundle holds: neither the depth nor an exclude rule makes a file unreferenced.
+ */
+async function unreferencedFileIssues(
+  skillPath: string,
+  registry: WalkableRegistry,
+  walkOptions: Parameters<typeof walkLinkGraph>[2],
+  isDeclared: (path: string) => boolean,
+  { shared, locationRoot, side }: { readonly shared: SkillValidationSharedContext; readonly locationRoot: string; readonly side: FsSide },
+): Promise<ValidationIssue[]> {
+  if (!shared.checkUnreferencedFiles) return [];
+  const issues: ValidationIssue[] = [];
+  const linked = walkLinkGraph(registry.getResource(safePath.resolve(skillPath))?.id ?? '', registry, { ...walkOptions, maxDepth: Infinity, excludeRules: [] });
+  const notRead = new Set([...linked.bundledAssets, ...linked.deferredAssets, ...linked.excludedReferences.map(({ path }) => path)]);
+  await detectUnreferencedFiles(
+    skillPath,
+    dirname(skillPath),
+    { locationRoot, side, unreadable: unreadableGlobPathsOf(shared) },
+    { read: linked.bundledResources.map(({ filePath }) => filePath), isAccountedFor: (path) => notRead.has(path) || isDeclared(path) },
+    issues,
+    runContentOf(shared.registries.dispatcher),
+  );
+  return issues;
 }
 
 /** How a file not admitted is resolved: by the project's `resources.validation`, matched at its project-relative path. */
