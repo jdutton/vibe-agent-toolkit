@@ -13,16 +13,8 @@
  *
  * So the first case here is not about answers at all. It wraps the projection's
  * row arrays in counting `Proxy`s and asserts that issuing FORTY queries starts
- * no more whole-array scans of `resource_extents`, `zone_provenance` and
- * `blob_references` than issuing ONE. That count is the thing the hoist moves,
+ * no more whole-array scans of any table it reads than issuing ONE. That count is the thing the hoist moves,
  * and it goes red the moment the index is deleted.
- *
- * ⚠️ `resource_realizations` is deliberately held to a NARROWER claim — see
- * {@link DERIVED_INDEX_SCANS}. `claudeAncestry` and `selectRules` both walk that
- * array per query, and they must: the ancestry chain and the rule selection are
- * the two genuinely path-dependent halves of the answer. Only the DERIVED
- * indexes this module used to rebuild per call (`.find`, `.map`, `.filter`) are
- * claimed flat.
  *
  * ## The memo is keyed on projection IDENTITY, so a fixture must not share one
  *
@@ -69,20 +61,10 @@ const SCAN_STARTERS: ReadonlySet<PropertyKey> = new Set<PropertyKey>([
   Symbol.iterator,
 ]);
 
-/**
- * The scan starters that build a DERIVED INDEX rather than walk the array once.
- *
- * `resource_realizations` is iterated per query by `claudeAncestry` and
- * `selectRules` (`Symbol.iterator`), and that is the answer's path-dependent
- * half — hoisting it would be wrong, not slow. What this module used to rebuild
- * per query is the `.find` for the queried path plus the `pathOf`/`idOf`/
- * `realizationOf`/`keyOf` maps, and those are the three members named here.
- */
-const DERIVED_INDEX_SCANS: readonly string[] = ['find', 'map', 'filter'];
-
 /** The projection tables this witness watches. */
 const WATCHED_TABLES = [
   'resourceRealizations',
+  'resourceTags',
   'resourceExtents',
   'zoneProvenance',
   'blobReferences',
@@ -125,42 +107,28 @@ function countingProjection(projection: Projection, counts: ScanCounts): Project
  *
  * @param counts - The tally
  * @param table - The table to total
- * @param members - Restrict to these members, or every member when omitted
  * @returns The total
  */
-function scansOf(counts: ScanCounts, table: WatchedTable, members?: readonly string[]): number {
+function scansOf(counts: ScanCounts, table: WatchedTable): number {
   let total = 0;
   for (const [key, count] of counts) {
-    const [keyTable, keyMember] = key.split('.');
-    if (keyTable !== table) continue;
-    if (members !== undefined && !members.includes(keyMember ?? '')) continue;
-    total += count;
+    if (key.split('.')[0] === table) total += count;
   }
   return total;
 }
 
 /**
- * The four numbers the witness compares, gathered into ONE object.
+ * What the witness compares, gathered into ONE object.
  *
  * One assertion rather than four, so a failure prints every count side by side:
  * which table regressed and by how much is the whole diagnostic content of this
- * case, and four separate `expect`s would report only the first.
+ * case, and separate `expect`s would report only the first.
  *
  * @param counts - The tally
- * @returns Scan starts per watched table, with `resource_realizations` narrowed
- *   to its derived-index members — see {@link DERIVED_INDEX_SCANS}
+ * @returns Scan starts per watched table
  */
 function scanSummary(counts: ScanCounts): Record<string, number> {
-  return {
-    resourceExtents: scansOf(counts, 'resourceExtents'),
-    zoneProvenance: scansOf(counts, 'zoneProvenance'),
-    blobReferences: scansOf(counts, 'blobReferences'),
-    resourceRealizationsDerivedIndexes: scansOf(
-      counts,
-      'resourceRealizations',
-      DERIVED_INDEX_SCANS,
-    ),
-  };
+  return Object.fromEntries(WATCHED_TABLES.map((table) => [table, scansOf(counts, table)]));
 }
 
 /** The path-scoped rules file both trees hang their glob case off. */
@@ -281,9 +249,12 @@ function realizedPathsOf(projection: Projection): string[] {
 }
 
 describe('the per-projection context-query index', () => {
-  it('starts no more projection-wide scans for forty queries than for one', async () => {
+  it.each([
+    ['files', MODULE_FILES],
+    ['directories', MODULE_FILES.map((file) => file.slice(0, file.lastIndexOf('/')))],
+  ])('starts no more projection-wide scans for forty %s than for one', async (_what, paths) => {
     const projection = await claudeContextFixture(WIDE_TREE);
-    const first = MODULE_FILES[0];
+    const first = paths[0];
     if (first === undefined) throw new Error('fixture produced no module files');
 
     const oneCounts: ScanCounts = new Map();
@@ -294,7 +265,7 @@ describe('the per-projection context-query index', () => {
     // it would pass whatever the implementation did.
     const manyCounts: ScanCounts = new Map();
     const many = countingProjection(projection, manyCounts);
-    for (const path of MODULE_FILES) whatLoadsAt(many, path);
+    for (const path of paths) whatLoadsAt(many, path);
 
     expect(scanSummary(manyCounts), `${QUERY_COUNT} queries rescanned the projection`)
       .toEqual(scanSummary(oneCounts));
@@ -313,17 +284,7 @@ describe('the per-projection context-query index', () => {
     // that would catch the quadratic being MOVED into the index build rather
     // than removed. Both queries admit the same three closure roots; only the
     // number of closures the projection holds differs.
-    expect({
-      resourceExtents: scansOf(wideCounts, 'resourceExtents'),
-      zoneProvenance: scansOf(wideCounts, 'zoneProvenance'),
-      blobReferences: scansOf(wideCounts, 'blobReferences'),
-      resourceRealizations: scansOf(wideCounts, 'resourceRealizations'),
-    }).toEqual({
-      resourceExtents: scansOf(narrowCounts, 'resourceExtents'),
-      zoneProvenance: scansOf(narrowCounts, 'zoneProvenance'),
-      blobReferences: scansOf(narrowCounts, 'blobReferences'),
-      resourceRealizations: scansOf(narrowCounts, 'resourceRealizations'),
-    });
+    expect(scanSummary(wideCounts)).toEqual(scanSummary(narrowCounts));
   });
 
   it('really does issue forty distinct answers, so the counts above are not measuring nothing', async () => {

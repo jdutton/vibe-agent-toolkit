@@ -1248,6 +1248,25 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** a tracked cost, not yet designed: the child is a process of its own so its budget can
   stop it, which is the reason the rows are not shared today.
 
+### A warm `claude_context_*` query decodes lexical references that neither relation reads
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (time, not answers)
+- **Mechanism:** the lens populates again because its `@`-import extents are not in the resources
+  lane's projection. On a warm tree that is a store hit, but through `populate`, which reads the blob
+  tier with `ALL_BLOB_REQUEST`, so it decodes every lexical `blob_references` row the query lane had
+  left undecoded. The two relations need none of them: imports are walked over
+  `harness_blob_imports`, and the references only grade a query's conditions, which neither relation
+  publishes. In a CPU profile on a tree of 33,000 files and 373,000 references the decode was about 2 s.
+- **Reproduce:** `VAT_WORK_COUNTERS=<dir> vat resources query "SELECT count(*) FROM
+  claude_context_loads"` twice with the store on, and compare `store.rows.decoded.persistent` with
+  the same query over `harness_blob_imports`.
+- **Where:** `buildClaudeContextPopulation`
+  ([`claude-context-population.ts`](../../packages/resources/src/projection/claude-context-population.ts)).
+- **Fix:** populate the lens through `populateForQuery`, as the query lane does. `QueryProjection` has
+  no `blobReferences`, so `whatLoadsAt`, the context walk, the regions, the two relations and the closure
+  walk's input all change type, and the condition grading that `vat claude context` publishes must keep
+  its references. The rows come from the same store read, so it cannot serve a stale answer.
+
 ### A parse worker that writes the cache itself warns, and its `fs.lstat` counts are dropped
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, one stderr line per worker, only with

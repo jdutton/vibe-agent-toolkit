@@ -49,6 +49,7 @@ import type {
 
 import { CLAUDE_MD_TAG } from './agentic-tags.js';
 import { CLAUDE_CODE_DOT_CLAUDE, CLAUDE_CODE_ENTRY_NAMES } from './harness/claude-code-entry-names.js';
+import { oncePerTree } from './tree-rows-memo.js';
 
 /** The second project location's directory segment. */
 const DOT_CLAUDE = CLAUDE_CODE_DOT_CLAUDE;
@@ -105,6 +106,20 @@ export function ancestorDirectories(queryDir: string): string[] {
   return dirs;
 }
 
+/** The tree's `CLAUDE.md` family by the directory that holds each file. */
+const claudeMdByDirectory = oncePerTree((realizations, tags): ReadonlyMap<string, readonly ResourceRealizationRow[]> => {
+  const claudeMd = new Set(
+    tags.filter((row) => row.tag === CLAUDE_MD_TAG).map((row) => row.resourceId),
+  );
+  const byDir = new Map<string, ResourceRealizationRow[]>();
+  for (const row of realizations) {
+    if (row.isDirectory || !claudeMd.has(row.resourceId)) continue;
+    const rows = byDir.get(row.dir);
+    if (rows === undefined) byDir.set(row.dir, [row]); else rows.push(row);
+  }
+  return byDir;
+});
+
 /**
  * The `CLAUDE.md` chain a session started in `queryDir` loads at launch.
  *
@@ -119,16 +134,7 @@ export function claudeAncestry(
   tags: readonly ResourceTagRow[],
   queryDir: string,
 ): AncestryEntry[] {
-  const claudeMd = new Set(
-    tags.filter((row) => row.tag === CLAUDE_MD_TAG).map((row) => row.resourceId),
-  );
-  const byDir = new Map<string, ResourceRealizationRow[]>();
-  for (const row of realizations) {
-    if (row.isDirectory || !claudeMd.has(row.resourceId)) continue;
-    const rows = byDir.get(row.dir);
-    if (rows === undefined) byDir.set(row.dir, [row]); else rows.push(row);
-  }
-
+  const byDir = claudeMdByDirectory(realizations, tags);
   const chain: AncestryEntry[] = [];
   // ⚠️ Deduplicated by identity, and the case is real rather than defensive: a
   // query INSIDE `.claude/` visits `.claude` as a directory of its own, so
