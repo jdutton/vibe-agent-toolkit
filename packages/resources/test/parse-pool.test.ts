@@ -12,11 +12,12 @@
  * claim and which a green suite would otherwise not notice losing:
  *
  * - **Laziness.** Creating a pool must spawn nothing. Asserted against
- *   `process.report.getReport().workers`, which is Node's own view of the
- *   thread table rather than bookkeeping this module keeps about itself — the
- *   spawn-count-a-module-increments oracle proves only that the module agrees
- *   with itself. The counts are compared as DELTAS because the unit pool runs
- *   this file inside a vitest worker thread.
+ *   `io.process.threads`, counted where the io module starts a thread: Node 22
+ *   and 24 leave a thread that has only just started out of
+ *   `process.report.getReport().workers`. Threads that have loaded or exited
+ *   are read from that report, Node's own view (`workerThreadCount`). Both are
+ *   compared as DELTAS because the unit pool runs this file inside a vitest
+ *   worker thread.
  * - **Clone safety.** The wire payload must survive `structuredClone`
  *   unchanged. A companion test pins the reason the payload is `ParseFacts` and
  *   not `ParseResult`: a `!!binary` frontmatter value is a `Buffer`, and
@@ -443,6 +444,7 @@ describe('ParsePool.warm', () => {
 
     pool.warm();
     const [thread] = unreferenced.mock.contexts as Worker[];
+    expect(thread, 'warm started a thread').toBeDefined();
     await new Promise<void>((resolve) => {
       thread?.once('exit', () => resolve());
     });
