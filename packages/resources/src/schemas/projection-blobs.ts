@@ -76,7 +76,7 @@ export const BlobRowSchema = z.object({
     .describe('How many U+FFFD REPLACEMENT CHARACTERs the decode produced — a count of characters, not of malformed bytes, and one malformed run can collapse to a single U+FFFD. 0 for a clean decode, INCLUDING a document whose own text legitimately contains U+FFFD (the decode is attempted in fatal mode first, so valid input is never accused). Greater than 0 is proof the bytes are not valid in `encoding` — that much of this blob\'s indexed text is already garbage'),
   tokenEstimate: z.number().int().nonnegative().describe('Estimated token count for LLM context — over the WHOLE decoded text. What a harness charges for this blob as a memory file is `harness_blob_facts.injectedTokens`'),
   frontmatter: z.record(z.string(), JsonValueSchema).nullable()
-    .describe('Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue'),
+    .describe('Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping: no block and an empty one alike, which skill_text_facts.frontmatterFence tells apart for a markdown blob. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue'),
   frontmatterValue: z.string().nullable()
     .describe('The decoded frontmatter mapping in the frontmatter codec encoding (frontmatter-codec.ts), exact for every value YAML decodes to; null exactly when frontmatter is null. What a resource\'s frontmatter is rebuilt from'),
   frontmatterError: z.string().nullable()
@@ -311,7 +311,7 @@ export const BlobSectionRowSchema = z.object({
   blob: ContentKeySchema.describe(BLOB_FK_DESC),
   ordinal: z.number().int().nonnegative().describe('0-based document order — NOT the heading tree order'),
   depth: z.number().int().min(1).max(6).describe('Heading level, 1 for #'),
-  title: z.string(),
+  title: z.string().describe('The heading\'s text as a reader sees it, its markup dropped: `[1.2.0](url)` is "1.2.0". The text slug is made from; a link in the heading is a blob_references row on the same line'),
   slug: z.string().describe('GitHub-slugger slug, WITHOUT the -N occurrence suffix — see slugOccurrence'),
   slugOccurrence: z.number().int().nonnegative()
     .describe('0 for the first heading with this slug in the blob, 1 for the second, etc.'),

@@ -21,7 +21,8 @@
           "description": "Heading level, 1 for #"
         },
         "title": {
-          "type": "string"
+          "type": "string",
+          "description": "The heading's text as a reader sees it, its markup dropped: `[1.2.0](url)` is \"1.2.0\". The text slug is made from; a link in the heading is a blob_references row on the same line"
         },
         "slug": {
           "type": "string",

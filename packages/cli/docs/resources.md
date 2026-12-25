@@ -310,13 +310,17 @@ WITH manifests AS MATERIALIZED (
 SELECT ...
 ```
 
-**Writing a check that stays fast.** Three shapes make SQLite scan where an index would answer:
+**Writing a check that stays fast.** Four shapes make SQLite do more work than the question needs:
 
 - A correlated lookup into `data__values` must name its whole key (`root`, `path`, `variant`, `doc`,
   `pointer`), or it scans the file's rows for every outer row.
 - A `GLOB` whose pattern is computed per row never uses an index. To read the entries below a
   pointer `p || '/x'`, put a key range in front: `pointer >= p || '/x/' AND pointer < p || '/x0'`
   (`0` is the character after `/`).
+- A check can slow down because ANOTHER check routed more files. Joining `data__routes` to
+  `data__nodes`, SQLite may start from the nodes of every routed file instead of the few routes the
+  check wants. Write `data__routes r CROSS JOIN data__nodes n ON n.blob = r.blob AND n.variant =
+  r.variant`: SQLite never reorders a `CROSS JOIN`, so the routes come first.
 - Each `REGEXP` is one JavaScript call per row it is tested on. When the pattern holds a literal,
   put an `instr()` test for that literal in front, so SQLite rules most rows out before the call.
 
@@ -326,6 +330,34 @@ drops everything after it. Placeholders are `?` only; a named one (`:p`, `@p`, `
 `#$`) is refused. Rows of a statement without `ORDER BY` come in the same order warm or cold:
 primary-key order for a plain scan of one relation; a join, `GROUP BY` or `DISTINCT` follows the
 plan.
+
+**Content relations**: what a file's bytes say, one set of rows per distinct content. `blob` is
+`resource_realizations.contentKey`, which gives the paths:
+
+| Relation | Key | Other columns |
+|---|---|---|
+| `blobs` | `contentKey` | `bytes`, `encoding`, `encodingSource`, `replacementCharacters`, `tokenEstimate`, `frontmatter`, `frontmatterValue`, `frontmatterError`, `frontmatterNotAMapping`, `anchors`, `wordCount`, `proseCodeUnits`, `codeBlockCodeUnits`, `linkCount`, `headingCount`, `sectionCount`, `findingCount` |
+| `blob_references` | `blob`, `ordinal` | `rawRef`, `text`, `line`, `column`, `startOffset`, `endOffset`, `astIndex`, `syntacticForm`, `hasExtension`, `leadingAt`, `slashCount`, `variableExpansion`, `inCodeSpan`, `inFence` |
+| `blob_sections` | `blob`, `ordinal` | `depth`, `title`, `slug`, `slugOccurrence`, `parentOrdinal`, `lineStart`, `lineEnd`, `bytes`, `tokens` |
+| `blob_conditions` | `blob`, `code`, `ordinal`, `line`, `message` | `severity` |
+| `harness_blob_facts` | `blob`, `harness` | `injectedBytes`, `injectedTokens`, `paths` |
+| `harness_blob_imports` | `blob`, `harness`, `ordinal` | `rawRef`, `target`, `line` |
+| `skill_text_facts` | `blob` | `lineCount`, `h1`, `frontmatterFence` (`none`, `unclosed`, `closed`), `matchCount`, `held` |
+| `skill_text_matches` | `blob`, `ordinal` | `family`, `patternId`, `line`, `matchText`, `loneSurrogates` |
+
+- **`blob_sections.title` is the heading's text as a reader sees it**, without its markup:
+  `## [1.2.0](url)` and ``## `1.2.0` `` both have the title `1.2.0`. For a heading's link, join
+  `blob_references` on `blob` and `line = lineStart`.
+- **An empty frontmatter block and no block both leave `blobs.frontmatter` NULL.** For a markdown
+  file `skill_text_facts.frontmatterFence` tells them apart: `closed` when there is a block, `none`
+  when there is not.
+- **`harness_blob_facts` and `harness_blob_imports` are Claude Code's own reading** (`harness` is
+  `claude-code`) of the files it loads as instructions: its `CLAUDE.md` and rules files and what they
+  import, and the members of any extent declared with `claude-import` references. Another file has no
+  row, which means "not read", never zero. `injectedBytes` and `injectedTokens` measure the text it
+  injects, `paths` holds the globs that scope the file (NULL for none), and each import row is one
+  `@` import: `rawRef` as written, `target` the path it asks for, still relative to the importing
+  file, and `line`.
 
 **Derived relations** — computed for the run, and only when the statement names one:
 

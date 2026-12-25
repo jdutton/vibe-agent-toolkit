@@ -10,6 +10,7 @@ import {
   FRONTMATTER_NOT_A_MAPPING_REASON,
   frontmatterInvalidReason,
   harnessRowsFor,
+  skillTextRowsFor,
 } from '../src/projection/blob-facts.js';
 import { claudeMemoryFactsOf } from '../src/projection/claude-memory.js';
 import { CLAUDE_CODE } from '../src/projection/harness/claude-code.js';
@@ -56,6 +57,21 @@ function decoding(overrides: Partial<TextProvenance> = {}): TextProvenance {
 function rowFor(sizeBytes: number, decoded: TextProvenance, parsed: ParseResult) {
   return blobRowFor(CONTENT_KEY, sizeBytes, decoded, parsed);
 }
+
+/** What the two rows of `content` say about its frontmatter. */
+function frontmatterOf(content: string): unknown {
+  const parsed = parseMarkdownContent(content, content.length);
+  if (parsed.skillText === null) throw new Error('a markdown parse carries its skill-text record');
+  const { frontmatter, frontmatterError } = rowFor(content.length, decoding(), parsed);
+  return { frontmatter, frontmatterError, fence: skillTextRowsFor(CONTENT_KEY, parsed.skillText).facts.frontmatterFence };
+}
+
+describe('a markdown file with an empty frontmatter block and one with none', () => {
+  it('are told apart by the fence alone', () => {
+    expect(frontmatterOf('---\n---\n\n# T\n')).toEqual({ frontmatter: null, frontmatterError: null, fence: 'closed' });
+    expect(frontmatterOf('# T\n')).toEqual({ frontmatter: null, frontmatterError: null, fence: 'none' });
+  });
+});
 
 describe('blobRowFor', () => {
   it('carries the decode provenance through to the row, unaltered', () => {
