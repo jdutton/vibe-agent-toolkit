@@ -447,8 +447,8 @@ function degradingDiscovery(
         unread,
       );
     },
-    // The validation of the same file says the same of it: one record, whichever comes first.
-    degradeSkill: (path, error) => { unread.refuse(path, error); },
+    // A link to nothing is the validator's to say, where the audit has that skill.
+    degradeSkill: (path, error) => { if (isPathAbsentError(error)) unread.recordUnfollowed([{ path, subject: path }]); else unread.refuse(path, error); },
   };
 }
 
@@ -783,11 +783,11 @@ Gitignore-Aware Scanning:
 
   User-supplied --exclude patterns are always applied on top, to all that the
   audit reaches, and are read from the directory you name (with --user, from
-  plugins/ and skills/: 'cache/**', not 'plugins/cache/**'): an excluded path is
-  not counted in 'examined' and has no finding, but for what is wrong in the
-  manifest of the plugin or marketplace you named, or a SKILL.md beside it. The
-  directories no VAT crawl enters (node_modules/, .git/, coverage/,
-  .turbo/, git worktrees) stay out under every flag, in or out of git.
+  plugins/ and skills/: 'cache/**', not 'plugins/cache/**'), a path outside it
+  as '../dist/**': an excluded path is not counted in 'examined' and has no
+  finding, but for what is wrong in the manifest of the plugin or marketplace you
+  named, or a SKILL.md beside it. The directories no VAT crawl enters
+  (node_modules/, .git/, coverage/, .turbo/, git worktrees) stay out under every flag, in or out of git.
 
 Config-Aware Validation:
   The governing vibe-agent-toolkit.config.yaml is found by walking UP from
@@ -925,11 +925,10 @@ async function auditUserDirectories(
 
     // The misconfiguration findings join the RESULTS, not only the hierarchy, so the envelope counts them.
     addMisconfigurationIssues(scanned, scanRoot, pluginsDir);
-    // As for a path: the config that rates the findings is loaded here, and said when it cannot be.
-    const vatContext = await buildVATProjectContext(deriveConfigRoot(claudeDir), logger, runOptions.unread, run.population);
     // Run compatibility analysis if --compat flag is set; --settings is refused under --user.
-    const userCompat = options.compat ? await runCompatAnalysis(scanned, logger, scanRoot, run.dispatcher, runOptions.excluded.isExcluded, undefined, vatContext) : undefined;
-    return { results: reportedResults(scanned, userCompat, runOptions, claudeDir, logger), compatMap: userCompat };
+    const userCompat = options.compat ? await runCompatAnalysis(scanned, logger, scanRoot, run.dispatcher, runOptions.excluded.isExcluded) : undefined;
+    // What Claude installed is no project, so no config rates it: only that of a skill, for the skill's own findings.
+    return { results: reportedResults(scanned, userCompat, { ...runOptions, validation: {} }, claudeDir, logger), compatMap: userCompat };
   });
 
   const verbose = options.verbose ?? false;
@@ -1084,13 +1083,14 @@ async function auditReportInRun(
   //
   // Without --compat too: this is the lane that expands `skills.include` even when the scan
   // reached no SKILL.md under the config, and a refusal it meets is recorded as every other is.
-  const vatContextForCompat = await buildVATProjectContext(deriveConfigRoot(scanPath), logger, runOptions.unread, run.population);
+  const projectRoot = deriveConfigRoot(scanPath);
+  const vatContextForCompat = await buildVATProjectContext(projectRoot, logger, runOptions.unread, run.population);
 
   // Run compatibility analysis if --compat flag is set
   const compatMap = options.compat
     ? await runCompatAnalysis(scanned, logger, scanRoot, run.dispatcher, runOptions.excluded.isExcluded, await resolveEffectiveSettings(options, scanPath), vatContextForCompat)
     : undefined;
-  const results = reportedResults(scanned, compatMap, runOptions, scanPath, logger);
+  const results = reportedResults(scanned, compatMap, runOptions, projectRoot, logger);
 
   const verbose = options.verbose ?? false;
   return {
@@ -1107,17 +1107,16 @@ async function auditReportInRun(
 
 /**
  * What a run reports of the results it `found`, and of what the compat lanes did: {@link mergeResults}, by the config
- * that governs `scanPath`.
+ * of `projectRoot` where the options set no `validation`.
  */
 function reportedResults(
   found: readonly ValidationResult[],
   compatMap: ReadonlyMap<string, PluginCompatEntry> | undefined,
   { unread, excluded, validation }: AuditRunOptions,
-  scanPath: string,
+  projectRoot: string,
   logger: ReturnType<typeof createLogger>,
 ): ValidationResult[] {
   if (compatMap !== undefined) appendLaneFindings(found, compatMap, unread.locationRoot);
-  const projectRoot = deriveConfigRoot(scanPath);
   return mergeResults(found, { unread, exclude: excluded, validation: auditedValidation(projectRoot, validation, logger), projectRoot });
 }
 
@@ -1420,7 +1419,7 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 
 /** The command's options inside `run`, which scans `targets`: what every step shares rides with them. */
 function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose'], locationRoot: string, targets: readonly string[]): AuditRunOptions {
-	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), excluded: excludedBy(options.exclude ?? [], targets, locationRoot) };
+	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), excluded: excludedBy(options.exclude ?? [], targets) };
 }
 
 /**

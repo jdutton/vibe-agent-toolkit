@@ -49,7 +49,7 @@ function buildArtifactTree(root: string): void {
   }
 }
 
-const DEFAULTS = { recursive: true, exclude: excludedBy([], [], ''), projectExcludes: null } as const;
+const DEFAULTS = { recursive: true, exclude: excludedBy([], []), projectExcludes: null } as const;
 
 describe('enumerateAuditPopulation', () => {
   afterEach(() => {
@@ -117,7 +117,7 @@ describe('enumerateAuditPopulation', () => {
     for (const dir of ['keep', 'vendor/copy', 'fixtures/broken']) place(root, `${dir}/SKILL.md`);
 
     const { subjects } = await enumerateAuditPopulation({
-      ...DEFAULTS, scanDir: root, respectGitignore: true, exclude: excludedBy(['vendor', 'fixtures/**'], [root], root),
+      ...DEFAULTS, scanDir: root, respectGitignore: true, exclude: excludedBy(['vendor', 'fixtures/**'], [root]),
     });
 
     expect(shape(root, subjects)).toEqual([['skill', 'keep/SKILL.md']]);

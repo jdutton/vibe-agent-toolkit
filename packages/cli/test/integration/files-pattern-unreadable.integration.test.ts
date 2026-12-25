@@ -155,13 +155,13 @@ describe('vat audit of the skill alone, whose files: pattern needs an unreadable
     expect(await filed(projectDir, base, [])).toEqual([ON_THE_SKILL]);
   });
 
-  it.each([`${base}/**`, `../../${base}/locked`, '**/locked'])('says nothing of it under --exclude %s', async (pattern) => {
+  it.each([`../../${base}/**`, `../../${base}/locked`, '../../**/locked'])('says nothing of it under --exclude %s', async (pattern) => {
     expect(await filed(projectDir, base, [pattern])).toEqual([]);
   });
 
-  // Every path outside is under the directories the scan itself is in, so their names exclude nothing.
-  it('still files it when a pattern matches only a directory that holds the scan', async () => {
-    expect(await filed(projectDir, base, [`**/${basename(projectDir)}/**`, 'gen/**'])).toEqual([ON_THE_SKILL]);
+  // A pattern is read from the directory that was named, and `**` does not climb out of it.
+  it('still files it when a pattern matches it only from a directory that holds the scan', async () => {
+    expect(await filed(projectDir, base, [`**/${basename(projectDir)}/**`, `${base}/**`, 'gen/**', '**/locked'])).toEqual([ON_THE_SKILL]);
   });
 
   // The skill's own, milder rating is no answer to the project's finding.

@@ -38,7 +38,7 @@ const linkTo = (skill: string, document: string, line = 1): ValidationIssue =>
 /** The report of `results` and `unread`, a row for each result: its place, and its findings as `code place`. */
 function reported(unread: UnreadPaths, results: readonly ValidationResult[], patterns: readonly string[] = [], severity: Record<string, 'ignore' | 'info' | 'error'> = {}): string[][] {
   const merged = mergeResults(results, {
-    unread, projectRoot: root, exclude: excludedBy(patterns, [root], root),
+    unread, projectRoot: root, exclude: excludedBy(patterns, [root]),
     validation: { resources: {}, skillDefaults: { severity }, ofSkill: () => ({}) },
   });
   return merged.map(({ path, issues }) => [safePath.relative(root, path), ...issues.map(({ code, location, link }) => `${code} ${location ?? link ?? '?'}`)]);
@@ -82,7 +82,8 @@ describe('what an audit could not read', () => {
     unread.refuse(at('../out/locked'), new Error('EACCES'));
     const { code, severity, message } = refusal('../out/gen');
     const skill = resultOf('agent-skill', 'one/SKILL.md', [refusal('dist/gen'), notChecked('dist/x.json'), linkTo('one', '../dist/x.md'), { code, severity, message, link: '../out/gen' }]);
-    expect(reported(unread, [skill], ['dist', 'dist/**', 'out/**'])).toEqual([['one/SKILL.md']]);
+    expect(reported(unread, [skill], ['dist', 'dist/**', '../out/**'])).toEqual([['one/SKILL.md']]);
+    expect(reported(unread, [skill], ['dist', 'dist/**', 'out/**']).flat()).toHaveLength(4);
     expect(reported(unread, [skill], ['docs/**']).flat()).toHaveLength(9);
   });
 
@@ -152,6 +153,29 @@ describe('a path that a skill or plugin says was refused', () => {
     expect(rowsLeft([resultOf('agent-skill', 'one', [refusal('locked')]), resultOf('claude-plugin', 'plug', [refusal('locked')])])).toEqual(['one', 'plug']);
   });
 
+  it('has a row for a link to nothing, unless a skill has a result for the link itself', () => {
+    const rowsOf = (results: readonly ValidationResult[]): string[] => {
+      const unread = new UnreadPaths(root);
+      unread.recordUnfollowed([{ path: at('lost/SKILL.md'), subject: at('lost/SKILL.md') }]);
+      return reported(unread, results).map(([path = '']) => path);
+    };
+    const results = [resultOf('agent-skill', 'other/SKILL.md'), resultOf('agent-skill', 'lost/SKILL.md')];
+    expect(rowsOf(results)).toEqual(['other/SKILL.md', 'lost/SKILL.md']);
+    expect(rowsOf(results.slice(0, 1))).toEqual(['lost/SKILL.md', 'other/SKILL.md']);
+  });
+
+  it.skipIf(LINKS === null)('has a row for a link that is not followed when --exclude leaves out the result of what it leads to', () => {
+    mkdirSyncReal(at('far'), { recursive: true });
+    if (LINKS !== null) createSymlink(LINKS, at('far'), at('near'), 'dir');
+    const rowsOf = (patterns: string[]): string[] => {
+      const unread = new UnreadPaths(root);
+      unread.recordUnfollowed([{ path: at('near'), subject: at('near') }]);
+      return reported(unread, [resultOf('claude-plugin', 'far')], patterns).map(([path = '']) => path);
+    };
+    expect(rowsOf([])).toEqual(['far']);
+    expect(rowsOf(['far'])).toEqual(['near']);
+  });
+
   // The order of the steps: what --exclude and the severities take out answers for nothing.
   it('has its row when --exclude leaves out the skill that says so', () => {
     expect(rowsLeft([skillSaying(refusal('locked'))], ['one/**'])).toEqual(['locked']);
@@ -161,7 +185,7 @@ describe('a path that a skill or plugin says was refused', () => {
     const unread = new UnreadPaths(root);
     unread.refuse(at('locked'), new Error('EACCES'));
     const merged = mergeResults(named(refusal('locked'), severity), {
-      unread, projectRoot: root, exclude: excludedBy([], [root], root),
+      unread, projectRoot: root, exclude: excludedBy([], [root]),
       validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({ severity: { [REFUSED]: severity } }) },
     });
     expect(merged[0]).toMatchObject({ type: 'unknown', path: at('locked') });
@@ -173,7 +197,7 @@ describe('a path that a skill or plugin says was refused', () => {
     const other = refusal('other');
     const unplaced = [1, 2].map((n) => ({ code: REFUSED, severity: 'warning', message: `at ${n}` }) as ValidationIssue);
     const merged = mergeResults([skillSaying(issue), resultOf('claude-plugin', 'plug', [issue, other, worse, ...unplaced])], {
-      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root], root), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root]), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
     });
     expect(merged.map(({ issues }) => issues)).toEqual([[issue], [other, worse, ...unplaced]]);
   });
@@ -185,7 +209,7 @@ describe('the severity of a finding', () => {
   // Two findings that differ in nothing but a severity that the config takes away are one: it is given before they are compared.
   it('is given before one of two identical findings goes', () => {
     const merged = mergeResults([resultOf('claude-plugin', 'p', [{ ...vague, severity: 'error' }, vague])], {
-      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root], root),
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root]),
       validation: { resources: {}, skillDefaults: { severity: { DESCRIPTION_TOO_VAGUE: 'info' } }, ofSkill: () => ({}) },
     });
     expect(merged.map(({ issues, summary }) => [issues.map(({ severity }) => severity), summary.info])).toEqual([[['info'], 1]]);
@@ -196,7 +220,7 @@ describe('the severity of a finding', () => {
     if (LINKS !== null) createSymlink(LINKS, at('s1'), at('s2'), 'dir');
     const rows = ['s1', 's2'].map((dir) => ({ ...resultOf('agent-skill', `${dir}/SKILL.md`, [vague]), metadata: { name: dir } }));
     const reportOf = (patterns: string[], ofSkill: (name: string) => object): string[] => mergeResults(rows, {
-      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy(patterns, [root], root), validation: { resources: {}, skillDefaults: {}, ofSkill },
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy(patterns, [root]), validation: { resources: {}, skillDefaults: {}, ofSkill },
     }).filter(({ issues }) => issues.length > 0).map(({ path }) => safePath.relative(root, path));
     expect(reportOf([], () => ({}))).toEqual(['s1/SKILL.md']);
     expect(reportOf([], (name) => (name === 's1' ? { severity: { DESCRIPTION_TOO_VAGUE: 'ignore' } } : {}))).toEqual(['s2/SKILL.md']);
@@ -210,7 +234,7 @@ describe('a finding', () => {
   it('is said once of one subject, however often it is found, and at the most severe', () => {
     const once = notChecked('p/x.json');
     const merged = mergeResults([resultOf('claude-plugin', 'p', [{ ...once, severity: 'info' }, once]), resultOf('claude-plugin', 'p', [once])], {
-      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root], root), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root]), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
     });
     expect(merged.map(({ issues, summary }) => [issues, summary.warnings])).toEqual([[[once], 1]]);
   });
@@ -226,7 +250,7 @@ describe('a finding', () => {
   it('keeps the severity that the config of its own skill gave it, where the audited project says nothing', () => {
     const vague: ValidationIssue = { code: 'DESCRIPTION_TOO_VAGUE', severity: 'error', message: 'x', location: 'm/one/SKILL.md' };
     const merged = mergeResults([resultOf('agent-skill', 'm/one/SKILL.md', [vague])], {
-      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root], root), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root]), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
     });
     expect(merged.map(({ status, issues }) => [status, issues])).toEqual([['findings', [vague]]]);
   });

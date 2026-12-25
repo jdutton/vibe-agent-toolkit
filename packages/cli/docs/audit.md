@@ -47,7 +47,8 @@ User-supplied `--exclude` patterns are always applied on top of gitignore
 filtering, to everything the audit reaches: a skill or plugin that a named
 plugin or marketplace holds, a file that is checked with it, a document a skill
 links, and the files `--compat` reads. A pattern is read from the directory you
-name, whatever holds the file; one that ends in a slash (`vendor/`) is of a
+name, whatever holds the file, and a path outside that directory is written from it:
+`../dist/**`, not `dist/**` or `**/dist/**`. One that ends in a slash (`vendor/`) is of a
 directory and all in it. With `--user` that is the `plugins/` and the `skills/`
 directory, each for what is in it: write `cache/**`, not `plugins/cache/**`,
 though the report prints the longer path. An excluded path is not in `files`, not counted as
@@ -61,10 +62,12 @@ filed at the link in the SKILL.md, so `--exclude '../one/**'` does not hide it. 
 
 A finding is said once for each skill, plugin or marketplace that has it, at its
 most severe rating. Two skills that link one broken document give two findings,
-which can look the same. A path that may not be read is also said once for each,
-and once for the run when none of its skills and plugins says so: a
-`SCAN_PATH_UNREADABLE` of the run is left out when a skill or a plugin has one for
-the same path that is at least as severe. No other finding stands for another.
+which can look the same.
+
+A path that may not be read is said once by each skill or plugin that needs it, even
+when several of its `files:` sources do. It is said once for the run when none of them
+says so: a `SCAN_PATH_UNREADABLE` of the run is left out when a skill or a plugin has
+one for the same path that is at least as severe. No other finding stands for another.
 
 With `--compat` or `--settings`, a file that the check needs and cannot use has a
 second finding, `COMPAT_NOT_CHECKED`: that answer is incomplete without the file.

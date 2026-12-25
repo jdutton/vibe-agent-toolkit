@@ -14,6 +14,7 @@ import type { UnfollowedLink } from './scan-population.js';
 /** The code that says of the very path it names that it was refused. */
 export const REFUSED = 'SCAN_PATH_UNREADABLE';
 const UNFOLLOWED = 'it is a symbolic link, and this audit walked the directory it is in, which follows none; audit what it leads to by its own path';
+const DANGLING = 'it is a symbolic link that leads to no file';
 
 /** What a run could not read: the `path` it asked for, whether that was refused and not only a part of it, and the finding. */
 interface Refusal {
@@ -80,14 +81,15 @@ export class UnreadPaths {
   /**
    * The row of each refused path, beside the `results` of the run: of a link that was not followed, too, when it cannot be,
    * whatever it leads to, or when it has the name of a skill, a manifest or a registry and what it leads to has no result.
+   * `results` are those the report keeps: one that was left out speaks for no link.
    * What was given up is the path, whichever part of it was refused: a caller that leaves out the part still has the row.
    */
   rowsBeside(results: readonly ValidationResult[]): ValidationResult[] {
     const examined = new Set(results.map(({ path }) => this.placeOf(path)));
     for (const { path, subject } of this.unfollowed) {
       try {
-        followedStatSync(path, this.locationRoot);
-        if (subject !== undefined && !examined.has(this.placeOf(subject))) this.refuse(path, new Error(UNFOLLOWED));
+        const isDangling = followedStatSync(path, this.locationRoot) === undefined;
+        if (subject !== undefined && !examined.has(this.placeOf(subject))) this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
       } catch (error) {
         this.refuse(path, error);
       }

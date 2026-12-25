@@ -234,8 +234,8 @@ export function activeWarningsOf(result: WithAllErrors): ValidationIssue[] {
  * A `files:` entry is a typed single-file slot: its source must resolve to a
  * file, not a directory. If the source path exists and is a directory, emit
  * LINK_TARGETS_DIRECTORY. Missing sources are not flagged here (deferred build
- * artifacts are handled by the skill-packager), and a glob is judged by what it matches
- * ({@link collectPreBuildGlobFindings}). A source that is refused is thrown, or a finding under `'report'`.
+ * artifacts are handled by the skill-packager). A source that is refused is
+ * thrown, or a finding under `'report'`, where the match of a glob is what says so ({@link collectPreBuildGlobFindings}).
  */
 function validateFilesConfig(
   files: Array<{ source: string; dest: string }> | undefined,
@@ -258,7 +258,7 @@ function validateFilesConfig(
       });
     }
     destSet.add(normalized);
-    if (isGlob(entry.source)) continue;
+    if (isGlob(entry.source) && unreadable === 'report') continue;
 
     // Check if an existing source resolves to a directory — a typed single-file
     // slot cannot be satisfied by a directory.

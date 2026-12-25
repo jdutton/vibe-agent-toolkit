@@ -1563,6 +1563,14 @@ describe('a files: source that is refused', () => {
 	});
 });
 
+describe('a files: pattern into a directory that is refused, where the caller stops at one', () => {
+	it.skipIf(CANNOT_DENY_READS)('names the pattern', async () => {
+		const modeOf = (mode: number) => (tempDir: string) => { fs.chmodSync(safePath.join(tempDir, EXTRAS_SRC_DIR), mode); };
+		const files = [{ source: EXTRAS_GLOB_SOURCE, dest: EXTRAS_DEST }];
+		await expect(validateWithExtras(files, modeOf(0o000)).finally(() => { modeOf(0o755)(getTempDir()); })).rejects.toThrow(`files: source '${EXTRAS_GLOB_SOURCE}'`);
+	});
+});
+
 describe('glob files: drops are reported before any build', () => {
 	it('reports the never-packaged file a glob would catch, anchored at that file', async () => {
 		const result = await validateWithExtras([{ source: EXTRAS_GLOB_SOURCE, dest: EXTRAS_DEST }]);

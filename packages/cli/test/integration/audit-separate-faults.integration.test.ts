@@ -7,6 +7,7 @@ import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolk
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type AuditDocument, documentOf, marketplaceOf } from '../helpers/audit-matrix.js';
+import { commitTestFixture } from '../test-helpers.js';
 
 const scratch = tempDirTracker('audit-separate-faults-');
 const shut: string[] = [];
@@ -188,6 +189,40 @@ describe('a refused directory costs a skill what it needs from it and nothing el
   });
 });
 
+describe('--exclude of a name, where only a skill was asked about and what it ships lies outside', () => {
+  const files = {
+    [CONFIG]: `${declaring('skills/*/SKILL.md')}  config:\n    a:\n      files:\n        - source: dist/gen/cli.mjs\n          dest: scripts/cli.mjs\n`,
+    'skills/a/SKILL.md': skill('a'), 'skills/a/dist/old.md': 'old\n', 'dist/gen/cli.mjs': '1\n',
+  };
+  const besideB = { ...files, 'skills/b/SKILL.md': skill('b') };
+
+  withDenial.each([
+    ['skills', 'dist/**', besideB, 2], ['skills', 'dist/**', files, 2], ['skills/a', 'dist', files, 2], ['skills', '../dist/**', besideB, 0], ['skills/a', '../../dist', files, 0],
+  ])('audit %s --exclude %s', async (named, pattern, tree, said) => {
+    const document = await auditOf(safePath.join(treeOf(tree, { denied: ['dist/gen'] }), named), { exclude: [pattern] });
+    expect(document.findings.filter(({ code }) => code === REFUSED)).toHaveLength(said);
+  });
+});
+
+describe('a linked SKILL.md', () => {
+  withLinks.each(['a/skills', 'a'])('is said not to be followed when --exclude %s leaves out what it leads to, though that was audited', async (pattern) => {
+    const files = { [SHOP_JSON]: marketplaceOf('./a', './b'), [`a/${PLUGIN_JSON}`]: MANIFEST, 'a/skills/x/SKILL.md': skill('x', '\n[Gone](gone.md)\n'), 'b/x/a.txt': 'a' };
+    const root = treeOf(files, { linked: { 'b/x/SKILL.md': ['a/skills/x/SKILL.md', 'file'] } });
+    expect(saidIn(await auditOf(root, { exclude: [pattern] }))).toContain(`${REFUSED} b/x/SKILL.md`);
+  });
+
+  // It is the validator's to say: discovery, which looks for the name of each skill, met it first.
+  withLinks.each([
+    ['skills/b', ['SKILL_MISSING_FRONTMATTER SKILL.md'], 0], ['.', ['SKILL_MISSING_FRONTMATTER skills/b/SKILL.md'], 0], ['skills/a', [`${REFUSED} ../b/SKILL.md`], 1],
+  ])('to nothing is said once and counted once, auditing %s', async (named, said, unreadable) => {
+    const root = treeOf({ [CONFIG]: declaring('skills/*/SKILL.md'), 'skills/a/SKILL.md': skill('a'), 'skills/b/a.txt': 'a' }, { linked: { 'skills/b/SKILL.md': ['nowhere', 'file'] } });
+    commitTestFixture(root);
+    const document = await auditOf(safePath.join(root, named));
+    expect(saidIn(document)).toEqual(said);
+    expect(document.data).toMatchObject({ counts: { pathsUnreadable: unreadable } });
+  });
+});
+
 describe('a file that was refused itself', () => {
   withDenial('is said beside the directory it is in, which may be searched and not listed', async () => {
     const root = shutTo(treeOf({ [PLUGIN_JSON]: MANIFEST, 'hooks/hooks.json': '{}' }), { 'hooks/hooks.json': 0o000, hooks: 0o111 });
@@ -196,9 +231,11 @@ describe('a file that was refused itself', () => {
 });
 
 describe('--user', () => {
-  it('says that it could not load the config of what it audits', async () => {
-    const root = treeOf({ [CONFIG]: 'skills: [\n', [`plugins/plug/${PLUGIN_JSON}`]: MANIFEST });
-    expect(saidIn(await documentOf('with --user', root, {}))).toEqual([`${REFUSED} ${CONFIG}`]);
+  withDenial('is not ended by a refused directory that the config above it finds skills in, which it is not about', async () => {
+    const files = { [CONFIG]: declaring('work/*/SKILL.md'), 'work/w/a.txt': 'a', [`.claude/plugins/q/${PLUGIN_JSON}`]: MANIFEST.replace(',"license":"MIT"', '') };
+    const document = await documentOf('with --user', safePath.join(treeOf(files, { denied: ['work'] }), '.claude'), {});
+    expect(document.findings.map(({ code }) => code)).toEqual(['PLUGIN_MISSING_LICENSE']);
+    expect(document.exit).toBe(0);
   });
 });
 

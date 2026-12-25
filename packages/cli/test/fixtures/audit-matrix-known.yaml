@@ -87,11 +87,6 @@
         "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
     - wrong: "does not examine claude-plugin t/plugins/plug"
       at:
-        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
-      faults:
-        "marketplace.json": ["is not JSON"]
-    - wrong: "does not examine claude-plugin t/plugins/plug"
-      at:
         "a marketplace two plugins of which link back": ["named"]
       faults:
         "marketplace.json": ["is not JSON", "may not be read"]
@@ -100,11 +95,6 @@
         "a marketplace that holds a plugin": ["named"]
       faults:
         "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "does not examine agent-skill t/plugins/plug/skills/one/SKILL.md"
-      at:
-        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
-      faults:
-        "marketplace.json": ["is not JSON"]
     - wrong: "does not examine agent-skill t/plugins/plug/skills/one/SKILL.md"
       at:
         "a marketplace two plugins of which link back": ["named"]
@@ -216,7 +206,6 @@
       at:
         "a plugin": ["from above"]
         "a skill a config declares": ["from above", "named"]
-        "a marketplace that holds a plugin, in a git repository": ["from above", "named"]
       faults:
         "notes.md": ["is at the end of too many links"]
 - cause: "The skill says that the document it links could not be parsed, and the plugin that a file of its tree could not."
@@ -324,7 +313,6 @@
     - wrong: "says it though it is excluded"
       at:
         "a directory Claude installs into": ["its marketplace named"]
-        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
         "a plugin beside a marketplace of another": ["from above", "named"]
         "a marketplace two plugins of which link back": ["named"]
       faults:

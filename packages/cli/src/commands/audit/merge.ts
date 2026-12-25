@@ -30,8 +30,8 @@ interface AuditMerge {
 /** The results a run reports, of the `results` it found and the paths it could not read. */
 export function mergeResults(results: readonly ValidationResult[], { unread, exclude, validation, projectRoot }: AuditMerge): ValidationResult[] {
   const { locationRoot, placeOf } = unread;
-  const kept = withoutExcluded([...unread.rowsBeside(results), ...results], exclude, locationRoot);
-  const said = rated(kept, validation, { locationRoot, projectRoot });
+  const kept = withoutExcluded(results, exclude, locationRoot);
+  const said = rated([...withoutExcluded(unread.rowsBeside(kept), exclude, locationRoot), ...kept], validation, { locationRoot, projectRoot });
   return withoutIdentical(withoutAnswered(said, unread), locationRoot, placeOf);
 }
 

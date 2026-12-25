@@ -111,26 +111,18 @@ export interface Excluded {
  * `resources.exclude` says nothing about what its skills ship, so a `files:` pattern over an
  * excluded `dist/` still reports what it could not read.
  *
- * A path can be outside what is scanned. A pattern of the operator's matches it as it is spelled from
- * the scanned directory (`../dist/**`), or from the nearest directory that holds both (`dist/**`):
- * never by a directory the scan is itself in, which would match everything outside.
+ * A path can be outside what is scanned: a pattern matches it as it is spelled from the scanned directory
+ * (`../dist/**`), and never by a directory the scan is itself in, which would match everything outside.
  */
-export function excludedBy(patterns: readonly string[], bases: readonly string[], locationRoot: string): Excluded {
+export function excludedBy(patterns: readonly string[], bases: readonly string[]): Excluded {
   if (patterns.length === 0) return { isExcluded: () => false, patterns, bases };
   // dot: a pattern must reach dot directories, as in resolveProjectExcludes.
   const isMatch = picomatch([...patterns], { dot: true });
-  const isInsideExcluded = (path: string): boolean => bases.some((base) => isExcludedByMatcher({ isMatch, base }, base, path));
-  const isOutsideExcluded = (path: string): boolean => bases.some((base) => {
-    const shared = nearestHolding(base, path);
-    return isExcludedByMatcher({ isMatch, base }, shared, path) || isExcludedByMatcher({ isMatch, base: shared }, shared, path);
+  const isExcluded = (path: string): boolean => bases.some((base) => {
+    const climb = /^(?:\.\.\/)*/.exec(safePath.relative(base, path))?.[0] ?? '';
+    return isExcludedByMatcher({ isMatch, base }, safePath.resolve(base, climb), path);
   });
-  return { isExcluded: (path) => relativeEscapesRoot(safePath.relative(locationRoot, path)) ? isOutsideExcluded(path) : isInsideExcluded(path), patterns, bases };
-}
-
-/** The directory nearest to `directory`, itself or one above it, that `path` is in; the topmost when none is (another drive). */
-function nearestHolding(directory: string, path: string): string {
-  const above = safePath.resolve(directory, '..');
-  return above === directory || !relativeEscapesRoot(safePath.relative(directory, path)) ? directory : nearestHolding(above, path);
+  return { isExcluded, patterns, bases };
 }
 
 /**

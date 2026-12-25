@@ -187,19 +187,20 @@ afterEach(() => {
 
 describe('excludedBy', () => {
   it('leaves nothing out when no pattern was given', () => {
-    expect(excludedBy([], [ROOT], ROOT).isExcluded(`${ROOT}/a`)).toBe(false);
+    expect(excludedBy([], [ROOT]).isExcluded(`${ROOT}/a`)).toBe(false);
   });
 
-  it('matches what is in the scanned directory by its path in it, and what is not by the nearest directory that holds both', () => {
-    const { isExcluded } = excludedBy(['dist/**'], [`${ROOT}/pkg`], `${ROOT}/pkg`);
-    expect([`${ROOT}/pkg/dist/x`, `${ROOT}/dist/x`, `${ROOT}/pkg/src/x`, '/elsewhere/x'].map((path) => isExcluded(path))).toEqual([true, true, false, false]);
-    expect(excludedBy(['../dist/**'], [`${ROOT}/pkg`], `${ROOT}/pkg`).isExcluded(`${ROOT}/dist/x`)).toBe(true);
+  it('matches what is in the scanned directory by its path in it, and what is not only as it is spelled from there', () => {
+    const { isExcluded } = excludedBy(['dist/**'], [`${ROOT}/pkg`]);
+    expect([`${ROOT}/pkg/dist/x`, `${ROOT}/dist/x`, `${ROOT}/pkg/src/x`, '/elsewhere/x'].map((path) => isExcluded(path))).toEqual([true, false, false, false]);
+    const outside = excludedBy(['../dist', '../../other/**', '**/x'], [`${ROOT}/pkg`]);
+    expect([`${ROOT}/dist/deep/y`, safePath.resolve(ROOT, '../other/y'), `${ROOT}/src/x`, ROOT, '/'].map((path) => outside.isExcluded(path))).toEqual([true, true, false, false, false]);
   });
 
   it('takes a pattern with a slash at its end for one of directories, whether there is one or not, and never of a file', () => {
     const root = scratch.create();
     plantFiles(root, { 'dir/x.md': 'x', file: 'x' });
-    const { isExcluded } = excludedBy(['dir/', 'file/', 'gone/'], [root], root);
+    const { isExcluded } = excludedBy(['dir/', 'file/', 'gone/'], [root]);
     expect(['dir', 'dir/x.md', 'file', 'gone'].map((path) => isExcluded(safePath.join(root, path)))).toEqual([true, true, false, true]);
   });
 });
@@ -209,7 +210,7 @@ describe('enumerateAuditPopulation', () => {
     const root = scratch.create();
     plantFiles(root, { 'plug/skills/a/SKILL.md': 'a', 'plug/kept/b/SKILL.md': 'b' });
     const found = async (pattern: string): Promise<number> => (await enumerateAuditPopulation({
-      scanDir: safePath.join(root, 'plug'), recursive: true, respectGitignore: false, exclude: excludedBy([pattern], [root], root), projectExcludes: null,
+      scanDir: safePath.join(root, 'plug'), recursive: true, respectGitignore: false, exclude: excludedBy([pattern], [root]), projectExcludes: null,
     })).subjects.length;
     expect(await found('skills/**')).toBe(2);
     expect(await found('plug/skills/**')).toBe(1);

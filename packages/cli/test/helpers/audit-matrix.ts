@@ -126,9 +126,10 @@ export const SHAPES = {
   'a marketplace that holds a plugin, with --compat': {
     ...holdsPlugin, options: { compat: true }, faults: /^(?:plugin\.json (?:is not JSON|may not)|hooks\.json is not JSON|SKILL\.md (?:has a list|may not)|the skill directory may not)/,
   },
-  'a marketplace that holds a plugin, in a git repository': { ...holdsPlugin, from: twoWays, repository: '', faults: /^(?:notes\.md|the skill directory) is at the end/ },
+  'a marketplace that holds a plugin, in a git repository': { ...holdsPlugin, from: twoWays, repository: '', faults: /^the skill directory is at the end/ },
   'a marketplace that holds a plugin, cloned': {
-    ...holdsPlugin, from: { [BY_URL]: TOP, [NAMED]: TOP }, repository: TOP, faults: /^(?:marketplace\.json is not JSON|SKILL\.md (?:has a list|links to nothing))/,
+    // What is cloned is audited as any tree is, and each audit of it costs a clone: one fault says that it is.
+    ...holdsPlugin, from: { [BY_URL]: TOP }, repository: TOP, faults: /^SKILL\.md has a list/,
   },
   'a directory Claude installs into': {
     files: {

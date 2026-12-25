@@ -889,7 +889,9 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   - `~/.claude/skills/linked`, a link to a skill elsewhere, with `--user`;
   - `skills/one` in a plugin that is a chain of too many links, a loop, or a link to a network path, whether the plugin or
     a directory above it is named (`--compat` mentions the first two);
-  - `skills/one/SKILL.md` that links to itself, when the plugin is named; from above it is reported;
+  - a `plugin.json` or a SKILL.md of a plugin that is a link to nothing or to itself, when the plugin is named; from above
+    it is reported;
+  - a `hooks.json` or a `.mcp.json` that is a link to nothing, wherever the audit starts;
   - in a git repository, a plugin whose `.claude-plugin` is a link: from above it is no plugin, so its `.mcp.json` is not read.
 
   A plugin whose `.claude-plugin` may not be read is walked as a plain folder, so the skills it links are not examined
@@ -907,6 +909,25 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** `enumerateAuditPopulation` in [`scan-population.ts`](../../packages/cli/src/commands/audit/scan-population.ts);
   `collectSkillMdPaths` in [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
 - **Fix:** find subjects in one place for every route, and have it say each linked directory that it does not enter.
+
+### A refused directory that `skills.include` starts in ends `vat audit` of a path
+
+- **Severity:** Important · **Effort:** S · **User-visible:** yes, as exit code 2 and no finding at all
+- **Mechanism:** the crawl for a pattern asks for the git root of the directory the pattern starts in. When that directory
+  is refused the question throws, before the policy that reports a refused directory and goes on applies.
+- **Reproduce:** ends with `INPUT_UNREADABLE ... skills/.git`, and nothing is said of `other/b`; so do `vat audit other` and
+  `vat audit . --exclude skills`.
+
+  ```bash
+  mkdir -p skills/a other/b
+  printf -- '---\nname: b\ndescription: Turns a list of numbers into a table when asked.\n---\n\n[Gone](nope.md)\n' > other/b/SKILL.md
+  printf 'skills:\n  include: ["skills/*/SKILL.md"]\n' > vibe-agent-toolkit.config.yaml
+  chmod 000 skills
+  vat audit .
+  ```
+- **Where:** `buildVATProjectContext` and `resolveGoverningConfig` in [`audit.ts`](../../packages/cli/src/commands/audit.ts);
+  `crawlDirectorySync` in `@vibe-agent-toolkit/utils/crawl`
+- **Fix:** have the crawl take a refused start as any other refused directory; both callers then report it.
 
 ### `vat audit` from above does not report a marketplace's plugin source that was refused
 
