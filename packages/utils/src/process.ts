@@ -46,6 +46,7 @@ export {
   type KillableChild,
   type KillProcessTreeOptions,
   killProcessTree,
+  stopChild,
 } from './io/process/kill-process-tree.js';
 
 export {

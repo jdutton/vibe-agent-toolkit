@@ -847,6 +847,14 @@ const GIT_NO_ANSWER_RESTRICTED_SYNTAX = [
   { selector: `Literal[value=${GIT_NO_ANSWER_PROSE}]`, message: GIT_NO_ANSWER_MESSAGE },
   { selector: `TemplateElement[value.raw=${GIT_NO_ANSWER_PROSE}]`, message: GIT_NO_ANSWER_MESSAGE },
 ];
+// A child is stopped through `stopChild` or `killProcessTree`: for one that never started, Node's own
+// `kill` signals pid 0, this process's whole group. Sees the call, not a `kill` taken off the child first.
+const CHILD_KILL_RESTRICTED_SYNTAX = [{
+  selector: "CallExpression[callee.type='MemberExpression']:matches([callee.property.name='kill'], [callee.property.value='kill']):not([callee.object.name='process'])",
+  message: 'Stop a child with stopChild (or killProcessTree) from @vibe-agent-toolkit/utils/process, never its own kill: for a child that never started, that signals this process\'s whole group.',
+}];
+/** What product source may not write, wherever in it. */
+const SOURCE_RESTRICTED_SYNTAX = [...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...CHILD_KILL_RESTRICTED_SYNTAX];
 const GIT_NO_ANSWER_CLASSIFIER_FILE = 'packages/utils/src/git-no-answer.ts';
 
 // General rules that apply to both TS and JS — except `no-unused-vars`,
@@ -1074,7 +1082,7 @@ export default [
     files: [PRODUCT_SOURCE_TS],
     rules: {
       'local/explicit-zod-strictness': ['error', { allowDefaultStripIn: [] }],
-      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX],
+      'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX],
     },
   },
   // Direct I/O, in every file VAT ships and whatever its extension, is for the files `IO_FILES` lists
@@ -1096,7 +1104,12 @@ export default [
   // The git-silence classifier: the one file that may spell its two sentences (see GIT_NO_ANSWER_PROSE).
   {
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
-    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
+  },
+  // `stopChild` itself: the one file that calls a child's own `kill` (see CHILD_KILL_RESTRICTED_SYNTAX).
+  {
+    files: ['packages/utils/src/io/process/kill-process-tree.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
   // The files each elapsed-value ban lets through (see ELAPSED_VALUE_BANS).
   { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO) } },
@@ -1107,7 +1120,7 @@ export default [
     files: [ARCHIVE_PRIMITIVES_FILE],
     rules: {
       'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN, patterns: elapsedValuePatterns(IO_TIMER) }],
-      'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX],
+      'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX],
     },
   },
   // `existsSync` folds "could not look" into "absent", over product `src/` (the rule
@@ -1148,7 +1161,7 @@ export default [
   // selectors are lifted for it, and the specifier bans every other file carries are not.
   {
     files: ['packages/utils/src/errors/vat-error.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...RESTRICTED_SPECIFIER_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...CHILD_KILL_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
 
   // Plain JS / CJS / MJS files (eslint configs, dev-tools scripts, the rule

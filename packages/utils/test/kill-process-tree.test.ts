@@ -13,7 +13,7 @@ vi.mock('node:child_process', async (importOriginal) =>
   (await import('./helpers/children.js')).withDefaultMembers(await importOriginal<typeof ChildProcessModule & { default: typeof ChildProcessModule }>(), { spawnSync }),
 );
 
-const { killProcessTree } = await import('../src/process.js');
+const { killProcessTree, stopChild } = await import('../src/process.js');
 const { observeWorkCounts, readWorkCounters, resetWorkCounterState } = await import('../src/work-counters.js');
 const { windowsTaskkillPath } = await import('../src/io/process/kill-process-tree.js');
 
@@ -43,10 +43,28 @@ function child(pid: number | undefined): { pid: number | undefined; kill: Mock<(
   return { pid, kill: vi.fn((_signal: NodeJS.Signals) => true) };
 }
 
+describe('stopChild', () => {
+  it('signals nothing for a child that never started, and says so', () => {
+    const stub = child(undefined);
+
+    expect(stopChild(stub, 'SIGKILL')).toBe(false);
+    expect(stub.kill).not.toHaveBeenCalled();
+  });
+
+  it('sends a started child the signal, SIGTERM unless told otherwise, and answers what its kill does', () => {
+    const stub = child(4242);
+    stub.kill.mockReturnValueOnce(false);
+
+    expect(stopChild(stub)).toBe(false);
+    expect(stopChild(stub, 'SIGKILL')).toBe(true);
+    expect(stub.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+  });
+});
+
 describe('killProcessTree', () => {
   afterEach(restoreHost);
 
-  it('a child with no pid: no kill, no taskkill — only the child\'s own kill when asked to go through it', () => {
+  it('a child with no pid: no kill at all, its own included, which would signal pid 0', () => {
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
     const stub = child(undefined);
 
@@ -54,7 +72,7 @@ describe('killProcessTree', () => {
 
     expect(kill).not.toHaveBeenCalled();
     expect(spawnSync).not.toHaveBeenCalled();
-    expect(stub.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+    expect(stub.kill).not.toHaveBeenCalled();
   });
 
   it.skipIf(!onPosix)('POSIX, a group leader: SIGKILLs the whole group through the negated pid', () => {

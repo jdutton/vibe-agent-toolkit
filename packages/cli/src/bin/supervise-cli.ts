@@ -13,6 +13,7 @@ import {
   isTerminatingSignal,
   killProcessTree,
   reRaiseSignal,
+  stopChild,
 } from '@vibe-agent-toolkit/utils/process';
 
 /**
@@ -63,7 +64,7 @@ export function superviseCli(child: ChildProcess): void {
       forced.addEventListener('abort', () => {
         killProcessTree(child, { groupLeader: false, throughChild: false });
       }, { once: true });
-      if (process.platform !== 'win32') child.kill(signal);
+      if (process.platform !== 'win32') stopChild(child, signal);
       // Wait for the CLI: its `exit` below is what ends this process.
       return ended;
     },

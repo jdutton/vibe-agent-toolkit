@@ -6,7 +6,7 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { isVatError } from '../../src/errors/vat-error.js';
 import {
@@ -15,6 +15,7 @@ import {
   type GitObjectReaders,
   openGitObjectReaders,
 } from '../../src/io/git/git-object-reader.js';
+import * as gitPrimitives from '../../src/io/git/primitives.js';
 import { GIT_OBJECT_REQUEST, ioTimer } from '../../src/io/place/io-timing.js';
 import { safePath } from '../../src/path-core.js';
 import { createTempDir, removeTempDir } from '../../src/testing/temp-dir.js';
@@ -49,6 +50,27 @@ function repository(format: 'sha1' | 'sha256' = 'sha1'): string {
   initRepository(dir, `--object-format=${format}`);
   return dir;
 }
+
+describe('a reader whose git never started', () => {
+  it('is closed without a signal, which would reach this process and its group', async () => {
+    const signal = vi.fn(() => false);
+    const start = gitPrimitives.spawnGitObjectReader;
+    vi.spyOn(gitPrimitives, 'spawnGitObjectReader').mockImplementation((args, options) => {
+      const child = start(args, options);
+      child.kill = signal;
+      return child;
+    });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const readers = openGitObjectReaders({});
+
+    const read = readers.read(safePath.join(repository(), 'nowhere'), ABSENT_SHA1);
+    const refused = expect(read).rejects.toBeInstanceOf(GitObjectReadError);
+    await readers.close();
+
+    await refused;
+    expect(signal).not.toHaveBeenCalled();
+  });
+});
 
 describe('openGitObjectReaders', () => {
   let readers: GitObjectReaders;

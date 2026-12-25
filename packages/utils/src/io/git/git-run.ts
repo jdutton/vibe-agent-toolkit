@@ -70,6 +70,7 @@ import { constants } from 'node:buffer';
 import { isNoSuchEntryError } from '../../errors/errno-table.js';
 import { decodeTextContent } from '../../text-content.js';
 import { envSnapshot } from '../env.js';
+import { stopChild } from '../process/kill-process-tree.js';
 
 import { executeGitCommand, startGitCommand, stripGitEnv } from './primitives.js';
 
@@ -415,8 +416,7 @@ export function startGit(args: readonly string[], options: { readonly cwd: strin
   return {
     succeeded,
     stop: async () => {
-      // Never one that did not start: until its error arrives, Node signals pid 0 for it, this process's whole group.
-      if (child.pid !== undefined) child.kill();
+      stopChild(child);
       // A process it started may still hold the other ends.
       child.stdout?.destroy();
       child.stderr?.destroy();

@@ -237,6 +237,7 @@ const PROCESS_EXPORTS = [
   'spawnHeadlessClaude',
   'spawnSync',
   'startWorker',
+  'stopChild',
   'whenStandardInputEnds',
   'windowsShellQuote',
   'writeOutput',

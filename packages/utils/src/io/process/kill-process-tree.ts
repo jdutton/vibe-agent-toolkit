@@ -26,10 +26,25 @@ export function windowsTaskkillPath(): string {
   return safePath.join(systemRoot, 'System32', 'taskkill.exe');
 }
 
-/** A spawned child, as {@link killProcessTree} needs it. */
+/** A spawned child, as {@link stopChild} and {@link killProcessTree} need it. */
 export interface KillableChild {
   readonly pid?: number | undefined;
   kill(signal: NodeJS.Signals): boolean;
+}
+
+/**
+ * Signal a child, unless it never started: the one place shipping code calls a child's own `kill` (`eslint.config.js` refuses any other).
+ *
+ * A child that could not start has no pid. Until its `error` event arrives, Node's `kill` sends the
+ * signal to pid 0 for it, which on POSIX is this process's whole group: this process, and whatever
+ * else shares the group.
+ *
+ * @param child - The child
+ * @param signal - What to send
+ * @returns Whether a signal was sent
+ */
+export function stopChild(child: KillableChild, signal: NodeJS.Signals = 'SIGTERM'): boolean {
+  return child.pid !== undefined && child.kill(signal);
 }
 
 /** How {@link killProcessTree} reaches the child's descendants, and whether it also goes through the child. */
@@ -42,7 +57,7 @@ export interface KillProcessTreeOptions {
    */
   readonly groupLeader: boolean;
   /**
-   * Also SIGKILL through `child.kill`, the call whose refusal Node reports as the child's `error`
+   * Also SIGKILL through {@link stopChild}, the call whose refusal Node reports as the child's `error`
    * event — for a caller that watches that event to retry or report a kill that did not land.
    */
   readonly throughChild: boolean;
@@ -70,7 +85,7 @@ export interface KillProcessTreeOptions {
  * @param options - See {@link KillProcessTreeOptions}
  */
 export function killProcessTree(child: KillableChild, options: KillProcessTreeOptions): void {
-  if (options.throughChild) child.kill('SIGKILL');
+  if (options.throughChild) stopChild(child, 'SIGKILL');
   const { pid } = child;
   if (pid !== undefined) {
     if (process.platform === 'win32') {

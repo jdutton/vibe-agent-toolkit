@@ -11,7 +11,7 @@ import { type ChildProcessByStdio } from 'node:child_process';
 import { type Readable } from 'node:stream';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { spawnHardened } from '@vibe-agent-toolkit/utils/process';
+import { spawnHardened, stopChild } from '@vibe-agent-toolkit/utils/process';
 
 import { promptUser } from '../../cli/prompt-user.js';
 
@@ -107,8 +107,8 @@ export function runClaudeSubscription(
 
     const handle = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 2000).unref();
+      stopChild(child, 'SIGTERM');
+      setTimeout(() => stopChild(child, 'SIGKILL'), 2000).unref();
     }, opts.timeoutMs);
 
     child.stdout.on('data', (b: Buffer) => stdoutChunks.push(b));
