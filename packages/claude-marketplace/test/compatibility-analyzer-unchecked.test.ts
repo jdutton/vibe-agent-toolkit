@@ -38,7 +38,7 @@ import {
   setupRefusedSkillFixture,
   writeSkill,
 } from './refused-skill-fixture.js';
-import { useSuiteParseDispatcher } from './test-helpers.js';
+import { nothingLeftOut, useSuiteParseDispatcher } from './test-helpers.js';
 
 const LOCKED_SKILL = 'skills/locked-file/SKILL.md';
 
@@ -63,7 +63,7 @@ describe('analyzeCompatibility — skills reached through a symlink', () => {
     await linkSharedSkills(cap, getFixture());
     const { pluginDir } = getFixture();
 
-    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher());
+    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut);
 
     expect(bashEvidenceFiles(result)).toEqual(LINKED_SKILL_FILES);
     expect(result.fileCounts.skillFiles).toBe(2);
@@ -75,7 +75,7 @@ describe('analyzeCompatibility — skills reached through a symlink', () => {
     await linkCycle(cap, getFixture());
     const { pluginDir } = getFixture();
 
-    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher());
+    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut);
 
     const files = result.evidence.map((e) => e.location.file);
     expect(files.length).toBeGreaterThan(0);
@@ -91,7 +91,7 @@ describe.skipIf(CANNOT_DENY_READS)('analyzeCompatibility — a path the filesyst
     const lockedFile = await writeSkill(safePath.join(pluginDir, SKILLS, 'locked-file'), BASH_SKILL('locked-file'));
     await getFixture().lock(lockedFile);
 
-    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher());
+    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut);
 
     expect(bashEvidenceFiles(result)).toContain(PLAIN_SKILL);
     expect(bashEvidenceFiles(result)).not.toContain(LOCKED_SKILL);
@@ -112,7 +112,7 @@ describe.skipIf(CANNOT_DENY_READS)('analyzeCompatibility — a path the filesyst
     await writeSkill(lockedDir, BASH_SKILL('locked'));
     await getFixture().lock(lockedDir);
 
-    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher());
+    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut);
 
     expect(bashEvidenceFiles(result)).toContain(PLAIN_SKILL);
     const unchecked = result.unchecked.find((u) => u.path === 'skills/locked-dir');
@@ -124,7 +124,7 @@ describe.skipIf(CANNOT_DENY_READS)('analyzeCompatibility — a path the filesyst
   it('anchors `unchecked[].path` at `locationRoot`, like every evidence location', async () => {
     const { root, pluginDir } = getFixture();
 
-    const result = await analyzeCompatibility(pluginDir, root, parseDispatcher());
+    const result = await analyzeCompatibility(pluginDir, root, parseDispatcher(), nothingLeftOut);
 
     expect(result.unchecked.map((u) => u.path).sort((a, b) => a.localeCompare(b))).toEqual([
       'plugin/skills/locked-dir',
@@ -140,7 +140,7 @@ describe('analyzeCompatibility — a file the analyzer cannot parse', () => {
     await writeSkill(safePath.join(pluginDir, SKILLS, 'plain'), BASH_SKILL('plain'));
     await fs.writeFile(safePath.join(pluginDir, 'hooks.json'), '{ not json', 'utf-8');
 
-    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher());
+    const result = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut);
 
     expect(bashEvidenceFiles(result)).toContain(PLAIN_SKILL);
     const unchecked = result.unchecked.find((u) => u.path === 'hooks.json');
@@ -159,7 +159,7 @@ describe('analyzeCompatibility — a file the analyzer cannot parse', () => {
       `---\nname: deep\ndescription: d\nallowed-tools: [Bash]\nnested: ${'['.repeat(depth)}${']'.repeat(depth)}\n---\n\nBody.\n`,
     );
 
-    const result = await analyzeCompatibility(plugin, plugin, parseDispatcher());
+    const result = await analyzeCompatibility(plugin, plugin, parseDispatcher(), nothingLeftOut);
 
     expect(result.unchecked.map((u) => u.path)).toEqual(['skills/deep/SKILL.md']);
     expect(result.unchecked[0]?.reason).toMatch(/limit/);
@@ -174,7 +174,7 @@ describe('analyzeCompatibility — a file the analyzer cannot parse', () => {
     await fs.writeFile(safePath.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'no-files' }), 'utf-8');
     for (const path of [...noFiles, 'skills/s/assets', 'node_modules/chart.js']) await fs.mkdir(safePath.join(plugin, path), { recursive: true });
 
-    const { unchecked } = await analyzeCompatibility(plugin, plugin, parseDispatcher());
+    const { unchecked } = await analyzeCompatibility(plugin, plugin, parseDispatcher(), nothingLeftOut);
 
     expect(unchecked.map(({ path }) => path).toSorted((a, b) => a.localeCompare(b))).toEqual(noFiles);
     expect(new Set(unchecked.map(({ reason }) => reason))).toEqual(new Set(['not a regular file, so what it holds was not checked']));
@@ -187,7 +187,7 @@ describe('analyzeCompatibility — a file the analyzer cannot parse', () => {
     await fs.writeFile(safePath.join(clean, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'clean' }), 'utf-8');
     await writeSkill(safePath.join(clean, SKILLS, 'a'), BASH_SKILL('a'));
 
-    const result = await analyzeCompatibility(clean, clean, parseDispatcher());
+    const result = await analyzeCompatibility(clean, clean, parseDispatcher(), nothingLeftOut);
 
     expect(bashEvidenceFiles(result)).toEqual(['skills/a/SKILL.md']);
     expect(result.unchecked).toEqual([]);

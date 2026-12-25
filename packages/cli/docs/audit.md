@@ -44,7 +44,21 @@ To opt back into scanning gitignored paths (for example, to audit a
 bundled marketplace plugin in `dist/`), use `--include-artifacts`.
 
 User-supplied `--exclude` patterns are always applied on top of gitignore
-filtering. Outside a git repository, no automatic exclusions apply.
+filtering, to everything the audit reaches: a skill or plugin that a named
+plugin or marketplace holds, a file that is checked with it, a document a skill
+links, and the files `--compat` reads. An excluded path is not in `files`, not
+counted as `examined`, and has no finding. One thing is still reported: what is
+wrong in the manifest or the SKILL.md of the very directory you named. Outside a
+git repository, no automatic exclusions apply.
+
+### Symbolic links
+
+Inside a git repository a linked file is audited like any other. Outside one the
+scan follows no link: a `SKILL.md`, a registry file, a `.claude-plugin/` or a file in it that is
+a link is `SCAN_PATH_UNREADABLE`, unless what it leads to was audited where it
+is. So is any link, in git or out of it, that VAT will not follow to its end.
+A plugin or skill directory that is a link is audited when you name it, or the
+plugin or marketplace that holds it.
 
 Examples:
 

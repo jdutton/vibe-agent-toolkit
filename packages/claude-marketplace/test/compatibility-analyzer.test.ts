@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { analyzeCompatibility } from '../src/compatibility-analyzer.js';
 
-import { useSuiteParseDispatcher } from './test-helpers.js';
+import { nothingLeftOut, useSuiteParseDispatcher } from './test-helpers.js';
 
 /** One dispatcher for the whole file, as `vat audit` holds one for a run. */
 const parseDispatcher = useSuiteParseDispatcher();
@@ -21,9 +21,9 @@ const fixtureDir = (name: string) => safePath.resolve(import.meta.dirname, 'fixt
  * single-plugin cases anchor at the plugin itself; `vat audit` passes its
  * invocation scan root instead.
  */
-const atFixture = (name: string): [string, string, ParseDispatcher] => {
+const atFixture = (name: string): [string, string, ParseDispatcher, typeof nothingLeftOut] => {
   const dir = fixtureDir(name);
-  return [dir, dir, parseDispatcher()];
+  return [dir, dir, parseDispatcher(), nothingLeftOut];
 };
 const PYTHON_SCRIPT_PLUGIN = 'python-script-plugin';
 const DESKTOP_INCOMPATIBLE_PLUGIN = 'desktop-incompatible-plugin';
@@ -86,14 +86,14 @@ describe('analyzeCompatibility', () => {
 
   it('throws for directory without plugin.json', async () => {
     const nonexistent = safePath.resolve(import.meta.dirname, 'fixtures', 'nonexistent');
-    await expect(analyzeCompatibility(nonexistent, nonexistent, parseDispatcher()))
+    await expect(analyzeCompatibility(nonexistent, nonexistent, parseDispatcher(), nothingLeftOut))
       .rejects.toThrow();
   });
 
   it('blames the plugin for a plugin.json that is null', async () => {
     const plugin = scratch.create();
     plantFiles(plugin, { '.claude-plugin/plugin.json': 'null' });
-    await expect(analyzeCompatibility(plugin, plugin, parseDispatcher())).rejects.toMatchObject({
+    await expect(analyzeCompatibility(plugin, plugin, parseDispatcher(), nothingLeftOut)).rejects.toMatchObject({
       name: 'SyntaxError', message: '.claude-plugin/plugin.json holds null, not an object', path: safePath.join(plugin, '.claude-plugin/plugin.json'),
     });
   });
@@ -101,13 +101,13 @@ describe('analyzeCompatibility', () => {
   it('names the marketplace.json above the plugin that is a directory', async () => {
     const root = scratch.create();
     plantFiles(root, { 'plug/.claude-plugin/plugin.json': '{ "name": "one" }', '.claude-plugin/marketplace.json/x': '' });
-    await expect(analyzeCompatibility(safePath.join(root, 'plug'), root, parseDispatcher())).rejects.toMatchObject({ path: safePath.join(root, '.claude-plugin/marketplace.json') });
+    await expect(analyzeCompatibility(safePath.join(root, 'plug'), root, parseDispatcher(), nothingLeftOut)).rejects.toMatchObject({ path: safePath.join(root, '.claude-plugin/marketplace.json') });
   });
 
   it.each(['hooks/hooks.json', '.mcp.json'])('calls a %s that is null unchecked, and goes on', async (name) => {
     const plugin = scratch.create();
     plantFiles(plugin, { '.claude-plugin/plugin.json': '{ "name": "one" }', [name]: 'null' });
-    const { unchecked } = await analyzeCompatibility(plugin, plugin, parseDispatcher());
+    const { unchecked } = await analyzeCompatibility(plugin, plugin, parseDispatcher(), nothingLeftOut);
     expect(unchecked).toEqual([expect.objectContaining({ path: name, reason: expect.stringContaining('holds null, not an object') })]);
   });
 
@@ -118,7 +118,7 @@ describe('analyzeCompatibility', () => {
       '.claude-plugin/marketplace.json': '\uFEFF{ "name": "m", "defaults": { "targets": ["claude-code"] } }',
       'plugins/one/.claude-plugin/plugin.json': '\uFEFF{ "name": "one" }',
     });
-    const result = await analyzeCompatibility(plugin, root, parseDispatcher());
+    const result = await analyzeCompatibility(plugin, root, parseDispatcher(), nothingLeftOut);
     expect([result.plugin, result.declaredTargets]).toEqual(['one', [TARGET_CLAUDE_CODE]]);
   });
 
@@ -160,8 +160,8 @@ describe('analyzeCompatibility', () => {
       );
 
       try {
-        const withConfig = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), { configTargets: [TARGET_CLAUDE_CHAT] });
-        const withoutConfig = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher());
+        const withConfig = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut, { configTargets: [TARGET_CLAUDE_CHAT] });
+        const withoutConfig = await analyzeCompatibility(pluginDir, pluginDir, parseDispatcher(), nothingLeftOut);
         // plugin.json targets win; configTargets is ignored.
         expect(withConfig.declaredTargets).toEqual(['claude-code']);
         expect(withConfig.declaredTargets).toEqual(withoutConfig.declaredTargets);

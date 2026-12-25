@@ -39,11 +39,6 @@ export interface WalkedTree {
   unlistable: WalkRefusal[];
 }
 
-export interface WalkOptions {
-  /** Directories to leave unwalked, by entry name (e.g. `.claude-plugin`). */
-  skipDirectory?: (name: string) => boolean;
-}
-
 /** The OS or parser message for a refusal, as a report carries it. */
 export function reasonOf(error: unknown): string {
   // A refusal for this run is named in the one sentence every lane gives it.
@@ -91,9 +86,10 @@ async function entryKind(
  * Every regular file under `rootDir`, following symlinks, cycle-safe, with
  * every directory beneath the root that could not be listed.
  *
+ * @param isLeftOut - Whether a path beneath the root, and all in it, is left out of the walk: it is in none of the lists
  * @throws The listing error for `rootDir` itself (its `path` set by the OS).
  */
-export async function walkFollowingLinks(rootDir: string, options: WalkOptions = {}): Promise<WalkedTree> {
+export async function walkFollowingLinks(rootDir: string, isLeftOut: (path: string) => boolean): Promise<WalkedTree> {
   const files: string[] = [];
   const notFiles: string[] = [];
   const unlistable: WalkRefusal[] = [];
@@ -111,12 +107,11 @@ export async function walkFollowingLinks(rootDir: string, options: WalkOptions =
     // In order: the shared `visited` set and the file order of the walk.
     await forEachInOrder(entries, async (entry) => {
       const entryPath = safePath.join(dir, entry.name);
+      if (isLeftOut(entryPath)) return;
       const kind = await entryKind(entry, entryPath, rootDir, unlistable);
       if (kind === 'file') files.push(entryPath);
       else if (kind !== 'unseen') notFiles.push(entryPath);
-      if (kind === 'directory' && options.skipDirectory?.(entry.name) !== true) {
-        await scanDir(entryPath);
-      }
+      if (kind === 'directory') await scanDir(entryPath);
     });
   }
 

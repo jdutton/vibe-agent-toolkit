@@ -31,7 +31,7 @@ const gitRoots: NearestHolder = new Map();
 export function gitFindRoot(startDir: string): string | null {
   // Climbed from inside a crawled tree (a skill directory an audit found, a plugin install's
   // source), so `.git` may be a planted link: its chain is read before the kernel follows it.
-  return nearestHolding('.git', 'gitMetadata', startDir, gitRoots);
+  return nearestHolding('.git', 'gitMetadata', startDir, gitRoots, 'throws');
 }
 
 /**

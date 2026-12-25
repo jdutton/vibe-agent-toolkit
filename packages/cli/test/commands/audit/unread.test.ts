@@ -5,7 +5,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { mergeResults } from '../../../src/commands/audit/merge.js';
+import { excludedBy, mergeResults } from '../../../src/commands/audit/merge.js';
 import { UnreadPaths } from '../../../src/commands/audit/unread.js';
 
 const REFUSED = 'SCAN_PATH_UNREADABLE';
@@ -28,7 +28,7 @@ const resultOf = (type: ValidationResult['type'], path: string, issues: Validati
 /** The report of `results` and `unread`, a row for each result: its place, and its findings as `code place`. */
 function reported(unread: UnreadPaths, results: readonly ValidationResult[], patterns: readonly string[] = [], severity: Record<string, 'ignore' | 'error'> = {}): string[][] {
   const merged = mergeResults(results, {
-    unread, projectRoot: root, exclude: { patterns, bases: [root] },
+    unread, projectRoot: root, exclude: excludedBy(patterns, [root], root),
     validation: { resources: {}, skillDefaults: { severity }, ofSkill: () => ({}) },
   });
   return merged.map(({ path, issues }) => [safePath.relative(root, path), ...issues.map(({ code, location, link }) => `${code} ${location ?? link ?? '?'}`)]);

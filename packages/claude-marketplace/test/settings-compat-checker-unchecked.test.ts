@@ -42,7 +42,7 @@ import {
   setupRefusedSkillFixture,
   writeSkill,
 } from './refused-skill-fixture.js';
-import { useSuiteParseDispatcher } from './test-helpers.js';
+import { nothingLeftOut, useSuiteParseDispatcher } from './test-helpers.js';
 
 const getFixture = setupRefusedSkillFixture('vat-compat-unchecked-');
 
@@ -61,7 +61,7 @@ describe('checkSettingsCompatibility — skills reached through a symlink', () =
     if (cap === null) return;
     await linkSharedSkills(cap, getFixture());
 
-    const check = await checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, parseDispatcher());
+    const check = await checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, parseDispatcher(), nothingLeftOut);
 
     expect(conflictFiles(check)).toEqual(LINKED_SKILL_FILES);
     expect(check.unchecked).toEqual([]);
@@ -72,7 +72,7 @@ describe('checkSettingsCompatibility — skills reached through a symlink', () =
     await linkCycle(cap, getFixture());
 
     // Terminates, and still finds everything reachable exactly once.
-    const check = await checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, parseDispatcher());
+    const check = await checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, parseDispatcher(), nothingLeftOut);
     const files = conflictFiles(check);
     expect(new Set(files).size).toBe(files.length);
   });
@@ -86,7 +86,7 @@ describe.skipIf(CANNOT_DENY_READS)('checkSettingsCompatibility — a path the fi
     await writeSkill(safePath.join(pluginDir, SKILLS, 'plain'), BASH_SKILL('plain'));
     await getFixture().lock(lockedDir);
 
-    const check = await checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher());
+    const check = await checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher(), nothingLeftOut);
 
     expect(conflictFiles(check)).toContain(PLAIN_SKILL);
     const unchecked = check.unchecked.find((u) => u.path === lockedDir);
@@ -98,7 +98,7 @@ describe.skipIf(CANNOT_DENY_READS)('checkSettingsCompatibility — a path the fi
     const lockedFile = await writeSkill(safePath.join(pluginDir, SKILLS, 'locked-file'), BASH_SKILL('locked-file'));
     await getFixture().lock(lockedFile);
 
-    const check = await checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher());
+    const check = await checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher(), nothingLeftOut);
 
     expect(conflictFiles(check)).not.toContain('skills/locked-file/SKILL.md');
     const unchecked = check.unchecked.find((u) => u.path === lockedFile);
@@ -115,7 +115,7 @@ describe('checkSettingsCompatibility — a SKILL.md whose frontmatter cannot be 
     const { pluginDir } = getFixture();
     const file = await writeSkill(safePath.join(pluginDir, SKILLS, 'unparseable'), content);
 
-    const check = await checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher());
+    const check = await checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher(), nothingLeftOut);
 
     expect(conflictFiles(check)).not.toContain('skills/unparseable/SKILL.md');
     expect(check.unchecked.find((u) => u.path === file)?.reason).toContain(reason);
@@ -125,7 +125,7 @@ describe('checkSettingsCompatibility — a SKILL.md whose frontmatter cannot be 
     const clean = safePath.join(getFixture().root, 'clean-plugin');
     await writeSkill(safePath.join(clean, SKILLS, 'a'), BASH_SKILL('a'));
 
-    const check = await checkSettingsCompatibility(clean, DENY_BASH, parseDispatcher());
+    const check = await checkSettingsCompatibility(clean, DENY_BASH, parseDispatcher(), nothingLeftOut);
 
     expect(conflictFiles(check)).toEqual(['skills/a/SKILL.md']);
     expect(check.unchecked).toEqual([]);
@@ -161,7 +161,7 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
 
     const restore = refuseAsyncFs('stat', hooksPath, 'EACCES');
     try {
-      const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+      const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
       expect(check.conflicts).toEqual([]);
       expect(check.unchecked).toEqual([{ path: hooksPath, reason: expect.stringContaining('EACCES') }]);
     } finally {
@@ -172,11 +172,11 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
   it.skipIf(cap === null)('follows a linked hooks.json, and takes a dangling one for no hooks', async () => {
     if (cap === null) return;
     const plugin = await pluginWithLinkedHooks(cap, 'hooks-linked-plugin');
-    const linked = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    const linked = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
     expect(linked.conflicts.map((c) => c.type)).toEqual(['hook-disabled']);
 
     await fs.rm(safePath.join(plugin, 'shared', 'real-hooks.json'));
-    const dangling = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    const dangling = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
     expect(dangling).toEqual({ conflicts: [], unchecked: [] });
   });
 
@@ -185,7 +185,7 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
     await fs.writeFile(safePath.join(plugin, SKILLS, 'a', 'hooks.json'), '{}', 'utf-8');
 
-    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
     expect(check.conflicts).toEqual([]);
   });
 
@@ -197,7 +197,7 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     if (what === 'device' && cap !== null) createSymlink(cap, '/dev/null', hooks, 'file');
     else await fs.mkdir(hooks);
 
-    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
     expect(check).toEqual({ conflicts: [], unchecked: [{ path: hooks, reason: expect.stringContaining('not a regular file') }] });
   });
 
@@ -205,14 +205,14 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     const plugin = safePath.join(getFixture().root, 'skill-directory-plugin');
     const skill = safePath.join(plugin, SKILLS, 'a', 'SKILL.md');
     await fs.mkdir(skill, { recursive: true });
-    expect(await checkSettingsCompatibility(plugin, DENY_BASH, parseDispatcher())).toEqual({ conflicts: [], unchecked: [{ path: skill, reason: expect.stringContaining('not a regular file') }] });
+    expect(await checkSettingsCompatibility(plugin, DENY_BASH, parseDispatcher(), nothingLeftOut)).toEqual({ conflicts: [], unchecked: [{ path: skill, reason: expect.stringContaining('not a regular file') }] });
   });
 
   it('takes a Hooks.json for no hooks, whatever the disk thinks of case', async () => {
     const plugin = safePath.join(getFixture().root, 'hooks-other-case-plugin');
     await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
     await fs.writeFile(safePath.join(plugin, 'Hooks.json'), '{}', 'utf-8');
-    expect(await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher())).toEqual({ conflicts: [], unchecked: [] });
+    expect(await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut)).toEqual({ conflicts: [], unchecked: [] });
   });
 
   it('says the plugin was not checked, and claims no hook conflict, when its directory cannot be listed', async () => {
@@ -221,7 +221,7 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     await fs.writeFile(safePath.join(plugin, 'hooks.json'), '{}', 'utf-8');
     const restore = refuseAsyncFs('readdir', plugin, 'EACCES');
     try {
-      expect(await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher())).toEqual({ conflicts: [], unchecked: [{ path: plugin, reason: expect.stringContaining('EACCES') }] });
+      expect(await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut)).toEqual({ conflicts: [], unchecked: [{ path: plugin, reason: expect.stringContaining('EACCES') }] });
     } finally {
       restore();
     }
@@ -232,7 +232,7 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
     await fs.writeFile(safePath.join(plugin, 'hooks.json'), '{}', 'utf-8');
 
-    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
     expect(check.conflicts.map((c) => c.type)).toEqual(['hook-disabled']);
   });
 
@@ -240,7 +240,7 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     const plugin = safePath.join(getFixture().root, 'hooks-absent-plugin');
     await writeSkill(safePath.join(plugin, SKILLS, 'a'), BASH_SKILL('a'));
 
-    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher());
+    const check = await checkSettingsCompatibility(plugin, DISABLE_HOOKS, parseDispatcher(), nothingLeftOut);
     expect(check.conflicts).toEqual([]);
   });
 });

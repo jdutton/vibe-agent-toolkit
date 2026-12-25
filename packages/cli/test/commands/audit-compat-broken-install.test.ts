@@ -62,7 +62,7 @@ function refusedRead(): Error {
 }
 
 const run = (settings?: MarketplaceModule.EffectiveSettings) =>
-  withParseDispatcher((dispatcher) => runCompatAnalysis([PLUGIN_RESULT], silentLogger, PLUGIN_DIR, dispatcher, settings));
+  withParseDispatcher((dispatcher) => runCompatAnalysis([PLUGIN_RESULT], silentLogger, PLUGIN_DIR, dispatcher, () => false, settings));
 
 afterEach(() => {
   armed.analyze = undefined;

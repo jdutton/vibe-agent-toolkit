@@ -246,7 +246,7 @@ const asDenied: Harm = (path) => {
 /** More than any kernel follows in one path. */
 const TOO_MANY_LINKS = 70;
 /** Put the original at the end of a chain of links that VAT refuses to follow to its end, and that is no cycle. */
-const asLongChain = (type: 'file' | 'dir'): Harm => (path, root) => {
+export const asLongChain = (type: 'file' | 'dir'): Harm => (path, root) => {
   const chain = safePath.join(root, 'chain');
   mkdirSyncReal(chain);
   let next = safePath.join(chain, 'end');

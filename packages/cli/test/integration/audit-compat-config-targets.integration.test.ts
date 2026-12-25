@@ -98,6 +98,7 @@ async function runAndGetVerdicts(
     silentLogger,
     pluginDir,
     dispatcher,
+    () => false,
     undefined,
     vatContext,
   ));

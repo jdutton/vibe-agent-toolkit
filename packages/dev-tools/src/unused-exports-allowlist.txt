@@ -72,7 +72,6 @@ packages/claude-marketplace/src/settings/settings-compat-checker.ts SettingsChec
 packages/claude-marketplace/src/settings/settings-compat-checker.ts SettingsUnchecked dead
 packages/claude-marketplace/src/settings/settings-reader.ts EffectiveSettings dead
 packages/claude-marketplace/src/settings/settings-reader.ts SettingsLayer dead
-packages/claude-marketplace/src/walk-following-links.ts WalkOptions dead
 packages/cli/src/commands/ard/emit.ts ARD_EMIT_CODES dead
 packages/cli/src/commands/ard/emit.ts ArdConfigAbsence dead
 packages/cli/src/commands/ard/emit.ts ArdEmitReport dead

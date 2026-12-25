@@ -12,13 +12,18 @@ import { loadConfig } from '../../utils/config-loader.js';
 
 import { isWithin } from './distributed-tree.js';
 import { isExcludedByMatcher, type ScanLogger, userExcludeMatch } from './scan-population.js';
-import { isUnreadablePathResult, pathOf, placesUnder, type UnreadPaths } from './unread.js';
+import { isUnreadablePathResult, pathOf, placesOf, placesUnder, type UnreadPaths } from './unread.js';
+
+/** What the operator left out with `--exclude`, and the directories its patterns are relative to: what they had scanned. */
+export interface Excluded {
+  readonly isExcluded: (path: string) => boolean;
+  readonly bases: readonly string[];
+}
 
 /** What decides the report of a run. */
 interface AuditMerge {
   readonly unread: UnreadPaths;
-  /** The operator's `--exclude` patterns, and the directories they are relative to: what the operator had scanned. */
-  readonly exclude: { readonly patterns: readonly string[]; readonly bases: readonly string[] };
+  readonly exclude: Excluded;
   readonly validation: AuditedValidation;
   readonly projectRoot: string;
 }
@@ -26,8 +31,7 @@ interface AuditMerge {
 /** The results a run reports, of the `results` it found and the paths it could not read. */
 export function mergeResults(results: readonly ValidationResult[], { unread, exclude, validation, projectRoot }: AuditMerge): ValidationResult[] {
   const { locationRoot } = unread;
-  const isExcluded = excludedBy(exclude, locationRoot);
-  const kept = withoutExcluded(unread.filedWith(results, isExcluded), isExcluded, locationRoot);
+  const kept = withoutExcluded(unread.filedWith(results, exclude.isExcluded), exclude, locationRoot);
   return withoutRepeats(rated(kept, validation, { locationRoot, projectRoot }), locationRoot);
 }
 
@@ -41,6 +45,8 @@ function keeping(result: ValidationResult, isKept: (issue: ValidationIssue) => b
 const withIssues = (result: ValidationResult, issues: ValidationIssue[]): ValidationResult =>
   ({ ...result, ...describeIssues(issues, result.type), issues });
 
+const PLUGIN: ValidationResult['type'] = 'claude-plugin';
+
 const isRefusal = ({ code }: ValidationIssue): boolean => code === 'SCAN_PATH_UNREADABLE';
 
 /**
@@ -52,23 +58,37 @@ const isRefusal = ({ code }: ValidationIssue): boolean => code === 'SCAN_PATH_UN
  * the scanned directory (`../dist/**`), or from the nearest directory that holds both (`dist/**`):
  * never by a directory the scan is itself in, which would match everything outside.
  */
-function excludedBy({ patterns, bases }: AuditMerge['exclude'], locationRoot: string): (path: string) => boolean {
-  if (patterns.length === 0) return () => false;
+export function excludedBy(patterns: readonly string[], bases: readonly string[], locationRoot: string): Excluded {
+  if (patterns.length === 0) return { isExcluded: () => false, bases };
   const isMatch = userExcludeMatch(patterns);
   const isInsideExcluded = (path: string): boolean => bases.some((base) => isExcludedByMatcher({ isMatch, base }, base, path));
   const isOutsideExcluded = (path: string): boolean => bases.some((base) => {
     const shared = nearestHolding(base, path);
     return isExcludedByMatcher({ isMatch, base }, shared, path) || isExcludedByMatcher({ isMatch, base: shared }, shared, path);
   });
-  return (path) => relativeEscapesRoot(safePath.relative(locationRoot, path)) ? isOutsideExcluded(path) : isInsideExcluded(path);
+  return { isExcluded: (path) => relativeEscapesRoot(safePath.relative(locationRoot, path)) ? isOutsideExcluded(path) : isInsideExcluded(path), bases };
 }
 
-/** `results` minus the refusals of what `isExcluded`. */
-function withoutExcluded(results: ValidationResult[], isExcluded: (path: string) => boolean, locationRoot: string): ValidationResult[] {
-  return results.flatMap((result) => keeping(result, (issue) => {
-    const path = isRefusal(issue) ? pathOf(result, issue, locationRoot) : undefined;
-    return path === undefined || !isExcluded(path);
-  }) ?? []);
+/**
+ * `results` minus what was left out: each row of such a path, so that it is not counted as examined, and in the other
+ * rows each finding that is filed there, or that says a link there could not be used.
+ *
+ * The manifest or the SKILL.md of the very directory the operator named is what they asked about, so what is wrong in it is
+ * said even so. That it was refused is not.
+ */
+function withoutExcluded(results: readonly ValidationResult[], { isExcluded, bases }: Excluded, locationRoot: string): ValidationResult[] {
+  const keptOf = (result: ValidationResult): ValidationResult | null => {
+    const isOfDirectory = result.type === PLUGIN || result.type === 'marketplace';
+    const isNamed = bases.includes(isOfDirectory ? result.path : safePath.resolve(result.path, '..'));
+    if (!isNamed && isExcluded(result.path)) return null;
+    const manifest = isOfDirectory ? safePath.join(result.path, '.claude-plugin') : result.path;
+    return keeping(result, (issue) => {
+      const [path, target] = placesOf(result, issue, locationRoot);
+      if (target !== undefined && isExcluded(target)) return false;
+      return path === undefined || !isExcluded(path) || (isNamed && !isRefusal(issue) && isWithin(manifest, path));
+    });
+  };
+  return results.map((result) => keptOf(result)).filter((result) => result !== null);
 }
 
 /** The directory nearest to `directory`, itself or one above it, that `path` is in; the topmost when none is (another drive). */
@@ -235,7 +255,7 @@ function withoutRepeats(results: ValidationResult[], locationRoot: string): Vali
     const path = pathOf(result, issue, locationRoot);
     return path === undefined ? undefined : placeOf(path);
   };
-  const plugins = results.filter(({ type }) => type === 'claude-plugin');
+  const plugins = results.filter(({ type }) => type === PLUGIN);
   const isSaidByInner = (outer: ValidationResult, issue: ValidationIssue): boolean => {
     const place = placeOfIssue(outer, issue);
     return place !== undefined && plugins.some((inner) => inner.path !== outer.path && isWithin(outer.path, inner.path)
@@ -246,7 +266,7 @@ function withoutRepeats(results: ValidationResult[], locationRoot: string): Vali
     if (isUnreadablePathResult(result)) return result;
     const inThisResult: FiledSeverities = new Map();
     return keeping(result, (issue) => {
-      if (result.type === 'claude-plugin' && isSaidByInner(result, issue)) return false;
+      if (result.type === PLUGIN && isSaidByInner(result, issue)) return false;
       if (!isRefusal(issue)) return true;
       const place = placeOfIssue(result, issue);
       if (isFiled(inThisResult, place, issue.severity)) return false;

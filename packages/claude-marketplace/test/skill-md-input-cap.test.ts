@@ -30,6 +30,7 @@ import type { InventoryPopulation } from '../src/inventory/inventory-population.
 import { checkSettingsCompatibility } from '../src/settings/settings-compat-checker.js';
 
 import { BASH_SKILL, CAP, DENY_BASH, SKILLS, WIDE_BLOCK, WIDE_TEXT, setupRefusedSkillFixture, wideSkill, writeSkill } from './refused-skill-fixture.js';
+import { nothingLeftOut } from './test-helpers.js';
 
 const REASON = parseRefusal(new ParseLimitError('inputBytes', CAP)).reason;
 const OVERSIZE = 'skills/oversize/SKILL.md';
@@ -84,14 +85,14 @@ describe('a SKILL.md one byte past the run\'s parse input cap', () => {
   });
 
   it('is unchecked by the compatibility analyzer, in the one refusal sentence', async () => {
-    const result = await analyzeCompatibility(getFixture().pluginDir, getFixture().pluginDir, dispatcher);
+    const result = await analyzeCompatibility(getFixture().pluginDir, getFixture().pluginDir, dispatcher, nothingLeftOut);
 
     expect(result.evidence.filter((e) => e.location.file === OVERSIZE)).toEqual([]);
     expect(result.unchecked.find((u) => u.path === OVERSIZE)?.reason).toBe(REASON);
   });
 
   it('is unchecked by the settings checker, in the one refusal sentence', async () => {
-    const check = await checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, dispatcher);
+    const check = await checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, dispatcher, nothingLeftOut);
 
     expect(check.conflicts).toEqual([]);
     expect(check.unchecked.find((u) => u.path === oversize)?.reason).toBe(REASON);
@@ -117,7 +118,7 @@ describe('a UTF-16 SKILL.md under the cap in its own bytes and past it as UTF-8'
   });
 
   it('is checked by the compatibility analyzer, scanning its text once and parsing only its block', async () => {
-    const { result, coreRuns, parses } = await counted(() => analyzeCompatibility(getFixture().pluginDir, getFixture().pluginDir, dispatcher));
+    const { result, coreRuns, parses } = await counted(() => analyzeCompatibility(getFixture().pluginDir, getFixture().pluginDir, dispatcher, nothingLeftOut));
 
     expect(result.unchecked).toEqual([]);
     expect(result.evidence.some((e) => e.location.file === WIDE)).toBe(true);
@@ -125,7 +126,7 @@ describe('a UTF-16 SKILL.md under the cap in its own bytes and past it as UTF-8'
   });
 
   it('is checked by the settings checker, parsing only its block, once', async () => {
-    const { result: check, coreRuns, parses } = await counted(() => checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, dispatcher));
+    const { result: check, coreRuns, parses } = await counted(() => checkSettingsCompatibility(getFixture().pluginDir, DENY_BASH, dispatcher, nothingLeftOut));
 
     expect(check.unchecked).toEqual([]);
     expect(check.conflicts).not.toEqual([]);

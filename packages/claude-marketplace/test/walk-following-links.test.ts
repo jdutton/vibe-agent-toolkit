@@ -18,6 +18,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { walkFollowingLinks } from '../src/walk-following-links.js';
 
+import { nothingLeftOut } from './test-helpers.js';
+
 
 describe('walkFollowingLinks — a link whose target cannot be examined', () => {
   const cap = symlinkCapability();
@@ -50,7 +52,7 @@ describe('walkFollowingLinks — a link whose target cannot be examined', () => 
     const restore = refuseAsyncFs('stat', link, 'EACCES');
     let tree;
     try {
-      tree = await walkFollowingLinks(root);
+      tree = await walkFollowingLinks(root, nothingLeftOut);
     } finally {
       restore();
     }
@@ -59,7 +61,7 @@ describe('walkFollowingLinks — a link whose target cannot be examined', () => 
   });
 
   it.skipIf(cap === null)('follows the same link when nothing is refused (positive case)', async () => {
-    const tree = await walkFollowingLinks(root);
+    const tree = await walkFollowingLinks(root, nothingLeftOut);
     expect(tree.files.toSorted((a, b) => a.localeCompare(b))).toEqual([safePath.join(link, 'inner.md'), plainFile]);
     expect(tree.unlistable).toEqual([]);
   });
@@ -68,7 +70,7 @@ describe('walkFollowingLinks — a link whose target cannot be examined', () => 
     const dangling = safePath.join(root, 'dangling');
     await createSymlinkAsync(cap as NonNullable<typeof cap>, safePath.join(scratch, 'gone'), dangling, 'file');
     try {
-      const tree = await walkFollowingLinks(root);
+      const tree = await walkFollowingLinks(root, nothingLeftOut);
       expect(tree.files).not.toContain(dangling);
       expect(tree.unlistable).toEqual([]);
     } finally {

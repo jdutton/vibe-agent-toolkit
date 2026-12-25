@@ -133,6 +133,10 @@ export async function getDiscoveredSkillsByPath(
         complete = false;
         unreadable.degrade(refusal);
       },
+      degradeSkill: (path, error) => {
+        complete = false;
+        unreadable.degradeSkill(path, error);
+      },
     };
     const discovery = await discoverSkillsFromConfig(skillsSection, configRoot, policy, run);
     complete &&= discovery.parseRefused.length === 0;

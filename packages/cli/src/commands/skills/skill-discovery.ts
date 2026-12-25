@@ -48,7 +48,10 @@ import type { DiscoveredSkill } from './command-helpers.js';
  * refuse. Every caller that omitted it compiled, and the one that should have
  * degraded surfaced a round later as a HIGH.
  */
-export type DiscoveryUnreadablePolicy = 'refuse' | Extract<UnreadablePolicy, { degrade: unknown }>;
+export type DiscoveryUnreadablePolicy = 'refuse' | (Extract<UnreadablePolicy, { degrade: unknown }> & {
+  /** Hears of each SKILL.md the filesystem refused: it is in no list, for it has no name. */
+  readonly degradeSkill: (skillPath: string, error: unknown) => void;
+});
 
 /**
  * Directories that should always be excluded from skill discovery for performance.
@@ -156,6 +159,17 @@ async function readSkillName(skillPath: string, run: SkillTextRun): Promise<Skil
     const refused = parseRefusedEntryFor(skillPath, error);
     if (refused === undefined) throw error;
     return { kind: 'refused', refused };
+  }
+}
+
+/** {@link readSkillName}, or `undefined` for a SKILL.md the filesystem refused and `unreadable` has heard of. */
+async function readSkillNameUnder(skillPath: string, run: SkillTextRun, unreadable: DiscoveryUnreadablePolicy): Promise<SkillNameRead | undefined> {
+  try {
+    return await readSkillName(skillPath, run);
+  } catch (error) {
+    if (unreadable === 'refuse' || fsFaultOf(error) === undefined) throw error;
+    unreadable.degradeSkill(skillPath, error);
+    return undefined;
   }
 }
 
@@ -388,14 +402,14 @@ export async function discoverSkillsFromConfig(
   // Independent reads, kept in discovery order.
   const skillPaths = [...foundAbsPaths];
   const names = await withSkillTextRun((lane) =>
-    mapConcurrentFailingInOrder(skillPaths, (skillPath) => readSkillName(skillPath, lane)),
+    mapConcurrentFailingInOrder(skillPaths, (skillPath) => readSkillNameUnder(skillPath, lane, unreadable)),
   run);
   const skills: DiscoveredSkill[] = [];
   const parseRefused: ParseRefusedResource[] = [];
   for (const [index, sourcePath] of skillPaths.entries()) {
-    const read = names[index] as SkillNameRead;
-    if (read.kind === 'refused') parseRefused.push(read.refused);
-    else if (read.name) skills.push({ name: read.name, sourcePath });
+    const read = names[index];
+    if (read?.kind === 'refused') parseRefused.push(read.refused);
+    else if (read?.name) skills.push({ name: read.name, sourcePath });
   }
   return { skills, parseRefused };
 }

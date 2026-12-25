@@ -9,13 +9,15 @@ import { describeIssues, materializeIssue, type ValidationResult } from '@vibe-a
 import type { ClaudePluginInventory } from '@vibe-agent-toolkit/claude-marketplace';
 import { resolveLocalHref } from '@vibe-agent-toolkit/resources';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { appendAll, fsFaultOf, issueLocation, safePath } from '@vibe-agent-toolkit/utils';
-import { canonicalPath, isLinkChainRefusedError } from '@vibe-agent-toolkit/utils/io';
+import { appendAll, fsFaultOf, issueLocation, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { canonicalPath, followedStatSync, isLinkChainRefusedError, lstatSync, readlinkSync } from '@vibe-agent-toolkit/utils/io';
 
 import { isWithin } from './distributed-tree.js';
 import { inventoryRowIssue, withRelativePath } from './inventory-findings.js';
+import type { UnfollowedLink } from './scan-population.js';
 
 const REFUSED = 'SCAN_PATH_UNREADABLE';
+const UNFOLLOWED = 'it is a symbolic link, and outside a git repository none is followed; audit what it leads to by its own path';
 
 /** The codes that say a file was not read, or that nothing could be made of it: beside one, another is a repeat. */
 const NOT_USED_CODES: ReadonlySet<string> = new Set([
@@ -46,12 +48,14 @@ export class UnreadPaths {
   constructor(readonly locationRoot: string) {}
 
   /**
-   * Record a path that was refused, or a config that could not be loaded, and that no result is about.
+   * Record a path that was refused, or a config that could not be loaded, and that no result is about: `part`, or what
+   * `error` says was refused in it.
    *
    * The row is typed `unknown`, for its contents were not seen, and it is no file read: `countFilesByStatus` keeps it
    * out of `examined`. The message of the system names the path absolutely, which here it may not.
    */
-  refuse(path: string, error: unknown): void {
+  refuse(part: string, error: unknown): void {
+    const path = refusedPathIn(part, error, this.locationRoot);
     if (this.rows.has(path)) return;
     // `.` and not `''` where the refused path is the root itself.
     const location = issueLocation(path, this.locationRoot) || '.';
@@ -68,6 +72,23 @@ export class UnreadPaths {
     warn();
   }
 
+  /**
+   * Record each link that kept something from being examined: one that cannot be followed, whatever it leads to, and one
+   * with the name of a skill, a manifest or a registry, unless `results` have what it leads to under another name.
+   */
+  recordUnfollowed(links: readonly UnfollowedLink[], results: readonly ValidationResult[]): void {
+    const placeOf = placesUnder(this.locationRoot);
+    const examined = new Set(results.map(({ path }) => placeOf(path)));
+    for (const { path, subject } of links) {
+      try {
+        followedStatSync(path, this.locationRoot);
+        if (subject !== undefined && !examined.has(placeOf(subject))) this.refuse(path, new Error(UNFOLLOWED));
+      } catch (error) {
+        this.refuse(path, error);
+      }
+    }
+  }
+
   /** Record the files and directories an inventory could not use, for `host`, which it is the inventory of. */
   recordInventory(host: ValidationResult, rows: ClaudePluginInventory['parseErrors']): void {
     appendAll(this.hosted, rows.map((row) => ({ path: row.path, issue: inventoryRowIssue(row, this.locationRoot), host })));
@@ -79,31 +100,97 @@ export class UnreadPaths {
   }
 
   /**
-   * `results`, and what the run could not read: a row for each refused path that no result is about, first, and on
+   * `results`, and what the run could not read: a row for each refused path that no result tells of by another code, first, and on
    * its host each other one that nothing in the report says already. A path that `isExcluded` is left out.
    */
   filedWith(results: readonly ValidationResult[], isExcluded: (path: string) => boolean): ValidationResult[] {
-    const placeOf = placesUnder(this.locationRoot);
-    const all = [...[...this.rows.values()].filter(({ path }) => !isExcluded(path)), ...results];
+    const refusedRows = [...this.rows.values()].filter(({ path }) => !isExcluded(path));
+    const ownPlaceOf = placesUnder(this.locationRoot);
+    const placeOf = placesOfFaults(ownPlaceOf, refusedRows.map(({ path }) => path));
     const hosted = this.hosted.filter(({ path }) => !isExcluded(path));
     /** Who speaks of each place: a finding of the report, or a record filed before. */
     const said = new Map<string, UnreadPath | 'the report'>();
-    const refused = new Set(hosted.filter(({ issue }) => issue.code === REFUSED).map(({ path }) => placeOf(path)));
-    for (const result of all) {
+    const refused = new Set([...refusedRows, ...hosted.filter(({ issue }) => issue.code === REFUSED)].map(({ path }) => placeOf(path)));
+    /** The places no row is needed for. One that a result says was refused is not here: which is kept is asked of their severities. */
+    const toldOtherwise = new Set<string>();
+    const speaks = (result: ValidationResult): void => {
       for (const issue of result.issues) {
-        for (const path of notUsedPathsOf(result, issue, this.locationRoot)) {
+        const paths = notUsedPathsOf(result, issue, this.locationRoot);
+        // What will be left out tells of nothing.
+        if (paths.slice(0, 1).some(isExcluded)) continue;
+        for (const path of paths) {
           said.set(placeOf(path), 'the report');
-          if (issue.code === REFUSED) refused.add(placeOf(path));
+          (issue.code === REFUSED ? refused : toldOtherwise).add(placeOf(path));
         }
       }
-    }
+    };
+    for (const result of results) speaks(result);
+    const rows = refusedRows.filter((row) => {
+      const place = placeOf(row.path);
+      if (place !== ownPlaceOf(row.path) || toldOtherwise.has(place)) return false;
+      toldOtherwise.add(place);
+      speaks(row);
+      return true;
+    });
     for (const record of hosted) {
       const place = placeOf(record.path);
       if (isRepeat(record, said.get(place)) || [...refused].some((above) => above !== place && isWithin(above, place))) continue;
       said.set(place, record);
       appendIssues(record.host, [record.issue]);
     }
-    return all;
+    return [...rows, ...results];
+  }
+}
+
+/**
+ * The path that `error` was thrown for: the one the system names when that is in `part`, else `part`. A directory that
+ * may not be entered refuses all that is asked about in it, there or not, so it is the directory that is named.
+ */
+function refusedPathIn(part: string, error: unknown, locationRoot: string): string {
+  const named = fsFaultOf(error)?.path;
+  const place = named === undefined ? undefined : relativeBeneath(part, named) ?? relativeBeneath(placesUnder(locationRoot)(part), named);
+  let path = place === undefined ? part : safePath.join(part, place);
+  while (path !== part && !isAnswered(path)) path = safePath.resolve(path, '..');
+  return path;
+}
+
+/**
+ * `placeOf`, where each of the `refused` paths that another of them links to is that other one: a chain of
+ * links is refused at each of its links for one fault, and where it is entered is where it matters.
+ */
+function placesOfFaults(placeOf: (path: string) => string, refused: readonly string[]): (path: string) => string {
+  const entrances = new Map(refused.map((path) => [linkedFrom(path), path]));
+  return (path) => {
+    const passed = new Set<string>();
+    let place = placeOf(path);
+    for (let from = entrances.get(place); from !== undefined && !passed.has(from); from = entrances.get(place)) {
+      passed.add(from);
+      place = placeOf(from);
+    }
+    return place;
+  };
+}
+
+/** The path the link `path` names, itself not followed; `undefined` when `path` is no link, or may not be looked at. */
+function linkedFrom(path: string): string | undefined {
+  try {
+    return safePath.resolve(path, '..', readlinkSync(path));
+  } catch (error) {
+    if (fsFaultOf(error) === undefined) throw error;
+    return undefined;
+  }
+}
+
+/** `path` relative to `root`, when it is in it. */
+const relativeBeneath = (root: string, path: string): string | undefined => (isWithin(root, path) ? safePath.relative(root, path) : undefined);
+
+/** Whether the system says of `path` itself that it is there, or that it is not. */
+function isAnswered(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    return isPathAbsentError(error);
   }
 }
 
@@ -115,10 +202,17 @@ function isRepeat({ issue, host }: UnreadPath, by: UnreadPath | 'the report' | u
 
 /** The absolute paths `issue` says were not read or used; none when it says something else. */
 function notUsedPathsOf(result: ValidationResult, issue: ValidationIssue, locationRoot: string): string[] {
-  if (!NOT_USED_CODES.has(issue.code)) return [];
+  return NOT_USED_CODES.has(issue.code) ? placesOf(result, issue, locationRoot) : [];
+}
+
+/** The codes filed where a link is, that say what it leads to is there and cannot be used. */
+const TARGET_NOT_USED_CODES: ReadonlySet<string> = new Set(['LINK_TARGET_UNREADABLE', 'LINK_TO_UNBUNDLED_DIRECTORY']);
+
+/** The absolute path `issue` is about, and then the target of its link when that is what it says could not be used. */
+export function placesOf(result: ValidationResult, issue: ValidationIssue, locationRoot: string): string[] {
   const path = pathOf(result, issue, locationRoot);
-  if (issue.code !== 'LINK_TARGET_UNREADABLE' || issue.link === undefined || path === undefined) return path === undefined ? [] : [path];
-  // Filed where the link is; it is the target that was not read.
+  if (path === undefined) return [];
+  if (issue.link === undefined || !TARGET_NOT_USED_CODES.has(issue.code)) return [path];
   const target = resolveLocalHref(issue.link, path);
   return target.kind === 'resolved' ? [path, target.resolvedPath] : [path];
 }
@@ -167,6 +261,13 @@ export function placesUnder(root: string): (path: string) => string {
     return found;
   };
   return (path) => lookUp(path).place;
+}
+
+/** Whether a directory is met for the first time, by where it is: a link back to one that was met is that one. */
+export function firstVisits(root: string): (directory: string) => boolean {
+  const placeOf = placesUnder(root);
+  const met = new Set<string>();
+  return (directory) => met.size < met.add(placeOf(directory)).size;
 }
 
 /** Add findings to a result, and say again of the whole list what the result says of its findings. */

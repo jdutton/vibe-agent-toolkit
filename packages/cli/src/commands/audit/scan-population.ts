@@ -34,16 +34,10 @@ const SKILL_MANIFEST = 'SKILL.md';
 const PLUGIN_MARKER_DIR = '.claude-plugin';
 
 /**
- * What the crawl is asked for. Everything else in the tree is not the audit's
- * business, and asking for it only makes the git route filter more.
+ * What the crawl is asked for: every name, for a link to the directory of a skill or a plugin may have any, and one that
+ * cannot be followed is a gap. {@link classifyScanPopulation} keeps the files that are the audit's business.
  */
-const SUBJECT_INCLUDE: readonly string[] = [
-  `**/${SKILL_MANIFEST}`,
-  '**/installed_plugins.json',
-  '**/known_marketplaces.json',
-  `**/${PLUGIN_MARKER_DIR}/*`,
-  `**/${VAT_CONFIG_FILENAME}`,
-];
+const EVERY_NAME: readonly string[] = ['**/*'];
 
 /**
  * `--no-recursive`: the root's own files plus the plugin marker of each
@@ -51,7 +45,7 @@ const SUBJECT_INCLUDE: readonly string[] = [
  * (a subdirectory is a plugin when `.claude-plugin/` is inside it, so that one
  * marker directory is looked into and nothing else is).
  */
-const TOP_LEVEL_INCLUDE: readonly string[] = ['*', `*/${PLUGIN_MARKER_DIR}/*`];
+const TOP_LEVEL_INCLUDE: readonly string[] = ['*', `*/${PLUGIN_MARKER_DIR}`, `*/${PLUGIN_MARKER_DIR}/*`];
 /** Prunes every subdirectory's subtree except the marker directory — see {@link TOP_LEVEL_INCLUDE}. */
 const TOP_LEVEL_PRUNE = `*/!(${PLUGIN_MARKER_DIR})/**/*`;
 
@@ -150,6 +144,14 @@ export function userExcludeMatch(patterns: readonly string[]): ExcludeMatcher['i
   return picomatch([...patterns], { dot: true });
 }
 
+/** A link the walk met and did not follow. */
+export interface UnfollowedLink {
+  /** Absolute. */
+  readonly path: string;
+  /** The subject it would be, were it a file or a directory: a plugin's directory, or a file. `undefined` when its name says nothing. */
+  readonly subject: string | undefined;
+}
+
 export interface AuditScanPopulation {
   /**
    * Every subject, in the order the recursive walk used to produce them: a
@@ -162,6 +164,11 @@ export interface AuditScanPopulation {
    * it is absent from `subjects` — and owes the reader a finding of its own.
    */
   readonly refusals: readonly DirectoryRefusal[];
+  /**
+   * The links the walk of a tree outside git met. Inside a repository there are none: git lists a link as a file, and one
+   * that VAT will not follow is a refusal.
+   */
+  readonly unfollowedLinks: readonly UnfollowedLink[];
   /** `vibe-agent-toolkit.config.yaml` files strictly beneath the scan root, in path order. */
   readonly nestedConfigs: readonly string[];
   /** Whether an absolute path is one that `--exclude` or the project's `resources.exclude` leaves out. */
@@ -358,11 +365,12 @@ export function classifyScanPopulation(
  * caller files it (the audit degrades, it never refuses the run).
  *
  * @param options - Where to look and what to leave out
- * @returns The ordered subjects, the refusals, and the nested configs
+ * @returns The ordered subjects, the refusals, the links not followed, and the nested configs
  */
 export async function enumerateAuditPopulation(options: AuditScanOptions): Promise<AuditScanPopulation> {
   const { scanDir, recursive, respectGitignore, userExcludes, projectExcludes } = options;
   const refusals: DirectoryRefusal[] = [];
+  const links: string[] = [];
   const resolvedScanDir = safePath.resolve(scanDir);
 
   // The operator's `--exclude` is scan-relative, which is the lane's basis too,
@@ -371,12 +379,13 @@ export async function enumerateAuditPopulation(options: AuditScanOptions): Promi
   const listed = await crawlDirectory({
     outputs: [],
     baseDir: resolvedScanDir,
-    include: recursive ? [...SUBJECT_INCLUDE] : [...TOP_LEVEL_INCLUDE],
+    include: recursive ? [...EVERY_NAME] : [...TOP_LEVEL_INCLUDE],
     exclude: [...NEVER_CRAWL_GLOBS, ...userExcludes, ...(recursive ? [] : [TOP_LEVEL_PRUNE])],
     respectGitignore,
     includeUntracked: true,
     absolute: false,
     unreadable: { degrade: (refusal) => refusals.push(refusal) },
+    ...(!respectGitignore && { onSymlinkNotFollowed: (link: string) => links.push(link) }),
   });
 
   const matchers: ExcludeMatcher[] = [];
@@ -389,8 +398,14 @@ export async function enumerateAuditPopulation(options: AuditScanOptions): Promi
   if (projectExcludes !== null) matchers.push(projectExcludes);
 
   const isExcluded = (path: string): boolean => matchers.some((matcher) => isExcludedByMatcher(matcher, resolvedScanDir, path));
-  const admitted = listed.filter((relativePath) => !isExcluded(safePath.join(resolvedScanDir, relativePath)));
+  const isAdmitted = (relativePath: string): boolean => !isExcluded(safePath.join(resolvedScanDir, relativePath));
+  const admitted = listed.filter(isAdmitted);
+  const unfollowedLinks = links.filter(isAdmitted).map((link) => {
+    // Whichever it leads to: `.claude-plugin` is a subject for what is in it.
+    const [subject] = classifyScanPopulation(resolvedScanDir, [link, `${link}/any`], recursive).subjects;
+    return { path: safePath.join(resolvedScanDir, link), subject: subject?.kind === 'plugin' ? subject.dir : subject?.path };
+  });
 
   const { subjects, nestedConfigs } = classifyScanPopulation(resolvedScanDir, admitted, recursive);
-  return { subjects, refusals, nestedConfigs, isExcluded };
+  return { subjects, refusals, unfollowedLinks, nestedConfigs, isExcluded };
 }

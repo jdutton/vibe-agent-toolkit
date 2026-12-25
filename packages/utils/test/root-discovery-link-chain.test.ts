@@ -85,7 +85,6 @@ describe('root discovery never hands the kernel a planted link to a network path
 
   const walks: ReadonlyArray<readonly [string, string, (start: string) => unknown]> = [
     ['findConfigFile', 'vibe-agent-toolkit.config.yaml', findConfigFile],
-    ['findProjectRoot (the config phase)', 'vibe-agent-toolkit.config.yaml', findProjectRoot],
     ['findProjectRoot (the git phase)', '.git', findProjectRoot],
     ['gitFindRoot', '.git', gitFindRoot],
     ['findNodeWorkspaceRoot', 'package.json', findNodeWorkspaceRoot],
@@ -105,6 +104,13 @@ describe('root discovery never hands the kernel a planted link to a network path
     // The kernel first: a walk that followed the link and THEN refused would still have leaked.
     expect(kernel?.asked().filter((asked) => asked.startsWith(link)), 'paths the kernel was asked to follow').toEqual([]);
     expect(thrown).toEqual(refused);
+  });
+
+  it(String.raw`findProjectRoot answers <scanned>/sub for its config -> \\attacker\share, and the kernel is never asked`, ({ skip }) => {
+    const link = plant(scanned, 'vibe-agent-toolkit.config.yaml', skip);
+    kernel = spyOnTheKernel();
+    expect(findProjectRoot(scanned)).toBe(scanned);
+    expect(kernel.asked().filter((asked) => asked.startsWith(link))).toEqual([]);
   });
 
   it('the watch sees a following call a utils primitive makes (positive control: the watch is not blind)', ({ skip }) => {

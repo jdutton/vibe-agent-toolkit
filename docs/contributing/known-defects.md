@@ -775,26 +775,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
-### `vat audit` of a marketplace whose plugins are links back to it does not end
-
-- **Severity:** Minor · **Effort:** S · **User-visible:** yes
-- **Mechanism:** the audit of a marketplace audits each plugin it names, and a plugin that is a link to the
-  marketplace is that marketplace again. The set of directories already seen is made anew for each marketplace,
-  and holds the paths as spelled, not the real ones, so nothing stops until the system refuses the path for
-  its many links. One such plugin gives a finding at the end of the chain; two make the work double at each step.
-- **Reproduce:** the first audit does not end, and with plugin `b` taken out of the manifest it ends, with a
-  `SCAN_PATH_UNREADABLE` finding many levels down.
-
-  ```bash
-  mkdir -p m/.claude-plugin m/plugins
-  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./plugins/a"},{"name":"b","source":"./plugins/b"}]}' > m/.claude-plugin/marketplace.json
-  ln -s ../../m m/plugins/a
-  ln -s ../../m m/plugins/b
-  vat audit m
-  ```
-- **Where:** `auditMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** keep one set of real paths for the whole audited subject, passed as a required argument.
-
 ### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json`
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings that are missing and one that is false
@@ -818,8 +798,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   ```
 - **Where:** `auditSurfaces`, `auditMarketplace` and `validatePluginDirectory` in
   [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** after the entry above, since it follows more links: audit the marketplace of such a directory as any other, ask
-  for the two manifests by presence, and report the unread files of a plugin that has no manifest.
+- **Fix:** audit the marketplace of such a directory as any other, ask for the two manifests by presence, and report the
+  unread files of a plugin that has no manifest.
 
 ### `vat audit` of a named plugin does not look at a grouped skill, or at a plugin in it
 
@@ -841,73 +821,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   `collectSkillMdPaths` and `buildUnexpected` in
   [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
 - **Fix:** find the skills of a named plugin as the walk does, and audit a plugin found in it once.
-
-### `vat audit --exclude` still reports what is wrong inside an excluded path
-
-- **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings the operator asked to leave out
-- **Mechanism:** the help says `--exclude` always applies. The walk leaves out an excluded SKILL.md or manifest, and
-  a filter drops an excluded path that could not be read. Nothing else is asked: a named plugin or marketplace finds its
-  skills and plugins from its inventory, a plugin's `hooks.json`, `.mcp.json` and agent-instruction files and a document a
-  skill links are judged with the plugin or the skill, from above too, and `--compat` walks each plugin again. Reproduced.
-- **Reproduce:** each audit reports `plugins/a`, though it is excluded.
-
-  ```bash
-  mkdir -p m/.claude-plugin m/plugins/a/.claude-plugin m/plugins/a/skills/one
-  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./plugins/a"}]}' > m/.claude-plugin/marketplace.json
-  echo '{"name":"a","version":"1.0.0","description":"d","author":{"name":"T"}}' > m/plugins/a/.claude-plugin/plugin.json
-  echo '# No frontmatter' > m/plugins/a/skills/one/SKILL.md
-  echo '{bad' > m/plugins/a/.mcp.json
-  vat audit m --exclude 'plugins/a/**'
-  vat audit . --exclude 'm/plugins/a/.mcp.json'
-  ```
-- **Where:** `auditSurfaces`, `auditMarketplace` and `withoutExcludedRefusals` in
-  [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** ask one question, whether a path is left out, wherever a subject is found, and of every finding.
-
-### One unreadable file under a config ends `vat audit` of its directory, or is said of every skill
-
-- **Severity:** Important · **Effort:** S · **User-visible:** yes, as an audit that examines nothing
-- **Mechanism:** the audit reads the name of every skill the config declares in one step before it validates any. When the
-  directory with the config is named, a SKILL.md the system refuses ends the run with exit code 2, though the help says
-  the readable siblings are still reported. From above, the same failure is charged to each skill as it is
-  validated, so a readable skill is `SCAN_PATH_UNREADABLE` too. A config that is a link VAT refuses to follow does the
-  same. Reproduced.
-- **Reproduce:** the first audit is `INPUT_UNREADABLE`; the second says that both `a` and `b` could not be read.
-
-  ```bash
-  mkdir -p w/k/skills/a w/k/skills/b
-  printf 'skills:\n  include: ["skills/*/SKILL.md"]\n' > w/k/vibe-agent-toolkit.config.yaml
-  for s in a b; do printf -- '---\nname: %s\ndescription: Turns numbers into a table.\n---\n\n# S\n' $s > w/k/skills/$s/SKILL.md; done
-  chmod 000 w/k/skills/a/SKILL.md
-  vat audit w/k
-  vat audit w
-  ```
-- **Where:** `readSkillName` and `discoverSkillsFromConfig` in
-  [`skill-discovery.ts`](../../packages/cli/src/commands/skills/skill-discovery.ts), called from
-  [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** let the discovery return a refused read beside the names, as it returns a refused parse, and file it once.
-
-### One unreadable manifest or SKILL.md takes everything else out of a named plugin's audit
-
-- **Severity:** Important · **Effort:** M · **User-visible:** yes, as rows and findings that are missing
-- **Mechanism:** a refusal while a named directory is examined is caught once, for the directory. A SKILL.md at a plugin's
-  root that may not be read, a `.claude-plugin` directory that may not be entered, or a manifest that is a link VAT refuses
-  to follow leaves one `SCAN_PATH_UNREADABLE` with no `location`, and nothing of the plugin's skills or of the marketplace
-  beside it. From above, the same directory gives all of them. A `marketplace.json` that is a directory gives a message that
-  does not name the file. Reproduced.
-- **Reproduce:** the first audit examines nothing; the second reports `skills/b`.
-
-  ```bash
-  mkdir -p w/r/.claude-plugin w/r/skills/b
-  echo '{"name":"r","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/r/.claude-plugin/plugin.json
-  printf -- '---\nname: r\ndescription: Turns numbers into a table.\n---\n\n# R\n' > w/r/SKILL.md
-  echo '# No frontmatter' > w/r/skills/b/SKILL.md
-  chmod 000 w/r/SKILL.md
-  vat audit w/r
-  vat audit w
-  ```
-- **Where:** `auditSubject` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** catch a refusal for each skill, plugin and marketplace, and file it at the path that was refused.
 
 ### `vat audit` of a marketplace with a broken `marketplace.json` does not examine its plugins
 
@@ -945,30 +858,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   ```
 - **Where:** `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
 - **Fix:** validate every skill a plugin's inventory finds that the walk did not meet.
-
-### `vat audit` passes over a link it does not follow, and does not say so
-
-- **Severity:** Important · **Effort:** M · **User-visible:** yes, as a status of `ok` over a skill or a plugin nobody read
-- **Mechanism:** outside a git repository the walk follows no link and reports none, so a SKILL.md, a manifest or a plugin's
-  directory that is a link is not examined from above. In a repository a linked file is examined, and one whose
-  links VAT refuses to follow is `SCAN_PATH_UNREADABLE`; a linked directory is still passed over. So a marketplace whose
-  plugin is such a link reports the refusal when it is named, and is `ok` from above. The two ways to list files are
-  pinned in `enumeration-symlink-divergence.integration.test.ts`. Reproduced.
-- **Reproduce:** the first audit examines one file and is `ok`; the second, in a repository, is an error on `skills/b`.
-
-  ```bash
-  mkdir -p p/skills/a p/skills/b
-  printf -- '---\nname: a\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# A\n' > p/skills/a/SKILL.md
-  echo '# No frontmatter' > p/shared.md
-  ln -s ../../shared.md p/skills/b/SKILL.md
-  vat audit p
-  git -C p init -q
-  vat audit p
-  ```
-- **Where:** [`scan-population.ts`](../../packages/cli/src/commands/audit/scan-population.ts);
-  [`file-crawler.ts`](../../packages/utils/src/io/fs/file-crawler.ts) (`onSymlinkNotFollowed`)
-- **Fix:** give the audit an observer for the links the walk declines, then examine or report each that has the name of a
-  skill, a manifest or a plugin's directory.
 
 ### `vat audit --compat --settings` does not see hooks written inside `plugin.json`
 

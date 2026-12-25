@@ -791,7 +791,7 @@ export async function validateSkillForPackaging(
   const bundledFiles = [...bundledResources.map(r => r.filePath), ...bundledAssets];
 
   // Count direct links that actually made it into the bundle
-  const directLinks = getResolvedMarkdownLinks(document.links, skillPath, projectRoot, side);
+  const directLinks = getResolvedMarkdownLinks(document.links, skillPath, projectRoot, { side, unreadable: unreadableGlobPathsOf(shared) });
   const bundledFileSet = new Set(bundledFiles);
   const directFileCount = directLinks.filter(p => bundledFileSet.has(p)).length;
 
@@ -1222,7 +1222,7 @@ export function getResolvedMarkdownLinks(
   links: ReadonlyArray<{ readonly href: string; readonly type: string }>,
   markdownPath: string,
   within: string,
-  side: FsSide,
+  { side, unreadable }: { readonly side: FsSide; readonly unreadable: 'refuse' | 'report' },
 ): string[] {
   const markdownDir = dirname(markdownPath);
 
@@ -1256,10 +1256,19 @@ export function getResolvedMarkdownLinks(
 
   // Each target is crawled beneath the project: its link chain is read by text before the kernel
   // follows it, and a refused probe or chain is the skill tree's side's fault, thrown — never "not linked".
-  return [...candidates].filter(candidate => withFsFaultSync(
+  // A caller that reports hears of it from the link walk, which files it on the link (LINK_TARGET_UNREADABLE).
+  const isThere = (candidate: string): boolean => withFsFaultSync(
     { side, origin: 'content', action: `examine the linked document ${candidate}`, path: candidate },
     () => followedKindSync(candidate, within),
-  ) !== 'absent');
+  ) !== 'absent';
+  return [...candidates].filter((candidate) => {
+    try {
+      return isThere(candidate);
+    } catch (error) {
+      if (unreadable === 'report') return false;
+      throw error;
+    }
+  });
 }
 
 /**
