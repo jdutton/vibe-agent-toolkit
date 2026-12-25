@@ -70,9 +70,8 @@ import { constants } from 'node:buffer';
 import { isNoSuchEntryError } from '../../errors/errno-table.js';
 import { decodeTextContent } from '../../text-content.js';
 import { envSnapshot } from '../env.js';
-import { stopChild } from '../process/kill-process-tree.js';
 
-import { executeGitCommand, startGitCommand, stripGitEnv } from './primitives.js';
+import { executeGitCommand, stripGitEnv } from './primitives.js';
 
 /**
  * 64 MiB. Chosen against `git ls-files -s -z`, the widest-output command here:
@@ -386,41 +385,4 @@ export function runGitOrThrow(args: readonly string[], options: GitRunOptions = 
 export function gitIsMissing(): boolean {
   const { error } = runGit(['--version'], { ambient: true });
   return error !== undefined && isNoSuchEntryError(error);
-}
-
-/** A git command running beside this thread. */
-interface StartedGit {
-  /**
-   * What {@link runGit} would have returned, `trim: false`, when the command succeeded; `null` when it
-   * did not, whatever the reason. Never rejects. A `null` says nothing about git: this thread may have
-   * been too busy to read the command's output in time, so the caller runs {@link runGit} for the answer.
-   */
-  readonly succeeded: Promise<GitRunResult | null>;
-  /** Stop it if it still runs. Settles once it is gone. */
-  readonly stop: () => Promise<void>;
-}
-
-/**
- * {@link runGit} with `trim: false`, not waited for: the same git, environment, time limit and output limit.
- *
- * @param args - Arguments after the `git` executable
- * @param options - Where it runs, and the variables set over the scrub
- * @returns The running command: the caller awaits its success or stops it
- */
-export function startGit(args: readonly string[], options: { readonly cwd: string; readonly env: Readonly<Record<string, string>> }): StartedGit {
-  const { promise: succeeded, resolve } = Promise.withResolvers<GitRunResult | null>();
-  const limits = { timeout: DEFAULT_TIMEOUT_MS, maxBuffer: DEFAULT_MAX_BUFFER };
-  const child = startGitCommand(args, { cwd: options.cwd, env: scrubbedGitEnv(options.env), ...limits }, (error, stdout, stderr) => {
-    resolve(error === null ? { ok: true, status: 0, stdout, stderr } : null);
-  });
-  return {
-    succeeded,
-    stop: async () => {
-      stopChild(child);
-      // A process it started may still hold the other ends.
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      await succeeded;
-    },
-  };
 }

@@ -1,10 +1,10 @@
 /**
- * What a derivation starts before it needs it (the ignored listing, the members' opens): the rows
- * and the counts are those of a run that starts nothing, and nothing outlives the derivation.
+ * The opens a derivation makes ahead in a helper thread: the rows and the counts are those of a run
+ * that starts none, and the thread does not outlive the derivation.
  */
 
-import childProcess, { type ChildProcess, type ExecFileOptions } from 'node:child_process';
-import { chmodSync, utimesSync } from 'node:fs';
+import { chmodSync, utimesSync, writeFileSync } from 'node:fs';
+import workerThreads, { type Worker } from 'node:worker_threads';
 
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { gitMembersOf, type GitObjectReaders, gitTreeKey } from '@vibe-agent-toolkit/utils/git';
@@ -12,7 +12,7 @@ import { CANNOT_DENY_READS, createTempDir, plantFiles, removeTempDir } from '@vi
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { __closeParkedParseWorkersForTest } from '../../src/parse-pool.js';
-import { OPENS_WORTH_A_THREAD, RunContentCache } from '../../src/projection/content-cache.js';
+import { RunContentCache } from '../../src/projection/content-cache.js';
 import { ContributorRegistry, type ExtentContributor } from '../../src/projection/contributor.js';
 import { populate } from '../../src/projection/merge.js';
 import type { Projection } from '../../src/projection/projection.js';
@@ -20,6 +20,10 @@ import { withPopulationRun } from '../../src/projection/run-population.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { filesystemExtentRegistry } from '../helpers/filesystem-population.js';
 import { git } from '../helpers/git-fixture.js';
+
+/** What stands for the threshold here: the trees above it need not be large. */
+const ENOUGH = vi.hoisted(() => 60);
+vi.mock('../../src/projection/opens-worth-a-thread.js', () => ({ OPENS_WORTH_A_THREAD: ENOUGH }));
 
 /** The counts a helper thread could change: every open, every probe, every git process, every thread. */
 const COUNTED = ['io.fs.open', 'fs.stat', 'git.calls', 'io.process.spawns', 'io.process.threads'] as const;
@@ -44,7 +48,7 @@ function repositoryOf(files: number): string {
 }
 
 beforeAll(() => {
-  large = repositoryOf(OPENS_WORTH_A_THREAD);
+  large = repositoryOf(ENOUGH);
   // So that git takes its index's word for a file whose permissions alone changed, and the tree still has a key.
   git(large, 'config', 'core.trustctime', 'false');
   small = repositoryOf(3);
@@ -92,19 +96,23 @@ async function openingNothingAhead(root: string): Promise<Ran> {
   return ran;
 }
 
-/** Every ignored listing started ahead while a test runs; an `endless` one never ends by itself. */
-function startedListings(listing: 'real' | 'endless'): ChildProcess[] {
-  const started: ChildProcess[] = [];
-  const { execFile } = childProcess;
-  vi.spyOn(childProcess, 'execFile').mockImplementation(((file: string, args: string[], options: ExecFileOptions, done: () => void) => {
-    const child = listing === 'endless' ? execFile(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], options, done) : execFile(file, args, options, done);
-    started.push(child);
-    return child;
-  }) as typeof execFile);
+/** Give every helper a body that ends only when it is told to stop, and return the ones started. */
+function helpersThatOnlyStop(): Worker[] {
+  const entry = safePath.join(small, 'out/endless.mjs');
+  writeFileSync(entry, [
+    "import { workerData } from 'node:worker_threads';",
+    'const { states, paths } = workerData;',
+    'while (Atomics.load(states, paths.length) === 0) Atomics.wait(states, paths.length, 0, 10);',
+  ].join('\n'));
+  const started: Worker[] = [];
+  const RealWorker = workerThreads.Worker;
+  vi.spyOn(workerThreads, 'Worker').mockImplementation(function endless(_entry, options) {
+    const helper = new RealWorker(entry, options);
+    started.push(helper);
+    return helper;
+  });
   return started;
 }
-
-const isGone = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
 
 describe('the members a derivation opens ahead', () => {
   it('gives the same rows and the same counts, but for its one thread', async () => {
@@ -114,7 +122,7 @@ describe('the members a derivation opens ahead', () => {
     const helped = await populated(large);
 
     expect(helped.projection.resourceRealizations).toEqual(alone.projection.resourceRealizations);
-    expect(alone.counts['fs.stat']).toBeGreaterThanOrEqual(OPENS_WORTH_A_THREAD);
+    expect(alone.counts['fs.stat']).toBeGreaterThanOrEqual(ENOUGH);
     expect(helped.counts).toEqual({ ...alone.counts, 'io.process.threads': alone.counts['io.process.threads'] + 1 });
   });
 
@@ -137,20 +145,9 @@ describe('the members a derivation opens ahead', () => {
       chmodSync(refused, 0o644);
     }
   });
-});
 
-describe('the ignored listing a derivation starts ahead', () => {
-  it('is the one ignored listing of the run, and gone when the run is over', async () => {
-    const started = startedListings('real');
-    const { projection } = await populated(small);
-
-    expect(started.map(isGone)).toEqual([true]);
-    expect(started[0]?.spawnargs).toContain('--ignored');
-    expect(projection.resourceRealizations.map(({ path }) => path)).toContain('out/built.txt');
-  });
-
-  it('leaves no process and no unhandled rejection when the derivation fails first', async () => {
-    const started = startedListings('endless');
+  it('leaves no thread when the derivation fails with files still to open', async () => {
+    const started = helpersThatOnlyStop();
     const failing: ExtentContributor = {
       id: 'a-planted-failure',
       kind: 'planted',
@@ -161,6 +158,9 @@ describe('the ignored listing a derivation starts ahead', () => {
 
     await expect(populated(large, failing)).rejects.toThrow('planted');
 
-    expect(started.map(isGone)).toEqual([true]);
+    // Node's thread id once the thread is gone.
+    const left = started.map(({ threadId }) => threadId);
+    await Promise.all(started.map((helper) => helper.terminate()));
+    expect(left).toEqual([-1]);
   });
 });

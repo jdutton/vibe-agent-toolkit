@@ -319,7 +319,6 @@ const GIT_EXPORTS = [
   'runGit',
   'runGitBytes',
   'runGitOrThrow',
-  'startGitLsOthers',
   'withGitSnapshotCache',
 ];
 
@@ -590,7 +589,6 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'LfsReading',
     'NonInteractiveGitOverrides',
     'ParsedGitUrl',
-    'StartedOthersListing',
   ],
   './glob': [],
   './io': [

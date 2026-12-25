@@ -32,7 +32,6 @@ import type {
 import type { JsonValue } from '../schemas/projection-shared.js';
 import type { ResolutionContextRow } from '../schemas/projection-zones.js';
 
-import type { ReleaseAhead } from './crawl-source.js';
 import type { ProjectionBase } from './projection.js';
 
 export { extentDigest } from './digest.js';
@@ -164,15 +163,6 @@ export interface ExtentContributor {
    * correctly says nothing.
    */
   readonly registrationQuestion?: JsonValue | undefined;
-  /**
-   * Start what {@link contribute} will wait for, before the strata run: called on every derivation,
-   * never on a store hit. Never throws: what it meets is the contribution's to report. Optional: a
-   * contributor that starts nothing ahead only takes as long as it did.
-   *
-   * @param root - The root the derivation runs over
-   * @returns Called once the derivation is over, however it ended
-   */
-  startAhead?(root: string): ReleaseAhead | undefined;
   /**
    * Produce this contributor's rows against the projection built so far.
    *

@@ -160,7 +160,7 @@ lane's under that key. The second population is a store hit whenever this lens h
 for the same tree before; what that hit still costs is in
 [`known-defects.md`](../contributing/known-defects.md).
 
-What every chain asks of the tree alone is computed once per population (`tree-rows-memo.ts`): the
+What every chain asks of the tree alone is computed once per population and held with it: the
 `CLAUDE.md` files by directory, the path-scoped rules, the sorted file list, and each rule pattern's
 verdict on each file asked about. All of it lives and dies with that population, so none can be stale.
 

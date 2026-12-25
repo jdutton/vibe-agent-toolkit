@@ -220,7 +220,6 @@ export const PRIMITIVE_COUNTERS = {
     getGitTreeSnapshot: SPAWN_AT_GIT,
     // `git` by name: its PATH lookup, then the spawn at place git.
     spawnGitObjectReader: { kind: 'operations', each: [RESOLVE, SPAWN_AT_GIT] },
-    startGitCommand: SPAWN_AT_GIT,
     GIT_MODE_GITLINK: PURE,
     GIT_MODE_SYMLINK: PURE,
     stripGitEnv: PURE,
@@ -261,7 +260,6 @@ export const PRIMITIVE_COUNTERS = {
   process: {
     spawn: SPAWN_CLASSIFIED,
     spawnSync: SPAWN_CLASSIFIED,
-    collectAtGit: SPAWN_AT_GIT,
     spawnAt: { kind: 'operationAt', counts: { [SPAWNS]: 1 }, places: { git: GIT, classify: CLASSIFIED }, placings: 1 },
     whichSync: RESOLVE,
     // Its write end, then its read end; the reads count as they are made.

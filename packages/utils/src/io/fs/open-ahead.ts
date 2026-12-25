@@ -4,8 +4,11 @@
  *
  * Only a success is believed. The helper says of a path that it opened, or nothing: a path it was
  * refused, one it did not reach, and every path after it died are the caller's to open, which meets
- * the real error itself. No path the helper opened is opened again, and none is opened by both, so a
- * tree of files that open costs the opens it cost on one thread; a refused file costs one more.
+ * the real error itself. Each path is taken by one thread, so a tree of files that open costs the
+ * opens it cost on one thread; a refused file costs one more, and so does a file the helper is still
+ * opening when the caller gives up waiting ({@link LONGEST_OPEN_MS}).
+ *
+ * A success says the file opened when the helper reached it, not that it would open when it is asked about.
  */
 
 import { fileURLToPath } from 'node:url';
@@ -28,17 +31,17 @@ export interface OpenAheadData {
   readonly timed: boolean;
 }
 
-/** How long a caller waits for an open the helper is in the middle of: past it, the helper is taken for dead. */
+/** How long a caller waits for an open the helper is in the middle of: past it, the caller opens the file itself. */
 const LONGEST_OPEN_MS = 1000;
 
 /** Files being opened in a helper thread. */
 export interface OpensAhead {
   /**
    * Whether the helper opened `path`. False is no answer: the path is then the caller's to open.
-   * Waits, at most a second, for an open the helper is in the middle of.
+   * Waits, at most a second, for an open the helper is in the middle of; not once the helper is known to be gone.
    */
   readonly opened: (path: string) => boolean;
-  /** Stop the helper after the open it is in, and count what it did. Settles once the thread is gone; never rejects. */
+  /** Stop the helper after the open it is in, however long that takes, and count what it did. Settles once the thread is gone; never rejects. */
   readonly stop: () => Promise<void>;
 }
 
@@ -69,15 +72,19 @@ export function openAhead(paths: readonly string[]): OpensAhead {
   helper.on('message', settleWorkerIo);
   // A helper that failed opened nothing more: every path it did not answer is the caller's.
   helper.on('error', () => undefined);
+  let exited = false;
   const gone = new Promise<void>((resolve) => {
-    helper.once('exit', () => resolve());
+    helper.once('exit', () => {
+      exited = true;
+      resolve();
+    });
   });
   return {
     opened: (path) => {
       const place = places.get(path);
       if (place === undefined) return false;
       const { waiting, helperOpening, opened, callers } = OPEN_STATE;
-      if (Atomics.compareExchange(states, place, waiting, callers) === helperOpening) Atomics.wait(states, place, helperOpening, LONGEST_OPEN_MS);
+      if (Atomics.compareExchange(states, place, waiting, callers) === helperOpening && !exited) Atomics.wait(states, place, helperOpening, LONGEST_OPEN_MS);
       return Atomics.load(states, place) === opened;
     },
     stop: async () => {

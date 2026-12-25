@@ -74,6 +74,8 @@ import {
 } from '../content-key.js';
 import { isParseLimitError, type ParseLimits, resolveParseLimits } from '../parse-limits.js';
 
+import { OPENS_WORTH_A_THREAD } from './opens-worth-a-thread.js';
+
 /**
  * The limits every population parses under. A population takes no limits of its own: its
  * dispatcher, its reads' input cap ({@link RunContentCache}) and the store key that says which
@@ -132,6 +134,9 @@ interface OpenRefusal {
  * file cost several times that over a whole tree. So nothing else of the process runs between two
  * members of a run that finds every size in the store.
  *
+ * With `openedAhead`, "now" is when the helper thread reached the file, earlier in the same
+ * derivation: one locked or taken away since is not seen here.
+ *
  * @param absolutePath - The file
  * @param openedAhead - Whether a helper thread has already opened it for this probe
  * @returns The refusal, or `null` when the file can be opened
@@ -146,9 +151,6 @@ function openRefusal(absolutePath: string, openedAhead: boolean): OpenRefusal | 
     return { refused: error };
   }
 }
-
-/** The fewest members whose opens are worth a helper thread: below it, starting one costs about what it saves. */
-export const OPENS_WORTH_A_THREAD = 2000;
 
 /** A path's member, and the members it was found in. */
 interface FoundMember {

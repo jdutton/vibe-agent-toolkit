@@ -44,7 +44,7 @@ export {
 } from './io/git/git-changed-files.js';
 export { batchCheckOf, frameBatchRecord, parseBatchHeader, type BatchFrame, type BatchHeader } from './git-cat-file.js';
 export { gitFindRoot } from './io/git/git-root.js';
-export { gitLsFiles, gitLsOthers, isGitIgnored, startGitLsOthers, type StartedOthersListing } from './io/git/git-utils.js';
+export { gitLsFiles, gitLsOthers, isGitIgnored } from './io/git/git-utils.js';
 export { gitLinksCheckedOutAsFiles } from './io/git/git-index-links.js';
 export {
   GIT_FAILED_CODE,

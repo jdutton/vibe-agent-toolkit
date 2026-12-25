@@ -91,7 +91,7 @@ import {
   EXTENT_DIRECTORY_UNLISTABLE,
   unlistableRowStillHolds,
 } from './contributors/filesystem-extent.js';
-import { crawlSourceSelector, type ReleaseAhead } from './crawl-source.js';
+import { crawlSourceSelector } from './crawl-source.js';
 import { canonicalJson, extentDigest } from './digest.js';
 import {
   assertHarnessSettled,
@@ -759,16 +759,14 @@ async function populateReading<Hit extends PathProjection>(
   // re-run's, every harness pass's memory-file reads, and every other lane of the
   // run share its one pool, which the run's owner shuts down. Built lazily: a
   // run that parses nothing starts no worker.
-  const releases: (ReleaseAhead | undefined)[] = [];
+  // After a store miss only: with no store, nothing before this asked which files git holds.
+  const stopOpening = parseContent && options.cache !== undefined ? options.run.content.startOpening(root) : undefined;
   let derived: Derivation;
   try {
-    for (const contributor of options.registry.byStratum('base')) releases.push(contributor.startAhead?.(root));
-    // After a store miss only: with no store, nothing before this asked which files git holds.
-    if (parseContent && options.cache !== undefined) releases.push(options.run.content.startOpening(root));
     derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
   } finally {
-    // What an ended derivation left running, one that threw included.
-    await Promise.all(releases.map(async (release) => await release?.()));
+    // However the derivation ended: one that threw leaves the helper with files still to open.
+    await stopOpening?.();
   }
   const { stored, heldKeys } = await writeCachedProjection(options, rootId, parseContent, derived, routing);
   return {

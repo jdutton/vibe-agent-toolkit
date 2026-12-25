@@ -49,7 +49,6 @@ import type {
 
 import { CLAUDE_MD_TAG } from './agentic-tags.js';
 import { CLAUDE_CODE_DOT_CLAUDE, CLAUDE_CODE_ENTRY_NAMES } from './harness/claude-code-entry-names.js';
-import { oncePerTree } from './tree-rows-memo.js';
 
 /** The second project location's directory segment. */
 const DOT_CLAUDE = CLAUDE_CODE_DOT_CLAUDE;
@@ -106,8 +105,20 @@ export function ancestorDirectories(queryDir: string): string[] {
   return dirs;
 }
 
-/** The tree's `CLAUDE.md` family by the directory that holds each file. */
-const claudeMdByDirectory = oncePerTree((realizations, tags): ReadonlyMap<string, readonly ResourceRealizationRow[]> => {
+/** A tree's `CLAUDE.md` family, by the directory that holds each file. */
+export type ClaudeMdByDirectory = ReadonlyMap<string, readonly ResourceRealizationRow[]>;
+
+/**
+ * Index a tree's `CLAUDE.md` family, once for every {@link claudeAncestry} asked of it.
+ *
+ * @param realizations - Every realization the projection holds
+ * @param tags - Every `resource_tags` row; membership is the {@link CLAUDE_MD_TAG} rows
+ * @returns The files, by directory
+ */
+export function claudeMdByDirectory(
+  realizations: readonly ResourceRealizationRow[],
+  tags: readonly ResourceTagRow[],
+): ClaudeMdByDirectory {
   const claudeMd = new Set(
     tags.filter((row) => row.tag === CLAUDE_MD_TAG).map((row) => row.resourceId),
   );
@@ -118,23 +129,17 @@ const claudeMdByDirectory = oncePerTree((realizations, tags): ReadonlyMap<string
     if (rows === undefined) byDir.set(row.dir, [row]); else rows.push(row);
   }
   return byDir;
-});
+}
 
 /**
  * The `CLAUDE.md` chain a session started in `queryDir` loads at launch.
  *
- * @param realizations - Every realization the projection holds
- * @param tags - Every `resource_tags` row; membership is the {@link CLAUDE_MD_TAG} rows
+ * @param byDir - The tree's {@link claudeMdByDirectory}
  * @param queryDir - Root-relative directory, `''` for the corpus root
  * @returns The chain in launch-walk order — root-down, and within each
  *   directory `CLAUDE.md`, then `.claude/CLAUDE.md`, then `CLAUDE.local.md`
  */
-export function claudeAncestry(
-  realizations: readonly ResourceRealizationRow[],
-  tags: readonly ResourceTagRow[],
-  queryDir: string,
-): AncestryEntry[] {
-  const byDir = claudeMdByDirectory(realizations, tags);
+export function claudeAncestry(byDir: ClaudeMdByDirectory, queryDir: string): AncestryEntry[] {
   const chain: AncestryEntry[] = [];
   // ⚠️ Deduplicated by identity, and the case is real rather than defensive: a
   // query INSIDE `.claude/` visits `.claude` as a directory of its own, so

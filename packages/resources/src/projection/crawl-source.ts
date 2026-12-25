@@ -87,8 +87,6 @@ import {
   type GitTreeSnapshot,
   gitTreeSnapshot,
   isGitIgnored,
-  startGitLsOthers,
-  type StartedOthersListing,
 } from '@vibe-agent-toolkit/utils/git';
 import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinUnder, lstatSync, readEnv, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -300,21 +298,10 @@ export interface EnumeratedPath {
   shape: ObservedShape | null;
 }
 
-/** Ends work started ahead of its use: stops what still runs, and settles once it is gone. Never rejects for what that work met. */
-export type ReleaseAhead = () => Promise<void>;
-
 /** An enumeration strategy for one corpus root. */
 export interface CrawlSource {
   /** Which implementation this is — recorded so a population says how it was found. */
   readonly kind: CrawlSourceKind;
-  /**
-   * Start what the next {@link CrawlSource.enumerate} would wait for, before it is asked. Optional: a
-   * source that starts nothing ahead only takes as long as it did. It answers and refuses nothing
-   * itself; the enumeration does, with what this started.
-   *
-   * @returns Called once the population is over, however it ended
-   */
-  startAhead?(): ReleaseAhead;
   /**
    * Every file and directory beneath the root that {@link NEVER_CRAWL_GLOBS}
    * admits, in no guaranteed order.
@@ -581,8 +568,6 @@ export class GitCrawlSource implements CrawlSource {
   readonly #root: string;
   readonly #refusals: ListingRefusals;
   readonly #symlinks = new DeclinedSymlinks();
-  /** The ignored listing {@link startAhead} started, until an enumeration takes it. */
-  #ignoredAhead: StartedOthersListing | undefined;
 
   /**
    * @param root - Absolute corpus root, inside a git working tree
@@ -600,13 +585,6 @@ export class GitCrawlSource implements CrawlSource {
 
   get symlinks(): readonly string[] {
     return this.#symlinks.recorded;
-  }
-
-  /** Start the ignored listing, the longest of an enumeration's waits on git. */
-  startAhead(): ReleaseAhead {
-    const started = startGitLsOthers({ cwd: this.#root, ignored: true, directory: true });
-    this.#ignoredAhead = started;
-    return started.stop;
   }
 
   /**
@@ -756,7 +734,7 @@ export class GitCrawlSource implements CrawlSource {
     // One of the run's two prune listings, and not the same work as the other: `--ignored` lists
     // only ignored paths and the listing below only untracked paths git does not ignore, two
     // disjoint answers, and `ls-files` has no mode that gives both in one spawn.
-    await forEachInOrder(this.#pruned(await this.#listIgnored()), async (collapsed) => {
+    await forEachInOrder(this.#prune({ ignored: true }), async (collapsed) => {
       if (!admits(collapsed.absolutePath)) return;
       candidates.push({
         absolutePath: collapsed.absolutePath,
@@ -789,7 +767,7 @@ export class GitCrawlSource implements CrawlSource {
     //
     // The second prune listing: the ignored listing above cannot answer this, since `--ignored`
     // leaves out exactly the untracked-not-ignored paths asked for here.
-    for (const collapsed of this.#pruned(this.#listOthers({ ignored: false }))) {
+    for (const collapsed of this.#prune({ ignored: false })) {
       if (!admitsContent(collapsed.absolutePath)) continue;
       candidates.push({
         absolutePath: collapsed.absolutePath,
@@ -814,25 +792,16 @@ export class GitCrawlSource implements CrawlSource {
    * @throws When git did not answer
    */
   #listOthers(options: { ignored: boolean }): string[] {
-    return this.#answered(gitLsOthers({ cwd: this.#root, ignored: options.ignored, directory: true, unreadable: this.#settled }));
-  }
-
-  /** The ignored {@link #listOthers}, taken from {@link startAhead} when it was started there: one listing either way. */
-  async #listIgnored(): Promise<string[]> {
-    const started = this.#ignoredAhead;
-    this.#ignoredAhead = undefined;
-    return started === undefined ? this.#listOthers({ ignored: true }) : this.#answered(await started.finish(this.#settled));
-  }
-
-  /** How a directory git could not open is settled: see {@link #listOthers}. */
-  readonly #settled: UnreadablePolicy = {
-    degrade: (refusal) => {
-      if (admitsGitContent(refusal.directory, this.#root)) this.#refusals.settleInPopulation(refusal);
-    },
-  };
-
-  /** What a listing listed. */
-  #answered(listing: string[] | null): string[] {
+    const listing = gitLsOthers({
+      cwd: this.#root,
+      ignored: options.ignored,
+      directory: true,
+      unreadable: {
+        degrade: (refusal) => {
+          if (admitsGitContent(refusal.directory, this.#root)) this.#refusals.settleInPopulation(refusal);
+        },
+      },
+    });
     // Refused, never read as "nothing there": a listing git did not answer is
     // indistinguishable from a tree with nothing untracked, and the listing
     // lane refuses the same silence (see `gitListed`).
@@ -843,11 +812,12 @@ export class GitCrawlSource implements CrawlSource {
   /**
    * One `ls-files --others --directory` listing, located and shape-tagged.
    *
-   * @param listing - What {@link #listOthers} returned
+   * @param options - Whether to ask for the ignored side
+   * @param options.ignored - Restrict to ignored paths
    * @returns Collapsed entries under this root, each with what the listing
    *   cannot express — see {@link collapsedShape}
    */
-  #pruned(listing: readonly string[]): CollapsedEntry[] {
+  #prune(options: { ignored: boolean }): CollapsedEntry[] {
     // 🚨 git's stderr is the ONLY witness to a directory it could not open: it
     // exits 0 and lists fewer paths. Such a directory is in git's own territory
     // (it had to be opened to look for untracked files, so it is not ignored),
@@ -859,6 +829,8 @@ export class GitCrawlSource implements CrawlSource {
     // directory that holds tracked files (looking for untracked siblings) and
     // warns on that one — the same refusal the ignored listing, which runs
     // first, has already refused the run for, so it never gets a second turn.
+    const listing = this.#listOthers(options);
+
     // Relative to `cwd`, this root, as git prints every `ls-files` path: never
     // to the repository root, which a subdirectory root is not.
 

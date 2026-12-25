@@ -235,11 +235,6 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
       child.stdin?.end();
       await closed(child);
     }),
-    startGitCommand: op(async (t) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      gitPrimitives.startGitCommand(['--version'], { cwd: t.root, env: {}, ...COLLECT_LIMITS }, () => resolve());
-      await promise;
-    }),
     GIT_MODE_GITLINK: op(() => gitPrimitives.GIT_MODE_GITLINK),
     GIT_MODE_SYMLINK: op(() => gitPrimitives.GIT_MODE_SYMLINK),
     stripGitEnv: op(() => gitPrimitives.stripGitEnv({ GIT_DIR: '/x', PATH: '/bin' })),
@@ -281,11 +276,6 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
   process: {
     spawn: op(async (t) => await closed(processPrimitives.spawn(process.execPath, QUIT, { cwd: t.member, stdio: 'ignore' }))),
     spawnSync: op((t) => processPrimitives.spawnSync(process.execPath, QUIT, { cwd: t.member, stdio: 'ignore' })),
-    collectAtGit: op(async (t) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      processPrimitives.collectAtGit(process.execPath, ['--version'], { cwd: t.root, ...COLLECT_LIMITS }, () => resolve());
-      await promise;
-    }),
     spawnAt: {
       git: op(async (t) => await closed(processPrimitives.spawnAt('git', process.execPath, QUIT, { cwd: t.member, stdio: 'ignore' }))),
       classify: op(async (t) => await closed(processPrimitives.spawnAt('classify', process.execPath, QUIT, { cwd: t.member, stdio: 'ignore' }))),
@@ -358,8 +348,6 @@ function inFreshTemp(work: () => unknown): Driver {
 const MEMBER_TEXT = 'member\n';
 /** What the fs write drivers write. */
 const WRITTEN = 'abc';
-/** Limits no collected child here reaches. */
-const COLLECT_LIMITS = { timeout: 30_000, maxBuffer: 1024 * 1024 };
 
 /** What the network driver's server answers. */
 const FETCHED = 'fetched';

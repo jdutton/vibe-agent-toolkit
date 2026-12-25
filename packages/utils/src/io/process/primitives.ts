@@ -81,28 +81,6 @@ export function spawnAt(place: SpawnPlace, command: string, args: readonly strin
   return performSync('spawn', SPAWNS, cwdOf(options.cwd), null, (at) => timedRunning(start(), at));
 }
 
-/** The most a collected child may run and write before it is killed. */
-export interface CollectLimits {
-  readonly timeout: number;
-  readonly maxBuffer: number;
-}
-
-/** What a collected child wrote, and why it failed: `null` when it exited 0 within its limits. */
-export type Collected = (error: Error | null, stdout: string, stderr: string) => void;
-
-/**
- * `child_process.execFile` at place git: a child whose whole output is handed over once it ended.
- *
- * @param command - The executable
- * @param args - Its arguments
- * @param options - Where it runs, its environment, and its limits
- * @param done - Called once
- * @returns The child
- */
-export function collectAtGit(command: string, args: readonly string[], options: CollectLimits & { cwd: string; env?: NodeJS.ProcessEnv }, done: Collected): ChildProcess {
-  return performAtGit(SPAWNS, () => nodeChildProcess.execFile(command, args, { ...options, encoding: 'utf8', windowsHide: true }, done));
-}
-
 /** A place in a child's `stdio` for the write end of a {@link ChildOutput}: opaque, and good only for {@link spawn}. */
 export interface ChildOutputSlot {
   readonly kind: 'childOutput';

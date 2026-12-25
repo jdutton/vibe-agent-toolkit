@@ -4,6 +4,7 @@
  */
 
 import { chmodSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,9 +36,8 @@ afterEach(() => {
 async function finished(asked: readonly string[]): Promise<OpensAhead> {
   const start = vi.spyOn(processPrimitives, 'startWorker');
   const opens = withGivenRoot(root, () => openAhead(asked));
-  const helper = start.mock.results[0]?.value as ReturnType<typeof processPrimitives.startWorker>;
   await new Promise((resolve) => {
-    helper.once('exit', resolve);
+    helperOf(start).once('exit', resolve);
   });
   return opens;
 }
@@ -56,6 +56,70 @@ function underHelper(source: string): OpensAhead {
   const start = processPrimitives.startWorker;
   vi.spyOn(processPrimitives, 'startWorker').mockImplementation((_entry, options) => start(entry, options));
   return openAhead(paths);
+}
+
+/** The real helper, held in one open until it is let go. */
+interface Held {
+  readonly opens: OpensAhead;
+  /** Settles once the helper is in the open it is held in. */
+  readonly arrived: () => Promise<void>;
+  readonly letGo: () => void;
+}
+
+/** How long a helper let go still takes over its open: long enough for this thread to be waiting for it. */
+const SLOW_OPEN_MS = 100;
+
+/** Start opening `asked` under the real helper, held in its first open; let go, that open takes `slowMs`. */
+function heldInItsFirstOpen(asked: readonly string[], slowMs = 0): Held {
+  const gate = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
+  const entry = safePath.join(root, 'held.mjs');
+  writeFileSync(entry, [
+    "import fs from 'node:fs';",
+    "import { workerData } from 'node:worker_threads';",
+    'const { gate, helper, held, slowMs } = workerData;',
+    'const open = fs.openSync;',
+    'fs.openSync = (path, ...rest) => {',
+    '  if (path === held) {',
+    '    Atomics.store(gate, 0, 1);',
+    '    Atomics.wait(gate, 1, 0);',
+    '    Atomics.wait(gate, 2, 0, slowMs);',
+    '  }',
+    '  return open(path, ...rest);',
+    '};',
+    // A path seen untaken is left a while before anything more is done with it: a claim made in two steps loses it meanwhile.
+    'const load = Atomics.load;',
+    'Atomics.load = (cells, at) => {',
+    '  const seen = load(cells, at);',
+    '  if (seen === 0 && at < workerData.paths.length) Atomics.wait(gate, 2, 0, 50);',
+    '  return seen;',
+    '};',
+    'await import(helper);',
+  ].join('\n'));
+  const start = processPrimitives.startWorker;
+  vi.spyOn(processPrimitives, 'startWorker').mockImplementation((helper, options) => start(entry, {
+    ...options,
+    workerData: { ...(options.workerData as object), gate, helper: pathToFileURL(helper).href, held: asked[0], slowMs },
+  }));
+  return {
+    opens: withGivenRoot(root, () => openAhead(asked)),
+    arrived: () => vi.waitFor(() => { expect(Atomics.load(gate, 0)).toBe(1); }, { timeout: 10_000, interval: 5 }),
+    letGo: () => {
+      Atomics.store(gate, 1, 1);
+      Atomics.notify(gate, 1);
+    },
+  };
+}
+
+/** The thread {@link openAhead} started. */
+function helperOf(start: typeof processPrimitives.startWorker): ReturnType<typeof processPrimitives.startWorker> {
+  return vi.mocked(start).mock.results[0]?.value as ReturnType<typeof processPrimitives.startWorker>;
+}
+
+/** Open here every one of `asked` the helper did not, as the caller does. */
+function openTheRest(opens: OpensAhead, asked: readonly string[]): void {
+  withGivenRoot(root, () => {
+    for (const path of asked) if (!opens.opened(path)) openOnceSync(path);
+  });
 }
 
 describe('openAhead', () => {
@@ -87,25 +151,68 @@ describe('openAhead', () => {
     await opens.stop();
   });
 
-  it('opens each file once when both threads are at them, whichever takes it', async () => {
+  it('leaves the caller every file the caller took first', async () => {
     const work = await counted(async () => {
-      const opens = withGivenRoot(root, () => openAhead(paths));
-      const left = paths.filter((path) => !opens.opened(path));
-      withGivenRoot(root, () => { for (const path of left) openOnceSync(path); });
-      await opens.stop();
+      const { opens, arrived, letGo } = heldInItsFirstOpen(paths);
+      await arrived();
+      const taken = paths.slice(-10);
+      const { load, wait } = Atomics;
+      // The helper runs while a path this thread saw untaken waits to be claimed: see the helper's own load above.
+      vi.spyOn(Atomics, 'load').mockImplementation(((cells: Int32Array, at: number) => {
+        const seen = load(cells, at);
+        if (seen === 0 && at < FILES) {
+          letGo();
+          wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+        }
+        return seen;
+      }) as typeof load);
+      openTheRest(opens, taken);
+      letGo();
+      // Not told to stop: it goes on to the end, past the files taken from it.
+      await new Promise((resolve) => { helperOf(processPrimitives.startWorker).once('exit', resolve); });
+
+      expect(paths.filter((path) => !opens.opened(path))).toEqual(taken);
     });
 
     expect(work['io.fs.open']).toBe(FILES);
   });
 
-  it('stops when told, leaving no thread, with work still to do', async () => {
-    const start = vi.spyOn(processPrimitives, 'startWorker');
-    const opens = openAhead(paths);
-    await opens.stop();
+  it('has the caller wait for the file it is opening, and opens each once with both threads side by side', async () => {
+    const work = await counted(async () => {
+      const { opens, arrived, letGo } = heldInItsFirstOpen(paths, SLOW_OPEN_MS);
+      await arrived();
+      const wait = Atomics.wait;
+      const waited: string[] = [];
+      vi.spyOn(Atomics, 'wait').mockImplementation(((...asked: Parameters<typeof wait>) => {
+        letGo();
+        waited.push(wait(...asked));
+        return waited.at(-1);
+      }) as typeof wait);
+      openTheRest(opens, paths);
+      letGo();
+      await opens.stop();
 
-    const helper = start.mock.results[0]?.value as ReturnType<typeof processPrimitives.startWorker>;
-    // Node's thread id once the thread is gone.
-    expect(helper.threadId).toBe(-1);
+      expect(waited.length).toBeGreaterThan(0);
+      expect(waited).not.toContain('timed-out');
+    });
+
+    expect(work['io.fs.open']).toBe(FILES);
+  });
+
+  it('stops after the open it is in, leaving the rest unopened and no thread', async () => {
+    const work = await counted(async () => {
+      const { opens, arrived, letGo } = heldInItsFirstOpen(paths);
+      await arrived();
+      const stopped = opens.stop();
+      letGo();
+      await stopped;
+
+      // Node's thread id once the thread is gone.
+      expect(helperOf(processPrimitives.startWorker).threadId).toBe(-1);
+      expect(opens.opened(paths[0] as string)).toBe(true);
+    });
+
+    expect(work['io.fs.open']).toBe(1);
   });
 
   describe('a helper that dies', () => {
@@ -127,8 +234,10 @@ describe('openAhead', () => {
         "throw new Error('planted');",
       ].join('\n'));
       await opens.stop();
+      const wait = vi.spyOn(Atomics, 'wait');
 
       expect(paths.filter((path) => opens.opened(path))).toEqual(paths.slice(0, 2));
+      expect(wait, 'a helper known to be gone is not waited for').not.toHaveBeenCalled();
     });
 
     it('because the host gives no thread', async () => {

@@ -149,7 +149,6 @@ import { RULE_SCOPE_TAG, type RuleScope } from './agentic-tags.js';
 import { CLAUDE_CODE_ENTRY_NAMES } from './harness/claude-code-entry-names.js';
 import { FACTS_REFUSED, type HarnessFactsIndex } from './harness/facts-index.js';
 import { isAtOrBelow } from './root-relative-path.js';
-import { oncePerTree } from './tree-rows-memo.js';
 
 /**
  * The vendor's expansion budget, in patterns, for one rule's `paths` list.
@@ -800,8 +799,8 @@ interface PatternVerdicts {
   readonly verdicts: Uint8Array;
 }
 
-/** What every rule selection over one tree shares. */
-interface RuleTree {
+/** What every rule selection over one tree shares: {@link ruleTreeOf} makes it, and the asker holds it with its projection. */
+export interface RuleTree {
   /** Each file carrying a `rule-scope`, once, in projection order. */
   readonly rules: ReadonlyArray<{ readonly row: ResourceRealizationRow; readonly scope: RuleScope }>;
   /** {@link corpusFiles}, computed on the first directory query. */
@@ -810,7 +809,14 @@ interface RuleTree {
   readonly verdicts: Map<CompiledForm, PatternVerdicts>;
 }
 
-const ruleTree = oncePerTree((realizations, tags): RuleTree => {
+/**
+ * Index a tree's rules, once for every {@link selectRules} asked of it.
+ *
+ * @param realizations - Every realization the projection holds
+ * @param tags - Every `resource_tags` row; rules are the {@link RULE_SCOPE_TAG} rows
+ * @returns The rules, and an empty record of what directories go on to ask
+ */
+export function ruleTreeOf(realizations: readonly ResourceRealizationRow[], tags: readonly ResourceTagRow[]): RuleTree {
   const scopeOf = new Map<string, RuleScope>();
   for (const row of tags) {
     if (row.tag === RULE_SCOPE_TAG && row.value !== null) {
@@ -825,14 +831,13 @@ const ruleTree = oncePerTree((realizations, tags): RuleTree => {
   }
   let files: readonly string[] | undefined;
   return { rules: [...rules.values()], files: () => (files ??= corpusFiles(realizations)), verdicts: new Map() };
-});
+}
 
 /**
  * The rules a query at `queryDir` (optionally at `queryFile`) loads.
  *
- * @param input - The projection's rows plus the query's directory and file
- * @param input.realizations - Every realization the projection holds
- * @param input.tags - Every `resource_tags` row; rules are the {@link RULE_SCOPE_TAG} rows
+ * @param input - The tree's rules plus the query's directory and file
+ * @param input.tree - The projection's {@link ruleTreeOf}
  * @param input.facts - Claude Code's facts index, for each rule's `paths:`.
  *   A keyed rule file with no facts row throws `HarnessFactsAbsentError`
  * @param input.queryDir - Root-relative directory of the query
@@ -842,17 +847,15 @@ const ruleTree = oncePerTree((realizations, tags): RuleTree => {
  * @returns The selected rules and the over-budget reports
  */
 export function selectRules(input: {
-  readonly realizations: readonly ResourceRealizationRow[];
-  readonly tags: readonly ResourceTagRow[];
+  readonly tree: RuleTree;
   readonly facts: HarnessFactsIndex;
   readonly queryDir: string;
   readonly queryFile: string | null;
 }): RuleSelectionResult {
-  const tree = ruleTree(input.realizations, input.tags);
   const rules: SelectedRule[] = [];
   const overBudget: string[] = [];
-  for (const { row, scope } of tree.rules) {
-    const admission = admissionFor(scope, row, { ...input, tree }, input.facts, overBudget);
+  for (const { row, scope } of input.tree.rules) {
+    const admission = admissionFor(scope, row, input, input.facts, overBudget);
     if (admission !== undefined) {
       rules.push({ resourceId: row.resourceId, path: row.path, admission });
     }
