@@ -17,6 +17,11 @@ export function withRelativePath(message: string, absolutePath: string, location
   return [`\\\\?\\${native}`, native, absolutePath].reduce((text, spelling) => text.replaceAll(spelling, () => shown), message);
 }
 
+/** The finding for a path the system or VAT refused. One outside the root has no `location`: its `link` says which it is. */
+export function refusedPathIssue(location: string, why: string): ValidationIssue {
+  return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}`, ...(projectLocationOf(location) === undefined && { link: location }) });
+}
+
 /**
  * The finding for one file or directory of an inventory that could not be read or used.
  * A path the system refused was not examined: the run degrades, and the plugin is not at fault.
@@ -29,9 +34,6 @@ export function inventoryRowIssue({ path, message, unreadable, parseRefused }: C
     return createRegistryIssue(parseRefused, sentence, { location });
   }
   const why = withRelativePath(message, path, locationRoot);
-  if (unreadable === true) {
-    // A path outside the root has no `location`: its `link` says which it is.
-    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}`, ...(projectLocationOf(location) === undefined && { link: location }) });
-  }
+  if (unreadable === true) return refusedPathIssue(location, why);
   return { severity: 'error', code: 'PLUGIN_INVALID_JSON', ...anchoredAt(why, location) };
 }

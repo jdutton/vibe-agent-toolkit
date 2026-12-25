@@ -559,11 +559,10 @@ describe('every not-admitted finding resolves under resources.validation, never 
   const resolves = (body: string): boolean => NOT_ADMITTED_RESOLVERS.some((name) => callsFunction(body, name));
   const producers = [...files].filter(([file, body]) => !NOT_ADMITTED_OWNERS.has(file) && produces(body));
 
-  it('finds the producers — at least both skill validators and audit', () => {
+  it('finds the producers — at least both skill validators', () => {
     expect(producers.map(([file]) => file)).toEqual(expect.arrayContaining([
       'packages/agent-skills/src/validators/packaging-validator.ts',
       'packages/agent-skills/src/validators/skill-validator.ts',
-      'packages/cli/src/commands/audit.ts',
     ]));
   });
 

@@ -290,7 +290,7 @@ describe('shared link registry — one corpus crawl per invocation', () => {
       failingCrawlRoots.length = 0;
     });
 
-    it('returns the plugin inventory, one parseError per skill, and attempts each lane once', async () => {
+    it('returns the plugin inventory, one parseError on each skill, and attempts each lane once', async () => {
       crawlBaseDirs.length = 0;
 
       const inventory = (await routeInventory(pluginDir, {})) as unknown as PluginInventoryShape;
@@ -303,13 +303,11 @@ describe('shared link registry — one corpus crawl per invocation', () => {
         expect(skill.files.linked).toHaveLength(0);
         expect(messagesOf(skill.parseErrors)).toContain(CRAWL_FAILURE_MESSAGE);
       }
-      // Reported per skill, not once per plugin: a parseError is keyed by `path`, and the
-      // thing degraded is each skill's `files.linked`. A single plugin-level entry would
-      // leave three empty link lists unexplained.
+      // Each skill says why its link list is empty; the plugin has the one path that was refused once.
       const crawlErrors = inventory.parseErrors.filter((e) =>
         e.message.includes(CRAWL_FAILURE_MESSAGE),
       );
-      expect(crawlErrors).toHaveLength(SKILL_NAMES.length);
+      expect(crawlErrors).toHaveLength(1);
 
       // Reported N times, ATTEMPTED once PER LANE — the memoized provider hands every
       // skill the same rejected promise instead of re-crawling a corpus that just failed.

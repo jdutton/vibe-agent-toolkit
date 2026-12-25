@@ -244,3 +244,20 @@ describe('checkSettingsCompatibility — whether the plugin has a hooks.json', (
     expect(check.conflicts).toEqual([]);
   });
 });
+
+describe('checkSettingsCompatibility - what is left out', () => {
+  it('neither compares a skill that is left out nor says that it was not compared', async () => {
+    const { pluginDir } = getFixture();
+    await writeSkill(safePath.join(pluginDir, SKILLS, 'left'), BASH_SKILL('left'));
+    await writeSkill(safePath.join(pluginDir, SKILLS, 'broken'), '---\nname: [\n---\n');
+    const checked = (isLeftOut: (path: string) => boolean): ReturnType<typeof checkSettingsCompatibility> => checkSettingsCompatibility(pluginDir, DENY_BASH, parseDispatcher(), isLeftOut);
+
+    const all = await checked(nothingLeftOut);
+    expect(conflictFiles(all)).toContain('skills/left/SKILL.md');
+    expect(all.unchecked.map(({ path }) => path)).toContain(safePath.join(pluginDir, SKILLS, 'broken/SKILL.md'));
+
+    const some = await checked((path) => ['left', 'broken'].some((name) => path.endsWith(`/${name}`)));
+    expect(conflictFiles(some)).not.toContain('skills/left/SKILL.md');
+    expect(some.unchecked.map(({ path }) => path)).not.toContain(safePath.join(pluginDir, SKILLS, 'broken/SKILL.md'));
+  });
+});

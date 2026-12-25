@@ -39,6 +39,14 @@ describe('detectMarketplacePluginSourceMissing', () => {
 		expect(issues[0]?.code).toBe('MARKETPLACE_PLUGIN_SOURCE_MISSING');
 		expect(issues[0]?.severity).toBe('error');
 		expect(issues[0]?.message).toContain('plugins/missing-plugin');
+		expect(issues[0]?.message).toContain('the path does not exist');
+	});
+
+	it('does not say that a source is absent when it was refused, which resolves to the manifest', () => {
+		const refused = { ...makePluginRef('../elsewhere', 'path', false), resolvedPath: '/home/user/marketplace/.claude-plugin/marketplace.json' };
+		const [issue] = detectMarketplacePluginSourceMissing(makeMarketplace([refused]), '/home/user/marketplace');
+		expect(issue?.message).toContain('"../elsewhere" but that is not a directory inside the marketplace');
+		expect(issue?.location).toBe('.claude-plugin/marketplace.json');
 	});
 
 	it.each(['git', 'npm', 'unknown'] as const)(

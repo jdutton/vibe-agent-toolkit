@@ -19,7 +19,7 @@ import { CANNOT_DENY_READS, tempDirTracker } from '@vibe-agent-toolkit/utils/tes
 import picomatch from 'picomatch';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { enumerateAuditPopulation, type AuditScanSubject } from '../../src/commands/audit/scan-population.js';
+import { type AuditScanSubject, enumerateAuditPopulation, excludedBy } from '../../src/commands/audit/scan-population.js';
 
 const tracker = tempDirTracker('vat-audit-scan-population-');
 
@@ -49,7 +49,7 @@ function buildArtifactTree(root: string): void {
   }
 }
 
-const DEFAULTS = { recursive: true, userExcludes: [], projectExcludes: null } as const;
+const DEFAULTS = { recursive: true, exclude: excludedBy([], [], ''), projectExcludes: null } as const;
 
 describe('enumerateAuditPopulation', () => {
   afterEach(() => {
@@ -117,7 +117,7 @@ describe('enumerateAuditPopulation', () => {
     for (const dir of ['keep', 'vendor/copy', 'fixtures/broken']) place(root, `${dir}/SKILL.md`);
 
     const { subjects } = await enumerateAuditPopulation({
-      ...DEFAULTS, scanDir: root, respectGitignore: true, userExcludes: ['vendor', 'fixtures/**'],
+      ...DEFAULTS, scanDir: root, respectGitignore: true, exclude: excludedBy(['vendor', 'fixtures/**'], [root], root),
     });
 
     expect(shape(root, subjects)).toEqual([['skill', 'keep/SKILL.md']]);

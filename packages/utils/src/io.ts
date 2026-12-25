@@ -16,6 +16,7 @@
 export { mkdirSyncReal, mkdirSyncRealAs, normalizedTmpdir, normalizePath } from './io/fs/path-io.js';
 export * from './io/resolve/module-path.js';
 export * from './io/fs/path-containment.js';
+export * from './io/fs/refused-places.js';
 export * from './io/fs/dirent-following.js';
 export {
   exceedsDecodableLength,

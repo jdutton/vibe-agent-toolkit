@@ -231,6 +231,7 @@ describe('marketplace validate payload', () => {
         fix: 'Add a "version" field to plugin.json',
       },
     ],
+    unread: [],
     summary: { errors: 1, warnings: 0, info: 0 },
     metadata: { name: 'alpha' },
   };

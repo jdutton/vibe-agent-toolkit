@@ -72,6 +72,7 @@ function validated(entry: LocalPluginSource): LocalPluginResult {
       status: 'ok',
       description: 'Valid plugin',
       issues: [],
+      unread: [],
       summary: { errors: 0, warnings: 0, info: 0 },
       metadata: { name: entry.name },
     },

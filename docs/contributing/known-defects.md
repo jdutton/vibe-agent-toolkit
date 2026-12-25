@@ -859,6 +859,41 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
 - **Fix:** validate every skill a plugin's inventory finds that the walk did not meet.
 
+### `vat audit` does not say that it did not enter a linked directory
+
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, as a skill or a plugin that is not examined, and a status of `ok`
+- **Mechanism:** the walk enters no directory that is a link, and only a link with the name of a SKILL.md, a manifest or a
+  registry gets a `SCAN_PATH_UNREADABLE`. These say nothing, reproduced:
+  - `~/.claude/skills/linked`, a link to a skill elsewhere, with `--user`;
+  - `skills/one` in a plugin that is a chain of too many links, a loop, or a link to a network path, whether the plugin or
+    a directory above it is named (`--compat` mentions the first two);
+  - `skills/one/SKILL.md` that links to itself, when the plugin is named; from above it is reported;
+  - in a git repository, a plugin whose `.claude-plugin` is a link: from above it is no plugin, so its `.mcp.json` is not read.
+
+  A plugin whose `.claude-plugin` may not be read is walked as a plain folder, so the skills it links are not examined
+  either; there the refused directory is reported.
+- **Reproduce:** the first audit is `ok` and examines one file; the second exits 1.
+
+  ```bash
+  mkdir -p claude/skills/ok dev/linked
+  printf -- '---\nname: ok\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# ok\n' > claude/skills/ok/SKILL.md
+  printf -- '---\nname: linked\ndescription: Turns a list of numbers into a table when asked.\n---\n\n[Gone](gone.md)\n' > dev/linked/SKILL.md
+  ln -s ../../dev/linked claude/skills/linked
+  CLAUDE_CONFIG_DIR="$PWD/claude" vat audit --user
+  vat audit dev/linked
+  ```
+- **Where:** `enumerateAuditPopulation` in [`scan-population.ts`](../../packages/cli/src/commands/audit/scan-population.ts);
+  `collectSkillMdPaths` in [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
+- **Fix:** find subjects in one place for every route, and have it say each linked directory that it does not enter.
+
+### `vat audit` from above does not report a marketplace's plugin source that was refused
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a finding that is missing
+- **Mechanism:** a named marketplace is asked for its inventory, which records a plugin source it could not walk. A directory
+  above it only has the inventories of its plugins built, so a source that was refused is in none. Traced.
+- **Where:** `auditMarketplace` and `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** build the marketplace's inventory from either start.
+
 ### `vat audit --compat --settings` does not see hooks written inside `plugin.json`
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a conflict that is missing

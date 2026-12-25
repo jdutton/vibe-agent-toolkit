@@ -18,9 +18,9 @@
  * tests of its own.
  */
 
-import { relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, isPathAbsentError, LINK_CHAIN_REFUSED_CODE, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
-import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
+import { assumeProjectRoot, findProjectRoot, lstatSync } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { loadConfig } from '../../utils/config-loader.js';
@@ -82,9 +82,61 @@ export interface ScanLogger {
 }
 
 /**
+ * `findProjectRoot` for an audit: a config that is a link VAT refuses to follow is still the config of its directory.
+ * Loading it refuses it by name, which the audit reports; passed over, its project would run under a config from further
+ * up, or under none. Every other verb stops at the refusal.
+ */
+export function auditedProjectRoot(startDir: string): string | null {
+  try {
+    return findProjectRoot(startDir);
+  } catch (error) {
+    const fault = fsFaultOf(error);
+    if (fault?.path === undefined || fault.errno !== LINK_CHAIN_REFUSED_CODE || basenameOf(toForwardSlash(fault.path)) !== VAT_CONFIG_FILENAME) throw error;
+    const root = safePath.resolve(fault.path, '..');
+    assumeProjectRoot(root);
+    return root;
+  }
+}
+
+/** What the operator left out with `--exclude`, asked of an absolute path by every step of an audit alike. */
+export interface Excluded {
+  readonly isExcluded: (path: string) => boolean;
+  readonly patterns: readonly string[];
+  /** The directories the patterns are relative to: what the operator had scanned. */
+  readonly bases: readonly string[];
+}
+
+/**
+ * Whether the operator left a path out with `--exclude`: they asked not to hear of it, whichever step met it. Only the operator's own patterns count. A project's
+ * `resources.exclude` says nothing about what its skills ship, so a `files:` pattern over an
+ * excluded `dist/` still reports what it could not read.
+ *
+ * A path can be outside what is scanned. A pattern of the operator's matches it as it is spelled from
+ * the scanned directory (`../dist/**`), or from the nearest directory that holds both (`dist/**`):
+ * never by a directory the scan is itself in, which would match everything outside.
+ */
+export function excludedBy(patterns: readonly string[], bases: readonly string[], locationRoot: string): Excluded {
+  if (patterns.length === 0) return { isExcluded: () => false, patterns, bases };
+  // dot: a pattern must reach dot directories, as in resolveProjectExcludes.
+  const isMatch = picomatch([...patterns], { dot: true });
+  const isInsideExcluded = (path: string): boolean => bases.some((base) => isExcludedByMatcher({ isMatch, base }, base, path));
+  const isOutsideExcluded = (path: string): boolean => bases.some((base) => {
+    const shared = nearestHolding(base, path);
+    return isExcludedByMatcher({ isMatch, base }, shared, path) || isExcludedByMatcher({ isMatch, base: shared }, shared, path);
+  });
+  return { isExcluded: (path) => relativeEscapesRoot(safePath.relative(locationRoot, path)) ? isOutsideExcluded(path) : isInsideExcluded(path), patterns, bases };
+}
+
+/** The directory nearest to `directory`, itself or one above it, that `path` is in; the topmost when none is (another drive). */
+function nearestHolding(directory: string, path: string): string {
+  const above = safePath.resolve(directory, '..');
+  return above === directory || !relativeEscapesRoot(safePath.relative(directory, path)) ? directory : nearestHolding(above, path);
+}
+
+/**
  * Compile the governing project's `resources.exclude` for a scan.
  *
- * The config is found by walking UP from the scan directory ({@link findProjectRoot}),
+ * The config is found by walking UP from the scan directory ({@link auditedProjectRoot}),
  * not by looking in it. Looking only in the scan directory is how a path argument
  * silently voided every exclude the project had declared: `vat audit
  * packages/x/resources/skills/` found no config there, so a package that excludes
@@ -103,7 +155,7 @@ export interface ScanLogger {
  * @returns The compiled matcher, or `null` when nothing applies
  */
 export function resolveProjectExcludes(scanDir: string, logger: ScanLogger): ExcludeMatcher | null {
-  const projectRoot = findProjectRoot(scanDir);
+  const projectRoot = auditedProjectRoot(scanDir);
   if (projectRoot === null) return null;
 
   let patterns: readonly string[];
@@ -137,11 +189,6 @@ export function resolveProjectExcludes(scanDir: string, logger: ScanLogger): Exc
   }
 
   return { isMatch, base: projectRoot };
-}
-
-/** The operator's `--exclude` patterns, compiled. `dot: true` for the reason above: a pattern must reach dot directories. */
-export function userExcludeMatch(patterns: readonly string[]): ExcludeMatcher['isMatch'] {
-  return picomatch([...patterns], { dot: true });
 }
 
 /** A link the walk met and did not follow. */
@@ -185,8 +232,8 @@ export interface AuditScanOptions {
    * lane's own never-crawl list still applies on that route.
    */
   readonly respectGitignore: boolean;
-  /** The operator's `--exclude` patterns, relative to `scanDir`. */
-  readonly userExcludes: readonly string[];
+  /** The operator's `--exclude`. */
+  readonly exclude: Excluded;
   /** The governing project's `resources.exclude`, compiled against ITS root; `null` when there is none. */
   readonly projectExcludes: ExcludeMatcher | null;
 }
@@ -217,23 +264,30 @@ export function isExcludedByMatcher(matcher: ExcludeMatcher, scanDir: string, ab
 
   // Every ancestor strictly below the scan root (each prefix ending at a
   // separator), then the file itself.
-  for (const [candidate, isDirectory] of prefixesBelow(target, target.length - belowScan.length)) {
+  for (const candidate of prefixesBelow(target, target.length - belowScan.length)) {
     const relative = toForwardSlash(safePath.relative(matcher.base, candidate));
-    if (matcher.isMatch(relative) || (isDirectory && matcher.isMatch(`${relative}/`))) return true;
+    // A pattern with a slash at its end is of directories: what the last segment is, is asked only of what one matches.
+    if (matcher.isMatch(relative) || (matcher.isMatch(`${relative}/`) && (candidate !== target || !isFile(candidate)))) return true;
   }
   return false;
 }
 
-/**
- * The prefixes of a forward-slashed path that end at each separator past
- * `from`, each flagged as a directory, and finally the whole path flagged as
- * not one.
- */
-function* prefixesBelow(path: string, from: number): Generator<readonly [string, boolean]> {
-  for (let slash = path.indexOf('/', from); slash !== -1; slash = path.indexOf('/', slash + 1)) {
-    yield [path.slice(0, slash), true];
+/** Whether a file is at `path`. One that the system will not look at is not known to be one. */
+function isFile(path: string): boolean {
+  try {
+    return lstatSync(path).isFile();
+  } catch (error) {
+    if (isPathAbsentError(error) || fsFaultOf(error) !== undefined) return false;
+    throw error;
   }
-  yield [path, false];
+}
+
+/** The prefixes of a forward-slashed path that end at each separator past `from`, and finally the whole path. */
+function* prefixesBelow(path: string, from: number): Generator<string> {
+  for (let slash = path.indexOf('/', from); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+    yield path.slice(0, slash);
+  }
+  yield path;
 }
 
 /** The directory of a scan-relative, forward-slashed path (`''` at the root). */
@@ -265,6 +319,12 @@ function depthOf(relativePath: string): number {
     depth += 1;
   }
   return depth;
+}
+
+/** Whether {@link classifyScanPopulation} makes anything of a name: asked first, for most names of a tree are none of the audit's business. */
+function isOfInterest(relativePath: string): boolean {
+  const name = basenameOf(relativePath);
+  return name === SKILL_MANIFEST || name === VAT_CONFIG_FILENAME || REGISTRY_FILE_NAMES.has(name) || basenameOf(parentOf(relativePath)) === PLUGIN_MARKER_DIR;
 }
 
 /** Subjects at the root or the plugin marker of an immediate child — the `--no-recursive` population. */
@@ -368,19 +428,18 @@ export function classifyScanPopulation(
  * @returns The ordered subjects, the refusals, the links not followed, and the nested configs
  */
 export async function enumerateAuditPopulation(options: AuditScanOptions): Promise<AuditScanPopulation> {
-  const { scanDir, recursive, respectGitignore, userExcludes, projectExcludes } = options;
+  const { scanDir, recursive, respectGitignore, exclude, projectExcludes } = options;
   const refusals: DirectoryRefusal[] = [];
   const links: string[] = [];
   const resolvedScanDir = safePath.resolve(scanDir);
 
-  // The operator's `--exclude` is scan-relative, which is the lane's basis too,
-  // so it prunes inside the crawl; the project's `resources.exclude` is
-  // project-relative and is applied below, against every ancestor.
+  // The operator's `--exclude` prunes inside the crawl where the crawl starts at what it is relative to. Beneath
+  // that, and for the project's `resources.exclude`, the patterns have another base, and are applied below.
   const listed = await crawlDirectory({
     outputs: [],
     baseDir: resolvedScanDir,
     include: recursive ? [...EVERY_NAME] : [...TOP_LEVEL_INCLUDE],
-    exclude: [...NEVER_CRAWL_GLOBS, ...userExcludes, ...(recursive ? [] : [TOP_LEVEL_PRUNE])],
+    exclude: [...NEVER_CRAWL_GLOBS, ...(exclude.bases.includes(resolvedScanDir) ? exclude.patterns : []), ...(recursive ? [] : [TOP_LEVEL_PRUNE])],
     respectGitignore,
     includeUntracked: true,
     absolute: false,
@@ -388,18 +447,12 @@ export async function enumerateAuditPopulation(options: AuditScanOptions): Promi
     ...(!respectGitignore && { onSymlinkNotFollowed: (link: string) => links.push(link) }),
   });
 
-  const matchers: ExcludeMatcher[] = [];
-  if (userExcludes.length > 0) {
-    // Re-applied with the ancestor rule: on the git route the lane filters
-    // FILES only, so a bare directory pattern that pruned the walk would
-    // otherwise stop excluding what is inside that directory.
-    matchers.push({ isMatch: userExcludeMatch(userExcludes), base: resolvedScanDir });
-  }
-  if (projectExcludes !== null) matchers.push(projectExcludes);
-
-  const isExcluded = (path: string): boolean => matchers.some((matcher) => isExcludedByMatcher(matcher, resolvedScanDir, path));
+  // Both ask of every ancestor: on the git route the lane filters FILES only, so a bare directory pattern that
+  // pruned the walk would otherwise stop excluding what is inside that directory.
+  const isExcluded = (path: string): boolean =>
+    exclude.isExcluded(path) || (projectExcludes !== null && isExcludedByMatcher(projectExcludes, resolvedScanDir, path));
   const isAdmitted = (relativePath: string): boolean => !isExcluded(safePath.join(resolvedScanDir, relativePath));
-  const admitted = listed.filter(isAdmitted);
+  const admitted = listed.filter((name) => isOfInterest(toForwardSlash(name)) && isAdmitted(name));
   const unfollowedLinks = links.filter(isAdmitted).map((link) => {
     // Whichever it leads to: `.claude-plugin` is a subject for what is in it.
     const [subject] = classifyScanPopulation(resolvedScanDir, [link, `${link}/any`], recursive).subjects;

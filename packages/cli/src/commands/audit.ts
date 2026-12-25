@@ -15,6 +15,7 @@ import {
   detectResourceFormat,
   enumerateSurfaces,
   validate,
+  unreadParts,
   validateMarketplace,
   validateSkill,
   validateSkillForPackaging,
@@ -76,7 +77,7 @@ import {
   isGitUrl,
   parseGitUrl,
 } from '@vibe-agent-toolkit/utils/git';
-import { currentDirectory, followedKindSync, pathPresent, followedKind, findProjectRoot, resetProjectRootCaches, lstatSync } from '@vibe-agent-toolkit/utils/io';
+import { currentDirectory, followedKindSync, pathPresent, followedKind, resetProjectRootCaches, lstatSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import {
@@ -123,20 +124,24 @@ import {
 import { withClonedRepo } from './audit/git-url-clone.js';
 import { addMisconfigurationIssues, buildHierarchicalOutput, type HierarchicalOutput } from './audit/hierarchical-output.js';
 import { withRelativePath } from './audit/inventory-findings.js';
-import { auditedValidation, type Excluded, excludedBy, mergeResults } from './audit/merge.js';
+import { auditedValidation, mergeResults } from './audit/merge.js';
 import {
   renderProvenanceHeader,
   rewritePathsInResults,
   type Provenance,
 } from './audit/provenance.js';
 import {
+  auditedProjectRoot,
   type AuditScanSubject,
   enumerateAuditPopulation,
+  type Excluded,
+  excludedBy,
   type ExcludeMatcher,
   resolveProjectExcludes,
   VAT_CONFIG_FILENAME,
 } from './audit/scan-population.js';
-import { appendIssues, firstVisits, isUnreadablePathResult, UnreadPaths } from './audit/unread.js';
+import { appendIssues, isUnreadablePathResult, UnreadPaths } from './audit/unread.js';
+import { Visits } from './audit/visits.js';
 import { createAuditSettingsCommand } from './audit-settings.js';
 import {
   type DiscoveryUnreadablePolicy,
@@ -155,8 +160,9 @@ type AuditRunOptions = AuditOptions & {
   readonly purpose: ClaudePluginInventoryOptions['purpose'];
   /** Where every step records what it could not read or use: filed at the end ({@link mergeResults}). */
   readonly unread: UnreadPaths;
-  /** Whether a plugin or a marketplace is met for the first time in the run, however it is linked. */
-  readonly isFirstVisit: (directory: string) => boolean;
+  /** What `--exclude` leaves out: one answer for every step. */
+  readonly excluded: Excluded;
+  readonly visits: Visits;
 };
 
 /**
@@ -202,7 +208,7 @@ export interface VATProjectContext {
  * Used by compat analysis to resolve the plugin-level `targets` union. For
  * scan-time per-skill validation, see {@link resolveSkillPackagingConfig} —
  * audit walks UP from each discovered SKILL.md to its nearest-ancestor
- * config (via `findProjectRoot` + `loadConfigCached`) so per-skill packaging
+ * config (via `auditedProjectRoot` + `loadConfigCached`) so per-skill packaging
  * rules still apply when auditing from above a project.
  *
  * Its SKILL.md files are read through the audit run's population: served by its
@@ -304,6 +310,7 @@ function packagingResultToValidationResult(
     type: RESOURCE_TYPE_AGENT_SKILL,
     ...describeIssues(issues, RESOURCE_TYPE_AGENT_SKILL),
     issues,
+    unread: result.unread,
     metadata: {
       lineCount: result.metadata.skillLines,
       name: result.skillName,
@@ -342,7 +349,7 @@ async function resolveGoverningConfig(
   // The walk-up the resolver is about to do (cached), so the degrade handler can
   // name the config whose include reached the directory. `null` means no config
   // governs this skill; the resolver answers the same and nothing can be refused.
-  const configRoot = findProjectRoot(safePath.resolve(skillPath, '..'));
+  const configRoot = auditedProjectRoot(safePath.resolve(skillPath, '..'));
   if (configRoot === null) return null;
   let fullConfig: Awaited<ReturnType<typeof resolveSkillPackagingConfig>>;
   try {
@@ -627,7 +634,9 @@ async function appendDistributedTreeFindings(
   locationRoot: string,
   crawlTree: boolean,
 ): Promise<void> {
-  appendIssues(result, await distributedTreeFindings(skillPath, locationRoot, crawlTree));
+  const findings = await distributedTreeFindings(skillPath, locationRoot, crawlTree);
+  appendIssues(result, findings);
+  appendAll(result.unread, unreadParts(findings, [], locationRoot));
 }
 
 /**
@@ -776,8 +785,9 @@ Gitignore-Aware Scanning:
   bundled marketplace plugin in dist/).
 
   User-supplied --exclude patterns are always applied on top, to all that the
-  audit reaches: an excluded path is not examined and has no finding, but for
-  what is wrong in the manifest or SKILL.md of the very directory you named. The
+  audit reaches, and are read from the directory you name: an excluded path is
+  not counted in 'examined' and has no finding, but for what is wrong in the
+  manifest of the plugin or marketplace you named, or a SKILL.md beside it. The
   directories no VAT crawl enters (node_modules/, .git/, coverage/,
   .turbo/, git worktrees) stay out under every flag, in or out of git.
 
@@ -805,8 +815,8 @@ Exit Codes:
       informational findings are in the report, not the exit code).
   1 - The audit finished with at least one error-severity finding
       ('status: findings'), including zero files audited. A path inside the
-      tree the scan could not read, a link to a skill or a manifest that it did
-      not follow, or a governing config that cannot be loaded, is
+      tree the scan could not read, a linked SKILL.md, manifest or registry that
+      it did not follow, or a governing config that cannot be loaded, is
       SCAN_PATH_UNREADABLE (warning): the run is degraded, not failed, and the
       path is counted in data.counts.pathsUnreadable, never in 'examined'.
   2 - The audit did not finish ('status: error', the reason in error.code):
@@ -908,7 +918,7 @@ async function auditUserDirectories(
   const { results, compatMap } = await withAuditRun(scanRoot, async (run) => {
     const scanned: ValidationResult[] = [];
     const targets = userScanTargets(present, recursive);
-    const runOptions = inAuditRun({ ...options, validation: undefined }, run, 'claudeSettings', scanRoot);
+    const runOptions = inAuditRun({ ...options, validation: undefined }, run, 'claudeSettings', scanRoot, targets);
     // In order: the targets share the run and the logger.
     await forEachInOrder(targets, async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
@@ -916,11 +926,10 @@ async function auditUserDirectories(
     });
 
     // The misconfiguration findings join the RESULTS, not only the hierarchy, so the envelope counts them.
-    const found = addMisconfigurationIssues(scanned, scanRoot, pluginsDir);
+    addMisconfigurationIssues(scanned, scanRoot, pluginsDir);
     // Run compatibility analysis if --compat flag is set; --settings is refused under --user.
-    const exclude = excludedBy(options.exclude ?? [], targets, scanRoot);
-    const userCompat = options.compat ? await runCompatAnalysis(found, logger, scanRoot, run.dispatcher, exclude.isExcluded) : undefined;
-    return { results: reportedResults(found, userCompat, runOptions, { scanPath: claudeDir, exclude }, logger), compatMap: userCompat };
+    const userCompat = options.compat ? await runCompatAnalysis(scanned, logger, scanRoot, run.dispatcher, runOptions.excluded.isExcluded) : undefined;
+    return { results: reportedResults(scanned, userCompat, runOptions, claudeDir, logger), compatMap: userCompat };
   });
 
   const verbose = options.verbose ?? false;
@@ -969,7 +978,7 @@ function deriveScanRoot(targetPath: string): string {
 /**
  * Derive the project root directory for config loading.
  *
- * Walks UP from the audit target through {@link findProjectRoot} — the same
+ * Walks UP from the audit target through {@link auditedProjectRoot} — the same
  * discovery ladder (`vibe-agent-toolkit.config.yaml`, then `.git/`) that
  * `resolveSkillPackagingConfig` uses per skill, so the two cannot disagree about
  * which project governs a path.
@@ -979,7 +988,7 @@ function deriveScanRoot(targetPath: string): string {
  */
 function deriveConfigRoot(targetPath: string | undefined): string {
   const start = targetPath === undefined ? currentDirectory() : deriveScanRoot(targetPath);
-  return findProjectRoot(start) ?? start;
+  return auditedProjectRoot(start) ?? start;
 }
 
 /**
@@ -1066,7 +1075,7 @@ async function auditReportInRun(
   logger.debug(`Auditing resources at: ${scanPath}`);
 
   const scanRoot = deriveScanRoot(scanPath);
-  const runOptions = inAuditRun(options, run, 'operatorPath', scanRoot);
+  const runOptions = inAuditRun(options, run, 'operatorPath', scanRoot, [scanRoot]);
   const scanned = await auditSubject(scanPath, recursive, runOptions, logger, scanRoot);
 
   // Build config-aware context scoped to the single derived config root —
@@ -1077,12 +1086,11 @@ async function auditReportInRun(
   // reached no SKILL.md under the config, and a refusal it meets is recorded as every other is.
   const vatContextForCompat = await buildVATProjectContext(deriveConfigRoot(scanPath), logger, runOptions.unread, run.population);
 
-  const exclude = excludedBy(options.exclude ?? [], [scanRoot], scanRoot);
   // Run compatibility analysis if --compat flag is set
   const compatMap = options.compat
-    ? await runCompatAnalysis(scanned, logger, scanRoot, run.dispatcher, exclude.isExcluded, await resolveEffectiveSettings(options, scanPath), vatContextForCompat)
+    ? await runCompatAnalysis(scanned, logger, scanRoot, run.dispatcher, runOptions.excluded.isExcluded, await resolveEffectiveSettings(options, scanPath), vatContextForCompat)
     : undefined;
-  const results = reportedResults(scanned, compatMap, runOptions, { scanPath, exclude }, logger);
+  const results = reportedResults(scanned, compatMap, runOptions, scanPath, logger);
 
   const verbose = options.verbose ?? false;
   return {
@@ -1099,18 +1107,18 @@ async function auditReportInRun(
 
 /**
  * What a run reports of the results it `found`, and of what the compat lanes did: {@link mergeResults}, by the config
- * that governs `scanPath`, less what `exclude` leaves out.
+ * that governs `scanPath`.
  */
 function reportedResults(
   found: readonly ValidationResult[],
   compatMap: ReadonlyMap<string, PluginCompatEntry> | undefined,
-  { unread, validation }: AuditRunOptions,
-  { scanPath, exclude }: { readonly scanPath: string; readonly exclude: Excluded },
+  { unread, excluded, validation }: AuditRunOptions,
+  scanPath: string,
   logger: ReturnType<typeof createLogger>,
 ): ValidationResult[] {
   if (compatMap !== undefined) recordLaneFindings(found, compatMap, unread);
   const projectRoot = deriveConfigRoot(scanPath);
-  return mergeResults(found, { unread, exclude, validation: auditedValidation(projectRoot, validation, logger), projectRoot });
+  return mergeResults(found, { unread, exclude: excluded, validation: auditedValidation(projectRoot, validation, logger), projectRoot });
 }
 
 /**
@@ -1338,17 +1346,18 @@ async function auditMarketplace(dir: string, result: ValidationResult, scan: Sub
   const { recursive, options, logger, locationRoot } = scan;
   const inv = await extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose });
   appendIssues(result, detectorFindings(inv, locationRoot));
-  options.unread.recordInventory(result, inv.parseErrors);
+  // What is wrong in its own manifest the validator says, and which source is not there the detector.
+  const manifest = safePath.join(dir, '.claude-plugin', 'marketplace.json');
+  options.unread.recordInventory(result, inv.parseErrors.filter(({ path }) => safePath.resolve(path) !== manifest));
   const results = [result, ...await auditOwnPlugin(dir, scan, new Set())];
-  options.isFirstVisit(dir);
   // In order: each plugin and all it holds is met before the next one is asked about.
-  await forEachInOrder(inv.discovered.plugins, async (plugin) => {
+  await options.visits.within(dir, () => forEachInOrder(inv.discovered.plugins, async (plugin) => {
     const pluginPath = safePath.resolve(plugin.path);
-    if (!options.isFirstVisit(pluginPath)) return;
+    if (options.excluded.isExcluded(pluginPath) || !options.visits.isFirst(pluginPath)) return;
     logger.debug(`  Recursing into marketplace path-source plugin: ${pluginPath}`);
     // Same run root: a plugin of the marketplace is not re-anchored.
     appendAll(results, await auditSubject(pluginPath, recursive, options, logger, locationRoot));
-  });
+  }));
   return results;
 }
 
@@ -1394,28 +1403,20 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 	return withRunContext({ verb: 'audit', projectionStore: 'none', root: locationRoot, tree: 'read-only', outputs: [], gitTracker, homeSettledListener: NO_HOME_SETTLED_LISTENER }, work);
 }
 
-/** The command's options inside `run`: its skill registries ride with them. */
-function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose'], locationRoot: string): AuditRunOptions {
-	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), isFirstVisit: firstVisits(locationRoot) };
+/** The command's options inside `run`, which scans `targets`: what every step shares rides with them. */
+function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose'], locationRoot: string, targets: readonly string[]): AuditRunOptions {
+	const excluded = excludedBy(options.exclude ?? [], targets, locationRoot);
+	const visits = new Visits(locationRoot, excluded.patterns.length > 0);
+	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), excluded, visits };
 }
 
 /**
  * Validate ONE audit subject, degrading if the filesystem refuses it.
  *
- * THE boundary guard, and deliberately the only one of its kind. The first
- * version of this fix guarded the directory walk alone, which left every other
- * way into a validator unprotected: a `SKILL.md` named directly on the command
- * line, a plugin directory, a marketplace, each surface of a multi-surface tree.
- * All of them still ended the whole run with `status: error`, exit 2 and zero
- * findings — the exact symptom of the unreadable-directory defect, in the lanes
- * nobody had checked.
- *
- * Guarding the seven dispatch sites individually would have been the same mistake
- * a seventh time. This function is what every one of them is reached through, so
- * it is where "the environment refused this subject" becomes a finding instead of
- * an abort. It is also the recursion point — `auditMarketplace` and
- * the `--user` target loop both re-enter here, inside the audit's one run — so an
- * unreadable plugin costs its own subject and nothing else.
+ * Every way into a validator is through {@link orRecorded}, and most of them through here: a `SKILL.md` named on the
+ * command line, a plugin directory, a marketplace, each surface of a tree with several. What the environment refuses
+ * is a finding, and costs its own subject and nothing else. `auditMarketplace` and the `--user` target loop re-enter
+ * here, inside the audit's one run.
  *
  * The walk keeps its own per-entry guard: this one would answer at whole-subject
  * granularity, discarding findings already collected from readable siblings, and
@@ -2383,7 +2384,7 @@ function getOrCreateInventoryRegistry(
  * case to encode here.
  */
 function pluginInventoryAt(dir: string, purpose: AuditRunOptions['purpose']): Promise<Awaited<ReturnType<typeof extractClaudePluginInventory>>> {
-  const projectRoot = findProjectRoot(dir);
+  const projectRoot = auditedProjectRoot(dir);
   return extractClaudePluginInventory(dir, {
     ...(projectRoot === null
       ? {}
@@ -2490,9 +2491,9 @@ async function scanDirectory(
   logger: ReturnType<typeof createLogger>,
   scanCtx: ScanContext,
 ): Promise<ValidationResult[]> {
-  // Warm findProjectRoot's walk-up cache from the scan root: every per-skill
+  // Warm the project root's walk-up cache from the scan root: every per-skill
   // walk-up below lands on a cached ancestor instead of re-walking to `/`.
-  findProjectRoot(dirPath);
+  auditedProjectRoot(dirPath);
 
   // No tracker means no git root, or a scan root that is itself gitignored
   // (the operator's explicit intent wins); either way ignored files are in.
@@ -2501,7 +2502,7 @@ async function scanDirectory(
     scanDir: dirPath,
     recursive,
     respectGitignore,
-    userExcludes: options.exclude ?? [],
+    exclude: options.excluded,
     projectExcludes: scanCtx.projectExcludes,
   });
 
@@ -2531,7 +2532,7 @@ async function scanDirectory(
     const part = subject.kind === 'plugin' ? subject.dir : subject.path;
     appendAll(results, await orRecorded(part, { options, logger }, () => validateScanSubject(subject, options, logger, scanCtx, claims, isLeftOut)) ?? []);
   });
-  options.unread.recordUnfollowed(population.unfollowedLinks, results);
+  options.unread.recordUnfollowed(population.unfollowedLinks);
   return results;
 }
 
@@ -2557,8 +2558,8 @@ interface FileStatusCounts {
   filesWithWarnings: number;
   filesWithErrors: number;
   /**
-   * `files[]` rows that are a refused path, not a scanned file — a
-   * {@link unreadablePathResult}. Outside `examined` and the three status
+   * `files[]` rows that are a refused path, not a scanned file — one that
+   * {@link isUnreadablePathResult}. Outside `examined` and the three status
    * counts above, so `examined` is the number of files the audit READ and
    * the identity is `files.length === examined + pathsUnreadable`.
    */

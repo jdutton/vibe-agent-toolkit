@@ -38,6 +38,7 @@ describe('validate (unified validator)', () => {
 				status: 'ok' as const,
 				description: 'Valid plugin',
 				issues: [],
+				unread: [],
 				summary: { errors: 0, warnings: 0, info: 0 },
 				metadata: { name: TEST_PLUGIN_NAME, version: '1.0.0' },
 			};

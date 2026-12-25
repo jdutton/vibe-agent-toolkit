@@ -99,6 +99,15 @@ export function resetProjectRootCaches(): void {
 }
 
 /**
+ * Take `directory` for the project root of all beneath it until {@link resetProjectRootCaches}, for a caller that has
+ * reported the refusal of its config by {@link findProjectRoot} and goes on: what it calls then answers the same.
+ */
+export function assumeProjectRoot(directory: string): void {
+  const root = safePath.resolve(directory);
+  nearestConfig.set(root, root);
+}
+
+/**
  * Find the VAT project root.
  *
  * Discovery ladder (checks startDir itself first, then each ancestor):
@@ -111,12 +120,9 @@ export function resetProjectRootCaches(): void {
  * relative depth, because placing one is a stronger declaration of intent than
  * the git boundary.
  *
- * A config that is a link VAT refuses to follow is still the config of its directory: loading it is what refuses, by
- * its name. Passed over, its project would run under a config from further up, or under none.
- *
  * @param startDir - Directory to start the walk from
  * @returns Project root directory, or null if neither config nor git root found
  */
 export function findProjectRoot(startDir: string): string | null {
-  return nearestHolding(CONFIG_FILENAME, 'projectRootSearch', startDir, nearestConfig, 'holds') ?? gitFindRoot(startDir);
+  return nearestHolding(CONFIG_FILENAME, 'projectRootSearch', startDir, nearestConfig) ?? gitFindRoot(startDir);
 }

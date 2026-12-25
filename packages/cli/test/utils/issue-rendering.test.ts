@@ -104,6 +104,7 @@ function packagingResult(
     summary: countBySeverity(issues),
     allErrors: issues,
     ignoredErrors,
+    unread: [],
     observations: [],
     evidence: [],
     metadata: {
@@ -148,6 +149,7 @@ function validationResult(issues: ValidationIssue[]): ValidationResult {
     status: resultStatus(issues),
     description: `${issues.length} finding(s)`,
     issues,
+    unread: [],
     summary: countBySeverity(issues),
   };
 }

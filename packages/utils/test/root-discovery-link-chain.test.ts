@@ -21,7 +21,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
 import { normalizePath } from '../src/io/fs/path-io.js';
 import { statSync } from '../src/io/fs/primitives.js';
-import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
+import { assumeProjectRoot, findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { gitFindRoot } from '../src/io/git/git-root.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
@@ -85,6 +85,7 @@ describe('root discovery never hands the kernel a planted link to a network path
 
   const walks: ReadonlyArray<readonly [string, string, (start: string) => unknown]> = [
     ['findConfigFile', 'vibe-agent-toolkit.config.yaml', findConfigFile],
+    ['findProjectRoot (the config phase)', 'vibe-agent-toolkit.config.yaml', findProjectRoot],
     ['findProjectRoot (the git phase)', '.git', findProjectRoot],
     ['gitFindRoot', '.git', gitFindRoot],
     ['findNodeWorkspaceRoot', 'package.json', findNodeWorkspaceRoot],
@@ -106,11 +107,12 @@ describe('root discovery never hands the kernel a planted link to a network path
     expect(thrown).toEqual(refused);
   });
 
-  it(String.raw`findProjectRoot answers <scanned>/sub for its config -> \\attacker\share, and the kernel is never asked`, ({ skip }) => {
-    const link = plant(scanned, 'vibe-agent-toolkit.config.yaml', skip);
-    kernel = spyOnTheKernel();
-    expect(findProjectRoot(scanned)).toBe(scanned);
-    expect(kernel.asked().filter((asked) => asked.startsWith(link))).toEqual([]);
+  it('findProjectRoot answers the directory a caller settled on after the refusal, until the memo is cleared', ({ skip }) => {
+    plant(scanned, 'vibe-agent-toolkit.config.yaml', skip);
+    assumeProjectRoot(scanned);
+    expect(findProjectRoot(safePath.join(scanned, 'skills', 'one'))).toBe(scanned);
+    resetProjectRootCaches();
+    expect(() => findProjectRoot(scanned)).toThrow();
   });
 
   it('the watch sees a following call a utils primitive makes (positive control: the watch is not blind)', ({ skip }) => {

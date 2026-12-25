@@ -3,6 +3,7 @@
  * and one it does not, named or found from above.
  */
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -18,7 +19,11 @@ beforeAll(() => {
   for (const name of ['declared', 'other']) {
     write(`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# S\n`);
     write(`skills/${name}/orphan.md`, '# Nothing links this\n');
+    write(`skills/${name}/node_modules/dep/guide.md`, '# Installed\n');
   }
+  write('skills/declared/built.md', '# Ignored\n');
+  write('.gitignore', 'built.md\n');
+  safeExecSync('git', ['init', '-q'], { cwd: root, allowGit: true });
 });
 
 afterAll(() => {
@@ -32,7 +37,7 @@ async function unreferenced(target: string, warnUnreferencedFiles: boolean): Pro
 }
 
 describe('vat audit --warn-unreferenced-files', () => {
-  it('checks a declared skill and an undeclared one alike, from above', async () => {
+  it('checks a declared skill and an undeclared one alike, from above, but for what is installed or ignored', async () => {
     expect(await unreferenced('.', true)).toEqual(['skills/declared/orphan.md', 'skills/other/orphan.md']);
   });
 

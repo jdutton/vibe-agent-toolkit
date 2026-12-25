@@ -1,6 +1,8 @@
-import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
-import { anchoredAt, summarizeIssues, type SeverityCounts, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
+import { anchoredAt, summarizeIssues, type SeverityCounts } from '@vibe-agent-toolkit/schema';
 import { issueLocation, toForwardSlash } from '@vibe-agent-toolkit/utils';
+
+import { appendIssues } from './unread.js';
 
 export interface HierarchicalOutput {
   marketplaces: MarketplaceGroup[];
@@ -441,28 +443,22 @@ function isMisplacedStandaloneSkill(result: ValidationResult, pluginsPath: strin
  *   skill-claude-plugin's own plugin result is among them
  * @param locationRoot - Run root the emitted `location` is expressed relative to
  * @param pluginsDir - The plugins directory the run scanned (`getClaudeUserPaths`)
- * @returns Results with misconfiguration issues added
  */
-export function addMisconfigurationIssues(results: ValidationResult[], locationRoot: string, pluginsDir: string): ValidationResult[] {
+export function addMisconfigurationIssues(results: readonly ValidationResult[], locationRoot: string, pluginsDir: string): void {
   const pluginsPath = `${toForwardSlash(pluginsDir)}/`;
   const pluginDirs = new Set(results.filter((r) => r.type === 'claude-plugin').map((r) => toForwardSlash(r.path)));
 
-  return results.map((result) => {
-    if (!isMisplacedStandaloneSkill(result, pluginsPath, pluginDirs)) return result;
+  for (const result of results) {
+    if (!isMisplacedStandaloneSkill(result, pluginsPath, pluginDirs)) continue;
 
-    const misconfigIssue: ValidationIssue = {
+    // To the result itself: it is what the run's record of unread paths knows it by.
+    appendIssues(result, [{
       severity: 'error',
       code: 'SKILL_MISCONFIGURED_LOCATION',
       ...anchoredAt('Standalone skill in plugins directory won\'t be recognized by Claude Code', issueLocation(result.path, locationRoot)),
       fix: 'Move it to the skills/ directory beside plugins/ (~/.claude/skills/, or $CLAUDE_CONFIG_DIR/skills/ when that is set), or add .claude-plugin/plugin.json to make it a plugin',
-    };
-
-    // Clone result and add issue. The status and the counts are DERIVED from the
-    // new issue list by the one shared collapse — never hand-set — so they cannot
-    // drift from the findings they describe; so is the sentence.
-    const issues = [...result.issues, misconfigIssue];
-    return { ...result, ...describeIssues(issues, result.type), issues };
-  });
+    }]);
+  }
 }
 
 /**

@@ -5,9 +5,9 @@ import { isMachineFault } from '../packaging-errors.js';
 import { MarketplaceManifestSchema } from '../schemas/marketplace-manifest.js';
 
 import { type AnchorRootOptions, resolveAnchorRoot } from './anchor-root.js';
-import { describeIssues } from './describe-issues.js';
 import { readManifestText } from './manifest-text.js';
 import type { ValidationResult } from './types.js';
+import { manifestResult } from './unread-parts.js';
 import { generateFixSuggestion } from './validation-utils.js';
 
 const MARKETPLACE_TYPE = 'marketplace' as const;
@@ -33,7 +33,11 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 	const issues: ValidationIssue[] = [];
 	const marketplaceJsonPath = safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json');
 	// Anchor contract: relative to the run's ONE stated root, never absolute.
-	const location = issueLocation(marketplaceJsonPath, resolveAnchorRoot(options?.locationRoot, marketplacePath));
+	const locationRoot = resolveAnchorRoot(options?.locationRoot, marketplacePath);
+	const location = issueLocation(marketplaceJsonPath, locationRoot);
+	/** The result when every finding says that the manifest could not be used. */
+	const unusable = (halted?: string): ValidationResult =>
+		manifestResult(marketplacePath, MARKETPLACE_TYPE, { issues, unusable: issues, manifest: marketplaceJsonPath, locationRoot }, halted);
 
 	// One read decides all three outcomes. A separate `existsSync` would read a
 	// refused parent as "absent", and one `try` around read + parse would read a
@@ -48,12 +52,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 			fix: 'Create .claude-plugin/marketplace.json with required fields (name, owner, plugins)',
 		});
 		issues.push(halted);
-		return {
-			path: marketplacePath,
-			type: MARKETPLACE_TYPE,
-			...describeIssues(issues, MARKETPLACE_TYPE, `Marketplace manifest ${halted.code === UNREADABLE_CODE ? 'unreadable' : 'missing'}`),
-			issues,
-		};
+		return unusable(`Marketplace manifest ${halted.code === UNREADABLE_CODE ? 'unreadable' : 'missing'}`);
 	}
 
 	let marketplaceData: unknown;
@@ -68,12 +67,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 			fix: 'Fix JSON syntax errors in marketplace.json',
 		});
 
-		return {
-			path: marketplacePath,
-			type: MARKETPLACE_TYPE,
-			...describeIssues(issues, MARKETPLACE_TYPE, 'Marketplace manifest is invalid JSON'),
-			issues,
-		};
+		return unusable('Marketplace manifest is invalid JSON');
 	}
 
 	// Validate against schema
@@ -91,12 +85,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 		}
 	}
 
-	const validationResult: ValidationResult = {
-		path: marketplacePath,
-		type: MARKETPLACE_TYPE,
-		...describeIssues(issues, MARKETPLACE_TYPE),
-		issues,
-	};
+	const validationResult = unusable();
 
 	if (result.success) {
 		validationResult.metadata = {

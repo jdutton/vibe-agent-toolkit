@@ -23,4 +23,10 @@ describe('inventoryRowIssue', () => {
     expect(issue.location).toBe(RELATIVE);
     expect(JSON.stringify(issue)).not.toContain('someone');
   });
+
+  it('names a refused file outside the root by its link, for it has no location', () => {
+    const issue = inventoryRowIssue({ path: 'C:/Users/someone/ext/one/SKILL.md', message: 'EACCES', unreadable: true }, ROOT);
+    expect(issue.location).toBeUndefined();
+    expect(issue.link).toBe('../ext/one/SKILL.md');
+  });
 });

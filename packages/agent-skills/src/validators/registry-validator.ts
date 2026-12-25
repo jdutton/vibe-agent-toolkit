@@ -16,9 +16,9 @@ import {
 } from '../schemas/known-marketplaces-registry.js';
 
 import { type AnchorRootOptions, resolveAnchorRoot } from './anchor-root.js';
-import { describeIssues } from './describe-issues.js';
 import { manifestReadFailure } from './marketplace-validator.js';
 import type { ValidationResult } from './types.js';
+import { manifestResult } from './unread-parts.js';
 import { generateFixSuggestion } from './validation-utils.js';
 
 const REGISTRY_TYPE = 'registry' as const;
@@ -42,7 +42,11 @@ function validateRegistryFile(
 	// Anchor contract: `location` is relative to the run's ONE stated root. When
 	// no run root is supplied, registry files are pointed at directly, so the
 	// enclosing project is discovered the same way the skills lane discovers it.
-	const location = issueLocation(filePath, resolveAnchorRoot(locationRoot, dirname(filePath)));
+	const anchorRoot = resolveAnchorRoot(locationRoot, dirname(filePath));
+	const location = issueLocation(filePath, anchorRoot);
+	/** The result when every finding says that the file could not be used. */
+	const unusable = (halted?: string): ValidationResult =>
+		manifestResult(filePath, REGISTRY_TYPE, { issues, unusable: issues, manifest: filePath, locationRoot: anchorRoot }, halted);
 
 	// One read decides missing / unreadable / unparseable — see manifestReadFailure.
 	let content: string;
@@ -55,12 +59,7 @@ function validateRegistryFile(
 			fix: 'Create the registry file at the specified path',
 		});
 		issues.push(halted);
-		return {
-			path: filePath,
-			type: REGISTRY_TYPE,
-			...describeIssues(issues, REGISTRY_TYPE, halted.code === 'REGISTRY_MISSING_FILE' ? REGISTRY_FILE_NOT_FOUND_MESSAGE : 'Registry file unreadable'),
-			issues,
-		};
+		return unusable(halted.code === 'REGISTRY_MISSING_FILE' ? REGISTRY_FILE_NOT_FOUND_MESSAGE : 'Registry file unreadable');
 	}
 
 	let data: unknown;
@@ -75,12 +74,7 @@ function validateRegistryFile(
 			fix: 'Fix JSON syntax errors in the registry file',
 		});
 
-		return {
-			path: filePath,
-			type: REGISTRY_TYPE,
-			...describeIssues(issues, REGISTRY_TYPE, 'Registry file is invalid JSON'),
-			issues,
-		};
+		return unusable('Registry file is invalid JSON');
 	}
 
 	// Validate against schema
@@ -112,12 +106,9 @@ function validateRegistryFile(
 		}
 	}
 
-	return {
-		path: filePath,
-		type: REGISTRY_TYPE,
-		...describeIssues(issues, REGISTRY_TYPE),
-		issues,
-	};
+	return result.success
+		? manifestResult(filePath, REGISTRY_TYPE, { issues, unusable: [], manifest: filePath, locationRoot: anchorRoot })
+		: unusable();
 }
 
 /**

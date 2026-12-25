@@ -499,6 +499,7 @@ function auditResult(issues: Array<Pick<ValidationIssue, 'code' | 'severity'>>) 
     status: resultStatus(published),
     description: 'fixture',
     issues: published,
+    unread: [],
     summary: countBySeverity(published),
   };
 }

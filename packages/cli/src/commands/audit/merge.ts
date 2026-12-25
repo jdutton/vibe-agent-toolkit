@@ -5,20 +5,15 @@
  */
 import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { partitionNotAdmitted } from '@vibe-agent-toolkit/resources';
-import { compareSeverity, type IssueSeverity, resolveFindings, type SeverityConfig, type ValidationConfig, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { compareSeverity, resolveFindings, type ValidationConfig, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { entrancesOf, placesUnder } from '@vibe-agent-toolkit/utils/io';
 
 import { loadConfig } from '../../utils/config-loader.js';
 
 import { isWithin } from './distributed-tree.js';
-import { isExcludedByMatcher, type ScanLogger, userExcludeMatch } from './scan-population.js';
-import { isUnreadablePathResult, pathOf, placesOf, placesUnder, type UnreadPaths } from './unread.js';
-
-/** What the operator left out with `--exclude`, and the directories its patterns are relative to: what they had scanned. */
-export interface Excluded {
-  readonly isExcluded: (path: string) => boolean;
-  readonly bases: readonly string[];
-}
+import type { Excluded, ScanLogger } from './scan-population.js';
+import { type AuditRow, isUnreadablePathResult, type Said, STEPS, type UnreadPaths } from './unread.js';
 
 /** What decides the report of a run. */
 interface AuditMerge {
@@ -31,70 +26,52 @@ interface AuditMerge {
 /** The results a run reports, of the `results` it found and the paths it could not read. */
 export function mergeResults(results: readonly ValidationResult[], { unread, exclude, validation, projectRoot }: AuditMerge): ValidationResult[] {
   const { locationRoot } = unread;
-  const kept = withoutExcluded(unread.filedWith(results, exclude.isExcluded), exclude, locationRoot);
-  return withoutRepeats(rated(kept, validation, { locationRoot, projectRoot }), locationRoot);
+  const kept = withoutExcluded(unread.filedWith(results), exclude, locationRoot);
+  return withoutRepeats(rated(kept, validation, { locationRoot, projectRoot }), locationRoot).map((row) => reportedOf(row));
 }
 
-/** `result` with those of its issues that `isKept`; `null` for a refused path's row with none left, which has nothing to say. */
-function keeping(result: ValidationResult, isKept: (issue: ValidationIssue) => boolean): ValidationResult | null {
-  const issues = result.issues.filter((issue) => isKept(issue));
-  if (issues.length === result.issues.length) return result;
-  return issues.length === 0 && isUnreadablePathResult(result) ? null : withIssues(result, issues);
+/** The result of a row, with the findings the row has now. */
+function reportedOf({ result, said }: AuditRow): ValidationResult {
+  const issues = said.map(({ issue }) => issue);
+  if (issues.length === result.issues.length && issues.every((issue, index) => issue === result.issues[index])) return result;
+  return { ...result, ...describeIssues(issues, result.type), issues, unread: said.flatMap(({ part }) => part ?? []) };
 }
-
-const withIssues = (result: ValidationResult, issues: ValidationIssue[]): ValidationResult =>
-  ({ ...result, ...describeIssues(issues, result.type), issues });
 
 const PLUGIN: ValidationResult['type'] = 'claude-plugin';
+const OF_ONE_FILE: ReadonlySet<ValidationResult['type']> = new Set(['agent-skill', 'registry']);
 
-const isRefusal = ({ code }: ValidationIssue): boolean => code === 'SCAN_PATH_UNREADABLE';
+/** Whether a result is about a directory and all in it, and not about one file. One of `unknown` type is about what is at its path. */
+const isOfDirectory = ({ type }: ValidationResult): boolean => !OF_ONE_FILE.has(type);
 
-/**
- * Whether the operator left a path out with `--exclude`: they asked not to hear of it, whichever step met it. Only the operator's own patterns count. A project's
- * `resources.exclude` says nothing about what its skills ship, so a `files:` pattern over an
- * excluded `dist/` still reports what it could not read.
- *
- * A path can be outside what is scanned. A pattern of the operator's matches it as it is spelled from
- * the scanned directory (`../dist/**`), or from the nearest directory that holds both (`dist/**`):
- * never by a directory the scan is itself in, which would match everything outside.
- */
-export function excludedBy(patterns: readonly string[], bases: readonly string[], locationRoot: string): Excluded {
-  if (patterns.length === 0) return { isExcluded: () => false, bases };
-  const isMatch = userExcludeMatch(patterns);
-  const isInsideExcluded = (path: string): boolean => bases.some((base) => isExcludedByMatcher({ isMatch, base }, base, path));
-  const isOutsideExcluded = (path: string): boolean => bases.some((base) => {
-    const shared = nearestHolding(base, path);
-    return isExcludedByMatcher({ isMatch, base }, shared, path) || isExcludedByMatcher({ isMatch, base: shared }, shared, path);
-  });
-  return { isExcluded: (path) => relativeEscapesRoot(safePath.relative(locationRoot, path)) ? isOutsideExcluded(path) : isInsideExcluded(path), bases };
+/** The absolute path a finding is about: what it says was not read, or where it is. */
+function pathOf({ issue, part }: Said, locationRoot: string): string | undefined {
+  if (part !== undefined) return part.path;
+  return issue.location === undefined ? undefined : safePath.resolve(locationRoot, issue.location);
 }
 
 /**
- * `results` minus what was left out: each row of such a path, so that it is not counted as examined, and in the other
+ * `rows` minus what was left out: each row of such a path, so that it is not counted as examined, and in the other
  * rows each finding that is filed there, or that says a link there could not be used.
  *
- * The manifest or the SKILL.md of the very directory the operator named is what they asked about, so what is wrong in it is
- * said even so. That it was refused is not.
+ * What is wrong in the manifest of the very directory the operator named, or in the SKILL.md beside or in place of one, is what
+ * they asked about, so it is said even so. That it was refused is not.
  */
-function withoutExcluded(results: readonly ValidationResult[], { isExcluded, bases }: Excluded, locationRoot: string): ValidationResult[] {
-  const keptOf = (result: ValidationResult): ValidationResult | null => {
-    const isOfDirectory = result.type === PLUGIN || result.type === 'marketplace';
-    const isNamed = bases.includes(isOfDirectory ? result.path : safePath.resolve(result.path, '..'));
-    if (!isNamed && isExcluded(result.path)) return null;
-    const manifest = isOfDirectory ? safePath.join(result.path, '.claude-plugin') : result.path;
-    return keeping(result, (issue) => {
-      const [path, target] = placesOf(result, issue, locationRoot);
-      if (target !== undefined && isExcluded(target)) return false;
-      return path === undefined || !isExcluded(path) || (isNamed && !isRefusal(issue) && isWithin(manifest, path));
+function withoutExcluded(rows: readonly AuditRow[], { isExcluded, bases }: Excluded, locationRoot: string): AuditRow[] {
+  return rows.flatMap(({ result, said }) => {
+    const isNamed = bases.includes(isOfDirectory(result) ? result.path : safePath.resolve(result.path, '..'));
+    if (!isNamed && isExcluded(result.path)) return [];
+    const manifest = isOfDirectory(result) ? safePath.join(result.path, '.claude-plugin') : result.path;
+    const kept = said.filter(({ issue, part }) => {
+      const filedAt = issue.location === undefined ? part?.path : safePath.resolve(locationRoot, issue.location);
+      return [filedAt, part?.path].every((path) => path === undefined || !isExcluded(path) || (isNamed && part?.refused !== true && isWithin(manifest, path)));
     });
-  };
-  return results.map((result) => keptOf(result)).filter((result) => result !== null);
+    return withSaid({ result, said }, kept);
+  });
 }
 
-/** The directory nearest to `directory`, itself or one above it, that `path` is in; the topmost when none is (another drive). */
-function nearestHolding(directory: string, path: string): string {
-  const above = safePath.resolve(directory, '..');
-  return above === directory || !relativeEscapesRoot(safePath.relative(directory, path)) ? directory : nearestHolding(above, path);
+/** `row` with what is `kept` of its findings; none for a refused path's row with none left, which would say that a path never read had passed. */
+function withSaid({ result, said }: AuditRow, kept: readonly Said[]): AuditRow[] {
+  return kept.length === 0 && said.length > 0 && isUnreadablePathResult(result) ? [] : [{ result, said: kept }];
 }
 
 /** The parts of a project config that decide how a finding is reported. */
@@ -144,7 +121,7 @@ export function auditedValidation(
  * `info` promote or demote exactly as `ignore` drops.
  *
  * Status and counts are re-derived from the resolved severities by
- * {@link withIssues}, so a promotion moves the reported STATUS — which
+ * {@link reportedOf}, so a promotion moves the reported STATUS — which
  * describes the findings — and never the exit code, which describes whether the
  * run completed. The two are different questions and audit publishes both; see
  * `handleAuditResults` and the `Output` section of this command's help.
@@ -184,110 +161,142 @@ export function auditedValidation(
  * @returns New results array with ignored codes removed from issues
  */
 function rated(
-  results: ValidationResult[],
+  rows: readonly AuditRow[],
   validation: AuditedValidation,
   roots: { readonly locationRoot: string; readonly projectRoot: string },
-): ValidationResult[] {
+): AuditRow[] {
   // The one exception to "audit applies no allow list": a file the scan
   // enumerated and could not read or parse is resolved through the project's
   // `resources.validation` — its allow list AND its severity, and no other
   // config's — as in every other verb (`not-admitted.ts`).
   const resourceValidation = validation.resources;
-  const projectSeverity: NonNullable<SeverityConfig['severity']> =
-    { ...resourceValidation.severity, ...validation.skillDefaults.severity };
 
-  // A refused path's row exists only to carry its finding: with that one ignored it goes, for a row with none left would
-  // say that a path which was never read had passed.
-  return results.flatMap((result) => {
+  return rows.flatMap((row) => {
+    const { result } = row;
     const skillName = result.type === 'agent-skill' ? result.metadata?.name : undefined;
     const perSkillSeverity = skillName === undefined ? {} : validation.ofSkill(skillName).severity;
+    // Merged, least specific first: resources → skills.defaults → skills.config.<name>
+    const severity = { ...resourceValidation.severity, ...validation.skillDefaults.severity, ...perSkillSeverity };
+    // One at a time: each finding goes on with what it says was not read.
+    return withSaid(row, row.said.flatMap((said) => {
+      const { rest, notAdmitted } = partitionNotAdmitted([said.issue], resourceValidation, roots);
+      return [...resolveFindings(rest, { severity }), ...notAdmitted].map((issue) => ({ ...said, issue: issue.severity === said.issue.severity ? said.issue : issue }));
+    }));
+  });
+}
 
-    // Merge, least specific first: resources → skills.defaults → skills.config.<name>
-    const effectiveSeverity: NonNullable<SeverityConfig['severity']> =
-      { ...projectSeverity, ...perSkillSeverity };
+/** A finding, its row, and where what it is about is on disk. */
+interface Placed extends Said {
+  readonly row: AuditRow;
+  readonly path: string;
+  readonly place: string;
+  /** Its turn in the report. */
+  readonly index: number;
+}
 
-    if (Object.keys(effectiveSeverity).length === 0 && resourceValidation.allow === undefined) {
-      return [result];
-    }
+/**
+ * One finding for one thing said twice: the same fault, of the same place, about the same subject. Two plugins that share
+ * one broken file are two subjects, and so are two skills that need one directory.
+ *
+ * Last, once `--exclude` and the severities have taken out what they take out: a finding goes only for one that is still
+ * in the report, and is at least as severe.
+ */
+function withoutRepeats(rows: readonly AuditRow[], locationRoot: string): AuditRow[] {
+  const ownPlaceOf = placesUnder(locationRoot);
+  const placeOf = entrancesOf(ownPlaceOf, rows.filter(({ result }) => isUnreadablePathResult(result)).map(({ result }) => result.path));
+  const refused = new Set(rows.flatMap(({ said }) => said.flatMap(({ part }) => (part?.refused === true ? placeOf(part.path) : []))));
+  /** All that a step was refused beneath a refused directory was refused there. A row has the path that was refused already. */
+  const refusedAt = (place: string): string => {
+    const above = safePath.resolve(place, '..');
+    const higher = above === place ? place : refusedAt(above);
+    return refused.has(higher) || !refused.has(place) ? higher : place;
+  };
+  const byPlace = new Map<string, Placed[]>();
+  const placedOf = new Map<Said, Placed>();
+  let index = 0;
+  for (const row of rows) for (const said of row.said) {
+    const path = pathOf(said, locationRoot);
+    if (path === undefined) continue;
+    const placed = { ...said, row, path, place: said.part?.refused === true && said.step !== STEPS.refusedRow ? refusedAt(placeOf(path)) : placeOf(path), index: index++ };
+    placedOf.set(said, placed);
+    byPlace.set(placed.place, [...byPlace.get(placed.place) ?? [], placed]);
+  }
 
-    // In place, one at a time: the comparison below is by index.
-    const resolvedIssues = result.issues.flatMap((issue) => {
-      const { rest, notAdmitted } = partitionNotAdmitted([issue], resourceValidation, roots);
-      return [...resolveFindings(rest, { severity: effectiveSeverity }), ...notAdmitted];
+  const verdicts = new Map<Placed, boolean>();
+  /** Whether `said` stays. While that is asked of it, it speaks for no other: two that each could speak for the other never both go. */
+  const isKept = (said: Placed): boolean => {
+    const known = verdicts.get(said);
+    if (known !== undefined) return known;
+    verdicts.set(said, false);
+    const isRepeat = (byPlace.get(said.place) ?? []).some((by) =>
+      by !== said && compareSeverity(by.issue.severity, said.issue.severity) <= 0 && speaksFor(by, said, ownPlaceOf) && isKept(by));
+    verdicts.set(said, !isRepeat);
+    return !isRepeat;
+  };
+
+  /** The subjects that have a row, by what they are and where. */
+  const told = new Set<string>();
+  return rows.flatMap((row) => {
+    const kept = row.said.filter((said) => {
+      const placed = placedOf.get(said);
+      return placed === undefined || isKept(placed);
     });
-
-    // Short-circuit only when NOTHING moved. Comparing lengths alone was the old
-    // test, and it is blind to the promote direction by construction: a resolved
-    // `error` keeps the array exactly as long as it was, so an early return on
-    // equal lengths discarded every re-severitied issue and reported the raw
-    // ones. The severities have to be compared too.
-    const unchanged =
-      resolvedIssues.length === result.issues.length &&
-      resolvedIssues.every((issue, index) => issue.severity === result.issues[index]?.severity);
-
-    if (unchanged) {
-      return [result];
-    }
-
-    return resolvedIssues.length === 0 && isUnreadablePathResult(result) ? [] : [withIssues(result, resolvedIssues)];
+    const subject = `${row.result.type} ${ownPlaceOf(row.result.path)}`;
+    const isToldAgain = told.has(subject);
+    told.add(subject);
+    return isToldAgain && kept.length === 0 ? [] : withSaid(row, kept);
   });
 }
 
-
-/**
- * One finding for one thing said twice.
- *
- * A plugin's own checks search all of its directory, so what is wrong in a plugin inside it is found for both: the
- * nearest plugin that holds a place speaks of it.
- *
- * A refused path is said once in each result, and once where no result is about it. Two skills that need one directory
- * are both short of it, each at its own severity, so no result loses its finding to another. What goes is the repeat
- * within one result, where the first wins, and the path's own row when any result already names the path at least as
- * severely: a skill that rates the refusal lower than the project speaks for itself alone. The row goes and not the
- * other, which says whose check was cut short.
- *
- * Last, once `--exclude` and the severities have taken out what they take out: a finding is dropped only for one that
- * is still in the report.
- */
-function withoutRepeats(results: ValidationResult[], locationRoot: string): ValidationResult[] {
-  const placeOf = placesUnder(locationRoot);
-  const placeOfIssue = (result: ValidationResult, issue: ValidationIssue): string | undefined => {
-    const path = pathOf(result, issue, locationRoot);
-    return path === undefined ? undefined : placeOf(path);
-  };
-  const plugins = results.filter(({ type }) => type === PLUGIN);
-  const isSaidByInner = (outer: ValidationResult, issue: ValidationIssue): boolean => {
-    const place = placeOfIssue(outer, issue);
-    return place !== undefined && plugins.some((inner) => inner.path !== outer.path && isWithin(outer.path, inner.path)
-      && inner.issues.some((other) => other.code === issue.code && placeOfIssue(inner, other) === place));
-  };
-  const filed: FiledSeverities = new Map();
-  const hosted = results.map((result) => {
-    if (isUnreadablePathResult(result)) return result;
-    const inThisResult: FiledSeverities = new Map();
-    return keeping(result, (issue) => {
-      if (result.type === PLUGIN && isSaidByInner(result, issue)) return false;
-      if (!isRefusal(issue)) return true;
-      const place = placeOfIssue(result, issue);
-      if (isFiled(inThisResult, place, issue.severity)) return false;
-      isFiled(filed, place, issue.severity);
-      return true;
-    }) ?? result;
-  });
-  return hosted.flatMap((result) =>
-    isUnreadablePathResult(result) ? keeping(result, (issue) => !isFiled(filed, placeOfIssue(result, issue), issue.severity)) ?? [] : [result]);
+/** Whether `by`, of the place `said` is of, says what `said` does. */
+function speaksFor(by: Placed, said: Placed, placeOf: (path: string) => string): boolean {
+  if (by.row === said.row) return isSaidInRow(by, said);
+  const isSecondTelling = by.row.result.type === said.row.result.type && placeOf(by.row.result.path) === placeOf(said.row.result.path);
+  if (isSecondTelling && by.index < said.index && isSameSaying(by.issue, said.issue)) return true;
+  if (by.part === undefined || said.part === undefined) {
+    return by.issue.code === said.issue.code && by.row.result.type === PLUGIN && said.row.result.type === PLUGIN && isNearer(by, said, placeOf);
+  }
+  if (said.step === STEPS.refusedRow) return by.step === STEPS.refusedRow ? isEntrance(by, said, placeOf) : by.step === STEPS.validator;
+  if (by.step === STEPS.refusedRow) return said.step !== STEPS.validator;
+  return isOfDirectory(said.row.result) && isNearer(by, said, placeOf);
 }
 
-/** The severity a refusal was filed at, by its place. */
-type FiledSeverities = Map<string, IssueSeverity>;
+/**
+ * Within one result: two steps that met one unread path, or one step that was refused one path by two ways. Two links to
+ * it are two findings, and so are two things wrong in one file.
+ */
+function isSaidInRow(by: Placed, said: Placed): boolean {
+  if (by.part === undefined || said.part === undefined) return false;
+  if (by.step !== said.step) return by.step < said.step;
+  if (!by.part.refused || !said.part.refused) return false;
+  const isFirst = compareSeverity(by.issue.severity, said.issue.severity) < 0 || by.index < said.index;
+  return isFirst && (by.issue.code !== said.issue.code || (by.issue.location === said.issue.location && isSameSaying(by.issue, said.issue)));
+}
+
+const isSameSaying = (a: ValidationIssue, b: ValidationIssue): boolean => a.code === b.code && a.line === b.line && a.link === b.link && a.field === b.field;
+
+/** Of two rows for one refused chain of links, whether `by` is where it is entered, or the first of two spellings of that. */
+function isEntrance(by: Placed, said: Placed, placeOf: (path: string) => string): boolean {
+  const [isByEntrance, isSaidEntrance] = [by, said].map(({ path, place }) => placeOf(path) === place);
+  return isByEntrance === isSaidEntrance ? by.index < said.index : isByEntrance === true;
+}
 
 /**
- * Whether `filed` holds `place` at `severity` or a worse one; it does from now on. A refusal with no place is never
- * filed: nothing says of what.
+ * Whether the subject of `by` is nearer than the subject of `said` to what both are about: that file itself, or a
+ * directory on the way to it, as `said` has the way, from its own subject down. Of two in one directory, the first step's.
+ * What is not in the subject of `said` at all is nearer to a subject that has it.
  */
-function isFiled(filed: FiledSeverities, place: string | undefined, severity: IssueSeverity): boolean {
-  if (place === undefined) return false;
-  if (compareSeverity(filed.get(place) ?? 'ignore', severity) <= 0) return true;
-  filed.set(place, severity);
+function isNearer(by: Placed, said: Placed, placeOf: (path: string) => string): boolean {
+  if (!isOfDirectory(by.row.result) && placeOf(by.row.result.path) === said.place) return true;
+  const outer = directoryOf(said.row.result);
+  const inner = placeOf(directoryOf(by.row.result));
+  if (!isWithin(outer, said.path)) return isWithin(inner, placeOf(said.path));
+  if (inner === placeOf(outer)) return by.step < said.step || (by.step === said.step && by.index < said.index);
+  for (let above = safePath.resolve(said.path, '..'); above !== outer && isWithin(outer, above); above = safePath.resolve(above, '..')) {
+    if (placeOf(above) === inner) return true;
+  }
   return false;
 }
+
+/** The directory a result is about, or the one its file is in. */
+const directoryOf = (result: ValidationResult): string => (isOfDirectory(result) ? result.path : safePath.resolve(result.path, '..'));

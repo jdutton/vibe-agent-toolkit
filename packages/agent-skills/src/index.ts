@@ -128,6 +128,7 @@ export {
   type DetectorOutput,
 } from './validators/compat-detectors.js';
 export { describeIssues } from './validators/describe-issues.js';
+export { manifestResult, unreadParts } from './validators/unread-parts.js';
 export { manifestReadFailure, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
 export { validateSkill } from './validators/skill-validator.js';
 export { validate, type UnifiedValidateOptions } from './validators/unified-validator.js';
@@ -173,6 +174,7 @@ export {
   type ValidationRuleCode,
 } from './validators/validation-rules.js';
 export type {
+  UnreadPart,
   ValidationResult,
   ValidateOptions,
   ResourceFormat,

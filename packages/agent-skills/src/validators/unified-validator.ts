@@ -29,6 +29,7 @@ function unknownFormatResult(
 		...summarizeIssues(issues),
 		description,
 		issues,
+		unread: [],
 	};
 }
 

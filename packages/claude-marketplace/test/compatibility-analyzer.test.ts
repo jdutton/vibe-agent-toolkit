@@ -54,6 +54,13 @@ describe('analyzeCompatibility', () => {
     expect(result.observations.some(o => o.code === 'CAPABILITY_LOCAL_SHELL')).toBe(true);
   });
 
+  it('finds nothing in what is left out', async () => {
+    const [dir, root, dispatcher] = atFixture(PYTHON_SCRIPT_PLUGIN);
+    const result = await analyzeCompatibility(dir, root, dispatcher, (path) => path !== dir);
+    expect(result.evidence).toEqual([]);
+    expect(result.unchecked ?? []).toEqual([]);
+  });
+
   it('detects HOOK_COMMAND_INVOKES_BINARY for hook-heavy plugin', async () => {
     const result = await analyzeCompatibility(...atFixture('hook-heavy-plugin'));
     expect(result.evidence.some(e => e.patternId === 'HOOK_COMMAND_INVOKES_BINARY')).toBe(true);

@@ -18,6 +18,7 @@ import type { Dirent } from 'node:fs';
 
 import {
   materializeIssue,
+  unreadParts,
   validateMarketplace,
   validateSkill,
   type ValidationResult,
@@ -468,6 +469,7 @@ async function validateContainedPlugin(
         ...summarizeIssues([]),
         description: `Plugin manifest not read: ${issueLocation(manifestPath, marketplacePath)} resolves outside the marketplace root`,
         issues: [],
+        unread: [],
       },
     };
   }
@@ -480,11 +482,8 @@ async function validateContainedPlugin(
   const rawResult = await validatePlugin(pluginDir, { strict: true, locationRoot: marketplacePath });
   // A manifest the OS refused is a `SCAN_PATH_UNREADABLE` WARNING from the
   // validator — right for `vat audit`, a pass for this gate. Read off the RAW
-  // issues, so a severity override cannot turn "not read" back into "read".
-  const manifestLocation = issueLocation(manifestPath, marketplacePath);
-  const manifestRead = !rawResult.issues.some(
-    (issue) => issue.code === 'SCAN_PATH_UNREADABLE' && issue.location === manifestLocation,
-  );
+  // result, so a severity override cannot turn "not read" back into "read".
+  const manifestRead = !rawResult.unread.some(({ path, refused }) => refused && path === manifestPath);
   const assets = await assetFindings(pluginDir, marketplacePath, boundary);
   const pluginIssues = resolveFindings([...rawResult.issues, ...assets], validation ?? {});
   return {
@@ -492,6 +491,7 @@ async function validateContainedPlugin(
     result: {
       ...rawResult,
       issues: pluginIssues,
+      unread: unreadParts(pluginIssues, rawResult.unread, marketplacePath),
       ...summarizeIssues(pluginIssues),
     },
   };

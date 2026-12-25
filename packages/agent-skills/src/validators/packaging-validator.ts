@@ -40,7 +40,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, type FsSide, isFsFaultError, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, fsFaultOf, type FsSide, isFsFaultError, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import {
   BUILD_OUTPUT_GLOBS,
   crawlDirectory,
@@ -52,7 +52,7 @@ import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
 import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
-import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
+import { parseRefusalIssue, parseRefusedIssues, refusedAmong } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
@@ -79,6 +79,8 @@ import { materializeIssue } from './rule-engine/index.js';
 import { REGISTRY_INCLUDE, type RunSkillRegistries } from './run-skill-registries.js';
 import { detectUnreferencedFiles } from './skill-validator.js';
 import { SOURCE_ONLY_CODES } from './source-only-codes.js';
+import type { UnreadPart } from './types.js';
+import { addUnread, type Findings, unreadParts } from './unread-parts.js';
 import {
   VALIDATION_RULES,
   VALIDATION_THRESHOLDS,
@@ -88,6 +90,7 @@ import { deferredAssetsToIssues, outsideSkillDirLinksToIssues, walkerExclusionsT
 /** Exclude reason constants to avoid duplicate string literals */
 const EXCLUDE_REASON_DIRECTORY = 'directory-target' as const;
 const EXCLUDE_REASON_OUTSIDE_PROJECT = 'outside-project' as const;
+const EXCLUDE_REASON_UNREADABLE = 'unreadable-target' as const;
 const DETAIL_REASON_DEPTH: ExcludedReferenceDetail['reason'] = 'depth-exceeded';
 
 /**
@@ -181,6 +184,9 @@ export interface PackagingValidationResult {
 
   /** Issues suppressed by allow entries */
   ignoredErrors: AllowRecord[];
+
+  /** Every path the check could not read or make use of, as {@link ValidationResult.unread} has it. */
+  unread: UnreadPart[];
 
   /**
    * Capability observations rolled up from compat detectors.
@@ -613,6 +619,19 @@ function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' |
   return shared.unreadable === 'refuse' ? 'refuse' : 'report';
 }
 
+/** Add what the link walk could not use, a file whose parse was refused or a link's target, and what else it left out. */
+function addWalkFindings(found: Findings, refusals: ReturnType<typeof refusedAmong>, excludedReferences: Parameters<typeof walkerExclusionsToIssues>[0], locationRoot: string): void {
+  for (const refused of refusals) {
+    for (const issue of parseRefusedIssues([refused], [refused.filePath], locationRoot)) addUnread(found, { path: refused.filePath, refused: false, issue });
+  }
+  for (const excluded of excludedReferences) {
+    const issues = walkerExclusionsToIssues([excluded], locationRoot);
+    const refused = excluded.excludeReason === EXCLUDE_REASON_UNREADABLE;
+    if (refused || excluded.excludeReason === EXCLUDE_REASON_DIRECTORY) for (const issue of issues) addUnread(found, { path: excluded.path, refused, issue });
+    else appendAll(found.issues, issues);
+  }
+}
+
 /**
  * Validate a skill for packaging
  *
@@ -641,7 +660,8 @@ export async function validateSkillForPackaging(
   shared: SkillValidationSharedContext,
 ): Promise<PackagingValidationResult> {
   const run: SkillTextRun = shared.registries;
-  const rawIssues: ValidationIssue[] = [];
+  const found: Findings = { issues: [], unread: [] };
+  const { issues: rawIssues } = found;
 
   // Validation-POLICY boundary (config root -> git root -> skill dir): what is
   // "outside the project", where `files:` sources resolve from, what the
@@ -674,7 +694,7 @@ export async function validateSkillForPackaging(
       ...validateFrontmatterRules(frontmatter, skillLocation),
     ]);
   } else {
-    rawIssues.push(missingFrontmatterIssue(document.frontmatterError, skillLocation));
+    addUnread(found, { path: skillPath, refused: false, issue: missingFrontmatterIssue(document.frontmatterError, skillLocation) });
   }
 
   // Compat capability detection: collect observations from SKILL.md and
@@ -805,9 +825,8 @@ export async function validateSkillForPackaging(
   //  5. every file the skill reaches whose parse the crawl refused: absent from the
   //     registry, the walk found it on disk and bundled it as an opaque asset, its
   //     links unwalked and nothing in it checked
+  addWalkFindings(found, refusedAmong(parseRefused, [skillPath, ...bundledAssets]), excludedReferences, locationRoot);
   appendAll(rawIssues, [
-    ...parseRefusedIssues(parseRefused, [skillPath, ...bundledAssets], locationRoot),
-    ...walkerExclusionsToIssues(excludedReferences, locationRoot),
     ...testInputLinkIssues(excludedReferences, testInputDirs, projectRoot, locationRoot),
     ...deferredAssetsToIssues(deferredAssets, locationRoot),
     ...outsideSkillDirLinksToIssues(outsideSkillDirLinks, locationRoot),
@@ -833,7 +852,7 @@ export async function validateSkillForPackaging(
     const bundledLocation = bundledLocations[index] ?? '';
     if ('failure' in read) throw read.failure;
     if ('issue' in read) {
-      rawIssues.push(read.issue);
+      addUnread(found, { path: bundledMarkdown[index] ?? '', refused: true, issue: read.issue });
       continue;
     }
     const { facts } = read;
@@ -898,6 +917,7 @@ export async function validateSkillForPackaging(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
+    unread: unreadParts(filteredIssues, found.unread, locationRoot),
     observations,
     evidence,
     metadata: {
@@ -933,12 +953,15 @@ async function unreferencedFileIssues(
   if (!shared.checkUnreferencedFiles) return [];
   const issues: ValidationIssue[] = [];
   const linked = walkLinkGraph(registry.getResource(safePath.resolve(skillPath))?.id ?? '', registry, { ...walkOptions, maxDepth: Infinity, excludeRules: [] });
+  const { gitTracker } = shared;
+  // A skill that git itself ignores was asked for as it is, ignored files and all.
+  const isIgnored = gitTracker === undefined || gitTracker.isIgnoredByActiveSet(skillPath) ? () => false : (path: string) => gitTracker.isIgnoredByActiveSet(path);
   const notRead = new Set([...linked.bundledAssets, ...linked.deferredAssets, ...linked.excludedReferences.map(({ path }) => path)]);
   await detectUnreferencedFiles(
     skillPath,
     dirname(skillPath),
     { locationRoot, side, unreadable: unreadableGlobPathsOf(shared) },
-    { read: linked.bundledResources.map(({ filePath }) => filePath), isAccountedFor: (path) => notRead.has(path) || isDeclared(path) },
+    { read: linked.bundledResources.map(({ filePath }) => filePath), isAccountedFor: (path) => notRead.has(path) || isDeclared(path) || isIgnored(path) },
     issues,
     runContentOf(shared.registries.dispatcher),
   );
@@ -1025,6 +1048,7 @@ function parseLimitResult(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
+    unread: [{ path: skillPath, refused: false, issue: limit }],
     observations: [],
     evidence: [],
     metadata: {
@@ -1265,7 +1289,7 @@ export function getResolvedMarkdownLinks(
     try {
       return isThere(candidate);
     } catch (error) {
-      if (unreadable === 'report') return false;
+      if (unreadable === 'report' && fsFaultOf(error) !== undefined) return false;
       throw error;
     }
   });
@@ -1275,7 +1299,6 @@ export function getResolvedMarkdownLinks(
  * Reasons that are reported as validation errors instead of excluded references.
  * These are filtered out of the excluded references list.
  */
-const EXCLUDE_REASON_UNREADABLE = 'unreadable-target' as const;
 const VALIDATION_ERROR_REASONS: ReadonlySet<string> = new Set([
   EXCLUDE_REASON_DIRECTORY,
   EXCLUDE_REASON_OUTSIDE_PROJECT,

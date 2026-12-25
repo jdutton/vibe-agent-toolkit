@@ -53,7 +53,7 @@ const messagesOf = (result: ValidationResult): string[] => result.issues.map((is
 describe('markdown files nothing in the skill links to', () => {
   const { getTempDir } = setupTempDir('unreferenced-files-');
 
-  it('names each one with forward slashes, in path order, leaving out what starts with a dot', async () => {
+  it('names each one with forward slashes, in path order, leaving out what starts with a dot and what is installed', async () => {
     const skillPath = plant(getTempDir(), '\n# Notes\n\nSee [linked](a/linked.md), and `m/a/z.md`.\n', [
       'z.md', 'B.md', 'a.md', 'a/x.md', 'a/b.md', 'a/b/c.md', 'a/linked.md', 'a-b/q.md', 'm/n.md', 'm/a/z.md',
       'README.md', 'node_modules/p/r.md', '.dot.md', '.d/x.md', 'm/.hid/x.md',
@@ -62,7 +62,7 @@ describe('markdown files nothing in the skill links to', () => {
     expect(messagesOf(await validated(skillPath))).toEqual([
       ...['B.md', 'a-b/q.md', 'a.md', 'a/b.md', 'a/b/c.md', 'a/x.md'].map((name) => `${UNREFERENCED}${name}`),
       'File implicitly referenced (not via markdown link) in SKILL.md: (a/linked.md), and `m/a/z.md`.',
-      ...['m/n.md', 'node_modules/p/r.md', 'z.md'].map((name) => `${UNREFERENCED}${name}`),
+      ...['m/n.md', 'z.md'].map((name) => `${UNREFERENCED}${name}`),
     ]);
   });
 

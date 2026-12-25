@@ -46,19 +46,25 @@ bundled marketplace plugin in `dist/`), use `--include-artifacts`.
 User-supplied `--exclude` patterns are always applied on top of gitignore
 filtering, to everything the audit reaches: a skill or plugin that a named
 plugin or marketplace holds, a file that is checked with it, a document a skill
-links, and the files `--compat` reads. An excluded path is not in `files`, not
-counted as `examined`, and has no finding. One thing is still reported: what is
-wrong in the manifest or the SKILL.md of the very directory you named. Outside a
-git repository, no automatic exclusions apply.
+links, and the files `--compat` reads. A pattern is read from the directory you
+name, whatever holds the file; one that ends in a slash (`vendor/`) is of a
+directory and all in it. An excluded path is not in `files`, not counted as
+`examined`, and has no finding. One thing is still reported: what is wrong in the
+manifest of the plugin or marketplace you named, or in a SKILL.md beside that
+manifest or named itself. Outside a git repository, no automatic exclusions apply.
 
 ### Symbolic links
 
-Inside a git repository a linked file is audited like any other. Outside one the
-scan follows no link: a `SKILL.md`, a registry file, a `.claude-plugin/` or a file in it that is
-a link is `SCAN_PATH_UNREADABLE`, unless what it leads to was audited where it
-is. So is any link, in git or out of it, that VAT will not follow to its end.
-A plugin or skill directory that is a link is audited when you name it, or the
-plugin or marketplace that holds it.
+Inside a git repository a linked file is audited like any other. The scan follows
+no link where git does not list the files: outside a repository, with
+`--include-artifacts`, and in a directory git ignores. There a link that has the
+name of a `SKILL.md`, a registry file or a `.claude-plugin/`, or is in one, is
+`SCAN_PATH_UNREADABLE`, unless what it leads to was audited.
+
+A directory that is a link is never entered by the scan. Name the plugin or the
+marketplace that holds it to audit it, or, for a plugin or a marketplace that is
+a link, name the link itself. For a skill directory that is a link, name what it
+leads to. A linked directory that was not entered has no finding of its own.
 
 Examples:
 
