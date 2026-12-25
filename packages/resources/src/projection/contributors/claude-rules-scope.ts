@@ -65,7 +65,8 @@
  *
  * ⚠️ **Tree-wide, and evaluated ONCE per sweep** — the corpus file list is built
  * lazily and shared across every rule in the contribution
- * ({@link lazyCorpusFiles}). `selectRules`' per-query short-circuit is a
+ * ({@link lazyCorpusFiles}), and a rule is swept again on a later pass of the run only when that
+ * list, its patterns or an ignore answer it read has changed ({@link stillHolds}). `selectRules`' per-query short-circuit is a
  * different question and is deliberately untouched by this.
  *
  * ⚠️ **The corpus holds no gitignored file, the harness reads them all.** A glob
@@ -102,6 +103,7 @@ import {
   corpusFiles,
   declaredPatterns,
   evaluateRulePatterns,
+  type DeclaredPattern,
   type TreeIgnores,
 } from '../claude-context-rules.js';
 import type { ContributorStratum, ExtentContribution, ExtentContributor } from '../contributor.js';
@@ -225,6 +227,61 @@ function lazyCorpusFiles(base: ProjectionBase): () => readonly string[] {
   };
 }
 
+/** One rule's sweep, and everything but the file list that it was read from. */
+interface HeldSweep {
+  readonly patterns: readonly DeclaredPattern[];
+  /** Each path it asked the tree's ignores about, with the answer. */
+  readonly asked: ReadonlyMap<string, boolean>;
+  /** The ignored listing it read, or `undefined` when it asked for none. */
+  readonly entries: readonly string[] | undefined;
+  readonly evaluations: ReturnType<typeof evaluateRulePatterns>;
+}
+
+/** The sweeps of one run's last pass over one file list, by rules file. */
+interface HeldSweeps {
+  /** The run: each builds its own identity map. */
+  readonly run: ProjectionBase['identities'];
+  readonly files: readonly string[];
+  readonly byRule: Map<string, HeldSweep>;
+}
+
+/** Whether two lists hold the same strings in the same order. */
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  return left === right || (left.length === right.length && left.every((value, index) => value === right[index]));
+}
+
+/** Sweep one rule's globs, recording what it asked of the tree's ignores. */
+function sweep(rulePath: string, patterns: readonly DeclaredPattern[], files: readonly string[], ignores: TreeIgnores): HeldSweep {
+  const asked = new Map<string, boolean>();
+  let entries: readonly string[] | undefined;
+  const evaluations = evaluateRulePatterns({
+    rulePath,
+    patterns,
+    files,
+    ignores: {
+      isIgnored: (path) => {
+        const answer = ignores.isIgnored(path);
+        asked.set(path, answer);
+        return answer;
+      },
+      ignoredEntries: () => (entries = ignores.ignoredEntries()),
+    },
+  });
+  return { patterns, asked, entries, evaluations };
+}
+
+/**
+ * Whether a sweep of these patterns now, over the file list `held` was made from, would answer as
+ * `held` did: every question it asked of the ignores is asked again, so git is asked as often.
+ */
+function stillHolds(held: HeldSweep, patterns: readonly DeclaredPattern[], ignores: TreeIgnores): boolean {
+  return (
+    sameStrings(held.patterns.map(({ pattern }) => pattern), patterns.map(({ pattern }) => pattern)) &&
+    [...held.asked].every(([path, answer]) => ignores.isIgnored(path) === answer) &&
+    (held.entries === undefined || sameStrings(held.entries, ignores.ignoredEntries()))
+  );
+}
+
 /**
  * Tags every `.claude/rules` file with the scope its `paths:` imply, and
  * records what each of its declared `paths:` globs reaches in this tree.
@@ -241,6 +298,9 @@ export class ClaudeRulesScopeContributor implements ExtentContributor {
 
   /** `paths` lives on `harness_blob_facts`, which does not exist until after the base stratum. */
   readonly readsBlobs = true;
+
+  /** What the last pass swept: the fixpoint's last pass changes nothing, and need not sweep again. */
+  #held: HeldSweeps | undefined;
 
   /**
    * Classify every realized rules file, and evaluate every glob it declares.
@@ -274,7 +334,7 @@ export class ClaudeRulesScopeContributor implements ExtentContributor {
     const tags: ResourceTagRow[] = [];
     const memberships: ResourceExtentRow[] = [];
     const claudeRulePatterns: ClaudeRulePatternRow[] = [];
-    const filesOf = lazyCorpusFiles(base);
+    const sweepsOf = this.#sweepsOver(base);
     const ignores = treeIgnores(base);
     const seen = new Set<string>();
 
@@ -321,7 +381,7 @@ export class ClaudeRulesScopeContributor implements ExtentContributor {
       // builder would silently collapse the second and third emission of an
       // identity realized under three extents — the duplicate work would stay,
       // invisible, at one tree-wide glob sweep per extra realization per pass.
-      for (const evaluation of this.#patternsOf(row.path, paths, filesOf, ignores)) {
+      for (const evaluation of this.#patternsOf(row.path, paths, sweepsOf, ignores)) {
         claudeRulePatterns.push({ resourceId: row.resourceId, ...evaluation });
       }
     }
@@ -345,7 +405,7 @@ export class ClaudeRulesScopeContributor implements ExtentContributor {
    *
    * Private and tiny, and it exists to keep the corpus file list from being
    * built for a tree that has no path-scoped rule in it: a rule declaring
-   * nothing returns before `filesOf()` is ever called.
+   * nothing returns before `sweepsOf()` is ever called.
    *
    * ⛔ The pattern lane is TREE-WIDE, not query-scoped, which is the whole
    * difference between "this glob matches nothing" and "this glob matches
@@ -356,18 +416,36 @@ export class ClaudeRulesScopeContributor implements ExtentContributor {
    * @param rulePath - The rules file's root-relative path
    * @param paths - The rules file's stored `paths`, or null when it declares
    *   none or its blob was never keyed
-   * @param filesOf - The sweep's shared, lazily-built corpus file list
+   * @param sweepsOf - The run's sweeps over this pass's file list, lazily built
+   * @param ignores - What the tree ignores now
    * @returns One evaluation per declared glob, in declaration order
    */
   #patternsOf(
     rulePath: string,
     paths: HarnessBlobFactsRow['paths'],
-    filesOf: () => readonly string[],
+    sweepsOf: () => HeldSweeps,
     ignores: TreeIgnores,
   ): readonly Omit<ClaudeRulePatternRow, 'resourceId'>[] {
     const patterns = declaredPatterns(paths);
     if (patterns.length === 0) return [];
-    return evaluateRulePatterns({ rulePath, patterns, files: filesOf(), ignores });
+    const { files, byRule } = sweepsOf();
+    const held = byRule.get(rulePath);
+    if (held !== undefined && stillHolds(held, patterns, ignores)) return held.evaluations;
+    const swept = sweep(rulePath, patterns, files, ignores);
+    byRule.set(rulePath, swept);
+    return swept.evaluations;
+  }
+
+  /** The sweeps held for `base`'s run and file list: none, when either is not the last pass's. */
+  #sweepsOver(base: ProjectionBase): () => HeldSweeps {
+    const filesOf = lazyCorpusFiles(base);
+    return () => {
+      const files = filesOf();
+      if (this.#held?.run !== base.identities || !sameStrings(this.#held.files, files)) {
+        this.#held = { run: base.identities, files, byRule: new Map() };
+      }
+      return this.#held;
+    };
   }
 }
 

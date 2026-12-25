@@ -157,7 +157,7 @@ const config: KnipConfig = {
     // was a duplicate and is gone. The hand-written `index.d.cts` types the subpath
     // against `eslint`, so knip reads a "referenced optional peer" — intentional.
     'packages/utils': {
-      entry: [...sourceEntriesFromExports('utils'), 'eslint/index.cjs', 'eslint/rules/*.cjs'],
+      entry: [...sourceEntriesFromExports('utils'), 'src/io/fs/open-ahead-worker.ts', 'eslint/index.cjs', 'eslint/rules/*.cjs'],
       project: [SRC_TS, 'eslint/*.cjs', 'eslint/rules/*.cjs'],
       ignoreDependencies: ['eslint'],
     },

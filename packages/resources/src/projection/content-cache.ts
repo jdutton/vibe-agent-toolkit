@@ -59,12 +59,14 @@
 import { countWork, decodeTextContent, isVatError, relativeEscapesRoot, safePath, TextTooLargeError, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import type { GitMember, GitMembers } from '@vibe-agent-toolkit/utils/git';
 import { openOnceSync, readTextContent } from '@vibe-agent-toolkit/utils/io';
+import { openAhead, type OpensAhead } from '@vibe-agent-toolkit/utils/process';
 
 import {
   type ContentKey,
   formatContentKey,
   type KeyedContent,
   keyedFromBytes,
+  NO_PARSER_KIND,
   type ParserKind,
   readContentWithKey,
   readKeyedBytes,
@@ -131,10 +133,12 @@ interface OpenRefusal {
  * members of a run that finds every size in the store.
  *
  * @param absolutePath - The file
+ * @param openedAhead - Whether a helper thread has already opened it for this probe
  * @returns The refusal, or `null` when the file can be opened
  */
-function openRefusal(absolutePath: string): OpenRefusal | null {
+function openRefusal(absolutePath: string, openedAhead: boolean): OpenRefusal | null {
   countWork('fs.stat', 1);
+  if (openedAhead) return null;
   try {
     openOnceSync(absolutePath);
     return null;
@@ -142,6 +146,9 @@ function openRefusal(absolutePath: string): OpenRefusal | null {
     return { refused: error };
   }
 }
+
+/** The fewest members whose opens are worth a helper thread: below it, starting one costs about what it saves. */
+export const OPENS_WORTH_A_THREAD = 2000;
 
 /** A path's member, and the members it was found in. */
 interface FoundMember {
@@ -202,6 +209,8 @@ export class RunContentCache {
   readonly #storedSizes = new Map<ContentKey, number>();
   /** {@link openRefusal}'s answer by resolved path: one probe (one `fs.stat`) per file per run, whichever lane asks. */
   readonly #openRefusals = new Map<string, OpenRefusal | null>();
+  /** The members being opened in a helper thread, while a population that will probe them runs. */
+  #opensAhead: OpensAhead | undefined;
 
   /**
    * @param membersOf - The run's git members ({@link RunMembersOf}). Required: a run that keys
@@ -241,20 +250,51 @@ export class RunContentCache {
    * @param root - The root about to be keyed
    * @param kindOf - The parser a path's bytes are handed to, by absolute path
    * @param sizesOf - The stored byte size of each of these keys the store holds
+   * @returns Whether the store lacks a member a parser reads: this run will have something to parse
    */
   async learnSizes(
     root: string,
     kindOf: (absolutePath: string) => ParserKind,
     sizesOf: (keys: readonly ContentKey[]) => Promise<ReadonlyMap<ContentKey, number>>,
-  ): Promise<void> {
-    if (this.memberKeysUnder(root) === 'disk') return;
-    const members = this.#resolvedMembers();
-    const keys = new Set<ContentKey>();
-    for (const path of members?.paths() ?? []) {
-      const member = relativeEscapesRoot(safePath.relative(root, path)) ? undefined : members?.memberAt(path);
-      if (member !== undefined) keys.add(memberKey(member, kindOf(path)));
+  ): Promise<boolean> {
+    if (this.memberKeysUnder(root) === 'disk') return false;
+    const kinds = new Map<ContentKey, ParserKind>();
+    for (const [path, member] of this.#membersUnder(root)) {
+      const kind = kindOf(path);
+      kinds.set(memberKey(member, kind), kind);
     }
-    for (const [key, size] of await sizesOf([...keys])) this.#storedSizes.set(key, size);
+    const sizes = await sizesOf([...kinds.keys()]);
+    for (const [key, size] of sizes) this.#storedSizes.set(key, size);
+    return [...kinds].some(([key, kind]) => kind !== NO_PARSER_KIND && !sizes.has(key));
+  }
+
+  /**
+   * Start the probe every member under `root` will need ({@link openRefusal}) in a helper thread, for
+   * a population about to key them all. Each file is still probed and counted once, and only a file
+   * the helper opened skips its probe here. Too few members, or files keyed from disk, start nothing.
+   *
+   * @param root - The root about to be keyed
+   * @returns Ends the helper, or undefined when none was started
+   */
+  startOpening(root: string): (() => Promise<void>) | undefined {
+    if (this.memberKeysUnder(root) === 'disk') return undefined;
+    const paths = this.#membersUnder(root).map(([path]) => path).filter((path) => !this.#openRefusals.has(path));
+    if (paths.length < OPENS_WORTH_A_THREAD) return undefined;
+    const opens = openAhead(paths);
+    this.#opensAhead = opens;
+    return async () => {
+      this.#opensAhead = undefined;
+      await opens.stop();
+    };
+  }
+
+  /** Each member under `root`, by absolute path. */
+  #membersUnder(root: string): [string, GitMember][] {
+    const members = this.#resolvedMembers();
+    return [...(members?.paths() ?? [])].flatMap((path) => {
+      const member = relativeEscapesRoot(safePath.relative(root, path)) ? undefined : members?.memberAt(path);
+      return member === undefined ? [] : [[path, member] as [string, GitMember]];
+    });
   }
 
   /** The run's members, resolved at most once; a failed resolve is held and rethrown. */
@@ -298,7 +338,7 @@ export class RunContentCache {
     const resolved = safePath.resolve(absolutePath);
     const held = this.#openRefusals.get(resolved);
     if (held !== undefined) return held;
-    const refusal = openRefusal(absolutePath);
+    const refusal = openRefusal(absolutePath, this.#opensAhead?.opened(resolved) ?? false);
     this.#openRefusals.set(resolved, refusal);
     return refusal;
   }

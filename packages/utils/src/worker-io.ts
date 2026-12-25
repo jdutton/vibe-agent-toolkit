@@ -9,7 +9,7 @@
  *
  * An entry of its own (`utils/worker-io`) and on no other: lint refuses an import of that entry to
  * every file but the parse pool and its worker, the two ends of the reply, and those two may import
- * it statically only.
+ * it statically only. The io module's own helper thread (`io/fs/open-ahead.ts`) is its other user.
  */
 
 import { checkedIoTime, ioTimer, type IoTimeRow } from './io/place/io-timing.js';

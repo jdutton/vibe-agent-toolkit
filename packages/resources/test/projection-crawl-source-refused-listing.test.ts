@@ -63,7 +63,15 @@ const IGNORED_LOCKED_FILE = `${IGNORED_LOCKED_DIR}/b.md`;
 const ARMS: readonly (readonly [string, (root: string) => CrawlSource])[] = [
   ['filesystem', (root) => new FilesystemCrawlSource(root, [])],
   ['git', (root) => new GitCrawlSource(root, [])],
+  ['git, its ignored listing started ahead', startedAhead],
 ];
+
+/** A git source whose ignored listing runs before it is asked to enumerate. */
+function startedAhead(root: string): CrawlSource {
+  const source = new GitCrawlSource(root, []);
+  source.startAhead();
+  return source;
+}
 
 let root: string;
 const locked: string[] = [];

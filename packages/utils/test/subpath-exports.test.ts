@@ -220,6 +220,7 @@ const PROCESS_EXPORTS = [
   'killProcessTree',
   'makeStdioBlocking',
   'observeContinueSignal',
+  'openAhead',
   'openChildOutput',
   'parseStreamJsonTranscript',
   'probeAuthStatus',
@@ -317,6 +318,7 @@ const GIT_EXPORTS = [
   'runGit',
   'runGitBytes',
   'runGitOrThrow',
+  'startGitLsOthers',
   'withGitSnapshotCache',
 ];
 
@@ -587,6 +589,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'LfsReading',
     'NonInteractiveGitOverrides',
     'ParsedGitUrl',
+    'StartedOthersListing',
   ],
   './glob': [],
   './io': [
@@ -669,6 +672,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'ForwardEnvOptions',
     'KillProcessTreeOptions',
     'KillableChild',
+    'OpensAhead',
     'ParsedTranscript',
     'ResolveAuthOptions',
     'ResolvedAuth',

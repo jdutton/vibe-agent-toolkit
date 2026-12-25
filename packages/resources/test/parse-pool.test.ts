@@ -400,6 +400,54 @@ describe('createParsePool', () => {
   });
 });
 
+describe('ParsePool.warm', () => {
+  it('starts one thread before any job, which the first job then runs on', async () => {
+    const pool = trackedPool();
+    const before = readWorkCounters()['io.process.threads'];
+    const started = (): number => readWorkCounters()['io.process.threads'] - before;
+
+    pool.warm();
+    pool.warm();
+    expect(started()).toBe(1);
+
+    expect(await outcomeOf(pool, '# a\n')).toBe('answered');
+    expect(started()).toBe(1);
+  });
+
+  it('never waits, at shutdown, for a thread no job used and that has not loaded', async () => {
+    // It never posts ready and answers no close: a graceful close would wait out its whole grace.
+    await seedWorkerEntry('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n');
+    const before = workerThreadCount();
+    const pool = createParsePool({ size: 1 });
+    const asked = vi.spyOn(Worker.prototype, 'postMessage');
+
+    pool.warm();
+    expect(workerThreadCount()).toBe(before + 1);
+    await pool.shutdown();
+
+    expect(asked, 'stopped, never asked to close').not.toHaveBeenCalled();
+    expect(workerThreadCount()).toBe(before);
+  });
+
+  it('leaves a thread that could not start for the first job to report', async () => {
+    await seedWorkerEntry("throw Object.assign(new Error('seeded load failure'), { code: 'ERR_SEEDED_LOAD' });\n");
+    const pool = trackedPool(1);
+
+    pool.warm();
+    await until(() => workerThreadCount() === 0);
+
+    expect(isParserUnavailable(await outcomeOf(pool, '# a\n'))).toBe(true);
+  });
+
+  it('starts nothing once the pool is shut down', async () => {
+    const pool = trackedPool(1);
+    await pool.shutdown();
+    const before = workerThreadCount();
+    pool.warm();
+    expect(workerThreadCount()).toBe(before);
+  });
+});
+
 describe('ParsePool.parse', () => {
   it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))(
     'returns exactly what the in-process parser returns for %s',

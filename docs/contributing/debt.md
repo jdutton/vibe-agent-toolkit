@@ -94,7 +94,8 @@ companies. Line numbers drift: search for the symbol.
 - **Where:** a parse thread hands its io (counts, and times when timed) over with every reply (`reply` in
   `resources/src/parse-worker.ts`). At shutdown it replies only when it has parse timings to hand
   over (`readThreadTiming()` not `null`); with none, the io made since its last reply, and the io
-  kept from a reply that could not be posted, are dropped.
+  kept from a reply that could not be posted, are dropped. The helper thread that opens files ahead
+  (`utils/src/io/fs/open-ahead-worker.ts`) hands its io over once, as it ends: one that dies loses it.
 - **Survives:** the io on every reply.
 - **Removed by:** answering every shutdown request, timings or not. **Effort:** S.
 

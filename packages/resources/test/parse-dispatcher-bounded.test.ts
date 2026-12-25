@@ -52,6 +52,7 @@ function recordingPool(answer: () => Promise<ParseResult>): {
       built.push(options);
       return {
         size: options?.size ?? 1,
+        warm: () => undefined,
         parse: () => {
           parses += 1;
           return answer();

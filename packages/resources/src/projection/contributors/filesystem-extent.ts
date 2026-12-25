@@ -136,7 +136,7 @@ import type {
   ExtentContribution,
   ExtentContributor,
 } from '../contributor.js';
-import { gitExtentSelected, type CrawlSource, type CrawlSourceKind } from '../crawl-source.js';
+import { gitExtentSelected, type CrawlSource, type CrawlSourceKind, type ReleaseAhead } from '../crawl-source.js';
 import type { ProjectionBase } from '../projection.js';
 import { CONTENT_DEMANDS, collectRealization, type ContentDemand } from '../realizations.js';
 
@@ -305,6 +305,9 @@ export class FilesystemExtentContributor implements ExtentContributor {
 
   readonly #contentDemand: ContentDemand;
 
+  /** What {@link startAhead} did, for the contribution over the same root: the source it started, or what refused it. */
+  #ahead: { readonly root: string; readonly source: CrawlSource } | { readonly root: string; readonly refused: unknown } | undefined;
+
   /**
    * @param sourceFor - How to obtain this extent's enumerator — usually
    *   {@link crawlSourceFor} built with the verb's side. Required: only the caller
@@ -330,6 +333,29 @@ export class FilesystemExtentContributor implements ExtentContributor {
     this.#sourceFor = sourceFor;
     this.#contentDemand = contentDemand;
     this.registrationQuestion = { contentDemand };
+  }
+
+  /** @inheritdoc */
+  startAhead(root: string): ReleaseAhead | undefined {
+    try {
+      const source = this.#sourceFor(root);
+      const release = source.startAhead?.();
+      this.#ahead = { root, source };
+      return release;
+    } catch (error) {
+      // The contribution's to throw: in its own turn, after what refuses before it.
+      this.#ahead = { root, refused: error };
+      return undefined;
+    }
+  }
+
+  /** The source to enumerate `root` with: the one started ahead, when one was. */
+  #sourceOver(root: string): CrawlSource {
+    const ahead = this.#ahead;
+    this.#ahead = undefined;
+    if (ahead?.root !== root) return this.#sourceFor(root);
+    if ('refused' in ahead) throw ahead.refused;
+    return ahead.source;
   }
 
   /**
@@ -359,7 +385,7 @@ export class FilesystemExtentContributor implements ExtentContributor {
     // Which enumerator answers is chosen at the seam, never here — see
     // `crawl-source.ts`. Both implementations return the same set for the same
     // root; they differ in what they cost and in what they already know.
-    const source = this.#sourceFor(base.root);
+    const source = this.#sourceOver(base.root);
     const enumerated = await source.enumerate();
 
     const resources = new Map<string, ResourceRow>();

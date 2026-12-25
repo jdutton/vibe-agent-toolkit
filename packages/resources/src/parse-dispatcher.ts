@@ -635,7 +635,15 @@ export class ParseDispatcher {
   }
 
   /**
-   * The pool, built on the first MISS and never before.
+   * Start the pool's first thread now, for a run that has found something it will parse
+   * ({@link ParsePool.warm}).
+   */
+  warm(): void {
+    this.#poolForMiss().warm();
+  }
+
+  /**
+   * The pool, built on the first MISS, or by a run that knows of one ({@link warm}), and never before.
    *
    * Built at its ceiling — the named size, or the machine's default — because
    * the pool spawns threads only as concurrent jobs demand them, and that

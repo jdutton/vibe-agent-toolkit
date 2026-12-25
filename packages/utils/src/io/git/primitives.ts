@@ -23,6 +23,7 @@ import {
 
 import { countGitSpawn, type GitSpawn } from '../../work-counters.js';
 import { performAtGit } from '../place/primitives.js';
+import { collectAtGit, type Collected, type CollectLimits } from '../process/primitives.js';
 import { spawnHardenedAt } from '../process/spawn-hardened.js';
 
 export { GIT_MODE_GITLINK, GIT_MODE_SYMLINK, stripGitEnv } from '@vibe-validate/git';
@@ -58,9 +59,9 @@ export function getGitTreeSnapshot(options: GitTreeSnapshotOptions): GitTreeSnap
   return runGitProcess({ via: 'snapshot', args: [], cwd: options.cwd }, () => getGitTreeSnapshotOf(options));
 }
 
-/** Where and with what environment an object reader child runs. */
-interface GitObjectReaderSpawnOptions {
-  /** The repository root it answers for. */
+/** Where and with what environment a git child VAT spawns itself runs. */
+interface GitChildSpawnOptions {
+  /** The directory it runs in: an object reader's is the repository root it answers for. */
   readonly cwd: string;
   /** The child's whole environment (a scrubbed one: nothing ambient). */
   readonly env: Readonly<Record<string, string>>;
@@ -75,7 +76,7 @@ interface GitObjectReaderSpawnOptions {
  * @param options - The root it runs at and its environment
  * @returns The child
  */
-export function spawnGitObjectReader(args: readonly string[], options: GitObjectReaderSpawnOptions): ChildProcess {
+export function spawnGitObjectReader(args: readonly string[], options: GitChildSpawnOptions): ChildProcess {
   countGitSpawn({ via: 'objectReader', args, cwd: options.cwd });
   return spawnHardenedAt('git', 'git', [...args], {
     cwd: options.cwd,
@@ -83,4 +84,18 @@ export function spawnGitObjectReader(args: readonly string[], options: GitObject
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
+}
+
+/**
+ * Start one `git <args>` without waiting for it: `runGit`'s process, so counted as the `runGit` spawn
+ * {@link executeGitCommand} counts, and found on PATH the same way.
+ *
+ * @param args - git's arguments
+ * @param options - The directory it runs in, its environment, and its limits
+ * @param done - Called once, with what it wrote and why it failed, if it did
+ * @returns The child
+ */
+export function startGitCommand(args: readonly string[], options: GitChildSpawnOptions & CollectLimits, done: Collected): ChildProcess {
+  countGitSpawn({ via: 'runGit', args, cwd: options.cwd });
+  return collectAtGit('git', args, { ...options, env: { ...options.env } }, done);
 }

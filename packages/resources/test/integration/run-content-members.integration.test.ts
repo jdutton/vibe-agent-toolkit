@@ -22,6 +22,7 @@ import { __resetWorkCountersForTest, createTempDir, plantFiles, removeTempDir } 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { computeContentKey, type ContentKey, formatContentKey } from '../../src/content-key.js';
+import { __closeParkedParseWorkersForTest } from '../../src/parse-pool.js';
 import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache, type RunMembersSource } from '../../src/projection/content-cache.js';
 import { populate } from '../../src/projection/merge.js';
 import { collectRealization } from '../../src/projection/realizations.js';
@@ -321,6 +322,41 @@ describe('a population over a store', () => {
     expect(first?.size, 'an empty store holds none').toBe(0);
     const keyOf = (path: string): ContentKey => formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: oidOf(path) });
     expect(second).toEqual(new Map(Object.entries(files).map(([path, text]) => [keyOf(path), Buffer.byteLength(text)])));
+  });
+});
+
+/** The thread starts of a population over `store`, and what it had parsed when it started the first. */
+async function threadsOf(store: FakeFactStore | null, treeHash: string): Promise<{ readonly threads: number; readonly early: boolean }> {
+  // A thread an earlier population parked would be taken up in place of a start.
+  await __closeParkedParseWorkersForTest();
+  const before = readWorkCounters()['io.process.threads'];
+  const threads = (): number => readWorkCounters()['io.process.threads'] - before;
+  let early = false;
+  const registry = filesystemExtentRegistry();
+  await withPopulationRun({ root: dir, resolve: (readers) => membersOf(dir, readers) }, (run) => {
+    const { key } = run.content;
+    run.content.key = (...asked): Promise<ContentKey> => {
+      early ||= threads() > 0;
+      return key.apply(run.content, asked);
+    };
+    return populate({ root: dir, registry, ...(store === null ? {} : { cache: { store, treeHash, treeUnchanged: () => true } }), run });
+  });
+  return { threads: threads(), early };
+}
+
+describe('a population that will parse', () => {
+  it('starts its thread before it keys a file when a markdown member is new to the store, and only then', async () => {
+    committed({ [DOC]: LF_TEXT, 'code.ts': 'export const n = 1;\n' });
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+
+    expect(await threadsOf(store, 'first'), 'an empty store').toEqual({ threads: 1, early: true });
+    writeFileSync(safePath.join(dir, 'code.ts'), 'export const n = 2;\n');
+    expect(await threadsOf(store, 'no markdown changed')).toEqual({ threads: 0, early: false });
+    writeFileSync(safePath.join(dir, DOC), '# edited\n');
+    expect(await threadsOf(store, 'markdown changed')).toEqual({ threads: 1, early: true });
+    expect(await threadsOf(store, 'markdown changed'), 'a hit').toEqual({ threads: 0, early: false });
+    writeFileSync(safePath.join(dir, DOC), '# edited with no store\n');
+    expect(await threadsOf(null, 'no store'), 'no store is asked, so it waits for the parse').toEqual({ threads: 1, early: false });
   });
 });
 

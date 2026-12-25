@@ -13,7 +13,7 @@ import { directoryRefusalFor, listingFailure } from '../fs/fs-utils.js';
 import { currentDirectory } from '../fs/primitives.js';
 
 import { gitFindRoot } from './git-root.js';
-import { runGit } from './git-run.js';
+import { type GitRunResult, runGit, startGit } from './git-run.js';
 
 
 /**
@@ -79,6 +79,9 @@ export interface GitListingOptions {
   unreadable: UnreadablePolicy;
 }
 
+/** A listing's environment: see {@link runListing}. */
+const LISTING_ENV = { LC_ALL: 'C' };
+
 /**
  * Run one NUL-delimited `ls-files` listing and report what git skipped.
  *
@@ -100,8 +103,19 @@ function runListing(
   // Before the spawn: an omitted policy is a programming error, not a fact
   // about the tree, and a tree with nothing unreadable must not hide it.
   requireUnreadablePolicy(unreadable, api);
-  const result = runGit(args, { cwd, trim: false, env: { LC_ALL: 'C' } });
+  return listedIn(runGit(args, { cwd, trim: false, env: LISTING_ENV }), cwd, unreadable);
+}
 
+/**
+ * What one finished listing listed, each directory git skipped settled first: {@link runListing}'s
+ * reading, and a started listing's.
+ *
+ * @param result - What git did
+ * @param cwd - Where it ran
+ * @param unreadable - What a skipped directory means to the caller
+ * @returns The listed paths, or null when git did not answer
+ */
+function listedIn(result: GitRunResult, cwd: string, unreadable: UnreadablePolicy): string[] | null {
   // Every failure means the same thing to this caller — no listing. That covers
   // "not a repository" (128), git missing entirely, and a listing too large for
   // the buffer, which `ok` folds in because a truncated answer here is files
@@ -214,11 +228,50 @@ export function gitLsFiles(options: GitListingOptions & {
  * // → ['dist/', 'node_modules/', '.turbo/', 'notes.local.md']
  * ```
  */
-export function gitLsOthers(options: GitListingOptions & {
+export function gitLsOthers(options: GitListingOptions & OthersListing): string[] | null {
+  // See `gitLsFiles`: NUL-delimited output must not be trimmed, or a path
+  // beginning with a space — which git sorts FIRST — comes back renamed.
+  return runListing(othersArgs(options), options.cwd, 'gitLsOthers', options.unreadable);
+}
+
+/** Which untracked paths a {@link gitLsOthers} lists, and where. */
+interface OthersListing {
   cwd: string;
   ignored?: boolean;
   directory?: boolean;
-}): string[] | null {
+}
+
+/** A {@link gitLsOthers} running beside this thread. */
+export interface StartedOthersListing {
+  /**
+   * Wait for it, settle each directory git skipped, and return what {@link gitLsOthers} would have.
+   * Nothing is read off git's stderr before this, so a refusal is settled once, by whoever finishes it.
+   */
+  readonly finish: (unreadable: UnreadablePolicy) => Promise<string[] | null>;
+  /** Stop it if it still runs; settles nothing of what it said. */
+  readonly stop: () => Promise<void>;
+}
+
+/**
+ * Start a {@link gitLsOthers} and return at once, for a caller with other work to do meanwhile.
+ *
+ * @param listing - Which paths to list, and where
+ * @returns The running listing: the caller finishes it or stops it
+ */
+export function startGitLsOthers(listing: OthersListing): StartedOthersListing {
+  const { succeeded, stop } = startGit(othersArgs(listing), { cwd: listing.cwd, env: LISTING_ENV });
+  return {
+    finish: async (unreadable) => {
+      const result = await succeeded;
+      // Only a success is believed: anything else is asked again, by the call that reports why.
+      return result === null ? gitLsOthers({ ...listing, unreadable }) : listedIn(result, listing.cwd, unreadable);
+    },
+    stop,
+  };
+}
+
+/** The `ls-files` argv of an {@link OthersListing}. */
+function othersArgs(options: OthersListing): string[] {
   // `--exclude-standard` is unconditional: `--ignored` is rejected outright by
   // git without an exclude source, and without it the not-ignored listing would
   // report every ignored path as merely untracked — the exact inversion of what
@@ -231,10 +284,7 @@ export function gitLsOthers(options: GitListingOptions & {
   if (options.directory) {
     args.push('--directory');
   }
-
-  // See `gitLsFiles`: NUL-delimited output must not be trimmed, or a path
-  // beginning with a space — which git sorts FIRST — comes back renamed.
-  return runListing(args, options.cwd, 'gitLsOthers', options.unreadable);
+  return args;
 }
 
 /**

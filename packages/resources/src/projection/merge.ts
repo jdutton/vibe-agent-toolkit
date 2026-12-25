@@ -91,7 +91,7 @@ import {
   EXTENT_DIRECTORY_UNLISTABLE,
   unlistableRowStillHolds,
 } from './contributors/filesystem-extent.js';
-import { crawlSourceSelector } from './crawl-source.js';
+import { crawlSourceSelector, type ReleaseAhead } from './crawl-source.js';
 import { canonicalJson, extentDigest } from './digest.js';
 import {
   assertHarnessSettled,
@@ -759,7 +759,17 @@ async function populateReading<Hit extends PathProjection>(
   // re-run's, every harness pass's memory-file reads, and every other lane of the
   // run share its one pool, which the run's owner shuts down. Built lazily: a
   // run that parses nothing starts no worker.
-  const derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
+  const releases: (ReleaseAhead | undefined)[] = [];
+  let derived: Derivation;
+  try {
+    for (const contributor of options.registry.byStratum('base')) releases.push(contributor.startAhead?.(root));
+    // After a store miss only: with no store, nothing before this asked which files git holds.
+    if (parseContent && options.cache !== undefined) releases.push(options.run.content.startOpening(root));
+    derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
+  } finally {
+    // What an ended derivation left running, one that threw included.
+    await Promise.all(releases.map(async (release) => await release?.()));
+  }
   const { stored, heldKeys } = await writeCachedProjection(options, rootId, parseContent, derived, routing);
   return {
     projection: derived.projection,
@@ -894,7 +904,8 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // the shared identity map minted from it.
   builder.addRoot({ id: builder.identities.rootId, path: safePath.resolve(root) });
 
-  await learnStoredSizes(options);
+  // The thread loads while git lists and every member is keyed, where the first parse waited for it.
+  if ((await learnStoredSizes(options)) && parseContent) dispatcher.warm();
 
   const parameterSetFor = (contributor: ExtentContributor): JsonValue =>
     parameters?.[contributor.id] ?? null;
@@ -994,12 +1005,13 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
  * order it realizes them, and this asks about files no contributor may realize.
  *
  * @param options - The run's options, including its cache if it has one
+ * @returns Whether the store lacks a member a parser reads; false with no store, which is asked nothing
  */
-async function learnStoredSizes(options: PopulateOptions): Promise<void> {
+async function learnStoredSizes(options: PopulateOptions): Promise<boolean> {
   const reads = storeReadsOf(options);
-  if (reads === undefined) return;
+  if (reads === undefined) return false;
   const routing = createCollectionMimeResolver(options.collections);
-  await options.run.content.learnSizes(
+  return await options.run.content.learnSizes(
     options.root,
     (absolutePath) => parserKindForResolvedPath(absolutePath, routing, options.root),
     async (keys) => {

@@ -40,6 +40,7 @@ export {
   whenStandardInputEnds,
   writeOutput,
 } from './io/process/primitives.js';
+export { openAhead, type OpensAhead } from './io/fs/open-ahead.js';
 
 export {
   type KillableChild,

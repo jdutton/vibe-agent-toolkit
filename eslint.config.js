@@ -786,7 +786,7 @@ const ARCHIVE_LIBRARY_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(ARCHIVE_LIBR
 // from it. The dynamic half has no exemption: the files a ban lets through import statically.
 const WORKER_IO = {
   specifier: String.raw`^@vibe-agent-toolkit\u002futils\u002fworker-io$`,
-  message: 'Only the parse pool and its worker hand io across threads, by a static import. Read counts with readWorkCounters; times go to the exit dump alone.',
+  message: 'Outside the io module only the parse pool and its worker hand io across threads, by a static import. Read counts with readWorkCounters; times go to the exit dump alone.',
 };
 const WORKER_IO_ENDS = ['packages/resources/src/parse-pool.ts', 'packages/resources/src/parse-worker.ts'];
 const IO_TIMER = {

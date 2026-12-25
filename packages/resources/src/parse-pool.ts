@@ -648,6 +648,13 @@ const SHUTDOWN_REQUEST: ParseWorkerShutdownRequest = { type: 'shutdown' };
 /** A pool of worker threads that parse documents. */
 export interface ParsePool {
   /**
+   * Start one thread now, for a caller that knows a job is coming: the thread loads while the caller
+   * does other work, and the first job runs on it. Does nothing while the pool has a thread, or once
+   * it is shut down or judged broken; a thread that cannot start is reported by the first job, as any
+   * other is. An unused thread holds neither the process nor {@link ParsePool.shutdown} open.
+   */
+  warm(): void;
+  /**
    * Parse one document off-thread.
    *
    * @param kind - Which parser to run; the same value that keys a parse-cache entry
@@ -1347,6 +1354,13 @@ class WorkerParsePool implements ParsePool {
   }
 
   /** @inheritdoc */
+  warm(): void {
+    if (this.#closed || this.#unavailable !== undefined || this.#workers.length > 0) return;
+    // Unreferenced until a job is on it (`#dispatch`).
+    this.#spawn('may-adopt')?.worker.unref();
+  }
+
+  /** @inheritdoc */
   shutdown(): Promise<void> {
     this.#shutdown ??= this.#performShutdown();
     return this.#shutdown;
@@ -1376,6 +1390,12 @@ class WorkerParsePool implements ParsePool {
     const mayPark = this.#unavailable === undefined && !parseTimingEnabled() && this.#parkCap > 0;
     await Promise.all([
       ...closing.map(async (poolWorker) => {
+        // A thread still loading ran nothing (`warm`): it has no timings to hand back, and a graceful
+        // close would wait for its load.
+        if (!poolWorker.ready) {
+          await poolWorker.worker.terminate();
+          return;
+        }
         if (mayPark && (await this.#park(poolWorker).catch(() => false))) return;
         if (!poolWorker.exited) await closeWorker(poolWorker.worker);
       }),
@@ -1524,8 +1544,8 @@ class WorkerParsePool implements ParsePool {
    *
    * When every slot is taken, such a job frees one by closing an idle reused thread — only while
    * no other thread is terminating, whose `exit` frees a slot anyway, so the pool closes one thread
-   * at a time, never every idle one; the `exit` pumps again. An idle thread is always a reused
-   * one: every thread is started for the job it is handed, and one that loses it is terminated.
+   * at a time, never every idle one; the `exit` pumps again. An idle thread is a reused one,
+   * or the one {@link warm} started, which the pool's first job takes.
    *
    * @param job - A queued job
    * @returns The thread, or `undefined` when none is free yet

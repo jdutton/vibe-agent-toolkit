@@ -336,6 +336,17 @@ describe('FilesystemExtentContributor rows', () => {
       .toBe(extentContextId('filesystem', builder.identities.rootId));
   });
 
+  it('throws what refuses its source when it contributes, not when it is started ahead', async () => {
+    const refusal = new Error('planted');
+    const base = new ProjectionBuilder({ root, contentCache: new RunContentCache(NO_GIT_MEMBERS) }).base();
+    const contributor = new FilesystemExtentContributor(() => {
+      throw refusal;
+    }, DEFAULT_CONTENT_DEMAND);
+
+    expect(contributor.startAhead(base.root)).toBeUndefined();
+    await expect(contributor.contribute(base, null)).rejects.toBe(refusal);
+  });
+
   it('produces rows the shipped schemas accept', async () => {
     expectContributionRowsValid(await contribute());
   });

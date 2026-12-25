@@ -212,6 +212,12 @@ what makes it return the same set rather than a faster smaller one:
    appear in no tree object because git tracks content and an empty directory has none.
 4. Ancestor directories derived from every path, since a tree object records files and implies dirs.
 
+A derivation starts what it would later wait for before its first contributor runs: listing 2
+(`CrawlSource.startAhead`), after a store miss the parse thread when a member some parser reads is
+new to the store, and from `OPENS_WORTH_A_THREAD` members the readability probe of each one, in a
+helper thread (`openAhead` in `packages/utils/src/io/fs/open-ahead.ts`). None of them reports
+anything: a success is used, and anything else is asked again where it was always asked.
+
 **Two behaviours the parity harness forced, both of which the design above missed.** Writing the
 differential test is what surfaced them, which is the argument for the seam restated as evidence:
 
