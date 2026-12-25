@@ -20,7 +20,7 @@ export function detectMarketplacePluginSourceMissing(inv: MarketplaceInventory, 
 		.map(p => ({
 			severity: 'error' as const,
 			code: 'MARKETPLACE_PLUGIN_SOURCE_MISSING' as const,
-			...anchoredAt(`Marketplace declares plugin with source "${p.manifestPath}" but ${safePath.resolve(p.resolvedPath) === manifest ? 'that is not a directory inside the marketplace' : 'the path does not exist'}.`, issueLocation(p.resolvedPath, locationRoot)),
+			...anchoredAt(`Marketplace declares plugin with source "${p.manifestPath}" but ${safePath.relative(manifest, p.resolvedPath) === '' ? 'that is not a directory inside the marketplace' : 'the path does not exist'}.`, issueLocation(p.resolvedPath, locationRoot)),
 			fix: 'Correct the source path or remove the entry from marketplace.plugins[].',
 		}));
 }
