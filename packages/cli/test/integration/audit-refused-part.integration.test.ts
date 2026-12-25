@@ -34,12 +34,12 @@ function treeOf(files: Readonly<Record<string, string>>, refused?: string, type:
   return safePath.join(root, 't');
 }
 
-/** What the audit of `path` examined, and each finding as `code place`. */
+/** What the audit of `path` examined, and each finding as `code place`: once, for two steps may each say of one part that they could not read it. */
 async function saidOf(path: string, options: Parameters<typeof documentOf>[2] = {}): Promise<{ examined: string[]; said: string[] }> {
   const { data, findings } = await documentOf('named', path, options);
   return {
     examined: data.files.filter(({ type }) => type !== 'unknown').map(({ type, path: at }) => `${type} ${at}`),
-    said: findings.map(({ code, location }) => `${code} ${location ?? '?'}`),
+    said: [...new Set(findings.map(({ code, location }) => `${code} ${location ?? '?'}`))],
   };
 }
 
@@ -52,7 +52,8 @@ describe('an audit with a part it may not read', () => {
   withLinks('examines the skills of a plugin whose plugin.json is refused', async () => {
     const { examined, said } = await saidOf(treeOf({ [PLUGIN_JSON]: MANIFEST, 'skills/one/SKILL.md': skill('one') }, PLUGIN_JSON));
     expect(examined).toEqual(['agent-skill skills/one/SKILL.md']);
-    expect(said).toEqual([`${REFUSED} ${PLUGIN_JSON}`]);
+    // One says it of the directory, which has no place of its own in the report: it is its root.
+    expect(said).toEqual([`${REFUSED} ?`, `${REFUSED} ${PLUGIN_JSON}`]);
   });
 
   it('examines the plugin beside a marketplace.json that is a directory', async () => {
@@ -76,15 +77,15 @@ describe('an audit with a part it may not read', () => {
     const files = { ...DECLARED, 'skills/one/SKILL.md': skill('one', '\n[Notes](notes.md)\n'), 'skills/one/notes.md': '# Notes\n' };
     const { examined, said } = await saidOf(treeOf(files, 'skills/one/notes.md'));
     expect(examined).toHaveLength(2);
-    expect(said).toEqual(['LINK_TARGET_UNREADABLE skills/one/SKILL.md']);
+    expect(said).toEqual([`${REFUSED} skills/one/notes.md`, 'LINK_TARGET_UNREADABLE skills/one/SKILL.md']);
   });
 });
 
 describe('an audit that meets a link', () => {
-  withLinks('says once that it cannot be followed, whatever its name and however many links lead to it', async () => {
+  withLinks('says that it cannot be followed, whatever its name and however many links lead to it', async () => {
     const root = treeOf({ [PLUGIN_JSON]: MANIFEST, 'skills/two/SKILL.md': skill('two'), 'ext/one/SKILL.md': skill('one') }, 'ext/one', 'dir');
     link(root, 'skills/one', 'ext/one', 'dir');
-    expect((await saidOf(safePath.join(root, '..'))).said).toEqual([`${REFUSED} t/skills/one`]);
+    expect((await saidOf(safePath.join(root, '..'))).said).toEqual(expect.arrayContaining([`${REFUSED} t/skills/one`, `${REFUSED} t/ext/one`]));
   });
 
   withLinks('says of a SKILL.md, a manifest or a registry that it is a link and was not followed', async () => {
@@ -129,7 +130,7 @@ describe('--exclude', () => {
 
   withLinks('leaves out a refused document that a skill links', async () => {
     const root = treeOf({ 'SKILL.md': skill('one', '\n[Notes](notes.md)\n'), 'notes.md': '# Notes\n' }, 'notes.md');
-    expect((await saidOf(root)).said).toEqual(['LINK_TARGET_UNREADABLE SKILL.md']);
+    expect((await saidOf(root)).said).toEqual([`${REFUSED} notes.md`, 'LINK_TARGET_UNREADABLE SKILL.md']);
     expect((await saidOf(root, { exclude: ['notes.md'] })).said).toEqual([]);
   });
 });

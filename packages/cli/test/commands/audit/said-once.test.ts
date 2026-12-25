@@ -1,4 +1,4 @@
-/** One fault, one finding, at its real place: however many steps of an audit meet it, and however its path is spelled. */
+/** What a check found is said once, however often it met it. What another check found stays: neither stands for the other. */
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
@@ -29,33 +29,33 @@ async function said(root: string, codes: readonly string[], options: Parameters<
   return findings.filter(({ code }) => codes.includes(code)).map(({ code, location }) => `${code} ${location ?? '?'}`);
 }
 
-describe('vat audit says a fault once', () => {
-  it.skipIf(links === null)('of a skill that a plugin links, where the skill is', async () => {
+describe('vat audit says what each check found', () => {
+  it.skipIf(links === null)('of a skill that a plugin links: what is wrong with it, and that the plugin could not use it', async () => {
     const root = treeOf({ 'ext/one/SKILL.md': LISTED, 'plug/.claude-plugin/plugin.json': MANIFEST, 'plug/skills/two/SKILL.md': LISTED });
     if (links !== null) createSymlink(links, safePath.join(root, 'ext/one'), safePath.join(root, 'plug/skills/one'), 'dir');
     expect(await said(root, ['SKILL_MISSING_FRONTMATTER', 'PLUGIN_INVALID_JSON'])).toEqual([
-      'SKILL_MISSING_FRONTMATTER ext/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/two/SKILL.md',
+      'SKILL_MISSING_FRONTMATTER ext/one/SKILL.md', 'PLUGIN_INVALID_JSON plug/skills/one/SKILL.md', 'PLUGIN_INVALID_JSON plug/skills/two/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/two/SKILL.md',
     ]);
   });
 
-  it('of a plugin in a plugin, by the inner one, and leaves the outer what is its own', async () => {
+  it('of a plugin in a plugin, which has the file of the inner one in its tree too', async () => {
     const root = treeOf({
       'out/.claude-plugin/plugin.json': MANIFEST, 'out/CLAUDE.md': '# Outer\n',
       'out/in/.claude-plugin/plugin.json': MANIFEST.replace('plug', 'inner'), 'out/in/CLAUDE.md': '# Inner\n',
     });
     const code = 'PACKAGED_AGENT_INSTRUCTION_FILE';
-    expect((await said(root, [code])).toSorted((a, b) => a.localeCompare(b))).toEqual([`${code} out/CLAUDE.md`, `${code} out/in/CLAUDE.md`]);
+    expect((await said(root, [code])).toSorted((a, b) => a.localeCompare(b))).toEqual([`${code} out/CLAUDE.md`, `${code} out/in/CLAUDE.md`, `${code} out/in/CLAUDE.md`]);
   });
 
   it.each([
     ['hooks/hooks.json', 'PLUGIN_INVALID_JSON'],
     ['.claude-plugin/plugin.json', 'PLUGIN_INVALID_JSON'],
-  ])('of %s, which --compat could not use either', async (file, code) => {
+  ])('of %s, and that --compat could not use it either', async (file, code) => {
     const root = treeOf({ '.claude-plugin/plugin.json': MANIFEST, [file]: NOT_JSON });
-    expect(await said(root, [code, 'COMPAT_NOT_CHECKED'], { compat: true })).toEqual([`${code} ${file}`]);
+    expect(await said(root, [code, 'COMPAT_NOT_CHECKED'], { compat: true })).toEqual(expect.arrayContaining([`${code} ${file}`, expect.stringContaining('COMPAT_NOT_CHECKED')]));
   });
 
-  it('of a file that only --compat reads, as not checked', async () => {
+  it('of a file that only --compat reads, once, as not checked', async () => {
     const root = treeOf({ '.claude-plugin/plugin.json': MANIFEST, 'hooks/extra.json': NOT_JSON });
     expect(await said(root, ['PLUGIN_INVALID_JSON', 'COMPAT_NOT_CHECKED'], { compat: true })).toEqual(['COMPAT_NOT_CHECKED hooks/extra.json']);
   });

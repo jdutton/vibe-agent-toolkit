@@ -33,10 +33,7 @@ export interface CompatLaneAnswer {
 
 const NOT_CHECKED_FIX = 'Make the path readable and well-formed, then re-run; until then the compatibility and settings answers for this plugin do not cover it.';
 
-/** A `COMPAT_NOT_CHECKED`, which always says where. */
-type NotChecked = ValidationIssue & { readonly location: string };
-
-function notChecked(location: string, message: string): NotChecked {
+function notChecked(location: string, message: string): ValidationIssue {
   return { code: 'COMPAT_NOT_CHECKED', severity: 'warning', message, location, fix: NOT_CHECKED_FIX };
 }
 
@@ -54,8 +51,8 @@ function uncheckedPaths(answer: CompatLaneAnswer): UncheckedPath[] {
  * - `SETTINGS_POLICY_CONFLICT` for each settings conflict — a tool, a hook, an MCP server or a
  *   model the plugin declares and the effective settings block — on the plugin;
  * - `COMPAT_NOT_CHECKED` when the analyzer could not run for the plugin at all, on the plugin;
- * - `COMPAT_NOT_CHECKED` for each other path a lane could not examine, at that path. Whether the
- *   report says already that the path was not read is the merge's to know (`unread.ts`).
+ * - `COMPAT_NOT_CHECKED` for each other path a lane could not examine, at that path, whatever
+ *   another check says of it.
  *
  * Each is a `warning`: the lanes are advisory, as `COMPAT_TARGET_INCOMPATIBLE` and the sibling
  * verb's `SETTINGS_RULE_SHADOWED` are, so they move the status and the counts and never the exit code.
@@ -63,7 +60,7 @@ function uncheckedPaths(answer: CompatLaneAnswer): UncheckedPath[] {
  * @param pluginLocation - The plugin's own row path, root-relative (`.` for the scan root)
  * @param answer - The two blocks as the document renders them
  */
-export function compatLaneIssues(pluginLocation: string, answer: CompatLaneAnswer): { conflicts: ValidationIssue[]; unchecked: NotChecked[] } {
+export function compatLaneIssues(pluginLocation: string, answer: CompatLaneAnswer): ValidationIssue[] {
   const conflicts = (answer.settings?.conflicts ?? []).map((conflict): ValidationIssue => ({
     code: 'SETTINGS_POLICY_CONFLICT',
     severity: 'warning',
@@ -73,7 +70,7 @@ export function compatLaneIssues(pluginLocation: string, answer: CompatLaneAnswe
   }));
   const unchecked = uncheckedPaths(answer).map(({ path, reason }) =>
     notChecked(path, `The compatibility and settings checks could not examine this path, so their answers for the plugin do not cover it: ${reason}`));
-  if (!('analyzed' in answer.compatibility)) return { conflicts, unchecked };
+  if (!('analyzed' in answer.compatibility)) return [...conflicts, ...unchecked];
   const whole = notChecked(pluginLocation, `The compatibility analysis could not run for this plugin, so the run has no compatibility answer for it: ${answer.compatibility.reason}`);
-  return { conflicts, unchecked: [whole, ...unchecked.filter(({ location }) => location !== pluginLocation)] };
+  return [...conflicts, whole, ...unchecked.filter(({ location }) => location !== pluginLocation)];
 }

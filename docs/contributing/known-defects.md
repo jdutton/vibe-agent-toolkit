@@ -775,6 +775,25 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
+### `vat audit` names one broken or refused file once for each check that read it
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes, as findings that repeat and counts that are too high
+- **Mechanism:** a manifest is read by its validator, by the inventory of its plugin and, with `--compat`, by the
+  compatibility analysis; a SKILL.md by the skill's validator and by that inventory; a directory by the walk and by each
+  check that searches it. Each files what it found, in its own words and sometimes under another code
+  (`SKILL_MISSING_FRONTMATTER` and `PLUGIN_INVALID_JSON`). The report drops identical findings only: every rule that let one
+  finding stand for another also lost one that nothing else said. The matrix in `audit-matrix.ts` records each. Reproduced.
+- **Reproduce:** one `{` is two errors, and a third finding with `--compat`.
+
+  ```bash
+  mkdir -p w/p/.claude-plugin
+  echo '{' > w/p/.claude-plugin/plugin.json
+  vat audit w/p --compat
+  ```
+- **Where:** `withoutIdentical` in [`merge.ts`](../../packages/cli/src/commands/audit/merge.ts); the readers above
+- **Fix:** read each file once. `--compat` and the validators ask the plugin's inventory for what a file holds or why it
+  could not be read, so there is one finding to file. Do not match findings to each other afterwards.
+
 ### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json`
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings that are missing and one that is false

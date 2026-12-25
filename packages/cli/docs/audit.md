@@ -53,6 +53,15 @@ directory and all in it. An excluded path is not in `files`, not counted as
 manifest of the plugin or marketplace you named, or in a SKILL.md beside that
 manifest or named itself. Outside a git repository, no automatic exclusions apply.
 
+### One fault, two checks
+
+Identical findings are reported once, at the most severe rating. Findings that
+differ are all reported, so one fault can be named by two checks, each in its own
+words: a SKILL.md that does not parse by the skill's own check and by its
+plugin's, a directory that may not be read by each check that needed it, and a
+broken `hooks.json` by the plugin's check and by `--compat`. Count the paths, not
+the findings, to count what is broken.
+
 ### Symbolic links
 
 Inside a git repository a linked file is audited like any other. The scan follows
@@ -510,11 +519,10 @@ at, is filed on the plugin's own result, so the report's `status`, the row's
 - each path under `compatibility.unchecked` or `settings.unchecked` is a
   `COMPAT_NOT_CHECKED` warning at that path, once.
 
-Neither is filed when the report already says that the file was not read or
-could not be used (`SCAN_PATH_UNREADABLE`, `PLUGIN_INVALID_JSON`,
-`SKILL_MISSING_FRONTMATTER`, a link to it that could not be followed): one fault
-is one finding. An unrelated finding at the same path does not suppress it, and
-a plugin neither lane could run for gets one finding, not two.
+Both are filed beside what another check says of the same file
+(`SCAN_PATH_UNREADABLE`, `PLUGIN_INVALID_JSON`, `SKILL_MISSING_FRONTMATTER`): see
+[one fault, two checks](#one-fault-two-checks). A plugin neither lane could run
+for gets one finding, not two.
 
 Both are warnings: the run's `status` becomes `findings` and its exit code
 stays 0, as for `COMPAT_TARGET_INCOMPATIBLE`. Neither can be re-levelled or

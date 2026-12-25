@@ -169,11 +169,6 @@ export function firstDifferingLine(received: string, expected: string): string |
   return undefined;
 }
 
-/** A result without `unread`, which names again findings the result has, by absolute path. */
-function saidOf(result: unknown): unknown {
-  return Object.fromEntries(Object.entries(result as object).filter(([key]) => key !== 'unread'));
-}
-
 /**
  * Capture the golden document over `lane.root`.
  *
@@ -199,7 +194,7 @@ export async function captureSkillTextGolden(lane: SkillsLane, roots: readonly s
     const results: unknown[] = [];
     // One skill at a time, as the verb does: the run's counters and caches are shared.
     // eslint-disable-next-line no-await-in-loop -- sequential by design, see above
-    for (const skill of listed) results.push(saidOf(await run.validateForPackaging(skill, context)));
+    for (const skill of listed) results.push(await run.validateForPackaging(skill, context));
     return { discovery, listed, results };
   });
   const packagingMoved = movedBetween(before, lane.readCounters());
@@ -220,7 +215,7 @@ export async function captureSkillTextGolden(lane: SkillsLane, roots: readonly s
   const configFree = await lane.withRun(async (run) => {
     const results = [];
     // eslint-disable-next-line no-await-in-loop -- one skill at a time in one run, as the packaging run above
-    for (const dir of dirs) results.push({ dir, result: saidOf(await run.validateConfigFree(safePath.join(root, dir, 'SKILL.md'))) });
+    for (const dir of dirs) results.push({ dir, result: await run.validateConfigFree(safePath.join(root, dir, 'SKILL.md')) });
     return results;
   });
   const configFreeMoved = movedBetween(configFreeBefore, lane.readCounters());

@@ -122,10 +122,8 @@ export function detectPackagedAgentInstructionFiles(
  * the detail as a bare `": EACCES …"`.
  *
  * ⚠️ Callers that ALSO walk this tree themselves (the audit command's
- * directory scan) will meet the same refusal twice. That overlap is theirs to
- * collapse, keyed on what this issue carries — code and location — because
- * only the caller knows which of its lanes reached the directory; see
- * `mergeResults` in the audit command.
+ * directory scan) will meet the same refusal twice, and both are reported: this
+ * one says WHICH skill's crawl was cut short.
  */
 function unlistableDirectoryIssue(refusal: DirectoryRefusal, locationRoot: string): ValidationIssue {
   const location = issueLocation(refusal.directory, locationRoot) || '.';

@@ -54,7 +54,6 @@ function skillResult(name: string, issues: ValidationIssue[]): ValidationResult 
     path: `${ROOT}/skills/${name}/SKILL.md`,
     type: 'agent-skill',
     ...derivedFields(issues),
-    unread: [],
     metadata: { name },
   };
 }
@@ -86,7 +85,6 @@ function rootResult(
     path: ROOT,
     type: 'claude-plugin',
     ...derivedFields(issues),
-    unread: [],
     ...(metadata === undefined ? {} : { metadata }),
   };
 }

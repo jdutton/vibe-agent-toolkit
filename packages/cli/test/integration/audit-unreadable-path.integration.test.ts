@@ -27,6 +27,9 @@ import { parse as parseYaml } from 'yaml';
 
 import { runAudit, runAuditCli, writerUnder } from '../test-helpers.js';
 
+/** `items`, each once: several steps of an audit may need one refused path, and each says so in its own words. */
+const distinct = <T>(items: readonly T[]): T[] => [...new Map(items.map((item) => [JSON.stringify(item), item])).values()];
+
 const UNREADABLE = 0o000;
 const READABLE = 0o755;
 
@@ -119,38 +122,38 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
   // Two lanes meet this directory: the audit's own walk (`scanDirectory` reads it
   // and files the synthetic result) and the distributed-tree detector, which crawls
   // the skill's own directory at any depth and now reports what it could not list
-  // rather than throwing or shortening. One fact, one finding.
-  it('reports the unreadable directory exactly once, though two lanes reach it', async () => {
+  // rather than throwing or shortening. Each says so, and of no other path.
+  it('reports the unreadable directory and no other, though two lanes reach it', async () => {
     fs.chmodSync(unreadableDir, UNREADABLE);
     const results = await auditSkillDir();
 
     const unreadable = results.flatMap(r => r.issues).filter(i => i.code === 'SCAN_PATH_UNREADABLE');
-    expect(unreadable.map(i => i.location)).toEqual([UNREADABLE_SUBDIR]);
+    expect(distinct(unreadable.map(i => i.location))).toEqual([UNREADABLE_SUBDIR]);
   });
 
   // A third lane on the same skill: the unreferenced-file check lists the skill's own directory,
   // and meets `sub` before the distributed-tree detector does.
   it.each([['the skill directory', () => skillDir], ['the SKILL.md', () => safePath.join(skillDir, 'SKILL.md')]])(
-    'reports it exactly once with --warn-unreferenced-files, scanning %s',
+    'reports it and no other with --warn-unreferenced-files, scanning %s',
     async (_target, target) => {
       fs.chmodSync(unreadableDir, UNREADABLE);
       const results = await runAudit(target(), { warnUnreferencedFiles: true });
 
       const unreadable = results.flatMap(r => r.issues).filter(i => i.code === 'SCAN_PATH_UNREADABLE');
-      expect(unreadable.map(i => i.location)).toEqual([UNREADABLE_SUBDIR]);
-      expect(unreadable[0]?.message).toContain('an unreferenced file beneath it is not reported');
+      expect(distinct(unreadable.map(i => i.location))).toEqual([UNREADABLE_SUBDIR]);
+      expect(unreadable.map(i => i.message)).toContainEqual(expect.stringContaining('an unreferenced file beneath it is not reported'));
     },
   );
 
-  // The skill's own rating speaks for the skill. The walk met the directory too, at the project's rating:
-  // one that is worse stays in the report, where it can fail the run.
+  // The skill's own rating speaks for the skill. The walk met the directory too, and says so
+  // at the project's rating.
   it.each([
     ['ignore', undefined, [['unknown', 'warning']]],
     ['ignore', 'error', [['unknown', 'error']]],
     ['info', 'error', [['unknown', 'error'], ['agent-skill', 'info']]],
     ['info', undefined, [['unknown', 'warning'], ['agent-skill', 'info']]],
-    ['error', undefined, [['agent-skill', 'error']]],
-    ['error', 'error', [['agent-skill', 'error']]],
+    ['error', undefined, [['unknown', 'warning'], ['agent-skill', 'error']]],
+    ['error', 'error', [['unknown', 'error'], ['agent-skill', 'error']]],
   ] as const)('is still reported when the skill rates it %s and the project %s', async (ofSkill, ofProject, expected) => {
     fs.chmodSync(unreadableDir, UNREADABLE);
     const config = safePath.join(tempDir, 'vibe-agent-toolkit.config.yaml');
@@ -161,7 +164,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
       + `  config:\n    demo:\n${severity(ofSkill, '      ')}`);
     try {
       const results = await runAudit(skillDir, { warnUnreferencedFiles: true });
-      expect(results.flatMap(r => r.issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => [r.type, i.severity]))).toEqual(expected);
+      expect(distinct(results.flatMap(r => r.issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => [r.type, i.severity])))).toEqual(expected);
     } finally {
       fs.rmSync(config);
     }
@@ -217,10 +220,10 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     fs.chmodSync(assets, UNREADABLE);
     try {
       const results = await runAudit(target(parent));
-      expect(results.map(r => r.type)).toEqual(['agent-skill']);
+      expect(results.map(r => r.type).filter(type => type !== 'unknown')).toEqual(['agent-skill']);
       const issues = results.flatMap(r => r.issues);
       expect(issues.filter(i => i.severity === 'error').map(i => i.code)).toEqual(expect.arrayContaining(['SKILL_NAME_INVALID', 'LINK_INTEGRITY_BROKEN']));
-      expect(issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => basename(i.location ?? ''))).toEqual(['assets']);
+      expect(distinct(issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => basename(i.location ?? '')))).toEqual(['assets']);
     } finally {
       fs.chmodSync(assets, READABLE);
       fs.rmSync(parent, { recursive: true });
@@ -234,7 +237,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit with an unreadable subdirectory', 
     try {
       const results = await runAudit(tempDir, { warnUnreferencedFiles: true });
       const holders = results.flatMap(r => r.issues.filter(i => i.code === 'SCAN_PATH_UNREADABLE').map(i => [r.metadata?.name, i.location]));
-      expect(holders).toEqual([['outer', `${SKILL_DIR}/${UNREADABLE_SUBDIR}`], ['demo', `${SKILL_DIR}/${UNREADABLE_SUBDIR}`]]);
+      expect(distinct(holders)).toEqual([undefined, 'outer', 'demo'].map(name => [name, `${SKILL_DIR}/${UNREADABLE_SUBDIR}`]));
     } finally {
       fs.rmSync(outer);
     }
@@ -525,11 +528,9 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit under a config whose skills.includ
  * own codes: `SCAN_PATH_UNREADABLE` for the file it could not open,
  * `SKILL_MISSING_FRONTMATTER` for the block that is not `key: value` fields. The
  * plugin inventory carries the same two facts on `parseErrors[]`, and the
- * plugin's own result used to re-file each of them as `PLUGIN_INVALID_JSON` —
- * a second copy under a code that names a file it is not (plugin.json) and a
- * format it is not (JSON), at error severity beside the skill lane's warning,
- * with the build host's absolute path in the message where every other finding
- * in the report is scan-root-relative.
+ * plugin's own result says them too: the refusal as a refusal, never as
+ * `PLUGIN_INVALID_JSON` at error severity, and each at the path it is about,
+ * scan-root-relative like every other finding in the report.
  */
 describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it cannot read or parse', () => {
   let pluginTempDir: string;
@@ -554,9 +555,8 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it can
 
   /**
    * Both ways a plugin is reached: named directly (the inventory-driven skill
-   * lane) and found by the walk from its parent (the directory lane). A SKILL.md
-   * the skill's own validation reported is not filed again on the plugin, in
-   * either lane, so both are pinned; the expected locations differ by
+   * lane) and found by the walk from its parent (the directory lane). Both
+   * are pinned; the expected locations differ by
    * one `plug/` segment because each lane anchors at its own scan root.
    */
   const lanes = [
@@ -568,13 +568,14 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it can
     return runAudit(target);
   }
 
-  it.each(lanes)('$lane lane: files each fact ONCE, on the skill, under its own code — never as PLUGIN_INVALID_JSON on the plugin', async ({ target, prefix }) => {
+  it.each(lanes)('$lane lane: files each fact on the skill under its own code, and a refusal never as PLUGIN_INVALID_JSON', async ({ target, prefix }) => {
     const results = await audit(target());
     const issues = results.flatMap((r) => r.issues);
 
-    expect(issues.map((i) => i.code)).not.toContain('PLUGIN_INVALID_JSON');
+    // The plugin could not use the skill with the bad frontmatter, and says that as its own finding.
+    expect(issues.filter((i) => i.code === 'PLUGIN_INVALID_JSON').map((i) => i.location)).toEqual([`${prefix}skills/badfm/SKILL.md`]);
     const unreadable = issues.filter((i) => i.code === 'SCAN_PATH_UNREADABLE');
-    expect(unreadable.map((i) => i.location)).toEqual([`${prefix}skills/lockedfile/SKILL.md`]);
+    expect(distinct(unreadable.map((i) => i.location))).toEqual([`${prefix}skills/lockedfile/SKILL.md`]);
     const badFrontmatter = issues.filter((i) => i.code === 'SKILL_MISSING_FRONTMATTER');
     expect(badFrontmatter.map((i) => i.location)).toEqual([`${prefix}skills/badfm/SKILL.md`]);
     // The readable sibling still scanned — the denominator this suite exists to protect.
@@ -599,8 +600,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a SKILL.md it can
  * `parseErrors[]` row used to reach the report as `PLUGIN_INVALID_JSON` at
  * error severity: an `EACCES` on `skills/<name>` read as a broken manifest, and
  * the audit exited 1 over a mode bit. A refused path is the RUN degrading —
- * `SCAN_PATH_UNREADABLE`, warning, exit 0 — and it is filed once even though
- * the distributed-tree detector meets the same directory.
+ * `SCAN_PATH_UNREADABLE`, warning, exit 0 — whichever step meets the directory.
  *
  * And the other half, driven through the CLI: a ROOT the OS will not list is
  * not a degraded run but one that could not start — exit 2, the same ending
@@ -629,7 +629,7 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a skill directory
     fs.rmSync(pluginTempDir, { recursive: true, force: true });
   });
 
-  it('files the refusal once as SCAN_PATH_UNREADABLE on the plugin — never as PLUGIN_INVALID_JSON — and exits 0', () => {
+  it('files the refusal as SCAN_PATH_UNREADABLE on the plugin — never as PLUGIN_INVALID_JSON — and exits 0', () => {
     const result = runAuditCli(pluginDir);
     const report = parseYaml(result.stdout) as {
       status: string;
@@ -644,20 +644,20 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a skill directory
     expect(report.summary.errors).toBe(0);
     expect(report.summary.warnings).toBeGreaterThan(0);
     expect(issues.map((i) => i.code)).not.toContain('PLUGIN_INVALID_JSON');
-    expect(issues.filter((i) => i.code === 'SCAN_PATH_UNREADABLE').map((i) => i.location)).toEqual(['skills/lockeddir']);
+    expect(distinct(issues.filter((i) => i.code === 'SCAN_PATH_UNREADABLE').map((i) => i.location))).toEqual(['skills/lockeddir']);
     // The readable sibling still scanned, and the refusal is not a scanned file.
     expect(report.data.files.some((f) => f.path.endsWith('skills/good/SKILL.md'))).toBe(true);
     expect(report.data.counts['pathsUnreadable']).toBe(0);
   });
 
-  it('files it once, on the skill that searches it for unreferenced files, and not on its plugin too', async () => {
+  it('files it on the skill that searches it for unreferenced files, and on its plugin too', async () => {
     const inside = safePath.join(pluginDir, 'skills', 'good', 'sub');
     mkdirSyncReal(inside, { recursive: true });
     fs.chmodSync(inside, UNREADABLE);
     try {
       const results = await runAudit(pluginDir, { warnUnreferencedFiles: true });
       const holders = results.flatMap(r => r.issues.filter(i => i.location === 'skills/good/sub').map(({ code }) => `${r.type} ${code}`));
-      expect(holders).toEqual(['agent-skill SCAN_PATH_UNREADABLE']);
+      expect(distinct(holders)).toEqual(['claude-plugin SCAN_PATH_UNREADABLE', 'agent-skill SCAN_PATH_UNREADABLE']);
     } finally {
       fs.chmodSync(inside, READABLE);
       fs.rmSync(inside, { recursive: true, force: true });

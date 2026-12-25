@@ -271,3 +271,442 @@
       faults:
         "plugin.json": ["is at the end of too many links"]
         "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+- cause: "A manifest, or a SKILL.md, is read by its validator and by the inventory of its plugin, and each says what is wrong with it. No finding stands for another."
+  wrongs:
+    - wrong: "says it more than once: PLUGIN_INVALID_JSON error, PLUGIN_INVALID_JSON error"
+      at:
+        "a plugin": ["from above", "named"]
+      faults:
+        "plugin.json": ["is UTF-16", "is not JSON"]
+    - wrong: "says it more than once: PLUGIN_INVALID_JSON error, PLUGIN_INVALID_JSON error"
+      at:
+        "a marketplace that holds a plugin": ["from above", "named", "its plugin named"]
+        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+        "a directory Claude installs into": ["with --user", "its marketplace named"]
+        "a marketplace that is the plugin": ["from above", "named"]
+        "a plugin that is a skill": ["from above", "named"]
+        "a marketplace that is the plugin and a skill": ["from above", "named"]
+        "a plugin beside a marketplace of another": ["from above", "its plugin named"]
+        "a plugin with a grouped skill": ["from above", "named"]
+        "a plugin with a plugin in it": ["from above", "its plugin named"]
+        "a plugin with a linked skill": ["from above", "named"]
+        "a marketplace with a linked plugin": ["from above", "named", "its plugin named"]
+        "a plugin with a skill linked from outside the tree": ["from above", "named"]
+        "a marketplace beside a plugin it does not name": ["from above"]
+        "a marketplace one plugin of which links back": ["from above", "named", "its plugin named"]
+        "a marketplace two plugins of which link back": ["from above", "named", "its plugin named"]
+      faults:
+        "plugin.json": ["is not JSON"]
+    - wrong: "says it more than once: PLUGIN_INVALID_JSON error, SKILL_MISSING_FRONTMATTER error"
+      at:
+        "a plugin": ["from above", "named"]
+      faults:
+        "SKILL.md": ["has a list for frontmatter", "is UTF-16"]
+    - wrong: "says it more than once: PLUGIN_INVALID_JSON error, SKILL_MISSING_FRONTMATTER error"
+      at:
+        "a marketplace that holds a plugin": ["from above", "named", "its plugin named"]
+        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
+        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+        "a directory Claude installs into": ["with --user", "its marketplace named"]
+        "a marketplace that is the plugin": ["from above", "named"]
+        "a plugin that is a skill": ["from above", "named"]
+        "a marketplace that is the plugin and a skill": ["from above", "named"]
+        "a plugin beside a marketplace of another": ["from above", "its plugin named"]
+        "a plugin with a plugin in it": ["from above", "its plugin named"]
+        "a plugin with a linked skill": ["from above", "named"]
+        "a marketplace with a linked plugin": ["from above", "named", "its plugin named"]
+        "a plugin with a skill linked from outside the tree": ["named"]
+        "a marketplace beside a plugin it does not name": ["from above"]
+        "a marketplace one plugin of which links back": ["from above", "named", "its plugin named"]
+        "a marketplace two plugins of which link back": ["from above", "named", "its plugin named"]
+      faults:
+        "SKILL.md": ["has a list for frontmatter"]
+    - wrong: "says it more than once: RESOURCE_PARSE_LIMIT_EXCEEDED error, RESOURCE_PARSE_LIMIT_EXCEEDED error"
+      at:
+        "a plugin": ["from above", "named"]
+        "a plugin with a linked skill": ["from above", "named"]
+        "a marketplace with a linked plugin": ["from above", "named", "its plugin named"]
+        "a plugin with a skill linked from outside the tree": ["named"]
+      faults:
+        "SKILL.md": ["is too deep to parse"]
+        "notes.md": ["is too deep to parse"]
+    - wrong: "says it more than once: MARKETPLACE_INVALID_JSON error, PLUGIN_INVALID_JSON error"
+      at:
+        "a marketplace that holds a plugin": ["named"]
+        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+        "a directory Claude installs into": ["its marketplace named"]
+        "a marketplace whose plugin has no manifest": ["named"]
+        "a marketplace with a linked plugin": ["named"]
+        "a marketplace beside a plugin it does not name": ["named"]
+        "a marketplace one plugin of which links back": ["named"]
+        "a marketplace two plugins of which link back": ["named"]
+      faults:
+        "marketplace.json": ["is not JSON"]
+- cause: "Each step that needs a refused path says so: the walk, the checks of a skill, the inventory of its plugin, and what it links. No finding stands for another."
+  wrongs:
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin": ["from above"]
+      faults:
+        ".mcp.json": ["is at the end of too many links"]
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "hooks.json": ["is at the end of too many links"]
+        "plugin.json": ["may not be read"]
+        "the hooks directory": ["is at the end of too many links"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin": ["named"]
+        "a marketplace with a linked plugin": ["its plugin named"]
+      faults:
+        "SKILL.md": ["is a directory", "may not be read"]
+        "plugin.json": ["is a directory", "is at the end of too many links", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin": ["from above"]
+        "a directory Claude installs into": ["with --user"]
+        "a plugin beside a marketplace of another": ["from above"]
+        "a marketplace beside a plugin it does not name": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "plugin.json": ["may not be read"]
+        "the .claude-plugin directory": ["may not be read"]
+        "the plugin directory": ["may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin": ["named"]
+        "a directory Claude installs into": ["its marketplace named"]
+      faults:
+        "SKILL.md": ["is a directory", "may not be read"]
+        "marketplace.json": ["is a directory", "may not be read"]
+        "plugin.json": ["is a directory", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the hooks directory": ["may not be read"]
+        "the plugin directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin": ["its plugin named"]
+        "a marketplace that is the plugin": ["named"]
+        "a plugin beside a marketplace of another": ["its plugin named"]
+        "a plugin with a plugin in it": ["its plugin named"]
+      faults:
+        "SKILL.md": ["is a directory", "may not be read"]
+        "plugin.json": ["is a directory", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
+      faults:
+        "plugin.json": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, in a git repository": ["from above"]
+      faults:
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that is the plugin": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "plugin.json": ["is a directory", "may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin that is a skill": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "plugin.json": ["may not be read"]
+        "the .claude-plugin directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin that is a skill": ["named"]
+        "a marketplace that is the plugin and a skill": ["named"]
+      faults:
+        "SKILL.md": ["is a directory", "is at the end of too many links", "may not be read"]
+        "plugin.json": ["is a directory", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links"]
+        "the hooks directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that is the plugin and a skill": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "plugin.json": ["is a directory", "may not be read"]
+        "the .claude-plugin directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin beside a marketplace of another": ["named"]
+        "a plugin with a plugin in it": ["named"]
+      faults:
+        "the .claude-plugin directory": ["may not be read"]
+        "the hooks directory": ["may not be read"]
+        "the plugin directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace whose plugin has no manifest": ["named"]
+      faults:
+        "marketplace.json": ["is a directory", "may not be read"]
+        "the plugin directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace whose plugin has no manifest": ["from above"]
+      faults:
+        "the hooks directory": ["may not be read"]
+        "the plugin directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a grouped skill": ["from above"]
+      faults:
+        "plugin.json": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a grouped skill": ["named"]
+      faults:
+        "plugin.json": ["is a directory", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a plugin in it": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "plugin.json": ["may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a linked skill": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "hooks.json": ["is at the end of too many links"]
+        "plugin.json": ["may not be read"]
+        "the hooks directory": ["is at the end of too many links"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a linked skill": ["named"]
+        "a plugin with a skill linked from outside the tree": ["named"]
+      faults:
+        "SKILL.md": ["is a directory", "may not be read"]
+        "plugin.json": ["is a directory", "is at the end of too many links", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the hooks directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace with a linked plugin": ["from above"]
+      faults:
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "hooks.json": ["is at the end of too many links"]
+        "plugin.json": ["may not be read"]
+        "the .claude-plugin directory": ["may not be read"]
+        "the hooks directory": ["is at the end of too many links"]
+        "the plugin directory": ["is at the end of too many links", "may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace with a linked plugin": ["named"]
+      faults:
+        "SKILL.md": ["is a directory", "may not be read"]
+        "marketplace.json": ["is a directory", "is at the end of too many links", "may not be read"]
+        "plugin.json": ["is a directory", "is at the end of too many links", "may not be read"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the hooks directory": ["may not be read"]
+        "the plugin directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a skill linked from outside the tree": ["from above"]
+      faults:
+        "hooks.json": ["is at the end of too many links"]
+        "plugin.json": ["may not be read"]
+        "the hooks directory": ["is at the end of too many links"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace beside a plugin it does not name": ["named"]
+        "a marketplace one plugin of which links back": ["named"]
+        "a marketplace two plugins of which link back": ["named"]
+      faults:
+        "marketplace.json": ["is a directory", "may not be read"]
+    - wrong: "says it more than once: LINK_TARGET_UNREADABLE error, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin": ["from above"]
+        "a marketplace that holds a plugin, in a git repository": ["named"]
+        "a plugin with a linked skill": ["from above"]
+        "a marketplace with a linked plugin": ["from above"]
+      faults:
+        "notes.md": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin": ["from above"]
+        "a marketplace that is the plugin": ["from above"]
+        "a plugin with a grouped skill": ["from above"]
+      faults:
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin that is a skill": ["named"]
+        "a marketplace that is the plugin and a skill": ["named"]
+      faults:
+        "the .claude-plugin directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin that is a skill": ["from above"]
+        "a marketplace that is the plugin and a skill": ["from above"]
+        "a plugin with a skill linked from outside the tree": ["from above"]
+      faults:
+        "the hooks directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a plugin in it": ["from above"]
+      faults:
+        "the .claude-plugin directory": ["may not be read"]
+        "the plugin directory": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a linked skill": ["from above"]
+      faults:
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin": ["from above"]
+        "a directory Claude installs into": ["with --user"]
+        "a plugin beside a marketplace of another": ["from above"]
+        "a marketplace with a linked plugin": ["from above"]
+        "a marketplace beside a plugin it does not name": ["from above"]
+      faults:
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: LINK_TARGET_UNREADABLE error, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, in a git repository": ["from above"]
+      faults:
+        "notes.md": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a plugin with a plugin in it": ["from above"]
+      faults:
+        "the hooks directory": ["may not be read"]
+        "the skill directory": ["may not be read"]
+- cause: "`--compat` reads the files of a plugin itself, beside the inventory, and says what it could not read; until it reads the inventory a fault in one is said by both."
+  wrongs:
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, PLUGIN_INVALID_JSON error, PLUGIN_INVALID_JSON error"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
+      faults:
+        "plugin.json": ["is not JSON"]
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["from above"]
+      faults:
+        ".mcp.json": ["is at the end of too many links"]
+        "SKILL.md": ["is at the end of too many links", "may not be read"]
+        "hooks.json": ["is at the end of too many links"]
+        "plugin.json": ["may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
+      faults:
+        "SKILL.md": ["may not be read"]
+        "plugin.json": ["may not be read"]
+        "the skill directory": ["may not be read"]
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, PLUGIN_INVALID_JSON error"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
+      faults:
+        ".mcp.json": ["is not JSON"]
+        "hooks.json": ["is not JSON"]
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["from above"]
+      faults:
+        ".mcp.json": ["may not be read"]
+        "hooks.json": ["may not be read"]
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
+      faults:
+        ".mcp.json": ["is at the end of too many links", "may not be read"]
+        "SKILL.md": ["is at the end of too many links"]
+        "hooks.json": ["is at the end of too many links", "may not be read"]
+        "the skill directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: COMPAT_NOT_CHECKED warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["from above"]
+      faults:
+        "the skill directory": ["may not be read"]
+- cause: "A file of a plugin in a plugin is in the tree of both, and is a finding of each."
+  doubtful: true
+  wrongs:
+    - wrong: "says it more than once: PACKAGED_AGENT_INSTRUCTION_FILE warning, PACKAGED_AGENT_INSTRUCTION_FILE warning"
+      at:
+        "a plugin with a plugin in it": ["from above"]
+      faults:
+        "CLAUDE.md": ["is in the plugin"]
+- cause: "`--compat` reads plugin.json whatever `--exclude` names, and says that it has no answer for the plugin without it."
+  doubtful: true
+  wrongs:
+    - wrong: "says it though it is excluded"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["named"]
+      faults:
+        "plugin.json": ["is not JSON", "may not be read"]
+    - wrong: "says it though it is excluded"
+      at:
+        "a marketplace that holds a plugin, with --compat": ["its plugin named"]
+      faults:
+        "plugin.json": ["may not be read"]
+- cause: "The fault is in the only thing there is to examine from there. The run says that it examined nothing, and ends on 1."
+  doubtful: true
+  wrongs:
+    - wrong: "examines nothing"
+      at:
+        "a plugin": ["from above"]
+      faults:
+        "the plugin directory": ["is at the end of too many links", "may not be read"]
+    - wrong: "examines nothing"
+      at:
+        "a marketplace that is the plugin": ["from above"]
+        "a plugin that is a skill": ["from above"]
+        "a marketplace that is the plugin and a skill": ["from above"]
+        "a plugin with a grouped skill": ["from above"]
+      faults:
+        "the plugin directory": ["may not be read"]
+    - wrong: "examines nothing"
+      at:
+        "a marketplace whose plugin has no manifest": ["its plugin named"]
+        "a skill no config declares": ["from above", "named"]
+      faults:
+        "SKILL.md": ["is a directory", "is at the end of too many links", "may not be read"]
+        "the skill directory": ["is at the end of too many links", "may not be read"]
+    - wrong: "examines nothing"
+      at:
+        "a plugin with a linked skill": ["named"]
+        "a plugin with a skill linked from outside the tree": ["named"]
+      faults:
+        "plugin.json": ["is at the end of too many links"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+    - wrong: "examines nothing"
+      at:
+        "a plugin with a skill linked from outside the tree": ["from above"]
+      faults:
+        "plugin.json": ["is a directory", "is at the end of too many links"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]
+        "the plugin directory": ["is at the end of too many links", "may not be read"]
+    - wrong: "examines nothing"
+      at:
+        "a registry file": ["from above"]
+      faults:
+        "the registry": ["is a directory", "is at the end of too many links"]

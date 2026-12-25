@@ -48,7 +48,6 @@ function resultOf(path: string, issues: ValidationIssue[]): ValidationResult {
     path,
     type: RESOURCE_TYPE_SKILL,
     ...describeIssues(issues, RESOURCE_TYPE_SKILL),
-    unread: [],
     issues,
   };
 }

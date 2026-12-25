@@ -440,8 +440,11 @@ export async function documentOf(from: string, path: string, options: AuditComma
   return examining(parseAllDocuments(stdout)[0]?.toJS() as Report<AuditDocument['data']>, exited);
 }
 
+/** Why an audit said nothing. */
+type Unanswered = 'does not end' | 'refuses to run';
+
 /** What an audit of `start` said, or why it said nothing. */
-async function auditFrom(shape: Shape, root: string, [from, start]: readonly [string, string], options: AuditCommandOptions): Promise<Said | 'does not end' | 'refuses to run'> {
+async function auditFrom(shape: Shape, root: string, [from, start]: readonly [string, string], options: AuditCommandOptions): Promise<Said | Unanswered> {
   try {
     return saidBy(shape, await documentOf(from, safePath.join(root, start), options), baseOf(shape, start));
   } catch (error) {
@@ -532,6 +535,7 @@ function wrongWhenFaulty(said: Said, { path, says, of }: PlantedFault, sound: Sa
   const isMissed = of !== undefined && shape.subjects.includes(of) && !sound.examined.includes(of);
   const others = said.findings.filter((finding) => finding.severity !== 'info' && !about.includes(finding) && !(isEmpty && finding.code === NOTHING_EXAMINED));
   return [
+    ...(isEmpty ? ['examines nothing'] : []),
     ...(codes.length === 0 && !isEmpty && !isMissed ? [`says nothing of it${said.status === 'ok' ? ', and is ok' : ''}`] : []),
     ...(codes.length > 0 && said.status === 'ok' ? ['says it, and is ok'] : []),
     ...(codes.length > 1 ? [`says it more than once: ${codes.join(', ')}`] : []),
@@ -542,21 +546,26 @@ function wrongWhenFaulty(said: Said, { path, says, of }: PlantedFault, sound: Sa
   ];
 }
 
+/** What is wrong with a run that leaves out the fault at `path`: one that says nothing for it never ended is no pass. */
+function wrongWhenExcluded(without: Said | Unanswered, path: string): string[] {
+  if (typeof without === 'string') return [`${without} when it is excluded`];
+  return without.findings.some(isAbout(path)) ? ['says it though it is excluded'] : [];
+}
+
 /** {@link wrongWhenFaulty}, and whether the fault is still said once it is excluded. */
 async function wrongWhenPlanted(shape: Shape, root: string, at: readonly [string, string], planted: PlantedFault, said: Said, sound: Said): Promise<string[]> {
   const [from, start] = at;
   const { path } = planted;
   const exclude = excluding(shape, from === BY_USER ? safePath.join(start, 'plugins') : start, path);
   const without = exclude.length === 0 ? said : await auditFrom(shape, root, at, { ...shape.options, exclude });
-  const still = exclude.length > 0 && typeof without === 'object' && without.findings.some(isAbout(path));
-  return [...wrongWhenFaulty(said, planted, sound, shape), ...(still ? ['says it though it is excluded'] : [])];
+  return [...wrongWhenFaulty(said, planted, sound, shape), ...(exclude.length === 0 ? [] : wrongWhenExcluded(without, path))];
 }
 
-type Runs = ReadonlyMap<string, Said | 'does not end' | 'refuses to run'>;
+type Runs = ReadonlyMap<string, Said | Unanswered>;
 
 /** The audits of the tree at `root`, from each place a fault in it leaves to start from. */
 async function runsOver(shape: Shape, planted: PlantedFault | undefined, root: string): Promise<Runs> {
-  const runs = new Map<string, Said | 'does not end' | 'refuses to run'>();
+  const runs = new Map<string, Said | Unanswered>();
   // What may not be entered cannot be audited from within.
   const starts = Object.entries(shape.from).filter(([, start]) => planted === undefined || (isInView(shape, start, planted.path) && !isBeneath(planted.path, placeOf(shape, start))));
   await forEachInOrder(starts, async (at) => {

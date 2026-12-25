@@ -7,7 +7,7 @@ import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { runAudit, writerUnder } from '../../test-helpers.js';
+import { runAudit, writerUnder } from '../test-helpers.js';
 
 const scratch = tempDirTracker('audit-unreferenced-');
 let root: string;

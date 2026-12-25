@@ -54,23 +54,8 @@ export interface ValidationResult {
   };
   /** Raw evidence records collected during validation. Rendered in --verbose. */
   evidence?: EvidenceRecord[];
-  /**
-   * Every path this validation could not read or make use of, each with the finding that says so. REQUIRED: a reader that
-   * joins several results tells by it which findings are about one unread file, which no finding's code says.
-   */
-  unread: UnreadPart[];
   /** Validation results for transitively linked markdown files */
   linkedFiles?: LinkedFileValidationResult[];
-}
-
-/** A path that was not read, or that was read and nothing could be made of. */
-export interface UnreadPart {
-  /** Absolute. */
-  readonly path: string;
-  /** `true`: the system, or VAT, refused it. `false`: it was looked at, and it is absent, malformed or not a file. */
-  readonly refused: boolean;
-  /** The finding that says so, as it was filed: its severity may be resolved to another one in the result. */
-  readonly issue: ValidationIssue;
 }
 
 /**

@@ -7,7 +7,6 @@ import {
 	detectPackagedAgentInstructionFiles,
 	generateFixSuggestion,
 	manifestReadFailure,
-	manifestResult,
 	resolveAnchorRoot,
 	type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
@@ -91,9 +90,6 @@ export async function validatePlugin(
 	// Anchor contract: relative to the run's ONE stated root, never absolute.
 	const anchorRoot = resolveAnchorRoot(options?.locationRoot, pluginPath);
 	const location = issueLocation(pluginJsonPath, anchorRoot);
-	/** The result so far, of whose findings `unusable` say that plugin.json could not be used. */
-	const resultWith = (unusable: readonly ValidationIssue[], halted?: string): ValidationResult =>
-		manifestResult(pluginPath, PLUGIN_TYPE, { issues, unusable, manifest: pluginJsonPath, locationRoot: anchorRoot }, halted);
 
 	// Repo-internal agent guidance sitting beside plugin.json. No link points at
 	// it and plugin artifacts are exempt from the skill orphan rules, so this scan
@@ -128,22 +124,32 @@ export async function validatePlugin(
 		});
 		issues.push(halted);
 		const headline = halted.code === 'PLUGIN_MISSING_MANIFEST' ? 'missing' : 'unreadable';
-		return resultWith([halted], `Plugin manifest ${headline}`);
+		return {
+			path: pluginPath,
+			type: PLUGIN_TYPE,
+			...describeIssues(issues, PLUGIN_TYPE, `Plugin manifest ${headline}`),
+			issues,
+		};
 	}
 
 	let pluginData: unknown;
 	try {
 		pluginData = parseShippedJson(content, 'claude-loads-a-mark');
 	} catch (error) {
-		const invalid: ValidationIssue = {
+		issues.push({
 			severity: 'error',
 			code: 'PLUGIN_INVALID_JSON',
 			message: `Failed to parse plugin.json: ${error instanceof Error ? error.message : 'Unknown error'}`,
 			location,
 			fix: 'Fix JSON syntax errors in plugin.json',
+		});
+
+		return {
+			path: pluginPath,
+			type: PLUGIN_TYPE,
+			...describeIssues(issues, PLUGIN_TYPE, 'Plugin manifest is invalid JSON'),
+			issues,
 		};
-		issues.push(invalid);
-		return resultWith([invalid], 'Plugin manifest is invalid JSON');
 	}
 
 	// Pre-schema kebab-case observation. Fires alongside the schema-level
@@ -161,15 +167,18 @@ export async function validatePlugin(
 
 	// Validate against schema
 	const result = ClaudePluginSchema.safeParse(pluginData);
-	const invalid = (result.error?.issues ?? []).map((zodIssue): ValidationIssue => ({
-		severity: 'error',
-		code: 'PLUGIN_INVALID_SCHEMA',
-		message: zodIssue.message,
-		location,
-		field: zodIssue.path.join('.'),
-		fix: generateFixSuggestion(zodIssue),
-	}));
-	appendAll(issues, invalid);
+	if (!result.success) {
+		for (const zodIssue of result.error.issues) {
+			issues.push({
+				severity: 'error',
+				code: 'PLUGIN_INVALID_SCHEMA',
+				message: zodIssue.message,
+				location,
+				field: zodIssue.path.join('.'),
+				fix: generateFixSuggestion(zodIssue),
+			});
+		}
+	}
 
 	// Directory-shape check. Independent of manifest contents, so it runs whether
 	// or not the schema parsed. Deliberately NOT escalated by `strict`: the
@@ -177,7 +186,12 @@ export async function validatePlugin(
 	// and `bin/` remains a supported CLI feature — see plugin-hosted-shape.ts.
 	appendAll(issues, detectHostedIncompatibleShape(pluginPath, anchorRoot));
 
-	const validationResult = resultWith(invalid);
+	const validationResult: ValidationResult = {
+		path: pluginPath,
+		type: PLUGIN_TYPE,
+		...describeIssues(issues, PLUGIN_TYPE),
+		issues,
+	};
 
 	if (result.success) {
 		applyPostSchemaChecks({

@@ -31,10 +31,7 @@ const EDIT_CONFLICT = {
 /** A plugin the analyzer read whole, with nothing unchecked. */
 const ANALYZED: CompatLaneAnswer['compatibility'] = { unchecked: [] };
 
-const issuesOf = (answer: CompatLaneAnswer): ValidationIssue[] => {
-  const { conflicts, unchecked } = compatLaneIssues(PLUGIN, answer);
-  return [...conflicts, ...unchecked];
-};
+const issuesOf = (answer: CompatLaneAnswer): ValidationIssue[] => compatLaneIssues(PLUGIN, answer);
 
 describe('compatLaneIssues', () => {
   it('says nothing for a plugin both lanes answered cleanly — and for one the settings lane was never asked about', () => {

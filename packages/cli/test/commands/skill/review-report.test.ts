@@ -23,7 +23,6 @@ function result(allErrors: ValidationIssue[]): PackagingValidationResult {
     summary: countBySeverity(allErrors),
     allErrors,
     ignoredErrors: [],
-    unread: [],
     observations: [],
     evidence: [],
     metadata: {

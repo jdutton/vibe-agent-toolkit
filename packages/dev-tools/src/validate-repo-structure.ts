@@ -1026,8 +1026,8 @@ const SEVERITY_COUNTS_CONFORMING = new Set<string>([
   'packages/agent-skills/src/validators/types.ts',
   'packages/agent-skills/src/validators/skill-validator.ts',
   'packages/agent-skills/src/validators/unified-validator.ts',
-  // Every manifest validator's result: status and counts from `describeIssues`.
-  'packages/agent-skills/src/validators/unread-parts.ts',
+  'packages/agent-skills/src/validators/marketplace-validator.ts',
+  'packages/agent-skills/src/validators/registry-validator.ts',
   'packages/claude-marketplace/src/validators/plugin-validator.ts',
   // `applyConfigVerdicts`, its one in-place mutator, re-derives `status` and
   // `summary` in the step that grows `allErrors`, so the count cannot go stale.

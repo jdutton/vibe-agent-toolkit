@@ -15,7 +15,6 @@ import {
   detectResourceFormat,
   enumerateSurfaces,
   validate,
-  unreadParts,
   validateMarketplace,
   validateSkill,
   validateSkillForPackaging,
@@ -123,7 +122,7 @@ import {
 } from './audit/distributed-tree.js';
 import { withClonedRepo } from './audit/git-url-clone.js';
 import { addMisconfigurationIssues, buildHierarchicalOutput, type HierarchicalOutput } from './audit/hierarchical-output.js';
-import { withRelativePath } from './audit/inventory-findings.js';
+import { inventoryIssues, withRelativePath } from './audit/inventory-findings.js';
 import { auditedValidation, mergeResults } from './audit/merge.js';
 import {
   renderProvenanceHeader,
@@ -141,7 +140,6 @@ import {
   VAT_CONFIG_FILENAME,
 } from './audit/scan-population.js';
 import { appendIssues, isUnreadablePathResult, UnreadPaths } from './audit/unread.js';
-import { Visits } from './audit/visits.js';
 import { createAuditSettingsCommand } from './audit-settings.js';
 import {
   type DiscoveryUnreadablePolicy,
@@ -158,11 +156,10 @@ type AuditRunOptions = AuditOptions & {
   readonly registries: RunSkillRegistries;
   /** Whose files the run reads: `claudeSettings` for what Claude installed (`--user`), `operatorPath` for a path it was given. */
   readonly purpose: ClaudePluginInventoryOptions['purpose'];
-  /** Where every step records what it could not read or use: filed at the end ({@link mergeResults}). */
+  /** Where every step records what it could not read and no result is about: reported at the end ({@link mergeResults}). */
   readonly unread: UnreadPaths;
   /** What `--exclude` leaves out: one answer for every step. */
   readonly excluded: Excluded;
-  readonly visits: Visits;
 };
 
 /**
@@ -310,7 +307,6 @@ function packagingResultToValidationResult(
     type: RESOURCE_TYPE_AGENT_SKILL,
     ...describeIssues(issues, RESOURCE_TYPE_AGENT_SKILL),
     issues,
-    unread: result.unread,
     metadata: {
       lineCount: result.metadata.skillLines,
       name: result.skillName,
@@ -502,8 +498,8 @@ function degradingRegistry(
  *
  * The finding is anchored on the DIRECTORY, not the config: the config loaded
  * fine, and the directory is the path the filesystem refused. In the directory
- * lane the walk's own per-entry guard files the same code on the same location;
- * {@link mergeResults} keeps one. The warning carries the crawl's
+ * lane the walk's own per-entry guard meets the same directory, and the run's
+ * record has one row for it. The warning carries the crawl's
  * own sentence, which already names the directory against the project root and
  * the `skills.include` remedy.
  *
@@ -634,9 +630,7 @@ async function appendDistributedTreeFindings(
   locationRoot: string,
   crawlTree: boolean,
 ): Promise<void> {
-  const findings = await distributedTreeFindings(skillPath, locationRoot, crawlTree);
-  appendIssues(result, findings);
-  appendAll(result.unread, unreadParts(findings, [], locationRoot));
+  appendIssues(result, await distributedTreeFindings(skillPath, locationRoot, crawlTree));
 }
 
 /**
@@ -725,7 +719,8 @@ Output:
   The report envelope every report verb publishes (YAML on stdout):
   - status: ok (no findings) | findings (at least one) | error (did not finish)
   - examined: files read; summary: findings by severity; gate: { strict: false }
-  - findings: every finding, each with the file to open as 'location'
+  - findings: every finding, each with the file to open as 'location'; identical
+      ones once, but two checks may each name one fault in their own words
   - data.root: the scan root every path is relative to (null for a git URL,
       whose data.provenance names the source instead)
   - data.counts: filesPassed / filesWithWarnings / filesWithErrors /
@@ -922,7 +917,7 @@ async function auditUserDirectories(
     // In order: the targets share the run and the logger.
     await forEachInOrder(targets, async (target) => {
       logger.debug(`Auditing user-level resources at: ${target}`);
-      appendAll(scanned, await auditSubject(target, recursive, runOptions, logger, scanRoot));
+      appendAll(scanned, await auditSubject(target, { recursive, options: runOptions, logger, locationRoot: scanRoot, within: [] }));
     });
 
     // The misconfiguration findings join the RESULTS, not only the hierarchy, so the envelope counts them.
@@ -1076,7 +1071,7 @@ async function auditReportInRun(
 
   const scanRoot = deriveScanRoot(scanPath);
   const runOptions = inAuditRun(options, run, 'operatorPath', scanRoot, [scanRoot]);
-  const scanned = await auditSubject(scanPath, recursive, runOptions, logger, scanRoot);
+  const scanned = await auditSubject(scanPath, { recursive, options: runOptions, logger, locationRoot: scanRoot, within: [] });
 
   // Build config-aware context scoped to the single derived config root —
   // used by compat analysis to resolve the plugin-level `targets` union.
@@ -1116,7 +1111,7 @@ function reportedResults(
   scanPath: string,
   logger: ReturnType<typeof createLogger>,
 ): ValidationResult[] {
-  if (compatMap !== undefined) recordLaneFindings(found, compatMap, unread);
+  if (compatMap !== undefined) appendLaneFindings(found, compatMap, unread.locationRoot);
   const projectRoot = deriveConfigRoot(scanPath);
   return mergeResults(found, { unread, exclude: excluded, validation: auditedValidation(projectRoot, validation, logger), projectRoot });
 }
@@ -1298,7 +1293,15 @@ interface SubjectScan {
   readonly recursive: boolean;
   readonly options: AuditRunOptions;
   readonly logger: ReturnType<typeof createLogger>;
+  /**
+   * The invocation scan root: the ONE base every emitted `ValidationIssue.location` in this run is expressed relative
+   * to. It is an ANCHOR, not a validation-policy boundary — per-skill governing-config discovery still decides packaging
+   * rules, but it must never decide how a location reads, or a run spanning several configs emits one document in
+   * several coordinate systems.
+   */
   readonly locationRoot: string;
+  /** Where the marketplaces are that this is audited in: one that leads back to any of them is not entered again. */
+  readonly within: readonly string[];
 }
 
 /**
@@ -1334,7 +1337,7 @@ async function auditPlugin(dir: string, result: ValidationResult, scan: SubjectS
   const inv = await pluginInventoryAt(dir, scan.options.purpose);
   const results = [result, ...await validatePluginSkills(inv, scan, validated)];
   appendIssues(result, detectorFindings(inv, scan.locationRoot));
-  scan.options.unread.recordInventory(result, inv.parseErrors);
+  appendIssues(result, inventoryIssues(inv.parseErrors, scan.locationRoot));
   return results;
 }
 
@@ -1343,21 +1346,20 @@ async function auditPlugin(dir: string, result: ValidationResult, scan: SubjectS
  * holds on this disk as if it were named. Its remote plugins (git, npm) are declarations: they are not fetched.
  */
 async function auditMarketplace(dir: string, result: ValidationResult, scan: SubjectScan): Promise<ValidationResult[]> {
-  const { recursive, options, logger, locationRoot } = scan;
+  const { options, logger, locationRoot } = scan;
   const inv = await extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose });
   appendIssues(result, detectorFindings(inv, locationRoot));
-  // What is wrong in its own manifest the validator says, and which source is not there the detector.
-  const manifest = safePath.join(dir, '.claude-plugin', 'marketplace.json');
-  options.unread.recordInventory(result, inv.parseErrors.filter(({ path }) => safePath.resolve(path) !== manifest));
-  const results = [result, ...await auditOwnPlugin(dir, scan, new Set())];
-  // In order: each plugin and all it holds is met before the next one is asked about.
-  await options.visits.within(dir, () => forEachInOrder(inv.discovered.plugins, async (plugin) => {
-    const pluginPath = safePath.resolve(plugin.path);
-    if (options.excluded.isExcluded(pluginPath) || !options.visits.isFirst(pluginPath)) return;
+  appendIssues(result, inventoryIssues(inv.parseErrors, locationRoot));
+  const results = [result, ...await orRecorded(dir, scan, () => auditOwnPlugin(dir, scan, new Set())) ?? []];
+  const { placeOf } = options.unread;
+  const within = [...scan.within, placeOf(dir)];
+  // In order: the plugins share the population cache and the logger.
+  await forEachInOrder(new Set(inv.discovered.plugins.map(({ path }) => safePath.resolve(path))), async (pluginPath) => {
+    if (options.excluded.isExcluded(pluginPath) || within.includes(placeOf(pluginPath))) return;
     logger.debug(`  Recursing into marketplace path-source plugin: ${pluginPath}`);
     // Same run root: a plugin of the marketplace is not re-anchored.
-    appendAll(results, await auditSubject(pluginPath, recursive, options, logger, locationRoot));
-  }));
+    appendAll(results, await auditSubject(pluginPath, { ...scan, within }));
+  });
   return results;
 }
 
@@ -1405,9 +1407,7 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 
 /** The command's options inside `run`, which scans `targets`: what every step shares rides with them. */
 function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose'], locationRoot: string, targets: readonly string[]): AuditRunOptions {
-	const excluded = excludedBy(options.exclude ?? [], targets, locationRoot);
-	const visits = new Visits(locationRoot, excluded.patterns.length > 0);
-	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), excluded, visits };
+	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), excluded: excludedBy(options.exclude ?? [], targets, locationRoot) };
 }
 
 /**
@@ -1421,25 +1421,11 @@ function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOpt
  * The walk keeps its own per-entry guard: this one would answer at whole-subject
  * granularity, discarding findings already collected from readable siblings, and
  * degrading as narrowly as possible is the entire point.
- *
- * @param locationRoot - The invocation scan root: the ONE base every emitted
- *   `ValidationIssue.location` in this run is expressed relative to. It is an
- *   ANCHOR, not a validation-policy boundary — per-skill governing-config
- *   discovery still decides packaging rules, but it must never decide how a
- *   location reads, or a run spanning several configs emits one document in
- *   several coordinate systems. Recursion passes it through unchanged.
  */
-async function auditSubject(
-	scanPath: string,
-	recursive: boolean,
-	options: AuditRunOptions,
-	logger: ReturnType<typeof createLogger>,
-	locationRoot: string,
-): Promise<ValidationResult[]> {
-	const scan: SubjectScan = { recursive, options, logger, locationRoot };
+async function auditSubject(scanPath: string, scan: SubjectScan): Promise<ValidationResult[]> {
 	return await orRecorded(scanPath, scan, () => validateAuditSubject(scanPath, scan))
 		// Refused what would say what the directory is: its parts are there to be audited all the same.
-		?? await orRecorded(scanPath, scan, async () => await isScannableDirectory(scanPath, locationRoot) ? auditFolder(scanPath, scan) : [])
+		?? await orRecorded(scanPath, scan, async () => await isScannableDirectory(scanPath, scan.locationRoot) ? auditFolder(scanPath, scan) : [])
 		?? [];
 }
 
@@ -1627,8 +1613,6 @@ type CompatibilityBlock = CompatibilityResult | CompatibilityUnavailable;
  */
 interface PluginCompatEntry {
   compat: CompatibilityBlock;
-  /** The absolute path of the file that stopped the analysis of the whole plugin, `undefined` when none did. */
-  stoppedBy: string | undefined;
   settings?: SettingsCheck;
 }
 
@@ -1666,7 +1650,7 @@ export async function runCompatAnalysis(
     if (result.type !== RESOURCE_TYPE_CLAUDE_PLUGIN || isExcluded(result.path)) return;
 
     const entry: PluginCompatEntry = {
-      ...await analyzeOrExplain(result.path, locationRoot, vatContext, logger, { dispatcher, isExcluded }),
+      compat: await analyzeOrExplain(result.path, locationRoot, vatContext, logger, { dispatcher, isExcluded }),
     };
     if (effectiveSettings !== undefined) {
       entry.settings = await settingsVerdict(result.path, effectiveSettings, locationRoot, logger, { dispatcher, isExcluded });
@@ -1685,24 +1669,16 @@ function compatEntryOf(result: ValidationResult, compatMap: ReadonlyMap<string, 
 /**
  * Say what the lanes found, and what they could not look at, as findings of each plugin's own
  * result — so the envelope's status, the row's status and the file counts say what the
- * `compatibility:` and `settings:` blocks say. What they could not look at goes to the run's record:
- * the same path may be said already, by the validation of the file.
+ * `compatibility:` and `settings:` blocks say.
  */
-function recordLaneFindings(results: readonly ValidationResult[], compatMap: ReadonlyMap<string, PluginCompatEntry>, unread: UnreadPaths): void {
-  const { locationRoot } = unread;
+function appendLaneFindings(results: readonly ValidationResult[], compatMap: ReadonlyMap<string, PluginCompatEntry>, locationRoot: string): void {
   for (const result of results) {
     const entry = compatEntryOf(result, compatMap);
     if (entry === undefined) continue;
-    const pluginLocation = issueLocation(result.path, locationRoot) || '.';
-    const { conflicts, unchecked } = compatLaneIssues(pluginLocation, {
+    appendIssues(result, compatLaneIssues(issueLocation(result.path, locationRoot) || '.', {
       compatibility: entry.compat,
       ...(entry.settings !== undefined && { settings: renderSettingsBlock(entry.settings, locationRoot) }),
-    });
-    appendIssues(result, conflicts);
-    for (const issue of unchecked) {
-      const isWholePlugin = issue.location === pluginLocation;
-      unread.recordUnchecked(result, isWholePlugin ? entry.stoppedBy ?? result.path : safePath.resolve(locationRoot, issue.location), issue);
-    }
+    }));
   }
 }
 
@@ -1720,12 +1696,12 @@ async function analyzeOrExplain(
   vatContext: VATProjectContext | null,
   logger: ReturnType<typeof createLogger>,
   { dispatcher, isExcluded }: { readonly dispatcher: ParseDispatcher; readonly isExcluded: (path: string) => boolean },
-): Promise<Pick<PluginCompatEntry, 'compat' | 'stoppedBy'>> {
+): Promise<CompatibilityBlock> {
   try {
     logger.debug(`Running compatibility analysis for: ${pluginDir}`);
     const configTargets = resolveConfigTargetsForPlugin(pluginDir, vatContext);
     const analyzeOptions = configTargets === undefined ? undefined : { configTargets };
-    return { compat: await analyzeCompatibility(pluginDir, locationRoot, dispatcher, isExcluded, analyzeOptions), stoppedBy: undefined };
+    return await analyzeCompatibility(pluginDir, locationRoot, dispatcher, isExcluded, analyzeOptions);
   } catch (err) {
     classifyCompatibilityFailure(err);
     const refused = typeof (err as { path?: unknown }).path === 'string' ? (err as { path: string }).path : undefined;
@@ -1735,7 +1711,7 @@ async function analyzeOrExplain(
     // The system names the path it refused; a parser, or a read of an open file, does not.
     const reason = said.includes(named) ? said : `${named}: ${said}`;
     logger.warn(`Compatibility analysis could not run for ${issueLocation(pluginDir, locationRoot) || '.'}: ${reason}`);
-    return { compat: { analyzed: false, reason }, stoppedBy: refused };
+    return { analyzed: false, reason };
   }
 }
 
@@ -2299,7 +2275,7 @@ class SubtreeClaims {
  */
 async function validatePluginDirectory(
   dir: string,
-  { purpose, unread }: AuditRunOptions,
+  { purpose }: AuditRunOptions,
   logger: ReturnType<typeof createLogger>,
   locationRoot: string,
   isLeftOut: (path: string) => boolean,
@@ -2309,7 +2285,7 @@ async function validatePluginDirectory(
   const isBoth = result.type === 'marketplace' && hasPluginManifest(dir);
   const plugin = isBoth ? await validatePlugin(dir, { locationRoot }) : result;
   const { parseErrors } = await pluginInventoryAt(dir, purpose);
-  unread.recordInventory(plugin, parseErrors.filter(({ path }) => !isLeftOut(path)));
+  appendIssues(plugin, inventoryIssues(parseErrors.filter(({ path }) => !isLeftOut(path)), locationRoot));
   return isBoth ? [result, plugin] : [result];
 }
 

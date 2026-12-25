@@ -16,7 +16,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, type FsFaultFacts, fsFaultOf, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
@@ -34,7 +34,6 @@ import { detectNonImperativeBody } from './imperative-body-detection.js';
 import { detectKebabCaseViolation } from './kebab-case-detection.js';
 import { collectUnqualifiedMcpToolIssues } from './mcp-tool-qualification.js';
 import type { LinkedFileValidationResult, ValidateOptions, ValidationResult } from './types.js';
-import { addUnread, type Findings, unreadParts } from './unread-parts.js';
 import { unreadablePathIssue } from './unreadable-path-issue.js';
 import { isNeverPackagedBasename } from './validation-rules.js';
 
@@ -104,26 +103,23 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
     roots: { locationRoot, projectRoot },
   };
 
-  const found: Findings = { issues: [], unread: [] };
-  const { issues } = found;
-  /** The result when the SKILL.md itself is what could not be used. */
-  const unusable = (issue: ValidationIssue, metadata?: ValidationResult['metadata']): ValidationResult =>
-    buildResult(skillPath, { issues: [issue], unread: [{ path: skillPath, refused: false, issue }] }, policy, metadata);
+  const issues: ValidationIssue[] = [];
   const allEvidence: EvidenceRecord[] = [];
 
   // Validate file exists. The skill's directory is the tree: the SKILL.md entry's link chain is read
   // by text before the kernel follows it, and a refused probe is the caller's side's fault — never "does not exist".
   if (!pathPresent(skillPath, { follow: dirname(skillPath) }, everywhere(options.side), 'probe')) {
-    return unusable({
+    issues.push({
       severity: 'error',
       code: 'SKILL_MISSING_FRONTMATTER',
       message: 'File does not exist',
       location: skillLocation,
     });
+    return buildResult(skillPath, issues, policy);
   }
 
   const read = await readRootDocument(skillPath, run, { side: options.side, locationRoot });
-  if ('refused' in read) return unusable(read.refused);
+  if ('refused' in read) return buildResult(skillPath, [read.refused], policy);
   const { document } = read;
   const { skillText } = document;
   const lineCount = skillText.lineCount;
@@ -131,14 +127,16 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
   const parseResult = frontmatterVerdictOf(skillText.frontmatterFence, document);
 
   if (!parseResult.success) {
-    return unusable({
+    issues.push({
       severity: 'error',
       code: 'SKILL_MISSING_FRONTMATTER',
       message: parseResult.error,
       location: skillLocation,
       line: 1,
       fix: 'Add YAML frontmatter with name and description fields',
-    }, { lineCount });
+    });
+
+    return buildResult(skillPath, issues, policy, { lineCount });
   }
 
   const { frontmatter } = parseResult;
@@ -195,12 +193,12 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
 
   // Transitive link traversal (BFS)
   const skillDir = options.rootDir ?? dirname(skillPath);
-  const linkedFiles = await traverseLinks(document, skillPath, skillDir, { locationRoot, side: options.side }, found, allEvidence, run);
+  const linkedFiles = await traverseLinks(document, skillPath, skillDir, { locationRoot, side: options.side }, issues, allEvidence, run);
 
   // Bundled-resource link detection — fires after link traversal so the
   // linkedFiles set reflects everything reachable from SKILL.md.
   const bundled = await bundledResourceIssues(document.text, skillDir, linkedFiles, { locationRoot, side: options.side, unreadable: options.unreadable, skillPath });
-  if ('refused' in bundled) return unusable(bundled.refused);
+  if ('refused' in bundled) return buildResult(skillPath, [bundled.refused], policy);
   appendAll(issues, bundled.issues);
 
   // Unreferenced file detection
@@ -211,7 +209,7 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
   // Build metadata
   const metadata = buildMetadata(frontmatter, lineCount);
 
-  const result = buildResult(skillPath, found, policy, metadata);
+  const result = buildResult(skillPath, issues, policy, metadata);
 
   if (linkedFiles.length > 0) {
     // Derived from the RESOLVED issues, so an ignored finding cannot resurface here.
@@ -301,7 +299,7 @@ function validateLocalLink(
   currentPath: string,
   skillDir: string,
   locationRoot: string,
-  found: Findings,
+  issues: ValidationIssue[],
 ): { status: 'skip' | 'boundary' | 'broken' | 'valid'; resolvedPath: string } {
   // Resolve href to filesystem path (strips anchor, decodes percent-encoding).
   // Skill validation is a single-skill bounded walk — leading-/ links are
@@ -323,13 +321,12 @@ function validateLocalLink(
   // LINK_OUTSIDE_SKILL_DIR (below) only applies when the target actually
   // exists outside the boundary.
   // A target VAT could not check: reported, never bundled, never parsed.
-  const { issues } = found;
   const unreadable = (why: string): { status: 'broken'; resolvedPath: string } => {
-    addUnread(found, { path: resolvedPath, refused: true, issue: createRegistryIssue('LINK_TARGET_UNREADABLE', `${why}: ${link.href}`, {
+    issues.push(createRegistryIssue('LINK_TARGET_UNREADABLE', `${why}: ${link.href}`, {
       location: issueLocation(currentPath, locationRoot),
       ...(link.line !== undefined && { line: link.line }),
       link: link.href,
-    }) });
+    }));
     return { status: 'broken', resolvedPath };
   };
   const { kind, fault } = linkTargetKind(resolvedPath, skillDir);
@@ -385,7 +382,7 @@ function processFileLinks(
   currentPath: string,
   skillDir: string,
   locationRoot: string,
-  found: Findings,
+  issues: ValidationIssue[],
   visited: Set<string>,
 ): FileProcessResult {
   const localLinks = links.filter(link => isLocalFileLink(link.type as LinkType));
@@ -393,7 +390,7 @@ function processFileLinks(
   let linksValidated = 0;
 
   for (const link of localLinks) {
-    const { status, resolvedPath } = validateLocalLink(link, currentPath, skillDir, locationRoot, found);
+    const { status, resolvedPath } = validateLocalLink(link, currentPath, skillDir, locationRoot, issues);
 
     if (status === 'skip') {
       continue;
@@ -434,11 +431,10 @@ async function traverseLinks(
   skillPath: string,
   skillDir: string,
   { locationRoot, side }: { readonly locationRoot: string; readonly side: ValidateOptions['side'] },
-  found: Findings,
+  issues: ValidationIssue[],
   allEvidence: EvidenceRecord[],
   run: SkillTextRun,
 ): Promise<LinkedFileWalkRecord[]> {
-  const { issues } = found;
   const resolvedSkillPath = safePath.resolve(skillPath);
   const visited = new Set<string>([resolvedSkillPath]);
   const linkedFiles: LinkedFileWalkRecord[] = [];
@@ -468,15 +464,20 @@ async function traverseLinks(
       // author's to simplify — an error, under the code and sentence the crawl
       // lanes use.
       const limit = parseRefusalIssue(error, currentPath, locationRoot);
-      addUnread(found, { path: currentPath, refused: limit === undefined && fsFaultOf(error) !== undefined, issue: limit ?? {
+      if (limit !== undefined) {
+        issues.push(limit);
+        return;
+      }
+
+      issues.push({
         severity: 'warning',
         code: 'LINK_INTEGRITY_BROKEN',
         ...anchoredAt(`File exists but could not be parsed: ${issueLocation(currentPath, locationRoot)}`, issueLocation(currentPath, locationRoot)),
-      } });
+      });
       return;
     }
 
-    const processed = processFileLinks(document.links, currentPath, skillDir, locationRoot, found, visited);
+    const processed = processFileLinks(document.links, currentPath, skillDir, locationRoot, issues, visited);
     appendAll(queue, processed.newPaths);
 
     // Compat capability detection for linked files (root SKILL.md handled by
@@ -846,7 +847,7 @@ interface ResultPolicy {
  */
 function buildResult(
   skillPath: string,
-  { issues: rawIssues, unread }: Findings,
+  rawIssues: readonly ValidationIssue[],
   policy: ResultPolicy,
   metadata?: ValidationResult['metadata']
 ): ValidationResult {
@@ -857,7 +858,6 @@ function buildResult(
     type: 'agent-skill',
     ...describeIssues(issues, 'agent-skill'),
     issues,
-    unread: unreadParts(rawIssues, unread, policy.roots.locationRoot),
   };
 
   if (metadata) {

@@ -1,71 +1,63 @@
 /**
- * What one audit could not read or use beside what its validators say of themselves (`ValidationResult.unread`).
- *
- * Every other step of an audit records here: the scan, a skill's config and its discovery, the inventory of a
- * plugin or a marketplace, the `--compat` lanes. Nothing is filed until the run is over ({@link UnreadPaths.filedWith}),
- * and whether two of them say one thing is asked last of all, by the merge (`merge.ts`).
+ * What one audit could not read and no result of it is about: the scan, a skill's config and its discovery record here,
+ * and each path has a row of its own in the report (`merge.ts`). What a result's own steps could not read is a finding of
+ * that result.
  */
-import { describeIssues, type UnreadPart, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
-import type { ClaudePluginInventory } from '@vibe-agent-toolkit/claude-marketplace';
+import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { appendAll, fsFaultOf, issueLocation } from '@vibe-agent-toolkit/utils';
-import { followedStatSync, isLinkChainRefusedError, placesUnder, refusedPathIn } from '@vibe-agent-toolkit/utils/io';
+import { appendAll, fsFaultOf, issueLocation, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
+import { canonicalPath, followedStatSync, isLinkChainRefusedError } from '@vibe-agent-toolkit/utils/io';
 
-import { inventoryRowIssue, refusedPathIssue, withRelativePath } from './inventory-findings.js';
+import { refusedPathIssue, withRelativePath } from './inventory-findings.js';
 import type { UnfollowedLink } from './scan-population.js';
 
-const REFUSED = 'SCAN_PATH_UNREADABLE';
+/** The code that says of the very path it names that it was refused. */
+export const REFUSED = 'SCAN_PATH_UNREADABLE';
 const UNFOLLOWED = 'it is a symbolic link, and this audit walked the directory it is in, which follows none; audit what it leads to by its own path';
 
-/** Which step of an audit made a finding. Of two that say one thing, the one made first speaks. */
-export const STEPS = { validator: 0, refusedRow: 1, inventory: 2, check: 3 } as const;
-type Step = (typeof STEPS)[keyof typeof STEPS];
-
-/** A finding on its way to the report. */
-export interface Said {
+/** What a run could not read: the `path` it asked for, the `part` of it that was refused, and the finding. */
+interface Refusal {
+  readonly path: string;
+  readonly part: string;
   readonly issue: ValidationIssue;
-  readonly step: Step;
-  /** What it says was not read or used; `undefined` when it says something else. */
-  readonly part: UnreadPart | undefined;
-}
-
-/** A result on its way to the report, with the findings it has there: its own list is of what its validator found. */
-export interface AuditRow {
-  readonly result: ValidationResult;
-  readonly said: readonly Said[];
 }
 
 /** The record of one run. */
 export class UnreadPaths {
-  /** The refused paths that no result is about: each has a row of its own. */
-  private readonly rows = new Map<string, ValidationResult>();
-  /** What was found not read for a result, by the inventory or a check of it. */
-  private readonly readings: { readonly host: ValidationResult; readonly said: Said }[] = [];
+  /** By the path and the part of it that the system named. */
+  private readonly refusals = new Map<string, Refusal>();
   private readonly unfollowed: UnfollowedLink[] = [];
   private readonly warned = new Set<string>();
-  private readonly placeOf: (path: string) => string;
+  private readonly places = new Map<string, string>();
 
   /** @param locationRoot - The directory every path in the report is relative to */
-  constructor(readonly locationRoot: string) {
-    this.placeOf = placesUnder(locationRoot);
-  }
+  constructor(readonly locationRoot: string) {}
+
+  /** Where a path is on disk, whatever links it is spelled through; as it is spelled, where the system will not say. */
+  readonly placeOf = (path: string): string => {
+    const place = this.places.get(path) ?? placeUnder(this.locationRoot, path);
+    this.places.set(path, place);
+    return place;
+  };
 
   /**
-   * Record a path that was refused, or a config that could not be loaded, and that no result is about: `part`, or what
-   * `error` says was refused in it.
+   * Record a path that was refused, or a config that could not be loaded, and that no result is about. A path has one
+   * row, with a finding for each part of it that the system named: the first, when several steps met one part.
    *
    * The row is typed `unknown`, for its contents were not seen, and it is no file read: `countFilesByStatus` keeps it
    * out of `examined`. The message of the system names paths absolutely, which here it may not.
    */
-  refuse(part: string, error: unknown): void {
-    const path = refusedPathIn(part, error, this.placeOf);
-    if (this.rows.has(path)) return;
-    // `.` and not `''` where the refused path is the root itself.
-    const location = issueLocation(path, this.locationRoot) || '.';
-    const named = [path, fsFaultOf(error)?.path, isLinkChainRefusedError(error) ? error.refusal.link : undefined].filter((at) => at !== undefined);
+  refuse(path: string, error: unknown): void {
+    const refused = fsFaultOf(error)?.path ?? path;
+    // Through a link the system names the real place: `--exclude` is asked by the spelling the audit goes by.
+    const beneath = safePath.relative(this.placeOf(path), safePath.resolve(refused));
+    const part = relativeEscapesRoot(beneath) ? safePath.resolve(refused) : safePath.resolve(path, beneath);
+    const key = JSON.stringify([path, part]);
+    if (this.refusals.has(key)) return;
+    const named = [path, refused, ...(isLinkChainRefusedError(error) ? [error.refusal.link] : [])];
     const reason = named.reduce((said, at) => withRelativePath(said, at, this.locationRoot), error instanceof Error ? error.message : String(error));
-    const issues = [refusedPathIssue(location, reason)];
-    this.rows.set(path, { path, type: 'unknown', ...describeIssues(issues, 'unknown'), issues, unread: issues.map((issue) => ({ path, refused: true, issue })) });
+    // `.` and not `''` where the refused path is the root itself.
+    this.refusals.set(key, { path, part, issue: refusedPathIssue(issueLocation(path, this.locationRoot) || '.', reason) });
   }
 
   /** {@link refuse}, for a caller who says so at once too: `warn` is called the first time a path comes this way. */
@@ -81,61 +73,36 @@ export class UnreadPaths {
     appendAll(this.unfollowed, links);
   }
 
-  /** Record the files and directories an inventory could not use, for `host`, which it is the inventory of. */
-  recordInventory(host: ValidationResult, rows: ClaudePluginInventory['parseErrors']): void {
-    for (const row of rows) {
-      const issue = inventoryRowIssue(row, this.locationRoot);
-      this.readings.push({ host, said: { issue, step: STEPS.inventory, part: { path: row.path, refused: row.unreadable === true, issue } } });
-    }
-  }
-
-  /** Record a path that a check of `host` could not look at. */
-  recordUnchecked(host: ValidationResult, path: string, issue: ValidationIssue): void {
-    this.readings.push({ host, said: { issue, step: STEPS.check, part: { path, refused: true, issue } } });
-  }
-
   /**
-   * The run's `results` and what it recorded: a row for each refused path, first, and on its host each other thing.
-   *
-   * @throws When a host is not among `results`: what was found of it would be in no report
+   * The row of each refused path, beside the `results` of the run: of a link that was not followed, too, when it cannot be,
+   * whatever it leads to, or when it has the name of a skill, a manifest or a registry and what it leads to has no result.
+   * That a part was refused is not said of a part that `isExcluded`.
    */
-  filedWith(results: readonly ValidationResult[]): AuditRow[] {
-    this.refuseUnfollowed(results);
-    const hosted = new Map(results.map((result): [ValidationResult, Said[]] => [result, saidBy(result, STEPS.validator)]));
-    for (const { host, said } of this.readings) {
-      const ofHost = hosted.get(host);
-      if (ofHost === undefined) throw new Error(`The audit found what it could not read in ${host.path}, and has no result for it`);
-      ofHost.push(said);
-    }
-    const refused = [...this.rows.values()].map((result) => ({ result, said: saidBy(result, STEPS.refusedRow) }));
-    return [...refused, ...[...hosted].map(([result, said]) => ({ result, said }))];
-  }
-
-  /**
-   * A row for each link that kept something from being examined: one that cannot be followed, whatever it leads to, and one
-   * with the name of a skill, a manifest or a registry, unless what it leads to was read, there or under another name.
-   */
-  private refuseUnfollowed(results: readonly ValidationResult[]): void {
-    const readings = [...results.flatMap(({ unread }) => unread), ...this.readings.flatMap(({ said }) => said.part ?? [])];
-    const read = [...results.map(({ path }) => path), ...readings.filter(({ refused }) => !refused).map(({ path }) => path)];
-    const wasRead = new Set(read.map((path) => this.placeOf(path)));
+  rowsBeside(results: readonly ValidationResult[], isExcluded: (path: string) => boolean): ValidationResult[] {
+    const examined = new Set(results.map(({ path }) => this.placeOf(path)));
     for (const { path, subject } of this.unfollowed) {
       try {
         followedStatSync(path, this.locationRoot);
-        if (subject !== undefined && !wasRead.has(this.placeOf(subject))) this.refuse(path, new Error(UNFOLLOWED));
+        if (subject !== undefined && !examined.has(this.placeOf(subject))) this.refuse(path, new Error(UNFOLLOWED));
       } catch (error) {
         this.refuse(path, error);
       }
     }
+    const said = [...this.refusals.values()].filter(({ part }) => !isExcluded(part));
+    return [...Map.groupBy(said, ({ path }) => path)].map(([path, refusals]) => {
+      const issues = refusals.map(({ issue }) => issue);
+      return { path, type: 'unknown', ...describeIssues(issues, 'unknown'), issues };
+    });
   }
 }
 
-/** What a finding says, whatever severity it has. */
-const sayingOf = ({ code, location, line, link, field, message }: ValidationIssue): string => JSON.stringify([code, location, line, link, field, message]);
-
-function saidBy({ issues, unread }: ValidationResult, step: Step): Said[] {
-  const parts = new Map(unread.map((part) => [sayingOf(part.issue), part]));
-  return issues.map((issue) => ({ issue, step, part: parts.get(sayingOf(issue)) }));
+function placeUnder(root: string, path: string): string {
+  try {
+    return canonicalPath(path, root);
+  } catch (error) {
+    if (fsFaultOf(error) === undefined) throw error;
+    return safePath.resolve(path);
+  }
 }
 
 /**

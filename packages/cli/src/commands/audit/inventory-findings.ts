@@ -4,6 +4,8 @@ import { parseRefusedMessage } from '@vibe-agent-toolkit/resources';
 import { anchoredAt, createRegistryIssue, projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation } from '@vibe-agent-toolkit/utils';
 
+import { isWithin } from './distributed-tree.js';
+
 /**
  * `message`, with `absolutePath` spelled root-relative wherever it appears.
  * An OS refusal names the path it refused, absolutely; every other path in
@@ -36,4 +38,14 @@ export function inventoryRowIssue({ path, message, unreadable, parseRefused }: C
   const why = withRelativePath(message, path, locationRoot);
   if (unreadable === true) return refusedPathIssue(location, why);
   return { severity: 'error', code: 'PLUGIN_INVALID_JSON', ...anchoredAt(why, location) };
+}
+
+/**
+ * The findings for all that one inventory could not read or use. Of a directory that it could not list it says so, and
+ * not again for each part of that directory that it then asked for.
+ */
+export function inventoryIssues(rows: ClaudePluginInventory['parseErrors'], locationRoot: string): ValidationIssue[] {
+  const refused = rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path);
+  const isBeneathRefused = (path: string): boolean => refused.some((directory) => directory !== path && isWithin(directory, path));
+  return rows.filter(({ path, unreadable }) => unreadable !== true || !isBeneathRefused(path)).map((row) => inventoryRowIssue(row, locationRoot));
 }

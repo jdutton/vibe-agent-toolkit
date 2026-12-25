@@ -78,7 +78,6 @@ function makePluginResult(pluginDir: string): ValidationResult {
     status: 'ok',
     description: '0 errors, 0 warnings, 0 info',
     issues: [],
-    unread: [],
     summary: { errors: 0, warnings: 0, info: 0 },
   };
 }
