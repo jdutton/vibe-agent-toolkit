@@ -51,6 +51,10 @@ vi.mock('@vibe-agent-toolkit/utils/process', async (importOriginal) => {
     getToolVersion: vi.fn(),
   };
 });
+vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  runGit: vi.fn(),
+}));
 vi.mock('node:fs', () => ({
   existsSync: vi.fn(),
   readFileSync: vi.fn(),
@@ -285,8 +289,11 @@ describe('doctor command - unit tests', () => {
       assertCheckPassed(result, 'Git installed', '2.43.0');
     });
 
-    it('fails when git not installed', async () => {
-      await mockDoctorEnvironment({ gitVersion: null });
+    it.each([
+      ['is not installed', null],
+      ['ends with 0 and prints no version', ''],
+    ])('fails when git %s', async (_why, gitVersion) => {
+      await mockDoctorEnvironment({ gitVersion });
 
       const result = checkGitInstalled();
 

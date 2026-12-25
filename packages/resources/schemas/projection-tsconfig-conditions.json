@@ -19,7 +19,7 @@
             "TSCONFIG_INVOKED_UNKNOWN",
             "TSCONFIG_REACHES_OUTSIDE_GIT"
           ],
-          "description": "`TSCONFIG_INVOKED_MISSING`: a script names a tsconfig file that is not git content; the invocation row has a null `config`, and the condition is at the package.json; `TSCONFIG_INVOKED_UNKNOWN`: a script runs a compiler whose project the script text does not settle (a `cd` or a launcher option that changes the working directory, an argument the shell expands, a bare compiler with no `tsconfig.json` at or above the package inside the root); there is no invocation row for it, and the condition is at the package.json; `TSCONFIG_REACHES_OUTSIDE_GIT`: a literal `files` entry, or an `include` entry with no `*` or `?`, names a path that is not git content; it is filtered from the members, and the condition is at the config"
+          "description": "`TSCONFIG_INVOKED_MISSING`: a script names a tsconfig file that is not git content; the invocation row has a null `config`, and the condition is at the package.json; `TSCONFIG_INVOKED_UNKNOWN`: a script runs a compiler whose project the script text does not settle (a `cd` or a launcher option that changes the working directory, an argument the shell expands, a bare compiler with no `tsconfig.json` at or above the package inside the root, arguments that may be another command's), or names one in text that is not read as commands (a quoted argument, a command substitution, a here-document); there is no invocation row for it, and the condition is at the package.json; `TSCONFIG_REACHES_OUTSIDE_GIT`: a literal `files` entry, or an `include` entry with no `*` or `?`, names a path that is not git content; it is filtered from the members, and the condition is at the config"
         },
         "seq": {
           "type": "integer",
@@ -35,14 +35,17 @@
               "type": "string",
               "enum": [
                 "files-entry",
-                "include-entry"
+                "include-entry",
+                "unsettled-project",
+                "unread-command",
+                "printed-text"
               ]
             },
             {
               "type": "null"
             }
           ],
-          "description": "For TSCONFIG_REACHES_OUTSIDE_GIT, which literal entry reaches outside git content; null otherwise"
+          "description": "For TSCONFIG_REACHES_OUTSIDE_GIT, which literal entry reaches outside git content (`files-entry`, `include-entry`); for TSCONFIG_INVOKED_UNKNOWN, `unsettled-project` when a command runs the compiler, `unread-command` when text that is not read names it, `printed-text` when that text is an argument of `echo` or `printf`; null otherwise"
         },
         "reached": {
           "type": [

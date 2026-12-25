@@ -436,7 +436,15 @@ describe('refusals', () => {
     const cold = await run(edited, { demand: TSCONFIG_ONLY });
     expect(cold.result.tsconfig).toMatchObject({ outcome: 'refused', refusal: { path: 'b/tsconfig.json', message: expect.stringContaining("'d/tsconfig.json'") as string } });
     expect(warm.result.tsconfig).toStrictEqual(cold.result.tsconfig);
-    expect(outcomeOf(warm.result, 'tsconfig', 'c/tsconfig.json')).toBeUndefined();
+    // The level ran to its end, so `c` was answered beside `d`; the next never began: `e`, which cannot be read either, was not
+    // declared (a run reports the defects of all it declares), served or computed.
+    expect(outcomeOf(warm.result, 'tsconfig', 'c/tsconfig.json')).toBe('served');
+    expect(outcomeOf(cold.result, 'tsconfig', 'c/tsconfig.json')).toBe('storeOff');
+    for (const { result, jobs } of [warm, cold]) {
+      expect(result.defects.map((defect) => defect.path)).toStrictEqual(['d/tsconfig.json']);
+      expect(outcomeOf(result, 'tsconfig', 'e/tsconfig.json')).toBeUndefined();
+      expect(jobs.flatMap((job) => [...job.subjects, ...Object.keys(job.texts)])).not.toContain('e/tsconfig.json');
+    }
   });
 
   // Red seen: a run that served one config reported the TypeScript version, and a cold one that refused at read time

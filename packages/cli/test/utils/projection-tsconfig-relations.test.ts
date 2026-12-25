@@ -27,7 +27,7 @@ describe('tsconfigRelations', () => {
     const { rows, refusals } = tsconfigRelations(answer(false));
     expect(rows).toStrictEqual({});
     expect([...refusals.keys()].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(TSCONFIG_NAMES);
-    expect(refusals.get('tsconfig_files')).toStrictEqual({ refusal: 'INPUT_UNREADABLE', refused: 'TSCONFIG_PARSE_ERRORS: it has errors. Fix: fix it.' });
+    expect(refusals.get('tsconfig_files')).toStrictEqual({ refusal: 'INPUT_UNREADABLE', refused: 'TSCONFIG_PARSE_ERRORS: it has errors. Fix: fix it.', path: 'tsconfig.json' });
     expect(tsconfigRelations(answer(true)).refusals.get('tsconfig_paths')?.refusal).toBe('RUN_INCOMPLETE');
   });
 

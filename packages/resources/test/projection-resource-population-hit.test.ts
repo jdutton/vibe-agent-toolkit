@@ -26,7 +26,7 @@ import {
   type PopulationCache,
  type TreePopulationOptions } from '../src/projection/merge.js';
 import type { ProjectionBase } from '../src/projection/projection.js';
-import { PATH_BLOB_REQUEST, type PathProjection, type QueryPopulateResult, wholeQueryProjection } from '../src/projection/query-projection.js';
+import { type PathProjection, type QueryPopulateResult, wholeQueryProjection } from '../src/projection/query-projection.js';
 import {
   __internal,
   buildResourcePopulation,
@@ -131,7 +131,7 @@ describe('the resources lane on a store hit', () => {
     expect(hit.paths).toEqual(written.paths);
   });
 
-  it('a run that reads no per-file relation decodes only the two tables it reports from, and refuses the rest', async () => {
+  it('a run that reads no per-file relation decodes only the four tables it reports from, and refuses the rest', async () => {
     await write(DOC, '# A\n\n[b](b.md)\n');
     await write(BINARY, BINARY_BYTES);
     const store = new BlobReadsStore(WIDE_STORE_BUDGETS);
@@ -144,9 +144,10 @@ describe('the resources lane on a store hit', () => {
     const hit = await inOwnRun(buildUnread, options);
 
     expect(hit.outcome.stored).toBe('hit');
-    expect([...store.tablesRead].toSorted(compareCodeUnits)).toEqual([...PATH_BLOB_REQUEST.tables].toSorted(compareCodeUnits));
+    expect([...store.tablesRead].toSorted(compareCodeUnits)).toEqual(['blobConditions', 'blobs', 'harnessBlobFacts', 'harnessBlobImports']);
     expect(realizedPaths(hit.projection)).toEqual(realizedPaths(miss.projection));
     expect(describeBlobRefusals(hit.projection)).toBe(describeBlobRefusals(miss.projection));
+    expect(describeBlobRefusals(hit.projection)).toContain('1 not text');
     expect(() => wholeQueryProjection(hit.projection)).toThrow('left the per-file rows in the store');
   });
 

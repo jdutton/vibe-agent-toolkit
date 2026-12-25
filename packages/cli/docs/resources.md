@@ -708,7 +708,10 @@ answer is over `git_content` only:
 | `tsconfig_conditions` | `root`, `path`, `code`, `seq` | `message`, `kind`, `reached` |
 
 - **Invocations.** Each routed `package.json` script (its last occurrence when the name repeats)
-  is split on `&&`, `||` and `;` (`segment`), then on whitespace. A segment compiles when a token's
+  is split into commands on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline (`segment`; an empty command
+  is not counted), then into words, never inside quotes; a redirection (`2>&1`, `&>log`) is dropped
+  with its target, and a comment is skipped. These are the rules of `sh`; those of Windows' `cmd`,
+  which npm uses there, are not read. A segment compiles when a token's
   basename is a compiler: `tsc`, `tsc-native` and `ngc` by default, or the list in
   `resources.typescript.compilers`. The arguments are read as tsc's own command line: options are
   case-insensitive and take no `=value` (`--project=x` is an error and a segment with no row);
@@ -719,13 +722,20 @@ answer is over `git_content` only:
   `-b --clean` compile none: none of those has a row. A bare `tsc` walks up from the package to the
   nearest `tsconfig.json`. A named file that is not git content has a null `config` and a
   `TSCONFIG_INVOKED_MISSING` condition at the `package.json`. What the script text does not settle
-  gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a `cd` earlier in the script or a
+  gives a `TSCONFIG_INVOKED_UNKNOWN` condition instead of a row: a compiler named inside a word
+  that holds more than a name (`concurrently "tsc -p a"`, `sh -c "tsc;eslint"`, `--exec=tsc`, a
+  command substitution), or from a here-document, a here-string, a process substitution or an unclosed
+  quote on (`kind` `unread-command`, or `printed-text` for an argument of `echo` or `printf`,
+  quoted or not, in a script with no pipe: `echo "run tsc"`); and, with `kind` `unsettled-project`, a compiler that does run: after a
+  `cd` earlier in the script or a
   launcher option that changes the directory (`-C`, `--dir`, `--cwd`, `--prefix`, `--filter`), an
-  argument the shell expands (`packages/*`, `$VAR`) or a response file, and a bare `tsc` with no
-  `tsconfig.json` at or above the package inside the root. Limits: a bare argument is read as a source
+  argument the shell expands (`packages/*`, `$VAR`) or a response file, a bare `tsc` with no
+  `tsconfig.json` at or above the package inside the root, or a compiler after a word not known
+  to pass its arguments on, whatever they say (`concurrently tsc "node server.js"`, `npm-run-all tsc`;
+  known are `npx`, `bunx`, `npm`, `pnpm`, `yarn`, `bun`, `node`, `exec`, `dlx`, `run`, `x`, `env`, `cross-env`, `time`,
+  `typescript`, and any option or `VAR=value` word). Limits: a bare argument is read as a source
   file by its extension, after skipping the values of the common value-taking options; a package
-  manager runner that changes the working directory other than by those flags (`yarn workspace x tsc`,
-  `pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
+  manager runner that changes the working directory other than by those flags (`pnpm -r exec tsc`) is not resolved to the right package and gives a row for the invoking one.
 - **Which configs are parsed.** Only demanded ones: the configs the invocations name, the configs
   `resources.typescript.configs` declares, and their `references` closure. A config reached only through `extends` is parsed as part of its chain and
   has no `tsconfig_configs` row. Path columns are relative to the root, `.` for the root itself.
@@ -999,7 +1009,8 @@ each finding also as a `location:line: severity: message [code]` line on stderr.
   first bad row (1-based), and what the column may hold. One whose `examined` statement returned no
   count carries `{statement: "examined", rows, columns?, value?, allowed}` (below). A statement that
   failed carries none — unless it read a derived relation that refused (`changed_files` without
-  `--base`, say): then `{refusal: <code>}`, the code `vat resources query` exits with for it.
+  `--base`, say): then `{refusal: <code>}`, the code `vat resources query` exits with for it, and a `location`
+  when the refusal is about a file of the project (the config a `tsconfig_*` refusal leads with).
 - Two cross-field rules hold for every finding: `evidence` only on one that names its `check`, and
   `reason` only on `RESOURCE_CHECK_BROKEN`. The document is re-parsed against its schema before it
   is published, and the committed JSON Schemas (`resources-check.json`, `orchestrator.json`) carry

@@ -16,10 +16,8 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type FindingsReport, type Gate, type OkReport, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
+import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { currentDirectory, findConfigFile, followedKindSync, outside, pathPresent, readTextContentSync, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
-import {
-  getToolVersion,
-} from '@vibe-agent-toolkit/utils/process';
 import { Option, type Command } from 'commander';
 import * as semver from 'semver';
 
@@ -235,32 +233,10 @@ export function checkNodeVersion(own: OwnManifest): DoctorCheckResult {
  * Check if git is installed
  */
 export function checkGitInstalled(): DoctorCheckResult {
-  try {
-    const version = getToolVersion('git');
-
-    if (!version) {
-      return {
-        name: CHECK_NAME_GIT_INSTALLED,
-        outcome: 'fail',
-        message: 'Git is not installed',
-        suggestion: GIT_INSTALL_URL,
-      };
-    }
-
-    return {
-      name: CHECK_NAME_GIT_INSTALLED,
-      outcome: 'pass',
-      message: version,
-    };
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    return {
-      name: CHECK_NAME_GIT_INSTALLED,
-      outcome: 'fail',
-      message: `Git is not installed: ${errorMessage}`,
-      suggestion: GIT_INSTALL_URL,
-    };
-  }
+  const { ok, stdout } = runGit(['--version']);
+  return ok && stdout !== ''
+    ? { name: CHECK_NAME_GIT_INSTALLED, outcome: 'pass', message: stdout }
+    : { name: CHECK_NAME_GIT_INSTALLED, outcome: 'fail', message: 'Git is not installed', suggestion: GIT_INSTALL_URL };
 }
 
 /**

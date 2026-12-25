@@ -48,6 +48,7 @@ import { RelationRefusedError, withQueriedProjection } from '../../src/utils/pro
 import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { gitAtLeast } from '../helpers/installed-git.js';
 import { HOME_KEY, hit, keyed as keyedRealization, ROOT } from '../helpers/overlap-gate-fixtures.js';
+import { storedGroups, unchangedRowsRefiled } from '../helpers/stored-groups.js';
 import { commitTestFixture } from '../test-helpers.js';
 
 
@@ -92,7 +93,8 @@ interface Seed {
   /**
    * Every counter the act moves, by exactly how much; a counter not named must
    * not move. `'moved'` for the one load-dependent counter: only its own
-   * movement is asserted.
+   * movement is asserted. `store.rows.written.persistent` counts the rows the act changed: the
+   * harness adds the unchanged ones that share a stored group with them ({@link Measured.refiled}).
    */
   readonly delta: Partial<Record<SeededCounter, number>> | 'moved';
   /** For a seed whose act reports its count in words: that number, read back. */
@@ -2202,6 +2204,8 @@ export function seedCases<K extends SeededCounter>(seeds: Readonly<Record<K, See
 interface Measured {
   readonly result: ActResult;
   readonly delta: Partial<Record<SeededCounter, number>>;
+  /** The unchanged rows this run's root put in a group with a changed one, so its write inserts them too. */
+  readonly refiled: number;
 }
 
 /** Each seed's measurement, once: a seed filed under several counters runs its act once. */
@@ -2213,9 +2217,12 @@ function measure(scope: SeedScope, seed: Seed): Promise<Measured> {
   if (held !== undefined) return held;
   const running = (async (): Promise<Measured> => {
     const act = await seed.prepare(scope);
+    const cacheDir = process.env[VAT_CACHE_DIR_ENV];
+    const groups = storedGroups(cacheDir);
     const before = readWorkCounters();
     const result = await act();
-    return { result, delta: deltaOf(before, readWorkCounters()) };
+    const delta = deltaOf(before, readWorkCounters());
+    return { result, delta, refiled: unchangedRowsRefiled(groups, storedGroups(cacheDir)) };
   })();
   measured.set(seed, running);
   return running;
@@ -2230,7 +2237,7 @@ function measure(scope: SeedScope, seed: Seed): Promise<Measured> {
  * @param seed - The seed
  */
 export async function runSeed(scope: SeedScope, counter: SeededCounter, seed: Seed): Promise<void> {
-  const { result, delta } = await measure(scope, seed);
+  const { result, delta, refiled } = await measure(scope, seed);
 
   if (seed.delta === 'moved') {
     expect(delta[counter]).toBeGreaterThan(0);
@@ -2239,6 +2246,7 @@ export async function runSeed(scope: SeedScope, counter: SeededCounter, seed: Se
   // The seed moves the counter it is filed under; a seed that moved nothing
   // of its own would pin every other counter and prove nothing about this one.
   expect(seed.delta[counter] ?? 0).toBeGreaterThan(0);
-  expect(delta).toStrictEqual(expectedDelta(seed.delta));
+  const changedRows = seed.delta['store.rows.written.persistent'] ?? 0;
+  expect(delta).toStrictEqual(expectedDelta({ ...seed.delta, 'store.rows.written.persistent': changedRows + refiled }));
   if (seed.reported !== undefined) expect(seed.reported(result)).toBe(delta[counter]);
 }

@@ -70,6 +70,13 @@ describe('input a verb used to ignore is refused (system test)', () => {
     cleanupTestTempDir(tempDir);
   });
 
+  it('refuses a second root --cwd, naming the option', () => {
+    const result = run(['--cwd', '.', '--cwd', 'docs', 'resources', 'validate']);
+    expect(result.status, result.stderr).toBe(USAGE_EXIT);
+    expect(result.stderr).toContain("'--cwd <dir>' was given more than once");
+    expect(result.stdout).toBe('');
+  });
+
   describe('resources validate', () => {
     it('refuses an unknown --format, naming the formats it offers', () => {
       expectChoicesRefusal(run(['resources', 'validate', 'docs', '--format', 'bogus']), 'yaml, json, text');

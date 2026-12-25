@@ -7,6 +7,9 @@
  * this verb's own stdout carries only its report.
  */
 
+import { existsSync } from 'node:fs';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
 import type * as processUtils from '@vibe-agent-toolkit/utils/process';
 import { CommandExecutionError } from '@vibe-agent-toolkit/utils/process';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +46,15 @@ describe('runBuild (install --build)', () => {
     const options = safeExecSync.mock.calls[0]?.[2] as { stdio: unknown[]; cwd: string };
     expect(options.cwd).toBe('/project');
     expect(options.stdio).toStrictEqual(['inherit', 2, 'inherit']);
+  });
+
+  it('runs `build` on the built CLI', () => {
+    runBuild('/project', logger as never);
+
+    const [node, [entry, ...args]] = safeExecSync.mock.calls[0] as [string, string[]];
+    expect({ node, args }).toEqual({ node: process.execPath, args: ['build'] });
+    expect(entry).toBe(safePath.resolve(import.meta.dirname, '../../../../dist/bin.js'));
+    expect(existsSync(entry ?? ''), entry).toBe(true);
   });
 
   it('refuses a build that exited non-zero as RUN_INCOMPLETE', () => {

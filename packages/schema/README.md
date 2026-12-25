@@ -31,6 +31,12 @@ Available schemas:
 - `VatSkillMetadataSchema` - one skill name in `vat.skills`
 - `ValidationIssueSchema`, `FindingSchema`, `reportSchema` - issues, findings and the report envelope
 
+## Exit codes
+
+`@vibe-agent-toolkit/schema/exit-code` exports `ExitCode`, `isExitCode`, `exitCodeForReport`, `exitCodeOfChild`,
+`errorDiagnostics` and `installLastResortExit`. The root exports the same names; import the subpath from a process that
+must start fast, because it does not load Zod.
+
 ## Validate package.json VAT metadata
 
 ```typescript

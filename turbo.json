@@ -236,6 +236,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/**/*.md",
+        "$TURBO_ROOT$/packages/vibe-agent-toolkit/bin/**",
         "!$TURBO_ROOT$/**/node_modules/**",
         "!$TURBO_ROOT$/**/dist/**",
         "!$TURBO_ROOT$/.superpowers/**",

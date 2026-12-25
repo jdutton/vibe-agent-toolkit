@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
-import { installLastResortExit } from '@vibe-agent-toolkit/schema';
-
-import { runCLI } from '../dist/cli/index.js';
+import { installLastResortExit } from '@vibe-agent-toolkit/schema/exit-code';
 
 // A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1.
 installLastResortExit();
+
+// Dynamic, so it runs with the exit above in place: Node ends a failed static import with 1, FINDINGS.
+const { runCLI } = await import('../dist/cli/index.js');
 await runCLI();

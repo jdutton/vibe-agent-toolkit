@@ -861,7 +861,8 @@ the child exits starts at the later of the exit and the turn.
 - If the parent dies running none of its code (SIGKILL, an out-of-memory kill), a POSIX child reads
   end-of-file on its stdin and writes its one supervisor-gone line. Overlapped, that line goes to
   `stderr.log` in the progress directory the dead parent leaves behind, not to the terminal. On
-  Windows the job object ends the child with the parent in both modes.
+  Windows the job object ends the child with the parent in both modes, before it writes that line or
+  after: the parent's handles close in no promised order.
 - Bytes a grandchild writes to the held stderr after the turn's final read are not shown. On
   Windows, a grandchild that inherited the child's stderr and still holds `stderr.log` when the
   scope closes can leave the progress directory behind with a leftover line: after the turn's

@@ -7,7 +7,8 @@
   `tsconfig_conditions`: which configs the `package.json` scripts compile, and what TypeScript's own
   config parser makes of them, answered over `git_content` only by the TypeScript VAT ships (never
   the project's). The version that answered is `data.typescriptVersion` and a stderr line. A config
-  that cannot be read, fails to parse or reaches outside the analysis root refuses all eight: with a
+  that cannot be read, fails to parse or reaches outside the analysis root refuses all eight, naming the
+  others found in the same step (five, then a count; a base that cannot be read ends its step), with a
   `TSCONFIG_*` code, `DATA_REQUEST_UNROUTED` for a config that is unrouted or excluded, or the
   pair's own code (for example `DATA_PARSE_ERROR`) for a file with no rows; a parse stopped by a
   limit of the run, or a worker that died, refuses them as `RUN_INCOMPLETE` and nothing else in the
@@ -17,7 +18,10 @@
   `git_content` and `tsconfig_*` are reserved: a CTE of that name is refused as `USAGE_INVALID`.
   See `docs/validation-codes.md`.
 - **`resources.typescript.compilers`** in `vibe-agent-toolkit.config.yaml`: the commands a script
-  segment is read as compiling with. Default `tsc`, `tsc-native`, `ngc`; a list replaces it.
+  segment is read as compiling with. A script is split on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline
+  outside quotes, and a compiler named where VAT does not read commands (`concurrently "tsc -p a"`, a
+  command substitution) is a `TSCONFIG_INVOKED_UNKNOWN` condition, its `kind` telling a compile that
+  could not be read from a mention in an `echo`. Default `tsc`, `tsc-native`, `ngc`; a list replaces it.
 - **Library (`@vibe-agent-toolkit/resources`):** `gitContentListing`, `gitContentDemanded`,
   `compilersFromConfig`, and the type `TsconfigAnswer`
   (`DataStageResult.tsconfig`).

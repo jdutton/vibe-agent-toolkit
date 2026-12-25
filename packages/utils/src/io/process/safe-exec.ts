@@ -7,7 +7,6 @@ import {
   resolveShellCommandToken,
   shouldUseShell,
 } from '../../windows-shell.js';
-import { runGit } from '../git/git-run.js';
 
 import { spawnSync, whichSync } from './primitives.js';
 
@@ -48,7 +47,7 @@ export interface SafeExecOptions {
    *
    * ⚠️ Setting this makes the git environment **your** problem. The one caller
    * that does — `link-auth`'s `defaultRunCommand` — strips every `GIT_*` key
-   * case-insensitively before spawning, which is stricter than {@link runGit}'s
+   * case-insensitively before spawning, which is stricter than `runGit`'s
    * targeted scrub, not looser. Do not set it to silence the error.
    *
    * @default false
@@ -107,7 +106,7 @@ export class CommandExecutionError extends VatError {
  * A refusal rather than a silent scrub, because the two meanings are not
  * interchangeable: only the caller knows whether it means the path it passed or
  * the repository it stands in, and guessing on their behalf would be wrong half
- * the time in a way nothing reports. {@link runGit} makes them say.
+ * the time in a way nothing reports. `runGit` makes them say.
  *
  * @param command - The command about to be spawned
  * @throws {Error} When the command is git
@@ -125,6 +124,7 @@ function refuseGit(command: string): void {
       "  runGit(args, { cwd })                 — about a path you were handed (scrubs the inherited\n" +
       '                                          GIT_DIR/GIT_INDEX_FILE that would override cwd)\n' +
       '  runGit(args, { ambient: true })       — about the repository this process stands in\n' +
+      "  runGit(['--version'])                 — whether git is installed, and which version\n" +
       'Inside a git hook the difference decides which repository you read — or write.',
   );
 }
@@ -298,9 +298,10 @@ export function safeExecResult(
  * if (isToolAvailable('gh')) {
  *   console.log('GitHub CLI is installed');
  * }
+ *
+ * @throws {Error} When `toolName` is git: ask `runGit(['--version'])`
  */
 export function isToolAvailable(toolName: string): boolean {
-  if (isGitCommand(toolName)) return probeVersion(toolName, '--version') !== null;
   try {
     safeExecSync(toolName, ['--version'], { stdio: 'ignore' });
     return true;
@@ -325,37 +326,6 @@ function isToolUnusable(error: unknown): boolean {
 }
 
 /**
- * Ask a binary its version, routing `git` around {@link refuseGit}.
- *
- * A version probe names the *executable*, never a repository, so the refusal
- * would be a false negative here — and a silent one, because both callers below
- * report "not installed" for a null. `vat doctor` did exactly that: correct
- * `git`, reported missing. {@link runGit} is the sanctioned path regardless.
- *
- * @param toolName - Binary to ask
- * @param versionArg - Argument that makes it print its version
- * @returns Trimmed version string, or null when the tool is genuinely absent
- */
-function probeVersion(toolName: string, versionArg: string): string | null {
-  if (isGitCommand(toolName)) {
-    // The scrub is a no-op for a command that reads nothing; keeping the safe
-    // default means no call site here has to reason about it.
-    const result = runGit([versionArg]);
-    return result.ok ? result.stdout : null;
-  }
-  try {
-    const version = safeExecSync(toolName, [versionArg], {
-      encoding: 'utf8',
-      stdio: 'pipe',
-    });
-    return (version as string).trim();
-  } catch (error) {
-    if (isToolUnusable(error)) return null;
-    throw error;
-  }
-}
-
-/**
  * Get tool version if available
  *
  * @param toolName - Name of tool (e.g., 'node', 'pnpm')
@@ -366,15 +336,22 @@ function probeVersion(toolName: string, versionArg: string): string | null {
  * const nodeVersion = getToolVersion('node');
  * console.log(nodeVersion); // "v20.11.0"
  *
- * @example
- * const gitVersion = getToolVersion('git', 'version');
- * console.log(gitVersion); // "git version 2.39.2"
+ * @throws {Error} When `toolName` is git: ask `runGit(['--version'])`
  */
 export function getToolVersion(
   toolName: string,
   versionArg: string = '--version',
 ): string | null {
-  return probeVersion(toolName, versionArg);
+  try {
+    const version = safeExecSync(toolName, [versionArg], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    return (version as string).trim();
+  } catch (error) {
+    if (isToolUnusable(error)) return null;
+    throw error;
+  }
 }
 
 /**

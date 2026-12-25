@@ -511,6 +511,68 @@ describe('refusals, each with exactly one outcome', () => {
     expect(refusal.remedy).toMatch(/resources\.extractors\.data as jsonc/u);
   });
 
+  it('names every config of the level that refuses, the first in detail and as its path, the rest bounded and counted', async () => {
+    const names = Array.from({ length: 8 }, (_, index) => `tsconfig.${String(index)}.json`);
+    const refusal = await refused([
+      rootPackage({ build: names.map((name) => `tsc -p ${name}`).join(' && ') }),
+      ...names.map((name) => json(name, { extends: './gone.json' })),
+    ]);
+    expect(refusal).toMatchObject({ code: PARSE_ERRORS, path: names[0] });
+    expect(names.filter((name) => refusal.message.includes(`'${name}'`))).toEqual(names.slice(0, 6));
+    expect(refusal.message).toContain('7 more');
+    expect(refusal.message).toContain('2 not named');
+  });
+
+  it('names the configs that cannot be read first, then the others of the level, each with its own code', async () => {
+    const run = await resolve([
+      rootPackage({ build: 'tsc -p tsconfig.a.json && tsc -p tsconfig.b.json && tsc -p tsconfig.c.json && tsc -p tsconfig.d.json && tsc -p tsconfig.e.json' }),
+      json('tsconfig.a.json', { extends: './gone.json' }),
+      { path: 'tsconfig.b.json', text: '{' },
+      json('tsconfig.c.json', { files: ['../out.ts'] }),
+      json('tsconfig.d.json', { files: [], references: [{ path: './gone' }] }),
+      { path: 'tsconfig.e.json', text: '{"a": ' },
+    ]);
+    expect(refusalOf(run)).toMatchObject({ code: 'DATA_PARSE_ERROR', path: 'tsconfig.b.json' });
+    expect(refusalOf(run).message).toMatch(/4 more configs of this step are refused: 'tsconfig\.e\.json' \(DATA_PARSE_ERROR\), 'tsconfig\.d\.json' \(TSCONFIG_PARSE_ERRORS\), 'tsconfig\.a\.json' \(TSCONFIG_PARSE_ERRORS\), 'tsconfig\.c\.json' \(TSCONFIG_INPUTS_OUTSIDE_ROOT\)\.$/u);
+  });
+
+  it('names two referenced configs that cannot be read by their own paths', async () => {
+    const refusal = await refused(onePackage({ files: [], references: [{ path: '../b' }, { path: '../c' }] }, [
+      { path: 'packages/b/tsconfig.json', text: '{' }, { path: 'packages/c/tsconfig.json', text: '{' },
+    ]));
+    expect(refusal).toMatchObject({ code: 'DATA_PARSE_ERROR', path: APP });
+    expect(refusal.message).toContain("1 more config of this step is refused: 'packages/c/tsconfig.json' (DATA_PARSE_ERROR).");
+  });
+
+  it('a base that cannot be read ends its level: it names what was not readable so far, not the errors of the others', async () => {
+    const refusal = await refused([
+      rootPackage({ build: 'tsc -p tsconfig.a.json && tsc -p tsconfig.b.json && tsc -p tsconfig.c.json' }),
+      json('tsconfig.a.json', { extends: './tsconfig.base.json' }),
+      { path: 'tsconfig.b.json', text: '{' },
+      json('tsconfig.c.json', { extends: './gone.json' }),
+      { path: BASE, text: '{' },
+    ]);
+    expect(refusal).toMatchObject({ code: 'DATA_PARSE_ERROR', path: 'tsconfig.b.json' });
+    expect(refusal.message).toContain(`1 more config of this step is refused: '${BASE}' (DATA_PARSE_ERROR).`);
+  });
+
+  it('names a config once, though it refuses for a reference and for its own errors, and each other config with its own code', async () => {
+    const refusal = await refused([
+      rootPackage({ build: 'tsc -p tsconfig.a.json && tsc -p tsconfig.b.json' }),
+      json('tsconfig.a.json', { extends: './gone.json', references: [{ path: './gone' }] }),
+      json('tsconfig.b.json', { extends: './gone.json' }),
+    ]);
+    expect(refusal).toMatchObject({ code: PARSE_ERRORS, path: 'tsconfig.a.json' });
+    expect(refusal.message).toMatch(/1 more config of this step is refused: 'tsconfig\.b\.json' \(TSCONFIG_PARSE_ERRORS\)\.$/u);
+  });
+
+  it('names every declared config that is not git content', async () => {
+    const declared = ['x.json', 'y.json'].map((project): DeclaredTsconfig => ({ root: ROOT_ID, entry: `./${project}`, project }));
+    const refusal = await refused([rootPackage({})], { declaredConfigs: declared });
+    expect(refusal).toMatchObject({ code: 'TSCONFIG_DECLARED_MISSING', path: 'x.json' });
+    expect(refusal.message).toContain("'y.json' (TSCONFIG_DECLARED_MISSING)");
+  });
+
   it('an extends target the credentials rule refuses: DATA_REQUEST_UNROUTED saying so, with a rename remedy, not a routing one', async () => {
     const refusal = await refused(onePackage({ extends: '../../shared/tsconfig.service-account.json' }, [json('shared/tsconfig.service-account.json', {})]));
     expect(refusal).toMatchObject({ code: DATA_REQUEST_UNROUTED, path: APP, retryable: false });
@@ -579,6 +641,13 @@ describe('refusals, each with exactly one outcome', () => {
     expect(refusalOf(run)).toMatchObject({ code: 'TSCONFIG_INVOKED_OUTSIDE_ROOT', path: PKG });
     expect(refusalOf(run).message).toContain('../elsewhere/tsconfig.json');
     expect(run.jobs).toStrictEqual([]);
+  });
+
+  it('names every project outside the root once', async () => {
+    const refusal = await refused([rootPackage({ a: 'tsc -p ../x.json && tsc -p ../y.json', b: 'tsc -p ../y.json && tsc -p ../x.json' })]);
+    expect(refusal).toMatchObject({ code: 'TSCONFIG_INVOKED_OUTSIDE_ROOT', path: PKG });
+    expect(refusal.message).toContain(`script "a" in '${PKG}' compiles the project '../x.json'`);
+    expect(refusal.message).toContain("1 more config of this step is refused: '../y.json' (TSCONFIG_INVOKED_OUTSIDE_ROOT).");
   });
 
   it('a defective demanded config refuses naming its pair code; a refused one is retryable', async () => {

@@ -114,6 +114,7 @@ import {
 import { createLogger } from '../utils/logger.js';
 import { classifyInputFault, refuseUnreadableOperatorFile, unlistableDirectoryRefusal } from '../utils/project-root-policy.js';
 import { relativizePath } from '../utils/relativize-paths.js';
+import { collectRepeated } from '../utils/repeatable-option.js';
 import { type RunContext, NO_HOME_SETTLED_LISTENER, withRunContext } from '../utils/resource-loader.js';
 import { RUN_INTEGRITY_CODE } from '../utils/run-integrity.js';
 import { mergeSkillPackagingConfig } from '../utils/skill-packaging-config.js';
@@ -757,13 +758,6 @@ async function appendDistributedTreeFindings(
 }
 
 /**
- * Collect repeated option values into an array (used for --exclude)
- */
-function collect(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-/**
  * Create audit command
  * Top-level command: vat audit [path]
  *
@@ -785,7 +779,7 @@ export function createAuditCommand(): Command {
       'Path or git URL to audit. An argument that names an existing file or directory is always treated as a path. Otherwise, URL forms: https://host/owner/repo.git[#ref[:subpath]], git@host:owner/repo.git, ssh://..., owner/repo (GitHub shorthand), or a GitHub web URL like https://github.com/owner/repo/tree/<ref>/<subpath>. Default: current directory.'
     )
     .option('--no-recursive', 'Disable recursive directory scanning (scans top level only)')
-    .option('--exclude <glob>', 'Exclude paths matching glob pattern (repeatable)', collect, [])
+    .option('--exclude <glob>', 'Exclude paths matching glob pattern (repeatable)', collectRepeated, [])
     .option('--include-artifacts', 'Include gitignored paths (build artifacts, dependencies) that are excluded by default')
     .option('--user', 'Audit user-level Claude resources (default: $CLAUDE_CONFIG_DIR or ~/.claude — scans plugins/, skills/, marketplaces/)')
     // `-v` means `--verbose` on every verb.

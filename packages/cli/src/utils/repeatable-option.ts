@@ -1,3 +1,5 @@
+import type { Option } from 'commander';
+
 /**
  * The collector every REPEATABLE option in this CLI uses, and the reason none
  * of them is variadic.
@@ -35,4 +37,13 @@
  */
 export function collectRepeated(value: string, previous?: readonly string[]): string[] {
   return [...(previous ?? []), value];
+}
+
+/**
+ * @param option - A declared option
+ * @returns Whether it keeps every value it is given: its collector is {@link collectRepeated}, the CLI's only one
+ */
+export function isRepeatable(option: Option): boolean {
+  const parse: unknown = option.parseArg;
+  return parse === collectRepeated;
 }

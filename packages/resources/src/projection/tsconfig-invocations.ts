@@ -5,11 +5,11 @@
  *
  * ## Tokenisation (the guard's), then tsc's command line
  *
- * Each script value is split on `&&`, `||` and `;`, then on whitespace. A segment compiles when one
- * of its tokens has a basename (the text after the last `/`) in the compiler set
- * (`resources.typescript.compilers`, default {@link DEFAULT_TSCONFIG_COMPILERS}), so
- * `node_modules/.bin/tsc` and `npx tsc` both compile. The arguments after that token, up to a pipe,
- * redirection or `&`, are read as tsc reads its command line (`executeCommandLine`):
+ * Each script value is split into commands and words by {@link segmentsOf}: on `&&`, `||`, `;`, `&`,
+ * `|`, `|&` and a newline, never inside quotes. A segment compiles when one of its tokens has a
+ * basename (the text after the last `/`) in the compiler set (`resources.typescript.compilers`,
+ * default {@link DEFAULT_TSCONFIG_COMPILERS}), so `node_modules/.bin/tsc` and `npx tsc` both compile.
+ * The arguments after that token are read as tsc reads its command line (`executeCommandLine`):
  *
  * - Option names are case-insensitive (`-P`, `--Project`), with one or two dashes, and no option
  *   takes `=value`: `--project=x` is TS5023, so the segment compiles nothing and has no row.
@@ -29,10 +29,20 @@
  *
  * A segment whose project depends on something the script text does not settle is a
  * `TSCONFIG_INVOKED_UNKNOWN` condition at the `package.json`, with no invocation row and no
- * `TSCONFIG_INVOKED_MISSING`: a `cd`, `pushd` or `popd` earlier in the script; a launcher option
+ * `TSCONFIG_INVOKED_MISSING`: a `cd`, `pushd` or `popd` earlier in the script, one the shell would
+ * confine to a subshell (parentheses, a pipe, `&`) included; a launcher option
  * that changes the working directory (`-C`, `--dir`, `--cwd`, `--prefix`, `-w`, `--workspace`,
  * `--filter`, `-F`); an argument the shell expands (`*`, `?`, `[`, `{`, `$`, a backtick) or a
- * response file (`@args`); a bare `tsc` whose walk finds no `tsconfig.json` inside the root.
+ * response file (`@args`); a bare `tsc` whose walk finds no `tsconfig.json` inside the root. So is a
+ * compiler named where commands are not read: inside a word that holds more than a name
+ * (`concurrently "tsc -p a"`, `sh -c 'tsc;eslint'`, `--exec=tsc`, a command substitution), or the text
+ * from a here-document, a here-string, a process substitution or a quote that never closes. So a script
+ * naming a compiler gives a row or a condition, unless the arguments show that tsc compiles no project.
+ * They are read only when they are tsc's own: after a launcher the reader does not know to pass them on
+ * (`concurrently -n tsc "npm run build"`) the project is unsettled, whatever they say.
+ * The condition's `kind` tells the cases apart: `unsettled-project` for a segment that runs a compiler,
+ * `unread-command` for one named in text, `printed-text` when that text is an argument of `echo` or
+ * `printf` in a script with no pipe, which could hand it to a shell. A name that is part of a longer one (`npm run build:tsc`) names no compiler.
  * Known limits: whether a bare positional is a source file is read from its extension
  * (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.json`), after skipping the value
  * of the common value-taking options; an uncommon option's value that has such an extension is read
@@ -43,7 +53,7 @@
  * - `script`: the script's name; a repeated name contributes its last occurrence only (the
  *   unshadowed node, `shadowed = 0`).
  * - `segment`: the 0-based position of the compiling segment among the script's segments, counting
- *   segments that run no compiler.
+ *   segments that run no compiler and not empty ones (a blank line, a trailing `;`).
  * - `ordinal`: the 0-based position among the projects that segment names (always 0 outside build mode).
  * - `project`: the project as named, normalised and relative to the root; a `..` first segment
  *   leaves the root.
@@ -72,11 +82,21 @@ import {
   type TsconfigInvocationRow,
 } from '../schemas/projection-tsconfig.js';
 
+import { segmentsOf, type ScriptSegment } from './script-segments.js';
 import { leavesRootWithoutTypeScript, normalizedKeepingClimbs } from './synthetic-root.js';
 
 const TSCONFIG = 'tsconfig.json';
-const SEGMENT_SPLIT = /&&|\|\||;/;
-const WHITESPACE = /\s+/;
+/** What makes a word more than a path to a command: text that is not read as commands. */
+const HOLDS_MORE = /[\s;&|()<>'"`=\\]/u;
+/** What a command name ends at inside such text, a variable's default (`${TSC:-tsc}`) included. */
+const NAME_BREAK = /\$\{\w+:?[-+?=]|[\s;&|()<>'"`=\\${}]/u;
+/**
+ * The words before a compiler that, with options and assignments, leave the arguments after it the
+ * compiler's own. After any other (`concurrently tsc "node a.js"`) they are never trusted.
+ */
+const PASSES_ARGUMENTS = new Set(['npx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun', 'node', 'exec', 'dlx', 'run', 'x', 'env', 'cross-env', 'time', 'typescript']);
+/** The commands that only print their arguments, unless a pipe hands them on. */
+const PRINTS = new Set(['echo', 'printf']);
 
 /** What the invocation tokeniser reads for one `package.json`. */
 export interface InvocationInput {
@@ -110,12 +130,6 @@ function normalise(parts: readonly string[]): string {
   return normalizedKeepingClimbs(parts) || '.';
 }
 
-/** @returns The token without one pair of surrounding quotes */
-function unquote(token: string): string {
-  const first = token.at(0);
-  return token.length >= 2 && (first === '"' || first === '\'') && token.at(-1) === first ? token.slice(1, -1) : token;
-}
-
 /** What a compiling segment's arguments come to. */
 type Reading =
   | { readonly kind: 'none' }
@@ -135,8 +149,6 @@ const VALUE_OPTIONS = new Set([
 ]);
 /** A source file's extension: what makes a bare argument a file rather than an option's value. */
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|[jt]sx|json)$/iu;
-/** A token that ends a command's own arguments: a pipe, a redirection, a background `&`. */
-const SHELL_OPERATOR = /^(?:[|&]|\d?[<>])/u;
 /** A token the shell expands, or a response file. */
 const SHELL_EXPANDED = /[*?[{$`]|^@/u;
 /** A launcher option that changes the working directory the compiler runs in. */
@@ -185,23 +197,24 @@ function scanArguments(args: readonly string[], build: boolean): { readonly proj
 }
 
 /** @returns What tsc does with `tokens` (the tokens after the compiler), as `executeCommandLine` reads them */
-function readArguments(tokens: readonly string[]): Reading {
-  const cut = tokens.findIndex((token) => SHELL_OPERATOR.test(token));
-  const args = cut < 0 ? tokens : tokens.slice(0, cut);
+function readArguments(args: readonly string[]): Reading {
   if (args.some((token) => SHELL_EXPANDED.test(token))) return { kind: 'unknown', why: 'an argument is expanded by the shell or is a response file' };
   const build = ['b', 'build'].includes(optionName(args[0] ?? '') ?? '');
   const scanned = scanArguments(args, build);
   if (scanned === undefined) return NONE;
   const { project, positionals } = scanned;
   if (build) return { kind: 'build', projects: positionals.length > 0 ? positionals : [''] };
-  if (positionals.some((token) => SOURCE_FILE.test(token))) return NONE;
+  if (positionals.some((token) => SOURCE_FILE.test(token))) {
+    return positionals.some((token) => /\s/u.test(token)) ? { kind: 'unknown', why: 'an argument with a blank in it may be another command' } : NONE;
+  }
   return project === undefined ? { kind: 'walk' } : { kind: 'project', written: project };
 }
 
-/** One script: its name, command text and the line of its value. */
+/** One script: its name, command text, whether that holds a lone `|` anywhere, and the line of its value. */
 interface Script {
   readonly name: string;
   readonly command: string;
+  readonly piped: boolean;
   readonly line: number;
 }
 
@@ -216,7 +229,7 @@ function readPackage(nodes: readonly DataNodeRow[]): { readonly name: string | n
   const scripts = scriptsNode?.type === 'object'
     ? live
       .filter((node) => node.parent === scriptsNode.ordinal && node.type === 'string' && typeof node.value === 'string' && node.key !== null)
-      .map((node) => ({ name: node.key ?? '', command: String(node.value), line: node.line }))
+      .map((node) => ({ name: node.key ?? '', command: String(node.value), piped: /(?<!\|)\|(?!\|)/u.test(String(node.value)), line: node.line }))
     : [];
   return { name: nameNode?.type === 'string' && typeof nameNode.value === 'string' ? nameNode.value : null, scripts };
 }
@@ -275,9 +288,14 @@ function nearestConfig(packageDir: string, isGitContent: (path: string) => boole
   return undefined;
 }
 
+/** @returns Whether a word is a path to a compiler and nothing more */
+function isCompiler(token: string, compilers: readonly string[]): boolean {
+  return !HOLDS_MORE.test(token) && compilers.includes(basenameOf(token));
+}
+
 /** @returns The compiler token of a segment's tokens, the tokens before it (its launcher) and after it, or undefined when it runs none */
 function compilerIn(tokens: readonly string[], compilers: readonly string[]): { readonly compiler: string; readonly launcher: readonly string[]; readonly args: readonly string[] } | undefined {
-  const at = tokens.findIndex((token) => compilers.includes(basenameOf(token)));
+  const at = tokens.findIndex((token) => isCompiler(token, compilers));
   return at < 0 ? undefined : { compiler: basenameOf(tokens[at] ?? ''), launcher: tokens.slice(0, at), args: tokens.slice(at + 1) };
 }
 
@@ -291,6 +309,8 @@ interface Sink {
   readonly invocations: TsconfigInvocationRow[];
   readonly conditions: TsconfigConditionRow[];
   readonly outsideRoot: TsconfigInvocationRow[];
+  /** How many conditions of each code there are */
+  readonly counts: Map<TsconfigConditionRow['code'], number>;
 }
 
 /** One package.json's fixed context while its scripts are read. */
@@ -308,15 +328,37 @@ function stripParentheses(token: string): string {
   return token.slice(start, end);
 }
 
-/** @returns The tokens of a segment, quotes and the edge parentheses of a subshell removed */
-function tokensOf(text: string): string[] {
-  return text.split(WHITESPACE).map((token) => stripParentheses(unquote(token))).filter((token) => token !== '');
+/** @returns The tokens of a segment, the edge parentheses of a subshell removed */
+function tokensOf(segment: ScriptSegment): string[] {
+  return segment.map((word) => stripParentheses(word)).filter((token) => token !== '');
+}
+
+/** @returns The compiler a text names */
+function compilerNamedIn(text: string, compilers: readonly string[]): string | undefined {
+  return text.split(NAME_BREAK).map((name) => basenameOf(name)).find((name) => compilers.includes(name));
+}
+
+/** Report the compiler a text names when the text is not read as commands: at most one condition a text. */
+function reportUnread(context: Context, script: Script, text: string, where: string, kind: TsconfigConditionRow['kind'], sink: Sink): void {
+  const compiler = compilerNamedIn(text, context.compilers);
+  if (compiler === undefined) return;
+  addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" names ${compiler} in ${where}, which is not read as commands, so whether it compiles a project is not known`, kind);
+}
+
+/** Report the words of a segment that name a compiler without being one that {@link readSegment} reads. */
+function reportArguments(context: Context, script: Script, segment: number, tokens: readonly string[], sink: Sink): void {
+  const prints = PRINTS.has(tokens[0] ?? '');
+  const kind = prints && !script.piped && !/\$\(|`/u.test(tokens.join(' ')) ? 'printed-text' : 'unread-command';
+  for (const token of tokens.filter((word) => prints || !isCompiler(word, context.compilers))) {
+    reportUnread(context, script, token, `an argument of segment ${String(segment)}`, kind, sink);
+  }
 }
 
 /** Add a condition, its `seq` the position among this package.json's conditions of its code. */
-function addCondition(context: Context, sink: Sink, code: TsconfigConditionRow['code'], message: string): void {
-  const seq = sink.conditions.filter((condition) => condition.code === code).length;
-  sink.conditions.push({ root: context.root, path: context.path, code, seq, message, kind: null, reached: null });
+function addCondition(context: Context, sink: Sink, code: TsconfigConditionRow['code'], message: string, kind: TsconfigConditionRow['kind'] = null): void {
+  const seq = sink.counts.get(code) ?? 0;
+  sink.counts.set(code, seq + 1);
+  sink.conditions.push({ root: context.root, path: context.path, code, seq, message, kind, reached: null });
 }
 
 /** The projects a reading names, as `[written, how to tell a file from a directory]`; undefined when it names none. */
@@ -337,17 +379,34 @@ function directoryChanged(launcher: readonly string[], directoryKnown: boolean):
   return 'the working directory it runs in is changed by the script (`cd`) or its launcher, so a relative project cannot be resolved';
 }
 
+/** @returns Whether a word before a compiler (`npx`, `-y`, `CI=1`, `typescript@5`) leaves the arguments after it the compiler's own */
+function passesArguments(token: string): boolean {
+  return token.startsWith('-') || token.includes('=') || PASSES_ARGUMENTS.has(basenameOf(token).split('@')[0] ?? '');
+}
+
+/** @returns The word a compiler's arguments may belong to: a launcher not known to pass them on, or a compiler among arguments that compile nothing */
+function otherCommand({ launcher, args }: { readonly launcher: readonly string[]; readonly args: readonly string[] }, none: boolean, compilers: readonly string[]): string | undefined {
+  return launcher.find((token) => !passesArguments(token)) ?? (none ? args.find((token) => compilerNamedIn(token, compilers) !== undefined) : undefined);
+}
+
+/** @returns Why the arguments do not settle the project, or undefined when they do; `other` is a word they may belong to */
+function whyUnknown(reading: Reading, other: string | undefined): string | undefined {
+  if (reading.kind === 'unknown') return reading.why;
+  return other === undefined ? undefined : `the arguments after it may belong to '${other}' or to another command it runs`;
+}
+
 /** Read one compiling segment's projects into the sink; `directoryKnown` is false after a `cd`. */
 function readSegment(context: Context, script: Script, segment: number, tokens: readonly string[], directoryKnown: boolean, sink: Sink): void {
   const found = compilerIn(tokens, context.compilers);
   if (found === undefined) return;
   const reading = readArguments(found.args);
-  if (reading.kind === 'none') return;
-  const unknown = reading.kind === 'unknown' ? reading.why : directoryChanged(found.launcher, directoryKnown);
+  const other = otherCommand(found, reading.kind === 'none', context.compilers);
+  if (reading.kind === 'none' && other === undefined) return;
+  const unknown = whyUnknown(reading, other) ?? directoryChanged(found.launcher, directoryKnown);
   const resolved = unknown === undefined ? projectsOfReading(reading, context) : undefined;
   if (unknown !== undefined || resolved === undefined) {
     const why = unknown ?? `no tsconfig.json exists at or above '${context.packageDir}' inside the analysis root, where its walk upward may continue`;
-    addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" runs ${found.compiler} in segment ${String(segment)}, and ${why}`);
+    addCondition(context, sink, 'TSCONFIG_INVOKED_UNKNOWN', `script "${script.name}" runs ${found.compiler} in segment ${String(segment)}, and ${why}`, 'unsettled-project');
     return;
   }
   for (const [ordinal, { project, named, leaves }] of resolved.entries()) {
@@ -371,14 +430,17 @@ export function invocationsOf(input: InvocationInput): InvocationResult {
   const slash = input.path.lastIndexOf('/');
   const { name, scripts } = readPackage(input.nodes);
   const context: Context = { ...input, packageDir: slash < 0 ? '.' : input.path.slice(0, slash), name };
-  const sink: Sink = { invocations: [], conditions: [], outsideRoot: [] };
+  const sink: Sink = { invocations: [], conditions: [], outsideRoot: [], counts: new Map() };
   for (const script of scripts) {
     let directoryKnown = true;
-    for (const [segment, text] of script.command.split(SEGMENT_SPLIT).entries()) {
-      const tokens = tokensOf(text);
-      readSegment(context, script, segment, tokens, directoryKnown, sink);
+    const { segments, unread } = segmentsOf(script.command);
+    for (const [segment, words] of segments.entries()) {
+      const tokens = tokensOf(words);
+      if (!PRINTS.has(tokens[0] ?? '')) readSegment(context, script, segment, tokens, directoryKnown, sink);
+      reportArguments(context, script, segment, tokens, sink);
       if (DIRECTORY_COMMANDS.has(tokens[0] ?? '')) directoryKnown = false;
     }
+    reportUnread(context, script, unread, 'or after a here-document, a process substitution or a quote that never closes', 'unread-command', sink);
   }
   return sink;
 }

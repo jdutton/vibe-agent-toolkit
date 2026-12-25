@@ -30,9 +30,14 @@
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema';
-import { installExitDumps, isPathAbsentError, safePath, shownUrl } from '@vibe-agent-toolkit/utils';
-import {
+import { ExitCode, installLastResortExit } from '@vibe-agent-toolkit/schema/exit-code';
+
+// A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1.
+installLastResortExit();
+
+// Dynamic, so each runs with the exit above in place: Node ends a failed static import with 1, FINDINGS.
+const { installExitDumps, isPathAbsentError, safePath, shownUrl } = await import('@vibe-agent-toolkit/utils');
+const {
   currentDirectory,
   envSnapshot,
   findNodeWorkspaceRoot,
@@ -40,10 +45,9 @@ import {
   outside,
   readEnv,
   resolvePackage,
-} from '@vibe-agent-toolkit/utils/io';
-import { describeStdioBlocking, makeStdioBlocking, spawn } from '@vibe-agent-toolkit/utils/process';
-
-import { superviseCli } from './supervise-cli.js';
+} = await import('@vibe-agent-toolkit/utils/io');
+const { describeStdioBlocking, makeStdioBlocking, spawn } = await import('@vibe-agent-toolkit/utils/process');
+const { superviseCli } = await import('./supervise-cli.js');
 
 // Before ANY output. This file — not bin.ts — is what package.json maps `vat` to,
 // so it is the CLI entry point in every installed copy, and `makeStdioBlocking`
@@ -66,9 +70,6 @@ function reportStdioBlocking(debug: boolean): void {
     console.error(`[vat debug] ${describeStdioBlocking(stdioBlocking)}`);
   }
 }
-
-// A throw nothing below caught ends on ExitCode.ERROR, never Node's default 1.
-installLastResortExit();
 
 // This process only resolves and spawns the CLI, which files its own dump; the
 // wrapper's says what the wrapper itself did, so a reader can sum both.

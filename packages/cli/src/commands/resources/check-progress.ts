@@ -159,7 +159,7 @@ const CheckEntrySchema = z.object({
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
   // 🔑 A broken check's RESOURCE_CHECK_BROKEN as published, so a killed run rebuilds it word for word.
-  refusal: z.object({ message: z.string(), reason: CHECK_REFUSAL_REASON_SCHEMA.optional() }).strict().optional(),
+  refusal: z.object({ message: z.string(), location: z.string().optional(), reason: CHECK_REFUSAL_REASON_SCHEMA.optional() }).strict().optional(),
 }).strict();
 
 /** 🚨 `examined` is about to run; without this line a kill here reads as the violations statement hanging. */
@@ -392,10 +392,11 @@ export function createProgressWriter(
  *
  * A supervisor that dies where none of its own code runs — SIGKILL, an OOM killer — cannot take the
  * child down, and the child would run on with nothing bounding it and nobody reading what it
- * publishes. This is the POSIX path: on Windows an outside kill of the supervisor
- * (`TerminateProcess`) ends this process too, before any of its code runs, because libuv spawns it
- * in a kill-on-close job object whose only handle the supervisor holds. The pipe below is there on
- * Windows as well, and harmless.
+ * publishes. On POSIX this is all that ends it. On Windows an outside kill of the supervisor
+ * (`TerminateProcess`) ends this process too, because libuv spawns it in a kill-on-close job object
+ * whose only handle the supervisor holds. A terminated process's handles close in no promised order:
+ * the job may close first, and none of this runs, or the pipe below may, and this process ends as on
+ * POSIX unless the job cuts it off part way. Nothing is published either way.
  *
  * ## 🔑 How: the supervisor holds this process's stdin open and never writes to it
  *

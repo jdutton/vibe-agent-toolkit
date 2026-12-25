@@ -412,7 +412,12 @@ const REFUSABLE_RELATIONS: readonly string[] = [...lensRelationNames(CHANGED_FIL
 export class RelationRefusedError extends CommandRefusalError {
   declare readonly refusal: LensRefusalCode;
 
-  constructor(refusal: LensRefusalCode, message: string) {
+  /**
+   * @param refusal - The code
+   * @param message - What the statement read, and why it has no rows
+   * @param path - The file the relation was refused over, relative to its root; undefined when no one file was
+   */
+  constructor(refusal: LensRefusalCode, message: string, readonly path?: string) {
     super(refusal, message);
   }
 }
@@ -436,7 +441,7 @@ export function refusedStatement(sql: string, refusals: ReadonlyMap<string, Lens
   const [relation] = relationsNamedBy(sql, refusals.keys());
   const refused = relation === undefined ? undefined : refusals.get(relation);
   if (relation === undefined || refused === undefined) return undefined;
-  return new RelationRefusedError(refused.refusal, `This statement reads ${relation}, a derived relation that could not be evaluated for this run: ${refused.refused}`);
+  return new RelationRefusedError(refused.refusal, `This statement reads ${relation}, a derived relation that could not be evaluated for this run: ${refused.refused}`, refused.path);
 }
 
 /**
@@ -1015,6 +1020,7 @@ type QueryGitContent = NonNullable<Parameters<typeof runDataStage>[0]['tsconfig'
 /** A resolve step's refusal, as the run database's statement guard takes it. */
 interface StepRefusal {
   readonly code: string;
+  readonly path: string;
   readonly message: string;
   readonly remedy: string;
   readonly retryable: boolean;
@@ -1030,7 +1036,7 @@ interface StepRefusal {
  * @returns The refusals, by name
  */
 function stepRefusals(refusal: StepRefusal, names: readonly string[]): ReadonlyMap<string, LensRefusal> {
-  const refused: LensRefusal = { refusal: refusal.retryable ? 'RUN_INCOMPLETE' : 'INPUT_UNREADABLE', refused: `${refusal.code}: ${refusal.message} Fix: ${refusal.remedy}.` };
+  const refused: LensRefusal = { refusal: refusal.retryable ? 'RUN_INCOMPLETE' : 'INPUT_UNREADABLE', refused: `${refusal.code}: ${refusal.message} Fix: ${refusal.remedy}.`, path: refusal.path };
   return new Map(names.map((name) => [name, refused] as const));
 }
 

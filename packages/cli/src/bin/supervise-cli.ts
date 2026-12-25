@@ -7,7 +7,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 
-import { ExitCode, exitCodeOfChild } from '@vibe-agent-toolkit/schema';
+import { ExitCode, exitCodeOfChild } from '@vibe-agent-toolkit/schema/exit-code';
 import {
   handleTerminatingSignals,
   isTerminatingSignal,

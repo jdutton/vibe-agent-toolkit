@@ -306,6 +306,9 @@ describe('a check whose rows could not be read carries the reason as structure',
 /** What `vat resources query` refuses a statement over a relation its run could not evaluate with. */
 const LENS_REFUSED = new RelationRefusedError('INPUT_UNREADABLE', 'changed_files cannot be evaluated: no commits yet');
 
+/** The same, for a relation refused over one file. */
+const FILE_REFUSED = new RelationRefusedError('INPUT_UNREADABLE', 'it has errors', 'packages/a/tsconfig.json');
+
 describe('a check over a relation its run could not evaluate keeps the relation\'s refusal code', () => {
   it.each([
     ['its violations statement', { sql: 'V' }, { V: LENS_REFUSED }],
@@ -323,6 +326,22 @@ describe('a check over a relation its run could not evaluate keeps the relation\
     const report = publish({ other: { description: 'd', sql: 'V' } }, askRows({ V: new CommandRefusalError('CONFIG_INVALID', 'not a relation') }));
 
     expect(findingsOf(report).map((finding) => [finding['code'], Object.hasOwn(finding, 'reason')])).toStrictEqual([[BROKEN, false]]);
+    expectValid(report);
+  });
+
+  it('at the file the relation was refused over, and a killed run keeps it', () => {
+    const checks = { scoped: { description: 'd', sql: 'V' } };
+
+    for (const report of [publish(checks, askRows({ V: FILE_REFUSED })), rebuiltFromLog(checks, { V: FILE_REFUSED })]) {
+      expect(findingsOf(report).find((finding) => finding['check'] === 'scoped')).toMatchObject({ location: 'packages/a/tsconfig.json', reason: { refusal: 'INPUT_UNREADABLE' } });
+      expectValid(report);
+    }
+  });
+
+  it.each(['.', '../x/tsconfig.json'])('with no location for %s, which is no file of the project', (path) => {
+    const report = publish({ scoped: { description: 'd', sql: 'V' } }, askRows({ V: new RelationRefusedError('INPUT_UNREADABLE', 'm', path) }));
+
+    expect(findingsOf(report).map((finding) => Object.hasOwn(finding, 'location'))).toStrictEqual([false]);
     expectValid(report);
   });
 

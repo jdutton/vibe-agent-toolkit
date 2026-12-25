@@ -137,20 +137,15 @@ export async function mockDoctorEnvironment(
     return Buffer.from('');
   });
 
-  // Also mock getToolVersion from utils.
-  //
-  // ⚠️ `checkNodeVersion` deliberately does NOT go through this. It reads
-  // `process.version` — the interpreter running VAT — because a spawned `node` is a
-  // different question under any version manager or shim. Mocking `getToolVersion` for
-  // 'node' was how a real defect stayed invisible: the suite supplied a Node version the
-  // check never consulted, so it could not see WHICH Node was being tested. `nodeVersion`
-  // now drives `process.version` below, and this entry is kept only for `git`.
-  const { getToolVersion } = await import('@vibe-agent-toolkit/utils/process');
-  vi.mocked(getToolVersion).mockImplementation((toolName: string) => {
-    if (toolName === 'git') return opts.gitVersion;
-    return null;
-  });
+  const { runGit } = await import('@vibe-agent-toolkit/utils/git');
+  vi.mocked(runGit).mockReturnValue(
+    opts.gitVersion === null
+      ? { ok: false, status: -1, stdout: '', stderr: '' }
+      : { ok: true, status: 0, stdout: opts.gitVersion, stderr: '' },
+  );
 
+  // `checkNodeVersion` reads `process.version`, the interpreter running VAT, never a spawned `node`:
+  // that is a different question under any version manager or shim.
   // `process.version` is a non-writable own property, so it is replaced by definition.
   // The descriptor restored is the one captured at module load, never the one this call
   // is about to overwrite — otherwise a second call would "restore" the first stub and the
