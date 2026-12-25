@@ -219,8 +219,18 @@ function rated(
  */
 function withoutIdentical(results: readonly ValidationResult[], locationRoot: string, placeOf: (path: string) => string): ValidationResult[] {
   const subjectOf = ({ type, path }: ValidationResult): string => `${type} ${placeOf(path)}`;
-  const sayingOf = ({ code, location, message, field, line, link }: ValidationIssue, result: ValidationResult): string =>
-    JSON.stringify([subjectOf(result), code, location === undefined ? null : placeOf(safePath.resolve(locationRoot, location)), message, field, line, link]);
+  const wordsOf = ({ code, message, field, line, link }: ValidationIssue, result: ValidationResult): string =>
+    JSON.stringify([subjectOf(result), code, message, field, line, link]);
+  // Where each is said, as it is spelled: only words said at two spellings have the disk asked whether those are one place.
+  const spelled = new Map<string, Set<string | undefined>>();
+  for (const result of results) for (const issue of result.issues) {
+    const words = wordsOf(issue, result);
+    spelled.set(words, (spelled.get(words) ?? new Set()).add(issue.location));
+  }
+  const sayingOf = (issue: ValidationIssue, result: ValidationResult): string => {
+    const words = wordsOf(issue, result);
+    return spelled.get(words)?.size === 1 || issue.location === undefined ? words : `${words} ${placeOf(safePath.resolve(locationRoot, issue.location))}`;
+  };
   const said = foremost(results, sayingOf);
   const told = new Set<string>();
   return results.flatMap((result) => {

@@ -15,12 +15,14 @@ let root: string;
 beforeAll(() => {
   root = scratch.create();
   const write = writerUnder(root);
-  write('vibe-agent-toolkit.config.yaml', 'skills:\n  include: ["skills/declared/SKILL.md"]\n');
+  write('vibe-agent-toolkit.config.yaml', 'skills:\n  include: ["skills/declared/SKILL.md", "skills/declared/sibling.md"]\n');
   for (const name of ['declared', 'other']) {
     write(`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# S\n`);
     write(`skills/${name}/orphan.md`, '# Nothing links this\n');
     write(`skills/${name}/node_modules/dep/guide.md`, '# Installed\n');
   }
+  // Declared as a skill of its own, so that the skill beside it need not link it.
+  write('skills/declared/sibling.md', '---\nname: sibling\ndescription: Turns a table into a list of numbers when asked.\n---\n\n# S\n');
   write('skills/declared/built.md', '# Ignored\n');
   write('.gitignore', 'built.md\n');
   safeExecSync('git', ['init', '-q'], { cwd: root, allowGit: true });

@@ -8,15 +8,18 @@
  * dropped. The host flavor is bound to `win32` so Windows semantics run on every host (on POSIX the
  * text is one legal file name).
  */
-import nodeFs, { writeFileSync } from 'node:fs';
+import nodeFs, { rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { crawlDirectorySync, type DirectoryRefusal, type UnreadablePolicy } from '../src/io/fs/file-crawler.js';
+import { compareCodeUnits } from '../src/compare-code-units.js';
+import { __resetWorkCountersForTest } from '../src/exit-dumps.js';
+import { type CrawlOptions, crawlDirectorySync, type DirectoryRefusal, type UnreadablePolicy } from '../src/io/fs/file-crawler.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { runGitOrThrow } from '../src/io/git/git-run.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
+import { readWorkCounters } from '../src/work-counters.js';
 
 import { createGitRepo } from './test-helpers.js';
 
@@ -74,6 +77,33 @@ describe('crawlDirectorySync: a committed symbolic link to a network path', () =
   it('git route: drops it as a refused gap, and keeps a local one', ({ skip }) => {
     plantLinks(root, GIT_ROUTE, skip);
     expectNetworkLinkDropped(root, GIT_ROUTE);
+  });
+
+  it('git route: takes the index at its word for the names the caller says, and still looks at each link', ({ skip }) => {
+    plantLinks(root, GIT_ROUTE, skip);
+    writeFileSync(safePath.join(root, 'new.md'), '# new\n');
+    // Replaced since it was staged: only a look at the disk tells.
+    rmSync(safePath.join(root, 'ok.md'));
+    createSymlink(symlinkCapability() ?? skip(), UNC, safePath.join(root, 'ok.md'), 'file');
+    const crawled = (options: Partial<CrawlOptions>): { found: string[]; gaps: string[]; looked: number } => {
+      const gaps: string[] = [];
+      __resetWorkCountersForTest();
+      const found = crawlDirectorySync({
+        outputs: [], baseDir: root, include: ['*.md'], exclude: ['alias.md'], absolute: false, ...options,
+        unreadable: { degrade: ({ directory }) => gaps.push(toForwardSlash(safePath.relative(root, directory))) },
+      });
+      return { found: found.toSorted(compareCodeUnits), gaps: gaps.toSorted(compareCodeUnits), looked: readWorkCounters()['io.fs.lstat'] };
+    };
+    // The first crawl also looks for the repository, which is remembered.
+    crawled({ includeUntracked: true });
+    const looked = crawled({ includeUntracked: true });
+    const taken = crawled({ includeUntracked: true, isRecordEnough: () => true });
+    expect(looked).toMatchObject({ found: ['new.md'], gaps: ['README.md', 'ok.md'] });
+    expect(taken).toMatchObject({ found: ['new.md', 'ok.md'], gaps: ['README.md'] });
+    expect(taken.looked).toBeLessThan(looked.looked);
+    // Said of no name, or of a listing without the files that are not staged, it changes nothing.
+    expect(crawled({ includeUntracked: true, isRecordEnough: () => false })).toEqual(looked);
+    expect(crawled({ isRecordEnough: () => true })).toMatchObject({ found: [], gaps: ['README.md', 'ok.md'] });
   });
 
   // The walk route, following links: the same rule, read in `processSymlink` before any `stat`.

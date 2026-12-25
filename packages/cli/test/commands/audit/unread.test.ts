@@ -3,9 +3,9 @@ import { chmodSync } from 'node:fs';
 
 import { describeIssues, materializeIssue, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { __resetWorkCountersForTest, CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { mergeResults } from '../../../src/commands/audit/merge.js';
@@ -253,6 +253,18 @@ describe('a finding', () => {
       unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root]), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
     });
     expect(merged.map(({ status, issues }) => [status, issues])).toEqual([['findings', [vague]]]);
+  });
+
+  it('has the disk asked where it is only when the same is said at another spelling', () => {
+    const askedFor = (...issues: ValidationIssue[]): number => {
+      __resetWorkCountersForTest();
+      said(resultOf('claude-plugin', 'p', issues));
+      return readWorkCounters()['io.fs.realpath'];
+    };
+    const one = notChecked('p/x.json');
+    const alone = askedFor();
+    expect(askedFor(one, one, { ...one, message: 'other', location: 'p/y.json' })).toBe(alone);
+    expect(askedFor(one, { ...one, location: 'p/y.json' })).toBeGreaterThan(alone);
   });
 
   it('is said of each subject that has it', () => {

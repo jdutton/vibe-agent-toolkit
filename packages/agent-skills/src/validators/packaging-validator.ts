@@ -504,9 +504,10 @@ export interface SkillValidationSharedContext {
   outputs: readonly string[];
   /**
    * Whether to report markdown in the skill's directory that nothing in the skill links to. Required:
-   * a verb whose flag asks for it must not lose the answer for the skills a config declares.
+   * a verb whose flag asks for it must not lose the answer for the skills a config declares. `isDeclaredSkill` says of a
+   * file whether the config has it for a skill of its own, which another skill beside it need not link.
    */
-  checkUnreferencedFiles: boolean;
+  checkUnreferencedFiles: false | { readonly isDeclaredSkill: (path: string) => boolean };
   /** Pre-populated tracker for the repo that contains the skill. */
   gitTracker?: GitTracker;
   /**
@@ -940,7 +941,8 @@ async function unreferencedFileIssues(
   isDeclared: (path: string) => boolean,
   { shared, locationRoot, side }: { readonly shared: SkillValidationSharedContext; readonly locationRoot: string; readonly side: FsSide },
 ): Promise<ValidationIssue[]> {
-  if (!shared.checkUnreferencedFiles) return [];
+  const { checkUnreferencedFiles } = shared;
+  if (checkUnreferencedFiles === false) return [];
   const issues: ValidationIssue[] = [];
   const linked = walkLinkGraph(registry.getResource(safePath.resolve(skillPath))?.id ?? '', registry, { ...walkOptions, maxDepth: Infinity, excludeRules: [] });
   const { gitTracker } = shared;
@@ -951,7 +953,7 @@ async function unreferencedFileIssues(
     skillPath,
     dirname(skillPath),
     { locationRoot, side, unreadable: unreadableGlobPathsOf(shared) },
-    { read: linked.bundledResources.map(({ filePath }) => filePath), isAccountedFor: (path) => notRead.has(path) || isDeclared(path) || isIgnored(path) },
+    { read: linked.bundledResources.map(({ filePath }) => filePath), isAccountedFor: (path) => notRead.has(path) || isDeclared(path) || checkUnreferencedFiles.isDeclaredSkill(path) || isIgnored(path) },
     issues,
     runContentOf(shared.registries.dispatcher),
   );

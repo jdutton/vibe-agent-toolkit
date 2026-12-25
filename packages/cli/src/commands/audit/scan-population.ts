@@ -35,7 +35,8 @@ const PLUGIN_MARKER_DIR = '.claude-plugin';
 
 /**
  * What the crawl is asked for: every name, for a link to the directory of a skill or a plugin may have any, and one that
- * cannot be followed is a gap. {@link classifyScanPopulation} keeps the files that are the audit's business.
+ * cannot be followed is a gap. In git its index says which names are links, so that no other file is looked at.
+ * {@link classifyScanPopulation} keeps the files that are the audit's business.
  */
 const EVERY_NAME: readonly string[] = ['**/*'];
 
@@ -434,6 +435,7 @@ export async function enumerateAuditPopulation(options: AuditScanOptions): Promi
     exclude: [...NEVER_CRAWL_GLOBS, ...(exclude.bases.includes(resolvedScanDir) ? exclude.patterns : []), ...(recursive ? [] : [TOP_LEVEL_PRUNE])],
     respectGitignore,
     includeUntracked: true,
+    isRecordEnough: (name) => !isOfInterest(toForwardSlash(name)),
     absolute: false,
     unreadable: { degrade: (refusal) => refusals.push(refusal) },
     ...(!respectGitignore && { onSymlinkNotFollowed: (link: string) => links.push(link) }),

@@ -3,6 +3,7 @@ import { chmodSync, rmSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -236,6 +237,29 @@ describe('--user', () => {
     const document = await documentOf('with --user', safePath.join(treeOf(files, { denied: ['work'] }), '.claude'), {});
     expect(document.findings.map(({ code }) => code)).toEqual(['PLUGIN_MISSING_LICENSE']);
     expect(document.exit).toBe(0);
+  });
+
+  it('rates what is installed by no config, not even one that is in the directory itself', async () => {
+    const rating = 'resources:\n  validation:\n    severity:\n      PLUGIN_MISSING_LICENSE: error\n      PLUGIN_MISSING_AUTHOR: ignore\n';
+    const unsigned = MANIFEST.replace(',"license":"MIT"', '').replace(',"author":{"name":"Me"}', '');
+    const inTree = (files: Record<string, string>): Promise<AuditDocument> => documentOf('with --user', safePath.join(treeOf(files), '.claude'), {});
+    const plugin = { [`.claude/plugins/q/${PLUGIN_JSON}`]: unsigned };
+    const rated = await inTree({ ...plugin, [`.claude/${CONFIG}`]: rating });
+    const ratingsOf = ({ findings }: AuditDocument): string[] => findings.map(({ code, severity }) => `${code} ${severity}`);
+    expect(ratingsOf(rated).filter((said) => /LICENSE|AUTHOR/.test(said))).toHaveLength(2);
+    expect(ratingsOf(rated)).toEqual(ratingsOf(await inTree(plugin)));
+    expect(rated.exit).toBe(0);
+  });
+});
+
+describe('a link that cannot be followed is reported whatever its name', () => {
+  // What it leads to is a skill or a plugin, of which the scan would then say nothing.
+  it.skipIf(CANNOT_DENY_READS || links === null).each([['committed', true, true], ['not committed yet', true, false], ['outside git', false, false]])('%s', async (_is, inGit, isCommitted) => {
+    const root = treeOf({ 'kept/SKILL.md': skill('kept'), 'shut/one/SKILL.md': skill('one') }, { linked: { alias: 'shut/one' } });
+    if (inGit) commitTestFixture(root);
+    if (inGit && !isCommitted) safeExecSync('git', ['rm', '-q', '--cached', 'alias'], { cwd: root, allowGit: true });
+    shutTo(root, { shut: 0o000 });
+    expect(saidIn(await auditOf(root))).toContain(`${REFUSED} alias`);
   });
 });
 

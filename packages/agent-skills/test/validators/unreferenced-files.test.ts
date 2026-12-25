@@ -121,6 +121,9 @@ async function declared(skillPath: string, config: Parameters<typeof validateFor
     .map(({ code, location }) => `${code} ${location ?? ''}`);
 }
 
+/** Asked of a skill whose config declares no other. */
+const ASKED = { isDeclaredSkill: () => false };
+
 // The lane of a skill a config declares: how deep its links are followed, and what is left out of its bundle,
 // say nothing about whether a file is linked.
 describe('markdown files nothing in a declared skill links to', () => {
@@ -136,8 +139,15 @@ describe('markdown files nothing in a declared skill links to', () => {
       files: [{ source: 'given.md', dest: 'given.md' }, { source: 'more/*.md', dest: 'more/' }],
     } as const;
 
-    expect(await declared(skillPath, config as never, { checkUnreferencedFiles: true })).toEqual(['SKILL_UNREFERENCED_FILE loose.md', 'SKILL_IMPLICIT_REFERENCE named.md']);
+    expect(await declared(skillPath, config as never, { checkUnreferencedFiles: ASKED })).toEqual(['SKILL_UNREFERENCED_FILE loose.md', 'SKILL_IMPLICIT_REFERENCE named.md']);
     expect(await declared(skillPath, config as never, { checkUnreferencedFiles: false })).toEqual([]);
+  });
+
+  it('names no file that the config declares as a skill of its own', async () => {
+    const skillPath = plant(getTempDir(), '\n# Notes\n', ['loose.md', 'sibling.md']);
+    const isDeclaredSkill = (path: string): boolean => path === safePath.join(dirname(skillPath), 'sibling.md');
+
+    expect(await declared(skillPath, undefined, { checkUnreferencedFiles: { isDeclaredSkill } })).toEqual(['SKILL_UNREFERENCED_FILE loose.md']);
   });
 
   it('reports a directory it cannot list, and still names the files it can see', async () => {
@@ -147,7 +157,7 @@ describe('markdown files nothing in a declared skill links to', () => {
     const refusal = { family: 'list', op: 'readdir', path: (path: string) => path === locked, errno: 'EACCES' } as const;
     const session = installFaultFs({ within: dirname(skillPath), faults: [refusal, { ...refusal }] });
     try {
-      expect(await declared(skillPath, undefined, { checkUnreferencedFiles: true, unreadable: { degrade: () => {} } })).toEqual([`${UNREADABLE_CODE} locked`, 'SKILL_UNREFERENCED_FILE loose.md']);
+      expect(await declared(skillPath, undefined, { checkUnreferencedFiles: ASKED, unreadable: { degrade: () => {} } })).toEqual([`${UNREADABLE_CODE} locked`, 'SKILL_UNREFERENCED_FILE loose.md']);
     } finally {
       session.restore();
     }

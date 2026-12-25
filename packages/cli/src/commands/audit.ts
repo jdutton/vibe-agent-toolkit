@@ -82,6 +82,7 @@ import { Command } from 'commander';
 
 import {
   resetSkillDiscoveryCache,
+  resolveIsDeclaredSkill,
   resolveProjectDeclaredEvalSuites,
   resolveSkillPackagingConfig,
   stripValidationAllowForDisplay,
@@ -587,16 +588,17 @@ async function validateDeclaredSkill(
   { gitTracker, locationRoot, checkUnreferencedFiles }: Pick<SkillPlace, 'gitTracker' | 'locationRoot'> & { readonly checkUnreferencedFiles: boolean },
 ): Promise<ValidationResult> {
   logger.debug(`  Using config-aware validation for: ${skillPath}`);
+  const discovery = degradingDiscovery(root, logger, options.unread);
   const shared: SkillValidationSharedContext = {
     registries: options.registries,
     unreadable: degradingRegistry(root, logger, options.unread),
     // An audit only reads the trees it scans.
     outputs: [],
-    checkUnreferencedFiles,
+    checkUnreferencedFiles: checkUnreferencedFiles && { isDeclaredSkill: await resolveIsDeclaredSkill(root, discovery, options.registries) },
     locationRoot,
     // The project's declared eval suites, memoized per config root: no skill's report
     // counts a SIBLING skill's eval suite as an ordinary bundled file.
-    projectSkills: await resolveProjectDeclaredEvalSuites(skillPath, degradingDiscovery(root, logger, options.unread), options.registries),
+    projectSkills: await resolveProjectDeclaredEvalSuites(skillPath, discovery, options.registries),
     // The RUN's probe, not this call's: see {@link runSuiteProbe}.
     suiteProbe: suiteProbeForRun(),
     ...(gitTracker !== null && { gitTracker }),
@@ -721,7 +723,7 @@ Output:
   - status: ok (no findings) | findings (at least one) | error (did not finish)
   - examined: files read; summary: findings by severity; gate: { strict: false }
   - findings: every finding, each with the file to open as 'location', once for
-      each skill, plugin or marketplace that has it
+      each skill, plugin, marketplace or registry file that has it
   - data.root: the scan root every path is relative to (null for a git URL,
       whose data.provenance names the source instead)
   - data.counts: filesPassed / filesWithWarnings / filesWithErrors /
@@ -745,8 +747,9 @@ Validation Behavior:
   Default: Validates SKILL.md and all transitively linked markdown files
   --warn-unreferenced-files: Also report markdown in a skill's directory that
   nothing in the skill links to, for every skill, declared in a config or not.
-  A file the skill's 'files:' ships, its test input, or one in node_modules/ is
-  not reported; one that git ignores is, in a skill no config declares
+  A file the skill's 'files:' ships, its test input, another skill that its
+  config declares, or one in node_modules/ is not reported; one that git
+  ignores is, in a skill no config declares
 
 Validation Checks:
   Errors (must fix):

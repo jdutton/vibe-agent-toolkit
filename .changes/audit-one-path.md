@@ -1,7 +1,8 @@
 ### Fixed
 
 - **`vat audit` may now report problems it missed.** `--warn-unreferenced-files` checks the skills a config
-  declares too, not only the others. It no longer reports markdown in a `node_modules/` beneath a skill.
+  declares too, not only the others, but not a file that the config declares as a skill of its own. It no longer reports
+  markdown in a `node_modules/` beneath a skill.
 - **`vat audit` goes on when one manifest, SKILL.md or config cannot be read.** It names that file and audits the rest,
   where it stopped with exit code 2 or examined nothing.
 - **`vat audit` reports a linked SKILL.md, manifest or registry that it did not follow** (`SCAN_PATH_UNREADABLE`): outside
@@ -12,7 +13,7 @@
 - **`vat audit --exclude` applies to all the audit reaches**, `--compat` and what a named plugin holds included. Every
   pattern is read from the directory you name, also for a marketplace's plugins, and one that ends in a slash (`vendor/`)
   leaves out the directory itself. An excluded path is not counted in `examined`.
-- **`vat audit` says a finding once for each skill, plugin or marketplace that has it**, at its most severe rating. One
+- **`vat audit` says a finding once for each skill, plugin, marketplace or registry file that has it**, at its most severe rating. One
   finding stands for another in one case only: `SCAN_PATH_UNREADABLE` of a path that a skill or a plugin already reports
   as unreadable, at least as severely, is not said again of the run, nor a second time of that
   skill or plugin. Before, a finding could also be lost to one of another code, or to one that `--exclude` or a severity then hid. With `--compat` or `--settings`, a file that the check needs and
@@ -38,8 +39,10 @@
 - **Library only: `analyzeCompatibility` and `checkSettingsCompatibility` require `isLeftOut`**, asked of each path they
   meet. Pass `() => false` to read every file.
 - **Library only: `SkillValidationSharedContext` requires `checkUnreferencedFiles`.** Pass `false` to keep what
-  `validateSkillForPackaging` reported before.
+  `validateSkillForPackaging` reported before, or `{ isDeclaredSkill }` to look for them.
 - **Library only: `PackagingValidationResult` has no `refusedPaths`.** Read the `SCAN_PATH_UNREADABLE` issues: each has
   its path as `location`, or as `link` when it is outside the root.
 - **Library only: `assumeProjectRoot`** (`@vibe-agent-toolkit/utils/io`) is new: it makes `findProjectRoot` answer with a
   directory whose config could not be examined, until `resetProjectRootCaches`.
+- **Library only: `crawlDirectory` takes `isRecordEnough`**, which says of which committed files git's index is enough to
+  know that they are no link. Omitted, each file is looked at as before.

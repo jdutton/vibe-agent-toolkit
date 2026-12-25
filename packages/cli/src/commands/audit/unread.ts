@@ -85,11 +85,16 @@ export class UnreadPaths {
    * What was given up is the path, whichever part of it was refused: a caller that leaves out the part still has the row.
    */
   rowsBeside(results: readonly ValidationResult[]): ValidationResult[] {
-    const examined = new Set(results.map(({ path }) => this.placeOf(path)));
+    // Asked of the disk only once there is a link to compare with.
+    let examined: ReadonlySet<string> | undefined;
+    const isExamined = (path: string): boolean => {
+      examined ??= new Set(results.map((result) => this.placeOf(result.path)));
+      return examined.has(this.placeOf(path));
+    };
     for (const { path, subject } of this.unfollowed) {
       try {
         const isDangling = followedStatSync(path, this.locationRoot) === undefined;
-        if (subject !== undefined && !examined.has(this.placeOf(subject))) this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
+        if (subject !== undefined && !isExamined(subject)) this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
       } catch (error) {
         this.refuse(path, error);
       }

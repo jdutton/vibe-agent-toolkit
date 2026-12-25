@@ -60,9 +60,10 @@ filed at the link in the SKILL.md, so `--exclude '../one/**'` does not hide it. 
 
 ### How often a finding is said
 
-A finding is said once for each skill, plugin or marketplace that has it, at its
-most severe rating. Two skills that link one broken document give two findings,
-which can look the same.
+A finding is said once for each skill, plugin, marketplace or registry file that has
+it, at its most severe rating. Two skills that link one broken document give two
+findings, which can look the same. `vat skills validate` says a finding each time it
+meets it, so its count of the same skills can be higher.
 
 A path that may not be read is said once by each skill or plugin that needs it, even
 when several of its `files:` sources do. It is said once for the run when none of them
@@ -76,7 +77,8 @@ Count the paths, not the findings, to count what is broken.
 ### Files that nothing links
 
 `--warn-unreferenced-files` reports markdown in a skill's directory that nothing in
-the skill links. Files beneath `node_modules/` are never reported. A file that git
+the skill links. Files beneath `node_modules/` are never reported, nor is a file that
+the config of the skill declares as a skill of its own. A file that git
 ignores is reported in a skill that no config declares, and not in one that a
 config does, where the build decides what ships.
 
