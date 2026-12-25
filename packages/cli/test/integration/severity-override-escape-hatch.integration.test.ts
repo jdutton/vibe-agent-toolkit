@@ -15,7 +15,7 @@
  *
  * ## Why these tests go through `buildAuditReport`
  *
- * It is the smallest entry point that includes `applySeverityFilter`. A test against anything
+ * It is the smallest entry point that includes `mergeResults`. A test against anything
  * upstream of the filter cannot observe severity config at all, which is how a no-op escape
  * hatch stayed green.
  */

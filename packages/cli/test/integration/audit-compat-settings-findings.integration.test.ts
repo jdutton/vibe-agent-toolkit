@@ -48,7 +48,8 @@ afterAll(() => {
 const conflictsOf = (envelope: Envelope): Envelope['findings'] => envelope.findings.filter((finding) => finding.code === 'SETTINGS_POLICY_CONFLICT');
 const notChecked = (envelope: Envelope): Envelope['findings'] => envelope.findings.filter((finding) => finding.code === 'COMPAT_NOT_CHECKED');
 
-const HOOKS = 'hooks/hooks.json';
+/** A file that only the analyzer reads: no validator says anything of it. */
+const HOOKS = 'hooks/extra.json';
 
 describe('vat audit --compat --settings: a settings conflict is a finding', () => {
   it('publishes the conflict as a finding on the plugin, and the status and counts follow it', () => {

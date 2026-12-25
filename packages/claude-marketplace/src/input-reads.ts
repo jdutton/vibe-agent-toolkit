@@ -35,6 +35,16 @@ export async function textOf(opened: Promise<CountedReader>): Promise<string> {
   }
 }
 
+/** What `work` on the file at `path` answers. What it throws names the file in its `path`, which a parser's error does not. */
+export async function naming<T>(path: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof Error && !('path' in error)) Object.assign(error, { path });
+    throw error;
+  }
+}
+
 /** The directory's entries, no link followed. */
 export function listInput(purpose: InputPurpose, path: string): Promise<Dirent<string>[]> {
   return purpose === 'claudeSettings'

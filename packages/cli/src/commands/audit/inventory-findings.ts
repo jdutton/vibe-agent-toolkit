@@ -1,6 +1,7 @@
-import { materializeIssue } from '@vibe-agent-toolkit/agent-skills';
+import { materializeIssue, SKILL_REACHED_REFUSAL_CONSEQUENCE } from '@vibe-agent-toolkit/agent-skills';
 import type { ClaudePluginInventory } from '@vibe-agent-toolkit/claude-marketplace';
-import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { parseRefusedMessage } from '@vibe-agent-toolkit/resources';
+import { anchoredAt, createRegistryIssue, projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation } from '@vibe-agent-toolkit/utils';
 
 /**
@@ -20,10 +21,17 @@ export function withRelativePath(message: string, absolutePath: string, location
  * The finding for one file or directory of an inventory that could not be read or used.
  * A path the system refused was not examined: the run degrades, and the plugin is not at fault.
  */
-export function inventoryRowIssue({ path, message, unreadable }: ClaudePluginInventory['parseErrors'][number], locationRoot: string): ValidationIssue {
+export function inventoryRowIssue({ path, message, unreadable, parseRefused }: ClaudePluginInventory['parseErrors'][number], locationRoot: string): ValidationIssue {
   const location = issueLocation(path, locationRoot);
+  if (parseRefused !== undefined) {
+    // Read but never parsed: its own code, and the one refusal sentence, located against this report's root.
+    const sentence = parseRefusedMessage({ filePath: path, code: parseRefused, reason: message }, location, SKILL_REACHED_REFUSAL_CONSEQUENCE);
+    return createRegistryIssue(parseRefused, sentence, { location });
+  }
   const why = withRelativePath(message, path, locationRoot);
-  return unreadable === true
-    ? materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}` })
-    : { severity: 'error', code: 'PLUGIN_INVALID_JSON', message: why, location };
+  if (unreadable === true) {
+    // A path outside the root has no `location`: its `link` says which it is.
+    return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}`, ...(projectLocationOf(location) === undefined && { link: location }) });
+  }
+  return { severity: 'error', code: 'PLUGIN_INVALID_JSON', ...anchoredAt(why, location) };
 }

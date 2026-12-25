@@ -179,7 +179,8 @@ describe.skipIf(capability === null)('vat audit of a tree with links', () => {
     writerUnder(root)(`ext/two/${ROOT_SKILL}`, BROKEN[SKILL] ?? '');
     link(root, safePath.join(root, 'ext/two'), 'plug/skills/two');
     if (inRepository) initTestGitRepo(root);
-    expect((await findingsOn(root, `plug/skills/two/${ROOT_SKILL}`)).codes).toHaveLength(1);
+    const spelledBoth = await Promise.all(['ext/two', 'plug/skills/two'].map((dir) => findingsOn(root, `${dir}/${ROOT_SKILL}`)));
+    expect(spelledBoth.map(({ codes }) => codes.length)).toEqual([1, 0]);
   });
 });
 

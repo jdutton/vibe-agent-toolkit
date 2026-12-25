@@ -1689,9 +1689,9 @@ finding about the document as a whole.
 ### Compatibility and Settings Lane Codes
 
 Emitted only by `vat audit --compat` (with or without `--settings`), on the plugin the lane was
-asked about, and declared as `NonOverridableCode` in `packages/schema/src/validation-codes.ts`:
-the lanes run after the project's `validation:` block has been applied, so a `validation.severity`
-or `validation.allow` key for either would parse and do nothing, and both refuse it. They say as
+asked about, and declared as `NonOverridableCode` in `packages/schema/src/validation-codes.ts`: they
+answer an operator who asked with a flag, not a rule of the project's `validation:` block, and
+`validation.severity` and `validation.allow` both refuse a key for either. They say as
 findings what the row's `compatibility:` and `settings:` blocks say, so the report's `status`, the
 row's `status` and `data.counts` agree with the blocks and with stderr. Both are warnings: they
 move the status to `findings` and never the exit code.
@@ -1699,7 +1699,7 @@ move the status to `findings` and never the exit code.
 | Code | Severity | What | Fix |
 |---|---|---|---|
 | `SETTINGS_POLICY_CONFLICT` | warning | The settings given to `--settings` block something the plugin declares — a tool, a hook, an MCP server or a model. One finding per conflict; `location` is the plugin, and the message names what is blocked, the rule, and the settings file and level it comes from | Remove what the policy blocks from the plugin, or change the settings rule the message names |
-| `COMPAT_NOT_CHECKED` | warning | A lane could not look at something, so its answer for the plugin does not cover it: the compatibility analysis could not run for the plugin at all (`location` is the plugin), or one path beneath it could not be read or parsed (`location` is that path). A path whose refusal the report already carries — a `SCAN_PATH_UNREADABLE` or `SKILL_MISSING_FRONTMATTER` finding at that path — is not filed a second time (an unrelated finding at the same path does not count), and a plugin neither lane could run for is one finding, not two | Make the path readable and well-formed, then re-run |
+| `COMPAT_NOT_CHECKED` | warning | A lane could not look at something, so its answer for the plugin does not cover it: the compatibility analysis could not run for the plugin at all (`location` is the plugin), or one path beneath it could not be read or parsed (`location` is that path). A file that another finding already says was not read or could not be used (`SCAN_PATH_UNREADABLE`, `PLUGIN_INVALID_JSON`, `SKILL_MISSING_FRONTMATTER`, a link to it that could not be followed) is not filed a second time (an unrelated finding at the same path does not count), and a plugin neither lane could run for is one finding, not two | Make the path readable and well-formed, then re-run |
 
 ### Structural reports (info, always emitted)
 

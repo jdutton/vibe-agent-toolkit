@@ -10,7 +10,7 @@ import { dirname, basename } from 'node:path';
 import { isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
 
-import { textOf } from './input-reads.js';
+import { naming, textOf } from './input-reads.js';
 import type { Target } from './types.js';
 
 interface MarketplaceManifest {
@@ -62,7 +62,7 @@ async function walkUpForTargets(currentDir: string, depth: number): Promise<Targ
   const manifestPath = safePath.join(currentDir, '.claude-plugin', 'marketplace.json');
   let raw: string | undefined;
   try {
-    raw = await textOf(outside.openForReading('projectRootSearch', manifestPath));
+    raw = await naming(manifestPath, () => textOf(outside.openForReading('projectRootSearch', manifestPath)));
   } catch (error) {
     // Not present here — keep walking. Anything else stays loud.
     if (!isPathAbsentError(error)) throw error;

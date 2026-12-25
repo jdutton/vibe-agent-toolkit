@@ -39,7 +39,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   warning to error. Run `vat claude marketplace validate`: it exits 0.
 - **Where:** [`marketplace/validate.ts:500-515`](../../packages/cli/src/commands/claude/marketplace/validate.ts)
   (`resolveProjectValidationConfig`),
-  [`audit.ts:1353-1375`](../../packages/cli/src/commands/audit.ts)
+  `auditedValidation` in [`merge.ts`](../../packages/cli/src/commands/audit/merge.ts)
 - **Fix:** publish the same `SCAN_PATH_UNREADABLE` finding in the marketplace document, and correct
   both comments.
 
@@ -770,8 +770,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   when the skill is met by an audit of the root, the plugin or the built skill that holds it. The document then publishes a
   `SCAN_PATH_UNREADABLE` finding while `pathsUnreadable` stays 0, and the refused path is counted
   as a scanned file. Traced.
-- **Where:** [`audit.ts:3246, 3258`](../../packages/cli/src/commands/audit.ts)
-  (`isUnreadablePathResult`, `countFilesByStatus`)
+- **Where:** `isUnreadablePathResult` in [`unread.ts`](../../packages/cli/src/commands/audit/unread.ts) and
+  `countFilesByStatus` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
@@ -927,35 +927,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** `auditMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
 - **Fix:** walk the named directory as well, or say that its plugins were not examined.
 
-### `vat audit` says one fault twice
-
-- **Severity:** Minor · **Effort:** M · **User-visible:** yes, as a second finding, often under another code
-- **Mechanism:** a file is judged by more than one reader, and what each finds is compared by path as spelled, or not at
-  all. Reproduced for each of these:
-  - With `--compat`, a `hooks.json`, `.mcp.json`, manifest or linked document that could not be used is
-    `COMPAT_NOT_CHECKED` beside the finding that says what is wrong with it.
-  - From above, a skill linked into a plugin is validated where it is, and read again under the plugin's spelling: a
-    SKILL.md with no frontmatter is `SKILL_MISSING_FRONTMATTER` and `PLUGIN_INVALID_JSON`.
-  - From above, a plugin in a plugin is searched for itself and as a part of the outer one, so its `CLAUDE.md`, and a
-    directory in it that may not be read, are reported twice.
-  - A document too deep to parse that a plugin's own SKILL.md links is `RESOURCE_PARSE_LIMIT_EXCEEDED` twice.
-- **Reproduce:** the first audit has two findings on `.mcp.json`; the second has two on `sub/CLAUDE.md`.
-
-  ```bash
-  mkdir -p w/p/.claude-plugin w/p/sub/.claude-plugin
-  echo '{"name":"p","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/p/.claude-plugin/plugin.json
-  echo '{"name":"sub","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/p/sub/.claude-plugin/plugin.json
-  echo '{bad' > w/p/.mcp.json
-  echo '# Notes' > w/p/sub/CLAUDE.md
-  vat audit w/p --compat
-  vat audit w
-  ```
-- **Where:** `fileReadFailures`, `dedupeUnreadablePathResults` and `runCompatAnalysis` in
-  [`audit.ts`](../../packages/cli/src/commands/audit.ts);
-  [`agent-instruction-presence.ts`](../../packages/agent-skills/src/validators/agent-instruction-presence.ts)
-- **Fix:** give each result its unread files as data, by real path, and merge them in one place; search a plugin's tree
-  without the plugins in it.
-
 ### `vat audit` of a directory says less of a skill linked from outside it than an audit of the plugin
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** yes, as findings that are missing and a status of `ok`
@@ -998,25 +969,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`file-crawler.ts`](../../packages/utils/src/io/fs/file-crawler.ts) (`onSymlinkNotFollowed`)
 - **Fix:** give the audit an observer for the links the walk declines, then examine or report each that has the name of a
   skill, a manifest or a plugin's directory.
-
-### `vat audit --user` does not apply the severities in the config
-
-- **Severity:** Minor · **Effort:** S · **User-visible:** yes, when a config is in the Claude directory
-- **Mechanism:** `--user` puts its results together by itself and never calls `applySeverityFilter`, so a code that
-  `validation.severity` ignores is reported, and an audit of the same plugin by its path leaves it out. The project's
-  `resources.exclude` does apply. Reproduced.
-- **Reproduce:** the first audit does not have `PACKAGED_AGENT_INSTRUCTION_FILE`; the second does.
-
-  ```bash
-  mkdir -p c/plugins/p/.claude-plugin
-  echo '{"name":"p","version":"1.0.0","description":"d","author":{"name":"T"}}' > c/plugins/p/.claude-plugin/plugin.json
-  echo '# Notes' > c/plugins/p/CLAUDE.md
-  printf 'skills:\n  include: ["skills/*/SKILL.md"]\n  defaults:\n    validation:\n      severity:\n        PACKAGED_AGENT_INSTRUCTION_FILE: ignore\n' > c/vibe-agent-toolkit.config.yaml
-  vat audit c/plugins/p
-  CLAUDE_CONFIG_DIR=$PWD/c vat audit --user
-  ```
-- **Where:** `auditUserDirectories` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** give both ways one function that leaves out, rates and merges the results.
 
 ### `vat audit --compat --settings` does not see hooks written inside `plugin.json`
 

@@ -5,7 +5,7 @@ import { classifyParseFailure, type ParseDispatcher, type ParseFailureKind, read
 import { issueLocation, mapWithConcurrency, parseShippedJson, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { openForReading, readFile } from '@vibe-agent-toolkit/utils/io';
 
-import { textOf } from './input-reads.js';
+import { naming, textOf } from './input-reads.js';
 import { readMarketplaceDefaultTargets, resolveEffectiveTargets } from './marketplace-defaults.js';
 import {
   classifyScriptFile,
@@ -51,8 +51,12 @@ function parseConfig(raw: string, path: string, marked: Parameters<typeof parseS
  * Read and parse .claude-plugin/plugin.json from the plugin directory.
  * Throws if the file does not exist or is invalid JSON.
  */
-async function readPluginManifest(pluginDir: string, locationRoot: string): Promise<PluginManifest> {
+function readPluginManifest(pluginDir: string, locationRoot: string): Promise<PluginManifest> {
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
+  return naming(manifestPath, () => pluginManifestAt(manifestPath, locationRoot));
+}
+
+async function pluginManifestAt(manifestPath: string, locationRoot: string): Promise<PluginManifest> {
   const raw = await textOf(openForReading(manifestPath));
   const manifestLocation = issueLocation(manifestPath, locationRoot);
   const parsed = parseConfig(raw, manifestLocation, 'claude-loads-a-mark');

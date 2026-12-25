@@ -50,7 +50,7 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry, unreadableGlobPathToIssue } from '../files-config.js';
+import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
@@ -136,16 +136,6 @@ export interface ExcludedReferenceDetail {
   matchedPattern?: string | undefined;
 }
 
-/** A path behind a `SCAN_PATH_UNREADABLE` issue of a {@link PackagingValidationResult}. */
-interface RefusedPath {
-  readonly absPath: string;
-  /**
-   * The message of its issue. A path outside the root that locations are relative to leaves its issue
-   * without one, and then only the message says which issue is this path's.
-   */
-  readonly message: string;
-}
-
 /**
  * Enhanced validation result using the unified framework
  */
@@ -191,12 +181,6 @@ export interface PackagingValidationResult {
 
   /** Issues suppressed by allow entries */
   ignoredErrors: AllowRecord[];
-
-  /**
-   * The paths a `files:` pattern needed and the system would not show, whether or not a severity took
-   * their `SCAN_PATH_UNREADABLE` issue out of `allErrors`. Never published.
-   */
-  refusedPaths: readonly RefusedPath[];
 
   /**
    * Capability observations rolled up from compat detectors.
@@ -914,7 +898,6 @@ export async function validateSkillForPackaging(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
-    refusedPaths: globFindings.unreadable.map((path) => ({ absPath: path.absPath, message: unreadableGlobPathToIssue(path, locationRoot).message })),
     observations,
     evidence,
     metadata: {
@@ -1042,7 +1025,6 @@ function parseLimitResult(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
-    refusedPaths: [],
     observations: [],
     evidence: [],
     metadata: {

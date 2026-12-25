@@ -2,8 +2,15 @@
 
 - **`vat audit` may now report problems it missed.** `--warn-unreferenced-files` checks the skills a config
   declares too, not only the others.
+- **`vat audit` says one fault once.** What a plugin and a skill it links, a plugin and one inside it, or a check and
+  `--compat` both met is one finding, at the file's real place. Counts of findings can go down.
+- **`vat audit --user` applies `validation.severity`** from a config in the Claude directory, as an audit of a path does.
+- **`COMPAT_NOT_CHECKED` on a plugin names the file that stopped the analysis.** A refused path outside the audited
+  directory is the finding's `link`.
 
 ### Breaking
 
 - **Library only: `SkillValidationSharedContext` requires `checkUnreferencedFiles`.** Pass `false` to keep what
   `validateSkillForPackaging` reported before.
+- **Library only: `PackagingValidationResult` has no `refusedPaths`.** Read the `SCAN_PATH_UNREADABLE` issues: each has
+  its path as `location`, or as `link` when it is outside the root.

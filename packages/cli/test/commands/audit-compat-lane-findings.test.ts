@@ -5,6 +5,7 @@
  * `status: ok`, `findings: []`, beside a stderr line saying a conflict was found.
  */
 
+import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { describe, expect, it } from 'vitest';
 
 import { compatLaneIssues, type CompatLaneAnswer } from '../../src/commands/audit/compat-lane-findings.js';
@@ -30,11 +31,10 @@ const EDIT_CONFLICT = {
 /** A plugin the analyzer read whole, with nothing unchecked. */
 const ANALYZED: CompatLaneAnswer['compatibility'] = { unchecked: [] };
 
-/** A finding the document already carries: its code, and where. */
-type Filed = readonly [code: string, location: string];
-
-const issuesOf = (answer: CompatLaneAnswer, filed: readonly Filed[] = []): ReturnType<typeof compatLaneIssues> =>
-  compatLaneIssues(PLUGIN, answer, filed.map(([code, location]) => ({ code, location })));
+const issuesOf = (answer: CompatLaneAnswer): ValidationIssue[] => {
+  const { conflicts, unchecked } = compatLaneIssues(PLUGIN, answer);
+  return [...conflicts, ...unchecked];
+};
 
 describe('compatLaneIssues', () => {
   it('says nothing for a plugin both lanes answered cleanly — and for one the settings lane was never asked about', () => {
@@ -72,29 +72,6 @@ describe('compatLaneIssues', () => {
       ['COMPAT_NOT_CHECKED', 'warning', 'plugins/my-plugin/skills/odd'],
     ]);
     expect(issues[0]?.message).toContain('Unexpected token');
-  });
-
-  const locked = { path: 'plugins/my-plugin/skills/locked/SKILL.md', reason: 'EACCES: permission denied' };
-  const lockedAnswer: CompatLaneAnswer = { compatibility: { unchecked: [locked] }, settings: { compatible: false, conflicts: [], unchecked: [locked] } };
-
-  // One refused path, one finding — however many lanes met it: the scan already filed this one.
-  it.each(['SCAN_PATH_UNREADABLE', 'SKILL_MISSING_FRONTMATTER', 'COMPAT_NOT_CHECKED'])('adds nothing for an unchecked path the document already carries the refusal of, as %s', (code) => {
-    expect(issuesOf(lockedAnswer, [[code, locked.path]])).toEqual([]);
-    // The control: the same answer with nothing filed there is a finding.
-    expect(issuesOf(lockedAnswer)).toHaveLength(1);
-  });
-
-  // The skip is for the SAME refusal, by its code — never for whatever else happens to be filed there.
-  it('still files an unchecked path that carries only an unrelated finding', () => {
-    const unrelated: readonly Filed[] = [['SKILL_DESCRIPTION_TOO_LONG', locked.path], ['CAPABILITY_LOCAL_SHELL', locked.path], ['SCAN_PATH_UNREADABLE', 'plugins/my-plugin/skills/another/SKILL.md']];
-
-    expect(issuesOf(lockedAnswer, unrelated).map((issue) => [issue.code, issue.location])).toEqual([['COMPAT_NOT_CHECKED', locked.path]]);
-  });
-
-  it('still files the plugin as unchecked when the plugin\'s own row carries an unrelated finding', () => {
-    const pluginWide: CompatLaneAnswer = { compatibility: ANALYZED, settings: { compatible: false, conflicts: [], unchecked: [{ path: PLUGIN, reason: 'the checker threw' }] } };
-
-    expect(issuesOf(pluginWide, [['PLUGIN_MISSING_VERSION', PLUGIN]]).map((issue) => [issue.code, issue.location])).toEqual([['COMPAT_NOT_CHECKED', PLUGIN]]);
   });
 
   // Both lanes failing for the whole plugin is one refused path: one finding, with the analyzer's reason.

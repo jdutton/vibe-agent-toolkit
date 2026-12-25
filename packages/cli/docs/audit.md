@@ -486,13 +486,15 @@ at, is filed on the plugin's own result, so the report's `status`, the row's
 - each `settings.conflicts[]` entry is a `SETTINGS_POLICY_CONFLICT` warning on
   the plugin, naming what is blocked and the settings file and level;
 - `compatibility: { analyzed: false }` is a `COMPAT_NOT_CHECKED` warning on the
-  plugin, with the reason;
+  plugin, with the reason, which names the file that stopped the analysis;
 - each path under `compatibility.unchecked` or `settings.unchecked` is a
-  `COMPAT_NOT_CHECKED` warning at that path, once — and not at all when the
-  report already carries that path's refusal (a `SCAN_PATH_UNREADABLE` or
-  `SKILL_MISSING_FRONTMATTER` finding there), since one refused path is one
-  finding. An unrelated finding at the same path does not suppress it, and a
-  plugin neither lane could run for gets one finding, not two.
+  `COMPAT_NOT_CHECKED` warning at that path, once.
+
+Neither is filed when the report already says that the file was not read or
+could not be used (`SCAN_PATH_UNREADABLE`, `PLUGIN_INVALID_JSON`,
+`SKILL_MISSING_FRONTMATTER`, a link to it that could not be followed): one fault
+is one finding. An unrelated finding at the same path does not suppress it, and
+a plugin neither lane could run for gets one finding, not two.
 
 Both are warnings: the run's `status` becomes `findings` and its exit code
 stays 0, as for `COMPAT_TARGET_INCOMPATIBLE`. Neither can be re-levelled or

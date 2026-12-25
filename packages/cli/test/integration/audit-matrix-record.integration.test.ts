@@ -1,4 +1,4 @@
-/** The audit matrix runs every shape it has, its record names nothing that is gone, and one fault that no shape of it shows. */
+/** The audit matrix runs every shape it has, its record names nothing that is gone, and one thing that no shape of it shows. */
 import { readdirSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -29,8 +29,7 @@ describe('the audit matrix', () => {
   });
 });
 
-/** A known fault: when --user rates its findings by the config, as an audit of a path does, this goes red. Then expect `[]`. */
-it('leaves out what the config ignores for a path, and not yet with --user', async () => {
+it('leaves out what the config ignores, for a path and with --user', async () => {
   const code = 'PACKAGED_AGENT_INSTRUCTION_FILE';
   const claude = scratch.create();
   plantFiles(claude, {
@@ -40,5 +39,5 @@ it('leaves out what the config ignores for a path, and not yet with --user', asy
   });
   const saysOf = async (way: string, path: string): Promise<string[]> => (await documentOf(way, path, {})).findings.map((finding) => finding.code).filter((found) => found === code);
   expect(await saysOf('named', safePath.join(claude, 'plugins/plug'))).toEqual([]);
-  expect(await saysOf('with --user', claude)).toEqual([code]);
+  expect(await saysOf('with --user', claude)).toEqual([]);
 });

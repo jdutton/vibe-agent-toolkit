@@ -483,8 +483,6 @@
         "a plugin with a grouped skill": ["from above"]
         "a marketplace beside a plugin it does not name": ["from above"]
       faults:
-        "hooks.json": ["is not JSON", "is UTF-16"]
-        ".mcp.json": ["is not JSON", "is UTF-16"]
         "notes.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
         "CLAUDE.md": ["is in the plugin"]
     - wrong: "says it though it is excluded"
@@ -492,14 +490,6 @@
         "a marketplace that holds a plugin, in a git repository": ["from above", "named"]
       faults:
         "notes.md": ["is at the end of too many links"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
-        "a marketplace one plugin of which links back": ["from above", "its plugin named"]
-        "a marketplace two plugins of which link back": ["from above", "its plugin named"]
-      faults:
-        "hooks.json": ["is not JSON"]
-        ".mcp.json": ["is not JSON"]
     - wrong: "says it though it is excluded"
       at:
         "a plugin with a plugin in it": ["named"]
@@ -510,9 +500,6 @@
       at:
         "a plugin with a skill linked from outside the tree": ["from above"]
       faults:
-        "hooks.json": ["is not JSON", "is UTF-16"]
-        ".mcp.json": ["is not JSON", "is UTF-16"]
-        "notes.md": ["is too deep to parse"]
         "CLAUDE.md": ["is in the plugin"]
     - wrong: "says it though it is excluded"
       at:
@@ -525,8 +512,6 @@
       at:
         "a plugin with a grouped skill": ["named"]
       faults:
-        "hooks.json": ["is not JSON", "is UTF-16"]
-        ".mcp.json": ["is not JSON", "is UTF-16"]
         "CLAUDE.md": ["is in the plugin"]
 - cause: "The --compat analysis walks each plugin again, without --exclude."
   wrongs:
@@ -534,117 +519,7 @@
       at:
         "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
       faults:
-        "plugin.json": ["may not be read"]
-        "hooks.json": ["may not be read", "is a directory", "is at the end of too many links"]
-        ".mcp.json": ["may not be read", "is a directory", "is at the end of too many links"]
-        "SKILL.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
-        "the hooks directory": ["may not be read", "is at the end of too many links"]
-        "the skill directory": ["may not be read", "is at the end of too many links"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above"]
-      faults:
-        "hooks.json": ["may not be read", "is a directory", "is at the end of too many links"]
-        ".mcp.json": ["may not be read", "is a directory", "is at the end of too many links"]
-        "marketplace.json": ["may not be read", "is at the end of too many links"]
-        "SKILL.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
-        "the hooks directory": ["may not be read", "is at the end of too many links"]
-        "the skill directory": ["may not be read", "is at the end of too many links"]
-- cause: "The --compat analysis reports a file it could not use beside the validation that reports the same file."
-  wrongs:
-    - wrong: "false COMPAT_NOT_CHECKED on t/plugins/plug"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16"]
-        "marketplace.json": ["is a directory"]
-    - wrong: "false COMPAT_NOT_CHECKED on t/plugins/plug"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16", "is a directory"]
-    - wrong: "false COMPAT_NOT_CHECKED on ?"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["its plugin named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16", "is a directory"]
-    - wrong: "says it more than once: COMPAT_NOT_CHECKED, SCAN_PATH_UNREADABLE"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above"]
-      faults:
-        "plugin.json": ["may not be read"]
-        "marketplace.json": ["may not be read"]
-        "the hooks directory": ["is at the end of too many links"]
-        "the skill directory": ["is at the end of too many links"]
-    - wrong: "says it more than once: COMPAT_NOT_CHECKED, SCAN_PATH_UNREADABLE"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
-      faults:
-        "plugin.json": ["may not be read"]
-        "the hooks directory": ["is at the end of too many links"]
-        "the skill directory": ["is at the end of too many links"]
-    - wrong: "says it more than once: COMPAT_NOT_CHECKED, PLUGIN_INVALID_JSON"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
-      faults:
-        "hooks.json": ["is not JSON", "is UTF-16"]
-        ".mcp.json": ["is not JSON", "is UTF-16"]
-    - wrong: "says it more than once: COMPAT_NOT_CHECKED, RESOURCE_PARSE_LIMIT_EXCEEDED"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
-      faults:
         "SKILL.md": ["is too deep to parse"]
-        "notes.md": ["is too deep to parse"]
-    - wrong: "says it more than once: COMPAT_NOT_CHECKED, LINK_INTEGRITY_BROKEN"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
-      faults:
-        "notes.md": ["may not be read", "is a directory"]
-    - wrong: "says it more than once: COMPAT_NOT_CHECKED, LINK_TARGET_UNREADABLE"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above", "named", "its plugin named"]
-      faults:
-        "notes.md": ["is at the end of too many links"]
-- cause: "A linked skill is validated where it is, and again as a part of the plugin that links it, under the other spelling."
-  wrongs:
-    - wrong: "says it more than once: PLUGIN_INVALID_JSON, SKILL_MISSING_FRONTMATTER"
-      at:
-        "a plugin with a linked skill": ["from above"]
-      faults:
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16"]
-    - wrong: "says it more than once: RESOURCE_PARSE_LIMIT_EXCEEDED, RESOURCE_PARSE_LIMIT_EXCEEDED"
-      at:
-        "a plugin with a linked skill": ["from above"]
-      faults:
-        "SKILL.md": ["is too deep to parse"]
-        "notes.md": ["is too deep to parse"]
-    - wrong: "says it more than once: SCAN_PATH_UNREADABLE, SCAN_PATH_UNREADABLE"
-      at:
-        "a plugin with a linked skill": ["from above"]
-      faults:
-        "SKILL.md": ["may not be read"]
-        "the skill directory": ["may not be read"]
-- cause: "A plugin in a plugin is searched for itself, and again as a part of the outer one."
-  wrongs:
-    - wrong: "says it more than once: PACKAGED_AGENT_INSTRUCTION_FILE, PACKAGED_AGENT_INSTRUCTION_FILE"
-      at:
-        "a plugin with a plugin in it": ["from above"]
-      faults:
-        "CLAUDE.md": ["is in the plugin"]
-    - wrong: "says it more than once: SCAN_PATH_UNREADABLE, SCAN_PATH_UNREADABLE"
-      at:
-        "a plugin with a plugin in it": ["from above"]
-      faults:
-        "the hooks directory": ["may not be read"]
-        "the skill directory": ["may not be read"]
-- cause: "The skill at a plugin's root reports what it links, and the plugin's inventory reports it again."
-  wrongs:
-    - wrong: "says it more than once: RESOURCE_PARSE_LIMIT_EXCEEDED, RESOURCE_PARSE_LIMIT_EXCEEDED"
-      at:
-        "a plugin that is a skill": ["named"]
-        "a marketplace that is the plugin and a skill": ["named"]
-      faults:
-        "notes.md": ["is too deep to parse"]
 - cause: "A named marketplace is asked about the plugins it names; one beside them that it does not name is met only from above."
   doubtful: true
   wrongs:
@@ -740,11 +615,6 @@
       faults:
         "plugin.json": ["is a directory"]
         "SKILL.md": ["is a directory"]
-    - wrong: "says nothing of it"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above"]
-      faults:
-        "marketplace.json": ["is a directory"]
     - wrong: "says nothing of it"
       at:
         "a plugin beside a marketplace of another": ["from above"]

@@ -15,7 +15,7 @@
  * severity, never whether the command fails.
  *
  * The rows drive `buildAuditReport` (exported `@internal` for exactly this) rather
- * than `applySeverityFilter`, because the defect was not in the resolver — the
+ * than `mergeResults`, because the defect was not in the resolver — the
  * resolver was already shared and already correct. It was that this command never
  * asked it about this section, which is a fact about the CALLER and invisible to a
  * test of the merge function.

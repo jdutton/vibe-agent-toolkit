@@ -543,7 +543,7 @@ function listMarkdownFiles(
 }
 
 /** The files a skill's links reach, SKILL.md aside. */
-export interface ReachedFiles {
+interface ReachedFiles {
   /** Those the walk read: each may also name a file in words. */
   readonly read: readonly string[];
   /** Whether a file the walk did not read is one a link points at, or one the skill has another use for. */
