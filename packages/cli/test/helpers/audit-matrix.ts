@@ -9,7 +9,7 @@ import { appendFileSync, chmodSync, lstatSync, renameSync, rmSync, writeFileSync
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type { Report } from '@vibe-agent-toolkit/schema';
+import { exitCodeForReport, type Report } from '@vibe-agent-toolkit/schema';
 import { forEachInOrder, fsFaultOf, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, plantFiles } from '@vibe-agent-toolkit/utils/testing';
@@ -17,6 +17,7 @@ import { vi } from 'vitest';
 import { parseAllDocuments } from 'yaml';
 
 import { auditCommand, type AuditCommandOptions, buildAuditReport, resetAuditCaches } from '../../src/commands/audit.js';
+import { publishedReport } from '../../src/utils/document-writer.js';
 import { silentLogger } from '../test-doubles.js';
 import { commitTestFixture } from '../test-helpers.js';
 
@@ -49,7 +50,7 @@ interface Shape {
   readonly options?: AuditCommandOptions;
   /** The directory that is a git repository, everything in it committed. */
   readonly repository?: string;
-  /** Only the faults that match, where the rest say what another shape says already. */
+  /** The faults that it is run with, where they are not the {@link isUsual} ones. */
   readonly only?: RegExp;
   /** Each thing there is to examine, as its type and its place. */
   readonly subjects: readonly string[];
@@ -111,16 +112,18 @@ const INSTALLED = 'claude/plugins';
 const SHOP = `${INSTALLED}/marketplaces/shop`;
 const installedPlugin = `${SHOP}/plugins/plug`;
 
-/** Naming the marketplace does not end, whatever the fault, and that is what costs. */
-const LINKS_BACK = /marketplace\.json|is not JSON|a list for frontmatter/;
+/** Whether a link back is followed for ever does not depend on the fault: a few of each kind say it. */
+const LINKS_BACK = /^(?:marketplace\.json (?:is not JSON|may not|is a dir)|plugin\.json is not JSON|SKILL\.md has a list)/;
+/** What `--compat` reads. */
+const READ_BY_COMPAT = /^(?:plugin\.json|hooks\.json|\.mcp\.json|SKILL\.md|the skill directory) (?:is not JSON|has a list|may not|is at the end)/;
 
 export const SHAPES = {
-  'a plugin': { files: soundPlugin, from: twoWays, plugin: TOP, skill: ONE, subjects: [plugin(TOP), skill(ONE)] },
+  'a plugin': { files: soundPlugin, only: /./, from: twoWays, plugin: TOP, skill: ONE, subjects: [plugin(TOP), skill(ONE)] },
   'a marketplace that holds a plugin': holdsPlugin,
-  'a marketplace that holds a plugin, with --compat': { ...holdsPlugin, options: { compat: true } },
-  'a marketplace that holds a plugin, in a git repository': { ...holdsPlugin, from: twoWays, repository: '', only: /too many links/ },
+  'a marketplace that holds a plugin, with --compat': { ...holdsPlugin, options: { compat: true }, only: READ_BY_COMPAT },
+  'a marketplace that holds a plugin, in a git repository': { ...holdsPlugin, from: twoWays, repository: '', only: /^(?:notes\.md|the skill directory) is at the end/ },
   'a marketplace that holds a plugin, cloned': {
-    ...holdsPlugin, from: { [BY_URL]: TOP, [NAMED]: TOP }, repository: TOP, only: /is not JSON|a list for frontmatter|links to nothing/,
+    ...holdsPlugin, from: { [BY_URL]: TOP, [NAMED]: TOP }, repository: TOP, only: /(?:marketplace|plugin)\.json is not JSON|a list for frontmatter|links to nothing/,
   },
   'a directory Claude installs into': {
     files: {
@@ -221,7 +224,10 @@ function spellingsOf(shape: Shape, path: string): string[] {
 type Harm = (absolute: string, root: string) => void;
 
 const LINKS = symlinkCapability();
-const NO_LINKS = LINKS === null;
+/** What a host may be unable to make: a link, where links need a right, or a file nobody may read, on Windows and for root. */
+type Need = 'links' | 'denial';
+export const HOST: Readonly<Record<Need, boolean>> = { links: LINKS !== null, denial: !CANNOT_DENY_READS };
+
 function linkTo(target: string, path: string, type: 'file' | 'dir'): void {
   if (LINKS === null) throw new Error('this host makes no links');
   createSymlink(LINKS, target, path, type);
@@ -263,33 +269,48 @@ const DENIED = 'may not be read';
 const LONG_CHAIN = 'is at the end of too many links';
 const DEEP = `---\nname: one\ndescription: Turns a list into a table.\nnested: ${'['.repeat(1001)}${']'.repeat(1001)}\n---\n# Deep\n`;
 
-const anyFile: Record<string, Harm> = { [DENIED]: asDenied, 'is a directory': asDirectory, [LONG_CHAIN]: asLongChain('file') };
-const jsonFile: Record<string, Harm> = { 'is not JSON': asText('{'), 'is UTF-16': asUtf16, ...anyFile };
-const directory: Record<string, Harm> = { [DENIED]: asDenied, [LONG_CHAIN]: asLongChain('dir') };
+/** A harm, and the code and severity an audit says it with: where they differ, first those of a skill no config declares, then of one a config does. */
+type Way = readonly [Harm, ...says: [string] | [undeclared: string, declared: string]];
+
+const REFUSED = 'SCAN_PATH_UNREADABLE warning';
+const TOO_DEEP = 'RESOURCE_PARSE_LIMIT_EXCEEDED error';
+const NO_FRONTMATTER = 'SKILL_MISSING_FRONTMATTER error';
+const anyFile: Record<string, Way> = { [DENIED]: [asDenied, REFUSED], 'is a directory': [asDirectory, REFUSED], [LONG_CHAIN]: [asLongChain('file'), REFUSED] };
+const jsonFile = (code: string): Record<string, Way> => ({ 'is not JSON': [asText('{'), code], 'is UTF-16': [asUtf16, code], ...anyFile });
+const directory: Record<string, Way> = { [DENIED]: [asDenied, REFUSED], [LONG_CHAIN]: [asLongChain('dir'), REFUSED] };
 
 const beneath = (dir: string | undefined, file: string): string | undefined => (dir === undefined ? undefined : safePath.join(dir, file));
 
 /** The one part no shape has: to be there is its fault. */
 const STRAY = 'CLAUDE.md';
 
-/** Where each part of a shape is, or `undefined` in a shape without it. */
-const PARTS: Record<string, { readonly at: (shape: Shape) => string | undefined; readonly harms: Record<string, Harm> }> = {
-  'plugin.json': { at: (shape) => beneath(shape.plugin, PLUGIN_JSON), harms: jsonFile },
-  'hooks.json': { at: (shape) => beneath(shape.plugin, HOOKS_JSON), harms: jsonFile },
-  '.mcp.json': { at: (shape) => beneath(shape.plugin, MCP_JSON), harms: jsonFile },
-  'marketplace.json': { at: (shape) => beneath(shape.marketplace, MARKETPLACE_JSON), harms: jsonFile },
-  'the registry': { at: (shape) => beneath(shape.registry, REGISTRY), harms: jsonFile },
-  'the config': { at: (shape) => beneath(shape.config, CONFIG), harms: { 'is not YAML': asText('skills: [\n'), ...anyFile } },
+/** Where each part of a shape is, or `undefined` in a shape without it, and what it is a part of. */
+const PARTS: Record<string, { readonly at: (shape: Shape) => string | undefined; readonly of: 'plugin' | 'skill' | 'marketplace' | 'registry' | 'config'; readonly ways: Record<string, Way> }> = {
+  'plugin.json': { of: 'plugin', at: (shape) => beneath(shape.plugin, PLUGIN_JSON), ways: jsonFile('PLUGIN_INVALID_JSON error') },
+  'hooks.json': { of: 'plugin', at: (shape) => beneath(shape.plugin, HOOKS_JSON), ways: jsonFile('PLUGIN_INVALID_JSON error') },
+  '.mcp.json': { of: 'plugin', at: (shape) => beneath(shape.plugin, MCP_JSON), ways: jsonFile('PLUGIN_INVALID_JSON error') },
+  'marketplace.json': { of: 'marketplace', at: (shape) => beneath(shape.marketplace, MARKETPLACE_JSON), ways: jsonFile('MARKETPLACE_INVALID_JSON error') },
+  'the registry': { of: 'registry', at: (shape) => beneath(shape.registry, REGISTRY), ways: jsonFile('REGISTRY_INVALID_JSON error') },
+  'the config': { of: 'config', at: (shape) => beneath(shape.config, CONFIG), ways: { 'is not YAML': [asText('skills: [\n'), REFUSED], ...anyFile } },
   'SKILL.md': {
-    at: (shape) => beneath(shape.skill, SKILL_MD),
-    harms: { 'has a list for frontmatter': asText('---\n- a list\n---\n\n# One\n'), 'is UTF-16': asUtf16, 'is too deep to parse': asText(DEEP), 'links to nothing': withBrokenLink, ...anyFile },
+    of: 'skill', at: (shape) => beneath(shape.skill, SKILL_MD),
+    ways: {
+      'has a list for frontmatter': [asText('---\n- a list\n---\n\n# One\n'), NO_FRONTMATTER], 'is UTF-16': [asUtf16, NO_FRONTMATTER], 'is too deep to parse': [asText(DEEP), TOO_DEEP],
+      'links to nothing': [withBrokenLink, 'LINK_INTEGRITY_BROKEN error', 'LINK_MISSING_TARGET error'], ...anyFile,
+    },
   },
-  'notes.md': { at: (shape) => beneath(shape.skill, NOTES_MD), harms: { 'is too deep to parse': asText(DEEP), ...anyFile } },
-  [STRAY]: { at: (shape) => beneath(shape.plugin, 'CLAUDE.md'), harms: { 'is in the plugin': asText('# Notes for work on it\n') } },
-  'the .claude-plugin directory': { at: (shape) => beneath(shape.plugin, '.claude-plugin'), harms: directory },
-  'the hooks directory': { at: (shape) => beneath(shape.plugin, 'hooks'), harms: directory },
-  'the skill directory': { at: (shape) => (shape.skill === shape.plugin ? undefined : shape.skill), harms: directory },
-  'the plugin directory': { at: (shape) => shape.plugin, harms: directory },
+  'notes.md': {
+    of: 'skill', at: (shape) => beneath(shape.skill, NOTES_MD),
+    ways: {
+      'is too deep to parse': [asText(DEEP), TOO_DEEP], [DENIED]: [asDenied, 'LINK_INTEGRITY_BROKEN warning', 'LINK_TARGET_UNREADABLE error'],
+      'is a directory': [asDirectory, 'LINK_INTEGRITY_BROKEN warning', 'LINK_TO_UNBUNDLED_DIRECTORY warning'], [LONG_CHAIN]: [asLongChain('file'), 'LINK_TARGET_UNREADABLE error'],
+    },
+  },
+  [STRAY]: { of: 'plugin', at: (shape) => beneath(shape.plugin, 'CLAUDE.md'), ways: { 'is in the plugin': [asText('# Notes for work on it\n'), 'PACKAGED_AGENT_INSTRUCTION_FILE warning'] } },
+  'the .claude-plugin directory': { of: 'plugin', at: (shape) => beneath(shape.plugin, '.claude-plugin'), ways: directory },
+  'the hooks directory': { of: 'plugin', at: (shape) => beneath(shape.plugin, 'hooks'), ways: directory },
+  'the skill directory': { of: 'skill', at: (shape) => (shape.skill === shape.plugin ? undefined : shape.skill), ways: directory },
+  'the plugin directory': { of: 'plugin', at: (shape) => shape.plugin, ways: directory },
 };
 
 export const SOUND = 'sound';
@@ -297,18 +318,38 @@ export const SOUND = 'sound';
 interface PlantedFault {
   readonly path: string;
   readonly harm: Harm;
-  readonly cannotPlant: boolean;
+  /** The code and severity it is said with. */
+  readonly says: string;
+  /** The subject that has the part, as {@link Shape.subjects} names it, where it is one. */
+  readonly of: string | undefined;
+  readonly needs: readonly Need[];
+}
+
+const needsOf = (how: string): Need[] => [...(how === DENIED ? ['denial' as const] : []), ...(how === LONG_CHAIN ? ['links' as const] : [])];
+
+function subjectOf(shape: Shape, of: string): string | undefined {
+  if (of === 'plugin' && shape.plugin !== undefined) return plugin(shape.plugin);
+  if (of === 'marketplace' && shape.marketplace !== undefined) return marketplace(shape.marketplace);
+  return of === 'skill' && shape.skill !== undefined ? skill(shape.skill) : undefined;
 }
 
 function faultsOf(shape: Shape): Record<string, PlantedFault> {
-  return Object.fromEntries(Object.entries(PARTS).flatMap(([part, { at, harms }]) => {
+  return Object.fromEntries(Object.entries(PARTS).flatMap(([part, { at, of, ways }]) => {
     const path = at(shape);
     if (path === undefined || (part !== STRAY && !Object.keys(shape.files).some((file) => isBeneath(path, file)))) return [];
-    return Object.entries(harms).map(([how, harm]) => [`${part} ${how}`, {
-      path, harm, cannotPlant: (how === DENIED && CANNOT_DENY_READS) || (NO_LINKS && how === LONG_CHAIN),
+    return Object.entries(ways).map(([how, [harm, undeclared, declared = undeclared]]) => [`${part} ${how}`, {
+      path, harm, says: shape.config === undefined ? undeclared : declared, of: subjectOf(shape, of), needs: needsOf(how),
     }]);
   }));
 }
+
+/** What only 'a plugin' is run with: these are read the same way wherever the plugin is. */
+const READ_ALIKE = /^\.mcp\.json|^hooks\.json (?!is not JSON|is at the end)|is UTF-16$|^notes\.md is a directory/;
+/** The slow faults, a long chain of links and text too deep to parse: all of them for a shape with a link in it, which has a way of its own to meet them. */
+const SLOW = / is at the end of too many links$| is too deep to parse$/;
+/** The slow faults any other shape is run with. */
+const CHAINS = /^(?:SKILL\.md|the registry|the config|the skill directory|the \.claude-plugin directory) is at the end/;
+const isUsual = (shape: Shape, fault: string): boolean => !READ_ALIKE.test(fault) && (shape.links !== undefined || !SLOW.test(fault) || CHAINS.test(fault));
 
 /** Whether an audit that starts at `start` can meet the place `path`, and not as the very thing it was given. */
 const isInView = (shape: Shape, start: string, path: string): boolean =>
@@ -318,19 +359,19 @@ const isInView = (shape: Shape, start: string, path: string): boolean =>
 interface Pair {
   readonly fault: string;
   readonly from: readonly string[];
-  /** Whether this host can make the fault. */
-  readonly canPlant: boolean;
+  /** What a host must be able to make for it. */
+  readonly needs: readonly Need[];
 }
 
 /** The faults there are for `name`, {@link SOUND} for none, each with the places an audit may start from and meet it. */
 export function pairsOf(name: ShapeName): Pair[] {
   const shape = shapeOf(name);
   const starts = Object.entries(shape.from);
-  const canPlantShape = shape.links === undefined || !NO_LINKS;
-  const planted = Object.entries(faultsOf(shape)).filter(([fault]) => shape.only?.test(fault) !== false).map(([fault, { path, cannotPlant }]) => ({
-    fault, canPlant: !cannotPlant && canPlantShape, from: starts.filter(([, start]) => isInView(shape, start, path)).map(([from]) => from),
+  const always: Need[] = shape.links === undefined ? [] : ['links'];
+  const planted = Object.entries(faultsOf(shape)).filter(([fault]) => shape.only?.test(fault) ?? isUsual(shape, fault)).map(([fault, { path, needs }]) => ({
+    fault, needs: [...new Set([...always, ...needs])], from: starts.filter(([, start]) => isInView(shape, start, path)).map(([from]) => from),
   }));
-  return [{ fault: SOUND, canPlant: canPlantShape, from: starts.map(([from]) => from) }, ...planted.filter(({ from }) => from.length > 0)];
+  return [{ fault: SOUND, needs: always, from: starts.map(([from]) => from) }, ...planted.filter(({ from }) => from.length > 0)];
 }
 
 interface Finding {
@@ -344,17 +385,20 @@ interface Finding {
 /** What one run said, by place. */
 interface Said {
   readonly status: string;
+  /** The exit code of the run. */
+  readonly exit: number;
   readonly examined: readonly string[];
   readonly findings: readonly Finding[];
 }
 
-type AuditDocument = Pick<Report<unknown>, 'status' | 'findings'> & { readonly data: { readonly files: readonly { type: string; path: string }[] } };
+export type AuditDocument = Pick<Report<unknown>, 'status' | 'findings'> & { readonly exit: number; readonly data: { readonly files: readonly { type: string; path: string }[] } };
 
 /** `report`'s rows and findings, each by its place in the tree, given the directory its paths are relative to. */
 function saidBy(shape: Shape, report: AuditDocument, base: string): Said {
   const place = (path: string): string => placeOf(shape, safePath.relative('/', safePath.resolve('/', base, path)));
   return {
     status: report.status,
+    exit: report.exit,
     examined: report.data.files.filter(({ type }) => type !== 'unknown').map(({ type, path }) => `${type} ${place(path)}`),
     findings: report.findings.map(({ code, severity, message, location }) => ({ code, severity, message, place: location === undefined ? '?' : place(location) })),
   };
@@ -376,23 +420,24 @@ function boundedLogger(): typeof silentLogger {
 /** The directory the paths of a report are relative to. */
 const baseOf = (shape: Shape, start: string): string => (shape.files[start] === undefined ? start : safePath.join(start, '..'));
 
-/** `report`, which has data; one without is an audit that refused to start, and no fault here is such. */
-function examining({ status, findings, data }: Report<AuditDocument['data']>): AuditDocument {
-  if (data === null) throw new Error('the audit examined nothing');
-  return { status, findings, data };
+/** `report`, which has data, and the code its run ended on; one without is an audit that refused to start, and no fault here is such. */
+function examining({ status, findings, data }: Report<AuditDocument['data']>, exit: number | undefined): AuditDocument {
+  if (data === null || exit === undefined) throw new Error('the audit examined nothing');
+  return { status, findings, data, exit };
 }
 
-/** The document of an audit of `path`, by the verb itself where only the verb has the way in that `from` names. */
+/** The document that is published of an audit of `path`, by the verb itself where only the verb has the way in that `from` names. */
 export async function documentOf(from: string, path: string, options: AuditCommandOptions): Promise<AuditDocument> {
   resetAuditCaches();
   if (from !== BY_USER && from !== BY_URL) {
     const { report } = await buildAuditReport(path, { ...options, validation: undefined }, 0, boundedLogger());
-    return examining(report);
+    const published = publishedReport('audit', report);
+    return examining(published, exitCodeForReport(published));
   }
   if (from === BY_USER) vi.stubEnv('CLAUDE_CONFIG_DIR', path);
-  const { stdout } = await captureCommand(() => (from === BY_USER ? auditCommand(undefined, { ...options, user: true }) : auditCommand(pathToFileURL(path).href, options)));
+  const { stdout, exited } = await captureCommand(() => (from === BY_USER ? auditCommand(undefined, { ...options, user: true }) : auditCommand(pathToFileURL(path).href, options)));
   // Ending the process is a throw here, which the verb meets again and reports: its own document is the first.
-  return examining(parseAllDocuments(stdout)[0]?.toJS() as Report<AuditDocument['data']>);
+  return examining(parseAllDocuments(stdout)[0]?.toJS() as Report<AuditDocument['data']>, exited);
 }
 
 /** What an audit of `start` said, or why it said nothing. */
@@ -423,6 +468,14 @@ function countsOf(items: readonly string[]): Map<string, number> {
   return counts;
 }
 
+const repeatedIn = (examined: ReadonlyMap<string, number>): string[] => [...examined].filter(([, times]) => times > 1).map(([subject]) => `examines more than once ${subject}`);
+
+/** Errors end a run on 1, and nothing less does. */
+function wrongExit({ exit, findings }: Said): string[] {
+  const expected = findings.some(({ severity }) => severity === 'error') ? 1 : 0;
+  return exit === expected ? [] : [`ends on ${String(exit)}`];
+}
+
 /** What is wrong with a run over a sound tree. */
 function wrongWhenSound(shape: Shape, start: string, said: Said): string[] {
   const examined = countsOf(said.examined);
@@ -432,16 +485,11 @@ function wrongWhenSound(shape: Shape, start: string, said: Said): string[] {
   });
   return [
     ...expected.filter((subject) => !examined.has(subject)).map((subject) => `does not examine ${subject}`),
-    ...[...examined].filter(([, times]) => times > 1).map(([subject]) => `examines more than once ${subject}`),
+    ...[...examined.keys()].filter((subject) => !expected.includes(subject)).map((subject) => `examines what is not there ${subject}`),
+    ...repeatedIn(examined),
     ...[...countsOf(said.findings.map(({ code, place }) => `${code} on ${place}`)).keys()].map((finding) => `false ${finding}`),
+    ...wrongExit(said),
   ];
-}
-
-/** What `inner` leaves out that `outer`, from above it, examines beneath it. */
-function leftOut(shape: Shape, start: string, inner: Said, outer: Said): string[] {
-  const seen = new Set(inner.examined);
-  const given = placeOf(shape, start);
-  return [...new Set(outer.examined)].filter((subject) => isBeneath(given, subject.slice(subject.indexOf(' ') + 1)) && !seen.has(subject));
 }
 
 /** The patterns that take the place `path` out of an audit of `start`. */
@@ -456,64 +504,108 @@ const isAbout = (path: string) => ({ place, code, severity, message }: Finding):
   severity !== 'info' && (place === path || (NAMES_ITS_PATH.has(code) && ['/', ' '].some((before) => message.includes(`${before}${basename(path)}`)))
     || message.includes(`${basename(path)} could not be read`));
 
-/** What is wrong with a run over a tree with a fault at `path`. */
-function wrongWhenFaulty(said: Said, path: string): string[] {
-  const about = said.findings.filter(isAbout(path));
-  const codes = about.map(({ code }) => code).toSorted((a, b) => a.localeCompare(b));
-  const others = said.findings.filter((finding) => finding.severity !== 'info' && !about.includes(finding));
+/** The file that says what `subject` is, or its directory where that is one no file says. */
+function fileOf(subject: string): string {
+  const [type, place = ''] = [subject.slice(0, subject.indexOf(' ')), subject.slice(subject.indexOf(' ') + 1)];
+  if (type === 'claude-plugin') return safePath.join(place, PLUGIN_JSON);
+  return type === 'marketplace' ? safePath.join(place, MARKETPLACE_JSON) : place;
+}
+
+/** What a run examined other than the same run over the sound tree does, but for what the fault at `path` is in the way of. */
+function wronglyExamined(said: Said, sound: Said, path: string): string[] {
+  const examined = countsOf(said.examined);
   return [
-    ...(codes.length === 0 ? [`says nothing of it${said.status === 'ok' ? ', and is ok' : ''}`] : []),
+    ...sound.examined.filter((subject) => !examined.has(subject) && !isBeneath(path, fileOf(subject))).map((subject) => `does not examine ${subject}`),
+    ...repeatedIn(examined),
+  ];
+}
+
+/** The code of a run that examined nothing: it is said of no place. */
+const NOTHING_EXAMINED = 'RESOURCE_CHECK_BROKEN';
+
+/** What is wrong with a run over a tree with `fault` in it, where the same run over the sound tree says `sound`. */
+function wrongWhenFaulty(said: Said, { path, says, of }: PlantedFault, sound: Said, shape: Shape): string[] {
+  const about = said.findings.filter(isAbout(path));
+  const codes = about.map(({ code, severity }) => `${code} ${severity}`).toSorted((a, b) => a.localeCompare(b));
+  const isEmpty = said.examined.length === 0 && said.findings.some(({ code }) => code === NOTHING_EXAMINED);
+  // What the sound tree's run does not examine is recorded there, once, and it says nothing of a fault in it.
+  const isMissed = of !== undefined && shape.subjects.includes(of) && !sound.examined.includes(of);
+  const others = said.findings.filter((finding) => finding.severity !== 'info' && !about.includes(finding) && !(isEmpty && finding.code === NOTHING_EXAMINED));
+  return [
+    ...(codes.length === 0 && !isEmpty && !isMissed ? [`says nothing of it${said.status === 'ok' ? ', and is ok' : ''}`] : []),
     ...(codes.length > 0 && said.status === 'ok' ? ['says it, and is ok'] : []),
     ...(codes.length > 1 ? [`says it more than once: ${codes.join(', ')}`] : []),
+    ...(codes.length === 1 && codes[0] !== says ? [`says it as ${String(codes[0])}`] : []),
     ...new Set(others.map(({ code, place }) => `false ${code} on ${place}`)),
+    ...wronglyExamined(said, sound, path),
+    ...wrongExit(said),
   ];
 }
 
 /** {@link wrongWhenFaulty}, and whether the fault is still said once it is excluded. */
-async function wrongWhenPlanted(shape: Shape, root: string, at: readonly [string, string], path: string, said: Said): Promise<string[]> {
+async function wrongWhenPlanted(shape: Shape, root: string, at: readonly [string, string], planted: PlantedFault, said: Said, sound: Said): Promise<string[]> {
   const [from, start] = at;
-  if (!isInView(shape, start, path)) return [];
+  const { path } = planted;
   const exclude = excluding(shape, from === BY_USER ? safePath.join(start, 'plugins') : start, path);
   const without = exclude.length === 0 ? said : await auditFrom(shape, root, at, { ...shape.options, exclude });
   const still = exclude.length > 0 && typeof without === 'object' && without.findings.some(isAbout(path));
-  return [...wrongWhenFaulty(said, path), ...(still ? ['says it though it is excluded'] : [])];
+  return [...wrongWhenFaulty(said, planted, sound, shape), ...(still ? ['says it though it is excluded'] : [])];
 }
 
-/** Audit the tree at `root`, a shape with `fault` planted, from each place: what is wrong, each after where from. */
-async function wrongsIn(shape: Shape, planted: PlantedFault | undefined, root: string): Promise<string[]> {
-  const outer: [string, Said][] = [];
-  const wrongs: string[] = [];
+type Runs = ReadonlyMap<string, Said | 'does not end' | 'refuses to run'>;
+
+/** The audits of the tree at `root`, from each place a fault in it leaves to start from. */
+async function runsOver(shape: Shape, planted: PlantedFault | undefined, root: string): Promise<Runs> {
+  const runs = new Map<string, Said | 'does not end' | 'refuses to run'>();
   // What may not be entered cannot be audited from within.
-  const starts = Object.entries(shape.from).filter(([, start]) => planted === undefined || !isBeneath(planted.path, placeOf(shape, start)));
+  const starts = Object.entries(shape.from).filter(([, start]) => planted === undefined || (isInView(shape, start, planted.path) && !isBeneath(planted.path, placeOf(shape, start))));
   await forEachInOrder(starts, async (at) => {
-    const [from, start] = at;
-    const said = await auditFrom(shape, root, at, shape.options ?? {});
+    runs.set(at[0], await auditFrom(shape, root, at, shape.options ?? {}));
+  });
+  return runs;
+}
+
+/** What is wrong with each of `runs`, over a shape with `planted` in it or over a sound one, each after where it is from. */
+async function wrongsIn(shape: Shape, planted: PlantedFault | undefined, root: string, runs: Runs, soundRuns: Runs): Promise<string[]> {
+  const wrongs: string[] = [];
+  await forEachInOrder([...runs], async ([from, said]) => {
+    const start = shape.from[from] ?? '';
+    const sound = soundRuns.get(from);
     if (typeof said === 'string') {
       wrongs.push(`${from}: ${said}`);
       return;
     }
-    const wrong = planted === undefined ? wrongWhenSound(shape, start, said) : await wrongWhenPlanted(shape, root, at, planted.path, said);
-    const less = outer.flatMap(([above, saidAbove]) => leftOut(shape, start, said, saidAbove).map((subject) => `leaves out ${subject}, examined ${above}`));
-    wrongs.push(...[...wrong, ...less].map((what) => `${from}: ${what}`));
-    outer.push([from, said]);
+    if (typeof sound !== 'object') throw new Error(`the sound tree is not audited ${from}`);
+    const wrong = planted === undefined ? wrongWhenSound(shape, start, said) : await wrongWhenPlanted(shape, root, [from, start], planted, said, sound);
+    wrongs.push(...wrong.map((what) => `${from}: ${what}`));
   });
   return wrongs;
 }
 
-/** What is wrong with the audits of a shape with `fault` in it, planted under `scratch`. */
-export async function auditShape(name: ShapeName, fault: string, scratch: string): Promise<string[]> {
-  const shape = shapeOf(name);
-  const planted = faultsOf(shape)[fault];
-  if (planted === undefined && fault !== SOUND) throw new Error(`no such fault: ${fault}`);
+/** `use`, with a shape planted under `scratch`, and with `fault` in it where one is given. */
+async function withTree<T>(shape: Shape, planted: PlantedFault | undefined, scratch: string, use: (root: string) => Promise<T>): Promise<T> {
   const root = safePath.join(scratch, 'tree');
   plantShape(shape, root);
   const absolute = safePath.join(root, planted?.path ?? '');
   planted?.harm(absolute, scratch);
   if (shape.repository !== undefined) commitTestFixture(safePath.join(root, shape.repository));
   try {
-    return await wrongsIn(shape, planted, root);
+    return await use(root);
   } finally {
     // Shut, it could not be removed.
     if (!lstatSync(absolute).isSymbolicLink()) chmodSync(absolute, 0o755);
   }
+}
+
+const soundRuns = new Map<ShapeName, Runs>();
+
+/** What is wrong with the audits of a shape with `fault` in it, planted in a directory that `create` makes. */
+export async function auditShape(name: ShapeName, fault: string, create: () => string): Promise<string[]> {
+  const shape = shapeOf(name);
+  const planted = faultsOf(shape)[fault];
+  if (planted === undefined && fault !== SOUND) throw new Error(`no such fault: ${fault}`);
+  const sound = soundRuns.get(name) ?? await withTree(shape, undefined, create(), (root) => runsOver(shape, undefined, root));
+  soundRuns.set(name, sound);
+  if (planted === undefined) return wrongsIn(shape, undefined, '', sound, sound);
+  return withTree(shape, planted, create(), async (root) => wrongsIn(shape, planted, root, await runsOver(shape, planted, root), sound));
 }

@@ -10,24 +10,17 @@ import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { expect, vi } from 'vitest';
 import { parse } from 'yaml';
 
-import { auditShape, pairsOf, type ShapeName, SOUND } from './audit-matrix.js';
+import { auditShape, HOST, pairsOf, type ShapeName, SOUND } from './audit-matrix.js';
 
 /** The shapes of each `audit-matrix-<n>of<all>` file, so that none is over the time a file may take. */
 export const FILES: readonly (readonly ShapeName[])[] = [
-  ['a plugin', 'a registry file', 'a skill a config declares', 'a skill no config declares'],
-  ['a marketplace that holds a plugin'],
-  ['a marketplace that is the plugin', 'a plugin with a grouped skill'],
-  ['a plugin that is a skill', 'a marketplace whose plugin has no manifest'],
-  ['a marketplace that is the plugin and a skill'],
-  ['a plugin beside a marketplace of another', 'a marketplace beside a plugin it does not name'],
-  ['a plugin with a plugin in it'],
-  ['a plugin with a linked skill', 'a plugin with a skill linked from outside the tree'],
-  ['a marketplace with a linked plugin'],
-  ['a marketplace one plugin of which links back', 'a marketplace two plugins of which link back'],
-  ['a marketplace that holds a plugin, with --compat'],
-  ['a directory Claude installs into'],
-  ['a marketplace that holds a plugin, in a git repository'],
-  ['a marketplace that holds a plugin, cloned'],
+  ['a plugin', 'a registry file', 'a skill no config declares', 'a directory Claude installs into'],
+  ['a plugin with a linked skill', 'a plugin with a skill linked from outside the tree', 'a plugin with a plugin in it'],
+  ['a marketplace with a linked plugin', 'a marketplace that holds a plugin, in a git repository'],
+  ['a marketplace that holds a plugin, cloned', 'a skill a config declares', 'a marketplace one plugin of which links back', 'a marketplace two plugins of which link back'],
+  ['a marketplace that holds a plugin', 'a marketplace that holds a plugin, with --compat', 'a plugin with a grouped skill'],
+  ['a marketplace that is the plugin', 'a marketplace that is the plugin and a skill', 'a plugin that is a skill'],
+  ['a plugin beside a marketplace of another', 'a marketplace beside a plugin it does not name', 'a marketplace whose plugin has no manifest'],
 ];
 
 interface KnownWrong {
@@ -60,7 +53,7 @@ async function checkPair(shape: ShapeName, fault: string): Promise<void> {
   const always = new Set(fault === SOUND ? [] : knownOf(shape, SOUND));
   const scratch = tempDirTracker('audit-matrix-');
   try {
-    const wrongs = await auditShape(shape, fault, scratch.create());
+    const wrongs = await auditShape(shape, fault, () => scratch.create());
     expect(inOrder(wrongs.filter((wrong) => !always.has(wrong)))).toEqual(inOrder(knownOf(shape, fault)));
   } finally {
     vi.unstubAllEnvs();
@@ -68,11 +61,13 @@ async function checkPair(shape: ShapeName, fault: string): Promise<void> {
   }
 }
 
-/** The tests of file `number`, counted from 1: one for each shape and fault. */
-export function testsOf(number: number): { readonly name: string; readonly run: () => Promise<void> }[] {
-  // Left out where this host cannot make the fault: a file nobody may read, on Windows and for root, or a link, where links need a right.
-  return (FILES[number - 1] ?? []).flatMap((shape) => pairsOf(shape).filter(({ canPlant }) => canPlant).map(({ fault }) => ({
+/** The tests of file `number`, counted from 1: one for each shape and fault, to be skipped where this host cannot make the fault. */
+export function testsOf(number: number): { readonly name: string; readonly skip: boolean; readonly run: () => Promise<void> }[] {
+  const shapes = FILES[number - 1];
+  if (shapes === undefined) throw new Error(`no shapes for file ${String(number)}`);
+  return shapes.flatMap((shape) => pairsOf(shape).map(({ fault, needs }) => ({
     name: `an audit of ${shape} says what it should, but for what is recorded: ${fault}`,
+    skip: !needs.every((need) => HOST[need]),
     run: () => checkPair(shape, fault),
   })));
 }

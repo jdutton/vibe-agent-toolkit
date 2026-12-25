@@ -1,5 +1,6 @@
 # What each audit of the matrix (test/helpers/audit-matrix.ts) gets wrong today, by its cause. A pair that differs from its
-# record is red either way: delete what a fix has made right. `doubtful` marks behaviour that may be meant.
+# record is red either way: delete what a fix has made right. What a start does not examine in the sound tree is recorded
+# there alone. `doubtful` marks behaviour that may be meant.
 
 - cause: "A named plugin is looked in for `skills/<name>/SKILL.md` alone: a grouped skill, or a plugin in it, is not examined."
   wrongs:
@@ -13,66 +14,31 @@
         "a plugin with a plugin in it": ["named"]
       faults:
         "sound": []
-    - wrong: "leaves out claude-plugin t/sub, examined from above"
-      at:
-        "a plugin with a plugin in it": ["named"]
-      faults:
-        "sound": []
-    - wrong: "leaves out agent-skill t/sub/skills/two/SKILL.md, examined from above"
-      at:
-        "a plugin with a plugin in it": ["named"]
-      faults:
-        "sound": []
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a plugin with a plugin in it": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        "hooks.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        ".mcp.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16", "is too deep to parse", "links to nothing", "may not be read", "is a directory", "is at the end of too many links"]
-        "notes.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
-        "the .claude-plugin directory": ["is at the end of too many links"]
-        "the hooks directory": ["is at the end of too many links"]
-        "the skill directory": ["is at the end of too many links"]
-        "the plugin directory": ["is at the end of too many links"]
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a plugin with a grouped skill": ["named"]
-      faults:
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16", "is too deep to parse", "links to nothing", "may not be read", "is a directory", "is at the end of too many links"]
-        "notes.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
-        "the skill directory": ["is at the end of too many links"]
     - wrong: "does not examine agent-skill t/skills/group/one/SKILL.md"
-      at:
-        "a plugin with a grouped skill": ["named"]
-      faults:
-        "sound": []
-    - wrong: "leaves out agent-skill t/skills/group/one/SKILL.md, examined from above"
       at:
         "a plugin with a grouped skill": ["named"]
       faults:
         "sound": []
 - cause: "A directory with both manifests: named, its marketplace's plugins are not entered; from above it is ambiguous."
   wrongs:
-    - wrong: "false UNKNOWN_FORMAT on t"
-      at:
-        "a marketplace that is the plugin": ["from above"]
-        "a marketplace that is the plugin and a skill": ["from above"]
-      faults:
-        "plugin.json": ["is at the end of too many links"]
-        "marketplace.json": ["is at the end of too many links"]
-    - wrong: "false UNKNOWN_FORMAT on t"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "sound": []
     - wrong: "does not examine marketplace t"
       at:
         "a plugin beside a marketplace of another": ["from above"]
       faults:
         "sound": []
     - wrong: "does not examine claude-plugin t"
+      at:
+        "a plugin beside a marketplace of another": ["from above"]
+      faults:
+        "sound": []
+    - wrong: "does not examine claude-plugin t"
+      at:
+        "a plugin beside a marketplace of another": ["named"]
+        "a marketplace that is the plugin and a skill": ["named"]
+        "a marketplace that is the plugin": ["named"]
+      faults:
+        "marketplace.json": ["may not be read"]
+    - wrong: "false UNKNOWN_FORMAT on t"
       at:
         "a plugin beside a marketplace of another": ["from above"]
       faults:
@@ -87,77 +53,74 @@
         "a plugin beside a marketplace of another": ["named"]
       faults:
         "sound": []
-    - wrong: "leaves out claude-plugin t/plugins/plug, examined from above"
+    - wrong: "says it as UNKNOWN_FORMAT error"
       at:
-        "a plugin beside a marketplace of another": ["named"]
+        "a plugin beside a marketplace of another": ["from above"]
+        "a marketplace that is the plugin and a skill": ["from above"]
+        "a marketplace that is the plugin": ["from above"]
       faults:
-        "sound": []
-    - wrong: "leaves out agent-skill t/plugins/plug/skills/one/SKILL.md, examined from above"
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "does not examine claude-plugin t"
       at:
-        "a plugin beside a marketplace of another": ["named"]
+        "a marketplace that is the plugin and a skill": ["from above"]
+        "a marketplace that is the plugin": ["from above"]
       faults:
-        "sound": []
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a plugin beside a marketplace of another": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        "hooks.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        ".mcp.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16", "is too deep to parse", "links to nothing", "may not be read", "is a directory", "is at the end of too many links"]
-        "notes.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
-        "the .claude-plugin directory": ["is at the end of too many links"]
-        "the hooks directory": ["is at the end of too many links"]
-        "the skill directory": ["is at the end of too many links"]
-        "the plugin directory": ["is at the end of too many links"]
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
 - cause: "A marketplace's plugin with no plugin.json is walked as a plain folder, so its other files are not read."
   wrongs:
     - wrong: "says nothing of it, and is ok"
       at:
         "a marketplace whose plugin has no manifest": ["from above", "named", "its plugin named"]
       faults:
-        "hooks.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-        ".mcp.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
+        "hooks.json": ["is not JSON"]
         "CLAUDE.md": ["is in the plugin"]
 - cause: "The plugins of a named marketplace are found through its manifest alone, so a broken one hides them; from above they are examined."
   wrongs:
-    - wrong: "leaves out claude-plugin t/plugins/plug, examined from above"
+    - wrong: "does not examine claude-plugin claude/plugins/marketplaces/shop/plugins/plug"
       at:
-        "a marketplace that holds a plugin": ["named"]
-        "a marketplace that holds a plugin, with --compat": ["named"]
-        "a marketplace one plugin of which links back": ["named"]
-        "a marketplace two plugins of which link back": ["named"]
+        "a directory Claude installs into": ["its marketplace named"]
       faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "leaves out agent-skill t/plugins/plug/skills/one/SKILL.md, examined from above"
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "does not examine agent-skill claude/plugins/marketplaces/shop/plugins/plug/skills/one/SKILL.md"
       at:
-        "a marketplace that holds a plugin": ["named"]
-        "a marketplace that holds a plugin, with --compat": ["named"]
-        "a marketplace one plugin of which links back": ["named"]
-        "a marketplace two plugins of which link back": ["named"]
+        "a directory Claude installs into": ["its marketplace named"]
+      faults:
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "does not examine claude-plugin t/plugins/plug"
+      at:
+        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+      faults:
+        "marketplace.json": ["is not JSON"]
+    - wrong: "does not examine agent-skill t/plugins/plug/skills/one/SKILL.md"
+      at:
+        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+      faults:
+        "marketplace.json": ["is not JSON"]
+    - wrong: "does not examine claude-plugin t/ext/plug"
+      at:
+        "a marketplace with a linked plugin": ["named"]
+      faults:
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "does not examine agent-skill t/ext/plug/skills/one/SKILL.md"
+      at:
+        "a marketplace with a linked plugin": ["named"]
+      faults:
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "does not examine agent-skill t/plugins/plug/skills/one/SKILL.md"
+      at:
         "a marketplace whose plugin has no manifest": ["named"]
+        "a marketplace two plugins of which link back": ["named"]
+        "a marketplace that holds a plugin": ["named"]
+        "a marketplace one plugin of which links back": ["named"]
       faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "leaves out claude-plugin t/ext/plug, examined from above"
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "does not examine claude-plugin t/plugins/plug"
       at:
-        "a marketplace with a linked plugin": ["named"]
+        "a marketplace two plugins of which link back": ["named"]
+        "a marketplace that holds a plugin": ["named"]
+        "a marketplace one plugin of which links back": ["named"]
       faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "leaves out agent-skill t/ext/plug/skills/one/SKILL.md, examined from above"
-      at:
-        "a marketplace with a linked plugin": ["named"]
-      faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "leaves out claude-plugin claude/plugins/marketplaces/shop/plugins/plug, examined with --user"
-      at:
-        "a directory Claude installs into": ["its marketplace named"]
-      faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "leaves out agent-skill claude/plugins/marketplaces/shop/plugins/plug/skills/one/SKILL.md, examined with --user"
-      at:
-        "a directory Claude installs into": ["its marketplace named"]
-      faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
 - cause: "A skill linked from outside the audited tree is read for its plugin, but validated only when the plugin is named."
   wrongs:
     - wrong: "does not examine agent-skill ext/one/SKILL.md"
@@ -165,12 +128,11 @@
         "a plugin with a skill linked from outside the tree": ["from above"]
       faults:
         "sound": []
-    - wrong: "says nothing of it, and is ok"
+    - wrong: "says it as PLUGIN_INVALID_JSON error"
       at:
         "a plugin with a skill linked from outside the tree": ["from above"]
       faults:
-        "SKILL.md": ["links to nothing"]
-        "notes.md": ["may not be read", "is a directory", "is at the end of too many links"]
+        "SKILL.md": ["has a list for frontmatter"]
 - cause: "A named marketplace is asked about the plugins it names; one beside them that it does not name is met only from above."
   doubtful: true
   wrongs:
@@ -184,69 +146,9 @@
         "a marketplace beside a plugin it does not name": ["named"]
       faults:
         "sound": []
-    - wrong: "leaves out claude-plugin t/plugins/plug, examined from above"
-      at:
-        "a marketplace beside a plugin it does not name": ["named"]
-      faults:
-        "sound": []
-    - wrong: "leaves out agent-skill t/plugins/plug/skills/one/SKILL.md, examined from above"
-      at:
-        "a marketplace beside a plugin it does not name": ["named"]
-      faults:
-        "sound": []
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a marketplace beside a plugin it does not name": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        "hooks.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        ".mcp.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory", "is at the end of too many links"]
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16", "is too deep to parse", "links to nothing", "may not be read", "is a directory", "is at the end of too many links"]
-        "notes.md": ["is too deep to parse", "may not be read", "is a directory", "is at the end of too many links"]
-        "CLAUDE.md": ["is in the plugin"]
-        "the .claude-plugin directory": ["may not be read", "is at the end of too many links"]
-        "the hooks directory": ["may not be read", "is at the end of too many links"]
-        "the skill directory": ["may not be read", "is at the end of too many links"]
-        "the plugin directory": ["may not be read", "is at the end of too many links"]
 - cause: "A directory that has the name of a manifest is not that manifest to the walk, so there is nothing to examine."
   doubtful: true
   wrongs:
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a marketplace that holds a plugin": ["from above"]
-        "a marketplace with a linked plugin": ["from above"]
-        "a marketplace beside a plugin it does not name": ["from above"]
-      faults:
-        "plugin.json": ["is a directory"]
-        "marketplace.json": ["is a directory"]
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a marketplace that holds a plugin, with --compat": ["from above"]
-        "a plugin that is a skill": ["from above"]
-        "a plugin with a plugin in it": ["from above"]
-        "a plugin with a linked skill": ["from above"]
-        "a plugin with a skill linked from outside the tree": ["from above"]
-        "a plugin": ["from above"]
-      faults:
-        "plugin.json": ["is a directory"]
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a marketplace one plugin of which links back": ["from above"]
-        "a marketplace two plugins of which link back": ["from above"]
-      faults:
-        "marketplace.json": ["is a directory"]
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a skill a config declares": ["from above", "named"]
-        "a skill no config declares": ["from above", "named"]
-        "a marketplace whose plugin has no manifest": ["named", "its plugin named"]
-      faults:
-        "SKILL.md": ["is a directory"]
-    - wrong: "says nothing of it, and is ok"
-      at:
-        "a registry file": ["from above"]
-      faults:
-        "the registry": ["is a directory"]
     - wrong: "says nothing of it, and is ok"
       at:
         "a directory Claude installs into": ["with --user"]
@@ -256,92 +158,116 @@
         "the registry": ["is a directory"]
     - wrong: "says nothing of it, and is ok"
       at:
+        "a plugin with a linked skill": ["from above"]
+        "a plugin with a plugin in it": ["from above"]
+        "a plugin": ["from above"]
+        "a plugin that is a skill": ["from above"]
+      faults:
+        "plugin.json": ["is a directory"]
+    - wrong: "says nothing of it"
+      at:
+        "a plugin beside a marketplace of another": ["from above"]
+      faults:
+        "plugin.json": ["is a directory"]
+    - wrong: "says nothing of it, and is ok"
+      at:
+        "a marketplace with a linked plugin": ["from above"]
+        "a marketplace beside a plugin it does not name": ["from above"]
+        "a marketplace that holds a plugin": ["from above"]
+      faults:
+        "plugin.json": ["is a directory"]
+        "marketplace.json": ["is a directory"]
+    - wrong: "says nothing of it, and is ok"
+      at:
         "a marketplace whose plugin has no manifest": ["from above"]
       faults:
         "marketplace.json": ["is a directory"]
         "SKILL.md": ["is a directory"]
     - wrong: "says nothing of it, and is ok"
       at:
+        "a marketplace whose plugin has no manifest": ["named"]
+        "a skill a config declares": ["from above", "named"]
+      faults:
+        "SKILL.md": ["is a directory"]
+    - wrong: "says nothing of it, and is ok"
+      at:
+        "a marketplace two plugins of which link back": ["from above"]
+        "a marketplace one plugin of which links back": ["from above"]
+      faults:
+        "marketplace.json": ["is a directory"]
+    - wrong: "says nothing of it, and is ok"
+      at:
         "a plugin with a grouped skill": ["from above"]
       faults:
         "plugin.json": ["is a directory"]
         "SKILL.md": ["is a directory"]
-    - wrong: "says nothing of it"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "plugin.json": ["is a directory"]
 - cause: "The excluded file is the manifest or the SKILL.md of the very thing the audit was given, or decides what that is."
   doubtful: true
   wrongs:
     - wrong: "says it though it is excluded"
       at:
-        "a marketplace that holds a plugin": ["its plugin named"]
-        "a marketplace that holds a plugin, with --compat": ["its plugin named"]
-        "a plugin with a plugin in it": ["its plugin named"]
-        "a plugin with a linked skill": ["named"]
-        "a marketplace with a linked plugin": ["its plugin named"]
-        "a plugin with a skill linked from outside the tree": ["named"]
-        "a plugin": ["named"]
-        "a plugin beside a marketplace of another": ["its plugin named"]
-        "a plugin with a grouped skill": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace that holds a plugin": ["named"]
-        "a marketplace that holds a plugin, with --compat": ["named"]
-        "a marketplace with a linked plugin": ["named"]
-        "a marketplace one plugin of which links back": ["named"]
-        "a marketplace two plugins of which link back": ["named"]
         "a directory Claude installs into": ["its marketplace named"]
+        "a plugin beside a marketplace of another": ["named"]
+        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+        "a marketplace with a linked plugin": ["named"]
         "a marketplace whose plugin has no manifest": ["named"]
         "a marketplace beside a plugin it does not name": ["named"]
+        "a marketplace two plugins of which link back": ["named"]
+        "a marketplace that holds a plugin": ["named"]
+        "a marketplace one plugin of which links back": ["named"]
       faults:
-        "marketplace.json": ["is not JSON", "is UTF-16"]
+        "marketplace.json": ["is not JSON"]
     - wrong: "says it though it is excluded"
       at:
-        "a marketplace that holds a plugin, cloned": ["by git URL", "named"]
+        "a plugin with a linked skill": ["named"]
+        "a plugin with a skill linked from outside the tree": ["named"]
+        "a plugin beside a marketplace of another": ["its plugin named"]
+        "a plugin with a plugin in it": ["its plugin named"]
+        "a marketplace that holds a plugin, with --compat": ["its plugin named"]
+        "a marketplace with a linked plugin": ["its plugin named"]
+        "a marketplace two plugins of which link back": ["its plugin named"]
+        "a marketplace that holds a plugin": ["its plugin named"]
+        "a marketplace one plugin of which links back": ["its plugin named"]
+        "a plugin with a grouped skill": ["named"]
       faults:
+        "plugin.json": ["is not JSON"]
+    - wrong: "says it though it is excluded"
+      at:
+        "a plugin beside a marketplace of another": ["from above"]
+        "a marketplace that is the plugin and a skill": ["from above"]
+        "a marketplace that is the plugin": ["from above"]
+      faults:
+        "marketplace.json": ["is a directory", "is not JSON", "may not be read"]
+    - wrong: "says it though it is excluded"
+      at:
+        "a plugin": ["named"]
+      faults:
+        "plugin.json": ["is UTF-16", "is not JSON"]
+    - wrong: "says it though it is excluded"
+      at:
+        "a marketplace that is the plugin and a skill": ["named"]
+      faults:
+        "plugin.json": ["is not JSON"]
+        "marketplace.json": ["is not JSON"]
+        "SKILL.md": ["has a list for frontmatter", "links to nothing"]
+    - wrong: "says it though it is excluded"
+      at:
+        "a marketplace that is the plugin": ["named"]
+      faults:
+        "plugin.json": ["is not JSON"]
         "marketplace.json": ["is not JSON"]
     - wrong: "says it though it is excluded"
       at:
         "a plugin that is a skill": ["named"]
       faults:
-        "plugin.json": ["is not JSON", "is UTF-16"]
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16", "is too deep to parse", "links to nothing"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace one plugin of which links back": ["its plugin named"]
-        "a marketplace two plugins of which link back": ["its plugin named"]
-      faults:
         "plugin.json": ["is not JSON"]
-    - wrong: "says it though it is excluded"
+        "SKILL.md": ["has a list for frontmatter", "links to nothing"]
+- cause: "The skills a plugin links are found through its manifest. Without it the directory is walked, and the walk follows no link out of it."
+  wrongs:
+    - wrong: "does not examine agent-skill ext/one/SKILL.md"
       at:
-        "a marketplace that is the plugin": ["from above"]
-        "a marketplace that is the plugin and a skill": ["from above"]
+        "a plugin with a linked skill": ["named"]
+        "a plugin with a skill linked from outside the tree": ["named"]
       faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace that is the plugin": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16"]
-        "marketplace.json": ["is not JSON", "is UTF-16"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace that is the plugin and a skill": ["named"]
-      faults:
-        "plugin.json": ["is not JSON", "is UTF-16"]
-        "marketplace.json": ["is not JSON", "is UTF-16"]
-        "SKILL.md": ["has a list for frontmatter", "is UTF-16", "is too deep to parse", "links to nothing"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "marketplace.json": ["is not JSON", "is UTF-16", "may not be read", "is a directory"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a plugin beside a marketplace of another": ["named"]
-      faults:
-        "marketplace.json": ["is not JSON", "is UTF-16"]
+        "plugin.json": ["is at the end of too many links"]
+        "the .claude-plugin directory": ["is at the end of too many links", "may not be read"]

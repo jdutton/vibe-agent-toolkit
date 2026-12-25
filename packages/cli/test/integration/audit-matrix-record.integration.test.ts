@@ -21,6 +21,13 @@ describe('the audit matrix', () => {
     expect(files.toSorted((a, b) => a.localeCompare(b))).toEqual(FILES.map((_shapes, at) => `audit-matrix-${String(at + 1)}of${String(FILES.length)}.integration.test.ts`).toSorted((a, b) => a.localeCompare(b)));
   });
 
+  it('has as many pairs as it says for each thing a host may not be able to make, so that none is left out unseen', () => {
+    const needs = (Object.keys(SHAPES) as ShapeName[]).flatMap((shape) => pairsOf(shape).map((pair) => pair.needs.toSorted((a, b) => a.localeCompare(b)).join(' and ')));
+    expect(Object.fromEntries(['', 'links', 'denial', 'denial and links'].map((need) => [need, needs.filter((of) => of === need).length]))).toEqual({
+      '': 136, links: 117, denial: 96, 'denial and links': 24,
+    });
+  });
+
   it('records no wrong twice, and none of a pair or a place it does not have', () => {
     const audits = new Set((Object.keys(SHAPES) as ShapeName[]).flatMap((shape) => pairsOf(shape).flatMap(({ fault, from }) => from.map((place) => `${shape} | ${fault} | ${place}`))));
     const lines = recorded();

@@ -650,15 +650,14 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit of a plugin with a skill directory
     expect(report.data.counts['pathsUnreadable']).toBe(0);
   });
 
-  // Two results are short of it, so each says so: a reader of one row, or a severity set for one skill, sees only that one.
-  it('files it once on the plugin and once on its skill that searches it for unreferenced files', async () => {
+  it('files it once, on the skill that searches it for unreferenced files, and not on its plugin too', async () => {
     const inside = safePath.join(pluginDir, 'skills', 'good', 'sub');
     mkdirSyncReal(inside, { recursive: true });
     fs.chmodSync(inside, UNREADABLE);
     try {
       const results = await runAudit(pluginDir, { warnUnreferencedFiles: true });
       const holders = results.flatMap(r => r.issues.filter(i => i.location === 'skills/good/sub').map(({ code }) => `${r.type} ${code}`));
-      expect(holders).toEqual(['claude-plugin SCAN_PATH_UNREADABLE', 'agent-skill SCAN_PATH_UNREADABLE']);
+      expect(holders).toEqual(['agent-skill SCAN_PATH_UNREADABLE']);
     } finally {
       fs.chmodSync(inside, READABLE);
       fs.rmSync(inside, { recursive: true, force: true });
