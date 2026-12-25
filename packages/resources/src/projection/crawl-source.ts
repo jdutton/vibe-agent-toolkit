@@ -918,7 +918,7 @@ const isGitContentPath = crawlPathFilter(['**/*'], [...NEVER_CONTENT_GLOBS]);
  * @param root - The corpus root the globs are evaluated against
  * @returns True when the path is under the root and can be git content
  */
-function admitsGitContent(absolutePath: string, root: string): boolean {
+export function admitsGitContent(absolutePath: string, root: string): boolean {
   return isPathUnderRoot(absolutePath, root) && isGitContentPath(relativeToRoot(absolutePath, root));
 }
 

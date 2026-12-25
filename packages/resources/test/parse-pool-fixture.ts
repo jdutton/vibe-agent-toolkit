@@ -133,6 +133,7 @@ export function fakePool(
 
   const pool: ParsePool = {
     size,
+    warm: () => undefined,
     parse: async (
       kind: DocumentParserKind,
       content: string,

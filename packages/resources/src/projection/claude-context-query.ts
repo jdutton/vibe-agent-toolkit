@@ -97,7 +97,7 @@ import type {
 import { CLAUDE_MD_TAG, classifyPath } from './agentic-tags.js';
 import { parseRefusalOf } from './blob-refusals.js';
 import { ancestorDirectories } from './claude-context-ancestry.js';
-import { selectRules, type RuleAdmission } from './claude-context-rules.js';
+import { type RuleTree, ruleTreeOf, selectRules, type RuleAdmission } from './claude-context-rules.js';
 import { launchWalk, readWalk } from './claude-context-walk.js';
 import {
   CLAUDE_IMPORT_CONTRIBUTOR_ID_PREFIX,
@@ -362,8 +362,7 @@ function loadedAt(
   }
 
   const selection = selectRules({
-    realizations: projection.resourceRealizations,
-    tags: projection.resourceTags,
+    tree: contextQueryIndexFor(projection).ruleTree,
     facts: harnessFactsIndex(projection, CLAUDE_CODE.id),
     queryDir: directory,
     queryFile: file,
@@ -457,6 +456,7 @@ interface ContextQueryIndex extends RealizationIndex {
   readonly blobByContentKey: ReadonlyMap<ContentKey, BlobRow>;
   /** Claude Code's facts per blob — absent is a thrown error, never zero. */
   readonly facts: HarnessFactsIndex;
+  readonly ruleTree: RuleTree;
   /** Reference key → whether the token is path-shaped — `severityFor`'s `shapeOf`. */
   readonly pathShapeByReference: ReadonlyMap<string, boolean>;
   /**
@@ -513,6 +513,7 @@ function buildContextQueryIndex(projection: Projection): ContextQueryIndex {
     ...realizations,
     blobByContentKey: new Map(projection.blobs.map((row) => [row.contentKey, row])),
     facts,
+    ruleTree: ruleTreeOf(projection.resourceRealizations, projection.resourceTags),
     pathShapeByReference: indexReferenceShapes(projection.blobReferences, facts.imports()),
     importClosures: () => (imports ??= buildImportIndex(projection, realizations)),
   };

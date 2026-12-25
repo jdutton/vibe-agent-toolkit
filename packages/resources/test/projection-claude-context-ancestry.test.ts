@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { CLAUDE_MD_TAG } from '../src/projection/agentic-tags.js';
-import { ancestorDirectories, claudeAncestry } from '../src/projection/claude-context-ancestry.js';
+import { ancestorDirectories, claudeAncestry, claudeMdByDirectory } from '../src/projection/claude-context-ancestry.js';
 import type { ResourceTagRow } from '../src/schemas/projection-resources.js';
 
 import { queryRealization, queryTag } from './helpers/context-query-rows.js';
@@ -43,21 +43,31 @@ describe('claudeAncestry', () => {
   it('orders root-down, which is the reverse of the stored schema\'s wording', () => {
     const { realizations, tags } = fixture(['CLAUDE.md', 'packages/CLAUDE.md', CLI_CLAUDE_MD]);
 
-    expect(claudeAncestry(realizations, tags, CLI_DIR).map((e) => e.path))
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), CLI_DIR).map((e) => e.path))
       .toEqual(['CLAUDE.md', 'packages/CLAUDE.md', CLI_CLAUDE_MD]);
+  });
+
+  it('sees a file added to the same rows after they were first indexed', () => {
+    const { realizations, tags } = fixture(['CLAUDE.md']);
+    claudeMdByDirectory(realizations, tags);
+    realizations.push(queryRealization(CLI_CLAUDE_MD));
+    tags.push(claudeMdTag(CLI_CLAUDE_MD));
+
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), CLI_DIR).map((e) => e.path))
+      .toEqual(['CLAUDE.md', CLI_CLAUDE_MD]);
   });
 
   it('appends CLAUDE.local.md AFTER CLAUDE.md within one directory', () => {
     const { realizations, tags } = fixture(['docs/CLAUDE.local.md', 'docs/CLAUDE.md']);
 
-    expect(claudeAncestry(realizations, tags, 'docs').map((e) => e.path))
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), 'docs').map((e) => e.path))
       .toEqual(['docs/CLAUDE.md', 'docs/CLAUDE.local.md']);
   });
 
   it('honours .claude/CLAUDE.md at the corpus root, between CLAUDE.md and CLAUDE.local.md', () => {
     const { realizations, tags } = fixture(['CLAUDE.md', ROOT_DOT_CLAUDE_CLAUDE_MD, 'CLAUDE.local.md']);
 
-    expect(claudeAncestry(realizations, tags, 'docs').map((e) => e.path))
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), 'docs').map((e) => e.path))
       .toEqual(['CLAUDE.md', ROOT_DOT_CLAUDE_CLAUDE_MD, 'CLAUDE.local.md']);
   });
 
@@ -68,7 +78,7 @@ describe('claudeAncestry', () => {
       `${CLI_DIR}/CLAUDE.local.md`, `${CLI_DIR}/.claude/CLAUDE.md`, CLI_CLAUDE_MD, 'packages/.claude/CLAUDE.md',
     ]);
 
-    expect(claudeAncestry(realizations, tags, CLI_DIR).map((e) => [e.path, e.holder, e.local])).toEqual([
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), CLI_DIR).map((e) => [e.path, e.holder, e.local])).toEqual([
       ['packages/.claude/CLAUDE.md', 'packages', false],
       [CLI_CLAUDE_MD, CLI_DIR, false],
       [`${CLI_DIR}/.claude/CLAUDE.md`, CLI_DIR, false],
@@ -79,19 +89,19 @@ describe('claudeAncestry', () => {
   it('never reads a .claude/CLAUDE.local.md for the directory above it', () => {
     const { realizations, tags } = fixture([`${CLI_DIR}/.claude/CLAUDE.local.md`]);
 
-    expect(claudeAncestry(realizations, tags, CLI_DIR)).toEqual([]);
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), CLI_DIR)).toEqual([]);
   });
 
   it('stops at the corpus root and never leaves it', () => {
     const { realizations, tags } = fixture(['CLAUDE.md']);
 
-    expect(claudeAncestry(realizations, tags, '').map((e) => e.path)).toEqual(['CLAUDE.md']);
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), '').map((e) => e.path)).toEqual(['CLAUDE.md']);
   });
 
   it('ignores a CLAUDE.md in a sibling branch', () => {
     const { realizations, tags } = fixture(['packages/rag/CLAUDE.md', CLI_CLAUDE_MD]);
 
-    expect(claudeAncestry(realizations, tags, CLI_DIR).map((e) => e.path))
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), CLI_DIR).map((e) => e.path))
       .toEqual([CLI_CLAUDE_MD]);
   });
 
@@ -100,7 +110,7 @@ describe('claudeAncestry', () => {
 
     // Untagged: the classifier is the single vocabulary, so an untagged path is
     // not a CLAUDE.md however it is spelled.
-    expect(claudeAncestry(realizations, [], CLI_DIR)).toEqual([]);
+    expect(claudeAncestry(claudeMdByDirectory(realizations, []), CLI_DIR)).toEqual([]);
   });
 
   it('admits the root .claude/CLAUDE.md ONCE for a query inside .claude itself', () => {
@@ -108,7 +118,7 @@ describe('claudeAncestry', () => {
 
     // Reachable twice: the corpus-root special case fires at dir === '',
     // and the directory loop fires again at dir === '.claude'.
-    const chain = claudeAncestry(realizations, tags, '.claude');
+    const chain = claudeAncestry(claudeMdByDirectory(realizations, tags), '.claude');
     const dotClaude = chain.filter((entry) => entry.path === ROOT_DOT_CLAUDE_CLAUDE_MD);
 
     expect(dotClaude).toHaveLength(1);

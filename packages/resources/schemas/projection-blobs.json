@@ -81,7 +81,7 @@
               "type": "null"
             }
           ],
-          "description": "Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue"
+          "description": "Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping: no block and an empty one alike, which skill_text_facts.frontmatterFence tells apart for a markdown blob. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue"
         },
         "frontmatterValue": {
           "type": [

@@ -12,11 +12,12 @@
  * claim and which a green suite would otherwise not notice losing:
  *
  * - **Laziness.** Creating a pool must spawn nothing. Asserted against
- *   `process.report.getReport().workers`, which is Node's own view of the
- *   thread table rather than bookkeeping this module keeps about itself — the
- *   spawn-count-a-module-increments oracle proves only that the module agrees
- *   with itself. The counts are compared as DELTAS because the unit pool runs
- *   this file inside a vitest worker thread.
+ *   `io.process.threads`, counted where the io module starts a thread: Node 22
+ *   and 24 leave a thread that has only just started out of
+ *   `process.report.getReport().workers`. Threads that have loaded or exited
+ *   are read from that report, Node's own view (`workerThreadCount`). Both are
+ *   compared as DELTAS because the unit pool runs this file inside a vitest
+ *   worker thread.
  * - **Clone safety.** The wire payload must survive `structuredClone`
  *   unchanged. A companion test pins the reason the payload is `ParseFacts` and
  *   not `ParseResult`: a `!!binary` frontmatter value is a `Buffer`, and
@@ -352,25 +353,26 @@ describe('the input cap', () => {
 });
 
 describe('createParsePool', () => {
+  // Counted: a thread only just started is missing from `workerThreadCount()` on Node 22 and 24.
   it('spawns no worker thread until the first parse', () => {
-    const before = workerThreadCount();
+    const before = readWorkCounters()['io.process.threads'];
     const pool = trackedPool();
 
-    expect(workerThreadCount()).toBe(before);
+    expect(readWorkCounters()['io.process.threads']).toBe(before);
     expect(pool.size).toBeGreaterThanOrEqual(1);
   });
 
   it('spawns no worker thread for a pool created and shut down unused', async () => {
-    const before = workerThreadCount();
+    const before = readWorkCounters()['io.process.threads'];
     const pool = createParsePool({ size: 4 });
 
     // Checked BEFORE the shutdown as well: a pool that spawned eagerly and then
     // tidied up would pass an after-only assertion, which would make this test
     // unable to distinguish the property it exists to prove.
-    expect(workerThreadCount()).toBe(before);
+    expect(readWorkCounters()['io.process.threads']).toBe(before);
     await pool.shutdown();
 
-    expect(workerThreadCount()).toBe(before);
+    expect(readWorkCounters()['io.process.threads']).toBe(before);
   });
 
   it('does spawn a worker thread once a parse is issued', async () => {
@@ -397,6 +399,64 @@ describe('createParsePool', () => {
     // Each default worker may grow to 2,048 MiB; 1,024 MiB stays with the main thread.
     const fits = Math.max(1, Math.floor((totalmem() / 1_048_576 - 1024) / 2048));
     expect(pool.size).toBe(fits);
+  });
+});
+
+describe('ParsePool.warm', () => {
+  // Counted, not read from `workerThreadCount()`: Node 22 and 24 leave a thread that has only just
+  // been started out of the report that reads.
+  let before = 0;
+  const started = (): number => readWorkCounters()['io.process.threads'] - before;
+  beforeEach(() => {
+    before = readWorkCounters()['io.process.threads'];
+  });
+
+  it('starts one thread before any job, which the first job then runs on', async () => {
+    const pool = trackedPool();
+
+    pool.warm();
+    pool.warm();
+    expect(started()).toBe(1);
+
+    expect(await outcomeOf(pool, '# a\n')).toBe('answered');
+    expect(started()).toBe(1);
+  });
+
+  it('never waits, at shutdown, for a thread no job used and that has not loaded', async () => {
+    // It never posts ready and answers no close: a graceful close would wait out its whole grace.
+    await seedWorkerEntry('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n');
+    const pool = createParsePool({ size: 1 });
+    const asked = vi.spyOn(Worker.prototype, 'postMessage');
+    const stopped = vi.spyOn(Worker.prototype, 'terminate');
+
+    pool.warm();
+    expect(started()).toBe(1);
+    await pool.shutdown();
+
+    expect(asked, 'stopped, never asked to close').not.toHaveBeenCalled();
+    expect(stopped).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a thread that could not start for the first job to report', async () => {
+    await seedWorkerEntry("throw Object.assign(new Error('seeded load failure'), { code: 'ERR_SEEDED_LOAD' });\n");
+    const pool = trackedPool(1);
+    const unreferenced = vi.spyOn(Worker.prototype, 'unref');
+
+    pool.warm();
+    const [thread] = unreferenced.mock.contexts as Worker[];
+    expect(thread, 'warm started a thread').toBeDefined();
+    await new Promise<void>((resolve) => {
+      thread?.once('exit', () => resolve());
+    });
+
+    expect(isParserUnavailable(await outcomeOf(pool, '# a\n'))).toBe(true);
+  });
+
+  it('starts nothing once the pool is shut down', async () => {
+    const pool = trackedPool(1);
+    await pool.shutdown();
+    pool.warm();
+    expect(started()).toBe(0);
   });
 });
 

@@ -31,6 +31,10 @@ describe('flattenHeadings', () => {
 });
 
 describe('blobSectionsFor', () => {
+  it.each(['## [1.2.0](https://example.com/v1)', '## `1.2.0`', '## **1.2.0**'])('titles %s by its text, the markup dropped', (heading) => {
+    expect(blobSectionsFor(CONTENT_KEY, heading, headingsOf(heading)).map((row) => row.title)).toEqual(['1.2.0']);
+  });
+
   it('numbers sections in document order, not tree order', () => {
     const rows = blobSectionsFor(CONTENT_KEY, DOC, headingsOf(DOC));
     expect(rows.map((row) => row.ordinal)).toEqual([0, 1, 2, 3]);

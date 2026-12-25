@@ -105,20 +105,20 @@ export function ancestorDirectories(queryDir: string): string[] {
   return dirs;
 }
 
+/** A tree's `CLAUDE.md` family, by the directory that holds each file. */
+export type ClaudeMdByDirectory = ReadonlyMap<string, readonly ResourceRealizationRow[]>;
+
 /**
- * The `CLAUDE.md` chain a session started in `queryDir` loads at launch.
+ * Index a tree's `CLAUDE.md` family, once for every {@link claudeAncestry} asked of it.
  *
  * @param realizations - Every realization the projection holds
  * @param tags - Every `resource_tags` row; membership is the {@link CLAUDE_MD_TAG} rows
- * @param queryDir - Root-relative directory, `''` for the corpus root
- * @returns The chain in launch-walk order — root-down, and within each
- *   directory `CLAUDE.md`, then `.claude/CLAUDE.md`, then `CLAUDE.local.md`
+ * @returns The files, by directory
  */
-export function claudeAncestry(
+export function claudeMdByDirectory(
   realizations: readonly ResourceRealizationRow[],
   tags: readonly ResourceTagRow[],
-  queryDir: string,
-): AncestryEntry[] {
+): ClaudeMdByDirectory {
   const claudeMd = new Set(
     tags.filter((row) => row.tag === CLAUDE_MD_TAG).map((row) => row.resourceId),
   );
@@ -128,7 +128,18 @@ export function claudeAncestry(
     const rows = byDir.get(row.dir);
     if (rows === undefined) byDir.set(row.dir, [row]); else rows.push(row);
   }
+  return byDir;
+}
 
+/**
+ * The `CLAUDE.md` chain a session started in `queryDir` loads at launch.
+ *
+ * @param byDir - The tree's {@link claudeMdByDirectory}
+ * @param queryDir - Root-relative directory, `''` for the corpus root
+ * @returns The chain in launch-walk order — root-down, and within each
+ *   directory `CLAUDE.md`, then `.claude/CLAUDE.md`, then `CLAUDE.local.md`
+ */
+export function claudeAncestry(byDir: ClaudeMdByDirectory, queryDir: string): AncestryEntry[] {
   const chain: AncestryEntry[] = [];
   // ⚠️ Deduplicated by identity, and the case is real rather than defensive: a
   // query INSIDE `.claude/` visits `.claude` as a directory of its own, so

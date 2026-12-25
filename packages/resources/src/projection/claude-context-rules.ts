@@ -786,12 +786,58 @@ function commonPrefixDirectory(left: string, right: string): string {
   return shared.join('/');
 }
 
+/** What a directory query found of one pattern, by candidate file: not asked yet, does not load it, loads it. */
+const UNASKED = 0;
+const NOT_LOADED = 1;
+const LOADED = 2;
+
+/** One pattern's candidate files, and what its rule was found to do with each asked about so far. */
+interface PatternVerdicts {
+  /** Where its candidates start in {@link RuleTree.files}. */
+  readonly start: number;
+  /** One verdict per candidate, in file order. */
+  readonly verdicts: Uint8Array;
+}
+
+/** What every rule selection over one tree shares: {@link ruleTreeOf} makes it, and the asker holds it with its projection. */
+export interface RuleTree {
+  /** Each file carrying a `rule-scope`, once, in projection order. */
+  readonly rules: ReadonlyArray<{ readonly row: ResourceRealizationRow; readonly scope: RuleScope }>;
+  /** {@link corpusFiles}, computed on the first directory query. */
+  readonly files: () => readonly string[];
+  /** Filled as directories ask, so two that share files test a file against a pattern once. */
+  readonly verdicts: Map<CompiledForm, PatternVerdicts>;
+}
+
+/**
+ * Index a tree's rules, once for every {@link selectRules} asked of it.
+ *
+ * @param realizations - Every realization the projection holds
+ * @param tags - Every `resource_tags` row; rules are the {@link RULE_SCOPE_TAG} rows
+ * @returns The rules, and an empty record of what directories go on to ask
+ */
+export function ruleTreeOf(realizations: readonly ResourceRealizationRow[], tags: readonly ResourceTagRow[]): RuleTree {
+  const scopeOf = new Map<string, RuleScope>();
+  for (const row of tags) {
+    if (row.tag === RULE_SCOPE_TAG && row.value !== null) {
+      scopeOf.set(row.resourceId, row.value as RuleScope);
+    }
+  }
+  const rules = new Map<string, { row: ResourceRealizationRow; scope: RuleScope }>();
+  for (const row of realizations) {
+    const scope = scopeOf.get(row.resourceId);
+    if (scope === undefined || row.isDirectory || rules.has(row.resourceId)) continue;
+    rules.set(row.resourceId, { row, scope });
+  }
+  let files: readonly string[] | undefined;
+  return { rules: [...rules.values()], files: () => (files ??= corpusFiles(realizations)), verdicts: new Map() };
+}
+
 /**
  * The rules a query at `queryDir` (optionally at `queryFile`) loads.
  *
- * @param input - The projection's rows plus the query's directory and file
- * @param input.realizations - Every realization the projection holds
- * @param input.tags - Every `resource_tags` row; rules are the {@link RULE_SCOPE_TAG} rows
+ * @param input - The tree's rules plus the query's directory and file
+ * @param input.tree - The projection's {@link ruleTreeOf}
  * @param input.facts - Claude Code's facts index, for each rule's `paths:`.
  *   A keyed rule file with no facts row throws `HarnessFactsAbsentError`
  * @param input.queryDir - Root-relative directory of the query
@@ -801,45 +847,15 @@ function commonPrefixDirectory(left: string, right: string): string {
  * @returns The selected rules and the over-budget reports
  */
 export function selectRules(input: {
-  readonly realizations: readonly ResourceRealizationRow[];
-  readonly tags: readonly ResourceTagRow[];
+  readonly tree: RuleTree;
   readonly facts: HarnessFactsIndex;
   readonly queryDir: string;
   readonly queryFile: string | null;
 }): RuleSelectionResult {
-  const scopeOf = new Map<string, RuleScope>();
-  for (const row of input.tags) {
-    if (row.tag === RULE_SCOPE_TAG && row.value !== null) {
-      scopeOf.set(row.resourceId, row.value as RuleScope);
-    }
-  }
-  // Computed ONCE for the whole selection, not per rule: it is a function of the
-  // query alone, and 116 rules rebuilding one adopter's file list is the shape of
-  // cost that made the naive ∃ pass look unaffordable in the first place. Empty
-  // for a file query, which never reaches ∃.
-  const dirFiles = input.queryFile === null
-    ? filesUnder(input.realizations, input.queryDir)
-    : [];
-
   const rules: SelectedRule[] = [];
   const overBudget: string[] = [];
-  // ⚠️ One pass per IDENTITY, not per realization row, and the cause is
-  // STRUCTURAL rather than defensive. `resource_realizations` is keyed
-  // `(extentId, path)`, and a rules file is itself an `@`-import root
-  // (`claude-import-extent.ts`), so it is re-realized under its own closure
-  // extent and under every closure that reaches it — three rows for one file is
-  // ordinary. Both outputs below are functions of `scope` and `row.path` alone,
-  // and those are identical across an identity's rows, so the second and third
-  // visits could only ever repeat the first: three identical `nested-rule`
-  // admissions (a false report — it says three predicates admitted the file when
-  // one did) and three `overBudget` entries for one rule. Deduped HERE rather
-  // than at the query seam, because both outputs leave through this one loop.
-  const seen = new Set<string>();
-  for (const row of input.realizations) {
-    const scope = scopeOf.get(row.resourceId);
-    if (scope === undefined || row.isDirectory || seen.has(row.resourceId)) continue;
-    seen.add(row.resourceId);
-    const admission = admissionFor(scope, row, { ...input, dirFiles }, input.facts, overBudget);
+  for (const { row, scope } of input.tree.rules) {
+    const admission = admissionFor(scope, row, input, input.facts, overBudget);
     if (admission !== undefined) {
       rules.push({ resourceId: row.resourceId, path: row.path, admission });
     }
@@ -856,13 +872,24 @@ export function selectRules(input: {
  * adopter that motivated the per-pattern lane it would be 246 walks of the same
  * realization table.
  *
+ * ⚠️ Deduplicated because `resource_realizations` is keyed `(extentId, path)`:
+ * a file reachable from three import closures carries three rows. Directories
+ * are dropped: a rule's `paths:` glob names files. Sorted by code point rather
+ * than `localeCompare`, because {@link lowerBound} depends on the order.
+ *
  * @param realizations - Every realization the projection holds
  * @returns The sorted, deduplicated file list for the whole tree
  */
 export function corpusFiles(
   realizations: readonly ResourceRealizationRow[],
 ): readonly string[] {
-  return filesUnder(realizations, '');
+  const paths = new Set<string>();
+  for (const row of realizations) {
+    // A realization that does not exist is a dangling link target, and as a
+    // witness it would call a dead glob matched on a file nobody can open.
+    if (!row.isDirectory && row.exists) paths.add(row.path);
+  }
+  return [...paths].sort((left, right) => (left < right ? -1 : Number(left > right)));
 }
 
 /**
@@ -926,7 +953,7 @@ export function evaluateRulePatterns(input: {
     }
     const witness = compiled.negation
       ? negationWitness(rule, index, input.files)
-      : firstMatchUnder(loadedThrough(compiled.form, rule), '', input.files);
+      : firstMatch(loadedThrough(compiled.form, rule), input.files);
     if (witness !== undefined) {
       return { ordinal, pattern, literalPrefix: prefix, witnessPath: witness, status: 'matched' };
     }
@@ -1006,7 +1033,7 @@ function negationWitness(
     without ??= listMatcher(rule.under, rule.patterns.filter((_, other) => other !== index));
     return without(path);
   };
-  return firstMatchUnder({ bound: form.bound, reaches: excluded }, '', files);
+  return firstMatch({ bound: form.bound, reaches: excluded }, files);
 }
 
 /**
@@ -1165,7 +1192,7 @@ function admissionFor(
   input: {
     readonly queryDir: string;
     readonly queryFile: string | null;
-    readonly dirFiles: readonly string[];
+    readonly tree: RuleTree;
   },
   facts: HarnessFactsIndex,
   overBudget: string[],
@@ -1195,7 +1222,7 @@ function admissionFor(
   // adopter nothing for a rule the harness loads.
   if (rule.patterns.some((pattern) => pattern.refused)) overBudget.push(row.path);
 
-  if (input.queryFile === null) return directoryAdmission(rule, input.queryDir, input.dirFiles);
+  if (input.queryFile === null) return directoryAdmission(rule, input.queryDir, input.tree);
   return fileAdmission(rule, input.queryFile);
 }
 
@@ -1279,20 +1306,20 @@ function namingPattern(rule: CompiledRule, path: string): string {
  *
  * @param rule - The rule's compiled patterns
  * @param queryDir - Root-relative directory of the query
- * @param dirFiles - Path-sorted realized files at or below `queryDir`
+ * @param tree - The tree's files, and what earlier directories asked of them
  * @returns The ∀ or ∃ admission, or undefined when the rule cannot fire here
  */
 function directoryAdmission(
   rule: CompiledRule,
   queryDir: string,
-  dirFiles: readonly string[],
+  tree: RuleTree,
 ): RuleAdmission | undefined {
   const covering = coveringPattern(rule, queryDir);
   if (covering !== undefined) return { kind: 'glob-rule-covers-dir', pattern: covering };
 
   for (const pattern of rule.patterns) {
     // The pattern's own bound still prunes; the whole list decides the witness.
-    const examplePath = firstMatchUnder(loadedThrough(pattern.form, rule), queryDir, dirFiles);
+    const examplePath = firstLoadedUnder(rule, pattern.form, queryDir, tree);
     // The pattern whose sweep found the witness is not necessarily the one
     // that loads it; the file lane's naming answers that, so both lanes agree.
     if (examplePath !== undefined) {
@@ -1343,31 +1370,61 @@ function coveringPattern(rule: CompiledRule, queryDir: string): string | undefin
 }
 
 /**
- * The first realized file under `queryDir` this form matches, if any.
+ * The first file under `queryDir` that one pattern reaches and its whole rule loads, if any.
+ *
+ * Asked by every directory of a tree in turn, and most share files (the root's are all of them), so
+ * each verdict is kept in the tree and no file is tested against a pattern twice.
+ *
+ * @param rule - The compiled rule
+ * @param form - One of its patterns, compiled
+ * @param queryDir - Root-relative directory of the query
+ * @param tree - The tree's files, and the verdicts reached so far
+ * @returns The witness path, or undefined when the pattern loads nothing here
+ */
+function firstLoadedUnder(rule: CompiledRule, form: CompiledForm, queryDir: string, tree: RuleTree): string | undefined {
+  const files = tree.files();
+  let held = tree.verdicts.get(form);
+  if (held === undefined) {
+    const [start, end] = candidateRange(files, form.bound);
+    held = { start, verdicts: new Uint8Array(end - start) };
+    tree.verdicts.set(form, held);
+  }
+  const { start, verdicts } = held;
+  const [from, to] = queryDir === '' ? [0, files.length] : directoryRange(files, queryDir);
+  const loaded = loadedThrough(form, rule);
+  for (let index = Math.max(from, start); index < Math.min(to, start + verdicts.length); index += 1) {
+    const file = files[index] ?? '';
+    if (verdicts[index - start] === UNASKED) verdicts[index - start] = loaded.reaches(file) ? LOADED : NOT_LOADED;
+    if (verdicts[index - start] === LOADED) return file;
+  }
+  return undefined;
+}
+
+/**
+ * The files beneath a directory, as `[start, end)`: the ones that begin with it and a `/`, which sort
+ * together, up to the first that begins with the character after `/`.
+ */
+function directoryRange(files: readonly string[], directory: string): [number, number] {
+  return [lowerBound(files, `${directory}/`), lowerBound(files, `${directory}0`)];
+}
+
+/**
+ * The first file of the tree this form matches, if any.
  *
  * The matcher is compiled ONCE, when the rule is compiled, and applied across
- * the candidate range — on a root query the difference between one compile and
- * thousands.
+ * the candidate range: the difference between one compile and thousands.
  *
  * @param form - One compiled form of one `paths:` entry
- * @param queryDir - Root-relative directory of the query
- * @param dirFiles - Path-sorted realized files at or below `queryDir`
- * @returns The witness path, or undefined when the form matches nothing here
+ * @param files - The tree's path-sorted realized files
+ * @returns The witness path, or undefined when the form matches nothing
  */
-function firstMatchUnder(
+function firstMatch(
   form: Pick<CompiledForm, 'bound' | 'reaches'>,
-  queryDir: string,
-  dirFiles: readonly string[],
+  files: readonly string[],
 ): string | undefined {
-  // Disjoint subtrees: the form cannot match anything under the query
-  // directory, and no file is tested. This is the prune that turns the whole
-  // rule corpus into the handful that can actually fire here — and an
-  // unanchored form has an empty bound, so it correctly prunes nothing.
-  if (!isAtOrBelow(queryDir, form.bound) && !isAtOrBelow(form.bound, queryDir)) return undefined;
-
-  const [start, end] = candidateRange(dirFiles, form.bound, queryDir);
+  const [start, end] = candidateRange(files, form.bound);
   for (let index = start; index < end; index += 1) {
-    const file = dirFiles[index];
+    const file = files[index];
     if (file !== undefined && form.reaches(file)) return file;
   }
   return undefined;
@@ -1436,10 +1493,7 @@ function locatableSpelling(pattern: string): string {
 }
 
 /**
- * The slice of `dirFiles` a pattern could match, as `[start, end)`.
- *
- * `dirFiles` is already restricted to `queryDir`, so a prefix at or above it
- * bounds nothing new and the whole array is the range. A prefix BELOW it names a
+ * The slice of the tree's files a pattern could match, as `[start, end)`: a
  * contiguous run, because the array is sorted by code point and every string
  * beginning with `P` sorts together.
  *
@@ -1460,23 +1514,18 @@ function locatableSpelling(pattern: string): string {
  * `docs/foo` and the run `docs/foo/…`. Stopping at the first entry not under
  * `docs/foo/` would stop on the sibling and lose the whole directory. Widening
  * past the sibling costs one `isMatch` call, which is the correct trade: this
- * range is only a PRUNE, and {@link firstMatchUnder}'s compiled matcher is the
+ * range is only a PRUNE, and the compiled matcher is the
  * real filter — too wide is slower, too narrow is wrong.
  *
- * @param dirFiles - Path-sorted realized files at or below the query directory
+ * @param files - The tree's path-sorted realized files
  * @param prefix - The pattern's literal prefix
- * @param queryDir - Root-relative directory of the query
  * @returns Inclusive start and exclusive end indices
  */
-function candidateRange(
-  dirFiles: readonly string[],
-  prefix: string,
-  queryDir: string,
-): [number, number] {
-  if (prefix === '' || isAtOrBelow(queryDir, prefix)) return [0, dirFiles.length];
-  const start = lowerBound(dirFiles, prefix);
+function candidateRange(files: readonly string[], prefix: string): [number, number] {
+  if (prefix === '') return [0, files.length];
+  const start = lowerBound(files, prefix);
   let end = start;
-  while (end < dirFiles.length && (dirFiles[end] ?? '').startsWith(prefix)) end += 1;
+  while (end < files.length && (files[end] ?? '').startsWith(prefix)) end += 1;
   return [start, end];
 }
 
@@ -1496,37 +1545,6 @@ function lowerBound(sorted: readonly string[], target: string): number {
     else high = middle;
   }
   return low;
-}
-
-/**
- * Every realized file at or below `queryDir`, deduplicated and path-sorted.
- *
- * ⚠️ Deduplicated because `resource_realizations` is keyed `(extentId, path)`:
- * a file reachable from three import closures carries three rows, and testing it
- * three times would be three chances to return the same witness at triple the
- * cost. Directories are dropped — a rule's `paths:` glob names files.
- *
- * Sorted by code point rather than `localeCompare`, matching every other
- * ordering in this lane: {@link candidateRange}'s binary search depends on the
- * order, so an ICU- and locale-dependent one would make the ∃ answer differ
- * between two machines.
- *
- * @param realizations - Every realization the projection holds
- * @param queryDir - Root-relative directory of the query
- * @returns The sorted, deduplicated file list
- */
-function filesUnder(
-  realizations: readonly ResourceRealizationRow[],
-  queryDir: string,
-): string[] {
-  const paths = new Set<string>();
-  for (const row of realizations) {
-    // A realization that does not exist is a dangling link target, and as a
-    // witness it would call a dead glob matched on a file nobody can open.
-    if (row.isDirectory || !row.exists || !isAtOrBelow(row.dir, queryDir)) continue;
-    paths.add(row.path);
-  }
-  return [...paths].sort((left, right) => (left < right ? -1 : Number(left > right)));
 }
 
 /**

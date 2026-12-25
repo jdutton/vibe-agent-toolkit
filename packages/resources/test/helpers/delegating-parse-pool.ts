@@ -20,6 +20,7 @@ export type ParsePoolOverrides = Partial<Pick<ParsePool, 'parse' | 'parseIntoCac
 export function delegatingParsePool(real: ParsePool, overrides: ParsePoolOverrides = {}): ParsePool {
   return {
     size: real.size,
+    warm: () => real.warm(),
     parse: (kind, content, byteLength) => real.parse(kind, content, byteLength),
     parseIntoCache: (kind, content, byteLength, cacheKey) => real.parseIntoCache(kind, content, byteLength, cacheKey),
     harnessFacts: (harness, content, byteLength) => real.harnessFacts(harness, content, byteLength),

@@ -17,7 +17,7 @@
  */
 
 import { RULE_SCOPE_TAG } from '../../src/projection/agentic-tags.js';
-import { harnessPaths, selectRules, type RuleAdmission } from '../../src/projection/claude-context-rules.js';
+import { harnessPaths, ruleTreeOf, selectRules, type RuleAdmission, type RuleSelectionResult } from '../../src/projection/claude-context-rules.js';
 import { harnessFactsIndex, type HarnessFactsIndex } from '../../src/projection/harness/facts-index.js';
 import type { HarnessBlobFactsRow } from '../../src/schemas/projection-harness.js';
 import type {
@@ -112,6 +112,20 @@ export function queryFacts(rows: readonly HarnessBlobFactsRow[]): HarnessFactsIn
 }
 
 /**
+ * `selectRules` over a tree given as rows, indexed for this one question.
+ *
+ * @param input - The tree's rows, and the query as `selectRules` takes it
+ * @returns The selection
+ */
+export function selectRulesOver(input: Omit<Parameters<typeof selectRules>[0], 'tree'> & {
+  readonly realizations: readonly ResourceRealizationRow[];
+  readonly tags: readonly ResourceTagRow[];
+}): RuleSelectionResult {
+  const { realizations, tags, ...query } = input;
+  return selectRules({ ...query, tree: ruleTreeOf(realizations, tags) });
+}
+
+/**
  * One path-scoped rule's selection for a query, over a set of realized files.
  *
  * @param rulePath - The rules file's root-relative path
@@ -128,7 +142,7 @@ export function pathScopedAdmissions(
   queryDir: string,
   queryFile: string | null,
 ): readonly RuleAdmission[] {
-  return selectRules({
+  return selectRulesOver({
     realizations: [queryRealization(rulePath), ...files.map((file) => queryRealization(file))],
     tags: [queryTag(rulePath, RULE_SCOPE_TAG, 'path-scoped')],
     facts: queryFacts([queryPathsBlob(rulePath, paths)]), queryDir, queryFile,

@@ -758,8 +758,16 @@ async function populateReading<Hit extends PathProjection>(
   // The RUN's one dispatcher — the blob stage's parses, the post-promotion
   // re-run's, every harness pass's memory-file reads, and every other lane of the
   // run share its one pool, which the run's owner shuts down. Built lazily: a
-  // run that parses nothing starts no worker.
-  const derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
+  // run whose store holds every member a parser reads starts no worker.
+  // After a store miss only: with no store, nothing before this asked which files git holds.
+  const stopOpening = parseContent && options.cache !== undefined ? options.run.content.startOpening(root) : undefined;
+  let derived: Derivation;
+  try {
+    derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
+  } finally {
+    // However the derivation ended: one that threw leaves the helper with files still to open.
+    await stopOpening?.();
+  }
   const { stored, heldKeys } = await writeCachedProjection(options, rootId, parseContent, derived, routing);
   return {
     projection: derived.projection,
@@ -894,7 +902,8 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // the shared identity map minted from it.
   builder.addRoot({ id: builder.identities.rootId, path: safePath.resolve(root) });
 
-  await learnStoredSizes(options);
+  // The thread loads while git lists and every member is keyed, where the first parse waited for it.
+  if ((await learnStoredSizes(options)) && parseContent) dispatcher.warm();
 
   const parameterSetFor = (contributor: ExtentContributor): JsonValue =>
     parameters?.[contributor.id] ?? null;
@@ -994,12 +1003,13 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
  * order it realizes them, and this asks about files no contributor may realize.
  *
  * @param options - The run's options, including its cache if it has one
+ * @returns Whether the store lacks a member a parser reads; false with no store, which is asked nothing
  */
-async function learnStoredSizes(options: PopulateOptions): Promise<void> {
+async function learnStoredSizes(options: PopulateOptions): Promise<boolean> {
   const reads = storeReadsOf(options);
-  if (reads === undefined) return;
+  if (reads === undefined) return false;
   const routing = createCollectionMimeResolver(options.collections);
-  await options.run.content.learnSizes(
+  return await options.run.content.learnSizes(
     options.root,
     (absolutePath) => parserKindForResolvedPath(absolutePath, routing, options.root),
     async (keys) => {

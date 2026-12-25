@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { estimateTokens } from '../src/link-classify.js';
 import { account } from '../src/projection/claude-context-accounting.js';
-import { claudeAncestry } from '../src/projection/claude-context-ancestry.js';
+import { claudeAncestry, claudeMdByDirectory } from '../src/projection/claude-context-ancestry.js';
 import {
   whatLoadsAt,
   type LoadedContext,
@@ -701,7 +701,7 @@ describe('whatLoadsAt', () => {
     // itself is the ancestry primitive's, and this pins that the query does not
     // drop or reorder it.
     expect(
-      claudeAncestry(projection.resourceRealizations, projection.resourceTags, 'a/b').map((e) => e.path),
+      claudeAncestry(claudeMdByDirectory(projection.resourceRealizations, projection.resourceTags), 'a/b').map((e) => e.path),
     ).toEqual(['CLAUDE.md', 'a/CLAUDE.md', 'a/b/CLAUDE.md']);
   });
 

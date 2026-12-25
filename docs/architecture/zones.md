@@ -157,7 +157,12 @@ statement that says `claude_context_loads` is simply the cost of the answer. ⚠
 resources lanes' own store key — same demand, same registrations — so its root list is served by any
 resources verb's stored population, and its `@`-import contexts are stored beside the resources
 lane's under that key. The second population is a store hit whenever this lens has been populated
-for the same tree before.
+for the same tree before; what that hit still costs is in
+[`known-defects.md`](../contributing/known-defects.md).
+
+What every chain asks of the tree alone is computed once per population and held with it: the
+`CLAUDE.md` files by directory, the path-scoped rules, the sorted file list, and each rule pattern's
+verdict on each file asked about. All of it lives and dies with that population, so none can be stale.
 
 `claudeContextRelations` is the one function that produces these rows — nothing on VAT's own side
 folds them into a verdict, so a statement written against them is the only reading of the row set

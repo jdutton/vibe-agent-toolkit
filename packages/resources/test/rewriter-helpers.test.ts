@@ -209,25 +209,28 @@ describe('rewriteBodyLinks', () => {
       // `[` was a start position doing an O(n) scan: measured 9.4 / 35.1 /
       // 139.2 / 549.6 ms at n = 5k / 10k / 20k / 40k — x4 per doubling.
       //
-      // 🪤 The assertion is a RATIO between two sizes, never a millisecond
-      // floor. A wall-clock bound is a second requirement the machine decides,
-      // and this repo has already shipped one test that reds under load for
-      // that reason. Quadratic gives ~4x per doubling; linear gives ~1x. A
-      // ceiling of 8x is far above the noise on a loaded machine and far below
-      // what a quadratic regression at these sizes produces.
-      const time = (n: number): number => {
+      // The assertion is a RATIO between two sizes, never a millisecond floor: a
+      // wall-clock bound is a second requirement the machine decides. The sizes
+      // are 16x apart, so linear gives about 16 and quadratic about 256, and the
+      // ceiling sits between them. Each size is the FASTEST of several runs: a
+      // linear run takes under a millisecond, so one pause of a loaded machine
+      // would otherwise decide the ratio.
+      const fastest = (n: number): number => {
         const input = '['.repeat(n);
-        const started = performance.now();
-        rewriteBodyLinks(input, TO_X);
-        return performance.now() - started;
+        const runs = Array.from({ length: 5 }, () => {
+          const started = performance.now();
+          rewriteBodyLinks(input, TO_X);
+          return performance.now() - started;
+        });
+        return Math.min(...runs);
       };
 
       // Warm the JIT so the first measurement is not paying for compilation.
-      time(2000);
-      const small = Math.max(time(20_000), 1);
-      const large = Math.max(time(40_000), 1);
+      fastest(2000);
+      const small = fastest(2500);
+      const large = fastest(40_000);
 
-      expect(large / small).toBeLessThan(8);
+      expect(large / small).toBeLessThan(64);
     });
 
     it('still finds a link nested inside a run of brackets', () => {

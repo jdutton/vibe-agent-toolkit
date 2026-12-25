@@ -8,7 +8,7 @@ import {
   harnessPaths,
   evaluateRulePatterns,
   harnessExpansion,
-  selectRules,
+  ruleTreeOf,
   type DeclaredPattern,
   type TreeIgnores,
 } from '../src/projection/claude-context-rules.js';
@@ -24,6 +24,7 @@ import {
   queryPathsBlob as blob,
   queryRealization,
   queryTag,
+  selectRulesOver,
 } from './helpers/context-query-rows.js';
 
 /** The numbered patterns a file with this frontmatter stores in `harness_blob_facts.paths`. */
@@ -99,7 +100,7 @@ function realizedInThreeExtents(path: string): ResourceRealizationRow[] {
 describe('selectRules', () => {
   it('admits a root-scoped paths-less rule for any query', () => {
     const path = '.claude/rules/style.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, 'root')],
       facts: queryFacts([blob(path, undefined)]), queryDir: PACKAGES_CLI, queryFile: null,
     });
@@ -114,9 +115,9 @@ describe('selectRules', () => {
       facts: queryFacts([blob(path, undefined)]), queryFile: null,
     };
 
-    expect(selectRules({ ...input, queryDir: PACKAGES_CLI_SRC }).rules[0]?.admission)
+    expect(selectRulesOver({ ...input, queryDir: PACKAGES_CLI_SRC }).rules[0]?.admission)
       .toEqual({ kind: 'nested-rule', under: PACKAGES_CLI });
-    expect(selectRules({ ...input, queryDir: 'packages/rag' }).rules).toEqual([]);
+    expect(selectRulesOver({ ...input, queryDir: 'packages/rag' }).rules).toEqual([]);
   });
 
   it('admits a path-scoped rule for a FILE query only when a glob matches', () => {
@@ -126,14 +127,14 @@ describe('selectRules', () => {
       facts: queryFacts([blob(path, [TS_GLOB])]), queryDir: PACKAGES_CLI_SRC,
     };
 
-    expect(selectRules({ ...input, queryFile: 'packages/cli/src/index.ts' }).rules[0]?.admission)
+    expect(selectRulesOver({ ...input, queryFile: 'packages/cli/src/index.ts' }).rules[0]?.admission)
       .toEqual({ kind: 'glob-rule', pattern: TS_GLOB });
-    expect(selectRules({ ...input, queryFile: 'packages/cli/src/index.md' }).rules).toEqual([]);
+    expect(selectRulesOver({ ...input, queryFile: 'packages/cli/src/index.md' }).rules).toEqual([]);
   });
 
   it('answers a DIRECTORY query about a path-scoped rule as ∃, naming the file that witnessed it', () => {
     const path = TS_RULE;
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), queryRealization(SUBJECT_TS)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [TS_GLOB])]), queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -151,7 +152,7 @@ describe('selectRules', () => {
     // to another package provably cannot fire here and is now absent, not
     // charged.
     const path = '.claude/rules/elsewhere.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), queryRealization(SUBJECT_TS)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, ['packages/other-pkg/src/thing*.ts'])]),
@@ -178,9 +179,9 @@ describe('selectRules', () => {
       queryDir: PACKAGES_CLI_SRC,
     };
 
-    expect(selectRules({ ...input, queryFile: null }).rules[0]?.admission)
+    expect(selectRulesOver({ ...input, queryFile: null }).rules[0]?.admission)
       .toEqual({ kind: MAY_FIRE, pattern: SUBJECT_TS, examplePath: SUBJECT_TS });
-    expect(selectRules({ ...input, queryFile: SUBJECT_TS }).rules[0]?.admission)
+    expect(selectRulesOver({ ...input, queryFile: SUBJECT_TS }).rules[0]?.admission)
       .toEqual({ kind: 'glob-rule', pattern: SUBJECT_TS });
   });
 
@@ -194,7 +195,7 @@ describe('selectRules', () => {
     const path = '.claude/rules/foo.md';
     const pattern = 'docs/foo/*.md';
     const witness = 'docs/foo/x.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [
         queryRealization(path), queryRealization('docs/foo.bak'), queryRealization(witness),
       ],
@@ -211,7 +212,7 @@ describe('selectRules', () => {
     // supplied a matching file could not tell it from ∃: both would pass. The
     // empty tree is the discriminator.
     const path = '.claude/rules/everything.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [`${PACKAGES_CLI}/**`])]),
       queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -228,7 +229,7 @@ describe('selectRules', () => {
     // by ∃ with a witness.
     const path = '.claude/rules/markdown.md';
     const pattern = `${PACKAGES_CLI}/**/*.md`;
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), queryRealization(SUBJECT_MD), queryRealization(SUBJECT_TS)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [pattern])]), queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -245,7 +246,7 @@ describe('selectRules', () => {
     // strictly less informative than the burden it actually imposes.
     const path = '.claude/rules/both.md';
     const covering = `${PACKAGES_CLI}/**`;
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), queryRealization(SUBJECT_TS)],
       tags: [scopeTag(path, PATH_SCOPED)],
       // ∃-only pattern FIRST, so a naive first-match loop would return it.
@@ -265,7 +266,7 @@ describe('selectRules', () => {
     // holds for the whole-tree pattern.
     const existential = '.claude/rules/ts.md';
     const universal = '.claude/rules/all.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [
         queryRealization(existential), queryRealization(universal), queryRealization(SUBJECT_TS),
       ],
@@ -288,7 +289,7 @@ describe('selectRules', () => {
     // now drops the rule and reports it instead of answering "may fire" for a
     // pattern list the harness would refuse to expand.
     const path = HUGE_RULE;
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), queryRealization(SUBJECT_TS)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [OVER_BUDGET_PATTERN])]), queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -308,7 +309,7 @@ describe('selectRules', () => {
     const path = '.claude/rules/any.md';
     const pattern = `${PACKAGES_CLI}/*`;
     const directoryRow = { ...queryRealization(PACKAGES_CLI_SRC), isDirectory: true };
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), directoryRow, queryRealization(SUBJECT_CONFIG)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [pattern])]), queryDir: PACKAGES_CLI, queryFile: null,
@@ -320,7 +321,7 @@ describe('selectRules', () => {
 
   it('matches dotfile paths, which gitignore treats as ordinary names', () => {
     const path = '.claude/rules/dot.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, ['**/*.md'])]), queryDir: '.claude', queryFile: '.claude/notes.md',
     });
@@ -330,7 +331,7 @@ describe('selectRules', () => {
 
   it('treats an over-budget brace pattern as a literal, matching nothing, and reports it', () => {
     const path = HUGE_RULE;
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [OVER_BUDGET_PATTERN])]), queryDir: 'src/a/a/a', queryFile: 'src/a/a/a/x.ts',
     });
@@ -342,7 +343,7 @@ describe('selectRules', () => {
 
   it('reports an over-budget rule realized in THREE extents ONCE', () => {
     const path = HUGE_RULE;
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: realizedInThreeExtents(path), tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, [OVER_BUDGET_PATTERN])]), queryDir: 'src/a/a/a', queryFile: 'src/a/a/a/x.ts',
     });
@@ -355,7 +356,7 @@ describe('selectRules', () => {
 
   it('admits a rule realized in THREE extents under ONE admission, not three', () => {
     const path = 'packages/cli/.claude/rules/local.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: realizedInThreeExtents(path), tags: [scopeTag(path, 'nested')],
       facts: queryFacts([blob(path, undefined)]), queryDir: PACKAGES_CLI_SRC, queryFile: null,
     });
@@ -371,7 +372,7 @@ describe('selectRules', () => {
     // VAT's own parsed frontmatter is not even an input any more: the selector
     // reads the harness's `paths` and nothing else.
     const path = '.claude/rules/broken.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, undefined)]),
       queryDir: 'src', queryFile: 'src/x.ts',
@@ -382,7 +383,7 @@ describe('selectRules', () => {
 
   it('throws a coded error for a path-scoped rule whose blob has no facts row, never reading it as unscoped', () => {
     const path = '.claude/rules/underived.md';
-    const run = (): unknown => selectRules({
+    const run = (): unknown => selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([]), queryDir: 'src', queryFile: 'src/x.ts',
     });
@@ -392,7 +393,7 @@ describe('selectRules', () => {
 
   it('ignores a rule-scope value outside the closed vocabulary rather than treating it as path-scoped', () => {
     const path = '.claude/rules/foreign.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)],
       // A config-declared tag, not the shipped producer's vocabulary.
       tags: [scopeTag(path, 'something-else')],
@@ -405,7 +406,7 @@ describe('selectRules', () => {
 
   it('keeps only the string entries of a mixed-type paths array', () => {
     const path = '.claude/rules/mixed.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([{ ...blob(path, undefined), paths: harnessPaths({ paths: ['src/**/*.ts', 123, null] }) }]),
@@ -572,7 +573,7 @@ describe('evaluateRulePatterns', () => {
     // A per-pattern report that inherited the query directory would then call the
     // pattern inert — it matches a file, just not one here.
     const rule = '.claude/rules/elsewhere.md';
-    const scoped = selectRules({
+    const scoped = selectRulesOver({
       realizations: [queryRealization(rule), queryRealization(OTHER_PKG_TS)],
       tags: [scopeTag(rule, PATH_SCOPED)], facts: queryFacts([blob(rule, [OTHER_PKG_GLOB])]),
       queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -619,7 +620,7 @@ describe('evaluateRulePatterns', () => {
     // first pattern that produces a witness, and still names only that one.
     const rule = TS_RULE;
     const patterns = [TS_GLOB, CLI_MD_GLOB, OTHER_PKG_GLOB];
-    const scoped = selectRules({
+    const scoped = selectRulesOver({
       realizations: [queryRealization(rule), queryRealization(SUBJECT_TS), queryRealization(SUBJECT_MD)],
       tags: [scopeTag(rule, PATH_SCOPED)], facts: queryFacts([blob(rule, patterns)]),
       queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -725,7 +726,7 @@ describe('evaluateRulePatterns', () => {
   it('admits a nested path-scoped rule on a directory query under its own project', () => {
     // The query lane owes the same answer as the per-pattern lane, or the check
     // calls the glob live while `claude context` leaves the rule out.
-    const scoped = selectRules({
+    const scoped = selectRulesOver({
       realizations: [queryRealization(NESTED_RULE), queryRealization('fixtures/sample/src/index.ts')],
       tags: [scopeTag(NESTED_RULE, PATH_SCOPED)], facts: queryFacts([blob(NESTED_RULE, ['src/**'])]),
       queryDir: 'fixtures/sample/src', queryFile: null,
@@ -1045,11 +1046,11 @@ describe('the matcher is gitignore, not picomatch', () => {
       facts: queryFacts([blob(path, [included, '!src/gen/*.ts'])]), queryDir: 'src',
     };
 
-    expect(selectRules({ ...input, queryFile: 'src/a.ts' }).rules[0]?.admission)
+    expect(selectRulesOver({ ...input, queryFile: 'src/a.ts' }).rules[0]?.admission)
       .toEqual({ kind: 'glob-rule', pattern: included });
-    expect(selectRules({ ...input, queryFile: 'src/gen/a.ts' }).rules).toEqual([]);
+    expect(selectRulesOver({ ...input, queryFile: 'src/gen/a.ts' }).rules).toEqual([]);
     // The positive control on the exclusion: without it, the same file loads.
-    expect(selectRules({
+    expect(selectRulesOver({
       ...input, facts: queryFacts([blob(path, [included])]), queryFile: 'src/gen/a.ts',
     }).rules[0]?.admission).toEqual({ kind: 'glob-rule', pattern: included });
   });
@@ -1063,7 +1064,7 @@ describe('the matcher is gitignore, not picomatch', () => {
     // `src/**` takes nothing back out, and a fixture written that way would
     // have asserted the negation worked while measuring that it did not.
     const path = '.claude/rules/futile-negation.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, ['src/**', '!src/gen/**'])]),
       queryDir: 'src', queryFile: 'src/gen/a.ts',
@@ -1080,7 +1081,7 @@ describe('the matcher is gitignore, not picomatch', () => {
     // the covering glob is `cli`: unanchored, matching the `cli` directory, and
     // therefore everything under it. No file is realized, so only ∀ can answer.
     const path = '.claude/rules/covering.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path)], tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, ['cli/**'])]), queryDir: PACKAGES_CLI_SRC, queryFile: null,
     });
@@ -1092,7 +1093,7 @@ describe('the matcher is gitignore, not picomatch', () => {
     // The positive control on the test above. `*.md` matches markdown at any
     // depth and no directory anywhere, so it is ∃ with a witness, never ∀.
     const path = '.claude/rules/markdown-only.md';
-    const result = selectRules({
+    const result = selectRulesOver({
       realizations: [queryRealization(path), queryRealization(SUBJECT_MD), queryRealization(SUBJECT_TS)],
       tags: [scopeTag(path, PATH_SCOPED)],
       facts: queryFacts([blob(path, ['*.md'])]), queryDir: PACKAGES_CLI_SRC, queryFile: null,
@@ -1693,5 +1694,18 @@ describe('the pattern NAMED is never one a later negation cancels', () => {
   it('keeps the positive control: with no negation, the last reaching positive is named', () => {
     expect(admissionsFor(TS_RULE, ['src', 'gen.ts'], ['src/gen.ts'], 'src', 'src/gen.ts'))
       .toEqual([{ kind: 'glob-rule', pattern: 'gen.ts' }]);
+  });
+});
+
+describe('ruleTreeOf', () => {
+  it('sees a rule added to the same rows after they were first indexed', () => {
+    const realizations = [queryRealization('a.ts')];
+    const tags: ResourceTagRow[] = [];
+    const before = ruleTreeOf(realizations, tags).rules.length;
+    const rule = '.claude/rules/late.md';
+    realizations.push(queryRealization(rule));
+    tags.push(queryTag(rule, RULE_SCOPE_TAG, 'always'));
+
+    expect([before, ruleTreeOf(realizations, tags).rules.length]).toEqual([0, 1]);
   });
 });

@@ -34,6 +34,7 @@ import { shownName } from '../../shown-text.js';
 import { decodeTextContent } from '../../text-content.js';
 import { countWork } from '../../work-counters.js';
 import { GIT_OBJECT_REQUEST, ioTimer } from '../place/io-timing.js';
+import { stopChild } from '../process/kill-process-tree.js';
 
 import { OBJECT_READ_ENV, runGit, scrubbedGitEnv } from './git-run.js';
 import { spawnGitObjectReader } from './primitives.js';
@@ -200,7 +201,7 @@ class BatchReader {
   /** Reject what is owed, kill the child, and wait for it to exit. */
   async close(): Promise<void> {
     this.fail(new GitObjectReadError(this.root, 'the reader was closed'));
-    this.child.kill();
+    stopChild(this.child);
     await this.exited;
   }
 
@@ -271,7 +272,7 @@ class BatchReader {
       const error = new Error(`git cat-file ${this.mode} at ${shownName(this.root)} wrote ${answered} when ${request?.oid ?? 'nothing'} was owed`);
       request?.reject(error);
       this.fail(error);
-      this.child.kill();
+      stopChild(this.child);
       return undefined;
     }
     if (frame.kind === 'missing') {

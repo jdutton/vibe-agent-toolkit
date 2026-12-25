@@ -51,7 +51,7 @@ import type { HarnessBlobFactsRow } from '../schemas/projection-harness.js';
 import type { ResourceRealizationRow, ResourceTagRow } from '../schemas/projection-resources.js';
 
 import { RULES_FILE_TAG } from './agentic-tags.js';
-import { ancestorDirectories, claudeAncestry } from './claude-context-ancestry.js';
+import { ancestorDirectories, claudeAncestry, type ClaudeMdByDirectory, claudeMdByDirectory } from './claude-context-ancestry.js';
 import type { Admission } from './claude-context-query.js';
 import { declaredPatterns, pathScopedMatch } from './claude-context-rules.js';
 import { claudeImportExtentDeclaration } from './contributors/claude-import-extent.js';
@@ -108,6 +108,7 @@ interface WalkIndex {
   readonly facts: HarnessFactsIndex;
   /** Every rules file, grouped under the directory holding its `.claude/rules`. */
   readonly rulesByHolder: ReadonlyMap<string, readonly string[]>;
+  readonly claudeMd: ClaudeMdByDirectory;
   readonly hops: Map<string, readonly string[]>;
 }
 
@@ -126,6 +127,7 @@ function walkIndexFor(projection: Projection): WalkIndex {
     blobByKey: new Map(projection.blobs.map((row) => [row.contentKey, row])),
     facts: harnessFactsIndex(projection, CLAUDE_CODE.id),
     rulesByHolder: rulesByHolder(fileByPath, projection.resourceTags),
+    claudeMd: claudeMdByDirectory(projection.resourceRealizations, projection.resourceTags),
     hops: new Map(),
   };
   walkIndexMemo.set(projection, index);
@@ -320,7 +322,7 @@ export function launchWalk(projection: Projection, directory: string): LaunchWal
       if (keep(scope)) reached.push(entry);
     }
   };
-  const chain = claudeAncestry(projection.resourceRealizations, projection.resourceTags, directory);
+  const chain = claudeAncestry(index.claudeMd, directory);
   for (const holder of ancestorDirectories(directory)) {
     const own = chain.filter((entry) => entry.holder === holder);
     // `local: entry.local` carries the slot the walk already knows onto the
