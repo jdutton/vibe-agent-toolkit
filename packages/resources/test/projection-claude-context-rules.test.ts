@@ -8,6 +8,7 @@ import {
   harnessPaths,
   evaluateRulePatterns,
   harnessExpansion,
+  ruleTreeOf,
   type DeclaredPattern,
   type TreeIgnores,
 } from '../src/projection/claude-context-rules.js';
@@ -1693,5 +1694,18 @@ describe('the pattern NAMED is never one a later negation cancels', () => {
   it('keeps the positive control: with no negation, the last reaching positive is named', () => {
     expect(admissionsFor(TS_RULE, ['src', 'gen.ts'], ['src/gen.ts'], 'src', 'src/gen.ts'))
       .toEqual([{ kind: 'glob-rule', pattern: 'gen.ts' }]);
+  });
+});
+
+describe('ruleTreeOf', () => {
+  it('sees a rule added to the same rows after they were first indexed', () => {
+    const realizations = [queryRealization('a.ts')];
+    const tags: ResourceTagRow[] = [];
+    const before = ruleTreeOf(realizations, tags).rules.length;
+    const rule = '.claude/rules/late.md';
+    realizations.push(queryRealization(rule));
+    tags.push(queryTag(rule, RULE_SCOPE_TAG, 'always'));
+
+    expect([before, ruleTreeOf(realizations, tags).rules.length]).toEqual([0, 1]);
   });
 });

@@ -47,6 +47,16 @@ describe('claudeAncestry', () => {
       .toEqual(['CLAUDE.md', 'packages/CLAUDE.md', CLI_CLAUDE_MD]);
   });
 
+  it('sees a file added to the same rows after they were first indexed', () => {
+    const { realizations, tags } = fixture(['CLAUDE.md']);
+    claudeMdByDirectory(realizations, tags);
+    realizations.push(queryRealization(CLI_CLAUDE_MD));
+    tags.push(claudeMdTag(CLI_CLAUDE_MD));
+
+    expect(claudeAncestry(claudeMdByDirectory(realizations, tags), CLI_DIR).map((e) => e.path))
+      .toEqual(['CLAUDE.md', CLI_CLAUDE_MD]);
+  });
+
   it('appends CLAUDE.local.md AFTER CLAUDE.md within one directory', () => {
     const { realizations, tags } = fixture(['docs/CLAUDE.local.md', 'docs/CLAUDE.md']);
 
