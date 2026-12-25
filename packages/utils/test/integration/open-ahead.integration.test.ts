@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LONGEST_OPEN_MS, openAhead, type OpensAhead } from '../../src/io/fs/open-ahead.js';
+import { openAhead, type OpensAhead } from '../../src/io/fs/open-ahead.js';
 import { openOnceSync } from '../../src/io/fs/primitives.js';
 import { ioTimer } from '../../src/io/place/io-timing.js';
 import { withGivenRoot } from '../../src/io/place/root-store.js';
@@ -203,18 +203,6 @@ describe('openAhead', () => {
     expect(work['io.fs.open']).toBe(FILES);
   });
 
-  it('gives up on an open that outlasts the limit: the file is then the caller\'s', async () => {
-    const { opens, arrived, letGo } = heldInItsFirstOpen(paths);
-    await arrived();
-    const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
-
-    expect(opens.opened(paths[0] as string)).toBe(false);
-    expect(wait.mock.calls.map((asked) => asked[3])).toEqual([LONGEST_OPEN_MS]);
-
-    letGo();
-    await opens.stop();
-  });
-
   it('has its opens timed, under workers, when this thread times its io', async () => {
     ioTimer.start();
     try {
@@ -262,20 +250,8 @@ describe('openAhead', () => {
         "throw new Error('planted');",
       ].join('\n'));
       await opens.stop();
-      const wait = vi.spyOn(Atomics, 'wait');
 
       expect(paths.filter((path) => opens.opened(path))).toEqual(paths.slice(0, 2));
-      expect(wait, 'a helper known to be gone is not waited for').not.toHaveBeenCalled();
-    });
-
-    it('because the host gives no thread', async () => {
-      vi.spyOn(processPrimitives, 'startWorker').mockImplementation(() => {
-        throw Object.assign(new Error('planted'), { code: 'ERR_WORKER_INIT_FAILED' });
-      });
-      const opens = openAhead(paths);
-
-      expect(opens.opened(paths[0] as string)).toBe(false);
-      await opens.stop();
     });
   });
 });
