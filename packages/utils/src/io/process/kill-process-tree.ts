@@ -34,7 +34,8 @@ export interface KillableChild {
 
 /**
  * Signal a child, unless it never started. Shipping code stops a child through this or {@link killProcessTree}:
- * `eslint.config.js` refuses a direct `child.kill(...)` in a package's `src`, not one made through an alias or `kill.call`.
+ * `eslint.config.js` refuses a direct `child.kill(...)` in a package's `src`. It does not see one made
+ * through an alias, through `kill.call`, or by `child[Symbol.dispose]()` (a `using` declaration's too).
  *
  * A child that could not start has no pid. Until its `error` event arrives, Node's `kill` sends the
  * signal to pid 0 for it, which on POSIX is this process's whole group: this process, and whatever

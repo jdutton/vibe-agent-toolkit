@@ -47,8 +47,12 @@ export const WORK_MIN_RUNS = 3;
  * - In `cold` mode `parse.dispatched` and `parse.cache.hit` depend on timing:
  *   the dispatcher's look-ahead window can have two files with one content key
  *   in flight at once, and both miss.
+ * - `io.fs.open` can differ by one for each file that cannot be opened, in a tree large enough to
+ *   have its files opened ahead: a helper thread that reaches one first is refused, and the run's
+ *   own thread opens it again. It is still compared, because a tree whose files all open costs the
+ *   same opens every time.
  *
- * Every other counter is compared exactly in both modes.
+ * Every counter not in the lists below is compared exactly.
  */
 const REPORTED_ONLY: Readonly<Record<CacheMode, readonly WorkCounter[]>> = {
   warm: ['parse.refused.load', 'parse.redispatched', 'io.process.threads'],

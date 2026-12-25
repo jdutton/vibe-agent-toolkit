@@ -346,12 +346,13 @@ async function threadsOf(store: FakeFactStore | null, treeHash: string): Promise
 
 describe('a population that will parse', () => {
   it('starts its thread before it keys a file when a markdown member is new to the store, and only then', async () => {
-    committed({ [DOC]: LF_TEXT, 'code.ts': 'export const n = 1;\n' });
+    const neverContent = 'node_modules/dep/README.md';
+    committed({ [DOC]: LF_TEXT, 'code.ts': 'export const n = 1;\n', [neverContent]: '# dep\n' });
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
 
     expect(await threadsOf(store, 'first'), 'an empty store').toEqual({ threads: 1, early: true });
     writeFileSync(safePath.join(dir, 'code.ts'), 'export const n = 2;\n');
-    expect(await threadsOf(store, 'no markdown changed')).toEqual({ threads: 0, early: false });
+    expect(await threadsOf(store, 'no markdown changed'), 'the tracked node_modules holds markdown, which is never parsed').toEqual({ threads: 0, early: false });
     writeFileSync(safePath.join(dir, DOC), '# edited\n');
     expect(await threadsOf(store, 'markdown changed')).toEqual({ threads: 1, early: true });
     expect(await threadsOf(store, 'markdown changed'), 'a hit').toEqual({ threads: 0, early: false });

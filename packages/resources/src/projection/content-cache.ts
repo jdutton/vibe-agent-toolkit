@@ -74,6 +74,7 @@ import {
 } from '../content-key.js';
 import { isParseLimitError, type ParseLimits, resolveParseLimits } from '../parse-limits.js';
 
+import { admitsGitContent } from './crawl-source.js';
 import { OPENS_WORTH_A_THREAD } from './opens-worth-a-thread.js';
 
 /**
@@ -245,14 +246,15 @@ export class RunContentCache {
   }
 
   /**
-   * Learn, in one read of the store, the size of every member under `root` it already holds: the
-   * size is a fact of the object, so {@link key} asks git only for an object new to the store. A
-   * run whose files key from disk learns nothing.
+   * Learn, in one read of the store, the size of every member under `root` it already holds, of
+   * those that can be git content ({@link admitsGitContent}): the size is a fact of the object, so
+   * {@link key} asks git only for an object new to the store. A run whose files key from disk
+   * learns nothing.
    *
    * @param root - The root about to be keyed
    * @param kindOf - The parser a path's bytes are handed to, by absolute path
    * @param sizesOf - The stored byte size of each of these keys the store holds
-   * @returns Whether the store lacks a member a parser reads: this run will have something to parse
+   * @returns Whether the store lacks such a member a parser reads: one this run will parse, unless it is refused
    */
   async learnSizes(
     root: string,
@@ -271,9 +273,11 @@ export class RunContentCache {
   }
 
   /**
-   * Start the probe every member under `root` will need ({@link openRefusal}) in a helper thread, for
-   * a population about to key them all. Each file is still probed and counted once, and only a file
-   * the helper opened skips its probe here. Too few members, or files keyed from disk, start nothing.
+   * Start the probe ({@link openRefusal}) of every member under `root` that can be git content
+   * ({@link admitsGitContent}) in a helper thread, for a population about to key them all: a tracked
+   * `node_modules` is never keyed, so it is neither opened nor counted here. Each file is still
+   * probed once, but for those `openAhead` names, and only a file the helper opened skips its probe
+   * here. Too few such members, or files keyed from disk, start nothing.
    *
    * @param root - The root about to be keyed
    * @returns Ends the helper, or undefined when none was started
@@ -290,11 +294,11 @@ export class RunContentCache {
     };
   }
 
-  /** Each member under `root`, by absolute path. */
+  /** Each member under `root` that can be git content, by absolute path: what a population of `root` keys. */
   #membersUnder(root: string): [string, GitMember][] {
     const members = this.#resolvedMembers();
     return [...(members?.paths() ?? [])].flatMap((path) => {
-      const member = relativeEscapesRoot(safePath.relative(root, path)) ? undefined : members?.memberAt(path);
+      const member = admitsGitContent(path, root) ? members?.memberAt(path) : undefined;
       return member === undefined ? [] : [[path, member] as [string, GitMember]];
     });
   }

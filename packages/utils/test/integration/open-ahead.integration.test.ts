@@ -8,8 +8,9 @@ import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openAhead, type OpensAhead } from '../../src/io/fs/open-ahead.js';
+import { LONGEST_OPEN_MS, openAhead, type OpensAhead } from '../../src/io/fs/open-ahead.js';
 import { openOnceSync } from '../../src/io/fs/primitives.js';
+import { ioTimer } from '../../src/io/place/io-timing.js';
 import { withGivenRoot } from '../../src/io/place/root-store.js';
 import * as processPrimitives from '../../src/io/process/primitives.js';
 import { safePath } from '../../src/path-core.js';
@@ -65,6 +66,9 @@ interface Held {
   readonly arrived: () => Promise<void>;
   readonly letGo: () => void;
 }
+
+/** What a wait that must be woken is given in place of the module's own limit, which a busy machine can use up. */
+const FAR_PAST_ANY_WAKE_MS = 20_000;
 
 /** How long a helper let go still takes over its open: long enough for this thread to be waiting for it. */
 const SLOW_OPEN_MS = 100;
@@ -183,9 +187,9 @@ describe('openAhead', () => {
       await arrived();
       const wait = Atomics.wait;
       const waited: string[] = [];
-      vi.spyOn(Atomics, 'wait').mockImplementation(((...asked: Parameters<typeof wait>) => {
+      vi.spyOn(Atomics, 'wait').mockImplementation(((cells: Int32Array, at: number, state: number) => {
         letGo();
-        waited.push(wait(...asked));
+        waited.push(wait(cells, at, state, FAR_PAST_ANY_WAKE_MS));
         return waited.at(-1);
       }) as typeof wait);
       openTheRest(opens, paths);
@@ -197,6 +201,30 @@ describe('openAhead', () => {
     });
 
     expect(work['io.fs.open']).toBe(FILES);
+  });
+
+  it('gives up on an open that outlasts the limit: the file is then the caller\'s', async () => {
+    const { opens, arrived, letGo } = heldInItsFirstOpen(paths);
+    await arrived();
+    const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+
+    expect(opens.opened(paths[0] as string)).toBe(false);
+    expect(wait.mock.calls.map((asked) => asked[3])).toEqual([LONGEST_OPEN_MS]);
+
+    letGo();
+    await opens.stop();
+  });
+
+  it('has its opens timed, under workers, when this thread times its io', async () => {
+    ioTimer.start();
+    try {
+      const opens = await finished(paths);
+      await opens.stop();
+
+      expect(ioTimer.readWorkers().filter(({ op }) => op === 'io.fs.open').map(({ calls }) => calls)).toEqual([FILES]);
+    } finally {
+      ioTimer.reset();
+    }
   });
 
   it('stops after the open it is in, leaving the rest unopened and no thread', async () => {

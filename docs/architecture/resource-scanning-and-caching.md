@@ -215,7 +215,8 @@ what makes it return the same set rather than a faster smaller one:
 After a store miss a derivation starts two things it would later wait for: the parse thread, when a
 member some parser reads is new to the store, and, from `OPENS_WORTH_A_THREAD` members, the
 readability probe of each one, in a helper thread (`openAhead` in
-`packages/utils/src/io/fs/open-ahead.ts`). Neither reports anything: an open that succeeded is used,
+`packages/utils/src/io/fs/open-ahead.ts`). Members here are those the git-content predicate admits
+(`admitsGitContent`), so a tracked `node_modules` starts neither and is not opened. Neither reports anything: an open that succeeded is used,
 and any other file is opened where it always was. A success dates from when the helper reached the
 file, so a file locked or taken away between that and its keying is not seen.
 

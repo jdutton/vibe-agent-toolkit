@@ -7,6 +7,8 @@
  * printed half its report and succeeded. Only a real process shows it — inside vitest the
  * runner's own handles keep the loop alive — so the pool runs in a child, from the BUILT package
  * a command loads.
+ *
+ * The other way round, a thread warmed for a parse that never came does not keep a finished process alive.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -23,7 +25,20 @@ const BUILT_POOL = pathToFileURL(safePath.resolve(import.meta.dirname, '..', '..
 /** Far past the two cold parses the child makes; a child still running at it is a hang, and red. */
 const CHILD_TIMEOUT_MS = 30_000;
 
-describe('a process whose last work is a pool shutdown', () => {
+/** Run `script` as a process of its own, from a file in `scratch`. */
+function run(scratch: string, name: string, script: string): Record<'status' | 'signal' | 'stdout' | 'stderr', unknown> {
+  // A file, never `-e` with `--input-type`: a worker inherits the parent's execArgv, and that flag
+  // refuses to load any file — the worker's own entry included.
+  const scriptPath = safePath.join(scratch, name);
+  writeFileSync(scriptPath, script, 'utf-8');
+  const { status, signal, stdout, stderr } = spawnSync(NODE_EXECUTABLE, [scriptPath], {
+    encoding: 'utf-8',
+    timeout: CHILD_TIMEOUT_MS,
+  });
+  return { status, signal, stdout, stderr };
+}
+
+describe('a process that ends with a parse thread idle', () => {
   const scratch = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-parked-exit-'));
   afterAll(async () => {
     await removeScratchDir(scratch);
@@ -40,20 +55,24 @@ describe('a process whose last work is a pool shutdown', () => {
       '}',
     ].join('\n');
 
-    // A file, never `-e` with `--input-type`: a worker inherits the parent's execArgv, and that flag
-    // refuses to load any file — the worker's own entry included.
-    const scriptPath = safePath.join(scratch, 'two-pools.mjs');
-    writeFileSync(scriptPath, script, 'utf-8');
-    const result = spawnSync(NODE_EXECUTABLE, [scriptPath], {
-      encoding: 'utf-8',
-      timeout: CHILD_TIMEOUT_MS,
-    });
-
-    expect({ status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr }).toStrictEqual({
+    expect(run(scratch, 'two-pools.mjs', script)).toStrictEqual({
       status: 0,
       signal: null,
       stdout: 'shut down # a\nshut down # b\n',
       stderr: '',
     });
+  });
+
+  it('is not held open by a thread warmed for a parse that never came', () => {
+    const script = [
+      `const { createParsePool } = await import(${JSON.stringify(BUILT_POOL)});`,
+      'let started = 0;',
+      "process.on('worker', () => { started += 1; });",
+      'createParsePool({ size: 1 }).warm();',
+      'await new Promise((resolve) => { setImmediate(resolve); });',
+      'process.stdout.write(`warmed ${started}\\n`);',
+    ].join('\n');
+
+    expect(run(scratch, 'warmed.mjs', script)).toStrictEqual({ status: 0, signal: null, stdout: 'warmed 1\n', stderr: '' });
   });
 });

@@ -6,7 +6,8 @@
  * refused, one it did not reach, and every path after it died are the caller's to open, which meets
  * the real error itself. Each path is taken by one thread, so a tree of files that open costs the
  * opens it cost on one thread; a refused file costs one more, and so does a file the helper is still
- * opening when the caller gives up waiting ({@link LONGEST_OPEN_MS}).
+ * opening when the caller gives up waiting ({@link LONGEST_OPEN_MS}). A path the caller never asks
+ * about costs an open for nothing: give it only what will be asked.
  *
  * A success says the file opened when the helper reached it, not that it would open when it is asked about.
  */
@@ -32,7 +33,7 @@ export interface OpenAheadData {
 }
 
 /** How long a caller waits for an open the helper is in the middle of: past it, the caller opens the file itself. */
-const LONGEST_OPEN_MS = 1000;
+export const LONGEST_OPEN_MS = 1000;
 
 /** Files being opened in a helper thread. */
 export interface OpensAhead {

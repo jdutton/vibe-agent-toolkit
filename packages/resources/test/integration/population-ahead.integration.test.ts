@@ -34,16 +34,22 @@ const REFUSED = 'd1/f1.ts';
 let large: string;
 let small: string;
 
-/** A committed repository of `files` files no parser reads, and one ignored file. */
+/** A tracked `node_modules` past the threshold by itself, one file of it markdown: no population keys any of it. */
+const NEVER_CONTENT = Object.fromEntries([
+  ['node_modules/dep/README.md', '# dep\n'],
+  ...Array.from({ length: ENOUGH }, (_, n) => [`node_modules/dep/f${n}.js`, `module.exports = ${n};\n`]),
+]) as Record<string, string>;
+
+/** A committed repository of `files` files no parser reads, a tracked `node_modules`, and one ignored file. */
 function repositoryOf(files: number): string {
   const root = createTempDir('vat-population-ahead-');
   git(root, 'init', '-q');
-  plantFiles(root, { '.gitignore': 'out/\n', ...Object.fromEntries(Array.from({ length: files }, (_, n) => [`d${n % 20}/f${n}.ts`, `export const n = ${n};\n`])) });
+  plantFiles(root, { '.gitignore': 'out/\n', ...NEVER_CONTENT, ...Object.fromEntries(Array.from({ length: files }, (_, n) => [`d${n % 20}/f${n}.ts`, `export const n = ${n};\n`])) });
   // Older than the index: git reads again a file as new as the index it is in.
   utimesSync(safePath.join(root, REFUSED), 0, 0);
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'files');
-  plantFiles(root, { 'out/built.txt': 'x\n' });
+  plantFiles(root, { 'out/built.ts': 'export {};\n' });
   return root;
 }
 
@@ -121,12 +127,13 @@ describe('the members a derivation opens ahead', () => {
     const alone = await openingNothingAhead(large);
     const helped = await populated(large);
 
-    expect(helped.projection.resourceRealizations).toEqual(alone.projection.resourceRealizations);
+    expect(helped.projection).toEqual(alone.projection);
     expect(alone.counts['fs.stat']).toBeGreaterThanOrEqual(ENOUGH);
-    expect(helped.counts).toEqual({ ...alone.counts, 'io.process.threads': alone.counts['io.process.threads'] + 1 });
+    expect(alone.counts['io.process.threads'], 'nothing here is parsed').toBe(0);
+    expect(helped.counts).toEqual({ ...alone.counts, 'io.process.threads': 1 });
   });
 
-  it('starts no thread for a small tree', async () => {
+  it('starts no thread for a small tree, however large its tracked node_modules', async () => {
     expect((await populated(small)).counts['io.process.threads']).toBe(0);
   });
 

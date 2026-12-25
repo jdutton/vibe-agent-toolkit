@@ -758,7 +758,7 @@ async function populateReading<Hit extends PathProjection>(
   // The RUN's one dispatcher — the blob stage's parses, the post-promotion
   // re-run's, every harness pass's memory-file reads, and every other lane of the
   // run share its one pool, which the run's owner shuts down. Built lazily: a
-  // run that parses nothing starts no worker.
+  // run whose store holds every member a parser reads starts no worker.
   // After a store miss only: with no store, nothing before this asked which files git holds.
   const stopOpening = parseContent && options.cache !== undefined ? options.run.content.startOpening(root) : undefined;
   let derived: Derivation;
