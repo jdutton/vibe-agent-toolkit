@@ -42,17 +42,21 @@ function recordingPool(answer: () => Promise<ParseResult>): {
   createPool: (options?: ParsePoolOptions) => ParsePool;
   built: (ParsePoolOptions | undefined)[];
   parses: () => number;
+  /** For each time a pool was warmed, the parses asked by then. */
+  warmedAt: number[];
 } {
   const built: (ParsePoolOptions | undefined)[] = [];
+  const warmedAt: number[] = [];
   let parses = 0;
   return {
     built,
+    warmedAt,
     parses: () => parses,
     createPool: (options?: ParsePoolOptions): ParsePool => {
       built.push(options);
       return {
         size: options?.size ?? 1,
-        warm: () => undefined,
+        warm: () => { warmedAt.push(parses); },
         parse: () => {
           parses += 1;
           return answer();
@@ -104,6 +108,18 @@ describe('the dispatcher has one route, and it is bounded', () => {
   it('parses the very first miss in the pool, below any activation threshold', async () => {
     const pool = await parseOnce(missingCache().cache, { missThreshold: 1000 });
 
+    expect(pool.parses()).toBe(1);
+  });
+
+  it('warms, before any parse, the one pool its parses then run in', async () => {
+    const pool = recordingPool(() => Promise.resolve(PARSED));
+    const dispatcher = new ParseDispatcher(missingCache().cache, { createPool: pool.createPool });
+    dispatcher.warm();
+    await dispatcher.parse(DOCUMENT);
+    await dispatcher.shutdown();
+
+    expect(pool.warmedAt).toEqual([0]);
+    expect(pool.built).toHaveLength(1);
     expect(pool.parses()).toBe(1);
   });
 
