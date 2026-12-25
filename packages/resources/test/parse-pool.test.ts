@@ -352,25 +352,26 @@ describe('the input cap', () => {
 });
 
 describe('createParsePool', () => {
+  // Counted: a thread only just started is missing from `workerThreadCount()` on Node 22 and 24.
   it('spawns no worker thread until the first parse', () => {
-    const before = workerThreadCount();
+    const before = readWorkCounters()['io.process.threads'];
     const pool = trackedPool();
 
-    expect(workerThreadCount()).toBe(before);
+    expect(readWorkCounters()['io.process.threads']).toBe(before);
     expect(pool.size).toBeGreaterThanOrEqual(1);
   });
 
   it('spawns no worker thread for a pool created and shut down unused', async () => {
-    const before = workerThreadCount();
+    const before = readWorkCounters()['io.process.threads'];
     const pool = createParsePool({ size: 4 });
 
     // Checked BEFORE the shutdown as well: a pool that spawned eagerly and then
     // tidied up would pass an after-only assertion, which would make this test
     // unable to distinguish the property it exists to prove.
-    expect(workerThreadCount()).toBe(before);
+    expect(readWorkCounters()['io.process.threads']).toBe(before);
     await pool.shutdown();
 
-    expect(workerThreadCount()).toBe(before);
+    expect(readWorkCounters()['io.process.threads']).toBe(before);
   });
 
   it('does spawn a worker thread once a parse is issued', async () => {
@@ -401,10 +402,16 @@ describe('createParsePool', () => {
 });
 
 describe('ParsePool.warm', () => {
+  // Counted, not read from `workerThreadCount()`: Node 22 and 24 leave a thread that has only just
+  // been started out of the report that reads.
+  let before = 0;
+  const started = (): number => readWorkCounters()['io.process.threads'] - before;
+  beforeEach(() => {
+    before = readWorkCounters()['io.process.threads'];
+  });
+
   it('starts one thread before any job, which the first job then runs on', async () => {
     const pool = trackedPool();
-    const before = readWorkCounters()['io.process.threads'];
-    const started = (): number => readWorkCounters()['io.process.threads'] - before;
 
     pool.warm();
     pool.warm();
@@ -417,24 +424,28 @@ describe('ParsePool.warm', () => {
   it('never waits, at shutdown, for a thread no job used and that has not loaded', async () => {
     // It never posts ready and answers no close: a graceful close would wait out its whole grace.
     await seedWorkerEntry('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n');
-    const before = workerThreadCount();
     const pool = createParsePool({ size: 1 });
     const asked = vi.spyOn(Worker.prototype, 'postMessage');
+    const stopped = vi.spyOn(Worker.prototype, 'terminate');
 
     pool.warm();
-    expect(workerThreadCount()).toBe(before + 1);
+    expect(started()).toBe(1);
     await pool.shutdown();
 
     expect(asked, 'stopped, never asked to close').not.toHaveBeenCalled();
-    expect(workerThreadCount()).toBe(before);
+    expect(stopped).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a thread that could not start for the first job to report', async () => {
     await seedWorkerEntry("throw Object.assign(new Error('seeded load failure'), { code: 'ERR_SEEDED_LOAD' });\n");
     const pool = trackedPool(1);
+    const unreferenced = vi.spyOn(Worker.prototype, 'unref');
 
     pool.warm();
-    await until(() => workerThreadCount() === 0);
+    const [thread] = unreferenced.mock.contexts as Worker[];
+    await new Promise<void>((resolve) => {
+      thread?.once('exit', () => resolve());
+    });
 
     expect(isParserUnavailable(await outcomeOf(pool, '# a\n'))).toBe(true);
   });
@@ -442,9 +453,8 @@ describe('ParsePool.warm', () => {
   it('starts nothing once the pool is shut down', async () => {
     const pool = trackedPool(1);
     await pool.shutdown();
-    const before = workerThreadCount();
     pool.warm();
-    expect(workerThreadCount()).toBe(before);
+    expect(started()).toBe(0);
   });
 });
 
