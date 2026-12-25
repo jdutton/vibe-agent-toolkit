@@ -80,4 +80,19 @@ describe('compatLaneIssues', () => {
 
     expect(issues.map((issue) => [issue.code, issue.location])).toEqual([['COMPAT_NOT_CHECKED', PLUGIN]]);
   });
+
+  it('files each reason that was given for one path, on the plugin itself too', () => {
+    const path = `${PLUGIN}/hooks/hooks.json`;
+    const issues = issuesOf({
+      compatibility: { unchecked: [{ path, reason: 'reason one' }] },
+      settings: { compatible: false, conflicts: [], unchecked: [{ path, reason: 'reason two' }] },
+    });
+    const whole = issuesOf({
+      compatibility: { analyzed: false, reason: 'reason one' },
+      settings: { compatible: false, conflicts: [], unchecked: [{ path: PLUGIN, reason: 'reason two' }] },
+    });
+    for (const [first, second, ...rest] of [issues, whole]) {
+      expect([first?.message, second?.message, rest]).toEqual([expect.stringContaining('reason one'), expect.stringContaining('reason two'), []]);
+    }
+  });
 });

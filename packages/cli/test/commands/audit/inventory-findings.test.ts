@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { chmodSync } from 'node:fs';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { inventoryIssues, inventoryRowIssue, withRelativePath } from '../../../src/commands/audit/inventory-findings.js';
 
@@ -32,15 +36,33 @@ describe('inventoryRowIssue', () => {
 });
 
 describe('inventoryIssues', () => {
-  const refused = (path: string) => ({ path: `${ROOT}/${path}`, message: 'EACCES', unreadable: true as const });
+  const scratch = tempDirTracker('audit-inventory-findings-');
+  let root: string;
+  beforeAll(() => {
+    root = scratch.create();
+    plantFiles(root, { 'shut/one/x.json': '{}', 'listed/x.json': '{}' });
+    chmodSync(safePath.join(root, 'shut'), 0o000);
+    chmodSync(safePath.join(root, 'listed'), 0o111);
+  });
+  afterAll(() => {
+    for (const dir of ['shut', 'listed']) chmodSync(safePath.join(root, dir), 0o755);
+    scratch.cleanupAll();
+  });
+  const refused = (path: string) => ({ path: safePath.join(root, path), message: 'EACCES', unreadable: true as const });
+  const saidOf = (rows: Parameters<typeof inventoryIssues>[0], answered: readonly string[] = []) =>
+    inventoryIssues(rows, root, (path) => answered.some((one) => path === safePath.join(root, one))).map(({ code, location }) => `${code} ${location ?? '?'}`);
 
-  it('says of a directory it could not list that it was refused, and not again of each part it then asked for', () => {
-    const rows = [refused('p/skills'), refused('p/skills/one/SKILL.md'), refused('p/hooks.json')];
-    expect(inventoryIssues(rows, ROOT).map(({ location }) => location)).toEqual(['p/skills', 'p/hooks.json']);
+  it.skipIf(CANNOT_DENY_READS)('says of a directory that was refused, and not again of a part that only the directory keeps from being read', () => {
+    expect(saidOf([refused('shut'), refused('shut/one/x.json')])).toEqual(['SCAN_PATH_UNREADABLE shut']);
+    expect(saidOf([refused('shut/one/x.json')])).toEqual(['SCAN_PATH_UNREADABLE shut/one/x.json']);
   });
 
-  it('says what is wrong with a file it did read, wherever it is', () => {
-    const rows = [refused('p/skills'), { path: `${ROOT}/p/skills/one/SKILL.md`, message: 'no frontmatter' }];
-    expect(inventoryIssues(rows, ROOT).map(({ code }) => code)).toEqual(['SCAN_PATH_UNREADABLE', 'PLUGIN_INVALID_JSON']);
+  it.skipIf(CANNOT_DENY_READS)('says of a file that was refused itself, in a directory that would not be listed', () => {
+    expect(saidOf([refused('listed'), refused('listed/x.json')])).toEqual(['SCAN_PATH_UNREADABLE listed', 'SCAN_PATH_UNREADABLE listed/x.json']);
+  });
+
+  it('says what is wrong with a file by the code of that file, and nothing of one that another reader speaks of', () => {
+    const rows = ['p/.claude-plugin/plugin.json', 'p/skills/one/SKILL.md', 'p/skills/two/SKILL.md'].map((path) => ({ path: safePath.join(root, path), message: 'broken' }));
+    expect(saidOf(rows, ['p/skills/two/SKILL.md'])).toEqual(['PLUGIN_INVALID_JSON p/.claude-plugin/plugin.json', 'SKILL_MISSING_FRONTMATTER p/skills/one/SKILL.md']);
   });
 });

@@ -37,12 +37,10 @@ function notChecked(location: string, message: string): ValidationIssue {
   return { code: 'COMPAT_NOT_CHECKED', severity: 'warning', message, location, fix: NOT_CHECKED_FIX };
 }
 
-/** Every path either lane could not examine, each once, with the first reason given for it. */
+/** Every path either lane could not examine, once for each reason that was given for it. */
 function uncheckedPaths(answer: CompatLaneAnswer): UncheckedPath[] {
-  const byPath = new Map<string, UncheckedPath>();
   const all = ['unchecked' in answer.compatibility ? answer.compatibility.unchecked : [], answer.settings?.unchecked ?? []].flat();
-  for (const unchecked of all) if (!byPath.has(unchecked.path)) byPath.set(unchecked.path, unchecked);
-  return [...byPath.values()];
+  return all.filter(({ path, reason }, at) => all.findIndex((other) => other.path === path && other.reason === reason) === at);
 }
 
 /**
@@ -68,9 +66,10 @@ export function compatLaneIssues(pluginLocation: string, answer: CompatLaneAnswe
     location: pluginLocation,
     fix: 'Remove what the policy blocks from the plugin, or change the settings rule the message names.',
   }));
-  const unchecked = uncheckedPaths(answer).map(({ path, reason }) =>
+  const failed = 'analyzed' in answer.compatibility ? answer.compatibility.reason : undefined;
+  // One reason that neither lane could run for the plugin is said once.
+  const unchecked = uncheckedPaths(answer).filter(({ path, reason }) => path !== pluginLocation || reason !== failed).map(({ path, reason }) =>
     notChecked(path, `The compatibility and settings checks could not examine this path, so their answers for the plugin do not cover it: ${reason}`));
-  if (!('analyzed' in answer.compatibility)) return [...conflicts, ...unchecked];
-  const whole = notChecked(pluginLocation, `The compatibility analysis could not run for this plugin, so the run has no compatibility answer for it: ${answer.compatibility.reason}`);
-  return [...conflicts, whole, ...unchecked.filter(({ location }) => location !== pluginLocation)];
+  if (failed === undefined) return [...conflicts, ...unchecked];
+  return [...conflicts, notChecked(pluginLocation, `The compatibility analysis could not run for this plugin, so the run has no compatibility answer for it: ${failed}`), ...unchecked];
 }

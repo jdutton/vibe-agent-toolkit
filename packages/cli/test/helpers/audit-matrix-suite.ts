@@ -12,15 +12,17 @@ import { parse } from 'yaml';
 
 import { auditShape, HOST, pairsOf, type ShapeName, SOUND } from './audit-matrix.js';
 
-/** The shapes of each `audit-matrix-<n>of<all>` file, so that none is over the time a file may take. */
+/** The shapes of each `audit-matrix-<n>of<all>` file: those a plugin or a skill is audited in by itself, and those of a marketplace. */
 export const FILES: readonly (readonly ShapeName[])[] = [
-  ['a plugin', 'a registry file', 'a skill no config declares', 'a directory Claude installs into'],
-  ['a plugin with a linked skill', 'a plugin with a skill linked from outside the tree'],
-  ['a marketplace with a linked plugin', 'a marketplace that holds a plugin, in a git repository'],
-  ['a marketplace that holds a plugin, cloned', 'a skill a config declares', 'a marketplace one plugin of which links back', 'a marketplace two plugins of which link back'],
-  ['a marketplace that holds a plugin', 'a marketplace that holds a plugin, with --compat', 'a plugin with a grouped skill'],
-  ['a marketplace that is the plugin', 'a marketplace that is the plugin and a skill', 'a plugin that is a skill'],
-  ['a plugin beside a marketplace of another', 'a marketplace beside a plugin it does not name', 'a marketplace whose plugin has no manifest', 'a plugin with a plugin in it'],
+  [
+    'a plugin', 'a plugin with a plugin in it, and a grouped skill', 'a plugin with a linked skill', 'a plugin with a skill linked from outside the tree',
+    'a skill a config declares', 'a skill no config declares', 'a registry file', 'a directory Claude installs into',
+  ],
+  [
+    'a marketplace that holds a plugin', 'a marketplace that holds a plugin, with --compat', 'a marketplace that holds a plugin, in a git repository',
+    'a marketplace that holds a plugin, cloned', 'a marketplace that is the plugin and a skill', 'a plugin beside a marketplace of another',
+    'a marketplace whose plugin has no manifest', 'a marketplace with a linked plugin', 'a marketplace beside a plugin it does not name', 'a marketplace two plugins of which link back',
+  ],
 ];
 
 interface KnownWrong {

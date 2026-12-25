@@ -1114,7 +1114,7 @@ export function preBuildGlobFindingsToIssues(
         detail: `files: source '${entry.source}' expands under ${base}`,
       });
     }),
-    ...findings.unreadable.map((path) => unreadableGlobPathToIssue(path, locationRoot)),
+    ...findings.unreadable.map((path) => unreadableSourceIssue(path, locationRoot)),
   ];
 }
 
@@ -1126,8 +1126,8 @@ const UNREADABLE_GLOB_PATH_FIX =
   'Make the path readable (check its permissions and ownership), or narrow the pattern so that it does not need the path. '
   + 'severity.SCAN_PATH_UNREADABLE: ignore hides this in `vat audit` only: every build of the skill still stops here.';
 
-/** The finding for one path a `files:` pattern needs and the system will not show. */
-function unreadableGlobPathToIssue({ source, absPath, errno }: UnreadableGlobPath, locationRoot: string): ValidationIssue {
+/** The finding for one path a `files:` source needs and the system will not show. */
+export function unreadableSourceIssue({ source, absPath, errno }: UnreadableGlobPath, locationRoot: string): ValidationIssue {
   const location = anchoredPath(absPath, locationRoot);
   const detail = `${location}: read refused with ${errno}; files: source '${source}' needs it, so a build of this skill stops there`;
   // A path outside the root has no `location`: its `link` says which it is.

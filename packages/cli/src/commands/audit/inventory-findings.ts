@@ -1,10 +1,11 @@
+import { basename } from 'node:path';
+
 import { materializeIssue, SKILL_REACHED_REFUSAL_CONSEQUENCE } from '@vibe-agent-toolkit/agent-skills';
 import type { ClaudePluginInventory } from '@vibe-agent-toolkit/claude-marketplace';
 import { parseRefusedMessage } from '@vibe-agent-toolkit/resources';
 import { anchoredAt, createRegistryIssue, projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { issueLocation } from '@vibe-agent-toolkit/utils';
-
-import { isWithin } from './distributed-tree.js';
+import { everywhere, fsFaultOf, issueLocation, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * `message`, with `absolutePath` spelled root-relative wherever it appears.
@@ -37,15 +38,33 @@ export function inventoryRowIssue({ path, message, unreadable, parseRefused }: C
   }
   const why = withRelativePath(message, path, locationRoot);
   if (unreadable === true) return refusedPathIssue(location, why);
+  // As the skill's own validation says it; the message is the inventory's own.
+  if (basename(path) === 'SKILL.md') return { severity: 'error', code: 'SKILL_MISSING_FRONTMATTER', ...anchoredAt(why, location), line: 1, fix: 'Add YAML frontmatter with name and description fields' };
   return { severity: 'error', code: 'PLUGIN_INVALID_JSON', ...anchoredAt(why, location) };
 }
 
+/** What keeps `path` from being looked at: the nearest directory above it that the system will not search, or itself. */
+export function refusedAt(path: string): string {
+  try {
+    pathPresent(path, 'entry', everywhere('source'), 'probe');
+    return path;
+  } catch (error) {
+    if (fsFaultOf(error) === undefined) throw error;
+    const above = safePath.resolve(path, '..');
+    return above === path ? path : refusedAt(above);
+  }
+}
+
 /**
- * The findings for all that one inventory could not read or use. Of a directory that it could not list it says so, and
- * not again for each part of that directory that it then asked for.
+ * The findings for all that one inventory could not read or use, but for the files that another reader in this audit
+ * speaks of (`isAnswered`). A refused directory that has a row is not said again for each part of it that was asked for
+ * and that only the directory keeps from being read.
  */
-export function inventoryIssues(rows: ClaudePluginInventory['parseErrors'], locationRoot: string): ValidationIssue[] {
-  const refused = rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path);
-  const isBeneathRefused = (path: string): boolean => refused.some((directory) => directory !== path && isWithin(directory, path));
-  return rows.filter(({ path, unreadable }) => unreadable !== true || !isBeneathRefused(path)).map((row) => inventoryRowIssue(row, locationRoot));
+export function inventoryIssues(rows: ClaudePluginInventory['parseErrors'], locationRoot: string, isAnswered: (path: string) => boolean): ValidationIssue[] {
+  const refused = new Set(rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path));
+  const isOfDirectory = (path: string): boolean => {
+    const at = refused.has(path) ? refusedAt(path) : path;
+    return at !== path && refused.has(at);
+  };
+  return rows.filter(({ path }) => !isAnswered(path) && !isOfDirectory(path)).map((row) => inventoryRowIssue(row, locationRoot));
 }

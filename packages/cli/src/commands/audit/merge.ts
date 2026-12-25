@@ -1,7 +1,10 @@
 /**
  * What an audit reports of all it found: the one step between the results of a run and its document, for `--user` and a
- * path alike. In order: what `--exclude` names goes, each finding gets its severity, and of identical findings one stays.
- * The rows are counted after it. No finding stands for another: the same fault may be named by two checks.
+ * path alike. In order: what `--exclude` names goes, each finding gets its severity, a refusal that is already said goes,
+ * and of identical findings one stays. The rows are counted after it.
+ *
+ * One finding stands for another in one case: a `SCAN_PATH_UNREADABLE` of the run's own, or a second one of one result, is
+ * left out when a skill or plugin, or that result, has one of the same path that is at least as severe.
  */
 import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { partitionNotAdmitted, resolveLocalHref } from '@vibe-agent-toolkit/resources';
@@ -14,6 +17,8 @@ import { isWithin } from './distributed-tree.js';
 import type { Excluded, ScanLogger } from './scan-population.js';
 import { isUnreadablePathResult, REFUSED, type UnreadPaths } from './unread.js';
 
+const SKILL = 'agent-skill';
+
 /** What decides the report of a run. */
 interface AuditMerge {
   readonly unread: UnreadPaths;
@@ -25,8 +30,37 @@ interface AuditMerge {
 /** The results a run reports, of the `results` it found and the paths it could not read. */
 export function mergeResults(results: readonly ValidationResult[], { unread, exclude, validation, projectRoot }: AuditMerge): ValidationResult[] {
   const { locationRoot, placeOf } = unread;
-  const kept = withoutExcluded([...unread.rowsBeside(results, exclude.isExcluded), ...results], exclude, locationRoot);
-  return withoutIdentical(rated(kept, validation, { locationRoot, projectRoot }), locationRoot, placeOf);
+  const kept = withoutExcluded([...unread.rowsBeside(results), ...results], exclude, locationRoot);
+  const said = rated(kept, validation, { locationRoot, projectRoot });
+  return withoutIdentical(withoutAnswered(said, unread), locationRoot, placeOf);
+}
+
+/** For each key that `keyOf` gives a finding of `results`: the first of the most severe that have it. */
+function foremost(results: readonly ValidationResult[], keyOf: (issue: ValidationIssue, of: ValidationResult) => string | undefined): Map<string | undefined, ValidationIssue> {
+  const found = new Map<string | undefined, ValidationIssue>();
+  for (const result of results) for (const issue of result.issues) {
+    const key = keyOf(issue, result);
+    const held = found.get(key);
+    if (held === undefined || compareSeverity(issue.severity, held.severity) < 0) found.set(key, issue);
+  }
+  return found;
+}
+
+/** `results` by the one rule by which a finding stands for another, as it is at the top of this file. */
+function withoutAnswered(results: readonly ValidationResult[], { locationRoot, isWhole }: UnreadPaths): ValidationResult[] {
+  // The path that was refused, as it is spelled; none for a finding that does not say which it is.
+  const refusedPath = (issue: ValidationIssue): string | undefined => (issue.code === REFUSED ? pathsOf(issue, locationRoot)[0] : undefined);
+  const told = foremost(results.filter(({ type }) => type === SKILL || type === 'claude-plugin'), refusedPath);
+  return results.flatMap((result) => {
+    const isRow = isUnreadablePathResult(result);
+    if (isRow && !isWhole(result.path)) return [result];
+    const said = isRow ? told : foremost([result], refusedPath);
+    return withIssues(result, result.issues.filter((issue) => {
+      const path = refusedPath(issue);
+      const answer = path === undefined ? undefined : said.get(path);
+      return answer === undefined || answer === issue || compareSeverity(issue.severity, answer.severity) < 0;
+    }));
+  });
 }
 
 /** `result` with `issues` for its findings; none for a refused path's row with none left, which would say that a path never read had passed. */
@@ -35,7 +69,7 @@ function withIssues(result: ValidationResult, issues: readonly ValidationIssue[]
   return issues.length === 0 && isUnreadablePathResult(result) ? [] : [{ ...result, ...describeIssues(issues, result.type), issues: [...issues] }];
 }
 
-const OF_ONE_FILE: ReadonlySet<ValidationResult['type']> = new Set(['agent-skill', 'registry']);
+const OF_ONE_FILE: ReadonlySet<ValidationResult['type']> = new Set([SKILL, 'registry']);
 
 /** Where a finding is filed, and what it says a link there leads to and could not be read. */
 function pathsOf({ code, location, link }: ValidationIssue, locationRoot: string): string[] {
@@ -162,7 +196,7 @@ function rated(
   const resourceValidation = validation.resources;
 
   return results.flatMap((result) => {
-    const skillName = result.type === 'agent-skill' ? result.metadata?.name : undefined;
+    const skillName = result.type === SKILL ? result.metadata?.name : undefined;
     const perSkillSeverity = skillName === undefined ? {} : validation.ofSkill(skillName).severity;
     // Merged, least specific first: resources → skills.defaults → skills.config.<name>
     const severity = { ...resourceValidation.severity, ...validation.skillDefaults.severity, ...perSkillSeverity };
@@ -185,18 +219,13 @@ function rated(
  */
 function withoutIdentical(results: readonly ValidationResult[], locationRoot: string, placeOf: (path: string) => string): ValidationResult[] {
   const subjectOf = ({ type, path }: ValidationResult): string => `${type} ${placeOf(path)}`;
-  const sayingOf = (result: ValidationResult, { code, location, message, field, line, link }: ValidationIssue): string =>
+  const sayingOf = ({ code, location, message, field, line, link }: ValidationIssue, result: ValidationResult): string =>
     JSON.stringify([subjectOf(result), code, location === undefined ? null : placeOf(safePath.resolve(locationRoot, location)), message, field, line, link]);
-  const said = new Map<string, ValidationIssue>();
-  for (const result of results) for (const issue of result.issues) {
-    const saying = sayingOf(result, issue);
-    const held = said.get(saying);
-    if (held === undefined || compareSeverity(issue.severity, held.severity) < 0) said.set(saying, issue);
-  }
+  const said = foremost(results, sayingOf);
   const told = new Set<string>();
   return results.flatMap((result) => {
     const kept = result.issues.filter((issue) => {
-      const saying = sayingOf(result, issue);
+      const saying = sayingOf(issue, result);
       return said.get(saying) === issue && said.delete(saying);
     });
     const isToldAgain = told.size === told.add(subjectOf(result)).size;

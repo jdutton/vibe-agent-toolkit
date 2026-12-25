@@ -48,19 +48,34 @@ filtering, to everything the audit reaches: a skill or plugin that a named
 plugin or marketplace holds, a file that is checked with it, a document a skill
 links, and the files `--compat` reads. A pattern is read from the directory you
 name, whatever holds the file; one that ends in a slash (`vendor/`) is of a
-directory and all in it. An excluded path is not in `files`, not counted as
+directory and all in it. With `--user` that is the `plugins/` and the `skills/`
+directory, each for what is in it: write `cache/**`, not `plugins/cache/**`,
+though the report prints the longer path. An excluded path is not in `files`, not counted as
 `examined`, and has no finding. One thing is still reported: what is wrong in the
 manifest of the plugin or marketplace you named, or in a SKILL.md beside that
-manifest or named itself. Outside a git repository, no automatic exclusions apply.
+manifest or named itself. A pattern goes by the file a finding names as its
+`location`: what is wrong in a linked document outside the directory you name is
+filed at the link in the SKILL.md, so `--exclude '../one/**'` does not hide it. Outside a git repository, no automatic exclusions apply.
 
-### One fault, two checks
+### How often a finding is said
 
-Identical findings are reported once, at the most severe rating. Findings that
-differ are all reported, so one fault can be named by two checks, each in its own
-words: a SKILL.md that does not parse by the skill's own check and by its
-plugin's, a directory that may not be read by each check that needed it, and a
-broken `hooks.json` by the plugin's check and by `--compat`. Count the paths, not
-the findings, to count what is broken.
+A finding is said once for each skill, plugin or marketplace that has it, at its
+most severe rating. Two skills that link one broken document give two findings,
+which can look the same. A path that may not be read is also said once for each,
+and once for the run when none of its skills and plugins says so: a
+`SCAN_PATH_UNREADABLE` of the run is left out when a skill or a plugin has one for
+the same path that is at least as severe. No other finding stands for another.
+
+With `--compat` or `--settings`, a file that the check needs and cannot use has a
+second finding, `COMPAT_NOT_CHECKED`: that answer is incomplete without the file.
+Count the paths, not the findings, to count what is broken.
+
+### Files that nothing links
+
+`--warn-unreferenced-files` reports markdown in a skill's directory that nothing in
+the skill links. Files beneath `node_modules/` are never reported. A file that git
+ignores is reported in a skill that no config declares, and not in one that a
+config does, where the build decides what ships.
 
 ### Symbolic links
 
@@ -517,12 +532,12 @@ at, is filed on the plugin's own result, so the report's `status`, the row's
 - `compatibility: { analyzed: false }` is a `COMPAT_NOT_CHECKED` warning on the
   plugin, with the reason, which names the file that stopped the analysis;
 - each path under `compatibility.unchecked` or `settings.unchecked` is a
-  `COMPAT_NOT_CHECKED` warning at that path, once.
+  `COMPAT_NOT_CHECKED` warning at that path, once for each reason.
 
 Both are filed beside what another check says of the same file
 (`SCAN_PATH_UNREADABLE`, `PLUGIN_INVALID_JSON`, `SKILL_MISSING_FRONTMATTER`): see
-[one fault, two checks](#one-fault-two-checks). A plugin neither lane could run
-for gets one finding, not two.
+[how often a finding is said](#how-often-a-finding-is-said). A plugin neither lane
+could run for gets one finding, or two when the reasons differ.
 
 Both are warnings: the run's `status` becomes `findings` and its exit code
 stays 0, as for `COMPAT_TARGET_INCOMPATIBLE`. Neither can be re-levelled or

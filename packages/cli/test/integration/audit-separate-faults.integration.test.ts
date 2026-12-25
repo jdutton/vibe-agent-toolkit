@@ -4,7 +4,7 @@ import { chmodSync, rmSync } from 'node:fs';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type AuditDocument, documentOf, marketplaceOf } from '../helpers/audit-matrix.js';
 
@@ -13,6 +13,7 @@ const shut: string[] = [];
 afterEach(() => {
   for (const path of shut.splice(0)) chmodSync(path, 0o755);
   scratch.cleanupAll();
+  vi.unstubAllEnvs();
 });
 
 const REFUSED = 'SCAN_PATH_UNREADABLE';
@@ -44,6 +45,16 @@ function treeOf(files: Readonly<Record<string, string>>, { linked = {}, denied =
   return root;
 }
 
+/** `denied`, each with a mode of its own: a directory that may be searched and not listed is 0o111. */
+function shutTo(root: string, modes: Readonly<Record<string, number>>): string {
+  for (const [path, mode] of Object.entries(modes)) {
+    chmodSync(safePath.join(root, path), mode);
+    // Opened again from the outside in.
+    shut.push(safePath.join(root, path));
+  }
+  return root;
+}
+
 const auditOf = (path: string, options: Parameters<typeof documentOf>[2] = {}): Promise<AuditDocument> => documentOf('named', path, options);
 /** Each finding that is no mere remark, as `code place`. */
 const saidIn = ({ findings }: AuditDocument): string[] => findings.filter(({ severity }) => severity !== 'info').map(({ code, location, link }) => `${code} ${location ?? link ?? '?'}`);
@@ -64,7 +75,8 @@ describe('a finding that the project ignores speaks for nothing', () => {
 
 describe('a link that was not followed', () => {
   withLinks.each([
-    ['no frontmatter', '# Nothing\n', 'PLUGIN_INVALID_JSON'],
+    ['no frontmatter', '# Nothing\n', 'SKILL_MISSING_FRONTMATTER'],
+    ['frontmatter that is not YAML', '---\nname: [\n---\n', 'SKILL_MISSING_FRONTMATTER'],
     ['frontmatter too deep to parse', DEEP, 'RESOURCE_PARSE_LIMIT_EXCEEDED'],
   ])('is said beside what the plugin found in it, a SKILL.md with %s', async (_what, text, code) => {
     const root = treeOf({ [`w/p/${PLUGIN_JSON}`]: MANIFEST, 'w/p/skills/a/x.txt': 'x', 'ext/a.md': text }, { linked: { 'w/p/skills/a/SKILL.md': ['ext/a.md', 'file'] } });
@@ -160,7 +172,47 @@ withDenial('a marketplace whose own plugin cannot be listed is still reported', 
   expect(saidIn(document)).toEqual(expect.arrayContaining([expect.stringContaining(REFUSED)]));
 });
 
+describe('a refused directory costs a skill what it needs from it and nothing else', () => {
+  const shipping = (source: string): Record<string, string> => ({
+    [CONFIG]: `${declaring('skills/*/SKILL.md')}  config:\n    one:\n      files:\n        - source: ${source}\n          dest: d/x.md\n`,
+    'skills/one/SKILL.md': skill('one', '\n[Gone](gone.md)\n'), 'skills/two/SKILL.md': skill('two'), 'dist/x.md': 'x\n',
+  });
+
+  withDenial.each([
+    ['dist/**', [], ['dist']], ['dist/**', ['dist'], []], ['dist/x.md', [], ['dist', 'dist/x.md']], ['dist/x.md', ['dist'], []],
+  ])('with files: source %s and --exclude %j', async (source, exclude, refused) => {
+    const document = await auditOf(treeOf(shipping(source), { denied: ['dist'] }), { exclude });
+    expect(document.data.files.filter(({ type }) => type === 'agent-skill').map(({ path }) => path)).toEqual(['skills/one/SKILL.md', 'skills/two/SKILL.md']);
+    expect(saidIn(document).toSorted((a, b) => a.localeCompare(b))).toEqual(['LINK_MISSING_TARGET skills/one/SKILL.md', ...refused.map((path) => `${REFUSED} ${path}`)]);
+    expect(document.exit).toBe(1);
+  });
+});
+
+describe('a file that was refused itself', () => {
+  withDenial('is said beside the directory it is in, which may be searched and not listed', async () => {
+    const root = shutTo(treeOf({ [PLUGIN_JSON]: MANIFEST, 'hooks/hooks.json': '{}' }), { 'hooks/hooks.json': 0o000, hooks: 0o111 });
+    expect(saidIn(await auditOf(root)).toSorted((a, b) => a.localeCompare(b))).toEqual([`${REFUSED} hooks`, `${REFUSED} hooks/hooks.json`]);
+  });
+});
+
+describe('--user', () => {
+  it('says that it could not load the config of what it audits', async () => {
+    const root = treeOf({ [CONFIG]: 'skills: [\n', [`plugins/plug/${PLUGIN_JSON}`]: MANIFEST });
+    expect(saidIn(await documentOf('with --user', root, {}))).toEqual([`${REFUSED} ${CONFIG}`]);
+  });
+});
+
 describe('each path to a plugin is audited', () => {
+  withLinks('through each of two links to one marketplace, though the plugin at the other is excluded', async () => {
+    const files = {
+      [SHOP_JSON]: marketplaceOf('./a', './b'), 'a.txt': 'a',
+      [`n/${SHOP_JSON}`]: marketplaceOf('./p'), [`n/p/${PLUGIN_JSON}`]: '{',
+    };
+    const document = await auditOf(treeOf(files, { linked: { a: 'n', b: 'n' } }), { exclude: ['a/p'] });
+    expect(saidIn(document)).toEqual([`PLUGIN_INVALID_JSON b/p/${PLUGIN_JSON}`]);
+    expect(document.exit).toBe(1);
+  });
+
   withLinks('for a link out of it that only one of them breaks', async () => {
     const files = {
       [`m/${SHOP_JSON}`]: marketplaceOf('./plugins/p', './src/deep/p'), 'm/plugins/guide.md': '# Guide\n',

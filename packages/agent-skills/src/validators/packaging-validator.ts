@@ -40,7 +40,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, fsFaultOf, type FsSide, isFsFaultError, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, fsFaultOf, type FsSide, isFsFaultError, isGlob, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import {
   BUILD_OUTPUT_GLOBS,
   crawlDirectory,
@@ -50,7 +50,7 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry } from '../files-config.js';
+import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry, unreadableSourceIssue } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
@@ -234,12 +234,14 @@ export function activeWarningsOf(result: WithAllErrors): ValidationIssue[] {
  * A `files:` entry is a typed single-file slot: its source must resolve to a
  * file, not a directory. If the source path exists and is a directory, emit
  * LINK_TARGETS_DIRECTORY. Missing sources are not flagged here (deferred build
- * artifacts are handled by the skill-packager).
+ * artifacts are handled by the skill-packager), and a glob is judged by what it matches
+ * ({@link collectPreBuildGlobFindings}). A source that is refused is thrown, or a finding under `'report'`.
  */
 function validateFilesConfig(
   files: Array<{ source: string; dest: string }> | undefined,
   projectRoot: string,
   locationRoot: string,
+  unreadable: 'refuse' | 'report',
 ): ValidationIssue[] {
   if (!files?.length) return [];
 
@@ -256,15 +258,23 @@ function validateFilesConfig(
       });
     }
     destSet.add(normalized);
+    if (isGlob(entry.source)) continue;
 
     // Check if an existing source resolves to a directory — a typed single-file
     // slot cannot be satisfied by a directory.
     const resolvedSource = safePath.resolve(safePath.join(projectRoot, entry.source));
-    // Crawled beneath the project root: a refused probe or link chain is the source's fault, thrown.
-    const sourceKind = withFsFaultSync(
-      { side: 'source', origin: 'content', action: `examine files: source '${entry.source}'`, path: resolvedSource },
-      () => followedKindSync(resolvedSource, projectRoot),
-    );
+    // Crawled beneath the project root: a refused probe or link chain is the source's fault.
+    let sourceKind: ReturnType<typeof followedKindSync>;
+    try {
+      sourceKind = withFsFaultSync(
+        { side: 'source', origin: 'content', action: `examine files: source '${entry.source}'`, path: resolvedSource },
+        () => followedKindSync(resolvedSource, projectRoot),
+      );
+    } catch (error) {
+      if (unreadable === 'refuse' || !isFsFaultError(error) || !isSkillPackagingInputError(error)) throw error;
+      issues.push(unreadableSourceIssue({ source: entry.source, absPath: resolvedSource, errno: error.errno }, locationRoot));
+      continue;
+    }
     if (sourceKind === 'directory') {
       // Anchor at the resolved source, expressed in the run's ONE coordinate
       // system — not the raw config value, which is project-relative and so
@@ -694,7 +704,7 @@ export async function validateSkillForPackaging(
 
   // Validate files config (requires projectRoot to resolve source paths for
   // directory-source detection — must run after projectRoot is computed).
-  appendAll(rawIssues, validateFilesConfig(packagingConfig?.files, projectRoot, locationRoot));
+  appendAll(rawIssues, validateFilesConfig(packagingConfig?.files, projectRoot, locationRoot, unreadableGlobPathsOf(shared)));
 
   // Build resource registry and walk the link graph.
   // Prefer the caller-supplied shared registry (when `vat skills validate` or

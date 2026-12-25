@@ -8,23 +8,23 @@ import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, fsFaultOf, issueLocation, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
 import { canonicalPath, followedStatSync, isLinkChainRefusedError } from '@vibe-agent-toolkit/utils/io';
 
-import { refusedPathIssue, withRelativePath } from './inventory-findings.js';
+import { refusedAt, refusedPathIssue, withRelativePath } from './inventory-findings.js';
 import type { UnfollowedLink } from './scan-population.js';
 
 /** The code that says of the very path it names that it was refused. */
 export const REFUSED = 'SCAN_PATH_UNREADABLE';
 const UNFOLLOWED = 'it is a symbolic link, and this audit walked the directory it is in, which follows none; audit what it leads to by its own path';
 
-/** What a run could not read: the `path` it asked for, the `part` of it that was refused, and the finding. */
+/** What a run could not read: the `path` it asked for, whether that was refused and not only a part of it, and the finding. */
 interface Refusal {
   readonly path: string;
-  readonly part: string;
+  readonly isWhole: boolean;
   readonly issue: ValidationIssue;
 }
 
 /** The record of one run. */
 export class UnreadPaths {
-  /** By the path and the part of it that the system named. */
+  /** By the path and the part of it that was refused. */
   private readonly refusals = new Map<string, Refusal>();
   private readonly unfollowed: UnfollowedLink[] = [];
   private readonly warned = new Set<string>();
@@ -42,7 +42,7 @@ export class UnreadPaths {
 
   /**
    * Record a path that was refused, or a config that could not be loaded, and that no result is about. A path has one
-   * row, with a finding for each part of it that the system named: the first, when several steps met one part.
+   * row, with a finding for each part of it that was refused: the first, when several steps met one part.
    *
    * The row is typed `unknown`, for its contents were not seen, and it is no file read: `countFilesByStatus` keeps it
    * out of `examined`. The message of the system names paths absolutely, which here it may not.
@@ -52,13 +52,17 @@ export class UnreadPaths {
     // Through a link the system names the real place: `--exclude` is asked by the spelling the audit goes by.
     const beneath = safePath.relative(this.placeOf(path), safePath.resolve(refused));
     const part = relativeEscapesRoot(beneath) ? safePath.resolve(refused) : safePath.resolve(path, beneath);
-    const key = JSON.stringify([path, part]);
+    const barrier = refusedAt(part);
+    const key = JSON.stringify([path, barrier]);
     if (this.refusals.has(key)) return;
     const named = [path, refused, ...(isLinkChainRefusedError(error) ? [error.refusal.link] : [])];
     const reason = named.reduce((said, at) => withRelativePath(said, at, this.locationRoot), error instanceof Error ? error.message : String(error));
     // `.` and not `''` where the refused path is the root itself.
-    this.refusals.set(key, { path, part, issue: refusedPathIssue(issueLocation(path, this.locationRoot) || '.', reason) });
+    this.refusals.set(key, { path, isWhole: [part, barrier].includes(path), issue: refusedPathIssue(issueLocation(path, this.locationRoot) || '.', reason) });
   }
+
+  /** Whether `path` was itself refused, and not a part of it. */
+  readonly isWhole = (path: string): boolean => [...this.refusals.values()].every((refusal) => refusal.path !== path || refusal.isWhole);
 
   /** {@link refuse}, for a caller who says so at once too: `warn` is called the first time a path comes this way. */
   refuseAndWarn(path: string, error: unknown, warn: () => void): void {
@@ -76,9 +80,9 @@ export class UnreadPaths {
   /**
    * The row of each refused path, beside the `results` of the run: of a link that was not followed, too, when it cannot be,
    * whatever it leads to, or when it has the name of a skill, a manifest or a registry and what it leads to has no result.
-   * That a part was refused is not said of a part that `isExcluded`.
+   * What was given up is the path, whichever part of it was refused: a caller that leaves out the part still has the row.
    */
-  rowsBeside(results: readonly ValidationResult[], isExcluded: (path: string) => boolean): ValidationResult[] {
+  rowsBeside(results: readonly ValidationResult[]): ValidationResult[] {
     const examined = new Set(results.map(({ path }) => this.placeOf(path)));
     for (const { path, subject } of this.unfollowed) {
       try {
@@ -88,8 +92,7 @@ export class UnreadPaths {
         this.refuse(path, error);
       }
     }
-    const said = [...this.refusals.values()].filter(({ part }) => !isExcluded(part));
-    return [...Map.groupBy(said, ({ path }) => path)].map(([path, refusals]) => {
+    return [...Map.groupBy(this.refusals.values(), ({ path }) => path)].map(([path, refusals]) => {
       const issues = refusals.map(({ issue }) => issue);
       return { path, type: 'unknown', ...describeIssues(issues, 'unknown'), issues };
     });

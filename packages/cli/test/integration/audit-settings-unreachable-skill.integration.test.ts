@@ -74,14 +74,14 @@ describe.skipIf(CANNOT_DENY_READS)('vat audit --compat --settings over a plugin 
     const { exit, stderr, plugin, report } = auditWithSettings(pluginDir, settingsFile);
 
     // Exit 0: a path the OS refused is the RUN degrading, not a defect of the
-    // plugin. It is filed as `SCAN_PATH_UNREADABLE` (warning) — never as
+    // plugin. It is filed once as `SCAN_PATH_UNREADABLE` (warning) — never as
     // `PLUGIN_INVALID_JSON` (error), which is what an `EACCES` on a skill
     // directory used to become through the plugin inventory's `parseErrors`.
     expect(exit).toBe(ExitCode.OK);
-    // Each step that needed the path says so, and each names that path and no other.
-    const refusals = report.findings.filter((i) => i.code === 'SCAN_PATH_UNREADABLE');
-    expect(new Set(refusals.map((i) => i.location))).toEqual(new Set([expectedUnchecked]));
+    // Once across the whole document — on the skill's own row for a locked
+    // SKILL.md, on the plugin's row for a locked skill directory.
     const codes = report.findings.map((i) => i.code);
+    expect(codes.filter((c) => c === 'SCAN_PATH_UNREADABLE')).toHaveLength(1);
     expect(codes).not.toContain('PLUGIN_INVALID_JSON');
     // The analyzer analyzed everything it could read: the readable sibling's
     // `allowed-tools: Bash` is observed, and the refused path is named under

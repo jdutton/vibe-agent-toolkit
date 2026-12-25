@@ -775,24 +775,27 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
-### `vat audit` names one broken or refused file once for each check that read it
+### `vat audit` visits marketplaces that link to each other once for every way to reach them
 
-- **Severity:** Minor · **Effort:** M · **User-visible:** yes, as findings that repeat and counts that are too high
-- **Mechanism:** a manifest is read by its validator, by the inventory of its plugin and, with `--compat`, by the
-  compatibility analysis; a SKILL.md by the skill's validator and by that inventory; a directory by the walk and by each
-  check that searches it. Each files what it found, in its own words and sometimes under another code
-  (`SKILL_MISSING_FRONTMATTER` and `PLUGIN_INVALID_JSON`). The report drops identical findings only: every rule that let one
-  finding stand for another also lost one that nothing else said. The matrix in `audit-matrix.ts` records each. Reproduced.
-- **Reproduce:** one `{` is two errors, and a third finding with `--compat`.
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as an audit that takes hours
+- **Mechanism:** a marketplace is not entered again beneath itself, so a link back to it ends. One that is reached through
+  two links from the level above is audited twice, and its own two links double that again: n levels are 2^n visits. The
+  report has each marketplace, plugin and skill once for each place on disk, so nothing in it shows why the audit is slow.
+- **Reproduce:** each of the 12 levels doubles the time.
 
   ```bash
-  mkdir -p w/p/.claude-plugin
-  echo '{' > w/p/.claude-plugin/plugin.json
-  vat audit w/p --compat
+  for n in $(seq 0 11); do
+    mkdir -p "m$n/.claude-plugin"
+    echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./a"},{"name":"b","source":"./b"}]}' > "m$n/.claude-plugin/marketplace.json"
+    ln -s "../m$((n + 1))" "m$n/a"
+    ln -s "../m$((n + 1))" "m$n/b"
+  done
+  mkdir m12
+  vat audit m0
   ```
-- **Where:** `withoutIdentical` in [`merge.ts`](../../packages/cli/src/commands/audit/merge.ts); the readers above
-- **Fix:** read each file once. `--compat` and the validators ask the plugin's inventory for what a file holds or why it
-  could not be read, so there is one finding to file. Do not match findings to each other afterwards.
+- **Where:** `auditMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** audit each place once in a run and report it under each path that `--exclude` leaves in, or bound the number of
+  visits and say so with a finding.
 
 ### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json`
 

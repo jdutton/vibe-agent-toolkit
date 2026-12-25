@@ -122,8 +122,8 @@ export function detectPackagedAgentInstructionFiles(
  * the detail as a bare `": EACCES …"`.
  *
  * ⚠️ Callers that ALSO walk this tree themselves (the audit command's
- * directory scan) will meet the same refusal twice, and both are reported: this
- * one says WHICH skill's crawl was cut short.
+ * directory scan) will meet the same refusal twice. This one says WHICH plugin's
+ * crawl was cut short, so it is the audit's own that goes (`merge.ts`).
  */
 function unlistableDirectoryIssue(refusal: DirectoryRefusal, locationRoot: string): ValidationIssue {
   const location = issueLocation(refusal.directory, locationRoot) || '.';

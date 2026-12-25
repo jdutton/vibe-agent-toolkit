@@ -11,7 +11,7 @@ import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 import * as yaml from 'yaml';
 
-import type { PackagingValidationResult } from '../../src/validators/packaging-validator.js';
+import type { PackagingValidationResult, SkillValidationSharedContext } from '../../src/validators/packaging-validator.js';
 import { activeErrorsOf, activeWarningsOf, detectNameMismatchIssue } from '../../src/validators/packaging-validator.js';
 import {
 	createSkillContent,
@@ -1534,6 +1534,8 @@ const UNBUILT_GLOB_SOURCE = 'dist/not-built/**/*';
 /** Validate a skill whose tree has `gen/extras/{keep.json,README.md}`. */
 async function validateWithExtras(
 	files: Array<{ source: string; dest: string }>,
+	change: (tempDir: string) => void = () => undefined,
+	unreadable: SkillValidationSharedContext['unreadable'] = 'refuse',
 ): Promise<PackagingValidationResult> {
 	const tempDir = getTempDir();
 	const skillContent = createSkillContent(
@@ -1545,8 +1547,21 @@ async function validateWithExtras(
 		{ [`${EXTRAS_SRC_DIR}/keep.json`]: '{}\n', [EXTRAS_README_SOURCE]: '# extras\n' },
 		skillContent,
 	);
-	return validateForPackagingInRun(skillPath, {}, { files });
+	change(tempDir);
+	return validateForPackagingInRun(skillPath, {}, { files }, 'source', { unreadable });
 }
+
+describe('a files: source that is refused', () => {
+	it.skipIf(CANNOT_DENY_READS).each([
+		[`${EXTRAS_SRC_DIR}/keep.json`, `${EXTRAS_SRC_DIR}/keep.json`],
+		[EXTRAS_GLOB_SOURCE, EXTRAS_SRC_DIR],
+	])('is one finding on the skill, which is validated for the rest: %s', async (source, location) => {
+		const modeOf = (mode: number) => (tempDir: string) => { fs.chmodSync(safePath.join(tempDir, EXTRAS_SRC_DIR), mode); };
+		const files = [{ source, dest: source.endsWith('.json') ? 'keep.json' : EXTRAS_DEST }];
+		const allErrors = await validateWithExtras(files, modeOf(0o000), { degrade: () => undefined }).then((result) => result.allErrors).finally(() => { modeOf(0o755)(getTempDir()); });
+		expect(allErrors.filter(({ code }) => code === 'SCAN_PATH_UNREADABLE').map((issue) => issue.location)).toEqual([location]);
+	});
+});
 
 describe('glob files: drops are reported before any build', () => {
 	it('reports the never-packaged file a glob would catch, anchored at that file', async () => {

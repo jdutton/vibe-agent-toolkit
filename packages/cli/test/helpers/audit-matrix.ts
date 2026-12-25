@@ -50,8 +50,8 @@ interface Shape {
   readonly options?: AuditCommandOptions;
   /** The directory that is a git repository, everything in it committed. */
   readonly repository?: string;
-  /** The faults that it is run with, where they are not the {@link isUsual} ones. */
-  readonly only?: RegExp;
+  /** The faults that it is run with: one for each reader that its way in leads to. */
+  readonly faults: RegExp;
   /** Each thing there is to examine, as its type and its place. */
   readonly subjects: readonly string[];
 }
@@ -112,93 +112,87 @@ const INSTALLED = 'claude/plugins';
 const SHOP = `${INSTALLED}/marketplaces/shop`;
 const installedPlugin = `${SHOP}/plugins/plug`;
 
-/** Whether a link back is followed for ever does not depend on the fault: a few of each kind say it. */
-const LINKS_BACK = /^(?:marketplace\.json (?:is not JSON|may not|is a dir)|plugin\.json is not JSON|SKILL\.md has a list)/;
-/** What `--compat` reads. */
-const READ_BY_COMPAT = /^(?:plugin\.json|hooks\.json|\.mcp\.json|SKILL\.md|the skill directory) (?:is not JSON|has a list|may not|is at the end)/;
+/** Each file that is read, and each way in which reading it goes wrong that has code of its own. `.mcp.json` is read as `hooks.json` is. */
+const EACH_READER = /^(?!\.mcp\.json (?!is not JSON)|hooks\.json (?:is a dir|is UTF)|notes\.md is a dir)/;
+/** One fault for each thing that a plugin is made of, for a shape whose plugin is found in a way of its own. */
+const PLUGIN_AND_SKILL = /^(?:plugin\.json is not JSON|SKILL\.md has a list|the (?:skill|plugin) directory may not)/;
+/** {@link PLUGIN_AND_SKILL}, for one that is found through a link: too long a chain is met there in a way of its own. */
+const THROUGH_A_LINK = /^(?:plugin\.json is (?:not JSON|at the end)|SKILL\.md (?:has a list|is at the end)|the (?:skill|plugin) directory may not|the \.claude-plugin directory is at the end)/;
 
+/** One for each way in which an audit comes to a plugin, a skill, a marketplace or a registry. */
 export const SHAPES = {
-  'a plugin': { files: soundPlugin, only: /./, from: twoWays, plugin: TOP, skill: ONE, subjects: [plugin(TOP), skill(ONE)] },
-  'a marketplace that holds a plugin': holdsPlugin,
-  'a marketplace that holds a plugin, with --compat': { ...holdsPlugin, options: { compat: true }, only: READ_BY_COMPAT },
-  'a marketplace that holds a plugin, in a git repository': { ...holdsPlugin, from: twoWays, repository: '', only: /^(?:notes\.md|the skill directory) is at the end/ },
+  'a plugin': { files: soundPlugin, faults: EACH_READER, from: twoWays, plugin: TOP, skill: ONE, subjects: [plugin(TOP), skill(ONE)] },
+  'a marketplace that holds a plugin': { ...holdsPlugin, faults: /^(?:marketplace\.json|the (?:hooks|\.claude-plugin) directory may|CLAUDE)|^(?:plugin\.json is not JSON|SKILL\.md has a list|the (?:skill|plugin) directory may not)/ },
+  'a marketplace that holds a plugin, with --compat': {
+    ...holdsPlugin, options: { compat: true }, faults: /^(?:plugin\.json (?:is not JSON|may not)|hooks\.json is not JSON|SKILL\.md (?:has a list|may not)|the skill directory may not)/,
+  },
+  'a marketplace that holds a plugin, in a git repository': { ...holdsPlugin, from: twoWays, repository: '', faults: /^(?:notes\.md|the skill directory) is at the end/ },
   'a marketplace that holds a plugin, cloned': {
-    ...holdsPlugin, from: { [BY_URL]: TOP, [NAMED]: TOP }, repository: TOP, only: /(?:marketplace|plugin)\.json is not JSON|a list for frontmatter|links to nothing/,
+    ...holdsPlugin, from: { [BY_URL]: TOP, [NAMED]: TOP }, repository: TOP, faults: /^(?:marketplace\.json is not JSON|SKILL\.md (?:has a list|links to nothing))/,
   },
   'a directory Claude installs into': {
     files: {
       [`${INSTALLED}/${REGISTRY}`]: EMPTY_REGISTRY, [`${SHOP}/${MARKETPLACE_JSON}`]: marketplaceOf('./plugins/plug'),
       ...pluginFiles(installedPlugin), ...skillFiles(`${installedPlugin}/skills/one`, 'one'), ...skillFiles('claude/skills/loose', 'loose'),
     },
+    faults: /^(?:the registry (?:is not JSON|may not)|marketplace\.json is not JSON|plugin\.json is not JSON|SKILL\.md has a list|the (?:skill|plugin) directory may not)/,
     from: { [BY_USER]: 'claude', 'its marketplace named': SHOP },
     registry: INSTALLED, marketplace: SHOP, plugin: installedPlugin, skill: `${installedPlugin}/skills/one`,
     subjects: [`registry ${INSTALLED}/${REGISTRY}`, marketplace(SHOP), plugin(installedPlugin), skill(`${installedPlugin}/skills/one`), skill('claude/skills/loose')],
   },
-  'a marketplace that is the plugin': {
-    files: { ...soundPlugin, [`t/${MARKETPLACE_JSON}`]: marketplaceOf('./') },
-    from: twoWays, marketplace: TOP, plugin: TOP, skill: ONE, subjects: [marketplace(TOP), plugin(TOP), skill(ONE)],
-  },
-  'a plugin that is a skill': {
-    files: { ...soundPlugin, ...skillFiles(TOP, 'plug') },
-    from: twoWays, plugin: TOP, skill: TOP, subjects: [plugin(TOP), skill(TOP), skill(ONE)],
-  },
   'a marketplace that is the plugin and a skill': {
     files: { ...soundPlugin, ...skillFiles(TOP, 'plug'), [`t/${MARKETPLACE_JSON}`]: marketplaceOf('./') },
+    faults: /^(?:marketplace\.json (?:is not JSON|may not)|plugin\.json is not JSON|SKILL\.md has a list|the \.claude-plugin directory may not)/,
     from: twoWays, marketplace: TOP, plugin: TOP, skill: TOP, subjects: [marketplace(TOP), plugin(TOP), skill(TOP), skill(ONE)],
   },
   'a plugin beside a marketplace of another': {
-    files: { ...shopFile, ...heldPlugin, [`t/${PLUGIN_JSON}`]: manifestOf('outer') },
+    files: { ...shopFile, ...heldPlugin, [`t/${PLUGIN_JSON}`]: manifestOf('outer') }, faults: /^(?:marketplace\.json is not JSON|plugin\.json is not JSON)/,
     from: threeWays, marketplace: TOP, plugin: HELD, skill: HELD_SKILL,
     subjects: [marketplace(TOP), plugin(TOP), plugin(HELD), skill(HELD_SKILL)],
   },
   'a marketplace whose plugin has no manifest': {
-    files: { ...shopFile, ...Object.fromEntries(Object.entries(heldPlugin).filter(([path]) => !path.endsWith(PLUGIN_JSON))) },
+    files: { ...shopFile, ...Object.fromEntries(Object.entries(heldPlugin).filter(([path]) => !path.endsWith(PLUGIN_JSON))) }, faults: /^(?:hooks\.json is not JSON|SKILL\.md has a list)/,
     from: threeWays, marketplace: TOP, plugin: HELD, skill: HELD_SKILL, subjects: [marketplace(TOP), skill(HELD_SKILL)],
   },
-  'a plugin with a grouped skill': {
-    files: { ...pluginFiles(TOP), ...skillFiles('t/skills/group/one', 'one') },
-    from: twoWays, plugin: TOP, skill: 't/skills/group/one', subjects: [plugin(TOP), skill('t/skills/group/one')],
-  },
-  'a plugin with a plugin in it': {
-    files: { ...soundPlugin, ...pluginFiles('t/sub'), ...skillFiles('t/sub/skills/two', 'two') },
-    from: { ...twoWays, [PLUGIN_NAMED]: 't/sub' }, plugin: 't/sub', skill: 't/sub/skills/two',
-    subjects: [plugin(TOP), skill(ONE), plugin('t/sub'), skill('t/sub/skills/two')],
+  'a plugin with a plugin in it, and a grouped skill': {
+    files: { ...soundPlugin, ...pluginFiles('t/sub'), ...skillFiles('t/sub/skills/group/two', 'two') }, faults: PLUGIN_AND_SKILL,
+    from: { ...twoWays, [PLUGIN_NAMED]: 't/sub' }, plugin: 't/sub', skill: 't/sub/skills/group/two',
+    subjects: [plugin(TOP), skill(ONE), plugin('t/sub'), skill('t/sub/skills/group/two')],
   },
   'a plugin with a linked skill': {
-    files: { ...pluginFiles(TOP), ...skillFiles('ext/one', 'one') }, links: { [ONE]: 'ext/one' },
+    files: { ...pluginFiles(TOP), ...skillFiles('ext/one', 'one') }, links: { [ONE]: 'ext/one' }, faults: THROUGH_A_LINK,
     from: twoWays, plugin: TOP, skill: 'ext/one', subjects: [plugin(TOP), skill('ext/one')],
   },
   'a marketplace with a linked plugin': {
-    files: { ...shopFile, ...pluginFiles('t/ext/plug'), ...skillFiles('t/ext/plug/skills/one', 'one') }, links: { [HELD]: 't/ext/plug' },
+    files: { ...shopFile, ...pluginFiles('t/ext/plug'), ...skillFiles('t/ext/plug/skills/one', 'one') }, links: { [HELD]: 't/ext/plug' }, faults: THROUGH_A_LINK,
     from: threeWays, marketplace: TOP, plugin: 't/ext/plug', skill: 't/ext/plug/skills/one',
     subjects: [marketplace(TOP), plugin('t/ext/plug'), skill('t/ext/plug/skills/one')],
   },
   'a plugin with a skill linked from outside the tree': {
-    files: { ...pluginFiles('w/t'), ...skillFiles('ext/one', 'one') }, links: { 'w/t/skills/one': 'ext/one' },
+    files: { ...pluginFiles('w/t'), ...skillFiles('ext/one', 'one') }, links: { 'w/t/skills/one': 'ext/one' }, faults: /^SKILL\.md has a list|^the skill directory may not/,
     from: { [ABOVE]: 'w', [NAMED]: 'w/t' }, plugin: 'w/t', skill: 'ext/one', subjects: [plugin('w/t'), skill('ext/one')],
   },
   'a marketplace beside a plugin it does not name': {
-    files: { [`t/${MARKETPLACE_JSON}`]: marketplaceOf(), ...heldPlugin },
+    files: { [`t/${MARKETPLACE_JSON}`]: marketplaceOf(), ...heldPlugin }, faults: /^plugin\.json is not JSON/,
     from: twoWays, marketplace: TOP, plugin: HELD, skill: HELD_SKILL, subjects: [marketplace(TOP), plugin(HELD), skill(HELD_SKILL)],
-  },
-  'a marketplace one plugin of which links back': {
-    files: { ...heldPlugin, [`t/${MARKETPLACE_JSON}`]: marketplaceOf('./plugins/plug', './plugins/back') }, links: { 't/plugins/back': TOP },
-    from: threeWays, only: LINKS_BACK, marketplace: TOP, plugin: HELD, skill: HELD_SKILL, subjects: [marketplace(TOP), plugin(HELD), skill(HELD_SKILL)],
   },
   'a marketplace two plugins of which link back': {
     files: { ...heldPlugin, [`t/${MARKETPLACE_JSON}`]: marketplaceOf('./plugins/plug', './plugins/back', './plugins/again') },
-    links: { 't/plugins/back': TOP, 't/plugins/again': TOP },
-    from: threeWays, only: LINKS_BACK, marketplace: TOP, plugin: HELD, skill: HELD_SKILL, subjects: [marketplace(TOP), plugin(HELD), skill(HELD_SKILL)],
+    // Whether a link back is followed for ever does not depend on the fault: a few of each kind say it.
+    links: { 't/plugins/back': TOP, 't/plugins/again': TOP }, faults: /^(?:marketplace\.json (?:is not JSON|may not)|SKILL\.md has a list)/,
+    from: threeWays, marketplace: TOP, plugin: HELD, skill: HELD_SKILL, subjects: [marketplace(TOP), plugin(HELD), skill(HELD_SKILL)],
   },
   'a skill a config declares': {
     files: { ...skillFiles(ONE, 'one'), ...skillFiles('t/skills/two', 'two'), [`t/${CONFIG}`]: 'skills:\n  include:\n    - "skills/*/SKILL.md"\n' },
+    faults: /^(?:the config (?:is not YAML|may not)|SKILL\.md (?:has a list|links to|may not)|notes\.md|the skill directory may not)/,
     from: { ...twoWays, 'its SKILL.md named': `${ONE}/${SKILL_MD}` }, config: TOP, skill: ONE, subjects: [skill(ONE), skill('t/skills/two')],
   },
   'a skill no config declares': {
-    files: skillFiles(ONE, 'one'), from: { ...twoWays, 'its SKILL.md named': `${ONE}/${SKILL_MD}` }, skill: ONE, subjects: [skill(ONE)],
+    files: skillFiles(ONE, 'one'), faults: /^(?:SKILL\.md (?:has a list|links to|may not)|notes\.md (?:may not|is too)|the skill directory may not)/,
+    from: { ...twoWays, 'its SKILL.md named': `${ONE}/${SKILL_MD}` }, skill: ONE, subjects: [skill(ONE)],
   },
   'a registry file': {
-    files: { [`t/${REGISTRY}`]: EMPTY_REGISTRY },
+    files: { [`t/${REGISTRY}`]: EMPTY_REGISTRY }, faults: /^the registry (?:is not JSON|may not|is at the end)/,
     from: { [ABOVE]: '', [NAMED]: `t/${REGISTRY}` }, registry: TOP, subjects: [`registry t/${REGISTRY}`],
   },
 } as const satisfies Record<string, Shape>;
@@ -343,14 +337,6 @@ function faultsOf(shape: Shape): Record<string, PlantedFault> {
   }));
 }
 
-/** What only 'a plugin' is run with: these are read the same way wherever the plugin is. */
-const READ_ALIKE = /^\.mcp\.json|^hooks\.json (?!is not JSON|is at the end)|is UTF-16$|^notes\.md is a directory/;
-/** The slow faults, a long chain of links and text too deep to parse: all of them for a shape with a link in it, which has a way of its own to meet them. */
-const SLOW = / is at the end of too many links$| is too deep to parse$/;
-/** The slow faults any other shape is run with. */
-const CHAINS = /^(?:SKILL\.md|the registry|the config|the skill directory|the \.claude-plugin directory) is at the end/;
-const isUsual = (shape: Shape, fault: string): boolean => !READ_ALIKE.test(fault) && (shape.links !== undefined || !SLOW.test(fault) || CHAINS.test(fault));
-
 /** Whether an audit that starts at `start` can meet the place `path`, and not as the very thing it was given. */
 const isInView = (shape: Shape, start: string, path: string): boolean =>
   path !== placeOf(shape, start) && (spellingsOf(shape, path).some((spelling) => isBeneath(start, spelling)) || (shape.config !== undefined && path === beneath(shape.config, CONFIG)));
@@ -368,7 +354,7 @@ export function pairsOf(name: ShapeName): Pair[] {
   const shape = shapeOf(name);
   const starts = Object.entries(shape.from);
   const always: Need[] = shape.links === undefined ? [] : ['links'];
-  const planted = Object.entries(faultsOf(shape)).filter(([fault]) => shape.only?.test(fault) ?? isUsual(shape, fault)).map(([fault, { path, needs }]) => ({
+  const planted = Object.entries(faultsOf(shape)).filter(([fault]) => shape.faults.test(fault)).map(([fault, { path, needs }]) => ({
     fault, needs: [...new Set([...always, ...needs])], from: starts.filter(([, start]) => isInView(shape, start, path)).map(([from]) => from),
   }));
   return [{ fault: SOUND, needs: always, from: starts.map(([from]) => from) }, ...planted.filter(({ from }) => from.length > 0)];

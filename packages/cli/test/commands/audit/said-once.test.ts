@@ -1,4 +1,4 @@
-/** What a check found is said once, however often it met it. What another check found stays: neither stands for the other. */
+/** What a check found is said once, however often it met it. What another check found of the same file, with another code, stays. */
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
@@ -30,11 +30,11 @@ async function said(root: string, codes: readonly string[], options: Parameters<
 }
 
 describe('vat audit says what each check found', () => {
-  it.skipIf(links === null)('of a skill that a plugin links: what is wrong with it, and that the plugin could not use it', async () => {
+  it.skipIf(links === null)('of a skill that a plugin links: what is wrong with it, once for each path to it', async () => {
     const root = treeOf({ 'ext/one/SKILL.md': LISTED, 'plug/.claude-plugin/plugin.json': MANIFEST, 'plug/skills/two/SKILL.md': LISTED });
     if (links !== null) createSymlink(links, safePath.join(root, 'ext/one'), safePath.join(root, 'plug/skills/one'), 'dir');
     expect(await said(root, ['SKILL_MISSING_FRONTMATTER', 'PLUGIN_INVALID_JSON'])).toEqual([
-      'SKILL_MISSING_FRONTMATTER ext/one/SKILL.md', 'PLUGIN_INVALID_JSON plug/skills/one/SKILL.md', 'PLUGIN_INVALID_JSON plug/skills/two/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/two/SKILL.md',
+      'SKILL_MISSING_FRONTMATTER ext/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/two/SKILL.md',
     ]);
   });
 
@@ -62,6 +62,11 @@ describe('vat audit says what each check found', () => {
 });
 
 describe('vat audit --user', () => {
+  it('says that it could not load the config of what it audits', async () => {
+    const root = treeOf({ 'vibe-agent-toolkit.config.yaml': 'skills: [\n', 'plugins/plug/.claude-plugin/plugin.json': MANIFEST });
+    expect(await said(root, ['SCAN_PATH_UNREADABLE'], {}, 'with --user')).toEqual(['SCAN_PATH_UNREADABLE vibe-agent-toolkit.config.yaml']);
+  });
+
   it('rates its findings by the config of the directory it audits', async () => {
     const code = 'PACKAGED_AGENT_INSTRUCTION_FILE';
     const config = (severity: string): string => `skills:\n  include: ["skills/*/SKILL.md"]\n  defaults:\n    validation:\n      severity:\n        ${code}: ${severity}\n`;

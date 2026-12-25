@@ -1,9 +1,11 @@
 /** The record of what an audit could not read, and the one step from all it found to the report. */
+import { chmodSync } from 'node:fs';
+
 import { describeIssues, materializeIssue, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { mergeResults } from '../../../src/commands/audit/merge.js';
@@ -51,7 +53,7 @@ describe('what an audit could not read', () => {
     unread.refuse(at('locked'), new Error(`EACCES: permission denied, scandir '${at('locked')}'`));
     unread.refuse(at('locked'), new Error('again'));
     unread.refuse(root, 'no error, but a word');
-    const rows = unread.rowsBeside([resultOf('agent-skill', 'one')], () => false);
+    const rows = unread.rowsBeside([resultOf('agent-skill', 'one')]);
     expect(rows.map(({ type, path }) => [type, path])).toEqual([['unknown', at('locked')], ['unknown', root]]);
     expect(rows[0]?.issues[0]?.message).toContain("scandir 'locked'");
     expect(JSON.stringify(rows[0]?.issues)).not.toContain(root);
@@ -69,19 +71,9 @@ describe('what an audit could not read', () => {
   it('has one row for a path, with a finding for each part of it that the system named', () => {
     const unread = new UnreadPaths(root);
     for (const part of ['plug/x.json', 'plug/x.json', 'plug/y.json', '../out/z.json']) unread.refuse(at('plug'), denialOf(at(part)));
-    const [row, ...others] = unread.rowsBeside([], () => false);
+    const [row, ...others] = unread.rowsBeside([]);
     expect(others).toEqual([]);
     expect(row?.issues.map(({ location, message }) => [location, /open '([^']*)'/.exec(message)?.[1]])).toEqual([['plug', 'plug/x.json'], ['plug', 'plug/y.json'], ['plug', '../out/z.json']]);
-  });
-
-  it.each([
-    ['the refusal of the same path by a skill', refusal('locked')],
-    ['the check of another step at the same path', notChecked('locked')],
-    ['a link to it', linkTo('one', '../locked')],
-  ])('is said beside %s', (_what, issue) => {
-    const unread = new UnreadPaths(root);
-    unread.refuse(at('locked'), new Error('EACCES'));
-    expect(reported(unread, [resultOf('agent-skill', 'one/SKILL.md', [issue])]).map(([path, ...said]) => [path, said.length])).toEqual([['locked', 1], ['one/SKILL.md', 1]]);
   });
 
   it('is left out where --exclude names it, inside the scanned directory and outside it', () => {
@@ -94,19 +86,121 @@ describe('what an audit could not read', () => {
     expect(reported(unread, [skill], ['docs/**']).flat()).toHaveLength(9);
   });
 
-  it.skipIf(LINKS === null)('is not said of a part that --exclude names, by the spelling the audit goes by', () => {
-    mkdirSyncReal(at('store/.claude-plugin'), { recursive: true });
-    if (LINKS !== null) createSymlink(LINKS, at('store'), at('held'), 'dir');
+  it('stays when --exclude names only the part of it that was refused', () => {
     const unread = new UnreadPaths(root);
-    unread.refuse(at('held'), denialOf(at('store/.claude-plugin/plugin.json')));
-    expect(reported(unread, [], ['store/**'])).toEqual([['held', `${REFUSED} held`]]);
-    expect(reported(unread, [], ['held/.claude-plugin'])).toEqual([]);
+    unread.refuse(at('plug'), denialOf(at('plug/dist/x.md')));
+    expect(reported(unread, [], ['plug/dist/**'])).toEqual([['plug', `${REFUSED} plug`]]);
+    expect(reported(unread, [], ['plug'])).toEqual([]);
   });
 
   it('gives its row up when the project ignores it', () => {
     const unread = new UnreadPaths(root);
     unread.refuse(at('locked'), new Error('EACCES'));
     expect(reported(unread, [], [], { [REFUSED]: 'ignore' })).toEqual([]);
+  });
+});
+
+describe('a path that a skill or plugin says was refused', () => {
+  /** The report when the run could not read `locked` either: the paths whose rows are left. */
+  const rowsLeft = (results: readonly ValidationResult[], ...more: [patterns?: string[], severity?: Parameters<typeof reported>[3]]): string[] => {
+    const unread = new UnreadPaths(root);
+    unread.refuse(at('locked'), new Error('EACCES'));
+    return reported(unread, results, ...more).filter(([, ...said]) => said.length > 0).map(([path]) => path ?? '');
+  };
+  const skillSaying = (issue: ValidationIssue): ValidationResult => resultOf('agent-skill', 'one/SKILL.md', [issue]);
+  const named = (issue: ValidationIssue, severity: 'ignore' | 'info'): ValidationResult[] => [{ ...skillSaying(issue), metadata: { name: severity } }];
+
+  it.each(['agent-skill', 'claude-plugin'] as const)('has no second row, when the one that says so is of type %s', (type) => {
+    expect(rowsLeft([resultOf(type, 'one', [refusal('locked')])])).toEqual(['one']);
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('has no second row for what it holds, when only the directory keeps each part of it from being read', () => {
+    plantFiles(root, { 'held/x.json': '{}' });
+    chmodSync(at('held'), 0o000);
+    try {
+      const unread = new UnreadPaths(root);
+      for (const part of ['held/SKILL.md', 'held/x.json']) unread.refuse(at('held'), denialOf(at(part)));
+      expect(reported(unread, [])).toEqual([['held', `${REFUSED} held`]]);
+      expect(reported(unread, [skillSaying(refusal('held'))]).map(([path]) => path)).toEqual(['one/SKILL.md']);
+      const ofPart = new UnreadPaths(root);
+      ofPart.refuse(at('held/x.json'), denialOf(at('held/x.json')));
+      expect(reported(ofPart, [skillSaying(refusal('held/x.json'))]).map(([path]) => path)).toEqual(['one/SKILL.md']);
+    } finally {
+      chmodSync(at('held'), 0o755);
+    }
+  });
+
+  it.each([
+    ['another code', notChecked('locked')], ['a link to it', linkTo('one', '../locked')],
+    ['a path above it', refusal('.')], ['a path below it', refusal('locked/one')],
+    ['a finding that does not say which path', { ...refusal('locked'), location: undefined } as unknown as ValidationIssue],
+  ])('has its row beside %s', (_what, issue) => {
+    expect(rowsLeft([skillSaying(issue)])).toEqual(['locked', 'one/SKILL.md']);
+  });
+
+  it('has its row beside one of a marketplace', () => {
+    expect(rowsLeft([resultOf('marketplace', 'shop', [refusal('locked')])])).toEqual(['locked', 'shop']);
+  });
+
+  it('has its row when a part of it was refused, for that is another path', () => {
+    const unread = new UnreadPaths(root);
+    unread.refuse(at('locked'), denialOf(at('locked/x.json')));
+    expect(reported(unread, [skillSaying(refusal('locked'))]).map(([path]) => path)).toEqual(['locked', 'one/SKILL.md']);
+  });
+
+  it('is said by each skill and plugin that says it', () => {
+    expect(rowsLeft([resultOf('agent-skill', 'one', [refusal('locked')]), resultOf('claude-plugin', 'plug', [refusal('locked')])])).toEqual(['one', 'plug']);
+  });
+
+  // The order of the steps: what --exclude and the severities take out answers for nothing.
+  it('has its row when --exclude leaves out the skill that says so', () => {
+    expect(rowsLeft([skillSaying(refusal('locked'))], ['one/**'])).toEqual(['locked']);
+  });
+
+  it.each(['ignore', 'info'] as const)('has its row when the config of the skill that says so sets it to %s', (severity) => {
+    const unread = new UnreadPaths(root);
+    unread.refuse(at('locked'), new Error('EACCES'));
+    const merged = mergeResults(named(refusal('locked'), severity), {
+      unread, projectRoot: root, exclude: excludedBy([], [root], root),
+      validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({ severity: { [REFUSED]: severity } }) },
+    });
+    expect(merged[0]).toMatchObject({ type: 'unknown', path: at('locked') });
+  });
+
+  it('is said once by one of them, in the words of the most severe', () => {
+    const issue = refusal('locked');
+    const worse = { ...issue, severity: 'error' as const, message: 'worse' };
+    const other = refusal('other');
+    const unplaced = [1, 2].map((n) => ({ code: REFUSED, severity: 'warning', message: `at ${n}` }) as ValidationIssue);
+    const merged = mergeResults([skillSaying(issue), resultOf('claude-plugin', 'plug', [issue, other, worse, ...unplaced])], {
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root], root), validation: { resources: {}, skillDefaults: {}, ofSkill: () => ({}) },
+    });
+    expect(merged.map(({ issues }) => issues)).toEqual([[issue], [other, worse, ...unplaced]]);
+  });
+});
+
+describe('the severity of a finding', () => {
+  const vague: ValidationIssue = { code: 'DESCRIPTION_TOO_VAGUE', severity: 'warning', message: 'x', location: 'p/SKILL.md' };
+
+  // Two findings that differ in nothing but a severity that the config takes away are one: it is given before they are compared.
+  it('is given before one of two identical findings goes', () => {
+    const merged = mergeResults([resultOf('claude-plugin', 'p', [{ ...vague, severity: 'error' }, vague])], {
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy([], [root], root),
+      validation: { resources: {}, skillDefaults: { severity: { DESCRIPTION_TOO_VAGUE: 'info' } }, ofSkill: () => ({}) },
+    });
+    expect(merged.map(({ issues, summary }) => [issues.map(({ severity }) => severity), summary.info])).toEqual([[['info'], 1]]);
+  });
+
+  it.skipIf(LINKS === null)('of one skill under two names of it: the row that is ignored, or left out, does not take the other with it', () => {
+    mkdirSyncReal(at('s1'), { recursive: true });
+    if (LINKS !== null) createSymlink(LINKS, at('s1'), at('s2'), 'dir');
+    const rows = ['s1', 's2'].map((dir) => ({ ...resultOf('agent-skill', `${dir}/SKILL.md`, [vague]), metadata: { name: dir } }));
+    const reportOf = (patterns: string[], ofSkill: (name: string) => object): string[] => mergeResults(rows, {
+      unread: new UnreadPaths(root), projectRoot: root, exclude: excludedBy(patterns, [root], root), validation: { resources: {}, skillDefaults: {}, ofSkill },
+    }).filter(({ issues }) => issues.length > 0).map(({ path }) => safePath.relative(root, path));
+    expect(reportOf([], () => ({}))).toEqual(['s1/SKILL.md']);
+    expect(reportOf([], (name) => (name === 's1' ? { severity: { DESCRIPTION_TOO_VAGUE: 'ignore' } } : {}))).toEqual(['s2/SKILL.md']);
+    expect(reportOf(['s1/**'], () => ({}))).toEqual(['s2/SKILL.md']);
   });
 });
 

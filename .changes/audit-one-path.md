@@ -1,7 +1,7 @@
 ### Fixed
 
 - **`vat audit` may now report problems it missed.** `--warn-unreferenced-files` checks the skills a config
-  declares too, not only the others.
+  declares too, not only the others. It no longer reports markdown in a `node_modules/` beneath a skill.
 - **`vat audit` goes on when one manifest, SKILL.md or config cannot be read.** It names that file and audits the rest,
   where it stopped with exit code 2 or examined nothing.
 - **`vat audit` reports a linked SKILL.md, manifest or registry that it did not follow** (`SCAN_PATH_UNREADABLE`): outside
@@ -12,12 +12,19 @@
 - **`vat audit --exclude` applies to all the audit reaches**, `--compat` and what a named plugin holds included. Every
   pattern is read from the directory you name, also for a marketplace's plugins, and one that ends in a slash (`vendor/`)
   leaves out the directory itself. An excluded path is not counted in `examined`.
-- **`vat audit` drops only a finding that is identical to another**, so none is lost to one that says something else of
-  the same file. Expect more findings than before: a broken `plugin.json` or SKILL.md, or a directory that may not be
-  read, is now named by each check that met it (the skill's, its plugin's, `--compat`), where most were named once.
+- **`vat audit` says a finding once for each skill, plugin or marketplace that has it**, at its most severe rating. One
+  finding stands for another in one case only: `SCAN_PATH_UNREADABLE` of a path that a skill or a plugin already reports
+  as unreadable, at least as severely, is not said again of the run. Before, a finding could also be lost to one of another
+  code, or to one that `--exclude` or a severity then hid. With `--compat` or `--settings`, a file that the check needs and
+  cannot use has a `COMPAT_NOT_CHECKED` beside its own finding: that answer for the plugin is incomplete.
+- **`vat audit` reports a SKILL.md that only its plugin links to as `SKILL_MISSING_FRONTMATTER`**, not `PLUGIN_INVALID_JSON`,
+  when it has no usable frontmatter.
+- **`vat audit` reports a skill whose `files:` source may not be read**, and checks the rest of that skill. Before, the skill
+  was not examined, and `--exclude` over the source hid that.
 - **`MARKETPLACE_PLUGIN_SOURCE_MISSING` no longer says a source does not exist** when it is there and is not a directory
   inside the marketplace.
-- **`vat audit --user` applies `validation.severity`** from a config in the Claude directory or above it, as an audit of a path does.
+- **`vat audit --user` applies `validation.severity`** from a config in the Claude directory or above it, as an audit of a path does, and
+  reports such a config that cannot be loaded.
 - **`COMPAT_NOT_CHECKED` on a plugin names the file that stopped the analysis.** A refused path outside the audited
   directory is the finding's `link`.
 
@@ -33,3 +40,5 @@
   `validateSkillForPackaging` reported before.
 - **Library only: `PackagingValidationResult` has no `refusedPaths`.** Read the `SCAN_PATH_UNREADABLE` issues: each has
   its path as `location`, or as `link` when it is outside the root.
+- **Library only: `assumeProjectRoot`** (`@vibe-agent-toolkit/utils/io`) is new: it makes `findProjectRoot` answer with a
+  directory whose config could not be examined, until `resetProjectRootCaches`.
