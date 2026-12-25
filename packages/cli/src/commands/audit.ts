@@ -747,9 +747,9 @@ Validation Behavior:
   Default: Validates SKILL.md and all transitively linked markdown files
   --warn-unreferenced-files: Also report markdown in a skill's directory that
   nothing in the skill links to, for every skill, declared in a config or not.
-  A file the skill's 'files:' ships, its test input, another skill that its
-  config declares, or one in node_modules/ is not reported; one that git
-  ignores is, in a skill no config declares
+  A file the skill's 'files:' ships, its test input, or one in node_modules/ is
+  not reported. In a skill that a config declares, nor is another skill of that
+  config; in one that no config declares, a file that git ignores is
 
 Validation Checks:
   Errors (must fix):

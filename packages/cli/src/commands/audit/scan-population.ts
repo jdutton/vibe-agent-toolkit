@@ -35,7 +35,8 @@ const PLUGIN_MARKER_DIR = '.claude-plugin';
 
 /**
  * What the crawl is asked for: every name, for a link to the directory of a skill or a plugin may have any, and one that
- * cannot be followed is a gap. In git its index says which names are links, so that no other file is looked at.
+ * cannot be followed is a gap. In git its index says which names are links, so that no other file is looked at: one that
+ * became a link and was not staged is not seen to be one.
  * {@link classifyScanPopulation} keeps the files that are the audit's business.
  */
 const EVERY_NAME: readonly string[] = ['**/*'];

@@ -45,4 +45,5 @@
 - **Library only: `assumeProjectRoot`** (`@vibe-agent-toolkit/utils/io`) is new: it makes `findProjectRoot` answer with a
   directory whose config could not be examined, until `resetProjectRootCaches`.
 - **Library only: `crawlDirectory` takes `isRecordEnough`**, which says of which committed files git's index is enough to
-  know that they are no link. Omitted, each file is looked at as before.
+  know that they are no link, even where one was since replaced by a link and not staged. Omitted, each file is looked at
+  as before.

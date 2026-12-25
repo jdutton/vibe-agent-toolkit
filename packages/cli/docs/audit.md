@@ -90,6 +90,10 @@ no link where git does not list the files: outside a repository, with
 name of a `SKILL.md`, a registry file or a `.claude-plugin/`, or is in one, is
 `SCAN_PATH_UNREADABLE`, unless what it leads to was audited.
 
+Git's index says which committed files are links. When one that is not the
+audit's own kind of file has been replaced by a link, and the change is not
+staged, the audit does not see the link.
+
 A directory that is a link is never entered by the scan. Name the plugin or the
 marketplace that holds it to audit it, or, for a plugin or a marketplace that is
 a link, name the link itself. For a skill directory that is a link, name what it
