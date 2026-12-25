@@ -9,6 +9,7 @@ import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } fro
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { marketplaceOf } from '../helpers/audit-matrix.js';
 import { initTestGitRepo, runAudit, writerUnder } from '../test-helpers.js';
 
 const PLUGIN = '.claude-plugin/plugin.json';
@@ -18,8 +19,6 @@ const SKILL = 'skills/one/SKILL.md';
 const ROOT_SKILL = 'SKILL.md';
 const OTHER = 'other/README.md';
 
-const marketplaceOf = (...sources: string[]): string =>
-  JSON.stringify({ name: 'shop', owner: { name: 'Me' }, plugins: sources.map((source, at) => ({ name: `plug${String(at || '')}`, source, description: 'A plugin.' })) });
 const skillNamed = (name: string): string =>
   `---\nname: ${name}\ndescription: Turns a list of numbers into a table when asked for one.\n---\n\n# ${name}\n`;
 
