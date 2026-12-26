@@ -647,7 +647,8 @@ it in another letter case than the disk does. It is reported by the path that th
 for it, and by the listed one where the scan did not meet it. A listed plugin that is missing
 or may not be read, or whose `.claude-plugin/` may not be, is reported by each path that lists it,
 though the scan meets a skill in it. A skill is audited once by its place too, however many links
-to its directory lead to it; in git, a `SKILL.md` that is itself a link is a skill of its own. A skill
+to its directory lead to it; in git, a `SKILL.md` that is itself a link is reported apart
+from the skill it leads to only where what it says differs. A skill
 that a plugin ships by a link to somewhere outside the directory you name is examined, and nothing
 beneath it is searched: name the link to search it. With `--user`, a skill directory that is a link
 is not examined at all (see Symbolic links).

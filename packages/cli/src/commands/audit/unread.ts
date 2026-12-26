@@ -55,7 +55,7 @@ export class UnreadPaths {
     // Through a link the system names the real place: `--exclude` is asked by the spelling the audit goes by.
     const beneath = safePath.relative(this.placeOf(path), safePath.resolve(refused));
     const part = relativeEscapesRoot(beneath) ? safePath.resolve(refused) : safePath.resolve(path, beneath);
-    const barrier = refusedAt(part);
+    const barrier = refusedAt(part, this.locationRoot);
     const key = JSON.stringify([path, barrier]);
     if (this.refusals.has(key)) return;
     const named = [path, refused, ...(isLinkChainRefusedError(error) ? [error.refusal.link] : [])];

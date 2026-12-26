@@ -2354,7 +2354,7 @@ async function validatePluginDirectory(dir: string, scan: SubjectScan, walk: Wal
   // was told of, each broken SKILL.md that nothing else answers for.
   const unmetOf = (): string[] => {
     if (isTold) return inv.discovered.skills.map(({ files }) => safePath.resolve(files.skillMd)).filter((path) => !walk.isExcluded(path) && !walk.isMet(path));
-    if (at === undefined) return [];
+    if (at?.is !== 'told' && at?.is !== 'refused') return [];
     return found.map(({ path }) => safePath.resolve(path)).filter((path) => basename(path) === 'SKILL.md' && !walk.isAnswered(path));
   };
   const unmet = unmetOf();

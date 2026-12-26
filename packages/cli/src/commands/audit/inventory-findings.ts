@@ -5,7 +5,7 @@ import type { ClaudePluginInventory } from '@vibe-agent-toolkit/claude-marketpla
 import { parseRefusedMessage } from '@vibe-agent-toolkit/resources';
 import { anchoredAt, createRegistryIssue, projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, fsFaultOf, issueLocation, safePath } from '@vibe-agent-toolkit/utils';
-import { pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { assertLocalChain, HOST_PATH_FLAVOR, isLinkChainRefusedError, pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * `message`, with `absolutePath` spelled root-relative wherever it appears.
@@ -43,15 +43,33 @@ export function inventoryRowIssue({ path, message, unreadable, parseRefused }: C
   return { severity: 'error', code: 'PLUGIN_INVALID_JSON', ...anchoredAt(why, location) };
 }
 
-/** What keeps `path` from being looked at: the nearest directory above it that the system will not search, or itself. */
-export function refusedAt(path: string): string {
+/**
+ * What keeps `path` from being looked at: the nearest directory above it that the system will not search, or itself.
+ *
+ * Where the system refuses, its own `lstat` says where. Where VAT refuses a chain of links that the system follows, that
+ * `lstat` answers: on Windows CI it gave no ELOOP through a chain VAT will not follow, where macOS's does. So a directory
+ * VAT will not enter keeps all beneath it from being looked at, whatever the system says of it.
+ */
+export function refusedAt(path: string, within: string): string {
+  const above = safePath.resolve(path, '..');
   try {
     pathPresent(path, 'entry', everywhere('source'), 'probe');
-    return path;
   } catch (error) {
     if (fsFaultOf(error) === undefined) throw error;
-    const above = safePath.resolve(path, '..');
-    return above === path ? path : refusedAt(above);
+    return above === path ? path : refusedAt(above, within);
+  }
+  return above === path || !isChainRefused(above, within) ? path : refusedAt(above, within);
+}
+
+/** Whether VAT refuses to follow the chain of links to `path`; what the system refuses is the system's to say. */
+function isChainRefused(path: string, within: string): boolean {
+  try {
+    assertLocalChain(path, within, HOST_PATH_FLAVOR);
+    return false;
+  } catch (error) {
+    if (isLinkChainRefusedError(error)) return true;
+    if (fsFaultOf(error) === undefined) throw error;
+    return false;
   }
 }
 
@@ -64,7 +82,7 @@ export function inventoryIssues(rows: ClaudePluginInventory['parseErrors'], loca
   const refused = new Set<string>();
   return rows.filter(({ path }) => !isAnswered(path)).flatMap((row) => {
     if (row.unreadable !== true) return [inventoryRowIssue(row, locationRoot)];
-    const path = refusedAt(row.path);
+    const path = refusedAt(row.path, locationRoot);
     if (isAnswered(path) || refused.has(path)) return [];
     refused.add(path);
     return [inventoryRowIssue({ ...row, path }, locationRoot)];

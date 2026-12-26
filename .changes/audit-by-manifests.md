@@ -40,7 +40,7 @@
   by**, when several links lead to one, and though the scan meets a skill in it.
 - **`vat audit` audits a skill once, however many links to its directory lead to it**, by the path the scan met it at,
   also when a plugin ships it by one path and a later walk meets it by another. In git, a `SKILL.md` that is itself a link is
-  a skill of its own.
+  reported apart from the skill it leads to only where what it says differs.
 - **`vat audit` no longer stops on `INTERNAL_ERROR` at a `marketplace.json` whose `plugins` is not a list.** It is
   `MARKETPLACE_INVALID_SCHEMA`, and the rest is audited. Library: `extractClaudeMarketplaceInventory` lists no plugin of it.
 - **`vat audit --no-recursive` no longer reports a broken `SKILL.md` below the top level of a directory that is no plugin**,

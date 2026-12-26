@@ -1,8 +1,11 @@
 /** One part of a tree that VAT will not read costs that part and says so; the rest is audited. And what `--exclude` names is not spoken of. */
+import nodeFs, { chmodSync } from 'node:fs';
+import { basename } from 'node:path';
+
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { asLongChain, documentOf, marketplaceOf } from '../helpers/audit-matrix.js';
 
@@ -106,6 +109,86 @@ describe('an audit that meets a link', () => {
     link(root, 'plugins/back', '.', 'dir');
     const { examined } = await saidOf(root);
     expect(examined).toEqual(['marketplace .', 'claude-plugin plugins/plug']);
+  });
+});
+
+/**
+ * Have the system's `lstat` follow a chain of any length, where VAT's own walk refuses it: on Windows CI the system's
+ * `lstat` gave no ELOOP through the matrix's chain, where macOS's does. Where VAT refuses a part is then VAT's to say.
+ */
+function withSystemFollowingFurther(): void {
+  const lstat = nodeFs.lstatSync;
+  vi.spyOn(nodeFs, 'lstatSync').mockImplementation(((path: string, options?: Parameters<typeof lstat>[1]) => {
+    try {
+      return lstat(path, options);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'ELOOP') throw error;
+      let dir = safePath.resolve(path, '..');
+      while (lstat(dir).isSymbolicLink()) dir = safePath.resolve(dir, '..', nodeFs.readlinkSync(dir));
+      return lstat(safePath.join(dir, basename(path)), options);
+    }
+  }) as typeof nodeFs.lstatSync);
+}
+
+/** Where each refusal the audit of `path` reports is filed, as often as it is said. */
+async function refusalsOf(path: string, options: Parameters<typeof documentOf>[2] = {}): Promise<string[]> {
+  const { findings } = await documentOf('named', path, options);
+  return findings.filter(({ code }) => code === REFUSED).map(({ location }) => location ?? '.');
+}
+
+/** Each part of a plugin that may be a link, what it leads to in the directory nobody may read, and what `--exclude` leaves it out by. */
+const INTO_DENIED: Readonly<Record<string, readonly [to: string, type: 'file' | 'dir', exclude: readonly string[]]>> = {
+  hooks: ['h', 'dir', ['hooks', 'hooks/**']],
+  '.mcp.json': ['m.json', 'file', ['.mcp.json']],
+  'skills/one': ['s', 'dir', ['skills/one', 'skills/one/**']],
+};
+
+/** The refusals of an audit of a plugin whose `parts` are links into a directory nobody may read, and of one that excludes them. */
+async function refusalsIntoDenied(parts: readonly string[]): Promise<{ said: string[]; excluded: string[] }> {
+  const root = treeOf({ [PLUGIN_JSON]: MANIFEST, 'skills/.keep': '' });
+  const denied = safePath.join(root, '..', 'out', 'denied');
+  plantFiles(denied, { 'h/hooks.json': '{"hooks":{}}', 'm.json': '{}', 's/SKILL.md': skill('one') });
+  for (const part of parts) {
+    const [to, type] = INTO_DENIED[part] ?? [];
+    if (to !== undefined && type !== undefined) link(root, part, `../out/denied/${to}`, type);
+  }
+  chmodSync(denied, 0o000);
+  try {
+    const exclude = parts.flatMap((part) => INTO_DENIED[part]?.[2] ?? []);
+    return { said: await refusalsOf(root), excluded: await refusalsOf(root, { exclude }) };
+  } finally {
+    chmodSync(denied, 0o755);
+  }
+}
+
+describe('an audit of a plugin with a link into a directory nobody may read', () => {
+  it.skipIf(links === null || CANNOT_DENY_READS).each([
+    // The walk says it of the link it did not follow, and the plugin of the part it could not read.
+    [['hooks'], ['hooks', 'hooks']],
+    [['.mcp.json'], ['.mcp.json', '.mcp.json']],
+    [['skills/one'], ['skills/one', 'skills/one']],
+    [['hooks', '.mcp.json'], ['.mcp.json', '.mcp.json', 'hooks', 'hooks']],
+  ])('files it at the link and nowhere else, and nothing once it is excluded: %j', async (parts, said) => {
+    const refusals = await refusalsIntoDenied(parts);
+    expect({ ...refusals, said: refusals.said.toSorted((a, b) => a.localeCompare(b)) }).toEqual({ said, excluded: [] });
+  });
+});
+
+describe('an audit with a directory at the end of more links than VAT follows, where the system follows them all', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  withLinks('says once that the directory may not be read, and of nothing in it', async () => {
+    const root = treeOf({ [PLUGIN_JSON]: MANIFEST, 'hooks/hooks.json': '{"hooks":{}}' }, 'hooks', 'dir');
+    withSystemFollowingFurther();
+    expect(await refusalsOf(root)).toEqual(['hooks']);
+  });
+
+  withLinks('says once of a plugin that its manifests may not be read', async () => {
+    const root = treeOf({ [PLUGIN_JSON]: MANIFEST }, '.claude-plugin', 'dir');
+    withSystemFollowingFurther();
+    expect((await refusalsOf(root)).filter((location) => location === '.')).toEqual(['.']);
   });
 });
 
