@@ -2,14 +2,16 @@
  * An audit of a plugin or a marketplace by its own path: it is walked as from the directory above, each option means there
  * what it does for any directory, and what only naming it gives is still given.
  */
-import { chmodSync } from 'node:fs';
+import { chmodSync, existsSync } from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { CANNOT_DENY_READS, plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { buildAuditReport, resetAuditCaches } from '../../src/commands/audit.js';
 import { documentOf, HOST, linkTo, marketplaceOf, saidOf } from '../helpers/audit-matrix.js';
+import { silentLogger } from '../test-doubles.js';
 
 const scratch = tempDirTracker('audit-named-start-');
 afterEach(() => {
@@ -41,7 +43,22 @@ function treeOf(files: Readonly<Record<string, string>>): string {
   return root;
 }
 
+const NOTES = 'PACKAGED_AGENT_INSTRUCTION_FILE';
 const rowsOf = async (dir: string, options?: Parameters<typeof documentOf>[2], from?: string): Promise<string[]> => (await saidOf(dir, options, from)).rows;
+
+/** The file-system calls of an audit of `depth` marketplaces, each of which lists the next one, and the one after it or the next again. */
+async function callsOf(depth: number, beside: Readonly<Record<string, string>>, isLinked: boolean, exclude: string[]): Promise<number> {
+  const levels = Array.from({ length: depth }, (_unused, level) => 'in/'.repeat(level));
+  const root = treeOf(Object.fromEntries(levels.flatMap((level) => [[`${level}${SHOP}`, isLinked ? marketplaceOf('./a', './b') : marketplaceOf('./in', './in/in')], [`${level}in/in/x.txt`, ''], ...Object.entries(beside).map(([path, text]) => [`${level}${path}`, text])])));
+  if (isLinked) for (const level of levels) for (const link of ['a', 'b']) linkTo(safePath.join(root, `${level}in`), safePath.join(root, `${level}${link}`), 'dir');
+  const count = (): number => Object.entries(readWorkCounters()).reduce((sum, [name, times]) => (/^io\.fs\.(?:l?stat|readdir|realpath|open)$/.test(name) ? sum + times : sum), 0);
+  resetAuditCaches();
+  const before = count();
+  const { report } = await buildAuditReport(root, { validation: undefined, exclude }, 0, silentLogger);
+  const calls = count() - before;
+  expect(report.data?.files.filter(({ type }) => type === 'marketplace')).toHaveLength(depth);
+  return calls;
+}
 
 describe('a plugin that is named', () => {
   it('has all beneath it examined, once', async () => {
@@ -57,9 +74,14 @@ describe('a plugin that is named', () => {
     expect(await notesOf(safePath.join(root, 'p'))).toEqual(['CLAUDE.md', 'nested/CLAUDE.md']);
   });
 
-  it.each([['its own directory lists', marketplaceOf('./skills/one')], ['it does not list', marketplaceOf()]])('has a broken SKILL.md said once, deeper than --no-recursive looks, that %s as a marketplace alone', async (_what, listing) => {
-    const root = treeOf({ [SHOP]: listing, 'skills/one/SKILL.md': NO_FRONTMATTER });
-    expect((await saidOf(root, { recursive: false })).findings).toEqual(['SKILL_MISSING_FRONTMATTER skills/one/SKILL.md']);
+  it('has a skill that is broken said once when its marketplace lists the directory of it, and as little of it as of one that is sound when --no-recursive does not reach it', async () => {
+    for (const listing of [marketplaceOf('./skills/one'), marketplaceOf()]) {
+      const root = treeOf({ [SHOP]: listing, 'skills/one/SKILL.md': NO_FRONTMATTER });
+      expect((await saidOf(root)).findings).toEqual(['SKILL_MISSING_FRONTMATTER skills/one/SKILL.md']);
+    }
+    for (const text of [SKILL, NO_FRONTMATTER]) {
+      expect(await saidOf(treeOf({ [SHOP]: marketplaceOf(), 'skills/one/SKILL.md': text }), { recursive: false })).toEqual({ rows: ['marketplace .'], findings: [] });
+    }
   });
 
   it('has a plugin it lists as a marketplace, and its notes, reported once when --no-recursive or git leaves it out of the walk', async () => {
@@ -116,7 +138,7 @@ describe('a plugin that is named', () => {
   });
 
   it('is rid of what the resources.exclude of its project names, unless it is itself what that names', async () => {
-    const config = (pattern: string): string => `version: 1\nresources:\n  exclude: ["${pattern}"]\n`;
+    const config = (pattern: string): string => `resources:\n  exclude: ["${pattern}"]\n`;
     const root = treeOf({ ...DEEP, 'vibe-agent-toolkit.config.yaml': config('p/{extra,nested,skills/one}/**') });
     expect(await rowsOf(safePath.join(root, 'p'))).toEqual(['agent-skill skills/group/two/SKILL.md', 'claude-plugin .']);
     plantFiles(root, { 'vibe-agent-toolkit.config.yaml': config('p/**') });
@@ -137,6 +159,11 @@ describe('a plugin that is named', () => {
     expect(await rowsOf(safePath.join(root, 'p'), { exclude: ['.claude-plugin/**'] })).toEqual(EVERYTHING);
     runGitOrThrow(['init', '-q'], { cwd: root });
     expect(await rowsOf(safePath.join(root, 'p'))).toEqual(EVERYTHING);
+  });
+
+  it('has the notes in a skill of it said once, when an exclude names its manifest', async () => {
+    const root = treeOf({ [PLUGIN]: pluginOf(), 'skills/one/SKILL.md': SKILL, 'skills/one/CLAUDE.md': '# N\n' });
+    expect((await saidOf(root, { exclude: ['.claude-plugin/**'] })).findings).toEqual([`${NOTES} skills/one/CLAUDE.md`]);
   });
 
   it('has a compatibility block for itself and for each plugin in it', async () => {
@@ -213,14 +240,117 @@ describe('a marketplace that is named', () => {
     expect(await rowsOf(safePath.join(root, 'm'), { exclude: ['plugins/**'] })).toEqual(['marketplace .']);
   });
 
-  it.skipIf(!HOST.links)('has a plugin examined that it lists by a link', async () => {
-    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a'), [`m/held/deep/${PLUGIN}`]: GONE, 'm/held/deep/extra/SKILL.md': NO_FRONTMATTER });
-    linkTo(safePath.join(root, 'm/held/deep'), safePath.join(root, 'm/a'), 'dir');
-    // Said of the place it is met at, and asked of the one that is listed.
-    const { rows, findings } = await saidOf(safePath.join(root, 'm'));
-    expect(rows.filter((row) => row.startsWith('claude-plugin') || row.startsWith('marketplace'))).toEqual(expect.arrayContaining(['marketplace .', 'claude-plugin a']));
-    expect(findings.filter((line) => line.startsWith(MISSING))).toHaveLength(1);
+  it.skipIf(!HOST.links)('has a plugin that it lists by links said once, by the path that the walk has for it', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a', './b'), [`m/held/deep/${PLUGIN}`]: GONE, 'm/held/deep/CLAUDE.md': '# N\n', 'm/held/deep/extra/SKILL.md': NO_FRONTMATTER });
+    for (const link of ['a', 'b']) linkTo(safePath.join(root, 'm/held/deep'), safePath.join(root, 'm', link), 'dir');
+    expect(await saidOf(safePath.join(root, 'm'))).toEqual({
+      rows: ['agent-skill held/deep/extra/SKILL.md', 'claude-plugin held/deep', 'marketplace .'],
+      findings: [`${MISSING} held/deep/${PLUGIN}`, `${NOTES} held/deep/CLAUDE.md`, 'SKILL_MISSING_FRONTMATTER held/deep/extra/SKILL.md'],
+    });
+  });
+
+  it.skipIf(!HOST.links)('has the SKILL.md that git ignores in a plugin audited, though it lists the plugin by a link', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a'), [`m/kid/${PLUGIN}`]: pluginOf(), 'm/kid/SKILL.md': NO_FRONTMATTER, '.gitignore': '/m/kid/SKILL.md\n' });
+    linkTo(safePath.join(root, 'm/kid'), safePath.join(root, 'm/a'), 'dir');
+    runGitOrThrow(['init', '-q'], { cwd: root });
+    expect((await saidOf(safePath.join(root, 'm'))).findings).toEqual(['SKILL_MISSING_FRONTMATTER kid/SKILL.md']);
+  });
+
+  it('has a plugin that it lists in another letter case said once, where the disk has one name for both', async ({ skip }) => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./Kid'), [`m/kid/${PLUGIN}`]: GONE, 'm/kid/CLAUDE.md': '# N\n' });
+    if (!existsSync(safePath.join(root, 'm/KID'))) skip();
+    expect(await saidOf(safePath.join(root, 'm'))).toEqual({ rows: ['claude-plugin kid', 'marketplace .'], findings: [`${MISSING} kid/${PLUGIN}`, `${NOTES} kid/CLAUDE.md`] });
+  });
+
+  it.skipIf(!HOST.links)('has the notes of a broken skill that two links lead to said once', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf(), 'm/skills/x.txt': '', 'out/SKILL.md': NO_FRONTMATTER, 'out/CLAUDE.md': '# N\n' });
+    for (const link of ['a', 'b']) linkTo(safePath.join(root, 'out'), safePath.join(root, 'm/skills', link), 'dir');
+    const { findings } = await saidOf(safePath.join(root, 'm'));
+    expect(findings.filter((line) => line.startsWith(NOTES))).toHaveLength(1);
     expect(findings.filter((line) => line.startsWith('SKILL_MISSING_FRONTMATTER'))).toHaveLength(1);
+  });
+
+  it.skipIf(CANNOT_DENY_READS || !HOST.links)('is examined for the rest where its .claude-plugin may not be read, once whatever links lead to it', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a', './b'), 'm/kid/.claude-plugin/plugin.json': '{}', 'm/kid/hooks/hooks.json': '{bad' });
+    const kid = safePath.join(root, 'm/kid');
+    for (const link of ['a', 'b']) linkTo(kid, safePath.join(root, 'm', link), 'dir');
+    const marker = safePath.join(kid, '.claude-plugin');
+    chmodSync(marker, 0o000);
+    try {
+      expect((await saidOf(kid)).findings).toContain('PLUGIN_INVALID_JSON hooks/hooks.json');
+      const { findings } = await saidOf(safePath.join(root, 'm'));
+      expect(findings.filter((said) => said.startsWith('PLUGIN_INVALID_JSON'))).toEqual(['PLUGIN_INVALID_JSON a/hooks/hooks.json']);
+      for (const link of ['a', 'b']) expect(findings).toContain(`SCAN_PATH_UNREADABLE ${link}/.claude-plugin`);
+    } finally {
+      chmodSync(marker, 0o755);
+    }
+  });
+
+  it.skipIf(!HOST.links || CANNOT_DENY_READS)('has each plugin that it lists and that is refused said by the path it is listed by', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a', './b'), 'm/shut/x.txt': '' });
+    const shut = safePath.join(root, 'm/shut');
+    for (const link of ['a', 'b']) linkTo(shut, safePath.join(root, 'm', link), 'dir');
+    chmodSync(shut, 0o000);
+    try {
+      expect((await saidOf(safePath.join(root, 'm'))).findings).toEqual(['a', 'b', 'shut'].map((path) => `SCAN_PATH_UNREADABLE ${path}`));
+    } finally {
+      chmodSync(shut, 0o755);
+    }
+  });
+
+  it('is rid of the manifest and the SKILL.md that an exclude names, of what it lists and beside its own manifest, which is audited', async () => {
+    const names = ['.claude-plugin/**', 'SKILL.md', 'a/.claude-plugin/**', 'a/SKILL.md'];
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a'), 'm/SKILL.md': NO_FRONTMATTER, [`m/a/${PLUGIN}`]: '{bad', 'm/a/SKILL.md': NO_FRONTMATTER });
+    const named = safePath.join(root, 'm');
+    const asked = await saidOf(named, { exclude: names });
+    expect(asked).toEqual({ rows: ['marketplace .'], findings: [] });
+    const fromRoot = names.map((name) => `m/${name}`);
+    plantFiles(root, { 'vibe-agent-toolkit.config.yaml': `resources:\n  exclude: ${JSON.stringify(fromRoot)}\n` });
+    expect(await saidOf(named)).toEqual(asked);
+  });
+
+  it.skipIf(!HOST.links)('has nothing said of a plugin that the resources.exclude of its project names by each path to it', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./a', './b', './far/kid'), [`m/n/${SHOP}`]: marketplaceOf('./p'), [`m/n/p/${PLUGIN}`]: '{bad', [`m/far/kid/${PLUGIN}`]: '{bad' });
+    for (const link of ['a', 'b']) linkTo(safePath.join(root, 'm/n'), safePath.join(root, 'm', link), 'dir');
+    plantFiles(root, { 'vibe-agent-toolkit.config.yaml': 'resources:\n  exclude: ["m/n/**", "m/*/p/**", "m/far/kid/**"]\n' });
+    expect(await saidOf(safePath.join(root, 'm'))).toEqual({ rows: ['marketplace .', 'marketplace a'], findings: [] });
+  });
+
+  it('has the notes of a plugin in another plugin said once, when the walk meets neither and the inner one is listed first', async () => {
+    const root = treeOf({ [SHOP]: marketplaceOf('./far/out/in', './far/out'), [`far/out/${PLUGIN}`]: pluginOf(), [`far/out/in/${PLUGIN}`]: pluginOf(), 'far/out/in/CLAUDE.md': '# N\n' });
+    expect((await saidOf(root, { recursive: false })).findings).toEqual([`${NOTES} far/out/in/CLAUDE.md`]);
+  });
+
+  it.skipIf(!HOST.links)('has the notes said of a plugin whose path through a link no --exclude names, though it names what the link leads to', async () => {
+    const root = treeOf({ [PLUGIN]: pluginOf(), [SHOP]: marketplaceOf('./link'), [`kid/${PLUGIN}`]: pluginOf(), 'kid/CLAUDE.md': '# N\n' });
+    linkTo(safePath.join(root, 'kid'), safePath.join(root, 'link'), 'dir');
+    expect((await saidOf(root, { exclude: ['kid/**'] })).findings).toEqual([`${NOTES} link/CLAUDE.md`]);
+  });
+
+  it.skipIf(!HOST.links)('has the notes said of a plugin that a link in another plugin leads to, which the search of that one does not follow', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./x/a'), [`m/x/${PLUGIN}`]: pluginOf(), [`m/y/${PLUGIN}`]: pluginOf(), 'm/y/CLAUDE.md': '# N\n', '.gitignore': '/m/y/\n' });
+    linkTo(safePath.join(root, 'm/y'), safePath.join(root, 'm/x/a'), 'dir');
+    runGitOrThrow(['init', '-q'], { cwd: root });
+    expect((await saidOf(safePath.join(root, 'm'))).findings).toEqual([`${NOTES} x/a/CLAUDE.md`]);
+  });
+
+  it.skipIf(!HOST.links)('has a plugin examined through the one link to its marketplace that no --exclude names, at any depth', async () => {
+    const root = treeOf({ [SHOP]: marketplaceOf('./a', './b'), 'x.txt': '', [`n/${SHOP}`]: marketplaceOf('./in'), [`n/in/${SHOP}`]: marketplaceOf('./p'), [`n/in/p/${PLUGIN}`]: '{bad' });
+    for (const link of ['a', 'b']) linkTo(safePath.join(root, 'n'), safePath.join(root, link), 'dir');
+    expect((await saidOf(root, { exclude: ['a/in/p', 'n'] })).findings).toEqual([`PLUGIN_INVALID_JSON b/in/p/${PLUGIN}`]);
+  });
+
+  describe('and holds a marketplace that holds another, and so on', () => {
+    const listed: [string, Record<string, string>, boolean, string[]][] = [
+      ['beside a plugin.json each', { [PLUGIN]: pluginOf() }, false, []], ['alone', {}, false, []],
+      ['listed by two links each', {}, true, []], ['listed by two links each, and excluded but for those', {}, true, ['**/in']],
+    ];
+    it.each(listed.filter(([, , isLinked]) => HOST.links || !isLinked))('%s costs as much for the last as for the first', async (_how, beside, isLinked, exclude) => {
+      const [three, six, nine] = [await callsOf(3, beside, isLinked, exclude), await callsOf(6, beside, isLinked, exclude), await callsOf(9, beside, isLinked, exclude)];
+      expect(three).toBeGreaterThan(0);
+      // Twice the calls for each level is eight times as many for three more.
+      expect(nine - six).toBeLessThan(2 * (six - three));
+    });
   });
 });
 

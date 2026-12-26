@@ -52,7 +52,8 @@ name, whatever holds the file, and a path outside that directory is written from
 directory and all in it. With `--user` that is the `plugins/` and the `skills/`
 directory, each for what is in it: write `cache/**`, not `plugins/cache/**`,
 though the report prints the longer path. An excluded path is not in `files`, not counted as
-`examined`, and has no finding; a directory whose manifest alone is excluded keeps its row. One thing is still reported: what is wrong in the
+`examined`, and has no finding. A plugin or marketplace whose manifest is excluded is not audited
+as one, though a skill in it still is. One thing is still reported: what is wrong in the
 manifest of the plugin or marketplace you named, or in a SKILL.md beside that
 manifest or named itself. A pattern goes by the file a finding names as its
 `location`: what is wrong in a linked document outside the directory you name is
@@ -631,13 +632,20 @@ or a directory above it, and whatever is wrong with either file.
 A plugin or a marketplace that you name is scanned as any directory is: every skill,
 plugin and registry file beneath it is audited, wherever it sits and whether or not the
 manifest lists it. To leave some out, use `--exclude`, or `resources.exclude` in the
-project's config. Naming it adds what only its manifest can tell:
+project's config. Either leaves out all that it names except one file: the manifest of the
+directory you named. Naming it adds what only its manifest can tell:
 
 - a component file that the manifest declares and that is not there, or a plugin source
   that is not;
-- a skill that is a link to somewhere outside the directory;
-- a listed plugin that the scan does not reach: one that is a link, that git ignores, or
-  that is deeper than `--no-recursive` goes.
+- a skill that is a link to somewhere outside the directory, of the plugin you name and of
+  each listed plugin that has a `plugin.json`;
+- a listed plugin that the scan does not reach: one that is a link to where the scan does
+  not look, that git ignores, or that is deeper than `--no-recursive` goes.
+
+A plugin or a marketplace is audited once, however many paths lead to it: links, or a listing that spells
+it in another letter case than the disk does. It is reported by the path that the scan has
+for it, and by the listed one where the scan did not meet it. A listed plugin that is missing
+or may not be read is reported by each path that lists it.
 
 ### CI/CD Integration
 

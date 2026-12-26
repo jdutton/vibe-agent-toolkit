@@ -82,7 +82,7 @@
   wrongs:
     - wrong: "says it though it is excluded"
       at:
-        "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
+        "a marketplace that holds a plugin, with --compat": ["its plugin named"]
       faults:
         "plugin.json": ["may not be read"]
 - cause: "A link to a refused document is a fault of the skill that has it, with a code of its own, beside the refusal that the walk met."
@@ -126,12 +126,19 @@
         "a marketplace that holds a plugin": ["named"]
       faults:
         "marketplace.json": ["is at the end of too many links"]
-    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+- cause: "A plugin that a marketplace lists and that was refused is said by the path it is listed by, beside what the walk says of the path that it met."
+  wrongs:
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
       at:
         "a marketplace with a linked plugin": ["named"]
       faults:
         "plugin.json": ["is at the end of too many links"]
         "the .claude-plugin directory": ["is at the end of too many links"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
+        "a marketplace with a linked plugin": ["named"]
+      faults:
+        "the plugin directory": ["may not be read"]
 - cause: "A skill that is linked is one of the directory it is in and one of the plugin that links it, and is a finding of each."
   wrongs:
     - wrong: "says it more than once: SKILL_MISSING_FRONTMATTER error, SKILL_MISSING_FRONTMATTER error"
@@ -139,7 +146,7 @@
         "a plugin with a linked skill": ["from above"]
       faults:
         "SKILL.md": ["has a list for frontmatter"]
-- cause: "The excluded file is the manifest or the SKILL.md of the very thing the audit was given, or decides what that is."
+- cause: "The excluded file is the manifest of the very thing the audit was given, or decides what that is."
   doubtful: true
   wrongs:
     - wrong: "says it though it is excluded"
@@ -152,7 +159,7 @@
         "a plugin with a plugin in it, and a grouped skill": ["its plugin named"]
         "a plugin with a linked skill": ["named"]
         "a marketplace that holds a plugin": ["its plugin named"]
-        "a marketplace that holds a plugin, with --compat": ["named", "its plugin named"]
+        "a marketplace that holds a plugin, with --compat": ["its plugin named"]
         "a plugin beside a marketplace of another": ["its plugin named"]
         "a marketplace with a linked plugin": ["its plugin named"]
       faults:
@@ -175,7 +182,6 @@
       faults:
         "plugin.json": ["is not JSON"]
         "marketplace.json": ["is not JSON"]
-        "SKILL.md": ["has a list for frontmatter"]
 - cause: "The plugin or marketplace was given up because its manifest was refused. The row is of the plugin, which the pattern does not name."
   wrongs:
     - wrong: "says it though it is excluded"

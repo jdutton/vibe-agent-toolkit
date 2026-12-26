@@ -927,11 +927,8 @@ async function auditUserDirectories(
     const scanned: ValidationResult[] = [];
     const targets = userScanTargets(present, recursive);
     const runOptions = inAuditRun({ ...options, validation: undefined }, run, 'claudeSettings', scanRoot, targets);
-    // In order: the targets share the run and the logger.
-    await forEachInOrder(targets, async (target) => {
-      logger.debug(`Auditing user-level resources at: ${target}`);
-      appendAll(scanned, await auditSubject(target, { recursive, options: runOptions, logger, locationRoot: scanRoot, within: [], claims: new SubtreeClaims() }));
-    });
+    logger.debug(`Auditing user-level resources at: ${targets.join(', ')}`);
+    appendAll(scanned, await auditTargets(targets, { recursive, options: runOptions, logger, locationRoot: scanRoot }));
 
     // The misconfiguration findings join the RESULTS, not only the hierarchy, so the envelope counts them.
     addMisconfigurationIssues(scanned, scanRoot, pluginsDir);
@@ -1085,7 +1082,7 @@ async function auditReportInRun(
 
   const scanRoot = deriveScanRoot(scanPath);
   const runOptions = inAuditRun(options, run, 'operatorPath', scanRoot, [scanRoot]);
-  const scanned = await auditSubject(scanPath, { recursive, options: runOptions, logger, locationRoot: scanRoot, within: [], claims: new SubtreeClaims() });
+  const scanned = await auditTargets([scanPath], { recursive, options: runOptions, logger, locationRoot: scanRoot });
 
   // Build config-aware context scoped to the single derived config root —
   // used by compat analysis to resolve the plugin-level `targets` union.
@@ -1308,7 +1305,7 @@ async function unusableRootRefusal(scanPath: string): Promise<unknown> {
   );
 }
 
-/** What every step of auditing one named path is told. */
+/** What every step of one audit is told. */
 interface SubjectScan {
   readonly recursive: boolean;
   readonly options: AuditRunOptions;
@@ -1320,9 +1317,8 @@ interface SubjectScan {
    * several coordinate systems.
    */
   readonly locationRoot: string;
-  /** Where the marketplaces are that this is audited in: one that leads back to any of them is not entered again. */
-  readonly within: readonly string[];
-  /** What has been searched for agent-instruction files, by the walk that this is a part of. */
+  readonly told: Told;
+  /** What has been searched for agent-instruction files. */
   readonly claims: SubtreeClaims;
 }
 
@@ -1331,6 +1327,8 @@ interface Manifests {
   readonly plugin: boolean;
   readonly marketplace: boolean;
 }
+
+const MANIFESTS = ['plugin', 'marketplace'] as const satisfies readonly (keyof Manifests)[];
 
 function manifestOf(dir: string, of: keyof Manifests): string {
   return safePath.resolve(dir, PLUGIN_MARKER, `${of}.json`);
@@ -1388,40 +1386,90 @@ function withIssuesOf(dir: string, result: ValidationResult | undefined, issues:
   return [result];
 }
 
-/** What an audit was told of: the directory it was given, and each plugin that a marketplace it was told of holds on this disk. */
+/**
+ * What an audit was told of: each directory it was given, and each plugin that a marketplace it was told of holds on this
+ * disk. A directory is one, by where it is on disk, however many paths lead to it.
+ */
 interface Told {
-  /** Those of the walk, each with what it holds when it is a marketplace. */
+  /** By its place, each that was looked at, with what it holds when it is a marketplace. */
   readonly dirs: Map<string, ClaudeMarketplaceInventory | undefined>;
-  /** What the walk leaves out of them: a manifest, and the SKILL.md beside one, that git ignores or `--exclude` names. */
-  readonly added: AuditScanSubject[];
-  /** The plugins the walk met nothing of, for one is a link, ignored by git or too deep: each is audited by its own walk. */
-  readonly unmet: { readonly path: string; readonly within: readonly string[] }[];
-  /** The SKILL.md of each skill that a plugin of the walk ships and the walk did not meet. */
+  /**
+   * Each path that a marketplace lists, until it is looked at or, by another path to it, is known to have been; with what the
+   * walk that met the marketplace leaves out.
+   */
+  readonly listed: Map<string, AuditScanPopulation['isExcluded']>;
+  /** The SKILL.md of each skill that a plugin ships and the walk of it did not meet. */
   readonly shipped: Set<string>;
+  /** By its place, each whose manifests are refused: every path to it says so, and the first is examined for the rest. */
+  readonly refused: Set<string>;
 }
 
-/** Add to `told` the directory `dir` of the walk that found `population`, if it has a manifest, and the plugins it holds as a marketplace. */
-async function tellOf(dir: string, scan: SubjectScan, population: AuditScanPopulation, told: Told): Promise<void> {
-  const { options, logger, locationRoot } = scan;
-  const { plugin, marketplace } = await manifestsMet(dir, scan);
-  if (plugin === false && marketplace === false) return;
-  const isMet = (kind: AuditScanSubject['kind']): boolean => population.subjects.some((subject) => subject.kind === kind && subject.dir === dir);
-  if (!isMet('plugin')) told.added.push({ kind: 'plugin', dir });
+/** The path that the walk which found `subjects` has for the directory at `path`, when it met anything in it. */
+function pathInWalk(path: string, { subjects }: AuditScanPopulation, { placeOf }: UnreadPaths): string | undefined {
+  const met = subjects.find(({ dir }) => isWithin(placeOf(path), placeOf(dir)));
+  return met && safePath.resolve(met.dir, safePath.relative(placeOf(met.dir), placeOf(path)));
+}
+
+/**
+ * What the walk that found `subjects` left out of `dir`, which has the manifests `kinds`. `undefined` when it excluded them all,
+ * unless the operator named `dir`.
+ */
+async function leftOutOf(dir: string, kinds: readonly (keyof Manifests)[], scan: SubjectScan, { subjects, isExcluded }: AuditScanPopulation): Promise<AuditScanSubject[] | undefined> {
+  if (kinds.length === 0) return [];
+  const isMet = (kind: AuditScanSubject['kind']): boolean => subjects.some((subject) => subject.kind === kind && subject.dir === dir);
+  const added: AuditScanSubject[] = [];
+  if (!isMet('plugin')) {
+    if (!scan.options.excluded.bases.includes(dir) && kinds.every((of) => isExcluded(manifestOf(dir, of)))) return undefined;
+    added.push({ kind: 'plugin', dir });
+  }
   const path = safePath.resolve(dir, 'SKILL.md');
-  if (!isMet('skill') && await orRecorded(path, scan, () => promised(() => isSkillThere(path, dir)))) told.added.push({ kind: 'skill', dir, path });
+  if (!isMet('skill') && !isExcluded(path) && await orRecorded(path, scan, () => promised(() => isSkillThere(path, dir)))) added.push({ kind: 'skill', dir, path });
+  return added;
+}
+
+/**
+ * Tell the audit of `dir`, by the path that the walk which found `population` has for it, and of the plugins it holds as a
+ * marketplace.
+ *
+ * @returns What that walk left out of it: a manifest, and the SKILL.md beside one, that git ignores. Of a directory the operator
+ *   named, its manifest is audited whatever is excluded. `undefined` when its manifests are excluded: by another path they may
+ *   not be. One whose manifests are refused is said by `saidAs`, the path that is listed, and no other path to it is spared
+ */
+async function tellOf(dir: string, scan: SubjectScan, population: AuditScanPopulation, saidAs = dir): Promise<AuditScanSubject[] | undefined> {
+  const { options: { purpose, unread }, told } = scan;
+  const place = unread.placeOf(dir);
+  if (told.dirs.has(place)) return [];
+  const manifests = await manifestsMet(dir, scan, saidAs);
+  const isRefused = manifests.plugin === undefined && manifests.marketplace === undefined;
+  if (isRefused && told.refused.has(place)) return [];
+  const added = await leftOutOf(dir, MANIFESTS.filter((of) => manifests[of] !== false), scan, population);
+  if (added === undefined) return undefined;
   // Its remote plugins (git, npm) are declarations: they are not fetched.
-  const inv = marketplace === true
-    ? await orRecorded(dir, scan, () => extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose: options.purpose, skipUnexpected: true }))
+  const inv = manifests.marketplace === true
+    ? await orRecorded(dir, scan, () => extractClaudeMarketplaceInventory(dir, { gitTrackerSource: gitTrackerForProjectRoot, purpose, skipUnexpected: true }))
     : undefined;
-  told.dirs.set(dir, inv);
-  const { placeOf } = options.unread;
-  const within = [...scan.within, placeOf(dir)];
-  await forEachInOrder(new Set(inv?.discovered.plugins.map((held) => safePath.resolve(held.path))), async (held) => {
-    if (population.isExcluded(held) || within.includes(placeOf(held))) return;
-    logger.debug(`  Marketplace path-source plugin: ${issueLocation(held, locationRoot)}`);
-    if (population.subjects.some((subject) => isWithin(held, subject.dir))) await tellOf(held, { ...scan, within }, population, told);
-    else told.unmet.push({ path: held, within });
-  });
+  if (isRefused) told.refused.add(place);
+  else told.dirs.set(place, inv);
+  const { isExcluded } = population;
+  for (const held of inv?.discovered.plugins ?? []) if (!isExcluded(held.path)) told.listed.set(safePath.resolve(held.path), isExcluded);
+  return added;
+}
+
+/**
+ * List what the audit was not told of yet in the marketplace at `place`, by the paths through `path`, another than it was
+ * told of: a plugin that is excluded by the one may not be by the other.
+ */
+function listThrough(path: string, place: string, isExcluded: AuditScanPopulation['isExcluded'], scan: SubjectScan, seen = new Set<string>()): void {
+  const { options: { unread: { placeOf } }, told } = scan;
+  const inv = told.dirs.get(place);
+  if (inv === undefined || seen.has(place)) return;
+  seen.add(place);
+  for (const { path: held } of inv.discovered.plugins) {
+    const listed = safePath.resolve(path, safePath.relative(inv.path, held));
+    if (isExcluded(listed)) continue;
+    if (told.dirs.has(placeOf(held))) listThrough(listed, placeOf(held), isExcluded, scan, seen);
+    else told.listed.set(listed, isExcluded);
+  }
 }
 
 /** What the detectors say of the plugin or marketplace the audit was told of. One met from above is not judged by them. */
@@ -1459,6 +1507,37 @@ export async function withAuditRun<T>(locationRoot: string, work: (run: RunConte
 /** The command's options inside `run`, which scans `targets`: what every step shares rides with them. */
 function inAuditRun(options: AuditOptions, run: RunContext, purpose: AuditRunOptions['purpose'], locationRoot: string, targets: readonly string[]): AuditRunOptions {
 	return { ...options, registries: runSkillRegistries(run), purpose, unread: new UnreadPaths(locationRoot), excluded: excludedBy(options.exclude ?? [], targets) };
+}
+
+/**
+ * Audit each of `targets`, and what their walks did not meet of what they were told of: a listed plugin that is a link,
+ * ignored by git or too deep, by a walk of its own, and last, for a walk has the first claim to search what is beneath it,
+ * each skill that a plugin ships.
+ */
+async function auditTargets(targets: readonly string[], run: Omit<SubjectScan, 'told' | 'claims'>): Promise<ValidationResult[]> {
+	const { options, logger, locationRoot } = run;
+	const { placeOf } = options.unread;
+	const told: Told = { dirs: new Map(), listed: new Map(), shipped: new Set(), refused: new Set() };
+	const scan: SubjectScan = { ...run, told, claims: new SubtreeClaims(placeOf, options.excluded.isExcluded) };
+	// The outermost first, for its walk meets those in it; and another path to one that was looked at once there is nothing else.
+	const unmet = function* (): Generator<string> {
+		while (told.listed.size > 0) {
+			const isKnown = (path: string): boolean => told.dirs.has(placeOf(path));
+			const [next] = [...told.listed].toSorted(([a], [b]) => Number(isKnown(a)) - Number(isKnown(b)) || placeOf(a).length - placeOf(b).length);
+			if (next === undefined) return;
+			const [path, isExcluded] = next;
+			told.listed.delete(path);
+			if (isKnown(path)) listThrough(path, placeOf(path), isExcluded, scan);
+			else yield path;
+		}
+	};
+	const results: ValidationResult[] = [];
+	const audit = async (path: string): Promise<void> => appendAll(results, await auditSubject(path, scan));
+	await forEachInOrder(targets, audit);
+	await forEachInOrder(unmet(), audit);
+	await forEachInOrder(told.shipped, async (path) =>
+		appendAll(results, await orRecorded(path, scan, async () => [await auditSkillIn(scan.claims, path, options, logger, { gitTracker: await activeGitTracker(path), locationRoot })]) ?? []));
+	return results;
 }
 
 /**
@@ -2200,47 +2279,52 @@ function logFindingsForStatus(
  * crawled by `validatePlugin`, and a skill directory whose own crawl
  * {@link crawlOwnsSubtree} confirms will run. First owner wins.
  *
- * Kept as a list of roots: the population arrives flat and top-down (an ancestor's
- * subjects before a descendant's), so "who owns this path" is the first claimed
- * root that contains it.
+ * Asked by where a directory is on disk, for a search follows no link; and a search speaks for nothing that `--exclude` names
+ * by the path which the search has for it.
  */
 class SubtreeClaims {
-  private readonly roots: string[] = [];
-  private readonly plugins: string[] = [];
+  private readonly roots: { readonly dir: string; readonly place: string; readonly isPlugin: boolean }[] = [];
 
-  /** The claimed root containing `absolutePath`, or `null` while nothing does. */
-  owner(absolutePath: string): string | null {
-    const resolved = safePath.resolve(absolutePath);
-    return this.roots.find((root) => isWithin(root, resolved)) ?? null;
-  }
-
-  /** Claim everything below `dir`, unless an ancestor already did. First owner wins. */
-  claim(dir: string): void {
-    if (this.owner(dir) === null) this.roots.push(safePath.resolve(dir));
-  }
-
-  /** {@link claim} the directory of a plugin. */
-  claimPlugin(dir: string): void {
-    this.plugins.push(safePath.resolve(dir));
-    this.claim(dir);
-  }
+  constructor(private readonly placeOf: (path: string) => string, private readonly isExcluded: (path: string) => boolean) {}
 
   /**
-   * Whether a plugin around the plugin at `dir` was searched. A skill around it does not speak for it: the config of the
-   * skill may rate as nothing what is found, and rates nothing of a plugin.
+   * Whether `dir` was searched with one around it: for a plugin, with a plugin. A skill around it does not speak for it: the
+   * config of the skill may rate as nothing what is found, and rates nothing of a plugin.
    */
-  isPluginSearched(dir: string): boolean {
-    return this.plugins.some((plugin) => isWithin(plugin, safePath.resolve(dir)));
+  isSearched(dir: string, by: 'any' | 'plugin'): boolean {
+    return this.roots.some((root) => {
+      if (by === 'plugin' && !root.isPlugin) return false;
+      const beneath = safePath.relative(root.place, this.placeOf(dir));
+      return !relativeEscapesRoot(beneath) && !this.isExcluded(safePath.resolve(root.dir, beneath));
+    });
+  }
+
+  /** Say that `dir` was searched. */
+  claim(dir: string, by: 'skill' | 'plugin'): void {
+    this.roots.push({ dir, place: this.placeOf(dir), isPlugin: by === 'plugin' });
   }
 }
 
 /** {@link Manifests} of a directory the walk met: `undefined` for one the system will not look for, which is then in the run's record. */
-async function manifestsMet(dir: string, scan: SubjectScan): Promise<Record<keyof Manifests, boolean | undefined>> {
+async function manifestsMet(dir: string, scan: SubjectScan, saidAs = dir): Promise<Record<keyof Manifests, boolean | undefined>> {
   // Of the directory, unless the scan has said of the `.claude-plugin` itself that it is refused.
   const marker = safePath.resolve(dir, PLUGIN_MARKER);
-  const refused = scan.options.unread.has(marker) ? marker : dir;
+  const refused = scan.options.unread.has(marker) ? marker : saidAs;
   const isThere = (of: keyof Manifests): Promise<boolean | undefined> => orRecorded(refused, scan, () => promised(() => hasManifest(dir, of)));
   return { plugin: await isThere('plugin'), marketplace: await isThere('marketplace') };
+}
+
+/** Validate the marketplace at `dir`, and what it `held` when the audit was told of it. */
+async function validateToldMarketplace(dir: string, held: ClaudeMarketplaceInventory | undefined, locationRoot: string): Promise<ValidationResult> {
+  const result = await validateMarketplace(dir, { locationRoot });
+  // `validateMarketplace` read the manifest. A source that was refused is said by its own path: the walk says which directory keeps it.
+  if (held !== undefined) appendIssues(result, [...detectorFindings(held, locationRoot), ...held.parseErrors.filter(({ path }) => path !== manifestOf(dir, 'marketplace')).map((row) => inventoryRowIssue(row, locationRoot))]);
+  return result;
+}
+
+/** `rows` but those of a SKILL.md that is broken, and not refused: what is no plugin ships no skill, and --no-recursive does not reach one. */
+function withoutBrokenSkills(rows: ClaudePluginInventory['parseErrors']): ClaudePluginInventory['parseErrors'] {
+  return rows.filter(({ path, unreadable }) => unreadable === true || basename(path) !== 'SKILL.md');
 }
 
 /**
@@ -2249,25 +2333,20 @@ async function manifestsMet(dir: string, scan: SubjectScan): Promise<Record<keyo
  * none. One the audit was told of is asked for what it declares, too, and
  * each skill it ships that the walk did not meet is added to what is told.
  */
-async function validatePluginDirectory(dir: string, scan: SubjectScan, { told, isMet, isExcluded, isAnswered }: Walk): Promise<ValidationResult[]> {
-  const { options, logger, locationRoot, claims } = scan;
+async function validatePluginDirectory(dir: string, scan: SubjectScan, { isMet, isExcluded, isAnswered }: Walk): Promise<ValidationResult[]> {
+  const { recursive, options, logger, locationRoot, told, claims } = scan;
+  const place = options.unread.placeOf(dir);
   logger.debug(`Validating resource directory: ${dir}`);
   const marker = safePath.resolve(dir, PLUGIN_MARKER);
   const isMarkerRefused = options.unread.has(marker);
   const { plugin, marketplace } = await manifestsMet(dir, scan);
   const results: ValidationResult[] = [];
-  if (marketplace === true) {
-    const result = await validateMarketplace(dir, { locationRoot });
-    const held = told.dirs.get(dir);
-    // `validateMarketplace` read the manifest. A source that was refused is said by its own path: the walk says which directory keeps it.
-    if (held !== undefined) appendIssues(result, [...detectorFindings(held, locationRoot), ...held.parseErrors.filter(({ path }) => path !== manifestOf(dir, 'marketplace')).map((row) => inventoryRowIssue(row, locationRoot))]);
-    results.push(result);
-  }
-  const validated = plugin === true ? await orRecorded(dir, scan, () => validatePlugin(dir, { locationRoot, searchTree: !claims.isPluginSearched(dir) })) : undefined;
+  if (marketplace === true) results.push(await validateToldMarketplace(dir, told.dirs.get(place), locationRoot));
+  const validated = plugin === true ? await orRecorded(dir, scan, () => validatePlugin(dir, { locationRoot, searchTree: !claims.isSearched(dir, 'plugin') })) : undefined;
   if (validated !== undefined) {
     results.push(validated);
     // Only the validation of a plugin searches the directory: a marketplace, or a plugin that was refused, speaks for no file in it.
-    claims.claimPlugin(dir);
+    claims.claim(dir, 'plugin');
   }
   if (plugin === false && marketplace === false) {
     // Git lists what was deleted, or what a sparse checkout leaves out: a `.claude-plugin/`, which is then none to complete, or all of the directory.
@@ -2275,13 +2354,13 @@ async function validatePluginDirectory(dir: string, scan: SubjectScan, { told, i
     else if (followedKindSync(dir, locationRoot) !== 'directory') return [];
   }
   const inv = await pluginInventoryAt(dir, options);
-  const isTold = plugin === true && told.dirs.has(dir);
-  // A marketplace alone ships none, but a SKILL.md in it that is broken may be that of a directory it lists.
-  const broken = told.dirs.has(dir) ? inv.parseErrors.map(({ path }) => safePath.resolve(path)).filter((path) => basename(path) === 'SKILL.md' && !isAnswered(path)) : [];
+  const isTold = plugin === true && told.dirs.has(place);
+  const found = plugin === false && !recursive ? withoutBrokenSkills(inv.parseErrors) : inv.parseErrors;
+  const broken = told.dirs.has(place) || told.refused.has(place) ? found.map(({ path }) => safePath.resolve(path)).filter((path) => basename(path) === 'SKILL.md' && !isAnswered(path)) : [];
   const unmet = isTold ? inv.discovered.skills.map(({ files }) => safePath.resolve(files.skillMd)).filter((path) => !isMet(path) && !isExcluded(path)) : broken;
   // Its manifest and every skill that is audited have a validator of their own, which says what is wrong with each.
   const hasOwn = (path: string): boolean => ((plugin === undefined || validated !== undefined) && path === manifestOf(dir, 'plugin')) || (isMarkerRefused && path === marker) || isAnswered(path) || unmet.includes(path);
-  const issues = [...(isTold ? detectorFindings(inv, locationRoot) : []), ...inventoryIssues(inv.parseErrors, locationRoot, hasOwn)];
+  const issues = [...(isTold ? detectorFindings(inv, locationRoot) : []), ...inventoryIssues(found, locationRoot, hasOwn)];
   for (const path of unmet) told.shipped.add(path);
   return [...results.slice(0, -1), ...withIssuesOf(dir, results.at(-1), issues)];
 }
@@ -2290,7 +2369,6 @@ async function validatePluginDirectory(dir: string, scan: SubjectScan, { told, i
 interface Walk {
   /** The tracker of what git ignores there, or `null` when that decides nothing. */
   readonly gitTracker: GitTracker | null;
-  readonly told: Told;
   /** Whether a SKILL.md is audited for itself. */
   readonly isMet: (skillMd: string) => boolean;
   readonly isExcluded: (path: string) => boolean;
@@ -2418,9 +2496,10 @@ async function auditSkillIn(
   logger: ReturnType<typeof createLogger>,
   { gitTracker, locationRoot }: Omit<SkillPlace, 'crawlTree'>,
 ): Promise<ValidationResult> {
-  const crawlTree = claims.owner(skillMd) === null;
+  const dir = safePath.resolve(skillMd, '..');
+  const crawlTree = !claims.isSearched(dir, 'any');
   const result = await auditSkill(skillMd, options, logger, { gitTracker, locationRoot, crawlTree });
-  if (crawlTree && await crawlOwnsSubtree(skillMd, locationRoot)) claims.claim(safePath.resolve(skillMd, '..'));
+  if (crawlTree && await crawlOwnsSubtree(skillMd, locationRoot)) claims.claim(dir, 'skill');
   return result;
 }
 
@@ -2434,8 +2513,8 @@ function scanRefusalRemedy(): string {
 
 /**
  * Audit a directory, the one named or one below it: every plugin, skill and registry file the `crawl` lane
- * finds beneath it, plus one finding per directory the lane could not list, plus what the audit was {@link Told} of and the
- * walk did not meet.
+ * finds beneath it, plus one finding per directory the lane could not list, plus what the audit was {@link Told} of there and
+ * the walk left out.
  *
  * The enumeration is `enumerateAuditPopulation`'s — this function owns no
  * walk of its own. What it decides is what the audit MAKES of the population:
@@ -2449,7 +2528,7 @@ function scanRefusalRemedy(): string {
  * into `options.exclude`, whose patterns are relative to the directory the operator named. See resolveProjectExcludes.
  */
 async function scanDirectory(dirPath: string, scan: SubjectScan): Promise<ValidationResult[]> {
-  const { recursive, options, logger } = scan;
+  const { recursive, options, logger, told } = scan;
   // Warm the project root's walk-up cache from the scan root: every per-skill
   // walk-up below lands on a cached ancestor instead of re-walking to `/`.
   auditedProjectRoot(dirPath);
@@ -2482,15 +2561,20 @@ async function scanDirectory(dirPath: string, scan: SubjectScan): Promise<Valida
     options.unread.refuse(refusal.directory, new DirectoryListingRefusedError(refusal, { root: dirPath, remedy: scanRefusalRemedy(), side: 'source' }));
   }
 
-  const told: Told = { dirs: new Map(), added: [], unmet: [], shipped: new Set() };
-  await tellOf(dirPath, scan, population, told);
-  const subjects = inWalkOrder(dirPath, [...population.subjects, ...told.added]);
+  const added = await tellOf(dirPath, scan, population) ?? [];
+  await forEachInOrder(told.listed.keys(), async (path) => {
+    const met = pathInWalk(path, population, options.unread);
+    const left = met === undefined ? undefined : await tellOf(met, scan, population, path);
+    appendAll(added, left ?? []);
+    if (met === path || (left !== undefined && !told.dirs.has(options.unread.placeOf(path)))) told.listed.delete(path);
+  });
+  const subjects = inWalkOrder(dirPath, [...population.subjects, ...added]);
   // A SKILL.md that is a subject has its own validation, and one the project's excludes or git leave out has none: its plugin speaks of neither.
   const skills = new Set(subjects.flatMap((subject) => subject.kind === 'skill' ? [safePath.resolve(subject.path)] : []));
   const { isExcluded } = population;
   const isAnswered = (path: string): boolean =>
     basename(path) === 'SKILL.md' && (skills.has(path) || isExcluded(path) || (respectGitignore && gitTracker.isIgnored(path)));
-  const walk: Walk = { gitTracker, told, isMet: (path) => skills.has(path), isExcluded, isAnswered };
+  const walk: Walk = { gitTracker, isMet: (path) => skills.has(path), isExcluded, isAnswered };
   const results: ValidationResult[] = [];
   // In order: the claims resolve each subtree against the subjects before it.
   await forEachInOrder(subjects, async (subject) => {
@@ -2498,19 +2582,6 @@ async function scanDirectory(dirPath: string, scan: SubjectScan): Promise<Valida
     appendAll(results, await orRecorded(part, scan, () => validateScanSubject(subject, scan, walk)) ?? []);
   });
   options.unread.recordUnfollowed(population.unfollowedLinks);
-  // Same run root: a plugin of the marketplace is not re-anchored. One that a link leads to was searched by nothing here.
-  const { placeOf } = options.unread;
-  await forEachInOrder(told.unmet, async ({ path, within }) => {
-    const owner = scan.claims.owner(path);
-    const isSearched = owner !== null && isWithin(placeOf(owner), placeOf(path));
-    appendAll(results, await auditSubject(path, { ...scan, within, claims: isSearched ? scan.claims : new SubtreeClaims() }));
-  });
-  // Last: what is met has the first claim to search what is beneath it, and a listed directory may be that of the skill.
-  const audited = new Set(results.flatMap(({ type, path }) => type === RESOURCE_TYPE_AGENT_SKILL ? [safePath.resolve(path)] : []));
-  await forEachInOrder(told.shipped, async (path) => {
-    if (audited.has(path)) return;
-    appendAll(results, await orRecorded(path, scan, async () => [await auditSkillIn(scan.claims, path, options, logger, { gitTracker: await activeGitTracker(path), locationRoot: scan.locationRoot })]) ?? []);
-  });
   return results;
 }
 

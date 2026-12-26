@@ -30,8 +30,6 @@ export class UnreadPaths {
   /** By the path and the part of it that was refused. */
   private readonly refusals = new Map<string, Refusal>();
   private readonly unfollowed: UnfollowedLink[] = [];
-  /** The links among them that could be followed, or lead to nothing. */
-  private readonly links = new Set<string>();
   private readonly warned = new Set<string>();
   private readonly places = new Map<string, string>();
 
@@ -72,9 +70,6 @@ export class UnreadPaths {
   /** Whether `path` was itself refused, and not a part of it. */
   readonly isWhole = (path: string): boolean => [...this.refusals.values()].every((refusal) => refusal.path !== path || refusal.isWhole);
 
-  /** {@link isWhole}, and `path` is no link that was only not followed: by any other path to it, it is refused too. */
-  readonly isBarred = (path: string): boolean => this.isWhole(path) && !this.links.has(path);
-
   /** {@link refuse}, for a caller who says so at once too: `warn` is called the first time a path comes this way. */
   refuseAndWarn(path: string, error: unknown, warn: () => void): void {
     this.refuse(path, error);
@@ -105,7 +100,6 @@ export class UnreadPaths {
       try {
         const isDangling = followedStatSync(path, this.locationRoot) === undefined;
         if (subject === undefined || isExamined(subject)) continue;
-        this.links.add(path);
         this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
       } catch (error) {
         this.refuse(path, error);

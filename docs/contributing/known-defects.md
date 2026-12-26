@@ -775,29 +775,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** decide what the count means, then either count every `SCAN_PATH_UNREADABLE` issue's
   path or state in the schema docstring that only whole-path refusals are counted.
 
-### `vat audit` visits marketplaces that link to each other once for every way to reach them
-
-- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as an audit that takes hours
-- **Mechanism:** a marketplace is not entered again beneath itself, so a link back to it ends. One that is reached through
-  two links from the level above is audited twice, and its own two links double that again: n levels are 2^n visits. The
-  report has each marketplace, plugin and skill once for each place on disk, so nothing in it shows why the audit is slow.
-- **Reproduce:** each of the 12 levels doubles the time.
-
-  ```bash
-  d=m
-  for n in $(seq 1 12); do
-    mkdir -p "$d/.claude-plugin" "$d/in"
-    echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./a"},{"name":"b","source":"./b"}]}' > "$d/.claude-plugin/marketplace.json"
-    ln -s in "$d/a"
-    ln -s in "$d/b"
-    d="$d/in"
-  done
-  vat audit m
-  ```
-- **Where:** `tellOf` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** audit each place once in a run and report it under each path that `--exclude` leaves in, or bound the number of
-  visits and say so with a finding.
-
 ### `vat audit` does not read the other files of a marketplace's plugin that has no `plugin.json`
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** yes, as findings that are missing and a status of `ok`
