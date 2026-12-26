@@ -252,6 +252,12 @@ describe('vat audit of a directory, a skill of a plugin left out', () => {
     expect((await findingsOn(root, `plug/${SKILL}`)).codes).toEqual([]);
   });
 
+  it('says nothing of a broken SKILL.md that the config of the project leaves out', async () => {
+    const { root } = treeOf('a directory above it', { [SKILL]: BROKEN[SKILL] ?? '' });
+    writerUnder(root)('vibe-agent-toolkit.config.yaml', 'resources:\n  exclude: ["plug/skills/one/**"]\n');
+    expect((await runAudit(root)).flatMap((result) => result.issues)).toEqual([]);
+  });
+
   it('says nothing of a broken SKILL.md that --exclude leaves out', async () => {
     const { root } = treeOf('a directory above it', { [SKILL]: BROKEN[SKILL] ?? '' });
     const found = await mapInOrder([['plug/skills/**'], []], async (exclude) =>

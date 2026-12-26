@@ -2,19 +2,10 @@
  * System test: an UNLOADABLE governing config degrades the scan, it does
  * not destroy it — and says so on BOTH channels.
  *
- * 🚨 This file exists because `vat audit`'s two skill-validation lanes carried
- * two different policies for the same input. `validateSingleSkill` wrapped the
- * config resolution in a try/catch whose comment reads "audit is a bulk linter
- * … rather than aborting the scan" — while sitting on the lane that does no
- * bulk scanning. `handleFileEntry`, the lane the directory scan and `--user`
- * actually reach (677 of 851 skills on a real `--user` run), called the same
- * resolver unguarded.
- *
- * So one typo in one nested `vibe-agent-toolkit.config.yaml` aborted the WHOLE
- * tree — exit 2, zero skills audited, no findings at all — while pointing the
- * same command at the same SKILL.md under that same config exited 0 and
- * reported it as passing. Same tree, same skill, two verdicts, decided only by
- * whether the argument was a file or its parent directory.
+ * One typo in one nested `vibe-agent-toolkit.config.yaml` used to abort the WHOLE
+ * tree from a directory scan and from `--user` (exit 2, zero skills audited, no
+ * findings at all), while the same SKILL.md named on its own exited 0: two
+ * routes to a skill's validation, each with its own answer to a broken config.
  *
  * The policy these tests pin is the one `SCAN_PATH_UNREADABLE` was written to
  * enforce and states in its own docstring: degrading beats destroying, and
@@ -24,11 +15,11 @@
  *
  * ⚠️ **Three fixtures, and the reason is that ONE could not see the defects.**
  * The original fixture was a bare directory carrying a Zod failure, which routes
- * through `handleFileEntry` — the one lane that already deduped. So:
+ * through the directory scan, the one route that already deduped. So:
  *
  * - `pluginDir` adds `.claude-plugin/plugin.json`, routing the same tree through
- *   `validatePluginSkills` → `validateSingleSkill`, which minted a
- *   `new Set()` per call. A 40-skill plugin printed 40 identical warnings while
+ *   the plugin's inventory, whose skills were each validated with a record of
+ *   warnings of their own. A 40-skill plugin printed 40 identical warnings while
  *   the bare-directory assertion below stayed green.
  * - `yamlDir` carries a YAML SYNTAX error rather than a schema failure, because
  *   the audit dedupe key used to be `err.message` under a comment claiming it
@@ -141,7 +132,7 @@ describe('vat audit with an unloadable governing config', () => {
   });
 
   it('warns once through the PLUGIN-INVENTORY lane too, not once per bundled skill', () => {
-    // The lane `validateSingleSkill` sits on. It received a throwaway `new Set()`
+    // The skills of a plugin's inventory. Each validation received a throwaway `new Set()`
     // on every call, so the dedupe was structurally impossible here while the
     // assertion above stayed green — the fixture simply never reached this code.
     const result = runAuditCli(pluginDir);

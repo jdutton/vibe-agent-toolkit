@@ -91,7 +91,7 @@ describe('skill discovery crawls each base once per run', () => {
   it('never shares a degrading crawl', async () => {
     await withSkillTextRun(async (lane) => {
       const { run, asked } = recordingRun(lane);
-      const degrade = { degrade: (): void => undefined };
+      const degrade = { degrade: (): void => undefined, degradeSkill: (): void => undefined };
       await discoverSkillsFromConfig(CONFIG, projectRoot, degrade, run);
       await discoverSkillsFromConfig(CONFIG, projectRoot, degrade, run);
       expect(asked).toEqual([]);

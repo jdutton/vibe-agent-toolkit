@@ -61,6 +61,7 @@ const IO_EXPORTS = [
   'applyTreePlan',
   'applyTreePlanOrLeftover',
   'assertLocalChain',
+  'assumeProjectRoot',
   'canonicalPath',
   'changeDirectory',
   'chmod',

@@ -110,7 +110,7 @@ describe('the project\'s skills, asked under both rulings in one run', () => {
   beforeEach(resetSkillDiscoveryCache);
 
   const SKILLS = { include: ['skills/*/SKILL.md'] };
-  const DEGRADE = { degrade: (): void => undefined };
+  const DEGRADE = { degrade: (): void => undefined, degradeSkill: (): void => undefined };
 
   it('a caller that degraded past a refused SKILL.md does not answer for one that refuses', async () => {
     const root = writeProject(SKILLS_BLOCK, { withAlpha: true });

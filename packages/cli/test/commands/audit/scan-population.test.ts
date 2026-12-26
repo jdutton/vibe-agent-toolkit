@@ -5,21 +5,27 @@
  * discover on its way down (nested configs, exclusion by the project's own
  * `resources.exclude`).
  *
- * No filesystem here. The enumeration itself is the `crawl` lane's, pinned in
+ * No filesystem in most of it. The enumeration itself is the `crawl` lane's, pinned in
  * `test/integration/audit-scan-population.integration.test.ts`; this file pins
  * what the audit MAKES of an enumeration, which is the part that used to be
  * interleaved with `readdir` and therefore untestable without a tree.
  */
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { resetProjectRootCaches, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import picomatch from 'picomatch';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  auditedProjectRoot,
   classifyScanPopulation,
+  enumerateAuditPopulation,
+  excludedBy,
   isExcludedByMatcher,
   type AuditScanSubject,
 } from '../../../src/commands/audit/scan-population.js';
+import { asLongChain } from '../../helpers/audit-matrix.js';
 
 const ROOT = '/scan';
 
@@ -170,5 +176,53 @@ describe('isExcludedByMatcher', () => {
     // The operator pointed the scan AT `vendor`; their intent wins, and the
     // ancestors between the project root and the scan root were never walked.
     expect(isExcludedByMatcher(matcher, '/proj/vendor', '/proj/vendor/x/SKILL.md')).toBe(false);
+  });
+});
+
+const scratch = tempDirTracker('audit-population-');
+afterEach(() => {
+  resetProjectRootCaches();
+  scratch.cleanupAll();
+});
+
+describe('excludedBy', () => {
+  it('leaves nothing out when no pattern was given', () => {
+    expect(excludedBy([], [ROOT]).isExcluded(`${ROOT}/a`)).toBe(false);
+  });
+
+  it('matches what is in the scanned directory by its path in it, and what is not only as it is spelled from there', () => {
+    const { isExcluded } = excludedBy(['dist/**'], [`${ROOT}/pkg`]);
+    expect([`${ROOT}/pkg/dist/x`, `${ROOT}/dist/x`, `${ROOT}/pkg/src/x`, '/elsewhere/x'].map((path) => isExcluded(path))).toEqual([true, false, false, false]);
+    const outside = excludedBy(['../dist', '../../other/**', '**/x'], [`${ROOT}/pkg`]);
+    expect([`${ROOT}/dist/deep/y`, safePath.resolve(ROOT, '../other/y'), `${ROOT}/src/x`, ROOT, '/'].map((path) => outside.isExcluded(path))).toEqual([true, true, false, false, false]);
+  });
+
+  it('takes a pattern with a slash at its end for one of directories, whether there is one or not, and never of a file', () => {
+    const root = scratch.create();
+    plantFiles(root, { 'dir/x.md': 'x', file: 'x' });
+    const { isExcluded } = excludedBy(['dir/', 'file/', 'gone/'], [root]);
+    expect(['dir', 'dir/x.md', 'file', 'gone'].map((path) => isExcluded(safePath.join(root, path)))).toEqual([true, true, false, true]);
+  });
+});
+
+describe('enumerateAuditPopulation', () => {
+  it('reads the patterns from the directory that was scanned, also for a plugin that a marketplace of it leads to', async () => {
+    const root = scratch.create();
+    plantFiles(root, { 'plug/skills/a/SKILL.md': 'a', 'plug/kept/b/SKILL.md': 'b' });
+    const found = async (pattern: string): Promise<number> => (await enumerateAuditPopulation({
+      scanDir: safePath.join(root, 'plug'), recursive: true, respectGitignore: false, exclude: excludedBy([pattern], [root]), projectExcludes: null,
+    })).subjects.length;
+    expect(await found('skills/**')).toBe(2);
+    expect(await found('plug/skills/**')).toBe(1);
+  });
+});
+
+describe('auditedProjectRoot', () => {
+  it.skipIf(symlinkCapability() === null)('is the directory of a config that VAT will not follow a link to, for all beneath it', () => {
+    const root = safePath.join(scratch.create(), 't');
+    plantFiles(root, { 'vibe-agent-toolkit.config.yaml': 'version: 1\n', 'skills/one/SKILL.md': 'x' });
+    asLongChain('file')(safePath.join(root, 'vibe-agent-toolkit.config.yaml'), safePath.join(root, '..'));
+    expect(auditedProjectRoot(safePath.join(root, 'skills/one'))).toBe(root);
+    expect(auditedProjectRoot(root)).toBe(root);
   });
 });

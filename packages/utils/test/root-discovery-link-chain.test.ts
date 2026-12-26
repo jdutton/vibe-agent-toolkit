@@ -21,7 +21,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
 import { normalizePath } from '../src/io/fs/path-io.js';
 import { statSync } from '../src/io/fs/primitives.js';
-import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
+import { assumeProjectRoot, findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { gitFindRoot } from '../src/io/git/git-root.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
@@ -105,6 +105,14 @@ describe('root discovery never hands the kernel a planted link to a network path
     // The kernel first: a walk that followed the link and THEN refused would still have leaked.
     expect(kernel?.asked().filter((asked) => asked.startsWith(link)), 'paths the kernel was asked to follow').toEqual([]);
     expect(thrown).toEqual(refused);
+  });
+
+  it('findProjectRoot answers the directory a caller settled on after the refusal, until the memo is cleared', ({ skip }) => {
+    plant(scanned, 'vibe-agent-toolkit.config.yaml', skip);
+    assumeProjectRoot(scanned);
+    expect(findProjectRoot(safePath.join(scanned, 'skills', 'one'))).toBe(scanned);
+    resetProjectRootCaches();
+    expect(() => findProjectRoot(scanned)).toThrow();
   });
 
   it('the watch sees a following call a utils primitive makes (positive control: the watch is not blind)', ({ skip }) => {

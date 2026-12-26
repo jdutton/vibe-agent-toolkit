@@ -126,10 +126,10 @@ interface CheckedFiles {
  * and both lost a symlinked skill the same way — a `Dirent` for a link answers
  * `false` to `isFile()` and `isDirectory()` alike.
  */
-async function findCheckedFiles(pluginDir: string): Promise<CheckedFiles> {
+async function findCheckedFiles(pluginDir: string, isLeftOut: (path: string) => boolean): Promise<CheckedFiles> {
   let tree: WalkedTree;
   try {
-    tree = await walkFollowingLinks(pluginDir);
+    tree = await walkFollowingLinks(pluginDir, isLeftOut);
   } catch (error) {
     return { skillFiles: [], hasHooks: false, unchecked: [{ path: pluginDir, reason: reasonOf(error) }] };
   }
@@ -265,13 +265,15 @@ function modelUnavailabilityConflicts(
  * @param pluginDir - The plugin root
  * @param effectiveSettings - The merged settings to check against
  * @param dispatcher - The run's parse dispatcher, shared across plugins
+ * @param isLeftOut - Whether a path beneath the plugin, and all in it, is left out of the check
  */
 export async function checkSettingsCompatibility(
   pluginDir: string,
   effectiveSettings: EffectiveSettings,
   dispatcher: ParseDispatcher,
+  isLeftOut: (path: string) => boolean,
 ): Promise<SettingsCheck> {
-  const { skillFiles, hasHooks, unchecked } = await findCheckedFiles(pluginDir);
+  const { skillFiles, hasHooks, unchecked } = await findCheckedFiles(pluginDir, isLeftOut);
 
   // Each SKILL.md is read ONCE, here, and every lane below consults the same
   // reading — a file the checker could not read is unchecked for all of them.

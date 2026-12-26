@@ -17,7 +17,7 @@ import {
 	readContentForParse,
 	ResourceRegistry,
 } from '@vibe-agent-toolkit/resources';
-import { compareCodeUnits, CRAWL_REGISTRY_ENUMERATE_ID, crawlTimingStart, recordRegistryPass, safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, CRAWL_REGISTRY_ENUMERATE_ID, crawlTimingStart, fsFaultOf, recordRegistryPass, safePath } from '@vibe-agent-toolkit/utils';
 import {
   crawlDirectory,
   DirectoryListingRefusedError,
@@ -392,8 +392,8 @@ async function walkLinkedFiles(
 		// A row only for an unlistable directory or what the classifier allowlists.
 		const isUnlistable = e instanceof DirectoryListingRefusedError;
 		if (!isUnlistable) classifyParseFailure(e);
-		// The row is about the directory: the skill was read.
-		parseErrors.push(recordedFailure(isUnlistable ? e.refusal.directory : absolute, `link walk failed: ${(e as Error).message}`, e));
+		// The row is about what was refused: the skill was read.
+		parseErrors.push(recordedFailure(isUnlistable ? e.refusal.directory : fsFaultOf(e)?.path ?? absolute, `link walk failed: ${(e as Error).message}`, e));
 	}
 	return linked;
 }

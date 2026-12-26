@@ -512,7 +512,7 @@ export async function buildSharedValidationContext(
   // lane must model a bundle that excludes EVERY declared suite, not just the
   // subject's. Present even for an empty batch, so no early return can drop it.
   if (skills.length === 0) {
-    return { allowLedger, projectSkills, suiteProbe, registries: skillsValidateRegistries(run, undefined, config), unreadable: 'refuse', outputs: [] };
+    return { allowLedger, projectSkills, suiteProbe, registries: skillsValidateRegistries(run, undefined, config), unreadable: 'refuse', outputs: [], checkUnreferencedFiles: false };
   }
 
   const projectRoots = new Set<string>();
@@ -543,6 +543,7 @@ export async function buildSharedValidationContext(
     registries: skillsValidateRegistries(run, sharedRoot, config),
     unreadable: 'refuse',
     outputs: [],
+    checkUnreferencedFiles: false,
   };
 
   // One tracker per repo; when the batch spans repos, skip rather than spawn

@@ -9,7 +9,7 @@
  */
 
 import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
-import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, type FsFaultError, isFsFaultError, isUnresolvableLinkError, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedStatSync, followedKind, fileContentHash, lstat } from '@vibe-agent-toolkit/utils/io';
@@ -1114,7 +1114,7 @@ export function preBuildGlobFindingsToIssues(
         detail: `files: source '${entry.source}' expands under ${base}`,
       });
     }),
-    ...findings.unreadable.map((path) => unreadableGlobPathToIssue(path, locationRoot)),
+    ...findings.unreadable.map((path) => unreadableSourceIssue(path, locationRoot)),
   ];
 }
 
@@ -1126,11 +1126,13 @@ const UNREADABLE_GLOB_PATH_FIX =
   'Make the path readable (check its permissions and ownership), or narrow the pattern so that it does not need the path. '
   + 'severity.SCAN_PATH_UNREADABLE: ignore hides this in `vat audit` only: every build of the skill still stops here.';
 
-/** The finding for one path a `files:` pattern needs and the system will not show. */
-export function unreadableGlobPathToIssue({ source, absPath, errno }: UnreadableGlobPath, locationRoot: string): ValidationIssue {
+/** The finding for one path a `files:` source needs and the system will not show. */
+export function unreadableSourceIssue({ source, absPath, errno }: UnreadableGlobPath, locationRoot: string): ValidationIssue {
   const location = anchoredPath(absPath, locationRoot);
   const detail = `${location}: read refused with ${errno}; files: source '${source}' needs it, so a build of this skill stops there`;
-  return { ...materializeIssue('SCAN_PATH_UNREADABLE', { location, detail }), fix: UNREADABLE_GLOB_PATH_FIX };
+  // A path outside the root has no `location`: its `link` says which it is.
+  const link = projectLocationOf(location) === undefined ? { link: location } : {};
+  return { ...materializeIssue('SCAN_PATH_UNREADABLE', { location, detail, ...link }), fix: UNREADABLE_GLOB_PATH_FIX };
 }
 
 /**

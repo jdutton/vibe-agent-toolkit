@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 
-import { parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
+import { fsFaultOf, LINK_CHAIN_REFUSED_CODE, parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
 import { followedStatSync, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import { readManifestText } from './manifest-text.js';
@@ -227,6 +227,8 @@ function detectFileFormat(filePath: string): ResourceFormat {
  * A path that is there and REFUSED (a `stat` the OS will not answer, a
  * marketplace.json it will not hand over) rejects instead: `[]` is "no surfaces
  * here", and an audit that read a refusal as that exited 0 over a tree it never saw.
+ * But a SKILL.md at the end of a link chain VAT will not follow is a surface: its own validator refuses it, and that
+ * costs nothing beside it.
  *
  * @param dirPath - Absolute path to a directory
  * @returns Array of surfaces in enumerator-stable order (skill, plugin, marketplace)
@@ -246,7 +248,7 @@ function enumerateSurfacesNow(dirPath: string): Surface[] {
 	const surfaces: Surface[] = [];
 
 	const skillPath = safePath.join(dirPath, 'SKILL.md');
-	if (resolvesBeneath(skillPath, dirPath)) {
+	if (isSkillThere(skillPath, dirPath)) {
 		surfaces.push({ type: 'agent-skill', path: skillPath });
 	}
 
@@ -273,8 +275,18 @@ function enumerateSurfacesNow(dirPath: string): Surface[] {
 	return surfaces;
 }
 
+/** {@link resolvesBeneath}, where a link VAT will not follow to its end is there. */
+function isSkillThere(skillPath: string, root: string): boolean {
+	try {
+		return resolvesBeneath(skillPath, root);
+	} catch (error) {
+		if (fsFaultOf(error)?.errno === LINK_CHAIN_REFUSED_CODE) return true;
+		throw error;
+	}
+}
+
 /**
- * {@link declaresColocatedPlugin}, where a marketplace.json that is not JSON is
+ * {@link declaresColocatedPlugin}, where a marketplace.json that is not JSON, or is a directory, is
  * "not co-located" (there is no plugin list to consult). One the OS refused to
  * hand over is not that, and propagates.
  */
@@ -282,7 +294,7 @@ function isColocatedMarketplace(marketplaceJsonPath: string): boolean {
 	try {
 		return declaresColocatedPlugin(marketplaceJsonPath);
 	} catch (error) {
-		if (error instanceof SyntaxError) return false;
+		if (error instanceof SyntaxError || fsFaultOf(error)?.faultClass === 'wrong-type') return false;
 		throw error;
 	}
 }

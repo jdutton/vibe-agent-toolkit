@@ -66,7 +66,7 @@ describe('getResolvedMarkdownLinks - duplicate link targets', () => {
 		const tempDir = getTempDir();
 		const skillPath = writeTwoTargets(tempDir);
 
-		const resolved = getResolvedMarkdownLinks(duplicateLinkList(), skillPath, tempDir, 'source');
+		const resolved = getResolvedMarkdownLinks(duplicateLinkList(), skillPath, tempDir, { side: 'source', unreadable: 'refuse' });
 
 		expect(resolved).toEqual([
 			safePath.join(tempDir, DUP_TARGET),
@@ -78,7 +78,7 @@ describe('getResolvedMarkdownLinks - duplicate link targets', () => {
 		const tempDir = getTempDir();
 		const skillPath = writeTwoTargets(tempDir);
 
-		getResolvedMarkdownLinks(duplicateLinkList(), skillPath, tempDir, 'source');
+		getResolvedMarkdownLinks(duplicateLinkList(), skillPath, tempDir, { side: 'source', unreadable: 'refuse' });
 
 		expect(probeCalls).toEqual([
 			safePath.join(tempDir, DUP_TARGET),
@@ -91,7 +91,7 @@ describe('getResolvedMarkdownLinks - duplicate link targets', () => {
 		const skillPath = safePath.join(tempDir, 'SKILL.md');
 		const missing = Array.from({ length: 4 }, () => ({ href: './gone.md', type: 'local_file' }));
 
-		const resolved = getResolvedMarkdownLinks(missing, skillPath, tempDir, 'source');
+		const resolved = getResolvedMarkdownLinks(missing, skillPath, tempDir, { side: 'source', unreadable: 'refuse' });
 
 		expect(resolved).toEqual([]);
 		expect(probeCalls).toEqual([safePath.join(tempDir, 'gone.md')]);

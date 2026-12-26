@@ -401,6 +401,7 @@ async function validateSkillBeforeBuild(
       // registry crawl cannot list refuses the run by name.
       unreadable: 'refuse',
       outputs,
+      checkUnreferencedFiles: false,
       // Likewise the RUN's, and the same instance the packaging phase gets: this
       // lane resolves test input for the subject AND every entry in
       // `projectSkills`, so a per-call probe is S² over the loop.

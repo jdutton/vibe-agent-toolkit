@@ -40,7 +40,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, type FsSide, isFsFaultError, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, fsFaultOf, type FsSide, isFsFaultError, isGlob, isNotARegularFileError, issueLocation, mapWithConcurrency, toForwardSlash, toForwardSlashAnyPlatform, safePath, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import {
   BUILD_OUTPUT_GLOBS,
   crawlDirectory,
@@ -50,12 +50,13 @@ import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { readTextContent, followedKindSync, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord, Observation } from '../evidence/index.js';
-import { collectPreBuildGlobFindings, preBuildGlobFindingsToIssues, unreadableGlobPathToIssue } from '../files-config.js';
+import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry, unreadableSourceIssue } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
+  insideAnyOf,
   partitionTestInputFileEntries,
   resolveTestInputDirs,
   testInputExcludeRules,
@@ -76,6 +77,7 @@ import {
 } from './portability-issues.js';
 import { materializeIssue } from './rule-engine/index.js';
 import { REGISTRY_INCLUDE, type RunSkillRegistries } from './run-skill-registries.js';
+import { detectUnreferencedFiles } from './skill-validator.js';
 import { SOURCE_ONLY_CODES } from './source-only-codes.js';
 import {
   VALIDATION_RULES,
@@ -134,16 +136,6 @@ export interface ExcludedReferenceDetail {
   matchedPattern?: string | undefined;
 }
 
-/** A path behind a `SCAN_PATH_UNREADABLE` issue of a {@link PackagingValidationResult}. */
-interface RefusedPath {
-  readonly absPath: string;
-  /**
-   * The message of its issue. A path outside the root that locations are relative to leaves its issue
-   * without one, and then only the message says which issue is this path's.
-   */
-  readonly message: string;
-}
-
 /**
  * Enhanced validation result using the unified framework
  */
@@ -189,12 +181,6 @@ export interface PackagingValidationResult {
 
   /** Issues suppressed by allow entries */
   ignoredErrors: AllowRecord[];
-
-  /**
-   * The paths a `files:` pattern needed and the system would not show, whether or not a severity took
-   * their `SCAN_PATH_UNREADABLE` issue out of `allErrors`. Never published.
-   */
-  refusedPaths: readonly RefusedPath[];
 
   /**
    * Capability observations rolled up from compat detectors.
@@ -248,12 +234,14 @@ export function activeWarningsOf(result: WithAllErrors): ValidationIssue[] {
  * A `files:` entry is a typed single-file slot: its source must resolve to a
  * file, not a directory. If the source path exists and is a directory, emit
  * LINK_TARGETS_DIRECTORY. Missing sources are not flagged here (deferred build
- * artifacts are handled by the skill-packager).
+ * artifacts are handled by the skill-packager). A source that is refused is
+ * thrown, or a finding under `'report'`, where the match of a glob is what says so ({@link collectPreBuildGlobFindings}).
  */
 function validateFilesConfig(
   files: Array<{ source: string; dest: string }> | undefined,
   projectRoot: string,
   locationRoot: string,
+  unreadable: 'refuse' | 'report',
 ): ValidationIssue[] {
   if (!files?.length) return [];
 
@@ -270,15 +258,23 @@ function validateFilesConfig(
       });
     }
     destSet.add(normalized);
+    if (isGlob(entry.source) && unreadable === 'report') continue;
 
     // Check if an existing source resolves to a directory — a typed single-file
     // slot cannot be satisfied by a directory.
     const resolvedSource = safePath.resolve(safePath.join(projectRoot, entry.source));
-    // Crawled beneath the project root: a refused probe or link chain is the source's fault, thrown.
-    const sourceKind = withFsFaultSync(
-      { side: 'source', origin: 'content', action: `examine files: source '${entry.source}'`, path: resolvedSource },
-      () => followedKindSync(resolvedSource, projectRoot),
-    );
+    // Crawled beneath the project root: a refused probe or link chain is the source's fault.
+    let sourceKind: ReturnType<typeof followedKindSync>;
+    try {
+      sourceKind = withFsFaultSync(
+        { side: 'source', origin: 'content', action: `examine files: source '${entry.source}'`, path: resolvedSource },
+        () => followedKindSync(resolvedSource, projectRoot),
+      );
+    } catch (error) {
+      if (unreadable === 'refuse' || !isFsFaultError(error) || !isSkillPackagingInputError(error)) throw error;
+      issues.push(unreadableSourceIssue({ source: entry.source, absPath: resolvedSource, errno: error.errno }, locationRoot));
+      continue;
+    }
     if (sourceKind === 'directory') {
       // Anchor at the resolved source, expressed in the run's ONE coordinate
       // system — not the raw config value, which is project-relative and so
@@ -506,6 +502,12 @@ export interface SkillValidationSharedContext {
    * (`vat skills validate`, `vat audit`). Required: only the calling verb knows.
    */
   outputs: readonly string[];
+  /**
+   * Whether to report markdown in the skill's directory that nothing in the skill links to. Required:
+   * a verb whose flag asks for it must not lose the answer for the skills a config declares. `isDeclaredSkill` says of a
+   * file whether the config has it for a skill of its own, which another skill beside it need not link.
+   */
+  checkUnreferencedFiles: false | { readonly isDeclaredSkill: (path: string) => boolean };
   /** Pre-populated tracker for the repo that contains the skill. */
   gitTracker?: GitTracker;
   /**
@@ -703,7 +705,7 @@ export async function validateSkillForPackaging(
 
   // Validate files config (requires projectRoot to resolve source paths for
   // directory-source detection — must run after projectRoot is computed).
-  appendAll(rawIssues, validateFilesConfig(packagingConfig?.files, projectRoot, locationRoot));
+  appendAll(rawIssues, validateFilesConfig(packagingConfig?.files, projectRoot, locationRoot, unreadableGlobPathsOf(shared)));
 
   // Build resource registry and walk the link graph.
   // Prefer the caller-supplied shared registry (when `vat skills validate` or
@@ -800,7 +802,7 @@ export async function validateSkillForPackaging(
   const bundledFiles = [...bundledResources.map(r => r.filePath), ...bundledAssets];
 
   // Count direct links that actually made it into the bundle
-  const directLinks = getResolvedMarkdownLinks(document.links, skillPath, projectRoot, side);
+  const directLinks = getResolvedMarkdownLinks(document.links, skillPath, projectRoot, { side, unreadable: unreadableGlobPathsOf(shared) });
   const bundledFileSet = new Set(bundledFiles);
   const directFileCount = directLinks.filter(p => bundledFileSet.has(p)).length;
 
@@ -821,6 +823,9 @@ export async function validateSkillForPackaging(
     ...deferredAssetsToIssues(deferredAssets, locationRoot),
     ...outsideSkillDirLinksToIssues(outsideSkillDirLinks, locationRoot),
   ]);
+
+  const isDeclared = isDeclaredFile(packagedFiles, testInputDirs, projectRoot);
+  appendAll(rawIssues, await unreferencedFileIssues(skillPath, registry as WalkableRegistry, walkOptions, isDeclared, { shared, locationRoot, side }));
 
   const fileCount = bundledFiles.length + 1; // +1 for SKILL.md itself
   const maxLinkDepth = maxBundledDepth;
@@ -904,7 +909,6 @@ export async function validateSkillForPackaging(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
-    refusedPaths: globFindings.unreadable.map((path) => ({ absPath: path.absPath, message: unreadableGlobPathToIssue(path, locationRoot).message })),
     observations,
     evidence,
     metadata: {
@@ -917,6 +921,43 @@ export async function validateSkillForPackaging(
       excludedReferences: excludedDetails,
     },
   };
+}
+
+/** Whether a file is in a skill's directory for a reason its config gives: a `files:` entry ships it, or it is test input. */
+function isDeclaredFile(packagedFiles: readonly SkillFileEntry[], testInputDirs: readonly string[], projectRoot: string): (path: string) => boolean {
+  const isTestInput = insideAnyOf(testInputDirs);
+  return (path) => isTestInput(path) || packagedFiles.some((entry) =>
+    safePath.resolve(projectRoot, entry.source) === path || globEntryDest(entry, projectRoot, path) !== undefined);
+}
+
+/**
+ * The markdown in the skill's directory that nothing in the skill links to, when the run asks for it.
+ * Every link is followed, whatever the bundle holds: neither the depth nor an exclude rule makes a file unreferenced.
+ */
+async function unreferencedFileIssues(
+  skillPath: string,
+  registry: WalkableRegistry,
+  walkOptions: Parameters<typeof walkLinkGraph>[2],
+  isDeclared: (path: string) => boolean,
+  { shared, locationRoot, side }: { readonly shared: SkillValidationSharedContext; readonly locationRoot: string; readonly side: FsSide },
+): Promise<ValidationIssue[]> {
+  const { checkUnreferencedFiles } = shared;
+  if (checkUnreferencedFiles === false) return [];
+  const issues: ValidationIssue[] = [];
+  const linked = walkLinkGraph(registry.getResource(safePath.resolve(skillPath))?.id ?? '', registry, { ...walkOptions, maxDepth: Infinity, excludeRules: [] });
+  const { gitTracker } = shared;
+  // A skill that git itself ignores was asked for as it is, ignored files and all.
+  const isIgnored = gitTracker === undefined || gitTracker.isIgnoredByActiveSet(skillPath) ? () => false : (path: string) => gitTracker.isIgnoredByActiveSet(path);
+  const notRead = new Set([...linked.bundledAssets, ...linked.deferredAssets, ...linked.excludedReferences.map(({ path }) => path)]);
+  await detectUnreferencedFiles(
+    skillPath,
+    dirname(skillPath),
+    { locationRoot, side, unreadable: unreadableGlobPathsOf(shared) },
+    { read: linked.bundledResources.map(({ filePath }) => filePath), isAccountedFor: (path) => notRead.has(path) || isDeclared(path) || checkUnreferencedFiles.isDeclaredSkill(path) || isIgnored(path) },
+    issues,
+    runContentOf(shared.registries.dispatcher),
+  );
+  return issues;
 }
 
 /** How a file not admitted is resolved: by the project's `resources.validation`, matched at its project-relative path. */
@@ -999,7 +1040,6 @@ function parseLimitResult(
     ...summarizeIssues(framework.emitted),
     allErrors: framework.emitted,
     ignoredErrors: framework.allowed,
-    refusedPaths: [],
     observations: [],
     evidence: [],
     metadata: {
@@ -1197,7 +1237,7 @@ export function getResolvedMarkdownLinks(
   links: ReadonlyArray<{ readonly href: string; readonly type: string }>,
   markdownPath: string,
   within: string,
-  side: FsSide,
+  { side, unreadable }: { readonly side: FsSide; readonly unreadable: 'refuse' | 'report' },
 ): string[] {
   const markdownDir = dirname(markdownPath);
 
@@ -1231,10 +1271,19 @@ export function getResolvedMarkdownLinks(
 
   // Each target is crawled beneath the project: its link chain is read by text before the kernel
   // follows it, and a refused probe or chain is the skill tree's side's fault, thrown — never "not linked".
-  return [...candidates].filter(candidate => withFsFaultSync(
+  // A caller that reports hears of it from the link walk, which files it on the link (LINK_TARGET_UNREADABLE).
+  const isThere = (candidate: string): boolean => withFsFaultSync(
     { side, origin: 'content', action: `examine the linked document ${candidate}`, path: candidate },
     () => followedKindSync(candidate, within),
-  ) !== 'absent');
+  ) !== 'absent';
+  return [...candidates].filter((candidate) => {
+    try {
+      return isThere(candidate);
+    } catch (error) {
+      if (unreadable === 'report' && fsFaultOf(error) !== undefined) return false;
+      throw error;
+    }
+  });
 }
 
 /**

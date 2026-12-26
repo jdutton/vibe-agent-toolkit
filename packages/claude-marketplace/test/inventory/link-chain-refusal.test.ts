@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { extractClaudePluginInventory } from '../../src/inventory/extract-plugin.js';
 import { NO_GIT_TRACKER } from '../../src/inventory/extract-skill.js';
 import { walkFollowingLinks } from '../../src/walk-following-links.js';
+import { nothingLeftOut } from '../test-helpers.js';
 
 vi.mock('../../../utils/dist/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
@@ -59,7 +60,7 @@ describe.skipIf(CAPABILITY === null)('a plugin link to a network path (win32 sem
 	it('is recorded by the compat lanes\' walk as unlistable, never silently skipped', async () => {
 		const root = plugin();
 
-		const walked = await walkFollowingLinks(root);
+		const walked = await walkFollowingLinks(root, nothingLeftOut);
 
 		expect(walked.unlistable).toContainEqual(expect.objectContaining({ path: safePath.join(root, 'hooks'), reason: expect.stringContaining('Refusing to resolve') }));
 		expect(walked.files).toContain(safePath.join(root, 'commands', 'go.md'));

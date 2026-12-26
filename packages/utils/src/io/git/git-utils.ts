@@ -89,6 +89,7 @@ export interface GitListingOptions {
  * @param cwd - Where to run it
  * @param api - The entry point, for the sentence an omitted policy gets
  * @param unreadable - What a skipped directory means to the caller
+ * @param maxBuffer - The most bytes of the listing, where its lines hold more than a path
  * @returns The listed paths, or null when git did not answer
  */
 function runListing(
@@ -96,11 +97,12 @@ function runListing(
   cwd: string,
   api: string,
   unreadable: UnreadablePolicy | undefined,
+  maxBuffer?: number,
 ): string[] | null {
   // Before the spawn: an omitted policy is a programming error, not a fact
   // about the tree, and a tree with nothing unreadable must not hide it.
   requireUnreadablePolicy(unreadable, api);
-  const result = runGit(args, { cwd, trim: false, env: { LC_ALL: 'C' } });
+  const result = runGit(args, { cwd, trim: false, env: { LC_ALL: 'C' }, ...(maxBuffer !== undefined && { maxBuffer }) });
 
   // Every failure means the same thing to this caller — no listing. That covers
   // "not a repository" (128), git missing entirely, and a listing too large for
@@ -126,6 +128,9 @@ function runListing(
   return result.stdout.split('\0').filter((line) => line.length > 0);
 }
 
+
+/** What git lists of a working tree: the tracked and the untracked, but not what it ignores. */
+const TRACKED_AND_UNTRACKED = ['--cached', '--others', '--exclude-standard'] as const;
 
 /**
  * List files tracked by git, optionally filtered by patterns.
@@ -160,7 +165,7 @@ export function gitLsFiles(options: GitListingOptions & {
 
   // Include untracked files that aren't gitignored
   if (options.includeUntracked) {
-    args.push('--cached', '--others', '--exclude-standard');
+    appendAll(args, TRACKED_AND_UNTRACKED);
   }
 
   // Add patterns if provided
@@ -172,6 +177,24 @@ export function gitLsFiles(options: GitListingOptions & {
   // git sorts by byte value, so a path beginning with a space sorts FIRST and a
   // trim would silently rename it to a path that does not exist.
   return runListing(args, options.cwd, 'gitLsFiles', options.unreadable);
+}
+
+/** Room for as many paths as a listing of the names alone has: a line with its mode and object id is four times as long. */
+const RECORDED_MAX_BUFFER = 256 * 1024 * 1024;
+
+/**
+ * {@link gitLsFiles} of every tracked and untracked-not-ignored path, in one process too, with what the index says each is.
+ *
+ * @returns The same paths in the same order: `isRecordedFile` for one that the index has as an ordinary file, and not for a
+ *   link, a submodule or an untracked path. What is on disk may differ: a file can have been replaced since it was staged
+ */
+export function gitLsRecorded(options: GitListingOptions & { cwd: string }): { path: string; isRecordedFile: boolean }[] | null {
+  // `-t` marks an untracked path `? `. A tracked one is its tag, its mode, object id and stage, a tab, and the path.
+  const args = ['ls-files', '-z', '-t', '--stage', ...TRACKED_AND_UNTRACKED];
+  const listed = runListing(args, options.cwd, 'gitLsRecorded', options.unreadable, RECORDED_MAX_BUFFER);
+  return listed?.map((line) => (line.startsWith('? ')
+    ? { path: line.slice(2), isRecordedFile: false }
+    : { path: line.slice(line.indexOf('\t') + 1), isRecordedFile: line.startsWith('100', 2) })) ?? null;
 }
 
 /**

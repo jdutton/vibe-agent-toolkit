@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { analyzeCompatibility } from '../../src/compatibility-analyzer.js';
 import type { CompatibilityResult } from '../../src/types.js';
-import { useSuiteParseDispatcher } from '../test-helpers.js';
+import { nothingLeftOut, useSuiteParseDispatcher } from '../test-helpers.js';
 
 const PLUGINS_DIR = safePath.resolve(homedir(), '.claude', 'plugins', 'cache');
 
@@ -52,7 +52,7 @@ describe('analyzeCompatibility against local plugins', () => {
 
         if (!existsSync(safePath.resolve(latestDir, '.claude-plugin/plugin.json'))) continue;
 
-        const result = await analyzeCompatibility(latestDir, latestDir, parseDispatcher());
+        const result = await analyzeCompatibility(latestDir, latestDir, parseDispatcher(), nothingLeftOut);
         results.push(result);
 
         expect(result.plugin).toBeTruthy();

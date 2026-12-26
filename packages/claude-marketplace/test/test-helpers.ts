@@ -186,3 +186,6 @@ export function useSuiteParseDispatcher(): () => ParseDispatcher {
     return dispatcher;
   };
 }
+
+/** For a check of a whole plugin: no path in it is left out. */
+export const nothingLeftOut = (): boolean => false;

@@ -27,7 +27,7 @@ import { matchesDenyRule, ruleConstrainsDeclaration } from '../src/settings/perm
 import { checkSettingsCompatibility } from '../src/settings/settings-compat-checker.js';
 import type { EffectiveSettings } from '../src/settings/settings-merger.js';
 
-import { useSuiteParseDispatcher } from './test-helpers.js';
+import { nothingLeftOut, useSuiteParseDispatcher } from './test-helpers.js';
 
 /** One dispatcher for the whole file, as `vat audit` holds one for a run. */
 const parseDispatcher = useSuiteParseDispatcher();
@@ -155,7 +155,7 @@ async function blockedTools(
   rule: string
 ): Promise<string[]> {
   await writeSkill(fixture, `allowed-tools: [${tools.join(', ')}]`);
-  const { conflicts } = await checkSettingsCompatibility(fixture.pluginDir, settingsDenying(rule), parseDispatcher());
+  const { conflicts } = await checkSettingsCompatibility(fixture.pluginDir, settingsDenying(rule), parseDispatcher(), nothingLeftOut);
   return tools.filter((tool) =>
     conflicts.some((conflict) => conflict.detail.startsWith(`Tool "${tool}" `))
   );
@@ -386,7 +386,7 @@ const MALFORMED_ALLOWED_TOOLS = 'allowed-tools: [Read, Edit';
 /** The declarations the checker read, in order, as witnessed against a deny of everything. */
 async function declarationsReadFrom(fixture: SkillFixture, frontmatter: string): Promise<string[]> {
   await writeSkill(fixture, frontmatter);
-  const { conflicts } = await checkSettingsCompatibility(fixture.pluginDir, settingsDenying('*'), parseDispatcher());
+  const { conflicts } = await checkSettingsCompatibility(fixture.pluginDir, settingsDenying('*'), parseDispatcher(), nothingLeftOut);
   return conflicts.map((conflict) => /^Tool "(.*)" in /.exec(conflict.detail)?.[1] ?? conflict.detail);
 }
 
@@ -409,7 +409,7 @@ describe('settings compatibility checker — the allowed-tools value', () => {
     ];
     for (const frontmatter of forms) {
       await writeSkill(getFixture(), frontmatter);
-      const { conflicts } = await checkSettingsCompatibility(getFixture().pluginDir, settingsDenying('Read(.env)'), parseDispatcher());
+      const { conflicts } = await checkSettingsCompatibility(getFixture().pluginDir, settingsDenying('Read(.env)'), parseDispatcher(), nothingLeftOut);
       expect(conflicts.map((c) => c.value), JSON.stringify(frontmatter)).toEqual(['Read(.env)']);
     }
   });
@@ -425,7 +425,7 @@ describe('settings compatibility checker — the allowed-tools value', () => {
   it('reports as unchecked, with the same reason, a frontmatter the skill validator names as unparseable', async () => {
     await writeSkill(getFixture(), MALFORMED_ALLOWED_TOOLS);
 
-    const { conflicts, unchecked } = await checkSettingsCompatibility(getFixture().pluginDir, settingsDenying('*'), parseDispatcher());
+    const { conflicts, unchecked } = await checkSettingsCompatibility(getFixture().pluginDir, settingsDenying('*'), parseDispatcher(), nothingLeftOut);
     const verdict = await validateSkill({ run: undefined, resourcesValidation: {}, side: 'source', unreadable: 'refuse', skillPath: getFixture().skillFile, validation: {} });
 
     expect(conflicts).toEqual([]);
@@ -444,12 +444,12 @@ describe('settings compatibility checker — the allowed-tools value', () => {
     };
     for (const spelling of ['model: sonnet', "model: 'sonnet'", 'model: "sonnet"']) {
       await writeSkill(getFixture(), spelling);
-      const { conflicts } = await checkSettingsCompatibility(getFixture().pluginDir, opusOnly, parseDispatcher());
+      const { conflicts } = await checkSettingsCompatibility(getFixture().pluginDir, opusOnly, parseDispatcher(), nothingLeftOut);
       expect(conflicts.map((c) => c.type), spelling).toEqual(['model-unavailable']);
       expect(conflicts[0]?.detail, spelling).toContain('Model "sonnet"');
     }
     await writeSkill(getFixture(), 'model: opus');
-    expect((await checkSettingsCompatibility(getFixture().pluginDir, opusOnly, parseDispatcher())).conflicts).toEqual([]);
+    expect((await checkSettingsCompatibility(getFixture().pluginDir, opusOnly, parseDispatcher(), nothingLeftOut)).conflicts).toEqual([]);
   });
 });
 
@@ -478,7 +478,7 @@ describe('checkSettingsCompatibility - hooks an organisation disables', () => {
       disableAllHooks: { value: true, provenance: { level: 'managed', file: SETTINGS_FILE } },
     };
 
-    const check = await checkSettingsCompatibility(pluginDir, settings, parseDispatcher());
+    const check = await checkSettingsCompatibility(pluginDir, settings, parseDispatcher(), nothingLeftOut);
 
     expect(check.conflicts.map(({ type }) => type)).toEqual(types);
     expect(check.unchecked).toEqual([]);

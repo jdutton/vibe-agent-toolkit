@@ -203,7 +203,7 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
 
   // Unreferenced file detection
   if (options.checkUnreferencedFiles) {
-    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side, unreadable: options.unreadable }, linkedFiles, issues, runContentOf(run.dispatcher));
+    await detectUnreferencedFiles(skillPath, skillDir, { locationRoot, side: options.side, unreadable: options.unreadable }, { read: linkedFiles.map(({ path }) => path), isAccountedFor: () => false }, issues, runContentOf(run.dispatcher));
   }
 
   // Build metadata
@@ -522,13 +522,13 @@ async function traverseLinks(
 }
 
 /**
- * Every markdown file under the skill directory that can be seen, dot files left out. Under `report`, each
+ * Every markdown file under the skill directory that can be seen, dot files and installed packages left out. Under `report`, each
  * path the OS will not show is a finding in `issues`: without it the shorter list would read as "nothing
  * else is unreferenced".
  *
  * @throws The refusal under `refuse`, and the classified fault when the machine ran out: that says nothing about the skill
  */
-function listMarkdownFiles(
+async function listMarkdownFiles(
   skillDir: string,
   { locationRoot, side, unreadable }: { readonly locationRoot: string } & Pick<ValidateOptions, 'side' | 'unreadable'>,
   issues: ValidationIssue[],
@@ -539,7 +539,16 @@ function listMarkdownFiles(
       side, action: 'look for unreferenced files', path: skillDir, lacks: 'an unreferenced file beneath it is not reported', locationRoot,
     }));
   };
-  return expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, throughLink: false, unreadable: { degrade } });
+  const listed = await expandFilePattern('**/*.md', { directory: skillDir, dotFiles: false, throughLink: false, unreadable: { degrade } });
+  return listed.filter((path) => !/(?:^|\/)node_modules\//.test(path));
+}
+
+/** The files a skill's links reach, SKILL.md aside. */
+interface ReachedFiles {
+  /** Those the walk read: each may also name a file in words. */
+  readonly read: readonly string[];
+  /** Whether a file the walk did not read is one a link points at, or one the skill has another use for. */
+  readonly isAccountedFor: (path: string) => boolean;
 }
 
 /**
@@ -547,22 +556,19 @@ function listMarkdownFiles(
  *
  * Excludes SKILL.md, CLAUDE.md, and navigation file patterns (README.md, etc.).
  */
-async function detectUnreferencedFiles(
+export async function detectUnreferencedFiles(
   skillPath: string,
   skillDir: string,
   where: Parameters<typeof listMarkdownFiles>[1],
-  linkedFiles: readonly LinkedFileWalkRecord[],
+  reached: ReachedFiles,
   issues: ValidationIssue[],
   content: RunContentCache,
 ): Promise<void> {
   const { locationRoot } = where;
   const listed = await listMarkdownFiles(skillDir, where, issues);
 
-  // Collect all visited paths (SKILL.md + linked files)
-  const visitedPaths = new Set<string>([safePath.resolve(skillPath)]);
-  for (const lf of linkedFiles) {
-    visitedPaths.add(lf.path);
-  }
+  // SKILL.md and every file read from it: what may also name a file in words.
+  const visitedPaths = new Set<string>([safePath.resolve(skillPath), ...reached.read]);
 
   const unreferencedFiles: string[] = [];
 
@@ -575,8 +581,7 @@ async function detectUnreferencedFiles(
       continue;
     }
 
-    // Skip files that were visited during traversal
-    if (visitedPaths.has(absPath)) {
+    if (visitedPaths.has(absPath) || reached.isAccountedFor(absPath)) {
       continue;
     }
 

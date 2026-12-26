@@ -131,7 +131,7 @@ const AuditDataSchema = z.object({
   root: z.string().nullable(),
   /** A URL audit's source; `null` for every other audit. */
   provenance: ProvenanceSchema.nullable(),
-  /** FILES by their worst actionable severity. The files read are `examined`; a refused path is in `pathsUnreadable` and no other count. */
+  /** FILES by their worst actionable severity. The files read are `examined`; a refused path with a row of its own is in `pathsUnreadable` and no other count. */
   counts: z.object({
     filesPassed: z.number().int().nonnegative(),
     filesWithWarnings: z.number().int().nonnegative(),

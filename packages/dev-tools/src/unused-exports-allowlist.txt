@@ -72,7 +72,6 @@ packages/claude-marketplace/src/settings/settings-compat-checker.ts SettingsChec
 packages/claude-marketplace/src/settings/settings-compat-checker.ts SettingsUnchecked dead
 packages/claude-marketplace/src/settings/settings-reader.ts EffectiveSettings dead
 packages/claude-marketplace/src/settings/settings-reader.ts SettingsLayer dead
-packages/claude-marketplace/src/walk-following-links.ts WalkOptions dead
 packages/cli/src/commands/ard/emit.ts ARD_EMIT_CODES dead
 packages/cli/src/commands/ard/emit.ts ArdConfigAbsence dead
 packages/cli/src/commands/ard/emit.ts ArdEmitReport dead
@@ -97,7 +96,6 @@ packages/cli/src/commands/audit/git-url-clone.ts CloneOptions dead
 packages/cli/src/commands/audit/hierarchical-output.ts CacheStatus dead
 packages/cli/src/commands/audit/scan-population.ts AuditScanOptions dead
 packages/cli/src/commands/audit/scan-population.ts AuditScanPopulation dead
-packages/cli/src/commands/audit/scan-population.ts ScanLogger dead
 packages/cli/src/commands/build.ts BuildCommandOptions dead
 packages/cli/src/commands/cache/cache-control.ts CacheControlOptions dead
 packages/cli/src/commands/claude/claude-config.ts LoadedClaudeConfig dead

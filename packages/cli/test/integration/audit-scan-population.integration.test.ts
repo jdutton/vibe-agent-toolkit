@@ -12,14 +12,14 @@
 
 import { chmodSync, writeFileSync } from 'node:fs';
 
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
-import { CANNOT_DENY_READS, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { __resetWorkCountersForTest, CANNOT_DENY_READS, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import picomatch from 'picomatch';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { enumerateAuditPopulation, type AuditScanSubject } from '../../src/commands/audit/scan-population.js';
+import { type AuditScanSubject, enumerateAuditPopulation, excludedBy } from '../../src/commands/audit/scan-population.js';
 
 const tracker = tempDirTracker('vat-audit-scan-population-');
 
@@ -49,7 +49,7 @@ function buildArtifactTree(root: string): void {
   }
 }
 
-const DEFAULTS = { recursive: true, userExcludes: [], projectExcludes: null } as const;
+const DEFAULTS = { recursive: true, exclude: excludedBy([], []), projectExcludes: null } as const;
 
 describe('enumerateAuditPopulation', () => {
   afterEach(() => {
@@ -64,6 +64,25 @@ describe('enumerateAuditPopulation', () => {
 
     expect(shape(root, subjects)).toEqual([['skill', 'skills/hello/SKILL.md']]);
     expect(refusals).toEqual([]);
+  });
+
+  it('looks at no committed file that is none of its business: git says that it is no link', async () => {
+    const root = tracker.create();
+    buildArtifactTree(root);
+    const looksAt = async (): Promise<number> => {
+      safeExecSync('git', ['add', '-A'], { cwd: root, allowGit: true });
+      __resetWorkCountersForTest();
+      const { subjects } = await enumerateAuditPopulation({ ...DEFAULTS, scanDir: root, respectGitignore: true });
+      expect(shape(root, subjects)).toEqual([['skill', 'skills/hello/SKILL.md']]);
+      return readWorkCounters()['io.fs.lstat'];
+    };
+    // The first scan also looks for the repository, which is remembered.
+    await looksAt();
+    const before = await looksAt();
+    for (let index = 0; index < 20; index++) place(root, `src/deep/file-${index}.ts`, 'x');
+    expect(await looksAt()).toBe(before);
+    // The skill itself is still looked at.
+    expect(before).toBeGreaterThan(0);
   });
 
   it('sees an untracked skill on the git route — the author has not committed yet', async () => {
@@ -117,7 +136,7 @@ describe('enumerateAuditPopulation', () => {
     for (const dir of ['keep', 'vendor/copy', 'fixtures/broken']) place(root, `${dir}/SKILL.md`);
 
     const { subjects } = await enumerateAuditPopulation({
-      ...DEFAULTS, scanDir: root, respectGitignore: true, userExcludes: ['vendor', 'fixtures/**'],
+      ...DEFAULTS, scanDir: root, respectGitignore: true, exclude: excludedBy(['vendor', 'fixtures/**'], [root]),
     });
 
     expect(shape(root, subjects)).toEqual([['skill', 'keep/SKILL.md']]);

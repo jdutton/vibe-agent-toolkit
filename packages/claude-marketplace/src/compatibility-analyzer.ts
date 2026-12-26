@@ -1,11 +1,11 @@
-import { extname } from 'node:path';
+import { basename, extname } from 'node:path';
 
 import { detectorFrontmatter, type EvidenceRecord, type Observation } from '@vibe-agent-toolkit/agent-skills';
 import { classifyParseFailure, type ParseDispatcher, type ParseFailureKind, readContentForParse, SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
 import { issueLocation, mapWithConcurrency, parseShippedJson, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { openForReading, readFile } from '@vibe-agent-toolkit/utils/io';
 
-import { textOf } from './input-reads.js';
+import { naming, textOf } from './input-reads.js';
 import { readMarketplaceDefaultTargets, resolveEffectiveTargets } from './marketplace-defaults.js';
 import {
   classifyScriptFile,
@@ -51,8 +51,12 @@ function parseConfig(raw: string, path: string, marked: Parameters<typeof parseS
  * Read and parse .claude-plugin/plugin.json from the plugin directory.
  * Throws if the file does not exist or is invalid JSON.
  */
-async function readPluginManifest(pluginDir: string, locationRoot: string): Promise<PluginManifest> {
+function readPluginManifest(pluginDir: string, locationRoot: string): Promise<PluginManifest> {
   const manifestPath = safePath.join(pluginDir, '.claude-plugin', 'plugin.json');
+  return naming(manifestPath, () => pluginManifestAt(manifestPath, locationRoot));
+}
+
+async function pluginManifestAt(manifestPath: string, locationRoot: string): Promise<PluginManifest> {
   const raw = await textOf(openForReading(manifestPath));
   const manifestLocation = issueLocation(manifestPath, locationRoot);
   const parsed = parseConfig(raw, manifestLocation, 'claude-loads-a-mark');
@@ -91,8 +95,9 @@ async function readPluginManifest(pluginDir: string, locationRoot: string): Prom
 async function collectFiles(
   pluginDir: string,
   locationRoot: string,
+  isLeftOut: (path: string) => boolean,
 ): Promise<{ files: string[]; unchecked: CompatibilityUnchecked[] }> {
-  const tree = await walkFollowingLinks(pluginDir, { skipDirectory: (name) => name === '.claude-plugin' });
+  const tree = await walkFollowingLinks(pluginDir, (path) => basename(path) === '.claude-plugin' || isLeftOut(path));
   const notFiles = tree.notFiles.filter((path) => {
     const relativePath = safePath.relative(pluginDir, path);
     return counterOf(relativePath) !== undefined && !/(?:^|\/)node_modules\//.test(relativePath);
@@ -258,6 +263,7 @@ export interface AnalyzeCompatibilityOptions {
  *   or the report mixes coordinate systems. Required: "relative to what?" has no
  *   safe default.
  * @param dispatcher - The run's parse dispatcher, shared across plugins
+ * @param isLeftOut - Whether a path beneath the plugin, and all in it, is left out of the analysis: nothing in it counts
  * @param options - Optional analysis options; see {@link AnalyzeCompatibilityOptions}.
  *   `options.configTargets` lets callers thread a config-layer target declaration
  *   through to the verdict engine — plugin.json / marketplace.json targets still
@@ -274,10 +280,11 @@ export async function analyzeCompatibility(
   pluginDir: string,
   locationRoot: string,
   dispatcher: ParseDispatcher,
+  isLeftOut: (path: string) => boolean,
   options?: AnalyzeCompatibilityOptions,
 ): Promise<CompatibilityResult> {
   const manifest = await readPluginManifest(pluginDir, locationRoot);
-  const { files, unchecked: unlistable } = await collectFiles(pluginDir, locationRoot);
+  const { files, unchecked: unlistable } = await collectFiles(pluginDir, locationRoot, isLeftOut);
 
   const allEvidence: EvidenceRecord[] = [];
   const unchecked: CompatibilityUnchecked[] = [...unlistable];

@@ -99,6 +99,15 @@ export function resetProjectRootCaches(): void {
 }
 
 /**
+ * Take `directory` for the project root of all beneath it until {@link resetProjectRootCaches}, for a caller that has
+ * reported the refusal of its config by {@link findProjectRoot} and goes on: what it calls then answers the same.
+ */
+export function assumeProjectRoot(directory: string): void {
+  const root = safePath.resolve(directory);
+  nearestConfig.set(root, root);
+}
+
+/**
  * Find the VAT project root.
  *
  * Discovery ladder (checks startDir itself first, then each ancestor):

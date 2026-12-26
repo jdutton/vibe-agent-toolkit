@@ -1,7 +1,11 @@
-import { materializeIssue } from '@vibe-agent-toolkit/agent-skills';
+import { basename } from 'node:path';
+
+import { materializeIssue, SKILL_REACHED_REFUSAL_CONSEQUENCE } from '@vibe-agent-toolkit/agent-skills';
 import type { ClaudePluginInventory } from '@vibe-agent-toolkit/claude-marketplace';
-import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { issueLocation } from '@vibe-agent-toolkit/utils';
+import { parseRefusedMessage } from '@vibe-agent-toolkit/resources';
+import { anchoredAt, createRegistryIssue, projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { everywhere, fsFaultOf, issueLocation, safePath } from '@vibe-agent-toolkit/utils';
+import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 /**
  * `message`, with `absolutePath` spelled root-relative wherever it appears.
@@ -16,14 +20,51 @@ export function withRelativePath(message: string, absolutePath: string, location
   return [`\\\\?\\${native}`, native, absolutePath].reduce((text, spelling) => text.replaceAll(spelling, () => shown), message);
 }
 
+/** The finding for a path the system or VAT refused. One outside the root has no `location`: its `link` says which it is. */
+export function refusedPathIssue(location: string, why: string): ValidationIssue {
+  return materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}`, ...(projectLocationOf(location) === undefined && { link: location }) });
+}
+
 /**
  * The finding for one file or directory of an inventory that could not be read or used.
  * A path the system refused was not examined: the run degrades, and the plugin is not at fault.
  */
-export function inventoryRowIssue({ path, message, unreadable }: ClaudePluginInventory['parseErrors'][number], locationRoot: string): ValidationIssue {
+export function inventoryRowIssue({ path, message, unreadable, parseRefused }: ClaudePluginInventory['parseErrors'][number], locationRoot: string): ValidationIssue {
   const location = issueLocation(path, locationRoot);
+  if (parseRefused !== undefined) {
+    // Read but never parsed: its own code, and the one refusal sentence, located against this report's root.
+    const sentence = parseRefusedMessage({ filePath: path, code: parseRefused, reason: message }, location, SKILL_REACHED_REFUSAL_CONSEQUENCE);
+    return createRegistryIssue(parseRefused, sentence, { location });
+  }
   const why = withRelativePath(message, path, locationRoot);
-  return unreadable === true
-    ? materializeIssue('SCAN_PATH_UNREADABLE', { location, detail: `${location}: ${why}` })
-    : { severity: 'error', code: 'PLUGIN_INVALID_JSON', message: why, location };
+  if (unreadable === true) return refusedPathIssue(location, why);
+  // As the skill's own validation says it; the message is the inventory's own.
+  if (basename(path) === 'SKILL.md') return { severity: 'error', code: 'SKILL_MISSING_FRONTMATTER', ...anchoredAt(why, location), line: 1, fix: 'Add YAML frontmatter with name and description fields' };
+  return { severity: 'error', code: 'PLUGIN_INVALID_JSON', ...anchoredAt(why, location) };
+}
+
+/** What keeps `path` from being looked at: the nearest directory above it that the system will not search, or itself. */
+export function refusedAt(path: string): string {
+  try {
+    pathPresent(path, 'entry', everywhere('source'), 'probe');
+    return path;
+  } catch (error) {
+    if (fsFaultOf(error) === undefined) throw error;
+    const above = safePath.resolve(path, '..');
+    return above === path ? path : refusedAt(above);
+  }
+}
+
+/**
+ * The findings for all that one inventory could not read or use, but for the files that another reader in this audit
+ * speaks of (`isAnswered`). A refused directory that has a row is not said again for each part of it that was asked for
+ * and that only the directory keeps from being read.
+ */
+export function inventoryIssues(rows: ClaudePluginInventory['parseErrors'], locationRoot: string, isAnswered: (path: string) => boolean): ValidationIssue[] {
+  const refused = new Set(rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path));
+  const isOfDirectory = (path: string): boolean => {
+    const at = refused.has(path) ? refusedAt(path) : path;
+    return at !== path && refused.has(at);
+  };
+  return rows.filter(({ path }) => !isAnswered(path) && !isOfDirectory(path)).map((row) => inventoryRowIssue(row, locationRoot));
 }

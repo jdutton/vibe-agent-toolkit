@@ -151,8 +151,7 @@ Body content for a skill under a broken governing config.
   });
 
   it('vat audit tolerates the broken config and still validates the skill (falls back, no abort)', async () => {
-    // Audit the SKILL.md directly so it routes through the config-aware
-    // validateSingleSkill path (which resolves the governing config). The broken
+    // Audit the SKILL.md directly: its governing config is resolved first. The broken
     // config must be caught there and fall back to config-free validation rather
     // than aborting the scan with a ConfigLoadError.
     const results = await runAudit(skillPath, {});

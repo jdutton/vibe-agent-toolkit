@@ -400,7 +400,7 @@ function linkedSkill(parent: string): { root: string; skillPath: string } {
 }
 
 describe('a filesystem error out of the link walk', () => {
-	it("is one unreadable row on the skill, classified as the source's, and does not throw", async () => {
+	it("is one unreadable row on the path that was refused, classified as the source's, and does not throw", async () => {
 		const root = findProjectRoot(FIXTURE_DIR) ?? FIXTURE_DIR;
 		const registry = new ResourceRegistry({ baseDir: root });
 		await registry.addResource(SKILL_MD);
@@ -412,7 +412,7 @@ describe('a filesystem error out of the link walk', () => {
 
 		expect(linked).toEqual([]);
 		expect(parseErrors).toEqual([{
-			path: SKILL_MD,
+			path: root,
 			message: `link walk failed: Could not walk the links of ${toForwardSlash(SKILL_MD)} (EACCES): ${toForwardSlash(root)}`,
 			unreadable: true,
 		}]);

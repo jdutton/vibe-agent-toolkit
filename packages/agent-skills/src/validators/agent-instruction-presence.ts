@@ -117,15 +117,13 @@ export function detectPackagedAgentInstructionFiles(
  * errno, which is what distinguishes a permissions problem from a descriptor
  * shortage, and the location is anchored against `locationRoot` like every
  * other finding here — `.` rather than `''` when the scanned tree itself
- * refused, for the same reason `unreadablePathResult` in the audit command
+ * refused, for the same reason `UnreadPaths` in the audit command
  * gives: an empty location reached the report as `location: ""` and rendered
  * the detail as a bare `": EACCES …"`.
  *
  * ⚠️ Callers that ALSO walk this tree themselves (the audit command's
- * directory scan) will meet the same refusal twice. That overlap is theirs to
- * collapse, keyed on what this issue carries — code and location — because
- * only the caller knows which of its lanes reached the directory; see
- * `dedupeUnreadablePathResults` in the audit command.
+ * directory scan) will meet the same refusal twice. This one says WHICH plugin's
+ * crawl was cut short, so it is the audit's own that goes (`merge.ts`).
  */
 function unlistableDirectoryIssue(refusal: DirectoryRefusal, locationRoot: string): ValidationIssue {
   const location = issueLocation(refusal.directory, locationRoot) || '.';

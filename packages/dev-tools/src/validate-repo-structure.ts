@@ -1036,6 +1036,9 @@ const SEVERITY_COUNTS_CONFORMING = new Set<string>([
   'packages/cli/src/commands/build.ts',
   'packages/cli/src/commands/skill/review.ts',
   'packages/cli/src/commands/audit/hierarchical-output.ts',
+  // Both derive a result's status and counts again, together, from the findings it has: `describeIssues`.
+  'packages/cli/src/commands/audit/merge.ts',
+  'packages/cli/src/commands/audit/unread.ts',
   'packages/cli/src/commands/skills/validate.ts',
   'packages/cli/src/commands/skills/build.ts',
   'packages/cli/src/commands/claude/plugin/build.ts',

@@ -93,6 +93,16 @@ export async function resolveProjectDeclaredEvalSuites(
   return suites;
 }
 
+/** Whether the config at `configRoot` declares the file at a path for a skill: of the discovery that {@link getDiscoveredSkillsByPath} keeps. */
+export async function resolveIsDeclaredSkill(
+  configRoot: string,
+  unreadable: DiscoveryUnreadablePolicy,
+  run: SkillTextRun | undefined,
+): Promise<(path: string) => boolean> {
+  const byPath = await getDiscoveredSkillsByPath(loadConfigCached(configRoot, 'source')?.skills, configRoot, unreadable, run);
+  return (path) => byPath.has(path);
+}
+
 /**
  * The config root's declared skills, as absolute SKILL.md path → declared name.
  *
@@ -132,6 +142,10 @@ export async function getDiscoveredSkillsByPath(
       degrade: (refusal) => {
         complete = false;
         unreadable.degrade(refusal);
+      },
+      degradeSkill: (path, error) => {
+        complete = false;
+        unreadable.degradeSkill(path, error);
       },
     };
     const discovery = await discoverSkillsFromConfig(skillsSection, configRoot, policy, run);

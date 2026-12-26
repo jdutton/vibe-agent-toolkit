@@ -8,7 +8,7 @@ import { promised } from '../../in-order.js';
 import { crawlSideOf, requireUnreadablePolicy, settleCrawlRefusal, type UnreadablePolicy } from '../../listing-refusal.js';
 import { relativeEscapesRoot, toForwardSlash, safePath } from '../../path-core.js';
 import { gitFindRoot } from '../git/git-root.js';
-import { gitLsFiles } from '../git/git-utils.js';
+import { gitLsFiles, gitLsRecorded } from '../git/git-utils.js';
 import { withGivenRoot } from '../place/root-store.js';
 
 import { requireConfirmedAbsent } from './confirmed-absent.js';
@@ -97,6 +97,14 @@ export interface CrawlOptions {
    * committed yet"; `respectGitignore: false` is not, and costs the whole walk.
    */
   includeUntracked?: boolean;
+  /**
+   * Which members a caller does not open, so that what git's index says of them is enough: one that it has as an ordinary
+   * file is handed on without the `lstat` that every other member gets, to refuse a link VAT will not follow. A file that
+   * was replaced by a link and not staged is then handed on as it is. Asked with the path relative to the base.
+   *
+   * Only of a crawl that git answers with {@link CrawlOptions.includeUntracked}. Omitted, every member is looked at.
+   */
+  isRecordEnough?: (relativePath: string) => boolean;
   /**
    * What to do with a directory the walk could not LIST. Required, with no
    * default: see {@link UnreadablePolicy} for the two answers and why the
@@ -358,6 +366,15 @@ function gitMemberHandedOn(fullPath: string, base: string, settle: (error: unkno
   }
 }
 
+/** What git lists: `isKnownFile` of a member that its index has as an ordinary file, where `isRecordEnough` takes it at its word. */
+function gitListingOf(
+  isRecordEnough: CrawlOptions['isRecordEnough'],
+  listing: Parameters<typeof gitLsFiles>[0],
+): { path: string; isKnownFile: boolean }[] | null {
+  if (isRecordEnough === undefined || listing.includeUntracked !== true) return gitLsFiles(listing)?.map((path) => ({ path, isKnownFile: false })) ?? null;
+  return gitLsRecorded(listing)?.map(({ path, isRecordedFile }) => ({ path, isKnownFile: isRecordedFile && isRecordEnough(path) })) ?? null;
+}
+
 export function crawlDirectorySync(options: CrawlOptions): string[] {
   // The base is the root this crawl's io is classified against, opened once for the whole crawl.
   return withGivenRoot(options.baseDir, () => crawlUnderBase(options));
@@ -376,6 +393,7 @@ function crawlUnderBase(options: CrawlOptions): string[] {
     includeUntracked = false,
     unreadable,
     onSymlinkNotFollowed,
+    isRecordEnough,
     outputs,
   } = options;
   requireUnreadablePolicy(unreadable, 'crawlDirectory');
@@ -427,7 +445,7 @@ function crawlUnderBase(options: CrawlOptions): string[] {
       // Use git ls-files - much faster and authoritative
       // Don't pass patterns to git - glob patterns don't work as git pathspecs
       // Get all tracked files, then filter using glob patterns below
-      const gitFiles = gitLsFiles({
+      const gitFiles = gitListingOf(isRecordEnough, {
         cwd: resolvedBaseDir,
         includeUntracked,
         // The SAME decision the walk makes, in the same order: a directory
@@ -474,12 +492,10 @@ function crawlUnderBase(options: CrawlOptions): string[] {
         const isMember = crawlPathFilter(include, exclude);
 
         return gitFiles
-          .filter((relativePath) => isMember(relativePath))
-          .filter((relativePath) => gitMemberHandedOn(safePath.resolve(resolvedBaseDir, relativePath), resolvedBaseDir, settleLinkFault))
-          .map((relativePath) => {
-            // git ls-files returns paths relative to cwd
-            return absolute ? safePath.resolve(resolvedBaseDir, relativePath) : relativePath;
-          });
+          .filter(({ path }) => isMember(path))
+          .filter(({ path, isKnownFile }) => isKnownFile || gitMemberHandedOn(safePath.resolve(resolvedBaseDir, path), resolvedBaseDir, settleLinkFault))
+          // git ls-files returns paths relative to cwd
+          .map(({ path }) => (absolute ? safePath.resolve(resolvedBaseDir, path) : path));
       }
       // Git ls-files failed - fall through to manual crawling
     }

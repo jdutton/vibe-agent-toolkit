@@ -92,7 +92,7 @@ export function conventionalSuiteProbe(): ConventionalSuiteProbe {
  * candidate once per call rather than once per (candidate, dir) pair. Build it once,
  * outside the candidate loop.
  */
-function insideAnyOf(dirs: readonly string[]): (candidate: string) => boolean {
+export function insideAnyOf(dirs: readonly string[]): (candidate: string) => boolean {
   const roots = dirs.map((dir) => safePath.resolve(dir));
   return (candidate) => {
     const c = safePath.resolve(candidate);
