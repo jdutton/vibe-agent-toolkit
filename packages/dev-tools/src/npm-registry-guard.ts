@@ -6,22 +6,15 @@
  *
  * - Before any publish (`pre-publish-check --release-readiness` calls
  *   {@link checkBeforePublish}): a package on npm that is no longer a workspace
- *   package must be deprecated (an error), and on a prerelease, a published
- *   package whose `latest` is a prerelease or a package not on npm is reported
- *   as a warning. npm gives a package's FIRST publish `latest` even under
- *   `--tag next`, and refuses to remove `latest`, so such a package keeps a
- *   prerelease `latest` until the next stable publish moves it.
+ *   package must be deprecated, and one to publish must be on npm already, as
+ *   npm takes a trusted publisher only there (both errors). On a prerelease, a
+ *   prerelease `latest` is a warning (why: docs/contributing/traps.md).
  * - After a stable publish (this file's CLI, its own job in `publish.yml`):
- *   every published package's `latest` must be the version just released.
- * - `determine-publish-tags` decides whether to move `next` through
- *   {@link decideUpdateNext}, which retries a registry error, then fails closed.
+ *   every published package's `latest` must be the version just released, and
+ *   its `next` no older: the publish moves only `latest`.
  *
  * The guard never writes to npm (an owner ruling): it reports, prints the exact
- * `npm deprecate` / `npm dist-tag` command, and fails. Run from a maintainer's
- * machine, both commands need the owner's one-time password.
- *
- * Every registry read goes through one injectable {@link RegistryGet}, so the
- * decisions are unit-tested offline.
+ * `npm deprecate` / `npm dist-tag` command, and fails.
  *
  * Usage:
  *   tsx packages/dev-tools/src/npm-registry-guard.ts --after-stable-publish VERSION [--root DIR] [--registry URL]
@@ -141,9 +134,9 @@ function readPackuments(get: RegistryGet, names: readonly string[]): Promise<(Pa
   return Promise.all(names.map((name) => readPackument(get, name)));
 }
 
-/** A package's dist-tag, or `undefined` when npm has no such package or tag. Rejects on a registry error. */
-export async function readDistTag(get: RegistryGet, name: string, tag: string): Promise<string | undefined> {
-  return (await readPackument(get, name))?.['dist-tags'][tag];
+/** Whether npm has `name` at exactly `version`. Rejects on a registry error: an outage is never "not there". */
+export async function isVersionPublished(get: RegistryGet, name: string, version: string): Promise<boolean> {
+  return (await readPackument(get, name))?.versions[version] !== undefined;
 }
 
 /** How a one-off registry read is retried before it fails closed. */
@@ -154,7 +147,7 @@ export interface ReadRetry {
 }
 
 /** `read()`, re-run up to `retry.tries` times, `retry.waitMs` apart, while it rejects. */
-async function withRetry<T>(read: () => Promise<T>, retry: ReadRetry): Promise<T> {
+export async function withRetry<T>(read: () => Promise<T>, retry: ReadRetry): Promise<T> {
   try {
     return await read();
   } catch (error) {
@@ -162,22 +155,6 @@ async function withRetry<T>(read: () => Promise<T>, retry: ReadRetry): Promise<T
     await retry.sleep(retry.waitMs);
     return withRetry(read, { ...retry, tries: retry.tries - 1 });
   }
-}
-
-/**
- * Whether a stable `version` should also move `next`: when npm has no `next`
- * for `packageName`, or `version` is newer than it. A registry error is retried,
- * then rejects: an outage is never "no next tag".
- */
-export async function decideUpdateNext(options: {
-  version: string;
-  packageName: string;
-  get: RegistryGet;
-  retry: ReadRetry;
-}): Promise<{ updateNext: boolean; currentNext: string | undefined }> {
-  const { version, packageName, get, retry } = options;
-  const currentNext = await withRetry(() => readDistTag(get, packageName, 'next'), retry);
-  return { updateNext: currentNext === undefined || semver.gt(version, currentNext), currentNext };
 }
 
 /** Deprecated means every version is: `npm deprecate <name> <message>` marks them all. */
@@ -220,7 +197,7 @@ async function removedPackageFindings(
   });
 }
 
-async function prereleaseLatestFindings(
+async function publishedPackageFindings(
   get: RegistryGet,
   version: string,
   published: readonly string[],
@@ -231,14 +208,15 @@ async function prereleaseLatestFindings(
     if (packument === undefined) {
       return [
         {
-          severity: 'warning',
+          severity: 'error',
           packageName: name,
-          message: `${name} is not on npm (never published, or every version unpublished): npm gives a first publish latest even under --tag next, so it will have latest = ${version} until the next stable publish`,
+          message: `${name} is not on npm (never published, or every version unpublished), so CI has no trusted publisher to publish it with. Publish it once by hand: "A new package" in docs/publishing.md`,
         },
       ];
     }
     const latest = packument['dist-tags']['latest'];
-    if (latest === undefined || semver.prerelease(latest) === null) return [];
+    // A stable publish moves latest itself.
+    if (semver.prerelease(version) === null || latest === undefined || semver.prerelease(latest) === null) return [];
     return [
       {
         severity: 'warning',
@@ -251,7 +229,8 @@ async function prereleaseLatestFindings(
 
 /**
  * The checks that run before a publish, RC or stable: removed packages must be
- * deprecated (error); on a prerelease, a prerelease or absent `latest` is a warning.
+ * deprecated and packages to publish must exist (errors); on a prerelease, a
+ * prerelease `latest` is a warning.
  */
 export async function checkBeforePublish(options: {
   version: string;
@@ -260,9 +239,8 @@ export async function checkBeforePublish(options: {
 }): Promise<RegistryFinding[]> {
   const { version, workspacePackages, get } = options;
   const removed = await removedPackageFindings(get, new Set(workspacePackages.map((p) => p.name)));
-  if (semver.prerelease(version) === null) return removed;
   const published = workspacePackages.filter((p) => !p.isPrivate).map((p) => p.name);
-  return [...(await prereleaseLatestFindings(get, version, published)), ...removed];
+  return [...(await publishedPackageFindings(get, version, published)), ...removed];
 }
 
 /** How the after-publish check re-reads the registry while npm processes the publish. */
@@ -354,25 +332,58 @@ function latestFinding(name: string, version: string, state: LatestState): Regis
   };
 }
 
+/**
+ * The packages of `names` whose `next` is older than `version`, or missing.
+ * Read once, not polled: only the maintainer moves `next`, so waiting cannot help.
+ */
+async function nextReport(
+  get: RegistryGet,
+  version: string,
+  names: readonly string[],
+  poll: LatestPoll,
+): Promise<AfterPublishReport> {
+  const retry: ReadRetry = { tries: 3, waitMs: poll.intervalMs, sleep: poll.sleep };
+  const reads = await Promise.allSettled(names.map((name) => withRetry(() => readPackument(get, name), retry)));
+  const findings: RegistryFinding[] = [];
+  const unreadable: string[] = [];
+  for (const [i, name] of names.entries()) {
+    const read = reads[i];
+    if (read?.status !== 'fulfilled') {
+      unreadable.push(`${name}: ${String(read?.reason)}`);
+      continue;
+    }
+    const next = read.value?.['dist-tags']['next'];
+    if (next !== undefined && semver.gte(next, version)) continue;
+    const now = next === undefined ? 'has no next tag' : `has next = ${next}`;
+    findings.push({
+      severity: 'error',
+      packageName: name,
+      message: `${name} ${now}, behind the ${version} just published: the publish does not move next`,
+      fix: `npm dist-tag add ${name}@${version} next`,
+    });
+  }
+  return { findings, unreadable };
+}
+
 /** What the after-publish check found: findings to fix, and packages npm could not be read for. */
-export interface LatestReport {
+export interface AfterPublishReport {
   readonly findings: RegistryFinding[];
   /** `<name>: <reason>` for each package still unreadable when the poll ended. */
   readonly unreadable: string[];
 }
 
 /**
- * After a stable publish, every published package's `latest` must be `version`.
- * npm processes a publish asynchronously, so the registry is polled (see
- * {@link LatestPoll}) before anything is reported. A package still unreadable
+ * After a stable publish, every published package's `latest` must be `version`
+ * and its `next` no older. npm processes a publish asynchronously, so `latest`
+ * is polled (see {@link LatestPoll}) before anything is reported. A package still unreadable
  * at the end is reported apart from the findings: an outage is not a verdict.
  */
-export async function checkLatestAfterStablePublish(options: {
+export async function checkAfterStablePublish(options: {
   version: string;
   publishedPackages: readonly string[];
   get: RegistryGet;
   poll: LatestPoll;
-}): Promise<LatestReport> {
+}): Promise<AfterPublishReport> {
   const { version, get, poll } = options;
   if (semver.prerelease(version) !== null) {
     throw new Error(`${version} is a prerelease: only a stable publish moves latest`);
@@ -390,7 +401,9 @@ export async function checkLatestAfterStablePublish(options: {
     state.kind === 'unreadable' ? [`${name}: ${state.reason}`] : [],
   );
   const findings = [...left].flatMap(([name, state]) => latestFinding(name, version, state) ?? []);
-  return { findings, unreadable };
+  const settled = options.publishedPackages.filter((name) => !left.has(name));
+  const next = await nextReport(get, version, settled, poll);
+  return { findings: [...findings, ...next.findings], unreadable: [...unreadable, ...next.unreadable] };
 }
 
 /** FINDINGS when any finding is an error; a warning never fails. */
@@ -521,8 +534,8 @@ export function parseGuardArgs(argv: readonly string[], cwd: string): GuardArgs 
 
 async function afterStablePublish(args: GuardArgs): Promise<number> {
   const published = guardWorkspacePackages(args.root).filter((p) => !p.isPrivate).map((p) => p.name);
-  log(`Checking that latest is ${args.version} for ${published.length} published packages...`, 'blue');
-  const { findings, unreadable } = await checkLatestAfterStablePublish({
+  log(`Checking latest and next against ${args.version} for ${published.length} published packages...`, 'blue');
+  const { findings, unreadable } = await checkAfterStablePublish({
     version: args.version,
     publishedPackages: published,
     get: registryGet(args.registry),
@@ -538,7 +551,7 @@ async function afterStablePublish(args: GuardArgs): Promise<number> {
     log(`✗ The registry could not be read for: ${unreadable.join('; ')}`, 'red');
     return ExitCode.ERROR;
   }
-  if (findings.length === 0) log(`✓ latest is ${args.version} for every published package`, 'green');
+  if (findings.length === 0) log(`✓ latest is ${args.version}, and next no older, for every published package`, 'green');
   return findingsExitCode(findings);
 }
 

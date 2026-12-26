@@ -249,7 +249,7 @@ export function topologicalOrder(
 }
 
 /**
- * The directories of every non-private package, dependencies first.
+ * Every non-private package, dependencies first.
  *
  * This is the publish order. `resolve-workspace-deps` pins every internal
  * dependency to an exact version before `npm publish`, so a package published
@@ -257,12 +257,12 @@ export function topologicalOrder(
  * which is why the order is derived from the runtime edges and never typed in.
  *
  * @param repoRoot - Absolute path of the monorepo root
- * @returns Directory names under `packages/`, in the order to publish them
+ * @returns The packages, in the order to publish them
  */
-export function publishedPackagesInDependencyOrder(repoRoot: string): string[] {
+export function publishedPackagesInDependencyOrder(repoRoot: string): WorkspacePackage[] {
   const graph = readWorkspaceGraph(repoRoot);
   const published = new Set(graph.packages.filter((pkg) => !pkg.isPrivate).map((pkg) => pkg.dir));
-  return topologicalOrder(graph, { subset: published }).map((pkg) => pkg.dir);
+  return topologicalOrder(graph, { subset: published });
 }
 
 /**

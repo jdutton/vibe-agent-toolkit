@@ -5,7 +5,7 @@
  * installs its toolchain through that composite action, so the floor is
  * derived in one place); the ASSERT step lives in `node-floor.yml`, the one
  * workflow that then proves the runner is on that floor. Both files are under
- * test here.
+ * test here, and so is the check in `publish.yml` that npm can publish at all.
  *
  * Two defects lived in that file and both were invisible to any assertion about
  * its text:
@@ -46,6 +46,7 @@ import { createTestTempDir, cleanupTestTempDir } from '../test-helpers.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const GITHUB_DIR = safePath.join(__dirname, '../../../../.github');
 const WORKFLOW_PATH = safePath.join(GITHUB_DIR, 'workflows/node-floor.yml');
+const PUBLISH_WORKFLOW_PATH = safePath.join(GITHUB_DIR, 'workflows/publish.yml');
 const SETUP_ACTION_PATH = safePath.join(GITHUB_DIR, 'actions/setup/action.yml');
 
 /**
@@ -59,6 +60,7 @@ const FLOOR_EXPRESSION_PATTERN = /\$\{\{\s*steps\.(?:floor\.outputs\.version|set
 /** Name fragments identifying the two steps under test. */
 const ASSERT_STEP = 'Assert the runner';
 const DERIVE_STEP = 'Derive the declared Node floor';
+const CHOOSE_STEP = 'Choose the Node version';
 
 interface WorkflowStep {
   name?: string;
@@ -75,17 +77,21 @@ interface CompositeAction {
   runs: { steps: WorkflowStep[] };
 }
 
-/** Every step of the workflow AND of the composite action it installs through. */
-function loadSteps(): WorkflowStep[] {
-  const workflow = parseYaml(readFileSync(WORKFLOW_PATH, 'utf8')) as Workflow;
-  const action = parseYaml(readFileSync(SETUP_ACTION_PATH, 'utf8')) as CompositeAction;
-  return [...Object.values(workflow.jobs).flatMap((job) => job.steps), ...action.runs.steps];
+function workflowSteps(path: string): WorkflowStep[] {
+  const workflow = parseYaml(readFileSync(path, 'utf8')) as Workflow;
+  return Object.values(workflow.jobs).flatMap((job) => job.steps);
 }
 
-function stepNamed(fragment: string): WorkflowStep {
-  const step = loadSteps().find((candidate) => candidate.name?.includes(fragment));
+/** Every step of the workflow AND of the composite action it installs through. */
+function loadSteps(): WorkflowStep[] {
+  const action = parseYaml(readFileSync(SETUP_ACTION_PATH, 'utf8')) as CompositeAction;
+  return [...workflowSteps(WORKFLOW_PATH), ...action.runs.steps];
+}
+
+function stepNamed(fragment: string, steps: readonly WorkflowStep[] = loadSteps()): WorkflowStep {
+  const step = steps.find((candidate) => candidate.name?.includes(fragment));
   if (step === undefined) {
-    throw new Error(`No step in node-floor.yml or actions/setup/action.yml has a name containing ${JSON.stringify(fragment)}`);
+    throw new Error(`No step has a name containing ${JSON.stringify(fragment)}`);
   }
   return step;
 }
@@ -131,6 +137,31 @@ function runStep(
     status: result.status,
     output: `${result.stdout.toString()}${result.stderr.toString()}`,
   };
+}
+
+/** What the choose step wrote for these inputs, over a CI matrix file holding `matrix`. */
+function choose(
+  dir: string,
+  env: Record<string, string>,
+  matrix = "ci:\n  nodeVersions: ['22', '24']\n",
+): { status: number; chosen: string } {
+  const output = safePath.join(dir, 'choose-output');
+  writeFileSync(safePath.join(dir, 'vibe-validate.config.yaml'), matrix);
+  writeFileSync(output, '');
+  const { status } = runStep(stepNamed(CHOOSE_STEP), {
+    cwd: dir,
+    env: { REQUESTED: '', CI_NODE: 'false', FLOOR: '22.16.0', GITHUB_OUTPUT: output, ...env },
+  });
+  return { status, chosen: readFileSync(output, 'utf8').trim() };
+}
+
+/** Run publish.yml's precondition step with an `npm` on PATH that answers `npmVersion`. */
+function checkNpm(dir: string, npmVersion: string, env: Record<string, string>): { status: number; output: string } {
+  writeFileSync(safePath.join(dir, 'npm'), `#!/bin/sh\necho ${npmVersion}\n`, { mode: 0o755 });
+  return runStep(stepNamed('preconditions of trusted publishing', workflowSteps(PUBLISH_WORKFLOW_PATH)), {
+    cwd: dir,
+    env: { PATH: `${dir}:${process.env['PATH'] ?? ''}`, ...env },
+  });
 }
 
 /**
@@ -286,6 +317,40 @@ describe.skipIf(process.platform === 'win32')('node-floor.yml + actions/setup', 
       }
       // Not vacuous: the message still tells the reader what it refused.
       expect(output).toContain('22.13');
+    });
+  });
+
+  describe('the choose step', () => {
+    it('takes the floor by default, the last matrix entry for ci-node, and a requested version over both', () => {
+      expect(choose(tempDir, {}).chosen).toBe('version=22.16.0');
+      expect(choose(tempDir, { CI_NODE: 'true' }).chosen).toBe('version=24');
+      expect(choose(tempDir, { CI_NODE: 'true', REQUESTED: '26' }).chosen).toBe('version=26');
+    });
+
+    it('refuses ci-node when the matrix lists nothing, rather than falling back to the floor', () => {
+      const { status, chosen } = choose(tempDir, { CI_NODE: 'true' }, 'ci: {}\n');
+      expect(status).not.toBe(0);
+      expect(chosen).toBe('');
+    });
+  });
+
+  describe('publish.yml: the preconditions of trusted publishing', () => {
+    const OIDC = { ACTIONS_ID_TOKEN_REQUEST_URL: 'https://example.test/token', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x' };
+
+    it.each(['11.5.1', '11.21.3', '12.0.0'])('passes npm %s with an OIDC identity', (npmVersion) => {
+      expect(checkNpm(tempDir, npmVersion, OIDC)).toMatchObject({ status: 0 });
+    });
+
+    it.each(['10.9.2', '11.5.0'])('refuses npm %s', (npmVersion) => {
+      const { status, output } = checkNpm(tempDir, npmVersion, OIDC);
+      expect(status).toBe(1);
+      expect(output).toContain(`npm ${npmVersion} is older than`);
+    });
+
+    it('refuses a job without id-token: write', () => {
+      const { status, output } = checkNpm(tempDir, '11.21.3', {});
+      expect(status).toBe(1);
+      expect(output).toContain('id-token: write');
     });
   });
 });

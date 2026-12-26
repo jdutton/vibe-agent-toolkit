@@ -826,8 +826,8 @@ wipes the whole file's real work back to the last commit.
 ### A registry read right after a publish reports packages missing that are there
 
 npm's read replicas lag the write by minutes, unevenly per package; a sweep seconds after
-`Publish to npm` reports a false partial publish that looks exactly like the failure
-`publish-with-rollback` exists to prevent.
+`Publish to npm` reports a false partial publish that looks exactly like a real one. It also
+makes a quick re-run of `publish-packages` try a package that is already out, which npm refuses.
 **Tell:** a missing count that shrinks on each poll.
 **Remedy:** poll `https://registry.npmjs.org/<name>` every ~30 s until the missing set is empty or
 stops shrinking; a stable count over minutes is the real failure. `npm view` adds its own cache.
@@ -846,10 +846,20 @@ version was unpublished answers 200 with only `name` and `modified` (sometimes
 **Tell:** `npm view <pkg> dist-tags` shows `latest` older than `next` and a prerelease.
 **Remedy:** none until a stable release; publishing a placeholder stable is not the fix. The
 registry guard (`npm-registry-guard.ts`) reports it as a warning on every RC and, after a stable
-publish, fails if any package's `latest` is not the release, printing the `npm dist-tag` command.
+publish, fails if any package's `latest` is not the release or its `next` is older, printing the
+`npm dist-tag` commands.
 A package removed from the repository stays on npm: the guard fails until it is deprecated
 (`npm deprecate <pkg> "<message>"`). The guard never writes to npm (an owner ruling); run from a
 maintainer's machine, both commands need a one-time password.
+
+### An npm token placeholder hides a failed trusted publish
+
+`setup-node` with `registry-url` writes `_authToken=${NODE_AUTH_TOKEN}` to an `.npmrc`. npm leaves an
+unset variable as that literal text, so it believes it holds a token. When the OIDC exchange fails,
+which npm logs only at `verbose`, it publishes with the junk token and reports a registry refusal
+instead of `ENEEDAUTH`.
+**Tell:** a trusted publish that fails with a registry error and no `ENEEDAUTH`.
+**Remedy:** no `registry-url` and no `NODE_AUTH_TOKEN` in a job that uses trusted publishing.
 
 ### An accepted-risk ignore register rots silently
 

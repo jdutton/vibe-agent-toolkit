@@ -10,7 +10,7 @@
 #   - Node: root `package.json` `engines.node`, stripped to the exact floor —
 #     unless the caller passes `node-version` (the validation matrix does, from
 #     `vibe-validate.config.yaml`, which owns the matrix the way `engines` owns
-#     the floor).
+#     the floor) or `ci-node`, which reads the same matrix for a job outside it.
 #   - Bun: root `package.json` `packageManager`, via setup-bun's own
 #     `bun-version-file` input.
 #   - Dependencies: `bun.lock`, frozen. Bun does NOT freeze on `CI=true` by
@@ -33,12 +33,12 @@ inputs:
     description: Run `bun run build` after installing.
     required: false
     default: 'true'
-  registry-url:
+  ci-node:
     description: >-
-      Passed through to setup-node, which then writes the .npmrc that makes
-      NODE_AUTH_TOKEN reach `npm publish`. Empty (the default) writes nothing.
+      'true' installs the last Node of vibe-validate.config.yaml ci.nodeVersions
+      instead of the floor. Ignored when node-version is passed.
     required: false
-    default: ''
+    default: 'false'
 
 outputs:
   node-version:
@@ -101,27 +101,6 @@ runs:
         echo "Declared floor: $FLOOR"
         echo "version=$FLOOR" >> "$GITHUB_OUTPUT"
 
-    # The caller's choice wins when it made one; otherwise the floor.
-    - name: Choose the Node version
-      id: node
-      shell: bash
-      env:
-        REQUESTED: ${{ inputs.node-version }}
-        FLOOR: ${{ steps.floor.outputs.version }}
-      run: |
-        if [ -n "$REQUESTED" ]; then
-          echo "version=$REQUESTED" >> "$GITHUB_OUTPUT"
-        else
-          echo "version=$FLOOR" >> "$GITHUB_OUTPUT"
-        fi
-
-    - name: Setup Node.js
-      id: setup-node
-      uses: actions/setup-node@v7
-      with:
-        node-version: ${{ steps.node.outputs.version }}
-        registry-url: ${{ inputs.registry-url }}
-
     # Pinned to a full commit SHA, not a moving `@v2` tag: a tag is mutable and
     # this is a third-party action, so `@v2` is a standing agreement to run
     # whatever that owner points it at next. The SHA is v2.2.0. `actions/*`
@@ -133,6 +112,35 @@ runs:
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version-file: package.json
+
+    # The caller's choice wins when it made one; otherwise the floor. After "Setup
+    # Bun", whose YAML parser reads the CI matrix before anything is installed.
+    - name: Choose the Node version
+      id: node
+      shell: bash
+      env:
+        REQUESTED: ${{ inputs.node-version }}
+        CI_NODE: ${{ inputs.ci-node }}
+        FLOOR: ${{ steps.floor.outputs.version }}
+      run: |
+        if [ -n "$REQUESTED" ]; then
+          echo "version=$REQUESTED" >> "$GITHUB_OUTPUT"
+        elif [ "$CI_NODE" = "true" ]; then
+          VERSION=$(bun -p "Bun.YAML.parse(await Bun.file('vibe-validate.config.yaml').text()).ci?.nodeVersions?.at?.(-1) ?? ''")
+          if [ -z "$VERSION" ]; then
+            echo "::error::vibe-validate.config.yaml declares no ci.nodeVersions list to take the CI Node from"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        else
+          echo "version=$FLOOR" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Setup Node.js
+      id: setup-node
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ steps.node.outputs.version }}
 
     # `--ignore-scripts` blocks lifecycle scripts from DEPENDENCIES, which is
     # the actual exposure: arbitrary code from the registry running at install

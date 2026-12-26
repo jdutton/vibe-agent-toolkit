@@ -682,15 +682,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write  # For provenance
+      id-token: write  # Trusted publishing and provenance
 
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: '24'
 
       - name: Install dependencies
         run: npm ci
@@ -700,9 +699,12 @@ jobs:
 
       - name: Publish to npm
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 ```
+
+The workflow holds no npm token: it uses npm's
+[trusted publishing](https://docs.npmjs.com/trusted-publishers/). Publish the package once by hand,
+then add this repository and workflow file as its trusted publisher on npmjs.com, and publish from
+the workflow within 2 days or the setting expires.
 
 ### Validation Workflow
 
