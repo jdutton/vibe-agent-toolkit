@@ -26,6 +26,8 @@ must fire at creation time (the import-direction entry); everything else is here
    committed file against the generator.
 5. `bun install` to link workspace dependencies.
 6. Pick the license field per the table in [`publishing.md`](../publishing.md#licensing-conventions).
+7. A public package needs one publish by hand before CI can release it:
+   [`publishing.md`](../publishing.md#a-new-package).
 
 Package-boundary rules: `utils` depends on no internal package and may carry external npm
 dependencies (Zod, etc.); which package may import which is the `allowed` list of step 3; `cli` orchestrates
