@@ -365,15 +365,15 @@ function pairKey(path: string, variant: DataVariant): string {
 }
 
 /**
- * Whether a path at a root is the tsconfig step's root input: the root `package.json`, whose having
- * no rows refuses the family rather than marking a file. The data stage reads it so it never tells
- * that file to route itself away.
+ * Whether a path at a root is one of the tsconfig step's root inputs: the root `package.json`, whose
+ * scripts name the configs, and the root `tsconfig.json`, which refuses the family when a demanded
+ * one has no rows. The data stage reads it so it never tells such a file to route itself away.
  *
  * @param path - A path relative to its root
- * @returns True for the root `package.json`
+ * @returns True for the root `package.json` and `tsconfig.json`
  */
 export function isTsconfigRootInput(path: string): boolean {
-  return path === PACKAGE_JSON;
+  return path === PACKAGE_JSON || path === TSCONFIG;
 }
 
 /** @returns A root-relative path column: `.` for the root itself */

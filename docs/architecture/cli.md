@@ -546,6 +546,30 @@ document names every rule that ran in `checks[]`, with `builtin: true` on the on
 a deleted `checks:` block is visible in the machine channel rather than only in a warning nothing
 parses.
 
+#### A narrowed run answers its check whole and says less about inputs
+
+`--check <name>` runs one check, declared or built in, and plans from that check's statements alone
+(`plannedFor`): its `sql` and its `examined`. It hydrates, extracts and evaluates only the relations
+they name, so it costs what that check costs. A built-in names none.
+
+- **The check answers as it does in a full run**: the same findings, codes and severities, the same
+  row count and examined count, `RESOURCE_CHECK_EXAMINED_NOTHING` included. A statement reads only
+  the relations it names itself (the SQL gate refuses any other), so what a check answers never
+  depended on which other checks the run prepared for. A broken check may be worded otherwise: the
+  message of one that quotes a relation's name as a string (`FROM 'blobs'`) depends on whether
+  another check prepared that relation. The code, severity and exit are the same.
+- **Findings about inputs are said only for an instance the check reads**: `DATA_FILE_NO_ROWS`,
+  `TS_FILE_NO_ROWS`, `DATA_INCLUDE_GLOB_INERT`, `DATA_CREDENTIAL_FILE_NOT_ROUTED`, and the
+  `CONFIG_INVALID` refusal of a declared instance that routes nothing (with two such instances, it
+  names the one the run reads). The run never says a finding a full run does not, and a file's remedy
+  is the same in both. A file the population did not admit is said by every run, since every check
+  ranges over the population.
+- **So a passing narrowed run does not say a full run passes.** The run says that on stderr, once,
+  from the process the operator ran (`noteNarrowedRun`). Gate on a full run.
+- **A stored per-file row lost from a table the check does not read goes unnoticed**, as in
+  `vat resources query`; a full run reads every per-file table, except that no run notices a lost
+  lexical reference or harness import.
+
 #### 🔑 No built-in check may be SQL
 
 Every SQL statement this verb runs is adopter-declared: `checkCommand` reads

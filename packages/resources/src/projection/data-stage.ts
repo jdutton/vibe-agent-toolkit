@@ -141,7 +141,7 @@ const HELD_CAP_FIX = 'run with the projection store on, inside a git repository,
 /**
  * What one cause of a pair with no rows means past who decided it (`CAUSE_DECIDED_BY`, in a leaf
  * the stored verdict schema reads too): whether a rerun may answer it, and its remedy, for a root
- * input of the workspace step (never routing it away, which refuses the root instead) and for any
+ * input of the workspace or tsconfig step (never routing it away, which refuses that step instead) and for any
  * other pair (whose remedy may route it away). A filesystem fault reads its remedy and its
  * retryability off the failure itself (its fault table's fix and state).
  */
@@ -615,13 +615,16 @@ interface NoRowsRemedy {
 
 /**
  * The one remedy for a pair with no rows: its no-rows finding's fix, and (for a root input of the
- * workspace step) the root's `WORKSPACE_ROOT_NO_ROWS` remedy, so the two never disagree. Any other
- * pair may be routed away; a root input may not, since routing it away refuses its root
- * `DATA_REQUEST_UNROUTED`, whose only remedy is to route it back.
+ * workspace or tsconfig step) the remedy of the step's refusal, so the two never disagree. Any other
+ * pair may be routed away; a root input may not, since routing it away refuses its step
+ * `DATA_REQUEST_UNROUTED`, whose only remedy is to route it back. The file's role alone decides,
+ * never what this run demanded: a run that reads only the data relations would otherwise give advice
+ * that breaks the next run of the step.
  */
-function noRowsRemedy(failure: PairFailure, rootInput: boolean, routeAway: string): NoRowsRemedy {
+function noRowsRemedy({ instance, row }: Pick<RouteState, 'instance' | 'row'>, failure: PairFailure): NoRowsRemedy {
   const rule = CAUSE_RULES[failure.cause];
-  return { remedy: rootInput ? rule.rootRemedy(failure) : rule.remedy(failure, routeAway), retryable: rule.retryable(failure) };
+  const rootInput = instance === DATA_INSTANCE && (isWorkspaceRootInput(row.path) || isTsconfigRootInput(row.path));
+  return { remedy: rootInput ? rule.rootRemedy(failure) : rule.remedy(failure, rowSetInstance(instance).noRows.routeAway), retryable: rule.retryable(failure) };
 }
 
 /** A route with its row set, or why it has none before any extraction. */
@@ -693,15 +696,9 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
   // step's rows are published only when one of its own relations is named.
   const tsconfigRuns = input.demand.tsconfig || input.demand.tsResolve;
   const workspaceRuns = input.demand.workspace || tsconfigRuns;
-  // Every place a step declared, so a root input's remedy and the run's report are both decided from what the step reads.
+  // Every place a step declared, so the run's report is decided from what the step reads.
   const declaredPlaces = new Set<string>();
   const failureAt = new Map(states.flatMap(({ instance, row, failure }) => (failure === undefined ? [] : [[failureKey(instance, row), failure] as const])));
-  const remedyOf = (state: RouteState, failure: PairFailure): NoRowsRemedy => {
-    const { row, instance } = state;
-    const rootInput = instance === DATA_INSTANCE && declaredPlaces.has(placeOf(row))
-      && ((workspaceRuns && isWorkspaceRootInput(row.path)) || (tsconfigRuns && isTsconfigRootInput(row.path)));
-    return noRowsRemedy(failure, rootInput, rowSetInstance(instance).noRows.routeAway);
-  };
   const declaredReads = (declared: readonly DeclaredPair[], replayOnly: readonly DeclaredPair[] = []): DeclaredReads => {
     for (const pair of declared) if (pair.instance === DATA_INSTANCE) declaredPlaces.add(placeOf(pair));
     return declaredReadsOver(declared, {
@@ -712,7 +709,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
       noRows: (instance, route) => {
         const failure = failureAt.get(failureKey(instance, route));
         if (failure === undefined) throw new Error(`The routed pair '${route.path}' is ${route.state} with no failure.`);
-        return remedyOf({ instance, row: route, failure }, failure);
+        return noRowsRemedy({ instance, row: route }, failure);
       },
     }, replayOnly);
   };
@@ -748,7 +745,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
       ...(input.demand.tsRoutes ? { tsRoutes: tsRouteRows } : {}),
       ...(input.demand.tsImports ? { tsImports: tsImportsRows(tsRouteRows, await importsOf(held, read)) } : {}),
     },
-    defects: defectsOf(states, reported, remedyOf),
+    defects: defectsOf(states, reported),
     refusals,
     ...(workspace === undefined || !input.demand.workspace ? {} : { workspace }),
     ...(tsconfig === undefined || !input.demand.tsconfig ? {} : { tsconfig }),
@@ -1265,11 +1262,11 @@ function countRefusedPairs(states: readonly RouteState[]): void {
 }
 
 /** Every routed pair that has no rows this run and that the run reports, from the routes' states. */
-function defectsOf(states: readonly RouteState[], reported: (state: RouteState) => boolean, remedyOf: (state: RouteState, failure: PairFailure) => NoRowsRemedy): RowSetDefect[] {
+function defectsOf(states: readonly RouteState[], reported: (state: RouteState) => boolean): RowSetDefect[] {
   return states.flatMap((state): RowSetDefect[] => {
     const { instance, row, failure } = state;
     if (failure === undefined || !reported(state)) return [];
-    return [{ instance, path: row.path, state: failure.state, code: failure.code, detail: failure.detail, remedy: remedyOf(state, failure).remedy }];
+    return [{ instance, path: row.path, state: failure.state, code: failure.code, detail: failure.detail, remedy: noRowsRemedy(state, failure).remedy }];
   });
 }
 

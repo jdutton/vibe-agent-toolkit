@@ -1,6 +1,6 @@
 /**
- * A chain of random edits over one store: after each, the query lane answers every relation as a
- * store-off run of the same tree does, row by row and by content, and the next run of that tree is
+ * A chain of random edits over one store: after each, the query lane answers every relation a store
+ * can reach as a store-off run of the same tree does, row by row and by content, and the next run of that tree is
  * a hit that answers the same. One store across the whole chain, so what each rebuild files, and
  * what it reuses of the trees before it, is what the next is judged on. Every fourth tree is
  * rebuilt by the lane `vat validate` admits its files through, whose registry is held to a
@@ -17,7 +17,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, readdirSync, readFileSy
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
+import { DERIVED_TABLES, isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { compareCodeUnits, readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { createSymlink, PROJECTION_STORE_ENV, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -53,11 +53,18 @@ const TREE: Readonly<Record<string, string>> = {
 /** A file one ignore rule hides and no step touches. */
 const HIDEABLE = 'docs/draft.tmp.md';
 
-/** Every relation, each row as its JSON text. */
-const DUMP = dumpSqlOf(DUMPED_RELATIONS);
+/**
+ * Every relation a store can reach. `changed_files` is none: its lens is handed the root and the base
+ * and asks git, never the store, so its rows here would hold two answers of git against each other, at
+ * ten git processes a dump. The gate (`cache-differential-gate.system.test.ts`) holds its rows, store on and off.
+ */
+const CHAIN_RELATIONS = DUMPED_RELATIONS.filter(({ name }) => name !== DERIVED_TABLES.changedFiles.name);
+
+/** Every one of them, each row as its JSON text. */
+const DUMP = dumpSqlOf(CHAIN_RELATIONS);
 
 /** The relations a hit answers without its per-file rows. */
-const PATH_RELATIONS = DUMPED_RELATIONS.filter(({ name }) => storedRelationSpecs().filter(isProjectionTable).some((spec) => spec.scope === 'extent' && spec.name === name));
+const PATH_RELATIONS = CHAIN_RELATIONS.filter(({ name }) => storedRelationSpecs().filter(isProjectionTable).some((spec) => spec.scope === 'extent' && spec.name === name));
 const PATH_DUMP = dumpSqlOf(PATH_RELATIONS);
 
 /** The relations the tree must fill, so an edit that leaves one short is seen. */
@@ -100,7 +107,7 @@ async function dump(root: string, store: 'sqlite' | 'off', statement = DUMP): Pr
   asOwnProcess(store);
   let answer: { rows: { relation: string; row: string }[]; population: string } | undefined;
   await withQueriedProjection(
-    { root, verb: 'resources query', perFileRows: 'as-named', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: 'HEAD' },
+    { root, verb: 'resources query', perFileRows: 'as-named', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: undefined },
     (query, provenance) => {
       answer = { rows: query(statement) as { relation: string; row: string }[], population: provenance.population };
     },

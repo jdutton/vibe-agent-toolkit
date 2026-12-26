@@ -3,16 +3,14 @@
  * suites over a store hit share.
  */
 
-import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { vi } from 'vitest';
 
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
-import { commitTestFixture } from '../test-helpers.js';
+import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
 import { storeFilesUnder } from './projection-store-probe.js';
 
@@ -36,8 +34,7 @@ export function queryLaneDirs(): QueryLaneDirs {
   };
   return {
     plantTree: (files) => {
-      const root = make('vat-stored-copy-tree-');
-      for (const [name, content] of Object.entries(files)) writeFileSync(safePath.join(root, name), content);
+      const root = writeCorpus(make('vat-stored-copy-tree-'), files);
       commitTestFixture(root);
       return root;
     },

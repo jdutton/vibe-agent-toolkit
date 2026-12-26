@@ -1116,32 +1116,32 @@ export function tsResolveRelations(answer: TsResolveAnswer | undefined): { reado
  * and `vat resources query`, whose document carries only the data files its answer omits
  * (`DATA_FILE_NO_ROWS`), writes them to stderr.
  *
+ * Said only when a statement stages the `data` instance (a `data__*` relation, or a step over it; a
+ * `ts` relation does not): only then can a glob or a refused file shape an answer. A full
+ * `vat resources check` says them whatever its checks name, so it passes no statements.
+ *
  * @param root - The project root whose config routes the instance
  * @param projection - The run's projection
  * @param projection.resourceRealizations - Its realizations, the paths a glob can match
+ * @param projection.roots - Its roots, as hydration plans with them
+ * @param statements - The statements whose answers the findings are about, or undefined to say them whatever is named
  * @returns The findings, resolved
  */
-export function dataRoutingFindings(root: string, projection: Pick<PathProjection, 'resourceRealizations'>): readonly ValidationIssue[] {
+export function dataRoutingFindings(
+  root: string,
+  projection: Pick<PathProjection, 'resourceRealizations' | 'roots'>,
+  statements: readonly string[] | undefined,
+): readonly ValidationIssue[] {
+  if (statements !== undefined) {
+    const demand = planHydration({ statements, roots: projection.roots }).rowSets;
+    if (demand === undefined || !instanceDemanded(demand, 'data')) return [];
+  }
   const config = loadConfigCached(root, 'source');
   const routing = dataRoutingFor(config);
   return resolveFindings([
     ...dataIncludeGlobInertFindings(projection.resourceRealizations, routing),
     ...dataCredentialFileFindings(projection.resourceRealizations, routing),
   ], config?.resources?.validation ?? {});
-}
-
-/**
- * Whether a statement stages the `data` instance (a `data__*` relation, or a step over it): the one
- * case a query's warning about an inert include glob is about its answer. A statement naming only
- * `ts` relations does not.
- *
- * @param sql - The statement
- * @param roots - The run's roots, as hydration plans with them
- * @returns True when it stages the `data` instance
- */
-export function namesDataRelation(sql: string, roots: readonly unknown[]): boolean {
-  const demand = planHydration({ statements: [sql], roots }).rowSets;
-  return demand !== undefined && instanceDemanded(demand, 'data');
 }
 
 /** The derived relations the row-set stage, the workspace and tsconfig steps over it and the git-content listing fill, by registry key. */

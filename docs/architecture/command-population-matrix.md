@@ -268,8 +268,8 @@ serves the other, and `claude_rule_patterns` is populated on every lane. The cos
 membership run that misses reads every non-ignored file (the edit loop's whole-tree repopulation is
 in [`known-defects.md`](../contributing/known-defects.md)). The derived relations stay lane-bound
 for a different reason — `edges`, `edge_resolutions`, `lens_contexts`, `claude_context_chains` and
-`claude_context_loads` are evaluated per lens by `query`/`check`, and only when a declared
-statement names one of them.
+`claude_context_loads` are evaluated per lens by `query`/`check`, and only when a statement the run
+runs names one of them (under `check --check`, that one check's).
 
 Only the `claude-context` discovery pass still enumerates under `'deferred'` and
 `CONTENT_PARSING_SKIP`: it never reads or writes the store, and it is skipped whenever

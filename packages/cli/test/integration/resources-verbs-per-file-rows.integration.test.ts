@@ -1,7 +1,8 @@
 /**
  * Which stored per-file rows each verb reads when nothing it runs names one, asked through the
- * command: `query` leaves them in the store, and `check` reads them all, so only `check` notices a
- * lost one. What the two reads are is `projection-query-path-hit.integration.test.ts`.
+ * command: `query`, and `check` narrowed by `--check`, leave them in the store; a full `check` reads
+ * them all, so only it notices a lost one. What the two reads are is
+ * `projection-query-path-hit.integration.test.ts`.
  */
 
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -15,7 +16,7 @@ import { captureCommand } from '../helpers/stdout-capture.js';
 
 const CHECK_NAME = 'no-such-path';
 
-/** The one check `check` runs: over paths alone, and finding nothing. */
+/** The one check the project declares: over paths alone, and finding nothing. */
 const CONFIG = YAML.stringify({
   resources: { checks: { [CHECK_NAME]: { description: 'No file of this name', sql: "SELECT path FROM resource_realizations WHERE path = 'absent.md'" } } },
 });
@@ -52,7 +53,11 @@ describe('a verb whose statements name paths alone, over a store that lost its s
     expect(await populationOf(() => queryCommand(PATHS, tree, {}))).toBe('store');
   });
 
-  it('check populates again', async () => {
-    expect(await populationOf(() => checkCommand(tree, { check: CHECK_NAME, budget: '0' }))).toBe('derived');
+  it('check --check is served from the store', async () => {
+    expect(await populationOf(() => checkCommand(tree, { check: CHECK_NAME, budget: '0' }))).toBe('store');
+  });
+
+  it('a full check populates again', async () => {
+    expect(await populationOf(() => checkCommand(tree, { budget: '0' }))).toBe('derived');
   });
 });
